@@ -782,6 +782,14 @@ _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.Contex
 _PROVEN_RUNNING_HEADER_ITEMS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = (
     contextvars.ContextVar("_PROVEN_RUNNING_HEADER_ITEMS", default=())
 )
+# The spaced row labels (`1 – 2`, as their two numbers) that the complete
+# household-size tables of the unit under analysis prove to be ranges of sizes,
+# not subtraction. `_proven_household_size_row_scope` proves them on the whole
+# unit; the arithmetic masker then blanks the dash wherever such a label stands,
+# so a clause, a proof excerpt and the whole unit read alike.
+_PROVEN_HOUSEHOLD_SIZE_LABELS: contextvars.ContextVar[frozenset[tuple[str, str]]] = (
+    contextvars.ContextVar("_PROVEN_HOUSEHOLD_SIZE_LABELS", default=frozenset())
+)
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
 # path of the text the condition-cue reader sees. An empty path names no corpus.
@@ -3956,6 +3964,35 @@ _NZ_RECALL_ITA_AMBIGUOUS_CODES = frozenset(
 _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES = frozenset(
     {"AS", "AT", "BY", "IF", "IN", "IS", "OF", "ON", "OR", "TO"}
 )
+# Two-letter Roman numerals that number a section ("Section II 1 of the forms"),
+# so the digits after them can be a count. The other two-letter Roman numerals
+# (CC, CD, CV, CX, DC, DI, DV, DX, MC, MD, ML, MX) are section codes of the
+# Income Tax Act 2007; MI is one of the 2004 Act, which the 2007 Act still cites.
+# IV is both: the 2007 Act has one section IV 1, with no text left. It is here
+# because "Section IV" is an ordinary heading, and a demanded citation is the
+# safe error.
+_NZ_RECALL_ROMAN_SECTION_NUMERALS = frozenset(
+    {
+        "CI",
+        "CL",
+        "CM",
+        "DL",
+        "II",
+        "IV",
+        "IX",
+        "LI",
+        "LV",
+        "LX",
+        "MM",
+        "MV",
+        "VI",
+        "XC",
+        "XI",
+        "XL",
+        "XV",
+        "XX",
+    }
+)
 _NZ_RECALL_ITA_STRONG_INTRO_WORDS = frozenset(
     {
         "under",
@@ -4007,6 +4044,14 @@ _NZ_RECALL_ITA_SECTION_ITEM = (
     rf"(?P<letter>(?-i:[A-Z])?)"
     rf"(?u:(?![\w/]|[.,]\d))"
 )
+# A Roman-numbered section wherever it stands in a sentence. One with its own
+# `section` ("section MC 6 and section II 8") is a separate citation.
+_NZ_RECALL_ROMAN_SECTION_ITEM = re.compile(
+    rf"(?<!\w)(?P<own>[Ss]ections?\s+)?"
+    rf"(?:{'|'.join(sorted(_NZ_RECALL_ROMAN_SECTION_NUMERALS))})\s+"
+    rf"{_NZ_RECALL_ORDINAL}[A-Z]?(?![\w/]|[.,]\d)"
+)
+_NZ_RECALL_SENTENCE_END = re.compile(r"[.?!](?=\s++(?![a-z])|\Z)|\n[^\S\n]*+\n")
 _NZ_RECALL_ITA_SECTION_LEAD = re.compile(
     rf"(?<!-)(?u:\b)(?-i:[Ss]ection(?P<plural>s)?){_SAME_LINE_SPACE}+"
     + _NZ_RECALL_ITA_SECTION_ITEM,
@@ -4035,8 +4080,9 @@ _NZ_RECALL_COUNT_VALUE = (
 # or compound sentences ("... in section ME 3, and 25% of the excess is abated.").
 _NZ_RECALL_ITA_BROKEN_CONTINUATION = re.compile(
     r"(?:"
-    # Serial comma list of counts: ", 4 or 5", ", 4, 5", ", 4 and 5"
-    r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+)?\s++(?i:and|or|to|through)\s++\d|"
+    # List of counts, with or without a serial comma: ", 4 or 5", ", 4, 5, and 6"
+    r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+|\s++)"
+    r"(?i:and|or|to|through)\s++\d|"
     # Explicit coordinator with post-coordinator interjection after comma (", or, if requested, 4")
     # or without comma ("or, if requested, 4", "or at least 4", "or four"):
     r"(?:\s*+,\s*+(?i:and|or)[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|"
@@ -8977,11 +9023,22 @@ def _imperative_arithmetic_operand_is_numeric(operand: str) -> bool:
     return _formula_operand_is_numeric(operand)
 
 
-@functools.lru_cache(maxsize=4096)
 def _source_imperative_arithmetic_operations(
     source_text: str,
 ) -> tuple[_SourceImperativeArithmeticOperation, ...]:
     """Recognize four complete binary imperatives without truncating context."""
+
+    return _cached_source_imperative_arithmetic_operations(
+        source_text, _PROVEN_HOUSEHOLD_SIZE_LABELS.get()
+    )
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_source_imperative_arithmetic_operations(
+    source_text: str,
+    proven_labels: frozenset[tuple[str, str]],
+) -> tuple[_SourceImperativeArithmeticOperation, ...]:
+    """Cache by the proven labels too: the operand reader masks their dashes."""
 
     quoted = _annual_source_quoted_spans(source_text)
     if quoted is None:
@@ -9375,7 +9432,10 @@ def _without_manual_typography_operators(source_text: str) -> str:
             masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
                 match.end() - match.start()
             )
-    for start, end in _worksheet_referral_typography_spans(source_text):
+    for start, end in (
+        *_worksheet_referral_typography_spans(source_text),
+        *_proven_household_size_row_dash_spans(source_text),
+    ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
     has_list_bullet = False
@@ -9450,6 +9510,95 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
     r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
     r"Virgin[ \t]+Islands\b)|(?:Alaska|Hawaii|Guam|Virgin[ \t]+Islands)\b)"
 )
+# A USDA household-size table whose columns are jurisdictions: `Household Size
+# 48 States and D.C. Guam ... Alaska (Urban) ... Hawaii 1 – 2 $25 $36 ...`. The
+# capitalized caption, then only columns of the closed jurisdiction set (with
+# their area in parentheses, or the areas on a second header line), then only
+# rows, each a size label with its own `$` cells. The table is complete only when
+# the text ends there or continues with one of the two texts that USDA's memos
+# print next; any other continuation may be a computation on the last row.
+_HOUSEHOLD_SIZE_ROW_CELLS = (
+    r"(?:\s+\$[ \t]*\d+(?:,\d{3})*(?:\.\d\d)?(?:[ \t]+per additional person)?)+"
+)
+_HOUSEHOLD_SIZE_JURISDICTION_TABLE = re.compile(
+    r"(?<![\w$])Household[ \t]+Size"
+    rf"(?:\s+(?:{_JURISDICTION_SET_LABEL.pattern}|Alaska|Hawaii|Guam|"
+    r"(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands)"
+    r"(?:\s+\((?:Urban|Rural[ \t]+[12])\))?)+"
+    r"(?:\s+(?:Urban|Rural[ \t]+[12]))*"
+    r"(?P<rows>(?:\s+[1-9]\d?(?:\+|\s*[-–—]\s*[1-9]\d?)?"
+    rf"{_HOUSEHOLD_SIZE_ROW_CELLS})++)"
+    r"(?=\s*\Z|\s+(?:Guidance documents lack the force and effect of law|"
+    r"SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS)\b)"
+)
+# One white-space character (or line break) on each side of the dash, as printed.
+# A reader that blanks a phrase leaves a longer gap, which is never the label.
+_HOUSEHOLD_SIZE_SPACED_RANGE_LABEL = re.compile(
+    r"(?<!\S)(?P<low>[1-9]\d?)(?:\r\n|\s)(?P<dash>[-–])(?:\r\n|\s)"
+    r"(?P<high>[1-9]\d?)(?!\S)"
+)
+
+
+def _proven_household_size_labels(unit_source_text: str) -> frozenset[tuple[str, str]]:
+    """The spaced range labels that the unit's complete tables prove.
+
+    The label must rise (`1 – 2`, not `4 – 1`); a minus sign stays subtraction. A
+    label proves nothing when one of its numbers also stands beside a spaced dash
+    outside the rows of a complete table, whatever else stands there (`Income;1 –
+    2 $25`, `1 – converted rate is 30 2`): a clause can start or end next to the
+    label, and a reader that blanks words can join its two halves. The label
+    printed as `1 -2`, as in the header of another table, can't become `1 – 2`.
+    """
+
+    row_spans = [
+        table.span("rows")
+        for table in _HOUSEHOLD_SIZE_JURISDICTION_TABLE.finditer(unit_source_text)
+    ]
+    labels = {
+        (label["low"], label["high"])
+        for span in row_spans
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(
+            unit_source_text, *span
+        )
+        if int(label["low"]) < int(label["high"])
+    }
+    return frozenset(
+        (low, high)
+        for low, high in labels
+        if all(
+            any(start <= half.start() and half.end() <= end for start, end in row_spans)
+            for half in re.finditer(
+                rf"(?<!\d){low}\s+[-–](?!{high}(?!\d))|[-–]\s+{high}(?!\d)",
+                unit_source_text,
+            )
+        )
+    )
+
+
+def _proven_household_size_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the dash in each proven household-size row label of the text."""
+
+    proven = _PROVEN_HOUSEHOLD_SIZE_LABELS.get()
+    if not proven:
+        return []
+    return [
+        label.span("dash")
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(source_text)
+        if (label["low"], label["high"]) in proven
+    ]
+
+
+@contextlib.contextmanager
+def _proven_household_size_row_scope(unit_source_text: str) -> Iterator[None]:
+    """Read the unit's proven household-size range labels as labels."""
+
+    token = _PROVEN_HOUSEHOLD_SIZE_LABELS.set(
+        _proven_household_size_labels(unit_source_text)
+    )
+    try:
+        yield
+    finally:
+        _PROVEN_HOUSEHOLD_SIZE_LABELS.reset(token)
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
@@ -9835,6 +9984,7 @@ def analyze_complete_source_unit(
             corpus_citation_path, unit_source_text=authoritative_source_text
         ),
         _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
+        _proven_household_size_row_scope(authoritative_source_text),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
@@ -20851,6 +21001,7 @@ def manual_outcome_exception_advice(
     with (
         _us_manual_prose_scope(corpus_citation_path),
         _proven_running_header_scope(corpus_citation_path, body),
+        _proven_household_size_row_scope(body),
     ):
         branches = recognize_source_structure(
             body, corpus_citation_path=corpus_citation_path
@@ -23538,12 +23689,51 @@ def _nz_recall_part_of_schedule_spans(
         yield lead.start(), lead.span("part")
 
 
+def _nz_recall_roman_section_follows(
+    roman_starts: Sequence[int],
+    sentence_ends: Sequence[int],
+    position: int,
+    after: int,
+    heading_positions: set[int],
+) -> bool:
+    """Whether the rest of the sentence names a Roman-numbered section.
+
+    ``position`` is the end of the reference and ``after`` the end of its own
+    heading, if it has one: a stop inside the heading ("Tax rate No. 2") doesn't
+    end the sentence, and a section named inside it doesn't count.
+
+    The whole sentence counts, not the list items that the loops can read: a
+    list can go on past a comma, a subsection, a heading, a line break or a
+    phrase ("section MC 6, MD 7(1B), and, if requested, II 1").
+    """
+
+    end = bisect.bisect_left(sentence_ends, after)
+    limit = sentence_ends[end] if end < len(sentence_ends) else None
+    for index in range(bisect.bisect_left(roman_starts, position), len(roman_starts)):
+        start = roman_starts[index]
+        if limit is not None and start > limit:
+            return False
+        if start not in heading_positions:
+            return True
+    return False
+
+
 def _nz_recall_ita_section_spans(
     text: str, heading_positions: set[int], *, source_text: str | None = None
 ) -> Iterable[tuple[int, int]]:
     """Yield digit spans in NZ Income Tax Act alphanumeric section references."""
 
     raw_text = text if source_text is None else source_text
+    roman_starts = [
+        item.start()
+        for item in _NZ_RECALL_ROMAN_SECTION_ITEM.finditer(text)
+        if item["own"] is None and item.start() not in heading_positions
+    ]
+    sentence_ends = (
+        [stop.start() for stop in _NZ_RECALL_SENTENCE_END.finditer(text)]
+        if roman_starts
+        else []
+    )
     end = 0
     for lead in _NZ_RECALL_ITA_SECTION_LEAD.finditer(text):
         if (
@@ -23672,6 +23862,14 @@ def _nz_recall_ita_section_spans(
             assert heading is not None
             heading_positions.update(range(*heading.span()))
         end = closer_pos
+        if lead["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS or (
+            _nz_recall_roman_section_follows(
+                roman_starts, sentence_ends, lead.end(), closer_pos, heading_positions
+            )
+        ):
+            # The digits may be counts, so none is discharged. Reject only here:
+            # the heading above must still shield the numbers inside it.
+            continue
         for span, is_plain_ordinal, _item_end in items:
             if is_plain_ordinal and span[0] not in heading_positions:
                 yield span

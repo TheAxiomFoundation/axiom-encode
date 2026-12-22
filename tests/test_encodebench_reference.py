@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from axiom_encode.harness import encodebench_cli
+from axiom_encode.harness import encodebench_cli, evals
 from axiom_encode.harness.encodebench_facts import QUEUE_OUTCOME_CLASSES
 from axiom_encode.harness.encodebench_local_ab import read_local_run
 from axiom_encode.harness.encodebench_reference import (
@@ -787,6 +787,92 @@ def test_runner_rate_signals_read_error_channels_only(runner, tmp_path):
     )
     (tmp_path / "console.log").write_text("finding: the rate limit of 20 hours\n")
     assert runner.rate_auth_signals(tmp_path) == ["http 429", "too many requests"]
+
+
+@pytest.fixture(params=["auth.json", "auth.lock"])
+def codex_stop(request, tmp_path, monkeypatch):
+    """The encoder's own line for a Codex login it could not use."""
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "auth.json").write_text('{"tokens": {"refresh_token": "made-up"}}')
+    if request.param == "auth.lock":
+        (home / "auth.lock").mkdir()
+    target = tmp_path / "eval-home"
+    if request.param == "auth.json":
+        target.mkdir()
+        (target / "auth.json").touch()
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    with pytest.raises(evals.CodexLoginLinkError, match=request.param) as stopped:
+        evals._prepare_codex_eval_home(target)
+    return str(stopped.value)
+
+
+def test_runner_reads_a_codex_stop_at_the_start_of_a_line_only(
+    runner, tmp_path, codex_stop
+):
+    console = tmp_path / "console.log"
+    console.write_text(f"finding: {codex_stop}\n")
+    assert runner.rate_auth_signals(tmp_path) == []
+    console.write_text(f"Runner: codex\n{codex_stop}\n")
+    assert runner.rate_auth_signals(tmp_path) == ["codex was not started"]
+
+
+def test_a_codex_stop_is_not_a_measurement(
+    runner, reference, tmp_path, monkeypatch, codex_stop
+):
+    """The run stops, keeps no measured attempt, and a resume runs the unit again."""
+    args, _ = _attempt_args(runner, tmp_path, None)
+    run_dir = Path(args.run_dir)
+    run_dir.mkdir()
+    state = {
+        "encoder_version": "0.2.2495",
+        "encoder_commit": "a" * 40,
+        "codex_bin_sha256": reference.pins["runner"]["cli_sha256"],
+        "engine_commit": reference.pins["rules_engine"]["commit"],
+        "policy_commit": reference.pins["policy"]["commit"],
+        "reference_sha256": reference.sha256,
+        "suite_manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+    }
+    (run_dir / "freeze.json").write_text(
+        json.dumps({"run_id": "reference-test", "state": state})
+    )
+    monkeypatch.setattr(runner, "current_state", lambda _args, _pins: state)
+    monkeypatch.setattr(runner, "subscription_check", lambda _args: None)
+    monkeypatch.setattr(
+        runner, "queue_check", lambda _a: {"queue_processes": 0, "queue_mode": "idle"}
+    )
+    monkeypatch.setattr(runner.signal, "signal", lambda *_args: None)
+    started = []
+    real = subprocess.Popen
+
+    @hides_environment
+    def fake(cmd, *a, **kw):
+        if any(str(part).endswith("wrapper.py") for part in cmd):
+            started.append(cmd[cmd.index("encode") + 1])
+            # The wrapper dumps its empty result list when the encode stops.
+            script = 'echo "[]" > eval-results.json; echo "$1" >&2; exit 1'
+            cmd = ["/bin/sh", "-c", script, "sh", codex_stop]
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", fake)
+    first, second = reference.citations[:2]
+    argv = ["run", "--runtime", args.runtime, "--run-dir", args.run_dir]
+    argv += ["--corpus", "c", "--engine", "e", "--policy-repo", "p"]
+    argv += ["--tmp-root", args.tmp_root, "--only", f"{first},{second}"]
+
+    assert runner.main(argv) == 3
+    assert started == [first]
+    assert list((run_dir / "attempts").iterdir()) == []
+    assert runner.main(argv) == 3
+    assert started == [first, first]
+
+    texts = {c: f"text of {c}" for c in reference.citations}
+    run = build_run(run_dir, reference, MANIFEST, texts)
+    outcome = {o.citation: o for o in run.outcomes}[first]
+    assert outcome.status == "infra" and outcome.correct is None
+    assert outcome.infra_attempts == 2
+    exits = [r["exit"] for r in run.records if r["kind"] == "attempt"]
+    assert [e["infra_kind"] for e in exits] == ["setup", "setup"]
 
 
 def test_runner_prepare_policy_is_deterministic(runner, tmp_path):

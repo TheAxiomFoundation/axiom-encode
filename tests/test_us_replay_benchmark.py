@@ -127,6 +127,10 @@ SECTION_ENTRY_FIXTURE_ALLOWANCE = 64 * 1024
 # that numeric recall refused.
 YEAR_LABEL_FIXTURE = "local-usda-snap-fy2026-income-standards-year-label-20261217"
 YEAR_LABEL_FIXTURE_ALLOWANCE = 64 * 1024
+# The household-size row label with a spaced dash, `1 – 2 $25`, that the
+# formula-branch check read as subtraction.
+SIZE_RANGE_FIXTURE = "local-usda-snap-fy2027-cola-household-size-range-20261222"
+SIZE_RANGE_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -139,6 +143,7 @@ MAX_FIXTURE_BYTES = (
     + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
     + SECTION_ENTRY_FIXTURE_ALLOWANCE
     + YEAR_LABEL_FIXTURE_ALLOWANCE
+    + SIZE_RANGE_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -417,6 +422,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert YEAR_LABEL_FIXTURE_ALLOWANCE == (
         (year_label_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    size_range_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SIZE_RANGE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < size_range_bytes <= SIZE_RANGE_FIXTURE_ALLOWANCE
+    assert SIZE_RANGE_FIXTURE_ALLOWANCE == (
+        (size_range_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -429,6 +443,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - counterfactual_if_bytes
         - section_entry_bytes
         - year_label_bytes
+        - size_range_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
