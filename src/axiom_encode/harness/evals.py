@@ -7384,11 +7384,11 @@ def prepare_eval_workspace(
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
+    ``surrounding_context`` is the text around this unit that can decide how
+    it applies; an empty one leaves the workspace unchanged.
 
     ``context_import_probe`` turns on the context import guard (see
     `_context_import_exclusions`); without it the workspace is unchanged.
-    ``surrounding_context`` is the text around this unit that can decide how
-    it applies; an empty one leaves the workspace unchanged.
     """
     if producer_review_guidance is not None:
         if review_findings_paths:
