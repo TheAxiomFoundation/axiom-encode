@@ -553,10 +553,13 @@ def test_known_bad_a_short_row_is_covered_only_as_a_whole_clause():
         found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
         assert found.states["us/statute/1/s/1"] == SHORT_UNIT, row
     held = [
-        ("(a) In general.\u2014 The rate is 10 percent.", "The rate is 10 percent."),
+        (
+            "(a) In general.\u2014 (1) The rate is 10 percent.",
+            "The rate is 10 percent.",
+        ),
         ("(1) the income is low; or (2) the person is aged.", "the income is low; or"),
-        ("(1) the income is low, or (1) the person is aged.", "the person is aged."),
-        ("The rate is 10 percent", "The rate is 10 percent"),  # the unit text ends
+        ("(2) the income is low, or (1) the person is aged.", "the person is aged."),
+        ("(1) The rate is 10 percent", "The rate is 10 percent"),  # the unit text ends
     ]
     for unit, row in held:
         text = {"us/statute/1/s": before + unit, "us/statute/1/s/1": row}
@@ -567,10 +570,10 @@ def test_known_bad_a_short_row_is_covered_only_as_a_whole_clause():
 def test_known_bad_one_place_covers_two_rows_only_when_one_is_above_the_other():
     after = " And the rest of the section goes on for a long time" * 4
     text = {
-        "us/statute/1/s": "(1) In general.\u2014 The limit is $2,000."
+        "us/statute/1/s": "(1) In general.\u2014 (A) The limit is $2,000."
         " (3) The floor is $50." + after,
         "us/statute/1/s/3": "The floor is $50.",  # a place of its own
-        "us/statute/1/s/1": "In general.\u2014 The limit is $2,000.",
+        "us/statute/1/s/1": "In general.\u2014 (A) The limit is $2,000.",
         "us/statute/1/s/1/A": "The limit is $2,000.",  # a part of the row above it
         "us/statute/1/s/2": "The limit is $2,000.",  # no second place in the unit
     }
@@ -586,7 +589,7 @@ def test_known_bad_one_place_covers_two_rows_only_when_one_is_above_the_other():
 
 def test_the_unit_above_a_short_row_is_the_highest_row_inside_the_limits():
     text = {
-        "us/statute/1/s": "(1) " + _rule(40, "top") + " The rate is 10 percent.",
+        "us/statute/1/s": "(1) " + _rule(40, "top") + " (A) The rate is 10 percent.",
         "us/statute/1/s/1": _rule(40, "low"),  # a row inside the limits, covered
         "us/statute/1/s/1/A": "The rate is 10 percent.",
     }
@@ -651,7 +654,9 @@ def _long_row(before: str, between: str = "", after: str = "") -> str:
 
 def test_a_long_row_gives_its_place_only_when_no_text_of_its_own_is_left():
     assert _long_row("") == SPLIT_PARENT
-    assert _long_row("(a)") == SPLIT_PARENT  # a paragraph mark is not text
+    assert _long_row("(s)") == SPLIT_PARENT  # its own paragraph mark is not text
+    assert _long_row("(30)") != SPLIT_PARENT and _long_row("", "+") != SPLIT_PARENT
+    assert _long_row("", "%") != SPLIT_PARENT and _long_row("", ";") == SPLIT_PARENT
     # known bad: a lead-in and a heading held rules and left the total
     for before in (
         "For purposes of this section\u2014",
@@ -753,6 +758,14 @@ def test_the_rules_take_little_time_on_long_lists():
     start = time.perf_counter()
     assert not is_act_page("Items " + "I, " * 40 + "I are counted.")
     assert not is_act_page("Title civil is repealed.")
+    romans = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"] * 4
+    marks = ", ".join(f"({mark})" for mark in romans)
+    assert not is_act_page(f"Clauses {marks} of paragraph (2) apply to a household.")
+    form = {
+        "us/statute/1/f": "(X) " * 60 + _rule(30, "form"),
+        "us/statute/1/f/1": "form0",
+    }
+    encode_units(_texts(form), ["us/statute/1/f"], text=form)
     same = _rule(3, "same")
     text = {"us/statute/1/s": " ".join([same] * 1500)}
     text.update({f"us/statute/1/s/{n}": same for n in range(1500)})

@@ -45,8 +45,9 @@ A short row never leaves the total without proof (decided 2026-12-22): it is
 ``covered`` only when ``text`` gives its full text and the full text of the
 unit above it, and the text of that unit contains the text of the short row as a whole
 clause (white space runs count as one space). The match starts the unit text
-or follows ".", ";", ":" or a long dash, with paragraph marks such as "(1)"
-allowed between. It ends with one of those marks, or at the end of the unit
+or follows ".", ";", ":" or a long dash (or ", or" / "; and" in a list), and
+the paragraph mark of the short row itself, such as "(1)", stands directly
+before the place or starts the text of the row. It ends with one of those marks, or at the end of the unit
 text, or right before a paragraph mark. No "." joins it to more of a number.
 One place in the unit text covers one short row: a second row needs a place of
 its own, unless one of the two rows is above the other. A short row with no
@@ -133,7 +134,8 @@ _PART = (
     r"titles?|divisions?|subdivisions?|items?)"
 )
 # a paragraph mark: "(a)", "(2)", "(iv)", "(AA)"; a word or an amount is not one
-_MARK = r"\((?:\d{1,3}|[A-Za-z]{1,2}|[ivxlc]{1,6}|[IVXLC]{1,6})\)"
+# (each text matches one alternative only, so a failed match takes linear time)
+_MARK = r"\((?:\d{1,3}|[A-Za-z]{1,2}|(?-i:[ivxlc]{3,6}|[IVXLC]{3,6}))\)"
 # the name of a part is a number, one letter, a roman numeral or marks: no word
 _NAME = (
     rf"(?:\d+[A-Za-z]?(?:[.\-]\d+[A-Za-z]?)*|(?-i:[IVXLC]{{2,}})|[A-Za-z])(?:{_MARK})*"
@@ -190,8 +192,10 @@ def _opens(lead: str, touches: bool, needle: str, row: str) -> bool:
     if not found:
         return False
     marks = re.findall(_MARK, found.group("marks") or found.group("listed") or "")
-    # a paragraph mark before the place is the mark of this row, not a citation
-    if marks and marks[-1][1:-1] != row.rsplit("/", 1)[-1]:
+    # the place is the place of this row: its own paragraph mark stands directly
+    # before the place or starts its text
+    own = "(" + row.rsplit("/", 1)[-1] + ")"
+    if not (marks[-1:] == [own] or needle.startswith(own)):
         return False
     if lead[-1:] in ".:" and touches:  # "10:30", "12.5", ".50"
         return False
@@ -238,11 +242,13 @@ def _any_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | Non
 
 
 UNPROVEN_HEADING_WORDS = 12
-_EDGE_MARKS = re.compile(rf"^(?:\s*{_MARK})+|(?:{_MARK}\s*)+$")
 
 
 def _residue(
-    parent: str, children: list[tuple[str, str]], short: set[str] = frozenset()
+    parent: str,
+    children: list[tuple[str, str]],
+    short: set[str] = frozenset(),
+    parent_row: str = "",
 ) -> list[tuple[str, str]]:
     """The text of ``parent`` outside its child texts, in pieces.
 
@@ -252,8 +258,10 @@ def _residue(
     text starts with the mark, or the mark stands directly before it. A piece
     comes with the row whose text
     stands directly after it ("" for the piece after the last child).
-    Paragraph marks are taken out of the pieces.
+    Paragraph marks of the long row and of the next row are taken out at the
+    ends of a piece.
     """
+    parent_marks = {"(" + part + ")" for part in parent_row.split("/")[2:]}
     taken: list[tuple[int, int, str]] = []
     resume: dict[str, int] = {}  # where the search for an equal text goes on
     for row, child in sorted(children, key=lambda item: len(item[1]), reverse=True):
@@ -264,7 +272,7 @@ def _residue(
             marked = (
                 row not in short
                 or child.startswith(mark)
-                or parent[:at].rstrip().endswith(mark)
+                or parent[max(0, at - len(mark) - 1) : at].rstrip().endswith(mark)
             )
             if marked and all(end <= a or b <= at for a, b, _ in taken):
                 taken.append((at, end, row))
@@ -278,16 +286,37 @@ def _residue(
     pieces.append((parent[last:], ""))
     # a paragraph mark stands at the start of a piece or directly before a row;
     # brackets inside a piece, such as "thirty (30) days", are text
-    return [(_spaced(_EDGE_MARKS.sub(" ", piece)), row) for piece, row in pieces]
+    return [(_own_marks_off(piece, parent_marks, row), row) for piece, row in pieces]
+
+
+def _own_marks_off(piece: str, parent_marks: set[str], row: str) -> str:
+    """``piece`` without the paragraph marks at its ends that name a known row.
+
+    Such a mark is a mark of the long row itself, of a row above it, or of
+    the row that stands after the piece.
+    Any other text in brackets, such as "(30)" or "(blind)", is text.
+    """
+    known = set(parent_marks)
+    if row:
+        known |= {"(" + part + ")" for part in row.split("/")[2:]}
+    words = piece.split()
+    while words and words[0] in known:
+        words.pop(0)
+    while words and words[-1] in known:
+        words.pop()
+    return " ".join(words)
 
 
 def _has_text(piece: str) -> bool:
-    return any(char.isalnum() for char in piece)
+    """Any sign but white space and plain punctuation is text ("%", "+", "$")."""
+    return any(not char.isspace() and char not in ".,;:\u2014" for char in piece)
 
 
-def _parent_state(parent: str, children: list[tuple[str, str]], short: set[str]) -> str:
+def _parent_state(
+    parent: str, children: list[tuple[str, str]], short: set[str], row: str
+) -> str:
     """The state of a long row, from its text outside the rows under it."""
-    pieces = _residue(parent, children, short)
+    pieces = _residue(parent, children, short, row)
     if len(pieces) < 2:  # no row under it has a place in its text
         return NEEDS_SPLIT
     left = [(piece, row) for piece, row in pieces if _has_text(piece)]
@@ -476,6 +505,7 @@ def encode_units(
             _spaced(body),
             [(child, _spaced(part)) for child, part in parts if part],
             {child for child, _ in parts if corpus.chars[child] < limits.floor},
+            row,
         )
 
     taken: dict[str, list[Span]] = {}  # places of a unit text in use
