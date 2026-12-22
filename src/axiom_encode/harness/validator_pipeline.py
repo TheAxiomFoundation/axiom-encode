@@ -167,6 +167,10 @@ from axiom_encode.harness.coverage_exemptions import (
     has_reviewed_repeal,
 )
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.running_header_witness import (
+    corpus_document_pages,
+    document_pages_scope,
+)
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
@@ -636,13 +640,18 @@ def _rulespec_resolution_cache_scope() -> Iterator[_RuleSpecResolutionCache]:
 def _authoritative_corpus_scope(
     release: LocalCorpusRelease,
 ) -> Iterator[LocalCorpusRelease]:
-    """Restrict corpus lookups to one named local release for the whole scope."""
+    """Restrict corpus lookups to one named local release for the whole scope.
+
+    The same release supplies the other pages of a page unit's document to the
+    running header witness (`running_header_witness`).
+    """
 
     if not isinstance(release, LocalCorpusRelease):
         raise TypeError("release must be a validated LocalCorpusRelease")
     token = _AUTHORITATIVE_CORPUS_RELEASE.set(release)
     try:
-        yield release
+        with document_pages_scope(corpus_document_pages(release)):
+            yield release
     finally:
         _AUTHORITATIVE_CORPUS_RELEASE.reset(token)
 

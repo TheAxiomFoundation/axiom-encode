@@ -1,3 +1,16 @@
+## 0.2.2496
+
+- Make the contributor dry run read the queue without claiming (#2780)
+
+## 0.2.2495
+
+- Release form codes, clock ranges, worksheet references and letterheads from numeric recall by structure (#2775)
+
+## 0.2.2494
+
+- Read independent table rows as exception pairs; read "at least an average of N" with a rate as a bound (#2768)
+- Prove running page headers and footers against the document's other pages (#2757)
+
 ## 0.2.2493
 
 - Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)

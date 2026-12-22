@@ -110,7 +110,7 @@ export AXIOM_ENCODE_CONTRIBUTOR_CONFIG=~/.config/axiom-encode/contributor.toml
 git -C <axiom-encode> pull
 git -C ~/axiom-kit/rulespec-us fetch origin main && git -C ~/axiom-kit/rulespec-us checkout --detach origin/main
 uv run axiom-encode contributor preflight     # checks only
-uv run axiom-encode contributor run --dry-run # one batch, no model call
+uv run axiom-encode contributor run --dry-run # one batch, no model call, no queue write
 uv run axiom-encode contributor run           # the one command
 ```
 

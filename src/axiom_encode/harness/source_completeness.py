@@ -104,6 +104,7 @@ from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
+    RULE_SIBLING_PAGE_HEADER,
     StructuralLabelDischarge,
     digit_joiner_records,
     discharge_covering,
@@ -127,6 +128,10 @@ from axiom_encode.harness.reporting_route_evidence import certify_reporting_rout
 from axiom_encode.harness.reviewed_alternative_lists import (
     ReviewedAlternativeList,
     reviewed_alternative_lists_for,
+)
+from axiom_encode.harness.running_header_witness import (
+    numeric_date_spans,
+    token_occurrences,
 )
 from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
@@ -764,16 +769,18 @@ _US_ADMINISTRATIVE_PROSE_SCOPE: contextvars.ContextVar[bool] = contextvars.Conte
 _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_US_ADMINISTRATIVE_WORD_PROSE", default=False
 )
-# The proven running header line of the unit under analysis, or None. A page
-# unit of a document with a recorded header grammar prints one header line at
-# the top of the page (`10/24 VOLUME V, PART II, PAGE 12`); its `MM/YY` is a
-# revision date, not a division. `_proven_running_header_scope` sets the line
-# only when numeric recall's `running-header/document-page-line` rule proves
-# it for the whole unit and the line's text occurs nowhere else in the unit.
-# The arithmetic masker then blanks that line wherever it stands as a whole
-# line, so a clause, a proof excerpt and the whole unit read alike.
-_PROVEN_RUNNING_HEADER_LINE: contextvars.ContextVar[str | None] = (
-    contextvars.ContextVar("_PROVEN_RUNNING_HEADER_LINE", default=None)
+# The proven running header and footer items of the unit under analysis, as
+# (text, kind) pairs. A page unit prints a header at the top of the page (`10/24
+# VOLUME V, PART II, PAGE 12`, `ITEM 900 12 of 37 ... 5-1-2026`) and may print a
+# footer; their `MM/YY` and dashes are typography, not a division or a
+# subtraction. `_proven_running_header_scope` sets the items that numeric
+# recall's running-header rules prove for the whole unit (the recorded
+# grammar, or the sibling-page witness) and whose text occurs once in the unit.
+# The arithmetic masker then blanks each item where it stands (a whole line, or
+# a head token at the start of a line), so a clause, a proof excerpt and the
+# whole unit read alike.
+_PROVEN_RUNNING_HEADER_ITEMS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = (
+    contextvars.ContextVar("_PROVEN_RUNNING_HEADER_ITEMS", default=())
 )
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
@@ -4463,6 +4470,24 @@ _US_STREET_ADDRESS_NUMERIC_RECALL = re.compile(
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
     r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
     rf"\s+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
+)
+# The same address set as a letterhead block (US sources): the house number
+# opens its line, the street stays on that line, and the `City, ST 12345` line
+# follows on one of the next two lines (`5600 Cox Road\n\nGlen Allen, VA
+# 23060`). An amount that ends a line before a block of capitalized words is
+# not a house number: the number must open its own line.
+_US_STREET_ADDRESS_LINE_NUMERIC_RECALL = re.compile(
+    r"(?m)^[ \t]*(?P<house>\d{1,6})"
+    r"[ \t]+[A-Z][A-Za-z.'’-]*(?:[ \t]+[A-Z][A-Za-z.'’-]*){0,4}[ \t]+"
+    r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|Center|Drive|Dr\.?|Lane|Ln\.?|Parkway|"
+    r"Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
+    r"(?:,?[ \t]+[NS]\.?[EW]\.?(?![\w'’-]))?"
+    r"(?:,[ \t]*(?:Suite|Ste\.?|Room|Rm\.?)[ \t]+(?=[A-Z]*\d)[A-Z\d]{1,6}"
+    r"(?:-\d{1,6})?(?![\w'’-]))?"
+    r"[ \t]*(?:\r?\n[ \t]*){1,2}[A-Za-z .'-]+,[ \t]*"
+    r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
+    r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
+    rf"[ \t]+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
 )
 _US_STREET_ADDRESS_CURRENCY_PREFIX = re.compile(r"(?:[$¢£¥€₹₩]|\b(?i:usd))\Z")
 
@@ -9456,31 +9481,34 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
-    """Spans of the proven running header text where it stands as a whole line.
+    """Spans of the proven running header items where each stands in place.
 
     The match is by text, not by position: any text read in the scope (the
-    unit, a clause, a proof excerpt) has the line blanked where it is a whole
-    line. The scope proves the text only when it occurs once in the unit, so in
-    a part of the unit the match is the proven line. A line with the same text
-    elsewhere is the same page header. A header form that is not a whole line
-    keeps its reading.
+    unit, a clause, a proof excerpt) has an item blanked where it stands as a
+    whole line (a line item) or at the start of a line before more text (a
+    head token). The scope proves an item only when its text occurs once in
+    the unit, so in a part of the unit the match is the proven item. A header
+    form that does not stand in place keeps its reading.
     """
 
-    header = _PROVEN_RUNNING_HEADER_LINE.get()
-    if not header or header not in source_text:
-        return []
-    return [
-        match.span("header")
-        for match in re.finditer(
-            rf"^[ \t]*(?P<header>{re.escape(header)})[ \t]*$",
-            source_text,
-            flags=re.MULTILINE,
+    spans: list[tuple[int, int]] = []
+    for header, kind in _PROVEN_RUNNING_HEADER_ITEMS.get():
+        if not header or header not in source_text:
+            continue
+        tail = r"[ \t]*$" if kind == "line" else r"(?=[ \t]+[^ \t\n])"
+        spans.extend(
+            match.span("header")
+            for match in re.finditer(
+                rf"^[ \t]*(?P<header>{re.escape(header)}){tail}",
+                source_text,
+                flags=re.MULTILINE,
+            )
         )
-    ]
+    return sorted(spans)
 
 
 def _without_proven_running_header_line(source_text: str) -> str:
-    """Blank the proven header line with spaces before a text rewrite.
+    """Blank the proven header items with spaces before a text rewrite.
 
     `authoritative_numeric_recall_text` rewrites page labels, so the masker
     after it would no longer find the header text. Spaces in place of a whole
@@ -9501,29 +9529,63 @@ def _without_proven_running_header_line(source_text: str) -> str:
 def _proven_running_header_scope(
     corpus_citation_path: str, unit_source_text: str
 ) -> Iterator[None]:
-    """Read the unit's proven running header line as typography, not arithmetic.
+    """Read the unit's proven running header items as typography, not arithmetic.
 
-    The proof is numeric recall's `running-header/document-page-line` rule
-    over the whole unit: a page unit of a document with a recorded header
-    grammar, one whole header line at the top of the page, and exactly one
-    such line. The line's text must also occur nowhere else in the unit.
-    Without that proof nothing changes.
+    The proof is numeric recall's running-header rules over the whole unit
+    (`running_header_discharges`): the recorded grammar of a document's page
+    line, or the sibling-page witness of `running_header_witness`. Each item's
+    text must also occur once in the unit. A sibling-page item that reads as
+    arithmetic once its page counter runs and its numeric dates are blanked
+    (``Line 3 = line 1 - line 2 Page 4 of 9``), or that states an operation
+    in words (``divided by 12``), keeps its reading. Without that proof nothing
+    changes.
+
+    The proof reads the stripped unit text, as numeric recall does.
     """
 
-    header: str | None = None
-    discharges = running_header_discharges(
-        unit_source_text, corpus_citation_path=corpus_citation_path
-    )
-    if len(discharges) == 1:
-        start, end = discharges[0].span
-        text = unit_source_text[start:end]
-        if text and unit_source_text.count(text) == 1:
-            header = text
-    token = _PROVEN_RUNNING_HEADER_LINE.set(header)
+    unit_source_text = unit_source_text.strip()
+    items: list[tuple[str, str]] = []
+    if "\r" not in unit_source_text:
+        released: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        for discharge in running_header_discharges(
+            unit_source_text, corpus_citation_path=corpus_citation_path
+        ):
+            runs = released.setdefault(discharge.matched, [])
+            if discharge.rule == RULE_SIBLING_PAGE_HEADER:
+                runs.append(discharge.span)
+        for (start, end), runs in sorted(released.items()):
+            text = unit_source_text[start:end]
+            if runs:
+                blanked = list(text)
+                for run_start, run_end in (
+                    *((a - start, b - start) for a, b in runs),
+                    *numeric_date_spans(text),
+                ):
+                    blanked[run_start:run_end] = " " * (run_end - run_start)
+                blanked_text = "".join(blanked)
+                # Words alone: every number group of the item is blanked.
+                words = re.sub(
+                    r"[0-9]+(?:[-/.][0-9]+)*",
+                    lambda match: " " * len(match.group()),
+                    text,
+                )
+                if _has_substantive_arithmetic_expression(
+                    blanked_text
+                ) or _formula_operation_kinds(words):
+                    continue
+            line_start = unit_source_text.rfind("\n", 0, start) + 1
+            line_end = unit_source_text.find("\n", end)
+            line = unit_source_text[
+                line_start : len(unit_source_text) if line_end < 0 else line_end
+            ]
+            kind = "line" if line.strip(" \t") == text else "head"
+            if text and token_occurrences(unit_source_text, text) == 1:
+                items.append((text, kind))
+    token = _PROVEN_RUNNING_HEADER_ITEMS.set(tuple(items))
     try:
         yield
     finally:
-        _PROVEN_RUNNING_HEADER_LINE.reset(token)
+        _PROVEN_RUNNING_HEADER_ITEMS.reset(token)
 
 
 def _has_substantive_arithmetic_expression(source_text: str) -> bool:
@@ -10682,6 +10744,7 @@ def _analyze_rulespec_payload(
                     },
                 },
                 local_rules=named_rules,
+                module_imports_nothing=_module_imports_nothing(payload),
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
                 formula_branches=formula_branches,
@@ -22134,6 +22197,30 @@ def _us_manual_page_role_spans(
 #       number, the first two of a five-digit number) and M is greater than
 #       N. A range of another section's numbers keeps its demand. The
 #       tokenizer already reads `<PROG> <N>` as a reference.
+# 9. Labeled form number (US): a line that holds only `FORM NUMBER`, a dash or
+#    colon and a numeric form code `<3 digits>-<2 digits>-<2 to 4 digits>`
+#    with an optional capital suffix (`FORM NUMBER - 032-03-0419`, `032-03-
+#    729B`). Every digit of the code is released. The same code in a
+#    sentence keeps its demand.
+# 10. Form revision stamp (US): a numeric form code with a two-digit edition
+#    and a language tag, then the revision month and year in parentheses
+#    (`032-03-0388-05-eng (7/13)`, `032-02-0089-08-eng (1/12)`, `... (09.2024)`).
+#    The tag is `eng` or `spa`; the month is 1 to 12. Every digit of the
+#    stamp is released. A code without the tag or without the dated
+#    parenthesis keeps its demand.
+# 11. Clock-time range (US): two clock times joined by `to`, `until`,
+#    `through` or a dash, each an hour 1 to 12 with optional `:MM` minutes and
+#    `a.m.` or `p.m.` (`from 8:15 a.m. to 5:00 p.m.`). The digits of both
+#    times are released. A single clock time (a deadline) keeps its demand.
+# 12. Worksheet line reference (US): `(<N> minus|plus|times <M>)` inside the
+#    text of a numbered line `<K>.` that opens a line, when every label 1..K
+#    opens its own line in text order before it, N and M are two different
+#    labels below K (`3. Difference (1 minus 2)`). N and M are released; the
+#    line labels themselves are not touched by this shape.
+# 13. Manual part cross-reference continuation (US manual): `Part
+#    <ROMAN>.<LETTER>.<N>` then `and` or `or` and a bare item number M greater
+#    than N (`Part XII.A.5 and 9`). M is released when no unit word, `%` or
+#    amount follows it.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
@@ -22285,6 +22372,33 @@ _US_TENNESSEE_RULE_NUMBER = re.compile(
 )
 _US_TENNESSEE_REGULATION_PATH = re.compile(
     r"us-tn/regulation/(?P<chapter>[0-9]{4}-[0-9]{2})/(?P<part>[0-9]{2})/"
+)
+_US_LABELED_FORM_NUMBER = re.compile(
+    r"(?m)^[ \t]*FORM[ \t]+NUMBER[ \t]*[-–—:][ \t]*"
+    r"(?P<code>[0-9]{3}-[0-9]{2}-[0-9]{2,4}[A-Z]?)[ \t\r]*$"
+)
+_US_FORM_REVISION_STAMP = re.compile(
+    r"(?<![\w.,/‐-―−-])"
+    r"(?P<stamp>[0-9]{3}-[0-9]{2}-[0-9]{3,4}[A-Z]?-[0-9]{2}-(?:eng|spa)"
+    r"[ \t]*\((?:0?[1-9]|1[0-2])[/.](?:[0-9]{2}|(?:19|20)[0-9]{2})\))"
+    r"(?![\w])"
+)
+_US_CLOCK_TIME = (
+    r"(?:1[0-2]|0?[1-9])(?::[0-5][0-9])?[ \t]*(?:[ap]\.[ \t]?m\.|[AP]\.?M\.?)"
+)
+_US_CLOCK_TIME_RANGE = re.compile(
+    rf"(?<![\w.,:$/‐-―−-])(?P<first>{_US_CLOCK_TIME})"
+    r"[ \t]+(?:to|until|through|-|–|—)[ \t]+"
+    rf"(?P<second>{_US_CLOCK_TIME})(?![\w])"
+)
+_US_WORKSHEET_LINE = re.compile(r"(?m)^[ \t]*(?P<label>[1-9][0-9]?)\.[ \t]+[^\n]*$")
+_US_WORKSHEET_LINE_REFERENCE = re.compile(
+    r"\((?P<first>[1-9][0-9]?)[ \t]+(?:minus|plus|times)[ \t]+"
+    r"(?P<second>[1-9][0-9]?)\)"
+)
+_US_MANUAL_PART_REFERENCE_CONTINUATION = re.compile(
+    r"(?<![\w.])Part[ \t]+[IVXL]{1,6}\.[A-Z]\.(?P<first>[1-9][0-9]?)"
+    r"[ \t]+(?:and|or)[ \t]+(?P<number>[1-9][0-9]?)(?![\w,])"
 )
 _US_OWN_SECTION_PATH_ITEM = re.compile(
     r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
@@ -22734,7 +22848,145 @@ def _us_numeric_locator_shape_spans(
         taken = {span for spans in shapes.values() for span in spans}
         for name, spans in _us_manual_section_page_spans(text).items():
             shapes[name] = [span for span in spans if span not in taken]
+    shapes.update(_us_form_and_worksheet_shape_spans(text, corpus_citation_path))
     return {name: tuple(spans) for name, spans in shapes.items() if spans}
+
+
+def _digit_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The runs of ASCII digits in `text[start:end]`."""
+
+    return [
+        (start + match.start(), start + match.end())
+        for match in re.finditer(r"[0-9]+", text[start:end])
+    ]
+
+
+_US_LETTERHEAD_OPERATOR_WORD_BEFORE = re.compile(
+    r"(?<![A-Za-z])(?:plus|minus|times)\Z", flags=re.IGNORECASE
+)
+
+
+def _us_letterhead_continues_amount(text: str, start: int) -> bool:
+    """Whether the number at `start` continues an amount from the line above.
+
+    The last character before it (across white space) is a digit, a binding
+    character (`_us_locator_binding_character`: a currency sign, sign,
+    operator or dash), or a comma or period directly after a digit (`$1,`
+    then `500 Cox Road`), or the line above ends in `plus`, `minus` or
+    `times`. Inspection walks back without copying a prefix of the text.
+    """
+
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    if index < 0:
+        return False
+    last = text[index]
+    if last.isdigit() or _us_locator_binding_character(last):
+        return True
+    if last in ",." and index > 0 and text[index - 1].isdigit():
+        return True
+    return (
+        _US_LETTERHEAD_OPERATOR_WORD_BEFORE.search(text, max(0, index - 5), index + 1)
+        is not None
+    )
+
+
+def _us_street_address_line_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The digits of each letterhead street address of a US source.
+
+    Read on the unmasked source, so a deletion of other text can never put a
+    number at the start of a line. A house number after a currency sign or
+    `USD` (across white space), or one that continues an amount from the line
+    above (`_us_letterhead_continues_amount`), keeps its demand.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    spans: list[tuple[int, int]] = []
+    for match in _US_STREET_ADDRESS_LINE_NUMERIC_RECALL.finditer(text):
+        if _us_street_address_or_amount(match) == match.group(0):
+            continue
+        if _us_letterhead_continues_amount(text, match.start("house")):
+            continue
+        spans.extend(_digit_run_spans(text, *match.span()))
+    return tuple(spans)
+
+
+def _us_form_revision_stamp_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Shape 10: the digits of each form revision stamp of a US source.
+
+    Read on the unmasked source: the manual revision-stamp mask may already
+    have blanked the dated parenthesis, which is part of the proof.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    return tuple(
+        span
+        for match in _US_FORM_REVISION_STAMP.finditer(text)
+        for span in _digit_run_spans(text, *match.span("stamp"))
+    )
+
+
+def _us_worksheet_reference_spans(text: str) -> list[tuple[int, int]]:
+    """Shape 12: line references of a worksheet whose lines 1..K are proven."""
+
+    lines = list(_US_WORKSHEET_LINE.finditer(text))
+    spans: list[tuple[int, int]] = []
+    for index, line in enumerate(lines):
+        label = int(line["label"])
+        first_row = index - label + 1
+        if first_row < 0 or [
+            int(item["label"]) for item in lines[first_row : index + 1]
+        ] != list(range(1, label + 1)):
+            continue
+        for reference in _US_WORKSHEET_LINE_REFERENCE.finditer(
+            text, line.end("label"), line.end()
+        ):
+            first, second = int(reference["first"]), int(reference["second"])
+            if (
+                first != second
+                and first < label
+                and second < label
+                and not _us_locator_is_bound(text, reference.start(), reference.end())
+            ):
+                spans.extend((reference.span("first"), reference.span("second")))
+    return spans
+
+
+def _us_form_and_worksheet_shape_spans(
+    text: str, corpus_citation_path: str
+) -> dict[str, list[tuple[int, int]]]:
+    """Shapes 9 and 11 to 13 (shape 10 is read on the unmasked source)."""
+
+    shapes: dict[str, list[tuple[int, int]]] = {
+        "labeled-form-number": [
+            span
+            for match in _US_LABELED_FORM_NUMBER.finditer(text)
+            for span in _digit_run_spans(text, *match.span("code"))
+        ],
+        "clock-time-range": [
+            span
+            for match in _US_CLOCK_TIME_RANGE.finditer(text)
+            if not _us_locator_is_bound(text, match.start(), match.end("first"))
+            for name in ("first", "second")
+            for span in _digit_run_spans(text, *match.span(name))
+        ],
+        "worksheet-line-reference": _us_worksheet_reference_spans(text),
+    }
+    if _is_us_manual_citation_path(corpus_citation_path):
+        shapes["part-reference-continuation"] = [
+            match.span("number")
+            for match in _US_MANUAL_PART_REFERENCE_CONTINUATION.finditer(text)
+            if int(match["number"]) > int(match["first"])
+            and not _us_locator_is_bound(text, match.start("number"), match.end())
+        ]
+    return shapes
 
 
 def _us_numeric_locator_spans(
@@ -24840,9 +25092,17 @@ def authoritative_numeric_recall_text(
 
     sub = re.sub if _source_map is None else _source_map.sub
     mask = _mask_numeric_spans if _source_map is None else _source_map.mask
+    form_revision_stamps = _us_form_revision_stamp_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    letterhead_addresses = _us_street_address_line_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    source_text = mask(source_text, form_revision_stamps)
+    source_text = mask(source_text, letterhead_addresses)
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(
@@ -31338,6 +31598,7 @@ def _companion_test_issues(
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
+    module_imports_nothing: bool = False,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
 
@@ -32079,25 +32340,37 @@ def _companion_test_issues(
                 )
             ),
         )
+        (
+            exception_row_asserted_by_rule,
+            exception_row_originals,
+            split_row_cases,
+        ) = _exception_row_witness_views(
+            principal_rules,
+            asserted_by_rule,
+            local_rules=local_rules or {},
+            input_declarations=input_declarations or {},
+            parameter_rules=parameter_rules,
+            module_imports_nothing=module_imports_nothing,
+        )
         row_allocation = (
             _RowExceptionAllocation(
-                row_asserted_by_rule,
-                row_case_originals,
+                exception_row_asserted_by_rule,
+                exception_row_originals,
                 {
                     witness
                     for witness in _toggled_formula_boolean_selectors(
                         principal_rules,
-                        asserted_by_rule=row_asserted_by_rule,
+                        asserted_by_rule=exception_row_asserted_by_rule,
                         formula_environment=formula_environment,
                         calendar_date_declarations=calendar_date_declarations,
                     )
                     if any(
-                        identity in row_case_originals
+                        identity in exception_row_originals
                         for identity in witness.case_pair_identity
                     )
                 },
             )
-            if row_case_originals
+            if exception_row_originals
             else None
         )
         student_exception_branches = tuple(
@@ -32561,7 +32834,9 @@ def _companion_test_issues(
                 f"case `{case.get('name') or '<unnamed>'}` output `{key}` "
                 f"({len(value)} rows)"
                 for case in cases
-                if isinstance(outputs := case.get("output"), dict)
+                # A split table was read row by row; its rows lack a pair.
+                if id(case) not in split_row_cases
+                and isinstance(outputs := case.get("output"), dict)
                 for key, value in outputs.items()
                 if str(key).rsplit("#", 1)[-1] in principal_rules
                 and isinstance(value, list)
@@ -43715,14 +43990,37 @@ _SPELLED_PARENTHETICAL_FIRST_GAP = re.compile(
     r"\(\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?",
     flags=re.IGNORECASE,
 )
+# "at least an average of 20 hours" bounds the average at 20. Only the
+# indefinite form is read: "the average of 3 prior years" is a mean over three
+# items, not a mean equal to 3.
+_FIRST_GAP_AVERAGE = r"an?\s+average\s+of\s+(?:\$\s*)?"
+# An average bound must be a rate: the number is followed by an optional unit
+# word and a period ("20 hours a week", "$500 per month", "80 hours monthly").
+# "An average of 3 prior months" counts months and states no bound at 3.
+_AVERAGE_BOUND_RATE = re.compile(
+    r"[ \t]*(?:[A-Za-z]+[ \t]+)?"
+    r"(?:(?:a|an|per|each|every)[ \t]+(?:day|week|month|quarter|year)"
+    r"|(?:daily|weekly|monthly|quarterly|annually|yearly))"
+    # The rate ends its phrase: punctuation, a line end, the text end, or a
+    # joined phrase ("20 hours a week and", "... a week or more").
+    r"(?=[ \t]*(?:[.,;:)]|\r?\n|$|(?:and|or|but)\b))",
+    flags=re.IGNORECASE,
+)
+_AVERAGE_GAP_START = re.compile(
+    r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?an?\s+average\s+of\b",
+    flags=re.IGNORECASE,
+)
 _FIRST_GAP_FILLER = re.compile(
-    r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?(?:(?:zu|bis)\s+)?"
+    r"\s*(?:(?:\$|€|£|usd|eur|gbp)\s*)?(?:"
+    rf"{_FIRST_GAP_AVERAGE}|"
+    r"(?:(?:zu|bis)\s+)?"
     r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?"
     r"(?:(?:a|an|the|einem?|einer|dem|der|das)\s+)?"
     r"(?:(?:zu\s+versteuernd\w*|maßgeblich\w*)\s+)?"
     r"(?:(?:einkommen|betrag|wert|income|amount|age)\s+)?"
     r"(?:(?:von|of)\s+)?"
-    r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?",
+    r"(?:(?:einschließlich|maximal|inklusive|including|maximum)\s+)?"
+    r")",
     flags=re.IGNORECASE,
 )
 # The raw text after the first amount of "von 500 Euro an": an optional unit,
@@ -44036,6 +44334,12 @@ def _formula_interval_from_text(
         spelled_parenthetical_gap = _SPELLED_PARENTHETICAL_FIRST_GAP.fullmatch(
             first_gap
         )
+        if (
+            _AVERAGE_GAP_START.match(first_gap)
+            and spelled_parenthetical_gap is None
+            and not _AVERAGE_BOUND_RATE.match(text[candidate_occurrences[0].end :])
+        ):
+            continue
         if spelled_parenthetical_gap is not None or _FIRST_GAP_FILLER.fullmatch(
             first_gap
         ):
@@ -49117,6 +49421,10 @@ _STATED_BOUND_NEGATION = re.compile(
 _STATED_BOUND_ALTERNATIVE = re.compile(
     r"\b(?:or|equals?|equal(?:ed|ing)|equivalent)\b", flags=re.IGNORECASE
 )
+# The words a bound phrase may have before its number: "the", or "an average
+# of" ("at least an average of 20 hours" bounds the average at 20). "The
+# average of 3 prior years" is a mean over three items and is not read.
+_STATED_BOUND_GAP = r"(?:an?\s+average\s+of\s+|the\s+)?"
 _StatedBound = tuple[float, str, bool]
 # Narrowing only (the bare noun "disregard", as in "the $35 disregard", is
 # not a negative effect): a clause with a negative effect ("are disregarded", "no
@@ -49172,8 +49480,17 @@ def _stated_bounds(
         values = (float(occurrence.value), *map(float, occurrence.alternative_values))
         before = text[max(0, occurrence.start - 48) : occurrence.start]
         after = text[occurrence.end : occurrence.end + 48]
-        if _STATED_BOUND_NEGATION.search(before[-32:]) or (
-            _STATED_BOUND_ALTERNATIVE.search(before[-32:])
+        # The negation window ends at the bound phrase, also when "an average
+        # of" sits between the phrase and the number. Those words hold no
+        # negation and no joined phrase, so dropping them only widens it.
+        window = re.sub(
+            r"\ban?\s+average\s+of\s+(\$?\s*)$",
+            r"\1",
+            before,
+            flags=re.IGNORECASE,
+        )[-32:]
+        if _STATED_BOUND_NEGATION.search(window) or (
+            _STATED_BOUND_ALTERNATIVE.search(window)
         ):
             continue
         is_dollar_amount = bool(re.search(r"\$\s*$", before)) or bool(
@@ -49183,7 +49500,9 @@ def _stated_bounds(
             relation
             for relation, pattern in _STATED_BOUND_BEFORE
             if re.search(
-                rf"\b(?:{pattern})\s+(?:the\s+)?\$?\s*$", before, flags=re.IGNORECASE
+                rf"\b(?:{pattern})\s+{_STATED_BOUND_GAP}\$?\s*$",
+                before,
+                flags=re.IGNORECASE,
             )
         } | {
             relation
@@ -49193,6 +49512,10 @@ def _stated_bounds(
             )
         }
         if len(relations) != 1:
+            continue
+        if re.search(
+            r"\ban?\s+average\s+of\s+\$?\s*$", before, flags=re.IGNORECASE
+        ) and not _AVERAGE_BOUND_RATE.match(after):
             continue
         relation = next(iter(relations))
         bounds.extend((value, relation, is_dollar_amount) for value in values)
@@ -52127,6 +52450,329 @@ def _sole_row_witness_views(
         name: [case if views[id(case)] is None else views[id(case)] for case in cases]
         for name, cases in asserted_by_rule.items()
     }, originals
+
+
+# Scalar calls the pinned engine lowers. Each reads only its own arguments;
+# aggregates such as `sum`, `count_where` and `len` are not here.
+_ROW_LOCAL_SCALAR_FUNCTIONS = frozenset({"min", "max", "floor", "ceil"})
+# Token kinds that cannot leave the row: names are checked one by one. A
+# relation read (`.`, `->`), an imported path, an assignment, or an entity or
+# amendment clause is not listed, so it stops the proof.
+_ROW_LOCAL_FORMULA_TOKENS = frozenset(
+    {
+        "IDENT",
+        "INT",
+        "FLOAT",
+        "STRING",
+        "DATE",
+        "TRUE",
+        "FALSE",
+        "AND",
+        "OR",
+        "NOT",
+        "IF",
+        "ELIF",
+        "ELSE",
+        "COLON",
+        "COMMA",
+        "LPAREN",
+        "RPAREN",
+        "LBRACKET",
+        "RBRACKET",
+        "PLUS",
+        "MINUS",
+        "STAR",
+        "SLASH",
+        "LT",
+        "GT",
+        "LE",
+        "GE",
+        "EQ",
+        "NE",
+        "EOF",
+    }
+)
+
+
+# Tokens of a constant parameter formula: literals and arithmetic on them.
+_CONSTANT_PARAMETER_TOKENS = frozenset(
+    {
+        "INT",
+        "FLOAT",
+        "STRING",
+        "TRUE",
+        "FALSE",
+        "PLUS",
+        "MINUS",
+        "STAR",
+        "SLASH",
+        "LPAREN",
+        "RPAREN",
+        "EOF",
+    }
+)
+
+
+def _parameter_is_constant(rule: Mapping[str, Any]) -> bool:
+    """A parameter without an entity whose versions are literals or tables.
+
+    The engine reads a parameter with an entity, or with a formula that names
+    other values, as a derived rule; such a parameter gives no row proof.
+    """
+
+    versions = rule.get("versions")
+    if "entity" in rule or not isinstance(versions, list) or not versions:
+        return False
+    for version in versions:
+        if not isinstance(version, Mapping):
+            return False
+        formula = version.get("formula")
+        if formula is None:
+            if not isinstance(version.get("values"), Mapping):
+                return False
+            continue
+        tokens = _rulespec_formula_tokens(str(formula))
+        if tokens is None or any(
+            token[0] not in _CONSTANT_PARAMETER_TOKENS for token in tokens
+        ):
+            return False
+    return True
+
+
+def _runner_row_entity_ids(entity: str, row: Mapping[str, Any], index: int) -> set[str]:
+    """The entity ids the companion runners can give a ``tables`` row.
+
+    ``index`` counts rows from 1, as the runners do. The runners spell the
+    ``<entity>_id`` key in two ways for unusual entity labels, so both are
+    kept; a row has one id per spelling.
+    """
+
+    camel = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", entity)
+    camel = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", camel)
+    spellings = {
+        re.sub(r"[^a-zA-Z0-9]+", "_", camel).strip("_").lower(),
+        camel.replace("-", "_").lower(),
+    }
+    ids: set[str] = set()
+    for snake in spellings:
+        for key in ("entity_id", "id", f"{snake}_id"):
+            if key in row:
+                ids.add(str(row[key]))
+                break
+        else:
+            ids.add(f"{snake}-{index}")
+    return ids
+
+
+def _rule_reads_only_its_row(
+    rule_name: str,
+    entity: str,
+    *,
+    local_rules: Mapping[str, Mapping[str, Any]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Prove that a rule's value for one table row reads only that row.
+
+    Every formula of the rule, and of each local derived rule it reaches, may
+    name only: a declared input of ``entity``, a local ``derived`` rule of
+    ``entity`` (checked the same way), or a parameter. Calls are limited to
+    scalar functions, and no relation, path, or aggregate is read. Anything
+    else (an imported name, another entity, an undeclared name, an untokenized
+    formula, a rule without a formula, a parameter that is not a constant)
+    gives no proof. Names resolve as the engine resolves them: parameter,
+    then derived rule, then input. The engine merges every rule of an imported
+    module, so a bare name could read an imported rule: the caller splits only
+    modules that import nothing.
+    """
+
+    pending = [rule_name]
+    visited: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        rule = local_rules.get(name)
+        if (
+            not isinstance(rule, Mapping)
+            or str(rule.get("kind") or "").strip().lower() != "derived"
+            or str(rule.get("entity") or "Case") != entity
+        ):
+            return False
+        versions = rule.get("versions")
+        formulas = [
+            str(version["formula"])
+            for version in (versions if isinstance(versions, list) else ())
+            if isinstance(version, dict) and version.get("formula") is not None
+        ]
+        if not formulas:
+            return False
+        for formula in formulas:
+            # The engine lexes a module's formulas as one text, so an open
+            # triple quote could run on into another rule's formula.
+            if '"""' in formula:
+                return False
+            tokens = _rulespec_formula_tokens(formula)
+            if tokens is None:
+                return False
+            for token, following in zip(tokens, (*tokens[1:], ("EOF", "", 0, 0))):
+                kind, value = token[0], token[1]
+                if kind not in _ROW_LOCAL_FORMULA_TOKENS:
+                    return False
+                if kind != "IDENT":
+                    continue
+                if following[0] == "LPAREN":
+                    if value not in _ROW_LOCAL_SCALAR_FUNCTIONS:
+                        return False
+                    continue
+                if value in parameter_rules:
+                    if not _parameter_is_constant(parameter_rules[value]):
+                        return False
+                    continue
+                if value in local_rules:
+                    pending.append(value)
+                    continue
+                declaration = input_declarations.get(value)
+                if isinstance(declaration, Mapping):
+                    if str(declaration.get("entity") or "Case") != entity:
+                        return False
+                    continue
+                return False
+    return True
+
+
+def _row_local_table_rows(
+    case: dict[str, Any],
+    *,
+    principal_rules: Mapping[str, dict[str, Any]],
+    local_rules: Mapping[str, Mapping[str, Any]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+    module_imports_nothing: bool = False,
+) -> list[dict[str, Any]] | None:
+    """Split a row-ordered table case into one-row cases when rows are independent.
+
+    The runner queries every row of the case's one table and compares the
+    k-th listed value with row k. Row k's value is the value of a one-row case
+    with the same row only when nothing else of the case is read. So all of
+    these must hold, or ``None`` is returned:
+
+    * no flat ``input`` facts, and exactly one ``tables`` entity with two or
+      more rows, each a mapping;
+    * every asserted output is a list with one plain value per row, and its
+      rule is a principal rule;
+    * no two rows resolve to the same runner entity id;
+    * every asserted rule is a local derived rule of the table entity that
+      reads only its own row (``_rule_reads_only_its_row``);
+    * the module imports nothing (an imported module's rules are merged into
+      the names a formula can read).
+
+    Each returned case keeps the case's other keys, holds row k alone, and
+    asserts the k-th value of every output as a one-element list.
+    """
+
+    inputs = case.get("input")
+    tables = case.get("tables")
+    outputs = case.get("output")
+    if (
+        not module_imports_nothing
+        or inputs not in (None, {})
+        or not isinstance(tables, dict)
+        or len(tables) != 1
+        or not isinstance(outputs, dict)
+        or not outputs
+    ):
+        return None
+    entity, rows = next(iter(tables.items()))
+    entity = str(entity)
+    if (
+        not isinstance(rows, list)
+        or len(rows) < 2
+        or not all(isinstance(row, dict) for row in rows)
+    ):
+        return None
+    seen_ids: set[str] = set()
+    for index, row in enumerate(rows, 1):
+        row_ids = _runner_row_entity_ids(entity, row, index)
+        if row_ids & seen_ids:
+            return None
+        seen_ids |= row_ids
+    for key, value in outputs.items():
+        name = str(key).rsplit("#", 1)[-1]
+        rule = principal_rules.get(name)
+        if (
+            rule is None
+            or not isinstance(value, list)
+            or len(value) != len(rows)
+            or any(isinstance(item, (dict, list)) or item is None for item in value)
+            # The proof also holds the rule to the table's entity.
+            or not _rule_reads_only_its_row(
+                name,
+                entity,
+                local_rules=local_rules,
+                input_declarations=input_declarations,
+                parameter_rules=parameter_rules,
+            )
+        ):
+            return None
+    return [
+        {
+            **case,
+            "tables": {entity: [row]},
+            "output": {key: [value[index]] for key, value in outputs.items()},
+        }
+        for index, row in enumerate(rows)
+    ]
+
+
+def _exception_row_witness_views(
+    principal_rules: Mapping[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    *,
+    local_rules: Mapping[str, Mapping[str, Any]],
+    input_declarations: Mapping[str, Mapping[str, Any]],
+    parameter_rules: Mapping[str, Mapping[str, Any]],
+    module_imports_nothing: bool = False,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[int, int], set[int]]:
+    """Row views for paired exception evidence, with independent rows split.
+
+    A one-row case maps to its original case, as in ``_sole_row_witness_views``.
+    A row of a split case is its own case: its view is its identity, so two rows
+    of one table can form a pair, and two pairs from one table stay distinct.
+    Also returns the identities of the split original cases.
+    """
+
+    splits: dict[int, list[dict[str, Any]] | None] = {}
+    expanded: dict[str, list[dict[str, Any]]] = {}
+    for name, cases in asserted_by_rule.items():
+        rule_cases: list[dict[str, Any]] = []
+        for case in cases:
+            if id(case) not in splits:
+                splits[id(case)] = _row_local_table_rows(
+                    case,
+                    principal_rules=principal_rules,
+                    local_rules=local_rules,
+                    input_declarations=input_declarations,
+                    parameter_rules=parameter_rules,
+                    module_imports_nothing=module_imports_nothing,
+                )
+            rows = splits[id(case)]
+            rule_cases.extend(rows if rows is not None else (case,))
+        expanded[name] = rule_cases
+    split_rows = {
+        id(row) for rows in splits.values() if rows is not None for row in rows
+    }
+    views, originals = _sole_row_witness_views(principal_rules, expanded)
+    originals = {
+        view: view if identity in split_rows else identity
+        for view, identity in originals.items()
+    }
+    return (
+        views,
+        originals,
+        {identity for identity, rows in splits.items() if rows is not None},
+    )
 
 
 def _original_row_pair(
@@ -56167,6 +56813,31 @@ def _closed_imported_table_export(provider, export):
         "kind": "parameter",
         "versions": [{**version, "formula": str(values[tree.slice.value])}],
     }
+
+
+def _module_imports_nothing(payload: dict[str, Any]) -> bool:
+    """True when a formula's bare names can only reach the module's own rules.
+
+    The module has no ``imports`` (absent, null or empty list) and no source
+    relation: the engine merges every rule of an imported module, and a
+    ``sets`` relation replaces a rule's formula with another rule's formula
+    after lowering, so the formula the row proof reads would not be the one
+    the engine runs.
+    """
+
+    if payload.get("imports") not in (None, []):
+        return False
+    rules = payload.get("rules")
+    if rules is None:
+        return True
+    if not isinstance(rules, list):
+        return False
+    return not any(
+        not isinstance(rule, Mapping)
+        or "source_relation" in rule
+        or str(rule.get("kind") or "").strip().lower() == "source_relation"
+        for rule in rules
+    )
 
 
 def _resolved_imported_parameter_rules(

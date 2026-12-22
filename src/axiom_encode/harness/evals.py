@@ -77,6 +77,10 @@ from axiom_encode.encode_timing import (
     timed_phase,
 )
 from axiom_encode.generalist_review_chunks import ReviewSource
+from axiom_encode.harness.running_header_witness import (
+    corpus_document_pages,
+    document_pages_scope,
+)
 from axiom_encode.harness.same_case_execution import (
     ExecutionGitOrigin,
     bind_execution_overlay_origin,
@@ -2061,7 +2065,12 @@ def run_model_eval(
         for citation in citations
     ]
 
-    with _authoritative_rulespec_dependency_scope(rulespec_dependency_roots):
+    # The prompt's coverage index reads a page unit's running header against
+    # the same release pages as the validator does.
+    with (
+        _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
+        document_pages_scope(corpus_document_pages(corpus_release)),
+    ):
         for runner in runners:
             for citation, source_unit in resolved_sources:
                 results.append(
@@ -2148,7 +2157,10 @@ def run_source_eval(
         rulespec_root=policy_path,
     )
 
-    with _authoritative_rulespec_dependency_scope(rulespec_dependency_roots):
+    with (
+        _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
+        document_pages_scope(corpus_document_pages(local_corpus_release)),
+    ):
         for runner in [parse_runner_spec(spec) for spec in runner_specs]:
             results.append(
                 _run_single_source_eval(
