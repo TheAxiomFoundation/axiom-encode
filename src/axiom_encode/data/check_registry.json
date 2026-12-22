@@ -2103,6 +2103,18 @@
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
     {
+      "category": "review-content",
+      "cause": "encoder_output",
+      "fix": "Write every value out where it is used, without YAML aliases or merge keys, and give each mapping plain keys that differ from each other.",
+      "gate": "ci",
+      "id": "review-content/no-digest",
+      "requires": "Both the module and its companion test have review content digests.",
+      "severity": "important",
+      "site": "axiom_encode/generalist_review_record.py:review_content_issues",
+      "title": "Generated YAML has no review content digest",
+      "why": "A review cannot pass unless its verdict binds to both files."
+    },
+    {
       "category": "review-finding:unaddressed",
       "cause": "encoder_output",
       "fix": "Make the change requested by the finding or record the genuinely blocked output under module.deferred_outputs.",

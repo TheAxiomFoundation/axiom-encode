@@ -68,6 +68,39 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   relative to the checkout root, so the same relative path in two
   jurisdictions gets two fingerprints.
 
+## Generated YAML and review records
+
+`review-content/no-digest` blocks a generated module or companion test that
+cannot bind a review verdict: one with an alias of a list or mapping, a merge
+key, or a key that is repeated or that YAML readers can't compare. Unused
+anchors and aliases of a single value are allowed.
+
+Each affected file gets one finding per cause. It names the path with its
+jurisdiction, the one-based line and column of up to 20 places, how many more
+there are, and what to write instead. A repeated key also names the place of
+the first one. These findings come first, and the other findings of the try
+stay. No reviewer runs, so the file has no review result (`null`). A run that
+asked for no reviewers keeps its placeholder, a pass without a score.
+
+When `encode` ranks its tries, such a finding counts like any other one. A try
+that also didn't compile ranks behind the compiled tries. The next try gets the
+findings of the best-ranked try, up to the limit on feedback items, these ones
+before its others.
+
+The check runs:
+
+- in `encode`, `eval`, `eval-source` and `eval-suite`, and when a suite checks
+  a stored result again. A file that doesn't parse keeps the findings of the
+  parser and compile checks there.
+- under `encode --apply`, again on the planned module and its companion test
+  after the repairs, before the review record and the signature. Repaired
+  dependents aren't checked.
+- in `review-record create`, before a reviewer starts. A file that doesn't
+  parse is refused there too, and no record is written.
+- on the module of a tests-only repair, before the first model call.
+
+`validate` doesn't run it.
+
 ## Enforcement: blocking and advisory
 
 A check is `blocking` unless its declaration says `enforcement="advisory"`.

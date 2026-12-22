@@ -78,6 +78,7 @@ from axiom_encode.encode_timing import (
     timed_phase,
 )
 from axiom_encode.generalist_review_chunks import ReviewSource
+from axiom_encode.generalist_review_record import review_content_issues
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -10480,6 +10481,19 @@ def evaluate_artifact(
             )
         policyengine_runtime.assert_matches_rulespec_root(policy_repo_root)
 
+    # Checked here, not by one caller, so that a stored verdict and each later
+    # re-check of the same files agree. A file that does not parse keeps the
+    # diagnostics of the checks below.
+    module_path = _relative_rulespec_source_path(rulespec_file) or rulespec_file.name
+    digest_issues = review_content_issues(
+        PurePosixPath(Path(policy_repo_root).name, module_path),
+        *(
+            path.read_bytes() if path.is_file() else None
+            for path in (rulespec_file, _rulespec_test_path(rulespec_file))
+        ),
+        parsed_only=True,
+    )
+
     with (
         _authoritative_corpus_scope(local_corpus_release),
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
@@ -10498,7 +10512,8 @@ def evaluate_artifact(
             oracle=oracle,
             policyengine_runtime=policyengine_runtime,
             policyengine_rule_hint=policyengine_rule_hint,
-            skip_reviewers=skip_reviewers,
+            # No review can bind to content without a digest.
+            skip_reviewers=skip_reviewers or bool(digest_issues),
             reviewers_require_deterministic_pass=reviewers_require_deterministic_pass,
             source_metadata=source_metadata,
             local_corpus_release=local_corpus_release,
@@ -10514,6 +10529,13 @@ def evaluate_artifact(
                 else {}
             ),
         )
+    if digest_issues:
+        metrics.ci_pass = False
+        metrics.ci_issues[:0] = digest_issues
+        if not skip_reviewers:
+            # No reviewer read this file, so it has no review result. A run that
+            # asked for no reviewers keeps its placeholder, a pass with no score.
+            metrics.generalist_review_pass = None
     _record_deferred_only_outcome(metrics, rulespec_file=rulespec_file)
     if require_complete_source_unit:
         _record_non_computational_outcome(

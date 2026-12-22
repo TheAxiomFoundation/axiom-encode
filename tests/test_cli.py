@@ -7136,8 +7136,9 @@ class TestCmdValidate:
         assert exc_info.value.code == 0
         assert walked_roots == [tmp_path / "rulespec-us"]
 
+    @pytest.mark.parametrize("module", ["{}", "{a: &v [1], b: *v}"])
     def test_validate_real_pipeline_compiles_from_exact_content_root(
-        self, capsys, tmp_path
+        self, capsys, tmp_path, module
     ):
         from axiom_encode.harness.validator_pipeline import (
             ValidationResult,
@@ -7145,7 +7146,7 @@ class TestCmdValidate:
         )
 
         rulespec_file = self._module(tmp_path, "real-root.yaml")
-        rulespec_file.write_text("format: rulespec/v1\nmodule: {}\nrules: []\n")
+        rulespec_file.write_text(f"format: rulespec/v1\nmodule: {module}\nrules: []\n")
         binary = self.axiom_rules_path / "axiom-rules-engine"
         binary.write_text(
             "#!/bin/sh\n"
@@ -18278,6 +18279,16 @@ rules:
         with pytest.raises(ValueError, match="cannot perform a legacy migration"):
             cli_module._validate_tests_only_repair_contract(args, candidate)
         args.legacy_exact_dependent_rulespec_path = []
+
+        # The repair may not change the module, so a module without a review
+        # content digest stops it before the first model call.
+        aliased = cli_module.ValidationRetryCandidate(
+            rulespec="a: &v [1]\nb: *v\n", tests="[]\n"
+        )
+        with pytest.raises(
+            ValueError, match=r"us/regulations/7/273/4\.yaml line 2, column 4: YAML"
+        ):
+            cli_module._validate_tests_only_repair_contract(args, aliased)
 
         args.apply = False
         with pytest.raises(ValueError, match="requires encode --apply"):
