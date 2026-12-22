@@ -1,0 +1,1 @@
+The encoder's own review now tells the reviewer which facts a large module's formulas read. A call that sees only the module's outline could take a test's `input.household_size` for a name that the module doesn't know, and fail a correct module.
