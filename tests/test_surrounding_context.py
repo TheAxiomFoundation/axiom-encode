@@ -10,6 +10,7 @@ becomes text of the unit.
 
 import hashlib
 import json
+import re
 import types
 from pathlib import Path
 from unittest.mock import Mock
@@ -37,6 +38,8 @@ from tests.test_evals import _canonical_rulespec_content_root
 SCOPE = ("us", "regulation", "2026-01-01-snap")
 SECTION = "us/regulation/7/900/9"
 LEAD = "(c) Income exclusions. Only the following items shall be excluded:"
+#: As it is given: the citation path above it names the paragraph.
+LEAD_TEXT = LEAD.removeprefix("(c) ")
 TAIL = "The State agency applies each exclusion once."
 CHILD = "(9) Moneys withheld from an assistance payment."
 CHILD_PATH = f"{SECTION}/c/9"
@@ -83,7 +86,7 @@ def _reasons(context) -> dict[str, str]:
 def test_the_text_before_and_after_the_children_is_given(tmp_path):
     context = _context(tmp_path, _rows())
 
-    assert _given(context) == {f"{SECTION}/c": (LEAD, TAIL)}
+    assert _given(context) == {f"{SECTION}/c": (LEAD_TEXT, TAIL)}
     assert context.unproven == ()
     # No sibling text: the context is the parent's own words only.
     assert SIBLING not in context.text
@@ -108,8 +111,11 @@ def test_ancestors_stand_outermost_first(tmp_path):
     )
 
     assert list(_given(context)) == [f"{SECTION}/c", CHILD_PATH, f"{CHILD_PATH}/i"]
-    assert context.text.index(LEAD) < context.text.index("(9) Moneys that are")
-    assert context.text.index("(9) Moneys that are") < context.text.index(inner)
+    assert [item.pieces for item in context.ancestors] == [
+        (LEAD_TEXT,),
+        ("Moneys that are",),
+        ("Payments by a third party, but only if:",),
+    ]
 
 
 def test_the_publisher_spans_decide_when_they_are_stated(tmp_path):
@@ -144,7 +150,7 @@ def test_the_publisher_spans_decide_when_they_are_stated(tmp_path):
             },
         },
     ]
-    assert _given(_context(tmp_path / "good", rows)) == {f"{SECTION}/c": (LEAD,)}
+    assert _given(_context(tmp_path / "good", rows)) == {f"{SECTION}/c": (LEAD_TEXT,)}
 
     # Spans of another section text are not used, and nothing replaces them.
     rows[1]["metadata"]["parent_body_sha256"] = "0" * 64
@@ -237,7 +243,7 @@ def test_a_reference_that_ends_the_lead_in_is_no_marker(tmp_path):
         ],
         path=f"{SECTION}/c/i",
     )
-    assert _given(context) == {f"{SECTION}/c": (lead,)}
+    assert _given(context) == {f"{SECTION}/c": (lead.removeprefix("(c) "),)}
 
 
 def test_the_end_of_a_word_is_no_marker(tmp_path):
@@ -252,7 +258,7 @@ def test_the_end_of_a_word_is_no_marker(tmp_path):
         ],
         path=f"{SECTION}/c/e",
     )
-    assert _given(context) == {f"{SECTION}/c": (LEAD,)}
+    assert _given(context) == {f"{SECTION}/c": (LEAD_TEXT,)}
     assert context.unproven == ()
 
 
@@ -289,15 +295,25 @@ def test_trailing_section_notes_are_not_given(tmp_path):
 # -- what is not proven -------------------------------------------------------
 
 
-def test_a_paragraph_without_a_row_is_never_given(tmp_path):
-    gap = "(8a) Is not a marker. This text is the parent's.\n\n(b) Hidden paragraph."
+@pytest.mark.parametrize(
+    "gap",
+    [
+        "This text is the parent's.\n\n(b) Hidden paragraph.",
+        "(8a) Hidden paragraph.",
+        "(A-1) Hidden paragraph.",
+        "(iii-a) Hidden paragraph.",
+        "8a. Hidden paragraph.",
+        "1) Hidden paragraph.",
+    ],
+)
+def test_a_paragraph_without_a_row_is_never_given(tmp_path, gap):
     body = f"{LEAD}\n\n{SIBLING}\n\n{gap}\n\n{CHILD}"
     rows = _rows()
     rows[2]["body"] = body
     rows[0]["body"] = f"(a) Scope. This is it.\n\n{body}"
     context = _context(tmp_path, rows)
 
-    assert _given(context) == {f"{SECTION}/c": (LEAD,)}
+    assert _given(context) == {f"{SECTION}/c": (LEAD_TEXT,)}
     assert _reasons(context) == {f"{SECTION}/c": sc.MARKER_WITHOUT_ROW}
     assert "Hidden paragraph" not in context.text
     assert "is not shown" in context.text
@@ -361,11 +377,77 @@ def test_text_after_a_child_without_text_is_not_attributed(tmp_path):
     assert _reasons(context) == {parent: sc.CHILD_WITHOUT_TEXT}
 
 
+def test_text_between_the_rows_of_a_child_without_text_is_reported(tmp_path):
+    scope = ("us", "statute", "2026-01-01-usc")
+    parent = "us/statute/42/900/a"
+    body = "It may—\n\n(1) Grants\n\n(A) pay.\n\nThis is lost.\n\n(B) lend."
+    rows = [
+        {"citation_path": parent, "body": body},
+        {"citation_path": f"{parent}/1", "heading": "Grants"},
+        {"citation_path": f"{parent}/1/A", "body": "(A) pay."},
+        {"citation_path": f"{parent}/1/B", "body": "(B) lend."},
+    ]
+    context = _context(tmp_path, rows, path=f"{parent}/1/B", scope=scope)
+    assert _given(context) == {parent: ("It may—",)}
+    assert _reasons(context) == {parent: sc.TEXT_INSIDE_CHILD}
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "child", "given"),
+    [
+        # The child's row stops inside its sentence: the rest is the child's.
+        (f"{LEAD}\n\n(9) Moneys withheld from a wage.", "(9) Moneys", (LEAD_TEXT,)),
+        # Items on one line, and only the first has a row.
+        (f"{LEAD} (9) loans; (10) gifts; and (11) rent.", "(9) loans;", (LEAD_TEXT,)),
+        # The child's row starts inside the parent's sentence, without a marker.
+        ("(c) Rent and fuel are excluded.", "fuel are excluded.", ()),
+        # A closed child: the text after it on the line is the parent's.
+        (
+            f"{LEAD} (9) Loans. Each item counts once.",
+            "(9) Loans.",
+            (LEAD_TEXT, "Each item counts once."),
+        ),
+    ],
+)
+def test_a_row_that_cuts_a_line_gives_no_text_of_the_child(
+    tmp_path, paragraph, child, given
+):
+    rows = [
+        {"citation_path": f"{SECTION}/c", "body": paragraph},
+        {"citation_path": CHILD_PATH, "body": child},
+    ]
+    context = _context(tmp_path, rows)
+    assert _given(context).get(f"{SECTION}/c", ()) == given
+    assert _reasons(context) == (
+        {} if len(given) == 2 else {f"{SECTION}/c": sc.CHILD_CUT_SHORT}
+    )
+
+
+def test_a_first_child_in_capitals_is_not_the_marker_of_its_parent(tmp_path):
+    parent = f"{SECTION}/c/i"
+    body = "(I) Wages are excluded; and\n\n(II) gifts are included."
+    rows = [
+        {"citation_path": parent, "body": body},
+        {"citation_path": f"{parent}/II", "body": "(II) gifts are included."},
+    ]
+    context = _context(tmp_path, rows, path=f"{parent}/II")
+    assert context.text == ""
+    assert _reasons(context) == {parent: sc.MARKER_WITHOUT_ROW}
+
+
+def test_a_bare_marker_is_not_given(tmp_path):
+    rows = [
+        {"citation_path": f"{SECTION}/c", "body": f"(c)\n\n{CHILD}"},
+        {"citation_path": CHILD_PATH, "body": CHILD},
+    ]
+    assert not _context(tmp_path, rows)
+
+
 def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
     rows = _rows()
     context = _context(tmp_path, rows, path=f"{CHILD_PATH}/i")
     assert _reasons(context) == {CHILD_PATH: sc.UNIT_HAS_NO_ROW}
-    assert _given(context) == {f"{SECTION}/c": (LEAD, TAIL)}
+    assert _given(context) == {f"{SECTION}/c": (LEAD_TEXT, TAIL)}
 
 
 # -- no change ----------------------------------------------------------------
@@ -458,11 +540,12 @@ def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
     files = _workspace_files(workspace.root)
 
     # Known bad: without the ancestor text the model cannot know the direction.
-    assert LEAD in prompt
+    assert LEAD_TEXT in prompt
     assert TAIL in prompt
-    assert prompt.index("=== END SOURCE.TXT ===") < prompt.index(LEAD)
+    assert prompt.index("=== END SOURCE.TXT ===") < prompt.index(LEAD_TEXT)
     assert f"--- {SECTION}/c ---" in prompt
     assert SIBLING not in prompt
+    assert "The surrounding context below is also legal evidence" in prompt
 
     assert files["source.txt"].decode() == CHILD
     context_file = files[sc.SURROUNDING_CONTEXT_FILE_NAME]
@@ -471,7 +554,7 @@ def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
         "file": sc.SURROUNDING_CONTEXT_FILE_NAME,
         "sha256": hashlib.sha256(context_file).hexdigest(),
         "ancestors": [
-            {"corpus_citation_path": f"{SECTION}/c", "own_text": [LEAD, TAIL]}
+            {"corpus_citation_path": f"{SECTION}/c", "own_text": [LEAD_TEXT, TAIL]}
         ],
     }
     assert (
@@ -486,6 +569,25 @@ def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
     assert attestation["generation_input_sha256"] == child_digest
     assert attestation["resolved_text_sha256"] == child_digest
     assert not [key for key in attestation if "ancestor" in key]
+
+
+def test_the_source_lane_of_a_suite_gets_the_same_text(tmp_path, monkeypatch):
+    release = _release(tmp_path, _rows())
+    _workspace, _prompt, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
+    prompt_eval = Mock(wraps=evals._run_prompt_eval)
+    monkeypatch.setattr(evals, "_run_prompt_eval", prompt_eval)
+    evals.run_source_eval(
+        evals.resolve_corpus_source_unit(CHILD_PATH, release),
+        runner_specs=["codex:gpt-5.4"],
+        output_root=tmp_path / "suite",
+        policy_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        runtime_axiom_rules_path=tmp_path / "axiom-rules-engine",
+        local_corpus_release=release,
+        mode="cold",
+        skip_reviewers=True,
+    )
+    [call] = prompt_eval.call_args_list
+    assert LEAD_TEXT in str(call.args[2])
 
 
 def test_unproven_ancestor_text_changes_the_manifest_only(tmp_path, monkeypatch):
@@ -591,7 +693,45 @@ def _proof_issues(tmp_path, *atoms):
 
 
 def test_the_lead_in_may_be_quoted_under_the_ancestor_path(tmp_path):
-    assert _proof_issues(tmp_path, (CHILD_PATH, CHILD), (f"{SECTION}/c", LEAD)) == []
+    [ancestor] = _context(tmp_path / "given", _rows()).ancestors
+    atom = (ancestor.citation_path, ancestor.pieces[0])
+    assert _proof_issues(tmp_path, (CHILD_PATH, CHILD), atom) == []
+
+
+def test_each_given_text_of_a_deep_unit_can_be_quoted(tmp_path):
+    """An excerpt that starts with "(c)" is refused for a rule at (c)(1)(ii)."""
+
+    leaf = "(ii) Withheld wages."
+    paragraph = f"(1) Wages, except as follows:\n\n{leaf}"
+    unit = f"{SECTION}/c/1/ii"
+    release = _release(
+        tmp_path,
+        [
+            {"citation_path": f"{SECTION}/c", "body": f"{LEAD}\n\n{paragraph}"},
+            {"citation_path": f"{SECTION}/c/1", "body": paragraph},
+            {"citation_path": unit, "body": leaf},
+        ],
+    )
+    context = sc.surrounding_context(unit, release)
+    assert len(context.ancestors) == 2
+
+    def issues(*atoms):
+        module = _module(*atoms).replace(CHILD_PATH, unit)
+        texts = {
+            path: evals.resolve_corpus_source_unit(path, release).body
+            for path, _excerpt in atoms
+        }
+        return validate_rulespec_proofs(
+            module.replace("900.9(c)(9)", "900.9(c)(1)(ii)"), source_texts=texts
+        ).issues
+
+    for item in context.ancestors:
+        assert issues((unit, leaf), (item.citation_path, item.pieces[0])) == []
+        assert issues((unit, leaf), (unit, item.pieces[0])) != []
+    # Known bad: the same words with the printed marker.
+    assert "outside the rule's declared" in str(
+        issues((unit, leaf), (f"{SECTION}/c", LEAD))[0]
+    )
 
 
 def test_the_lead_in_is_refused_under_the_unit_path(tmp_path):
@@ -620,12 +760,12 @@ def test_the_reviewer_context_says_which_defect_blocks():
         CHILD,
         advisory_context="ADVISORY",
         surrounding_context=sc.SurroundingContext(
-            ancestors=(sc.AncestorText(f"{SECTION}/c", (LEAD,)),)
+            ancestors=(sc.AncestorText(f"{SECTION}/c", (LEAD_TEXT,)),)
         ),
     )
     assert source.text == CHILD
     context = source.single_call_context()
-    assert LEAD in context
+    assert LEAD_TEXT in context
     assert "BLOCKING: the direction that the RuleSpec encodes" in context
     assert "NOT blocking: the RuleSpec does not restate the whole parent" in context
     assert context.endswith("ADVISORY")
@@ -639,7 +779,7 @@ def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch
     seen = _reviewer(monkeypatch, tmp_path)
     context = cli._review_surrounding_context(unit.source_attestation, release)
     assert context == sc.surrounding_context(CHILD_PATH, release)
-    assert LEAD in context.text
+    assert LEAD_TEXT in context.text
 
     relative = Path("us/regulations/7-cfr/900/9/c/9.yaml")
     pair = {relative: b"format: rulespec/v1\n", cli._rulespec_test_path(relative): b""}
@@ -652,11 +792,11 @@ def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch
     )
     [source] = seen
     assert source.text == CHILD
-    assert LEAD in source.context_after
+    assert LEAD_TEXT in source.context_after
 
 
 def test_every_generalist_review_call_passes_the_ancestor_text():
-    """A new review path must state its ancestor context."""
+    """A new review path must state its ancestor context, and never `None`."""
 
     text = Path(cli.__file__).read_text(encoding="utf-8")
     for call in (
@@ -672,7 +812,12 @@ def test_every_generalist_review_call_passes_the_ancestor_text():
             while depth:
                 depth += {"(": 1, ")": -1}.get(tail[end], 0)
                 end += 1
-            assert "surrounding_context=" in tail[:end], call
+            assert re.search(
+                r"surrounding_context=(?:surrounding_context,"
+                r"|_review_surrounding_context\("
+                r"|_surrounding_context\.surrounding_context\()",
+                tail[:end],
+            ), call
 
 
 # -- frozen evidence ----------------------------------------------------------
@@ -718,7 +863,7 @@ def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
     )
     [source] = seen
     assert source.text == CHILD
-    assert LEAD in source.context_after
+    assert LEAD_TEXT in source.context_after
 
 
 # -- manual pages -------------------------------------------------------------
@@ -833,6 +978,27 @@ def test_a_page_at_the_limit_is_given_and_one_over_it_is_not(tmp_path):
             "limit": sc.PAGE_BLOCK_TEXT_LIMIT,
         }
     }
+
+
+def test_a_page_that_is_not_shown_is_named_to_the_model_and_the_reviewer(
+    tmp_path, monkeypatch
+):
+    """An eval has no pre-encode gate; the prompt must not look complete."""
+
+    long = "a" * (sc.PAGE_BLOCK_TEXT_LIMIT + 1)
+    release = _release(tmp_path, _page(long, UNIT_BLOCK), MANUAL)
+    path = f"{PAGE}/block-2"
+    workspace, prompt, _result = _run(
+        tmp_path, release, path, monkeypatch, jurisdiction="us-az"
+    )
+    assert "Surrounding context: NOT SHOWN" in prompt
+    assert long[:100] not in prompt
+    assert "is also legal evidence" not in prompt
+    assert sc.SURROUNDING_CONTEXT_FILE_NAME not in _workspace_files(workspace.root)
+    review = evals.generalist_review_source(
+        UNIT_BLOCK, surrounding_context=sc.surrounding_context(path, release)
+    )
+    assert "Surrounding context: NOT SHOWN" in review.context_after
 
 
 @pytest.mark.parametrize(

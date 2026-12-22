@@ -41,7 +41,7 @@ Rules:
 New module `src/axiom_encode/failure_classes.py`: the class and subclass codes, the frozen record type `FailureClassRecord`, and `classify_outcome(outcome) -> FailureClassRecord | None` using only deterministic signals. In v1 the certain rules are:
 
 - `final_success: true` → `None` (no failure).
-- `status: pre_encode_blocked` → the class of the enforced gate finding (`selection` for `repealed_target`; `corpus/content` for an empty or punctuation-only extraction gap). Nonempty heading findings only report and never classify a later failure.
+- `status: pre_encode_blocked` → the class of the enforced gate finding (`selection` for `repealed_target`; `corpus/content` for an empty or punctuation-only extraction gap and for `context_incomplete`). Nonempty heading findings only report and never classify a later failure.
 - a timeout (`timed_out` or `failure_kind: timeout` on the final try) → `infra`.
 - an `apply_error` or `primary_error` that starts with `[generated-yaml:io]` or `[generated-yaml:decode]` → `encoder/harness`.
 - anything else → `unknown`. No other bracket tag maps to one class with certainty today, so issue text alone never yields `encoder` or `validator_fp`, and report-mode gate findings never classify a later failure.

@@ -20,8 +20,14 @@ position, never by wording:
 
 Text that is not proven to be own text is never given. It is reported with a
 reason instead: a child that is not found, extents that overlap, a piece that
-opens with a paragraph marker for which no row exists, and a piece directly
-after a child row that has no text of its own.
+opens with a paragraph marker for which no row exists, a piece directly after
+a child row that has no text of its own, a piece that starts in the middle of
+a line after a child whose row stops in the middle of its sentence (or the same
+before an unmarked child), and text between the rows that stand for a child without text.
+
+The ancestor's own printed marker ("(c)") is left out of its text: the
+citation path above the text names the paragraph, and the proof check refuses
+an excerpt that starts with a marker outside the unit.
 
 **The other blocks of a manual page.** A manual page is stored as one row per
 heading (``<page>/block-N``). One block often limits the whole page ("for
@@ -63,6 +69,8 @@ CHILD_NOT_FOUND = "child-text-not-found"
 CHILD_REPEATED = "child-text-found-more-than-once"
 CHILDREN_OVERLAP = "child-texts-overlap"
 CHILD_WITHOUT_TEXT = "text-after-child-without-text"
+CHILD_CUT_SHORT = "child-row-cuts-a-line"
+TEXT_INSIDE_CHILD = "text-inside-child-without-text"
 MARKER_WITHOUT_ROW = "paragraph-marker-without-row"
 SPANS_DO_NOT_FIT = "publisher-spans-do-not-fit"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
@@ -72,10 +80,19 @@ PAGE_BLOCK_TEXT_LIMIT = 40_000
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
-# in parentheses or before a full stop.
-_TOKEN = r"(?:[0-9]{1,3}(?:\.[0-9]{1,3})*|[A-Za-z]{1,2}|[ivxlcdmIVXLCDM]{1,7})"
-_MARKER = re.compile(rf"[\[“\"\s]*(?:\((?P<a>{_TOKEN})\)|(?P<b>{_TOKEN})\.(?=\s|$))")
+# in parentheses or before a full stop or a closing parenthesis. An inserted
+# paragraph can add letters or a part after a dash: "(8a)", "(A-1)".
+_TOKEN = (
+    r"(?:[0-9]{1,3}(?:\.[0-9]{1,3})*[A-Za-z]{0,2}|[A-Za-z]{1,2}|[ivxlcdmIVXLCDM]{1,7})"
+    r"(?:[-–][0-9A-Za-z]{1,4})?"
+)
+_MARKER = re.compile(
+    rf"[\[“\"\s]*(?:\((?P<a>{_TOKEN})\)|(?P<b>{_TOKEN})(?:\.(?=\s|$)|\)))"
+)
+_INLINE_MARKER = re.compile(rf"\({_TOKEN}\)")
 _LINE_START = re.compile(r"(?:\A|\n)")
+# A child row that ends like this ends its sentence or its list item.
+_CLOSED_TEXT = re.compile(r"[.;:,!?—–](?:\s*(?:and|or))?[\"”’')\]]*\Z")
 
 
 @dataclass(frozen=True)
@@ -107,6 +124,8 @@ class PageBlock:
     heading: str
     body: str
     after_unit: bool
+    #: The digest of the row's stored body.
+    body_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -191,7 +210,7 @@ class SurroundingContext:
             payload["page_blocks"] = [
                 {
                     "corpus_citation_path": item.citation_path,
-                    "body_sha256": _sha256(item.body),
+                    "body_sha256": item.body_sha256,
                 }
                 for item in self.page_blocks
             ]
@@ -223,6 +242,19 @@ class _Extent:
     end: int
     #: The child has no text of its own, so text after it is not attributed.
     without_text: bool = False
+    #: Text stands between the rows that stand for a child without text.
+    gap: bool = False
+    #: The child's printed marker proves where it starts.
+    marked: bool = True
+
+
+@dataclass(frozen=True)
+class _Span:
+    """A span outside every child; ``reason`` says why it is not proven."""
+
+    start: int
+    end: int
+    reason: str = ""
 
 
 class _NotProven(Exception):
@@ -308,8 +340,13 @@ def _child_extent(
         ]
     )
     places: list[tuple[int, int]] = []
+    gap = False
     if inner:
-        _require_apart(inner)
+        ordered = _require_apart(inner)
+        gap = any(item.gap for item in ordered) or any(
+            re.search(r"\w", parent.text[one.end : two.start])
+            for one, two in zip(ordered, ordered[1:])
+        )
         places.append(
             (min(item.start for item in inner), max(item.end for item in inner))
         )
@@ -332,7 +369,13 @@ def _child_extent(
         printed = parent.marker_length(markers, start, opening)
         opening -= printed or 0
         (marked if printed is not None else plain).append(
-            _Extent(opening, end, without_text=not body)
+            _Extent(
+                opening,
+                end,
+                without_text=not body,
+                gap=gap,
+                marked=printed is not None,
+            )
         )
     # A marker proves the place; without one the text must occur once.
     found = marked if marked or not (body or inner) else plain
@@ -354,29 +397,45 @@ def _subtracted_pieces(
     row: ActiveCorpusBodyRow,
     children: Sequence[str],
     rows: Mapping[str, ActiveCorpusBodyRow],
-) -> list[tuple[int, int, bool]]:
-    """The spans of ``row.body`` outside every child, with a flag.
-
-    The flag is true for a span directly after a child without own text.
-    """
+) -> tuple[list[_Span], list[str]]:
+    """The spans of ``row.body`` outside every child, and what is lost."""
 
     squashed = _Squashed(row.body)
     extents = _require_apart(
         [_child_extent(child, rows, squashed) for child in children]
     )
-    pieces: list[tuple[int, int, bool]] = []
-    cursor, after_empty = 0, False
+    pieces: list[_Span] = []
+    cursor, reason = 0, ""
     for item in [*extents, _Extent(len(squashed.text), len(squashed.text))]:
         if item.start > cursor:
-            pieces.append(
-                (
-                    squashed.offsets[cursor],
-                    squashed.offsets[item.start - 1] + 1,
-                    after_empty,
+            start = squashed.offsets[cursor]
+            end = squashed.offsets[item.start - 1] + 1
+            if not reason and cursor:
+                reason = _cut_short(row.body, squashed.offsets[cursor - 1] + 1, end)
+            if not reason and not item.marked:
+                _, _, line = row.body[start : squashed.offsets[item.start]].rpartition(
+                    "\n"
                 )
-            )
-        cursor, after_empty = item.end, item.without_text
-    return pieces
+                if line.strip() and not _CLOSED_TEXT.search(line.rstrip()):
+                    reason = CHILD_CUT_SHORT
+            pieces.append(_Span(start, end, reason))
+        cursor, reason = item.end, CHILD_WITHOUT_TEXT if item.without_text else ""
+    return pieces, [TEXT_INSIDE_CHILD] if any(item.gap for item in extents) else []
+
+
+def _cut_short(text: str, child_end: int, piece_end: int) -> str:
+    """Why the text on the child's last line may still be the child's text.
+
+    A line break after the child ends it. On the same line the child's row
+    must end its sentence or item, and the rest must open no other item.
+    """
+
+    line, _, _ = text[child_end:piece_end].partition("\n")
+    if re.search(r"\w", line) is None:
+        return ""
+    if _CLOSED_TEXT.search(text[:child_end]) and not _INLINE_MARKER.search(line):
+        return ""
+    return CHILD_CUT_SHORT
 
 
 def _int_pair(value: object) -> tuple[int, int] | None:
@@ -410,7 +469,7 @@ def _publisher_span(
 
 def _publisher_own_spans(
     row: ActiveCorpusBodyRow, rows: Mapping[str, ActiveCorpusBodyRow]
-) -> tuple[str, list[tuple[int, int, bool]]] | None:
+) -> tuple[str, list[_Span]] | None:
     """Own spans that the row's metadata states, in its section text."""
 
     stated = row.metadata.get("own_char_spans")
@@ -425,14 +484,14 @@ def _publisher_own_spans(
     bounds = [place[0], *(edge for span in checked for edge in span), place[1]]
     if bounds != sorted(bounds):
         raise _NotProven(SPANS_DO_NOT_FIT)
-    return frontier.body, [(start, end, False) for start, end in checked]
+    return frontier.body, [_Span(start, end) for start, end in checked]
 
 
 def _section_spans(
     row: ActiveCorpusBodyRow,
     children: Sequence[str],
     rows: Mapping[str, ActiveCorpusBodyRow],
-) -> list[tuple[int, int, bool]] | None:
+) -> list[_Span] | None:
     """Own spans of a section whose child rows all state their place in it."""
 
     places = []
@@ -446,33 +505,33 @@ def _section_spans(
     pieces = []
     cursor = 0
     for item in [*_require_apart(places), _Extent(len(row.body), len(row.body))]:
-        pieces.append((cursor, item.start, False))
+        pieces.append(_Span(cursor, item.start))
         cursor = item.end
     return pieces
 
 
-def _opens_unknown_paragraph(piece: str, own_marker: str | None) -> bool:
-    """A line of ``piece`` opens with a paragraph marker.
+def _without_own_marker(piece: str, segment: str) -> str:
+    """``piece`` without the ancestor's printed marker that opens it.
 
-    ``own_marker`` is the ancestor's last path segment for the piece that
-    opens the ancestor's text: its own printed marker is expected there.
+    ``segment`` is the ancestor's last path segment. A path can hold a capital
+    marker in lower case, but "(I)" under a path that ends in ``i`` can also
+    be a first child: a roman numeral must have the same case.
     """
 
-    for line in _LINE_START.finditer(piece):
-        at = line.end()
-        found = _MARKER.match(piece, at)
-        if found is None:
-            continue
-        token = found.group("a") or found.group("b")
-        if (
-            at == 0
-            and own_marker is not None
-            and token.casefold() == own_marker.casefold()
-        ):
-            if _MARKER.match(piece, found.end()) is None:
-                continue
-        return True
-    return False
+    found = _MARKER.match(piece)
+    if found is None:
+        return piece
+    token = found.group("a") or found.group("b")
+    roman = re.fullmatch(r"[ivxlcdm]+", segment, re.IGNORECASE) is not None
+    if token == segment or (not roman and token.casefold() == segment.casefold()):
+        return piece[found.end() :].strip()
+    return piece
+
+
+def _opens_paragraph(piece: str) -> bool:
+    """A line of ``piece`` opens with a paragraph marker."""
+
+    return any(_MARKER.match(piece, at.end()) for at in _LINE_START.finditer(piece))
 
 
 def _own_text(
@@ -483,17 +542,17 @@ def _own_text(
     row = rows[path]
     children = _nearest_children(path, rows)
     text = row.body
+    reasons: list[str] = []
     try:
         stated = _publisher_own_spans(row, rows)
         if stated is not None:
             text, spans = stated
         else:
             section = _section_spans(row, children, rows)
-            spans = (
-                section
-                if section is not None
-                else _subtracted_pieces(row, children, rows)
-            )
+            if section is not None:
+                spans = section
+            else:
+                spans, reasons = _subtracted_pieces(row, children, rows)
     except _NotProven as exc:
         return (), (exc.reason,)
     limit = len(text)
@@ -501,16 +560,15 @@ def _own_text(
         # Trailing section notes are publisher apparatus, not section text.
         limit = cfr_section_note_start(text) or limit
     pieces: list[str] = []
-    reasons: list[str] = []
-    own_marker: str | None = path.rpartition("/")[2]
-    for start, end, after_child_without_text in spans:
-        piece = text[start : min(end, limit)].strip()
-        first, own_marker = own_marker, None
+    for index, span in enumerate(spans):
+        piece = text[span.start : min(span.end, limit)].strip()
+        if index == 0:
+            piece = _without_own_marker(piece, path.rpartition("/")[2])
         if re.search(r"\w", piece) is None:
             continue
-        if after_child_without_text:
-            reasons.append(CHILD_WITHOUT_TEXT)
-        elif _opens_unknown_paragraph(piece, first):
+        if span.reason:
+            reasons.append(span.reason)
+        elif _opens_paragraph(piece):
             reasons.append(MARKER_WITHOUT_ROW)
         else:
             pieces.append(piece)
@@ -577,6 +635,7 @@ def page_blocks(
                 heading=_one_line(row.heading),
                 body=row.body.strip(),
                 after_unit=other_number > number,
+                body_sha256=row.row.body_sha256,
             )
             for other_number, row in others
         )
@@ -627,14 +686,22 @@ _PAGE_BLOCK_USE = """\
   the whole page or this unit's item (for example to elderly participants, or
   to costs that nobody else pays), this unit's rule must carry that limit:
   import that block's rule when the workspace has it, or else use an input that
-  names the condition. A limit that a block states for its own item only does
-  not apply to this unit."""
+  names the real fact (the participant is elderly or disabled), never the block
+  that states it. A limit that a block states for its own item only does not
+  apply to this unit."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:
     """The encoder prompt section; empty when there is no text to give."""
 
     text = context.text if context is not None else ""
+    if context is not None and context.incomplete:
+        return f"""
+Surrounding context: NOT SHOWN. This unit is one block of a manual page, and
+{context.incomplete.message}.
+Another block can limit whom or what this unit covers. Say in `module.summary`
+that the page was not shown, and do not state that no such limit exists.
+"""
     if context is None or not text:
         return ""
     if context.page_blocks:
@@ -653,9 +720,13 @@ unit applies.
 - Each rule still needs its proof excerpt from this unit. When the surrounding
   context decides the effect of a rule, add one more source proof atom that
   quotes it verbatim, with `corpus_citation_path` set to that {owner}'s path
-  below. This is allowed in addition to the proof rules below. Never quote it
-  under this unit's own path: that excerpt is refused. Text in square brackets
-  on a line of its own is a label, not source text.
+  below. Never quote it under this unit's own path: that excerpt is refused.
+  Text in square brackets on a line of its own is a label, not source text.
+- For this text only, these lines decide where a later rule of this prompt says
+  otherwise. The quote is allowed although this unit does not cite that
+  {owner}; it supports a direction or a condition, not an amount and not an
+  `else: 0`. Do not defer a rule, and do not require an import, only because
+  its direction or condition is printed here and not in `./source.txt`.
 === BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
 {text.rstrip()}
 === END {SURROUNDING_CONTEXT_FILE_NAME} ===
@@ -666,6 +737,10 @@ def reviewer_guidance(context: SurroundingContext | None) -> str:
     """The reviewer's context section; empty when there is no text to give."""
 
     text = context.text if context is not None else ""
+    if context is not None and context.incomplete:
+        return f"""
+
+Surrounding context: NOT SHOWN. The source slice is one block of a manual page, and {context.incomplete.message}. Do not state that the RuleSpec carries every limit of the page. Name this gap as a non-blocking note."""
     if context is None or not text:
         return ""
     if context.page_blocks:

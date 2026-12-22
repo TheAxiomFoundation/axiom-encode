@@ -14938,7 +14938,7 @@ rules:
                 return_value=SurroundingContext(
                     incomplete=IncompleteContext(page, 91_000)
                 ),
-            ),
+            ) as context_call,
             patch("axiom_encode.cli.run_model_eval") as model_call,
             patch.dict(os.environ, {}, clear=True),
             pytest.raises(SystemExit) as exc_info,
@@ -14950,6 +14950,9 @@ rules:
         run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
         assert run.generation_attempt_count == 0
         assert run.outcome["status"] == "pre_encode_blocked"
+        # The gate asks for the unit that the run encodes.
+        [(requested, _release)] = [call.args for call in context_call.call_args_list]
+        assert requested == normalize_corpus_identifier(args.citation)
         [finding] = run.outcome["pre_encode_gate"]["findings"]
         assert finding["check"] == "context_incomplete"
         assert finding["enforce"] is True

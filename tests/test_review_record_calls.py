@@ -24,6 +24,7 @@ from axiom_encode import cli
 from axiom_encode.cli import main
 from axiom_encode.generalist_review_chunks import chunked_prompt_sha256
 from axiom_encode.harness import validator_pipeline
+from tests.surrounding_context_fixtures import stub_surrounding_context
 from tests.test_candidate_review_record import (
     COMPANION,
     RULE,
@@ -308,6 +309,7 @@ def test_a_passed_record_whose_calls_do_not_fit_is_refused(tmp_path, change):
 def run_create(tmp_path, repo, out, *, output, source_text, raise_in=None):
     (tmp_path / "corpus").mkdir(exist_ok=True)
     patches = [
+        stub_surrounding_context(),
         patch("axiom_encode.cli.load_rulespec_local_corpus_release"),
         patch(
             "axiom_encode.cli.resolve_corpus_source_unit",

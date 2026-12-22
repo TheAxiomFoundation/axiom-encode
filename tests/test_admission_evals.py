@@ -928,6 +928,7 @@ def test_admission_frozen_context_preflight_refuses_before_production(
         "provision_metadata_file",
         "context_files",
         "review_findings_files",
+        "surrounding_context",
     ],
 )
 @pytest.mark.parametrize("mutation", ["missing", "unreadable", "hash", "valid"])
@@ -943,6 +944,9 @@ def test_admission_frozen_manifest_artifacts_are_preflighted(
     if record.endswith("_file"):
         manifest[record] = artifact.name
         manifest[record.removesuffix("_file") + "_sha256"] = digest
+        identity_key = record
+    elif record == "surrounding_context":
+        manifest[record] = {"file": artifact.name, "sha256": digest}
         identity_key = record
     else:
         manifest[record] = [{"workspace_path": artifact.name, "sha256": digest}]
