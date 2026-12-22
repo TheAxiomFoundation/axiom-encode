@@ -22,7 +22,7 @@ python -m axiom_encode.local_run_sync --write <run folder> [<run folder> ...]
 ```
 
 One of `--dry-run` and `--write` is required. The command exits 0 when every
-row was written (or would be), 1 when a row was refused by the privacy check or
+row was written (or would be), also when the privacy check held text back, 1 when
 an upsert failed, and 2 when a run folder cannot be read (it does not exist,
 `results.jsonl` is missing or malformed, two folders share a name) or `--write`
 has no credential. A folder is named by its resolved path, so `.` and the full
@@ -44,7 +44,8 @@ The place of the database comes from the folder layout. The absolute paths that
 ## The row
 
 The row is the same payload the encode command syncs for a hosted run
-(`supabase_sync.encoding_run_payload`), with these differences:
+(`supabase_sync.encoding_run_payload`, then `supabase_sync.publishable_run_row`),
+with these differences:
 
 | Column | Local row |
 | --- | --- |
@@ -75,26 +76,171 @@ break or quote can hide what follows it:
 
 1. **Scrub.** A machine-local path becomes `<local-path>`: a path under a home
    root (`/Users/...`, `/home/...`, `~/...`, `$HOME/...`; taken to the end of
-   its line or quote, because a user folder may hold spaces), a `file:` URL, a
-   drive or UNC path, a path under a system root (`/opt`, `/private`, `/var`,
-   `/tmp`, `/nix`, `/workspace`, ...), and any other absolute path of three
-   segments or more. An e-mail address becomes `<email>`. The summary counts
-   the replacements. The scrub can remove harmless text too (the rest of a
-   line after a home path, an absolute path inside a repository). A `home` or
-   `users` segment inside a relative path, a citation or a URL is kept.
-2. **Refuse.** A row is not written when, after the scrub, it still holds a
-   local path, an e-mail address, or
-   the user or host name of the machine that runs the sync (names of four
-   characters or more); or when, before or after the scrub, it holds text
-   shaped like auth material (a JWT, a provider API key, a bearer or basic
-   header whose token holds a digit or `=`, a token or password field with a
-   value, a URL with a password, a private key header). The summary lists the
-   row id and the kind of finding, never the matched text.
+   its line or quote, because a user folder may hold spaces), also where the home
+   root stands below another folder (`/mnt/c/Users/...`) or right after a flag of
+   one letter (`-I/home/...`); a `file:` URL, a drive or UNC path, a path under a
+   system root (`/opt`, `/private`, `/var`, `/tmp`, `/nix`, `/workspace`, ...),
+   and any other absolute path of three segments or more. An e-mail address
+   becomes `<email>`. The summary counts the replacements. The scrub can remove
+   harmless text too (the rest of a line after a home path, an absolute path
+   inside a repository, a line break that was escaped twice). A `home` or
+   `users` segment inside a relative path, a citation or a URL is kept. So are
+   two texts that look like a drive: a formula line that ends in `_b:` and an
+   escaped line break, and a heading such as `Schedule A:\nIncome\nExpenses`.
+   The scrub looks at a text up to five times, because what stood behind an
+   address can read as a path once the address is gone. What is still there after
+   that is held back by the next step.
+2. **Hold back.** A string is held back when, after the scrub, it still holds a
+   local path, an e-mail address, or the user or host name of the machine that
+   runs the sync (names of four characters or more); or when, before or after the
+   scrub, it holds text shaped like auth material:
+   - a JWT, a provider API key, or a private key header
+   - a bearer or basic header whose token holds a digit or `=`
+   - a URL with a password, also with an empty user name, or a Slack webhook URL
+   - the name of a credential with a value: a password, an API key, a secret key,
+     a signing key or a private key, an access key id, a session token, or the
+     signature of a presigned URL
+   - a flag for a password, a key, a token or a secret with its value
+     (`--password X`, `--token=X`, `'--api-key', 'X'`)
+   - the name `access_token`, `refresh_token` or `id_token` by itself
+   - a name that ends in `token` with a value of 16 characters or more in which a
+     letter stands beside a digit
 
-The check is a pattern list, not a proof. It can also refuse prose that is
+   The whole string is replaced by `<withheld: kinds>`, for example
+   `<withheld: auth_material:bearer>`, and the rest of the row is written. The
+   summary lists the row id, the fields and the kinds under `withheld_text`,
+   never the matched text.
+
+A terminal code for a color, a cursor or a character set right before a path, an
+address or a key doesn't hide it. Nor does an escaped character that Python, JSON
+or YAML writes in quoted text (`\n`, `\xa0`, `\u201c`, `\_`, `\302\240`), nor
+`%20`, `%22` or `%2F`. The one exception is an escaped letter or section sign
+right before an absolute path outside the home and system roots: there the text
+is a word or a citation.
+
+The name of a rule or a provision can start like an API key: `sk_` is also
+Saskatchewan, and `sess-2023-chapter-12-section-4` is a session law. After such a
+prefix, lower-case words of up to 19 letters and numbers of up to 8 digits,
+joined by `_` or `-`, are read as a name and kept. After `sk_`, a key must also
+go on with `live_`, `test_` or `org_`, or with 20 letters and digits in a row,
+before which one short word can stand (`sk_prod_...`). After `sk_live_` and
+`sk_test_`, any 20 letters, digits, `_` and `-` are a key, whatever words they
+make.
+
+The check is a pattern list, not a proof. It can also hold back prose that is
 shaped like auth material, such as "password: a personal number". Validator
 messages quote short fragments of the source and of the candidate, as they do in
 hosted rows.
+
+### Not covered
+
+These get through the scrub and the check:
+
+- A key made of ordinary words, or of groups that hold only letters or only
+  digits. It can't be told from the name of a rule. The same goes for a key after
+  `sk_<word>_` whose parts are shorter than 20 characters.
+- A key of a provider that isn't in the list, unless a credential name or a flag
+  stands before it.
+- A credential without such a name right before it: `curl -u user:x`, "API key: x"
+  in words, a name and its value in separate fields or list items
+  (`{"name": ..., "value": ...}`), `Signature=` or `sig=` in a URL, a name that
+  isn't in the list (`..._READ_KEY`), or a list under `token` inside a text.
+- A user folder whose name holds a space, below a root other than `/Users/` and
+  `/home/`: the path stops at the space.
+- `host:/folder/...`, `~name/file`, `//server/...` and `smb://...`, and a path
+  whose slashes are written as `%2F` or `\/`.
+- `C:\n\...`, a drive path in which every folder starts with `n`
+  (`C:\nina\notes`), and one whose first folder is an `n` before a capital. They
+  read as a line break after a colon. In a module, each `C:\n` does.
+- An e-mail address with letters outside a-z.
+- What follows a terminal code other than those above or one that lost its escape
+  character, and a key or a name with a terminal code inside it or between the
+  name and the value.
+- A text that the encoder cut short before it stored it: half of a key or an
+  address isn't recognized.
+- A found or expected value of an issue that is private only because of the
+  message beside it.
+
+## Run rows
+
+The row that `encode` uploads for a hosted or local run goes through the same two
+steps (`supabase_sync.publishable_run_row`). It is always written, because the
+dashboard and the run count need it. A row in which neither step finds anything
+is sent unchanged, except that its note is cut to length and that
+[a class with words the row doesn't show](#classes-made-from-messages) is
+replaced.
+
+| Column | Can it hold free text? |
+| --- | --- |
+| `citation` | Yes: what the user typed. It gets the same two steps as any other text. |
+| `file_path` | Yes: a path on the machine. A module below `generated/<lane>/<model>/` keeps that part, as `local-path/generated/...`, because the dashboard reads the repository path from it. Any other local path becomes `<local-path>`. |
+| `rulespec_content` | Yes: the module the model wrote. It is sent as written or not at all: a path or an address that the scrub would replace also holds it back, because a module with a word replaced reads as other rules. It is held back as an empty string, because the site shows any other text as the rules of a provision. |
+| `note` | Yes: the apply error, the messages of the iterations and the review findings. It is cut to 2,000 characters after the check. |
+| `iterations` | Yes: `errors[].message`, `variable`, `fix_applied`, the `model` that the user chose, and the texts of `issue_document` (`message`, `expected`, `found`, `evidence`, `value`, and the locators). `kind` and `category` can hold words of the message. The attempt, times, costs, gate, check id and fingerprint are the encoder's own. |
+| `outcome` | Yes: `primary_error`, `apply_error`, `applied_files`, `validation_failures[].detail`, the evidence of `failure_class`, the review texts, and the class names that the encoder made from the words of a message. `status`, times and hashes are the encoder's own. |
+| `complexity` | Only `cross_references`, which quotes the source. |
+| `agent_model`, `session_id` | Yes: what the user typed or a caller passed. A model name made only of public words and numbers (`claude-opus-5-6`, `gpt-6.1-sol`) is not compared with the names of the machine, because an account can be called `claude`. |
+| `id`, `agent_type`, `encoder_version`, `data_source`, `timestamp`, `synced_at`, `github_run_*` | No. They are checked too, but not compared with the names of the machine, which can share a word such as `codex`. |
+| `has_issues`, `scores`, the duration, token, cost and attempt columns | No: numbers and flags. |
+
+Inside `iterations` and `outcome`, the encoder's own words (a status, a gate, a
+check id, a hash, a time, and the category of a declared check) are not compared
+with the names of the machine either.
+
+The names of the columns are not compared with the names of the machine. A field
+name inside a column is, word by word between its underscores. On a machine whose
+account is `validation`, the name `validation_failure_counts` is therefore held
+back, and its counts are kept.
+
+What stands beside the name of a credential inside a column depends on its form:
+
+- A text, a list or an object under a name such as `password`, `api_key`,
+  `access_token` or `token`, or under any name that ends in `token`, is held back
+  together with the name, whatever it says.
+- A number, a flag or a null under such a name is kept, and mostly the name too
+  (`max_token: 64000`). Two kinds of name are replaced all the same:
+  `access_token`, `refresh_token` and `id_token` always, and the name of a
+  password or a key when a number stands beside it.
+
+An id that is itself private is replaced by a hash of it, so that each run keeps
+its own row.
+
+When a text was held back, `outcome.withheld_text` says so:
+
+```json
+{
+  "schema": "axiom-encode/withheld-text/v1",
+  "fields": [{"field": "note", "kinds": ["auth_material:bearer"]}]
+}
+```
+
+`encode` and `sync-applied-runs` also print one line per such run to stderr:
+`run_text_withheld=<run id>: note (auth_material:bearer)`. It names ten fields at
+most.
+
+### Classes made from messages
+
+An issue without a declared check is classed by a fixed name, such as `compile`
+or `proof_atoms`, or else by the first words of its message. "login failed,
+password: x" gives the class `login_failed_password_x`, which is also a key of
+`validation_failure_counts`. So where the scrub or the check changes a message,
+its class becomes `unclassified` in `kind`, in `message_class` and in the counts.
+The counts of all such classes are added, so their sum stays the same. Fixed names
+and declared check ids are kept.
+
+The same goes for a class with a word that the row doesn't show, because the
+encoder cut the message or left it out: the outcome lists the first 40 failures
+and counts all of them. A category that the cleaned message no longer starts with
+becomes null.
+
+### The live row
+
+The live row of a run in flight (`encodings.live_encoding_runs`) holds free text
+in `citation` and `model`, which are what the user typed. Both go through the
+same two steps. Its `runner` names the machine and the account on purpose, so
+that the dashboard can count machines; the comparison with those names is left
+out. The other fields are ids, times, phases and short tokens. An error is named
+there by a declared check id or by the class of the exception, not by a message.
 
 ## Encoder session uploads
 
@@ -110,7 +256,9 @@ This command and the session upload at the end of `encode` check the session
 and all its events before the first session or event write. They send
 `cwd` as null, which also clears an old path on replay. They check the full
 original text for auth material, scrub strings including metadata keys, check
-the scrubbed rows, then limit each event's content to 10,000 characters.
+the scrubbed rows, then limit each event's content to 10,000 characters. An
+event that stores the outcome of an encode gets the same
+[classes](#classes-made-from-messages) as the run row.
 A finding anywhere skips the entire session. The warning lists the finding
 kinds and the session ID, redacting the ID if it is itself private.
 On GitHub Actions (`GITHUB_ACTIONS=true` with a numeric run ID),
@@ -123,8 +271,8 @@ stay as they were. The database doesn't record `encode --no-sync`, so
 `sync-agent-sessions` also reads those sessions; pass `--session` to send one.
 
 A refused session leaves the separate `encoding_runs` upload and the exit
-status of `encode` unchanged. That run row does not go through this check.
-The broader scrub of local batch rows described above still applies.
+status of `encode` unchanged. That run row has [its own pass](#run-rows) through
+the same scrub and check: it is sent without the text that fails.
 
 ## Skips
 
@@ -139,7 +287,6 @@ The summary counts every attempt that gives no row:
 | `encoder_db_has_journal` | A non-empty `-wal` or `-journal` file sits next to the database, so the immutable read could be stale. |
 | `attempt_without_utc_time` | No time with a zone. |
 | `duplicate_run_folder`, `duplicate_attempt` | The same folder or attempt was given twice. Two different folders with one name are an error. |
-| `refused_privacy` | See above. |
 
 ## What the ops dashboard shows
 

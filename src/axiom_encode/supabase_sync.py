@@ -11,7 +11,7 @@ import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -33,6 +33,8 @@ from .telemetry_privacy import (
     machine_sensitive_tokens,
     privacy_violations,
     scrub,
+    scrub_or_withhold,
+    without_message_words,
 )
 
 ENCODINGS_SCHEMA = "encodings"
@@ -67,6 +69,16 @@ APPLY_MANIFEST_DIR = Path(".axiom") / "encoding-manifests"
 # the ops dashboard joins a run to its workflow run (and PR) exactly instead of
 # by citation plus a time window. Nullable remotely; absent outside Actions.
 GITHUB_RUN_COLUMNS = ("github_run_id", "github_run_attempt", "github_run_url")
+
+# ``outcome.withheld_text``: which texts of a run row were held back, and why.
+WITHHELD_TEXT_KEY = "withheld_text"
+WITHHELD_TEXT_SCHEMA = "axiom-encode/withheld-text/v1"
+_WITHHELD_FIELDS_LOGGED = 10
+_NOTE_MAX_CHARS = 2000
+
+# What a dashboard needs of the path the encoder wrote its module to: the
+# repository path behind ``/generated/<lane>/<model>/``.
+_GENERATED_MODULE_RE = re.compile(r".*/(generated/[^/\s]+/[^/\s]+/[^\s]+\.ya?ml)")
 
 
 def _review_results_to_scores(review_results) -> dict:
@@ -183,6 +195,9 @@ def sync_run_to_supabase(
         client = get_supabase_client()
 
     data = encoding_run_payload(run, data_source, github_run=github_run)
+    data, withheld = publishable_run_row(data, _upload_sensitive_tokens())
+    if withheld:
+        report_withheld_text(data["id"], withheld)
     return upsert_encoding_run_payload(client, data)
 
 
@@ -192,7 +207,11 @@ def encoding_run_payload(
     *,
     github_run: Optional[Mapping[str, object]] = None,
 ) -> dict:
-    """The ``encodings.encoding_runs`` row for ``run``; builds it, sends nothing."""
+    """The ``encodings.encoding_runs`` row for ``run``; builds it, sends nothing.
+
+    The row still holds the run's text as it was recorded. Pass it through
+    ``publishable_run_row`` before it leaves the machine.
+    """
     if data_source not in VALID_DATA_SOURCES:
         raise ValueError(
             f"data_source must be one of {VALID_DATA_SOURCES}, got: {data_source}"
@@ -292,6 +311,82 @@ def encoding_run_payload(
     if run.review_results:
         data["scores"] = _review_results_to_scores(run.review_results)
     return data
+
+
+def _publishable_file_path(path: object, counts: Counter) -> object:
+    """``path`` without the folders of the machine that wrote it.
+
+    Only for the module an encode wrote. Any other path is left to the scrub.
+    """
+    if not isinstance(path, str) or scrub(path, Counter()) == path:
+        return path
+    module = _GENERATED_MODULE_RE.fullmatch(path)
+    if module is None:
+        return path
+    counts["local_path"] += 1
+    return f"local-path/{module[1]}"
+
+
+def publishable_run_row(
+    row: dict,
+    sensitive_tokens: Iterable[str],
+    counts: Optional[Counter] = None,
+) -> tuple[dict, dict[str, list[str]]]:
+    """``row`` as the public table may hold it, and what was held back from it.
+
+    A run row gets the scrub and the check of an encoder session. A session with
+    a finding is refused. A run row is not, because the dashboard and the run
+    count need it: the text with the finding is replaced by the kinds of the
+    finding, and ``outcome.withheld_text`` lists the fields. A row with nothing
+    private in it comes back unchanged, except that its note is cut to length and a
+    class with words that the row does not show is replaced.
+    """
+    withheld: dict[str, list[str]] = {}
+    counts = Counter() if counts is None else counts
+    tokens = frozenset(sensitive_tokens)
+    # First, while the messages still say what a class was made from.
+    clean = without_message_words(row, tokens)
+    if "file_path" in clean:
+        clean["file_path"] = _publishable_file_path(clean["file_path"], counts)
+    clean = scrub_or_withhold(clean, tokens, counts, withheld)
+    if clean.get("id") != row.get("id"):
+        # The id is the key of the table: one text for every such run would put
+        # them all on one row.
+        digest = hashlib.sha256(str(row["id"]).encode()).hexdigest()[:16]
+        clean["id"] = f"withheld-{digest}"
+    if "rulespec_content" in withheld:
+        # The site shows any text in this column as the module of a provision.
+        clean["rulespec_content"] = ""
+    if isinstance(clean.get("note"), str):
+        # After the check: a cut can leave the half of a key that no check knows.
+        clean["note"] = clean["note"][:_NOTE_MAX_CHARS]
+    if withheld:
+        clean["outcome"] = {
+            **(clean.get("outcome") or {}),
+            WITHHELD_TEXT_KEY: {
+                "schema": WITHHELD_TEXT_SCHEMA,
+                "fields": withheld_fields(withheld),
+            },
+        }
+    return clean, withheld
+
+
+def withheld_fields(withheld: Mapping[str, list[str]]) -> list[dict]:
+    """The held-back fields as a list, for a row or a summary."""
+    return [{"field": field, "kinds": kinds} for field, kinds in withheld.items()]
+
+
+def report_withheld_text(run_id: str, withheld: Mapping[str, list[str]]) -> None:
+    """Log which fields of a run row were held back; never their text.
+
+    One ``key=value`` line, like the other result lines of ``encode``: a reader
+    that looks for the cause of a failed run in its log skips those.
+    """
+    fields = [f"{field} ({', '.join(kinds)})" for field, kinds in withheld.items()]
+    shown = fields[:_WITHHELD_FIELDS_LOGGED]
+    if len(fields) > len(shown):
+        shown.append(f"and {len(fields) - len(shown)} more")
+    print(f"run_text_withheld={run_id}: {'; '.join(shown)}", file=sys.stderr)
 
 
 def upsert_encoding_run_payload(client: Client, data: dict) -> bool:
@@ -445,7 +540,8 @@ def _run_issue_note(run: "EncodingRun") -> str | None:
 
     if not notes:
         return None
-    return "; ".join(notes)[:2000]
+    # Whole: ``publishable_run_row`` cuts it, once it has been checked.
+    return "; ".join(notes)
 
 
 def sync_all_runs(
@@ -699,6 +795,15 @@ TRANSCRIPT_DB = Path.home() / "TheAxiomFoundation" / "axiom-encode" / "transcrip
 ENCODINGS_DB = Path.home() / "TheAxiomFoundation" / "axiom-encode" / "encodings.db"
 
 
+def _upload_sensitive_tokens() -> frozenset[str]:
+    """The names of this machine that no uploaded text may hold."""
+    hosted = bool(github_run_identity())
+    # A hosted encode runs with the Python installation as its home folder, so
+    # that name, like the shared Actions account, is an ordinary word there.
+    tokens = machine_sensitive_tokens(include_home=not hosted)
+    return tokens - {"runner"} if hosted else tokens
+
+
 def _session_label(session_id: str, tokens: frozenset[str]) -> str:
     if (
         not isinstance(session_id, str)
@@ -709,11 +814,29 @@ def _session_label(session_id: str, tokens: frozenset[str]) -> str:
     return session_id
 
 
+def _without_message_words(content: object, tokens: frozenset[str]) -> object:
+    """The outcome that an encode stores in an event, without the classes that were
+    made from a message the scrub changes. Any other content comes back as it is."""
+    if not isinstance(content, str) or '"message_class"' not in content:
+        return content
+    try:
+        outcome = json.loads(content)
+    except (ValueError, RecursionError):
+        return content
+    safe = without_message_words(outcome, tokens)
+    if safe == outcome:
+        return content  # As it was stored, to the byte.
+    # The layout in which the encoder stores it.
+    return json.dumps(safe, indent=2, sort_keys=True)
+
+
 def _check_session_row(row: dict, tokens: frozenset[str], violations: set[str]) -> dict:
     # Before the scrub: it can take half of a credential away.
     violations.update(auth_material_in(row))
     if "cwd" in row:
         row["cwd"] = None  # Clear any path stored by an earlier upload.
+    if "content" in row:
+        row["content"] = _without_message_words(row["content"], tokens)
     cleaned = scrub(row, Counter())
     # Refuse rather than rewriting a key or timestamp on replay.
     for key in ("id", "session_id", "timestamp", "started_at", "ended_at"):
@@ -745,12 +868,7 @@ def sync_agent_sessions_to_supabase(
     conn = sqlite3.connect(str(source_db))
     conn.row_factory = sqlite3.Row
     session_columns = _sqlite_columns(conn, "sessions")
-    hosted = bool(github_run_identity())
-    # A hosted encode runs with the Python installation as its home folder, so
-    # that name, like the shared Actions account, is an ordinary word there.
-    tokens = machine_sensitive_tokens(include_home=not hosted)
-    if hosted:
-        tokens = tokens - {"runner"}
+    tokens = _upload_sensitive_tokens()
 
     sessions = []
     if "run_id" in session_columns:
