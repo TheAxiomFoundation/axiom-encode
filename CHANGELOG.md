@@ -1,3 +1,7 @@
+## 0.2.2498
+
+- Release a dated manual heading's number that the document's sequence proves (#2793)
+
 ## 0.2.2497
 
 - Numeric recall: release the labels of whole flattened list runs (#2783)
