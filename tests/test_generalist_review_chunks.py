@@ -1112,8 +1112,8 @@ def test_the_one_call_on_cut_files_never_admits_a_required_review(
 ):
     """That call can show a formula beside a test that sets its input.
 
-    No call of a chunk plan does, but this one gives no record that a lane
-    which requires the review accepts.
+    No call does when the module is cut into several chunks. This one can, but
+    it gives no record that a lane which requires the review accepts.
     """
     module, _rules = _module([40] * 50)
     formula = "        formula: |\n"
