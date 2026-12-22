@@ -873,7 +873,10 @@ def text_prints_date(text: str, value: date) -> bool:
         rf"(?<![\d/-]){year:04d}-0?{month}-0?{day}(?![\d/-])",
         rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{year_forms}(?![\d/-])",
         rf"\b{name}\s+0?{day}{ordinal},?\s+{year:04d}(?!\d)",
-        rf"(?<![\d/-])0?{day}{ordinal}(?:{_DAY_OF})?\s+{name},?\s+{year_forms}(?!\d)",
+        rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year_forms}(?!\d)",
+        # With "of" only a four-digit year: "Directive 21 of February 12, 2013"
+        # is no 21 February 2012.
+        rf"(?<![\d/-])0?{day}{ordinal}{_DAY_OF}\s+{name},?\s+{year:04d}(?!\d)",
     ]
     if any(re.search(pattern, text) for pattern in patterns):
         return True
