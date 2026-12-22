@@ -15,7 +15,6 @@ import pytest
 import yaml
 
 from axiom_encode.harness import imported_existence_witness as witness
-
 from tests.test_witness_through_derived_and_imported import (
     BOUNDARY,
     EXPORT,
@@ -108,8 +107,12 @@ def checks(
     start="2026-01-01",
     second=None,
     second_proof=True,
+    amend_provider=None,
+    amend=None,
 ):
     provider = _provider(expression, extra=extra)
+    if amend_provider:
+        provider = amend_provider(provider)
     if predicate:
         payload = yaml.safe_load(provider)
         member = dict(
@@ -169,6 +172,8 @@ def checks(
                 },
             )
         )
+    if amend:
+        amend(module["rules"], cases)
     return _checks(
         yaml.safe_dump(module),
         cases,
@@ -315,6 +320,120 @@ def test_every_rule_that_names_the_judgment_must_hold(formula, proof):
 
 def test_second_right_rule():
     assert BOUNDARY not in checks(second=SELECT)
+
+
+def later(formula, start="2027-10-01"):
+    return dict(effective_from=start, formula=formula)
+
+
+def reader(formula, **fields):
+    """A second rule with a right import proof that no case asserts."""
+
+    def amend(rules, cases):
+        copy = yaml.safe_load(yaml.safe_dump(rules[2]))
+        copy["name"] = "second"
+        copy["versions"][0]["formula"] = formula
+        rules.append({**copy, **fields})
+
+    return amend
+
+
+SWAPPED = f"if {EXPORT}: low else: high"
+
+
+@pytest.mark.parametrize(
+    "amend",
+    [
+        reader(f"if\t{EXPORT}: low else: high"),
+        reader(f"if true and\n{EXPORT}: low\nelse: high"),
+        reader("", versions=[], formula=SWAPPED, effective_from="2026-01-01"),
+        reader("", versions=None, formula=SWAPPED, effective_from="2026-01-01"),
+        reader(SELECT, formula=SWAPPED),
+        reader(SELECT, kind="parameter"),
+        lambda rules, cases: rules[0]["versions"].append(later("4751")),
+        lambda rules, cases: rules[1]["versions"].append(later("4750")),
+        lambda rules, cases: rules[0]["versions"].insert(
+            0, later("3000", "2025-10-01")
+        ),
+        lambda rules, cases: rules[0]["versions"].append(later("3000 + 1750")),
+        lambda rules, cases: rules[0]["versions"].append(
+            dict(effective_from="2030-01-01")
+        ),
+        lambda rules, cases: rules[0]["versions"][0].pop("effective_from"),
+        lambda rules, cases: rules[0].update(kind="derived"),
+        lambda rules, cases: rules[2]["versions"].append(later(SWAPPED)),
+        lambda rules, cases: rules[2]["versions"][0].pop("effective_from"),
+        lambda rules, cases: rules.append(rule(EXPORT, "true", OTHER, "derived")),
+        lambda rules, cases: cases[0].update(tables={"persons": []}),
+        lambda rules, cases: [
+            case["input"].update(other=value)
+            for case, value in zip(cases, (1, True), strict=True)
+        ],
+    ],
+    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input".split(),
+)
+def test_module_that_is_right_only_in_part(amend):
+    """The two cases pass, and something beside them does not hold."""
+
+    assert BOUNDARY in checks(amend=amend)
+
+
+@pytest.mark.parametrize(
+    "amend",
+    [
+        lambda rules, cases: rules[0]["versions"].append(later("4750.00")),
+        lambda rules, cases: rules[2]["versions"].append(later(SELECT)),
+        lambda rules, cases: [case.update(tables={}) for case in cases],
+        lambda rules, cases: [case["input"].update(other=1) for case in cases],
+    ],
+    ids="same-amount-later same-rule-later same-tables same-input".split(),
+)
+def test_module_that_is_right_throughout(amend):
+    assert BOUNDARY not in checks(amend=amend)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [f"({COUNT} > 0) == true", f"({COUNT} > 0) == false", COUNT + " > 0.0"],
+)
+def test_formula_that_is_more_than_a_count_above_zero(expression):
+    assert BOUNDARY in checks(expression=expression)
+
+
+def test_undated_provider_rule():
+    def undated(text):
+        payload = yaml.safe_load(text)
+        for held in payload["rules"]:
+            for version in held.get("versions", ()):
+                version.pop("effective_from")
+        return yaml.safe_dump(payload)
+
+    assert BOUNDARY in checks(amend_provider=undated)
+
+
+def test_number_and_offset_of_the_entry():
+    from axiom_encode.harness.validator_pipeline import (
+        extract_typed_numeric_occurrences_from_text as extract,
+    )
+
+    held = parsed(entry())
+    assert witness._entry(1, CITATION, PAGE, extract) == held
+    assert witness._entry(60, CITATION, PAGE, extract) is None
+    moved = dict(start=PAGE.index(FIRST) + 1, text=FIRST, amount="4750")
+    assert not parsed(entry(first_row=moved)).matches(CITATION, PAGE)
+
+
+def test_unreadable_registry_is_no_fault_of_the_module(monkeypatch, tmp_path):
+    """The analyzer reports a ValueError as a payload it can't analyze."""
+
+    monkeypatch.undo()
+    monkeypatch.setattr(witness, "files", lambda package: tmp_path)
+    for text in (None, "{}\n"):
+        if text:
+            (tmp_path / "data").mkdir()
+            (tmp_path / witness.REGISTRY_PATH).write_text(text)
+        with pytest.raises(RuntimeError, match="can't be read"):
+            witness.load_entries.__wrapped__()
 
 
 def test_member_predicate():
@@ -495,6 +614,7 @@ BAD = [
     dict(reason=" "),
     dict(not_examined=None),
     dict(reviewer=""),
+    dict(reviewer="Pending independent review"),
     dict(reviewed_at="20261222"),
     dict(reviewed_at="2026-13-01"),
     dict(extra="field"),

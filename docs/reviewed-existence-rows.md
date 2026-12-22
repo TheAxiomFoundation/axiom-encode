@@ -28,7 +28,7 @@ One JSON object per line:
 | `imported_judgment` | The one rule that may decide between the rows: `<jurisdiction>:<module>#<rule>`. |
 | `reason` | One line: why the reviewer read the text this way. |
 | `not_examined` | One line: what the check does not verify for this text. |
-| `reviewer`, `reviewed_at` | Who checked the entry against the source, and the date. |
+| `reviewer`, `reviewed_at` | Who checked the entry against the source, and the date. It must be someone other than the author. A value with the word "pending" is an error, so an unchecked entry fails the tests. |
 
 ## What the check still verifies
 
@@ -37,8 +37,8 @@ An entry does not switch the check off. The boundary is answered only when:
 1. The citation, the SHA-256 and both rows at their offsets match the unit under
    validation, and the number 1 stands once in the text, inside `first_row`.
 2. Every rule of the module that names `imported_judgment` is
-   `if J: X else: Y`, and `X` and `Y` are parameters with the two recorded amounts,
-   in that order, in the period of the case.
+   `if J: X else: Y` in each of its versions, and `X` and `Y` are parameters that
+   hold the two recorded amounts, in that order, in each of theirs.
 3. The import is bound by its proof to the exact bytes of the provider, and the
    imported formula is only a count above zero.
 4. Two test cases of one period differ only in the member list. One holds exactly
@@ -50,7 +50,8 @@ no answer, and the finding stays.
 
 The check does not compare the condition that the row prints with the condition
 that the statute rule tests. `reason` and `not_examined` say what the reviewer read
-about that.
+about that. It also does not judge a rule that reads `J` only through another rule,
+such as `if limit == 4750: low else: high`.
 
 ## Add an entry
 

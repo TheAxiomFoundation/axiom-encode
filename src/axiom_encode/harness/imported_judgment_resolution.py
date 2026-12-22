@@ -32,8 +32,9 @@ these must hold, or the name stays unresolved and the gate stays strict:
 
 The caller must also check, for each case, that the assertion of the consumer
 rule pins the value: the consumer leaf with the resolved value gives the
-asserted value, and with the opposite value it does not. This module never
-evaluates a provider for any other check.
+asserted value, and with the opposite value it does not. The only other caller,
+``imported_existence_witness``, reads the count behind the Judgment and asks for
+its own pair of cases.
 """
 
 from __future__ import annotations
@@ -221,7 +222,7 @@ def imported_judgment_scope(
     payload: Any,
     bindings: Sequence[ResolvedImportedExport],
 ) -> Iterator[None]:
-    """Expose the bound providers to the formula-branch witness only."""
+    """Expose the bound providers to the two witnesses that evaluate them."""
 
     providers = (
         imported_judgment_providers(payload, bindings)

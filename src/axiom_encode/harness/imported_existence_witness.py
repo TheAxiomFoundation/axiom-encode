@@ -12,12 +12,14 @@ records them for one source unit and one exact text
 boundary stays missing. With one, all of these must hold:
 
 * The text states the number 1 once, inside the recorded first row.
-* Every rule of the module that names ``J`` is ``if J: X else: Y``. ``X`` and
-  ``Y`` are parameters with the amounts of the first and the other row. One such
-  rule covers the boundary.
+* Every rule of the module that names ``J`` is ``if J: X else: Y`` in each of its
+  versions. ``X`` and ``Y`` are parameters that hold the amounts of the first and
+  the other row in each of theirs. One such rule covers the boundary. A rule that
+  reads ``J`` only through another rule isn't judged here.
 * ``J`` is the recorded rule, bound by its import proof, and its formula is only
   a count above zero.
-* Two cases of one period differ only in the rows of ``R``. One holds exactly
+* Two cases of one period and one ``tables`` differ only in the rows of ``R``. One
+  holds exactly
   one qualifying member, the other at least one member and none that qualifies.
   They assert ``X`` and ``Y``, for every such rule.
 """
@@ -107,6 +109,8 @@ class ReviewedExistenceRows:
             "reviewed_at",
         ):
             _line(data[name], name)
+        if "pending" in data["reviewer"].lower():
+            raise ValueError("reviewer must name who checked the entry")
         if not re.fullmatch(r"[0-9a-f]{64}", str(data["source_text_sha256"])):
             raise ValueError("source_text_sha256 must be a lowercase sha256")
         if not _TARGET.fullmatch(str(data["imported_judgment"])):
@@ -155,11 +159,12 @@ def parse_entries(raw):
 
 @lru_cache(maxsize=1)
 def load_entries():
-    return parse_entries(
-        files("axiom_encode.harness")
-        .joinpath(REGISTRY_PATH)
-        .read_text(encoding="utf-8")
-    )
+    path = files("axiom_encode.harness").joinpath(REGISTRY_PATH)
+    try:
+        return parse_entries(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        # A ValueError would read as a fault of the module under analysis.
+        raise RuntimeError(f"{REGISTRY_PATH} can't be read: {exc}") from exc
 
 
 def _entry(value, citation, text, extract):
@@ -219,24 +224,49 @@ def _count(provider, case):
     return key, counts[call]
 
 
-def _amount(rule, case):
-    if not rule or rule.get("kind") != "parameter" or not _dated(rule):
-        return None
-    formula = (sc._rule_formula_text_for_case(rule, case) or "").strip()
-    return Decimal(formula) if _AMOUNT.fullmatch(formula) else None
+def _holds(rule, amount):
+    """Whether a parameter has this amount in every version."""
+
+    return (
+        isinstance(rule, Mapping)
+        and rule.get("kind") == "parameter"
+        and _dated(rule)
+        and all(
+            _AMOUNT.fullmatch(text) and Decimal(text) == Decimal(amount)
+            for text in _version_texts(rule) or ("",)
+        )
+    )
+
+
+def _names(rule, name):
+    """Whether any text of the rule outside its metadata names ``name``."""
+
+    pending, word = [{**rule, "metadata": None}], re.compile(rf"\b{name}\b")
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            pending += item.values()
+        elif isinstance(item, (list, tuple)):
+            pending += item
+        elif isinstance(item, str) and word.search(item):
+            return True
+    return False
 
 
 def _proven(name, names, entry, provider, rules, cases):
     """Whether two cases of the rule prove both rows."""
 
     rule, judgment = rules[name], provider.export_name
-    expected = [Decimal(entry.other_row.amount), Decimal(entry.first_row.amount)]
+    parameters = [rules.get(n) for n in names]
+    amounts = (entry.first_row.amount, entry.other_row.amount)
+    if not all(map(_holds, parameters, amounts)):
+        return False
+    expected = [Decimal(amount) for amount in reversed(amounts)]
     seen = []
     for case in cases.get(name, ()):
-        if (
-            not sc._is_iso_calendar_date(sc._normalized_case_period(case))
-            or sc._rule_formula_text_for_case(rule, case) is None
-            or [_amount(rules.get(n), case) for n in reversed(names)] != expected
+        if not sc._is_iso_calendar_date(sc._normalized_case_period(case)) or any(
+            sc._rule_formula_text_for_case(read, case) is None
+            for read in (rule, *parameters)
         ):
             continue
         result = _count(provider, case)
@@ -250,7 +280,8 @@ def _proven(name, names, entry, provider, rules, cases):
         if not found or sc._rulespec_runtime_decimal(actual) != expected[count]:
             continue
         # Python equality alone equates a Boolean input with 0 or 1.
-        context = (case["period"], key, {k: repr(v) for k, v in rest.items()})
+        rest = {k: repr(v) for k, v in rest.items()}
+        context = (case["period"], repr(case.get("tables")), key, rest)
         if (1 - count, context) in seen:
             return True
         seen.append((count, context))
@@ -275,11 +306,7 @@ def witnesses(value, *, text, covering, rules, inputs, cases, extract, citation)
         for name, rule in rules.items()
     }
     # A second rule could give the rows the other way round, so each must hold.
-    readers = [
-        name
-        for name, rule in rules.items()
-        if re.search(rf"\b{judgment}\b", str(rule.get("versions")))
-    ]
+    readers = [name for name, rule in rules.items() if _names(rule, judgment)]
     for name in readers:
         rule = rules[name]
         formulas = _version_texts(rule)
@@ -288,6 +315,7 @@ def witnesses(value, *, text, covering, rules, inputs, cases, extract, citation)
             not match
             or match[1] != judgment
             or rule.get("kind") != "derived"
+            or "formula" in rule
             or not _dated(rule)
             or len(set(formulas)) != 1
             or len(imports[name]) != 1
@@ -307,9 +335,9 @@ def repair_hint(missing, *, text, extract, citation):
             judgment = entry.imported_judgment.partition("#")[2]
             return (
                 f" For `{entry.first_row.text}`: import `{entry.imported_judgment}` by "
-                f"name, write one rule `if {judgment}: <parameter "
+                f"name, write each rule that names it `if {judgment}: <parameter "
                 f"{entry.first_row.amount}> else: <parameter {entry.other_row.amount}>`"
-                ", put the import proof on that rule, and add two cases of one period "
+                ", put the import proof on it, and add two cases of one period "
                 "that differ only in the member list: one with exactly one qualifying "
                 "member, one with members of whom none qualifies."
             )
