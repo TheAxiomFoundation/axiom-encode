@@ -1,3 +1,20 @@
+## 0.2.2494
+
+- Read independent table rows as exception pairs; read "at least an average of N" with a rate as a bound (#2768)
+- Prove running page headers and footers against the document's other pages (#2757)
+
+## 0.2.2493
+
+- Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)
+
+## 0.2.2492
+
+- Measure the retired-source-metadata migration in parallel workers (#2760)
+
+## 0.2.2491
+
+- Release table footnote markers, sentence list labels, captions and split form codes from numeric recall by position (#2749)
+
 ## 0.2.2490
 
 - Read a proven running header line as typography, not arithmetic (#2746)
