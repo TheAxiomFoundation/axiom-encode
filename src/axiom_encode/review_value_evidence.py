@@ -8,8 +8,10 @@ companion-test executor.
 
 **Nothing here changes a verdict.** The review call, its prompt and its reader
 are untouched: the evidence comes from a second call, made only after the
-verdict exists, and it goes into a separate record. A failure of any kind ends
-in that record. :data:`COLLECT_REVIEW_VALUE_EVIDENCE` is ``False``: with it, no
+verdict exists, and it goes into a separate report. A failure of any kind ends
+in that report. The report is in memory only; the run log keeps the result and
+the reason of each claim, without any text of the claim or the source. No
+persisted or signed eval row holds it. :data:`COLLECT_REVIEW_VALUE_EVIDENCE` is ``False``: with it, no
 second call is made at all.
 
 A claim is a contrastive pair. Both cases share one set of assignments and
@@ -21,25 +23,32 @@ source requires (Y). The executor says what the module does give:
     The module gives X in both cases, and X differs from Y in at least one.
     This proves what the module does. It does not prove that Y is right.
 ``refuted``
-    The module gives Y in both cases, the two Y differ from each other, and X
-    differs from Y in at least one. The two cases differ in one input only, so
-    the module reads that input and reacts to it as the issue says it should.
-    An issue that makes a further claim is never ``refuted``.
+    The output is the very rule the issue calls wrong. The module gives Y in
+    both cases, the two Y differ from each other, and X differs from Y in at
+    least one. This proves that the issue describes the module wrongly at these
+    two points, and that the module reacts there as the issue itself requires.
+    It proves nothing about other points. An issue that makes a further claim
+    is never ``refuted``, and neither is a claim about a rule seen through
+    another output: a later step can hide a wrong value, or never read it.
 ``unverifiable``
     Everything else, with the reason. Doubt always ends here.
 
 The bounds on ``refuted`` are structural. A module that gives the same value in
 both cases cannot be ``refuted``: agreement at one value does not show that the
 condition is read. Every input that the output can read in the period must be
-assigned by the claim, so no result rests on a default. A program whose
-expressions are not all in the strict-read subset, or whose output reads a
-relation, is not judged.
+assigned by the claim, so no result rests on a default, and a fact that the
+module does not know ends the claim: the required value was stated for a person
+the module cannot describe. A program whose expressions are not all in the
+strict-read subset, whose output reads a relation, or whose output is a date is
+not judged. A claim about an input that only an imported module declares does
+not run, because the companion runner refuses that input by this module's name.
 """
 
 from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import math
 import os
 import tempfile
@@ -66,6 +75,8 @@ COLLECT_REVIEW_VALUE_EVIDENCE: Final = False
 
 SCHEMA: Final = "axiom-encode/review-value-evidence/v1"
 MODE_REPORT: Final = "report"
+# The report on an in-process metrics object. It is not a metrics field.
+METRICS_ATTR: Final = "_axiom_review_value_evidence"
 
 STATUS_COLLECTED: Final = "collected"
 STATUS_NOT_COLLECTED: Final = "not_collected"
@@ -107,9 +118,9 @@ For a "value" entry give a pair of cases. Both cases use the same `period` and t
 - `other_claims`: true when the issue also says anything that this pair does not test.
 - `source_quote`: the words of the source that state the required result, copied exactly.
 - `rule`: the name of the rule in this module that the issue calls wrong.
-- `output`: the name of the derived rule whose value shows it: that rule, or a rule that reads it.
+- `output`: the derived rule whose value shows it. Use the same name as `rule` when `rule` is a derived rule. Use a derived rule that reads it only when `rule` is a parameter.
 - `period`: "YYYY-MM" for a monthly output, "YYYY-MM-DD" for a daily output, or {"period_kind": "tax_year", "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"} for a yearly output.
-- `inputs`: every other input that the output can read, by its name in the module, with a value. Include the inputs that only one branch of a condition reads.
+- `inputs`: every other input that the output can read, by its name in the module, with a value. Include the inputs that only one branch of a condition reads. Name no input that the module does not have.
 - `condition_input`: the name of the input that differs, or null when the module has no input for the condition.
 - `cases`: exactly two entries. `condition_value` is the value of `condition_input`. `module_gives` is the value the module gives when the issue describes the module correctly. `source_requires` is the value the source requires when the issue reads the source correctly. A judgment is "holds" or "not_holds".
 
@@ -254,6 +265,8 @@ def _check_claim_shape(claim: Mapping[str, Any]) -> None:
     for case in cases:
         require(type(case) is dict and set(case) == _CASE_KEYS, "cases")
         require(all(_scalar(value) for value in case.values()), "cases")
+    if cases[0]["condition_value"] == cases[1]["condition_value"]:
+        raise _Unverifiable("cases_do_not_differ")
 
 
 def _quote_offset(source_text: str, quote: str) -> int:
@@ -395,30 +408,61 @@ def _output_reads(
     return _Reads(frozenset(rules), frozenset(inputs))
 
 
-def _bare_input_name(name: str) -> str:
-    return name.rsplit(_INPUT_MARK, 1)[-1]
+def _program_inputs(program: Mapping[str, Any]) -> set[str]:
+    """Every input that some rule of the compiled program reads."""
+
+    names: set[str] = set()
+    nodes: list[object] = [program.get("derived")]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, list):
+            nodes.extend(node)
+        elif isinstance(node, dict):
+            if node.get("kind") == "input":
+                names.add(str(node["name"]))
+            nodes.extend(node.values())
+    return names
 
 
-def _case_inputs(claim: Mapping[str, Any], reads: _Reads) -> tuple[str, dict[str, Any]]:
-    """The condition input and the shared assignments the output can read."""
+def _case_inputs(
+    claim: Mapping[str, Any],
+    reads: _Reads,
+    *,
+    known: set[str],
+    target: str | None,
+) -> tuple[str, dict[str, Any], list[str]]:
+    """The condition input, the shared assignments and the ones left out."""
 
-    condition = _bare_input_name(claim["condition_input"])
+    def bare(name: str) -> str:
+        prefix, mark, local = name.rpartition(_INPUT_MARK)
+        if mark and prefix != target:
+            raise _Unverifiable("unknown_input", name)
+        return local
+
+    condition = bare(claim["condition_input"])
     shared: dict[str, Any] = {}
     for name, value in claim["inputs"].items():
-        bare = _bare_input_name(name)
-        if bare in shared or bare == condition:
-            raise _Unverifiable("input_assigned_twice", bare)
-        shared[bare] = value
+        local = bare(name)
+        if local in shared or local == condition:
+            raise _Unverifiable("input_assigned_twice", local)
+        shared[local] = value
+    unknown = sorted(({condition} | shared.keys()) - known)
+    if unknown:
+        raise _Unverifiable("unknown_input", ", ".join(unknown))
     if condition not in reads.inputs:
         raise _Unverifiable("condition_not_read_by_output", condition)
     missing = sorted(reads.inputs - shared.keys() - {condition})
     if missing:
         raise _Unverifiable("input_not_assigned", ", ".join(missing))
-    # An assignment that the output cannot read has no effect on it. It is
-    # left out, so a fact of another entity cannot stop the run.
-    return condition, {
-        name: shared[name] for name in sorted(reads.inputs & set(shared))
-    }
+    # An input that only another output reads has no effect on this one. It is
+    # left out, and named in the record, so a fact of another entity cannot
+    # stop the run.
+    unread = sorted(shared.keys() - reads.inputs)
+    return (
+        condition,
+        {name: shared[name] for name in reads.inputs - {condition}},
+        unread,
+    )
 
 
 class _Runner:
@@ -494,6 +538,8 @@ def _is_value_of(actual: object, value: object) -> bool:
         return isinstance(value, str) and value in _JUDGMENT_VALUES
     scalar = actual.get("value")
     kind = scalar.get("kind") if isinstance(scalar, dict) else None
+    if kind == "date":
+        raise _Unverifiable("output_type_not_supported", "date")
     if kind == "bool":
         return type(value) is bool
     if kind in {"integer", "decimal"}:
@@ -560,7 +606,13 @@ def verify_claim(
         reads = _output_reads(program, output, period)
         if rule not in reads.rules:
             raise _Unverifiable("output_does_not_read_rule", rule)
-        condition, shared = _case_inputs(claim, reads)
+        output_id = str(item.get("id") or output)
+        target = output_id.split("#", 1)[0] if "#" in output_id else None
+        condition, shared, unread = _case_inputs(
+            claim, reads, known=_program_inputs(program), target=target
+        )
+        if unread:
+            record["inputs_left_out"] = unread
 
         judgment = item.get("semantics") == "judgment"
         cases = claim["cases"]
@@ -571,9 +623,6 @@ def verify_claim(
             for value in pair
         ):
             raise _Unverifiable("value_not_of_output_type")
-
-        output_id = str(item.get("id") or output)
-        target = output_id.split("#", 1)[0] if "#" in output_id else None
 
         def key(name: str) -> str:
             return name if target is None else f"{target}{_INPUT_MARK}{name}"
@@ -626,6 +675,8 @@ def verify_claim(
             raise _Unverifiable("module_gives_another_value")
         if runner.same(claimed[0][1], claimed[1][1], judgment=judgment):
             raise _Unverifiable("pair_does_not_discriminate")
+        if output != rule:
+            raise _Unverifiable("rule_is_not_the_output")
         if claim["other_claims"]:
             raise _Unverifiable("issue_makes_another_claim")
         record["result"] = REFUTED
@@ -651,7 +702,7 @@ def _not_collected(reason: str, **fields: object) -> dict[str, Any]:
 
 def verify_claims(
     claims: Mapping[int, Mapping[str, Any]],
-    issue_count: int,
+    blocking: Sequence[str],
     *,
     pipeline: ValidatorPipeline,
     rules_file: Path,
@@ -666,7 +717,7 @@ def verify_claims(
         _process, payload = pipeline._compile_rulespec_to_artifact(
             rules_file, compiled_path
         )
-        for number in range(1, issue_count + 1):
+        for number, issue in enumerate(blocking, 1):
             claim = claims.get(number)
             if claim is None:
                 record: dict[str, Any] = {
@@ -688,6 +739,7 @@ def verify_claims(
             records.append(
                 {
                     "issue": number,
+                    "issue_sha256": hashlib.sha256(issue.encode("utf-8")).hexdigest(),
                     **record,
                     "claim": None if claim is None else dict(claim),
                 }
@@ -708,17 +760,39 @@ def collect_review_value_evidence(
     only: its verdict, score and issues are those of the review call.
     """
 
-    if review.passed or review.score is None:
-        return None
-    blocking = blocking_issue_texts(review.issues)
-    if not blocking:
-        return None
     try:
-        return _collect(pipeline, rules_file, blocking, source_text=source_text)
+        if review.passed or review.score is None:
+            return None
+        blocking = blocking_issue_texts(review.issues)
+        if not blocking:
+            return None
+        report = _collect(pipeline, rules_file, blocking, source_text=source_text)
+        # A reply can hold what no JSON file can: infinity, or half a character.
+        json.dumps(report, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        return report
     except Exception as exc:  # noqa: BLE001 - a report never stops a review
-        return _not_collected(
-            "collector_error", detail=f"{type(exc).__name__}: {exc}"[:300]
-        )
+        return _not_collected("collector_error", detail=type(exc).__name__)
+
+
+def run_log_attrs(report: object) -> dict[str, Any]:
+    """The results of a report for the run log: no claim and no source text."""
+
+    if not isinstance(report, Mapping):
+        return {}
+    kept = {
+        name: report[name]
+        for name in ("status", "reason", "prompt_sha256", "counts")
+        if name in report
+    }
+    claims = [
+        {
+            name: record[name]
+            for name in ("issue", "issue_sha256", "result", "reason")
+            if name in record
+        }
+        for record in report.get("claims", ())
+    ]
+    return {"value_evidence": {"mode": MODE_REPORT, **kept, "claims": claims}}
 
 
 def _collect(
@@ -761,7 +835,7 @@ def _collect(
         return _not_collected("reply_not_readable", detail=str(exc)[:300], **call)
     records = verify_claims(
         claims,
-        len(blocking),
+        blocking,
         pipeline=pipeline,
         rules_file=rules_file,
         source_text=source_text,

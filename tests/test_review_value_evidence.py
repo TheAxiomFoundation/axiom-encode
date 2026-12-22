@@ -8,6 +8,7 @@ same claims through the engine. All source texts and modules are synthetic.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -16,15 +17,14 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import review_value_evidence as evidence
-from axiom_encode.harness.evals import (
-    _reviewer_independent_metrics,
-    evaluate_artifact,
-)
+from axiom_encode.constants import REVIEWER_CLI_MODEL
+from axiom_encode.harness.evals import evaluate_artifact
 from axiom_encode.harness.validator_pipeline import (
     ValidationResult,
     ValidatorPipeline,
     _read_reviewer_verdict,
 )
+from axiom_encode.run_log_export import _gate_events_from_metrics
 from tests.test_evals import (
     _canonical_rulespec_content_root,
     _generated_rulespec_file_path,
@@ -182,7 +182,7 @@ def _claim(**changes):
         "kind": "value",
         "other_claims": False,
         "source_quote": QUOTE,
-        "rule": "blind_deduction",
+        "rule": "countable_income",
         "output": "countable_income",
         "period": "2026-02",
         "inputs": {"earned_income": 400},
@@ -322,6 +322,27 @@ def test_a_claimed_value_must_have_the_type_of_the_output(value):
     assert _reason(_claim(cases=cases)) == "value_not_of_output_type"
 
 
+@pytest.mark.parametrize("rule", ["blind_deduction", "blind_deduction_amount"])
+def test_a_rule_seen_through_another_output_is_never_refuted(rule):
+    """A later step can hide a wrong value of the rule, or never read it. The
+    same claim can still be confirmed: that is about the output alone."""
+
+    assert _reason(_claim(rule=rule)) == "rule_is_not_the_output"
+    defect = _cases((True, 350, 400), (False, 400, 400))
+    assert _verify(_claim(rule=rule, cases=defect))["result"] == evidence.CONFIRMED
+
+
+def test_a_date_output_is_not_judged():
+    def dated(_output, _facts):
+        return {"kind": "scalar", "value": {"kind": "date", "value": "2026-02-01"}}
+
+    cases = _cases((True, "2026-02-02", "2026-02-01"), (False, "x", "y"))
+    assert (
+        _reason(_claim(cases=cases), pipeline=_Pipeline(dated))
+        == "output_type_not_supported"
+    )
+
+
 # What the claim must assign and name.
 
 
@@ -347,11 +368,19 @@ def test_an_input_of_the_branch_not_taken_must_be_assigned():
     )
 
 
-def test_an_input_the_output_cannot_read_is_left_out_of_the_cases():
+def test_an_input_only_another_output_reads_is_left_out_and_named():
     pipeline = _Pipeline()
-    claim = _claim(inputs={"earned_income": 400, "household_size": 3})
-    assert _verify(claim, pipeline=pipeline)["result"] == evidence.REFUTED
-    assert all("household_size" not in str(case) for case in pipeline.cases)
+    claim = _claim(
+        rule="may_deduct",
+        output="may_deduct",
+        inputs={"earned_income": 400},
+        cases=_cases((True, "not_holds", "holds"), (False, "not_holds", "not_holds")),
+    )
+    record = _verify(claim, pipeline=pipeline)
+    assert record["result"] == evidence.REFUTED
+    assert record["inputs_left_out"] == ["earned_income"]
+    assert all("earned_income" not in str(case) for case in pipeline.cases)
+    assert "inputs_left_out" not in _verify(_claim())
 
 
 def test_an_input_may_be_named_by_its_full_id():
@@ -366,7 +395,23 @@ def test_an_input_may_be_named_by_its_full_id():
     ("changes", "reason"),
     [
         ({"condition_input": None}, "no_input_for_condition"),
-        ({"condition_input": "sighted"}, "condition_not_read_by_output"),
+        ({"condition_input": "sighted"}, "unknown_input"),
+        (
+            {
+                "output": "may_deduct",
+                "rule": "may_deduct",
+                "inputs": {"blind": True},
+                "condition_input": "earned_income",
+            },
+            "condition_not_read_by_output",
+        ),
+        ({"inputs": {"earned_income": 400, "works_nights": True}}, "unknown_input"),
+        (
+            {"inputs": {"us:policies/other/x#input.earned_income": 400}},
+            "unknown_input",
+        ),
+        ({"cases": _cases((True, 1, 2), (True, 3, 4))}, "cases_do_not_differ"),
+        ({"cases": _cases((1, 1, 2), (1.0, 3, 4))}, "cases_do_not_differ"),
         (
             {"inputs": {"earned_income": 1, f"{TARGET}#input.earned_income": 2}},
             "input_assigned_twice",
@@ -374,6 +419,7 @@ def test_an_input_may_be_named_by_its_full_id():
         ({"inputs": {"earned_income": 1, "blind": True}}, "input_assigned_twice"),
         ({"source_quote": "A blind person deducts $60"}, "quote_not_in_source"),
         ({"source_quote": "A blind person"}, "quote_too_short"),
+        ({"condition_input": "us:policies/other/x#input.blind"}, "unknown_input"),
         ({"rule": "missing_rule"}, "rule_not_in_module"),
         ({"rule": "may_deduct"}, "output_does_not_read_rule"),
         ({"output": "missing_rule"}, "output_not_in_module"),
@@ -436,10 +482,19 @@ def test_the_period_must_have_the_declared_length(period, declared, fits):
 def test_a_version_that_changes_inside_the_period_is_unverifiable(collection):
     payload = _payload()
     versions = payload["program"][collection][0]["versions"]
-    versions.append({**versions[0], "effective_from": "2026-02-15"})
+    versions.append({**versions[0], "effective_from": "2026-02-02"})
+    assert _reason(_claim(), payload=payload) == "version_changes_in_period"
+    versions[-1]["effective_from"] = "2026-02-28"
     assert _reason(_claim(), payload=payload) == "version_changes_in_period"
     versions[-1]["effective_from"] = "2026-03-01"
     assert _verify(_claim(), payload=payload)["result"] == evidence.REFUTED
+
+
+def test_two_versions_of_one_start_day_are_unverifiable():
+    payload = _payload()
+    versions = payload["program"]["derived"][0]["versions"]
+    versions.append(dict(versions[0]))
+    assert _reason(_claim(), payload=payload) == "no_version_in_period"
 
 
 @pytest.mark.parametrize("collection", ["derived", "parameters"])
@@ -504,7 +559,7 @@ def test_an_output_of_an_imported_module_is_unverifiable():
     imported = _item("imported_income", _input("earned_income"))
     imported["id"] = "us:policies/other/module#imported_income"
     payload["program"]["derived"].append(imported)
-    claim = _claim(output="imported_income", rule="blind_deduction")
+    claim = _claim(output="imported_income")
     assert _reason(claim, payload=payload) == "output_not_in_module"
 
 
@@ -658,8 +713,17 @@ def test_the_report_counts_the_results_and_leaves_the_review_alone(module_file):
     assert report["counts"] == {"confirmed": 0, "refuted": 1, "unverifiable": 1}
     assert [record["issue"] for record in report["claims"]] == [1, 2]
     assert report["claims"][0]["claim"] == _claim()
+    assert [record["issue_sha256"] for record in report["claims"]] == [
+        hashlib.sha256(text.encode()).hexdigest()
+        for text in ("Blindness has no effect.", "Missing.")
+    ]
     json.dumps(report)
     (prompt,) = call.call_args.args
+    assert call.call_args.kwargs == {
+        "model": REVIEWER_CLI_MODEL,
+        "timeout": 300,
+        "cwd": Path("/nonexistent"),
+    }
     assert "1. Blindness has no effect.\n2. Missing.\n" in prompt
     assert "Name." not in prompt.split("## Source")[0].split("## Your blocking")[1]
     for whole in (SOURCE, MODULE.rstrip(), "- name: companion_case"):
@@ -725,6 +789,20 @@ def test_an_exception_of_the_call_is_only_a_record(module_file):
     assert (report["status"], report["reason"]) == ("not_collected", "collector_error")
 
 
+def test_an_unreadable_review_object_is_only_a_record(module_file):
+    report, call = _collect(_CollectPipeline(), module_file, _refusal(issues=None), "")
+    assert report["reason"] == "collector_error"
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [r'"\ud800"', "1e309"])
+def test_a_reply_that_no_record_can_hold_is_not_kept(module_file, value):
+    reply = '{"claims": [{"issue": 1, "kind": "other", "x": ' + value + "}]}"
+    report, _call = _collect(_CollectPipeline(), module_file, _refusal(), reply)
+    assert (report["status"], report["reason"]) == ("not_collected", "collector_error")
+    json.dumps(report, allow_nan=False).encode("utf-8")
+
+
 def test_a_prompt_that_no_call_can_carry_is_not_sent(module_file):
     module_file.write_text(MODULE + "# " + "x" * evidence.MAX_PROMPT_BYTES)
     report, call = _collect(_CollectPipeline(), module_file, _refusal(), "")
@@ -784,24 +862,57 @@ def test_the_eval_path_makes_no_second_call_while_the_collection_is_off(tmp_path
     with patch.object(evidence, "collect_review_value_evidence") as collect:
         metrics = _evaluate(tmp_path, _refusal())
     collect.assert_not_called()
-    assert metrics.generalist_review_value_evidence is None
+    assert not hasattr(metrics, evidence.METRICS_ATTR)
+    assert evidence.run_log_attrs(None) == {}
 
 
-def test_a_report_changes_no_other_metric(tmp_path, monkeypatch):
+def test_a_report_changes_no_metric_and_no_persisted_shape(tmp_path, monkeypatch):
     base = asdict(_evaluate(tmp_path / "off", _refusal()))
     monkeypatch.setattr(evidence, "COLLECT_REVIEW_VALUE_EVIDENCE", True)
-    report = {"counts": {"confirmed": 0, "refuted": 1, "unverifiable": 0}}
-    with patch.object(
-        evidence, "collect_review_value_evidence", return_value=report
-    ) as collect:
-        metrics = _evaluate(tmp_path / "on", _refusal())
-    collect.assert_called_once()
-    assert collect.call_args.kwargs == {"source_text": "The amount is $1,000."}
-    switched = asdict(metrics)
-    assert switched.pop("generalist_review_value_evidence") == report
-    base.pop("generalist_review_value_evidence")
-    assert switched == base
+    report = {
+        "status": "collected",
+        "counts": {"confirmed": 0, "refuted": 1, "unverifiable": 0},
+        "claims": [
+            {
+                "issue": 1,
+                "issue_sha256": "b" * 64,
+                "result": "refuted",
+                "actual": ["350", "400"],
+                "claim": {"source_quote": "words of the source"},
+            }
+        ],
+    }
+    seen = []
+
+    def collect(pipeline, rules_file, review, *, source_text):
+        # The staged module that the engine can resolve, not the candidate.
+        assert rules_file.is_relative_to(pipeline.policy_repo_path)
+        seen.append((review.score, source_text))
+        return report
+
+    monkeypatch.setattr(evidence, "collect_review_value_evidence", collect)
+    metrics = _evaluate(tmp_path / "on", _refusal())
+    assert seen == [(4.0, "The amount is $1,000.")]
+    assert asdict(metrics) == base
     assert metrics.generalist_review_pass is False
-    assert "generalist_review_value_evidence" not in _reviewer_independent_metrics(
-        metrics
-    )
+    assert getattr(metrics, evidence.METRICS_ATTR) == report
+
+    (event,) = [
+        event
+        for event in _gate_events_from_metrics(metrics)
+        if event["stage"] == "gate.review"
+    ]
+    assert event["status"] == "failed"
+    assert event["attrs"]["value_evidence"] == {
+        "mode": "report",
+        "status": "collected",
+        "counts": report["counts"],
+        "claims": [{"issue": 1, "issue_sha256": "b" * 64, "result": "refuted"}],
+    }
+    delattr(metrics, evidence.METRICS_ATTR)
+    (event,) = [
+        event
+        for event in _gate_events_from_metrics(metrics)
+        if event["stage"] == "gate.review"
+    ]
+    assert set(event["attrs"]) == {"score", "prompt_sha256"}

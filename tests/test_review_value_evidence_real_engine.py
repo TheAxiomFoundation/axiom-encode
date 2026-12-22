@@ -88,11 +88,11 @@ def _claim(rows, **changes):
 
 @pytest.fixture
 def judge(tmp_path, real_engine):
-    def run(claim, *, condition="blind"):
+    def run(claim, *, condition="blind", module=MODULE):
         root = tmp_path.resolve() / "rulespec-us"
-        module = root / "us/policies/example/deduction.yaml"
-        module.parent.mkdir(parents=True, exist_ok=True)
-        module.write_text(MODULE.replace("CONDITION", condition))
+        rules_file = root / "us/policies/example/deduction.yaml"
+        rules_file.parent.mkdir(parents=True, exist_ok=True)
+        rules_file.write_text(module.replace("CONDITION", condition))
         pipeline = ValidatorPipeline(
             policy_repo_path=root / "us",
             axiom_rules_path=real_engine.root,
@@ -114,12 +114,86 @@ def judge(tmp_path, real_engine):
             ),
         ):
             report = evidence.collect_review_value_evidence(
-                pipeline, module, review, source_text=SOURCE
+                pipeline, rules_file, review, source_text=SOURCE
             )
         assert report["status"] == "collected", report
         return report["claims"][0]
 
     return run
+
+
+# Three modules with a real defect in one rule, seen through another output
+# that gives the required value. Each claim misreads the later rule.
+DOWNSTREAM = """format: rulespec/v1
+module:
+  summary: Synthetic deduction.
+inputs:
+- {name: blind, entity: Person, dtype: Boolean, period: Month}
+- {name: elderly, entity: Person, dtype: Boolean, period: Month}
+- {name: earned_income, entity: Person, dtype: Money, unit: USD, period: Month}
+rules:
+- name: amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Synthetic source
+  versions: [{effective_from: '2026-01-01', formula: '50'}]
+- name: deduction
+  kind: derived
+  entity: Person
+  dtype: Money
+  unit: USD
+  period: Month
+  source: Synthetic source
+  versions: [{effective_from: '2026-01-01', formula: 'if blind: amount else: 0'}]
+- name: result
+  kind: derived
+  entity: Person
+  dtype: Money
+  unit: USD
+  period: Month
+  source: Synthetic source
+  versions: [{effective_from: '2026-01-01', formula: 'FORMULA'}]
+"""
+
+
+@pytest.mark.parametrize(
+    ("formula", "changes", "rows"),
+    [
+        (
+            "max(earned_income - deduction, 0)",
+            {
+                "rule": "deduction",
+                "inputs": {"blind": True},
+                "condition_input": "earned_income",
+            },
+            [(30, -20, 0), (400, 350, 350)],
+        ),
+        (
+            "if elderly: earned_income else: earned_income - deduction",
+            {
+                "rule": "deduction",
+                "inputs": {"blind": True, "elderly": True},
+                "condition_input": "earned_income",
+            },
+            [(30, 0, 30), (400, 350, 400)],
+        ),
+        (
+            "if blind: min(earned_income, amount) else: 0",
+            {"rule": "amount", "inputs": {"earned_income": 40}},
+            [(True, 50, 40), (False, 0, 0)],
+        ),
+    ],
+    ids=["masked-later", "never-reached", "masked-parameter"],
+)
+def test_a_defect_that_a_later_rule_hides_is_never_refuted(
+    judge, formula, changes, rows
+):
+    record = judge(
+        _claim(rows, output="result", **changes),
+        module=DOWNSTREAM.replace("FORMULA", formula),
+    )
+    assert record["reason"] == "rule_is_not_the_output", record
 
 
 MISREAD = [(True, 400.5, 350.5), (False, 400.5, 400.5)]

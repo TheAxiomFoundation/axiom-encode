@@ -33,6 +33,7 @@ from pydantic import ValidationError
 from .checks import ValidationIssue
 from .encode_timing import iteration_timing_payload
 from .repo_routing import is_composition_policy_repo_root
+from .review_value_evidence import METRICS_ATTR, run_log_attrs
 from .run_log import (
     FUNNEL_STEPS,
     SCHEMA_VERSION,
@@ -221,6 +222,7 @@ def _gate_events_from_metrics(metrics: Any) -> list[dict[str, Any]]:
                     "prompt_sha256": getattr(
                         metrics, "generalist_review_prompt_sha256", None
                     ),
+                    **run_log_attrs(getattr(metrics, METRICS_ATTR, None)),
                 },
                 "findings": [
                     Finding(

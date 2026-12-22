@@ -1116,10 +1116,6 @@ class EvalArtifactMetrics:
     # unit's own tests run against them as free inputs.
     name_fill_inputs: list[dict[str, Any]] = field(default_factory=list)
     generalist_review_codex_fallback_kill: bool = False
-    # Checked claims behind a refusal of the generalist reviewer
-    # (``review_value_evidence.py``). A report: no verdict, gate or retry
-    # reads it. ``None`` unless the collection is switched on there.
-    generalist_review_value_evidence: dict[str, object] | None = None
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -5750,7 +5746,6 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
     "generalist_review_score",
     "generalist_review_issues",
     "generalist_review_prompt_sha256",
-    "generalist_review_value_evidence",
     "generalist_review_codex_fallback_kill",
 )
 
@@ -6758,13 +6753,6 @@ def _eval_result_from_payload(
             ),
             generalist_review_prompt_sha256=metrics_payload.get(
                 "generalist_review_prompt_sha256"
-            ),
-            generalist_review_value_evidence=(
-                dict(metrics_payload["generalist_review_value_evidence"])
-                if isinstance(
-                    metrics_payload.get("generalist_review_value_evidence"), dict
-                )
-                else None
             ),
             generalist_review_codex_fallback_kill=(
                 metrics_payload.get("generalist_review_codex_fallback_kill") is True
@@ -11255,7 +11243,7 @@ def _evaluate_artifact_in_scope(
         # model and never gates apply on the reviewer, so in that lane a
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
-        review_evidence_report: dict[str, Any] | None = None
+        value_evidence: dict[str, Any] | None = None
         if skip_reviewers or (
             reviewers_require_deterministic_pass and deterministic_rejected
         ):
@@ -11282,13 +11270,11 @@ def _evaluate_artifact_in_scope(
                     issues=[f"Reviewer error: {exc}"],
                 )
             if review_value_evidence.COLLECT_REVIEW_VALUE_EVIDENCE:
-                review_evidence_report = (
-                    review_value_evidence.collect_review_value_evidence(
-                        pipeline,
-                        validation_file,
-                        generalist_review_result,
-                        source_text=review_source.text,
-                    )
+                value_evidence = review_value_evidence.collect_review_value_evidence(
+                    pipeline,
+                    validation_file,
+                    generalist_review_result,
+                    source_text=review_source.text,
                 )
 
     content = rulespec_file.read_text()
@@ -11572,7 +11558,6 @@ def _evaluate_artifact_in_scope(
         generalist_review_score=generalist_review_result.score,
         generalist_review_issues=generalist_review_result.issues,
         generalist_review_prompt_sha256=generalist_review_result.prompt_sha256,
-        generalist_review_value_evidence=review_evidence_report,
         generalist_review_codex_fallback_kill=generalist_review_result.codex_fallback_kill,
         policyengine_pass=(
             policyengine_result.passed if policyengine_result is not None else None
@@ -11601,6 +11586,10 @@ def _evaluate_artifact_in_scope(
     review_evidence = generalist_review_result.details.get("review_evidence")
     if isinstance(review_evidence, dict):
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
+    # In-process too: a report beside the verdict that no gate reads. The run
+    # log keeps its results; no persisted or signed shape holds it.
+    if value_evidence is not None:
+        setattr(metrics, review_value_evidence.METRICS_ATTR, value_evidence)
     return metrics
 
 
