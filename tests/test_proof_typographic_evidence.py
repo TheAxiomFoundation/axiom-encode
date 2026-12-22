@@ -16,6 +16,7 @@ must be neither accepted nor aligned.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -35,6 +36,9 @@ from axiom_encode.harness.validator_pipeline import (
 )
 
 CITATION = "us/guidance/example/page-1"
+PAGE_NUMBER_INPUTS = (
+    Path(__file__).parent / "fixtures/rev-proc-2021-45-page-9-page-number"
+)
 
 
 def _content(excerpt: str, *, rule_source: str | None = None) -> str:
@@ -636,3 +640,72 @@ def test_repair_keeps_the_sign_of_a_joint_return_parenthetical(tmp_path):
     ][0]["source"]["excerpt"]
     # Whatever the repair stores keeps the sign, or it stores nothing new.
     assert excerpt == "$500 in the case of a joint return" or "-" in excerpt
+
+
+@pytest.mark.parametrize(
+    ("source", "excerpt"),
+    [
+        ("- 9 -\n\n$55,800 in the case of a head of household", "$55,800 in the case"),
+        ("- 9 -\n\n$55,800 in the case of a head of household", "55,800 in the case"),
+        ("the table.\n  - 109 -  \r\n\r\n$55,800 in the case", "$55,800 in the case"),
+        ("\N{EN DASH} 9 \N{EN DASH}\n55,800 dollars", "55,800 dollars"),
+        ("-9-\n55,800 dollars", "55,800 dollars"),
+        ("the amount is $41,675\n\n- 10 -\n", "the amount is $41,675"),
+        ("the amount is $41,675\n- 10 -\n$2,800 in the case", "the amount is $41,675"),
+        ("the amount is $41,675\n- 10 -", "the amount is $41,675"),
+    ],
+)
+def test_a_printed_page_number_beside_an_amount_is_no_sign(source, excerpt):
+    assert _source_contains_proof_evidence(source_text=source, evidence_text=excerpt)
+
+
+@pytest.mark.parametrize(
+    ("source", "excerpt"),
+    [
+        # A page break can part a sign from its number.
+        ("less the base of -\n$55,800 in the case", "$55,800 in the case"),
+        ("the base of -\n- 9 -\n$55,800 in the case", "$55,800 in the case"),
+        # The dashes don't fill a line of their own.
+        ("- 9 - $55,800 in the case", "$55,800 in the case"),
+        ("the base of 7 - 9 -\n$55,800 in the case", "$55,800 in the case"),
+        # Not a page number between two equal dashes.
+        ("- 9,000 -\n55,800 dollars", "55,800 dollars"),
+        ("\N{EN DASH} 9 -\n55,800 dollars", "55,800 dollars"),
+        ("+ 9 +\n55,800 dollars", "55,800 dollars"),
+        # What follows on the next page still belongs to the number.
+        ("the rate is 12\n- 10 -\npercent of income", "the rate is 12"),
+        ("the amount is 41,675\n- 10 -\n- 2,800 dollars", "the amount is 41,675"),
+        ("the amount is 41,675 - 10 -\n", "the amount is 41,675"),
+        # The page number itself is no amount.
+        ("- 9 -\n$55,800 in the case", "9"),
+    ],
+)
+def test_a_sign_or_unit_beside_a_page_number_still_counts(source, excerpt):
+    assert not _source_contains_proof_evidence(
+        source_text=source, evidence_text=excerpt
+    )
+
+
+def _retained_page_9_result(source: str):
+    return validate_rulespec_proofs(
+        (PAGE_NUMBER_INPUTS / "candidate.yaml").read_text(),
+        source_texts={"us/guidance/irs/rev-proc-2021-45/page-9": source},
+    )
+
+
+def test_refused_page_9_draft_proves_the_amount_below_the_page_number():
+    source = (PAGE_NUMBER_INPUTS / "source.txt").read_text()
+    assert source.startswith("- 9 -\n\n$55,800 in the case of an individual")
+    result = _retained_page_9_result(source)
+    assert result.proof_required and result.atoms_checked == 18
+    assert result.passed and not result.issues
+
+
+@pytest.mark.parametrize(
+    "opening", ["- 9 - $55,800", "- 9 -\n\n-$55,800", "-\n\n$55,800"]
+)
+def test_page_9_draft_is_refused_when_a_sign_precedes_the_amount(opening):
+    source = (PAGE_NUMBER_INPUTS / "source.txt").read_text()
+    result = _retained_page_9_result(source.replace("- 9 -\n\n$55,800", opening, 1))
+    assert not result.passed
+    assert "`capital_gains_zero_rate_amount_head_of_household`" in result.issues[0]

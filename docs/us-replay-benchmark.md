@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 77 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 78 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -243,13 +243,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 62 distinct citations, including federal
+The fixture inventory covers 63 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 77 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 78 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 24 clean fixtures and 53 refused fixtures, with 2,754
+The snapshot pins 24 clean fixtures and 54 refused fixtures, with 2,760
 blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
@@ -288,11 +288,12 @@ separately:
 | `local-usc-26-642-b-footnote-marks-20261222` | 61,233 | 65,536 |
 | `local-usda-snap-fy2027-cola-household-size-range-20261222` | 45,793 | 65,536 |
 | `local-usda-snap-fy2027-cola-asset-limit-existence-20261222` | 20,327 | 65,536 |
+| `local-irs-rev-proc-2021-45-page-9-page-number-20261222` | 29,773 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,239,271 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,810,666 bytes
-under 7,208,960. The test checks each named fixture and the shared subtotal;
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,840,439 bytes
+under 7,274,496. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
@@ -313,6 +314,15 @@ USDA's fiscal year 2027 SNAP memo. The text says "at least one member", and the
 answer is a count in the imported statute module (`docs/reviewed-existence-rows.md`).
 Its `fixture.json` records two changes to the encoder's refused candidate: a named
 import and an import proof.
+
+### The page number above an amount
+
+`local-irs-rev-proc-2021-45-page-9-page-number-20261222` holds page 9 of
+Rev. Proc. 2021-45, whose text opens with the printed page number `- 9 -` and then an
+amount. The proof check took the second dash for a minus sign and refused the
+module's first proof. Numeric recall asked for a named value for the 9, and no
+longer does. The replay doesn't run the proof check, so
+`tests/test_proof_typographic_evidence.py` runs it on the same draft.
 
 ## Public fixtures and the private held-out set
 

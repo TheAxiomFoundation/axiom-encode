@@ -24337,9 +24337,11 @@ _IRS_PAGED_GUIDANCE_CITATION = re.compile(
 )
 # The page number stands alone and a blank line separates it from the page
 # text. A single line break is not enough: an amount whose unit or qualifier
-# wraps onto the next line looks the same, so it stays demanded.
+# wraps onto the next line looks the same, so it stays demanded. Some pages print
+# the number between two equal dashes (`- 9 -`); one dash alone can be a sign.
 _LEADING_PAGE_NUMBER_LINE = re.compile(
-    r"[ \t]*(?P<page>[0-9]{1,4})[ \t]*\r?\n[ \t]*\r?\n"
+    r"[ \t]*(?P<marker>(?:(?P<dash>[-\u2010-\u2015\u2212])[ \t]*)?"
+    r"(?P<page>[0-9]{1,4})(?(dash)[ \t]*(?P=dash)))[ \t]*\r?\n[ \t]*\r?\n"
 )
 # Extra exclusion after the blank line: text that continues a quantity (`14\ndollars per
 # hour`, `14\r\npercent`, `14\ntaxable years`, `14\nto 18 years`) makes the
@@ -24371,7 +24373,8 @@ def _irs_page_locator_numeric_recall_spans(
     """Prove an IRS PDF page's printed page number, never a leading amount.
 
     Revenue procedure and notice pages start with the printed page number
-    alone on the first line, then a blank line. Only that exact shape, with
+    alone on the first line, bare or between two equal dashes, then a blank
+    line. Only that exact shape, with
     the number equal to the citation's own page index and the following text
     not continuing a quantity, is a locator. Any other leading number,
     including one followed by a single line break, stays demanded.
@@ -24388,7 +24391,7 @@ def _irs_page_locator_numeric_recall_spans(
             source_text, line.end()
         )
     ):
-        yield line.span("page")
+        yield line.span("marker")
 
 
 def _blank_titled_reference_list(match: re.Match[str]) -> str:

@@ -2,17 +2,17 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 77,
+  "cases": 78,
   "clean": 24,
-  "issues": 2754,
+  "issues": 2760,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
-   "complete-source-unit:deferral": 188,
+   "complete-source-unit:deferral": 192,
    "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
-   "complete-source-unit:numeric-recall": 413,
+   "complete-source-unit:numeric-recall": 414,
    "complete-source-unit:schedule-n-evidence": 19,
-   "complete-source-unit:structure": 1189,
+   "complete-source-unit:structure": 1190,
    "complete-source-unit:t1170-evidence": 28,
    "complete-source-unit:tests": 123
   },
@@ -3133,6 +3133,25 @@
    "rules": {},
    "error": null,
    "findings": []
+  },
+  "local-irs-rev-proc-2021-45-page-9-page-number-20261222": {
+   "citation": "us/guidance/irs/rev-proc-2021-45/page-9",
+   "control": false,
+   "issues": 6,
+   "rules": {
+    "complete-source-unit:deferral": 4,
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:structure": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[1]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[2]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[3]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 0.15 has no named scalar representation. `module.summary` is not consulted. First source location of 0.15: character (code point) offsets 216:226 in source.txt, us/guidance/irs/rev-proc-2021-45/page-9 [source unit]: `... trust), and $2,800 in the case of an estate or trust. The Maximum 15-percent Rate Amount under § 1(h)(1)(C)(ii)(l) is $517,200 in the case ...`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:structure] Source branch (1) at subsection 06, paragraph 1 of us/guidance/irs/rev-proc-2021-45/page-9 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us/guidance/irs/rev-proc-2021-45/page-9(06)(1)`; `corpus_citation_path` stays `us/guidance/irs/rev-proc-2021-45/page-9`."
+   ]
   },
   "local-nb-schedule-20261113": {
    "citation": "ca/policy/cra/t1-2025/nb-s12-seniors-home-renovation-credit",

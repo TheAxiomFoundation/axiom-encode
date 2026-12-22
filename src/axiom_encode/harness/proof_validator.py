@@ -1861,8 +1861,8 @@ def _source_evidence_span_is_bounded(
 ) -> bool:
     """Reject source spans that omit part of a word or numeric token."""
 
-    before = source_text[:start]
-    after = source_text[end:]
+    before = _without_page_number_line_above(source_text[:start])
+    after = _without_page_number_line_below(source_text[end:])
     if (
         before
         and (before[-1].isalnum() or before[-1] == "_")
@@ -1928,6 +1928,42 @@ def _source_evidence_span_is_bounded(
     ):
         return False
     return True
+
+
+# A page number printed between two dashes, such as "- 9 -".
+_PRINTED_PAGE_NUMBER = re.compile(r"([-\u2010-\u2015\u2212])[^\S\n]*\d{1,4}[^\S\n]*\1")
+
+
+def _without_page_number_line_above(before: str) -> str:
+    """Drop a printed page number that fills the line above the span.
+
+    Its closing dash is no sign of the number that opens the next page. The
+    text above it stays, so a sign there still counts.
+    """
+
+    head, line_break, indent = before.rpartition("\n")
+    if not line_break or any(
+        not character.isspace() and not _is_currency_marker(character)
+        for character in indent
+    ):
+        return before
+    text = head.rstrip()
+    line = text.rpartition("\n")[2]
+    if not _PRINTED_PAGE_NUMBER.fullmatch(line.strip()):
+        return before
+    return f"{text[: len(text) - len(line)]}\n{indent}"
+
+
+def _without_page_number_line_below(after: str) -> str:
+    """Drop a printed page number that fills the line below the span."""
+
+    rest_of_line, line_break, below = after.partition("\n")
+    if not line_break or rest_of_line.strip():
+        return after
+    line, _, next_page = below.lstrip().partition("\n")
+    if not _PRINTED_PAGE_NUMBER.fullmatch(line.strip()):
+        return after
+    return f"{rest_of_line}\n{next_page}"
 
 
 def _evidence_begins_with_numeric_token(evidence_text: str) -> bool:
