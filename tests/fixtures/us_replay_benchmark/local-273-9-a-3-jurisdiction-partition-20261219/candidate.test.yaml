@@ -1,0 +1,40 @@
+- name: standards_exact_monthly_results
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/9/a/3#input.annual_income_poverty_guideline: 12000
+  output:
+    us:regulations/7-cfr/273/9/a/3#monthly_gross_income_standard: 1300
+    us:regulations/7-cfr/273/9/a/3#monthly_net_income_standard: 1000
+- name: standards_round_up_fractional_results
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/9/a/3#input.annual_income_poverty_guideline: 12001
+  output:
+    us:regulations/7-cfr/273/9/a/3#monthly_gross_income_standard: 1301
+    us:regulations/7-cfr/273/9/a/3#monthly_net_income_standard: 1001
+- name: eight_person_boundary
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/9/a/3#input.household_size: 8
+  output:
+    us:regulations/7-cfr/273/9/a/3#additional_person_increment_applies: not_holds
+    us:regulations/7-cfr/273/9/a/3#monthly_gross_additional_person_increment: 0
+    us:regulations/7-cfr/273/9/a/3#monthly_net_additional_person_increment: 0
+- name: ninth_person_exact_increment
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/9/a/3#input.household_size: 9
+    us:regulations/7-cfr/273/9/a/3#input.annual_poverty_guideline_increment: 1200
+  output:
+    us:regulations/7-cfr/273/9/a/3#additional_person_increment_applies: holds
+    us:regulations/7-cfr/273/9/a/3#monthly_gross_additional_person_increment: 130
+    us:regulations/7-cfr/273/9/a/3#monthly_net_additional_person_increment: 100
+- name: ninth_person_increment_rounds_up
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/9/a/3#input.household_size: 9
+    us:regulations/7-cfr/273/9/a/3#input.annual_poverty_guideline_increment: 1201
+  output:
+    us:regulations/7-cfr/273/9/a/3#additional_person_increment_applies: holds
+    us:regulations/7-cfr/273/9/a/3#monthly_gross_additional_person_increment: 131
+    us:regulations/7-cfr/273/9/a/3#monthly_net_additional_person_increment: 101

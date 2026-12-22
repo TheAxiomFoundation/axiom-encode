@@ -1,0 +1,32 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-273-9-a-3-jurisdiction-partition-20261219",
+  "citation": "us/regulation/7/273/9/a/3",
+  "module_path": "regulations/7-cfr/273/9/a/3.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "cd933021f884e9a194c6da845fa4538eaff1c7c6",
+  "encoder_tree": "e6d9f752e52cf1c796ee8218a6d19786d76c92b8",
+  "encoder_version": "0.2.2474",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.test.yaml": "tests/fixtures/us_replay_benchmark/local-273-9-a-3-jurisdiction-partition-20261219/candidate.test.yaml",
+    "candidate.yaml": "tests/fixtures/us_replay_benchmark/local-273-9-a-3-jurisdiction-partition-20261219/candidate.yaml",
+    "source.txt": "tests/fixtures/us_replay_benchmark/local-273-9-a-3-jurisdiction-partition-20261219/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "ea432212a96615a87877c97552e30a7ff3ba97445aa45515063f7d67d3937a80",
+    "candidate.yaml": "620ee34f8d17ffdb0bb104be6de243fbcf7b8a1aac257a6ef82071f96708a0b7",
+    "issues.json": "b5f8fad2101bae271a5cad85baf63ac4952853370340e26dea8c81dae56e9abb",
+    "source.txt": "324adffa30b8aade91bc261fb730d75c0a9162b687958a25fbaddfaa70788c8d"
+  }
+}

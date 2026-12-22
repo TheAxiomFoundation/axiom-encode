@@ -1,0 +1,27 @@
+{
+  "id": "local-273-9-a-3-jurisdiction-partition-20261219",
+  "run_id": "local-273-9-a-3-jurisdiction-partition-20261219",
+  "citation": "us/regulation/7/273/9/a/3",
+  "module": "regulations/7-cfr/273/9/a/3.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 48 has no named scalar representation. `module.summary` is not consulted. First source location of 48: character (code point) offsets 176:178 in source.txt, paragraph (3) of us/regulation/7/273/9/a/3: `... adjustment to the Federal income poverty guidelines for the 48 States and the District of Columbia, for Alaska, and for Hawaii.`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (i) formula clause 2 at paragraph (i) of us/regulation/7/273/9/a/3. Exact source computation (characters 245:415): `(i) 130 percent of the annual income poverty guidelines shall be divided by 12 to determine the monthly gross income standards, rounding the results upwards as necessary.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period. Observed asserted candidate-case periods: 2026-04-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch (i) formula clause 3 at paragraph (i) of us/regulation/7/273/9/a/3. Exact source computation (characters 416:603): `For households greater than eight persons, the increment in the Federal income poverty guidelines is multiplied by 130 percent, divided by 12, and the results rounded upward if necessary.`. The asserted principal formula must execute this source computation in its legally applicable companion-case period, and the case must supply a numeric selector inside the source-stated range. Observed asserted candidate-case periods: 2026-04-01. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: paragraph (i) of us/regulation/7/273/9/a/3 [change]: `For households greater than eight persons, the increment in the Federal income poverty guidelines is multiplied by 130 percent, divided by 12, and the results rounded upward if necessary.`; paragraph (ii) of us/regulation/7/273/9/a/3 [change]: `For households greater than eight persons, the increment in the Federal income poverty guidelines is divided by 12, and the results rounded upward if necessary.`. The evaluator recognized 4 directional formula-toggle witnesses from 1 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage.",
+    "[complete-source-unit:tests] Companion tests do not demonstrate every source-stated rounding rule with distinct fractional input evidence on its affected principal output; missing at paragraph (i) of us/regulation/7/273/9/a/3, paragraph (i) of us/regulation/7/273/9/a/3. Alternative: when the rounded computation depends on outputs that are not yet available (for example a cross-module base this module cannot compute), a PRECISE typed deferral of that branch removes this demand \u2014 declare `module.deferred_outputs: [{output: <namespaced branch output>, reason: <names the exact missing dependency citations>}]` instead of encoding a speculative mechanism."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:tests": 4
+  },
+  "error": null
+}
