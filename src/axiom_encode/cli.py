@@ -57058,6 +57058,21 @@ def _try_repair_generated_proof_import_hashes_for_apply(
 _UNDECLARED_UNIT_ISSUE_PATTERN = re.compile(r"unit `(?P<unit>[^`]+)` was not declared")
 _CURRENCY_MINOR_UNITS = {unit.upper(): 2 for unit in MONEY_UNITS}
 _CURRENCY_MINOR_UNITS["JPY"] = 0
+_INCOMPLETE_UNIT_ISSUE_PATTERN = re.compile(r"missing field `(?:kind|minor_units)`")
+
+
+def _incomplete_currency_entry(entry: object) -> bool:
+    """Return whether a ``units`` entry names a unit but not all of a currency.
+
+    An entry that states another kind, or a field that no currency has, says
+    something this repair does not read, so it is left alone.
+    """
+    return (
+        isinstance(entry, dict)
+        and set(entry) <= {"name", "kind", "minor_units"}
+        and entry.get("kind", "currency") == "currency"
+        and not {"kind", "minor_units"} <= set(entry)
+    )
 
 
 def _try_repair_generated_undeclared_money_units_for_apply(
@@ -57066,13 +57081,22 @@ def _try_repair_generated_undeclared_money_units_for_apply(
     output_root: Path,
     issues: list[str],
 ) -> list[str]:
-    """Declare known currencies used by generated money rules."""
+    """Declare known currencies used by generated money rules.
+
+    A currency that no entry names gets an entry. An entry that names one
+    without its kind or its minor units, which the engine refuses with
+    "missing field", gets the fields it lacks.
+    """
     issue_units = {
         match.group("unit")
         for issue in issues
         if (match := _UNDECLARED_UNIT_ISSUE_PATTERN.search(str(issue))) is not None
     }
-    if not issue_units:
+    has_incomplete_entry = any(
+        _INCOMPLETE_UNIT_ISSUE_PATTERN.search(str(issue)) is not None
+        for issue in issues
+    )
+    if not issue_units and not has_incomplete_entry:
         return []
     try:
         _relative_generated_output_path(result, output_root=output_root)
@@ -57110,14 +57134,24 @@ def _try_repair_generated_undeclared_money_units_for_apply(
         str(unit.get("name") or "").strip() for unit in units if isinstance(unit, dict)
     }
 
-    repaired = sorted(
+    undeclared = sorted(
         unit
         for unit in issue_units & money_rule_units
         if unit not in declared and unit.upper() in _CURRENCY_MINOR_UNITS
     )
-    if not repaired:
+    completed: set[str] = set()
+    if has_incomplete_entry:
+        for entry in units:
+            if not _incomplete_currency_entry(entry):
+                continue
+            unit = str(entry.get("name") or "").strip()
+            if unit in money_rule_units and unit.upper() in _CURRENCY_MINOR_UNITS:
+                entry.setdefault("kind", "currency")
+                entry.setdefault("minor_units", _CURRENCY_MINOR_UNITS[unit.upper()])
+                completed.add(unit)
+    if not undeclared and not completed:
         return []
-    for unit in repaired:
+    for unit in undeclared:
         units.append(
             {
                 "name": unit,
@@ -57127,7 +57161,7 @@ def _try_repair_generated_undeclared_money_units_for_apply(
         )
     if not _install_generated_yaml_payload(rules_file, payload):
         return []
-    return repaired
+    return sorted({*undeclared, *completed})
 
 
 _NONEXACT_PROOF_EXCERPT_ISSUE_PATTERN = re.compile(

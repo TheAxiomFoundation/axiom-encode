@@ -1,0 +1,1 @@
+Say in the encoder's prompt which currencies the rules engine knows and how to declare another one, such as New Zealand dollars, with its kind and minor units. When a generated module declares a currency that one of its money rules uses but leaves out the kind or the minor units, which the engine refuses, the apply step adds the missing fields (#2820).
