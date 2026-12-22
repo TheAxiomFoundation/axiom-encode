@@ -600,107 +600,7 @@ def test_outline_lists_every_import_unit_input_and_rule_of_the_whole_module():
             f"- rule rule_{index} (derived, Person, Money, Year)"
             for index in range(len(rules))
         ),
-        *(f"- read amount_{index}_{line}" for index in range(5) for line in range(2)),
     ]
-
-
-def _module_that_reads(formulas, **rule) -> str:
-    return yaml.safe_dump(
-        {
-            "format": "rulespec/v1",
-            "imports": ["us:statutes/7/2012/j#household_is_elderly", "us:statutes/7/1"],
-            "inputs": [{"name": "declared_fact", "dtype": "Money"}],
-            "rules": [
-                {"name": "limit_table", "kind": "parameter", **rule},
-                {
-                    "name": "limit",
-                    "kind": "derived",
-                    "versions": [{"formula": formula} for formula in formulas],
-                },
-            ],
-        },
-        sort_keys=False,
-    )
-
-
-def _reads(module, **options) -> list[str]:
-    lines = module_outline(module, **options).splitlines()
-    return [line for line in lines if line.startswith("- read ")]
-
-
-def test_outline_lists_the_facts_that_only_formulas_name():
-    """A test sets ``input.household_size``, and no entry of the module names it."""
-    module = _module_that_reads(
-        [
-            "limit_table[max(min(household_size, 8), 1)]  # not_code",
-            "if household_is_elderly and declared_fact > 0: 'not_code' else: "
-            "sum(members.earned_income) + limit",
-        ],
-        indexed_by="area_code",
-    )
-
-    assert module_outline(module).splitlines() == [
-        "- import us:statutes/7/2012/j#household_is_elderly",
-        "- import us:statutes/7/1",
-        "- input declared_fact (Money)",
-        "- rule limit_table (parameter)",
-        "- rule limit (derived)",
-        "- read area_code",
-        "- read earned_income",
-        "- read household_size",
-        "- read members",
-    ]
-
-
-def test_no_word_of_the_formula_language_is_listed_as_a_fact():
-    words = " ".join(sorted(chunks.FORMULA_WORDS))
-    assert _reads(_module_that_reads([words])) == []
-
-
-def test_a_read_name_that_is_too_long_is_a_placeholder():
-    name = "a" * 161
-    assert _reads(_module_that_reads([name])) == [f"- read {_placeholder(name)}"]
-
-
-def test_entries_of_another_shape_add_no_read_line():
-    module = yaml.safe_dump(
-        {
-            "imports": [{"name": "x"}, 3],
-            "inputs": {"name": "x"},
-            "rules": [
-                "prose",
-                {"name": ["x"], "versions": "household_size"},
-                {"name": "y", "indexed_by": 3, "versions": ["x", {"formula": 4}]},
-            ],
-        }
-    )
-    assert _reads(module) == []
-
-
-def test_read_names_never_cost_a_module_its_outline():
-    module = _module_that_reads([" + ".join(f"fact_{n}" for n in range(50))])
-    whole = module_outline(module)
-    assert len(_reads(module)) == 50
-
-    assert _reads(module, limit=len(whole)) == _reads(module)
-    counted = ["- read [50 names, not listed]"]
-    assert _reads(module, limit=len(whole) - 1) == counted
-    entries = whole[: whole.index("\n- read ")]
-    assert _reads(module, limit=len(entries)) == counted
-    assert module_outline(module, limit=len(entries) - 1) is None
-
-
-def test_every_call_of_a_split_review_explains_the_read_lines():
-    rule = {"kind": "derived", "source": "x" * 3_000}
-    rule["versions"] = [{"formula": "household_size"}]
-    rules = [{"name": f"rule_{index}", **rule} for index in range(20)]
-    plan = plan_chunked_review(yaml.safe_dump({"rules": rules}), None, "source")
-    prompts = _prompts(plan)
-
-    assert len(prompts) > 1
-    for prompt in prompts:
-        assert "\n- read household_size\n" in prompt
-        assert "A `read` line is a name that a formula reads" in _notice(prompt)
 
 
 def _placeholder(value) -> str:
@@ -1705,6 +1605,34 @@ def test_a_call_where_only_the_module_is_split():
         "Shown whole in this call: the companion test file, the source excerpt.\n"
         "Shown only in part in this call: the module (no part of it).\n"
     ) in _notice(prompts[-1])
+
+
+def test_calls_with_an_outline_say_which_facts_it_cannot_list():
+    """RuleSpec needs no entry for a fact that the caller supplies.
+
+    Here the first rule reads `household_size`, and a test sets it. No entry
+    declares it, so the call that judges the test sees neither the formula nor
+    an entry with that name.
+    """
+    module, _rules = _module([40] * 50)
+    formula = "        formula: |\n"
+    module = module.replace(formula, f"{formula}          household_size +\n", 1)
+    assert "household_size" in module
+    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
+    source = _source(3)
+    plan = plan_chunked_review(module, tests, source)
+    assert plan.outline is not None and "household_size" not in plan.outline
+
+    prompts = _prompts(plan, source)
+
+    assert tests in prompts[-1] and "household_size +" not in prompts[-1]
+    for prompt in prompts:
+        notice = _notice(prompt)
+        assert "lists every import, unit, input entry and rule of" in notice
+        assert "RuleSpec needs no entry for a fact that the caller supplies" in notice
+        assert "a name is not a defect only because the outline lacks it" in notice
+        assert "It can still be a mistake, such as a slip for a listed name" in notice
+        assert "a test that sets it does not show that it is right" in notice
 
 
 def test_split_source_and_absent_source_in_a_call():

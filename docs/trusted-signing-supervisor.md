@@ -284,18 +284,17 @@ in ordered chunks, so the reviewer still sees the whole content:
   marker lines that carry the SHA-256 of that chunk. The calls together show
   every module chunk beside every source chunk, and every companion chunk
   once.
-- A module with several chunks also gets an outline in every call: one line for
-  each import, unit, input and rule of the whole module (name, kind, entity,
-  dtype, period), and one for each name that a formula reads and no entry
-  defines, such as `household_size`. RuleSpec needs no entry for a fact that
-  the caller supplies, so a call that sees only the outline could take a test's
-  input for a mistake. When these names don't fit, one line gives their number.
-  The outline comes from the candidate, so it stands in a marked data block of
-  its own. A name or attribute that is not a plain identifier is shown as
-  `[not-an-identifier sha256=...]`, never as text. A module whose root names
-  one key twice gets no outline and no chunk plan. The companion chunks of a
-  module with several chunks are judged against the outline, not against the
-  rule bodies.
+- A module with several chunks also gets an outline in every call: one line
+  for each import, unit, input entry and rule of the whole module (name, kind,
+  entity, dtype, period). RuleSpec needs no entry for a fact that the caller
+  supplies, such as `household_size`, so the outline can lack a name that a test
+  sets. Each call is told that this alone is not a defect, and that such a name
+  can still be a mistake. The outline comes from the candidate, so it stands
+  in a marked data block of its own. A name or attribute that is not a plain
+  identifier is shown as `[not-an-identifier sha256=...]`, never as text. A
+  module whose root names one key twice gets no outline and no chunk plan. The
+  companion chunks of a module with several chunks are judged against the
+  outline, not against the rule bodies.
 - Each call names the texts it shows whole and the texts it shows in part. A
   call that shows everything says that it is the whole review and that no
   other call judges anything. Only for a text shown in part does a call tell
