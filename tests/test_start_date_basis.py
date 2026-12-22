@@ -2347,6 +2347,8 @@ def test_a_year_that_only_names_an_act_is_no_stated_date(text):
 
 def _bars_the_snapshot(text: str) -> None:
     assert sde.text_prints_any_date(text)
+    # The bare-year reader sees it without the help of the metadata reader.
+    assert sde._legacy_text_prints_any_date(sde._without_citation_years(text))
     ev = evidence()
     assert "the unit text prints a date" in ev.snapshot_barriers(text)
     assert found(module("2026-08-01"), ev, text=text) == [
@@ -2389,6 +2391,7 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
         "The limit is effective. the Food and Nutrition Act of 2008 sets it.",
         # The dating word stands after the Act.
         "The Food and Nutrition Act of 2008 became law and set the limit.",
+        "The Food and Nutrition Act of 2008 became law. The household applies.",
         "Effective as in 1 Stat. The Food and Nutrition Act of 2008 sets the limit.",
         "Effective as in supp. The Food and Nutrition Act of 2008 sets the limit.",
         *(
@@ -2523,6 +2526,7 @@ def test_a_word_that_is_no_name_before_act_of_keeps_the_year(word):
         "The 2008 Food Act sets the limit.",
         "The Fiscal Year 2008 Appropriations Act sets the limit.",
         "The Food Act Amendments of 2008 set the limit.",
+        "The limits in sections 14 and 2015 of this title apply.",
         "The Food Act, 2008 sets the limit.",
         "The Food Act (2008) sets the limit.",
         "Aid under the Retirement Act of 1974 and 1980 is excluded.",
