@@ -20,6 +20,10 @@ from axiom_encode import cli
 from axiom_encode.corpus_attestation_carry import unit_object_digest
 from axiom_encode.harness import admission, evals
 from axiom_encode.harness import surrounding_context as sc
+from axiom_encode.harness.pre_encode_gate import (
+    GateSource,
+    evaluate_pre_encode_gate,
+)
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
 from axiom_encode.harness.validator_pipeline import (
     GENERALIST_REVIEWER_PROMPT,
@@ -179,6 +183,30 @@ def test_a_us_code_child_without_its_marker_and_heading_is_found(tmp_path):
             "Paragraph (2) does not apply to an employee.",
         )
     }
+
+
+def test_the_heading_of_a_given_ancestor_is_a_label(tmp_path):
+    scope = ("us", "statute", "2026-01-01-usc")
+    parent = "us/statute/42/900/a"
+    lead = "Household income is reduced by—"
+    context = _context(
+        tmp_path,
+        [
+            # The section has a heading and no own text: nothing is given.
+            {"citation_path": "us/statute/42/900", "heading": "Benefits"},
+            {
+                "citation_path": parent,
+                "heading": "Exclusions from\n income",
+                "body": f"{lead}\n\n(1) gifts.",
+            },
+            {"citation_path": f"{parent}/1", "body": "(1) gifts."},
+        ],
+        path=f"{parent}/1",
+        scope=scope,
+    )
+    assert context.text == (
+        f"--- {parent} ---\n[heading: Exclusions from income]\n{lead}\n"
+    )
 
 
 def test_a_marker_in_the_other_case_never_hides_the_first_child(tmp_path):
@@ -822,3 +850,20 @@ def test_a_page_limit_is_quoted_under_its_own_block_only(tmp_path, path, accepte
     assert [issue.partition(":")[0] for issue in issues] == (
         [] if accepted else ["Proof source evidence not found"]
     )
+
+
+@pytest.mark.parametrize(("mode", "blocked"), [("enforce", True), ("report", False)])
+def test_the_pre_encode_gate_stops_a_unit_with_incomplete_context(
+    tmp_path, mode, blocked
+):
+    release = _release(
+        tmp_path, _page("a" * (sc.PAGE_BLOCK_TEXT_LIMIT + 1), UNIT_BLOCK), MANUAL
+    )
+    unit = evals.resolve_corpus_source_unit(f"{PAGE}/block-2", release)
+    gate = evaluate_pre_encode_gate(
+        GateSource.from_source_unit(unit),
+        mode=mode,
+        incomplete_context=sc.surrounding_context(unit.requested, release).incomplete,
+    )
+    assert [finding.check for finding in gate.findings] == ["context_incomplete"]
+    assert gate.blocked is blocked

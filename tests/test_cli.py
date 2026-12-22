@@ -14922,6 +14922,44 @@ rules:
             capsys.readouterr().out
         )
 
+    def test_encode_pre_encode_gate_blocks_a_page_too_long_for_the_input(
+        self, tmp_path, capsys
+    ):
+        from axiom_encode.harness.surrounding_context import (
+            IncompleteContext,
+            SurroundingContext,
+        )
+
+        args = self._make_args(tmp_path)
+        page = "us-tx/manual/hhs/handbook/a-100"
+        with (
+            patch(
+                "axiom_encode.harness.surrounding_context.surrounding_context",
+                return_value=SurroundingContext(
+                    incomplete=IncompleteContext(page, 91_000)
+                ),
+            ),
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 1
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.generation_attempt_count == 0
+        assert run.outcome["status"] == "pre_encode_blocked"
+        [finding] = run.outcome["pre_encode_gate"]["findings"]
+        assert finding["check"] == "context_incomplete"
+        assert finding["enforce"] is True
+        assert finding["evidence"] == [page]
+        assert "91000 characters (limit 40000)" in run.outcome["primary_error"]
+        assert run.outcome["failure_class"]["class"] == "corpus"
+        assert run.outcome["failure_class"]["subclass"] == "content"
+        output = capsys.readouterr().out
+        assert "pre_encode_gate=block check=context_incomplete" in output
+
     def test_encode_pre_encode_gate_only_reports_a_contents_page(self, tmp_path):
         args = self._make_args(tmp_path, corpus_body=self._GATE_TOC_BODY)
 

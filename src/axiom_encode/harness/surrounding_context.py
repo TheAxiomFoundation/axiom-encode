@@ -37,7 +37,8 @@ excerpt. A proof atom may quote it only under the citation path that prints
 it; under the unit's path the excerpt check refuses it.
 
 A unit whose ancestors have no own text, and a unit with no other block on its
-page, get nothing at all.
+page, get nothing at all. A heading is a label of text that is given; a heading
+alone is not given.
 """
 
 from __future__ import annotations
@@ -88,6 +89,8 @@ class AncestorText:
     pieces: tuple[str, ...]
     #: Another part of this row's text is not proven and is not given.
     partial: bool = False
+    #: The row's heading when its own text does not print it.
+    heading: str = ""
 
 
 @dataclass(frozen=True)
@@ -146,14 +149,16 @@ class SurroundingContext:
                 if ancestor.partial
                 else ""
             )
-            parts.append(f"--- {ancestor.citation_path} ---\n{body}{note}")
+            parts.append(
+                _labelled(ancestor.citation_path, ancestor.heading, body + note)
+            )
         before = [block for block in self.page_blocks if not block.after_unit]
         after = [block for block in self.page_blocks if block.after_unit]
         if self.page_blocks:
             parts += [
-                *map(_labelled_block, before),
+                *(_labelled(b.citation_path, b.heading, b.body) for b in before),
                 "[the unit to encode stands here]",
-                *map(_labelled_block, after),
+                *(_labelled(b.citation_path, b.heading, b.body) for b in after),
             ]
         return "\n\n".join(parts) + "\n" if parts else ""
 
@@ -199,9 +204,13 @@ class SurroundingContext:
         return payload
 
 
-def _labelled_block(block: PageBlock) -> str:
-    heading = f"\n[heading: {block.heading}]" if block.heading else ""
-    return f"--- {block.citation_path} ---{heading}\n{block.body}"
+def _labelled(citation_path: str, heading: str, text: str) -> str:
+    label = f"\n[heading: {heading}]" if heading else ""
+    return f"--- {citation_path} ---{label}\n{text}"
+
+
+def _one_line(text: str | None) -> str:
+    return " ".join((text or "").split())
 
 
 def _sha256(text: str) -> str:
@@ -529,7 +538,12 @@ def ancestor_texts(
             continue
         pieces, reasons = _own_text(path, rows)
         if pieces:
-            ancestors.append(AncestorText(path, pieces, partial=bool(reasons)))
+            heading = _one_line(rows[path].heading)
+            if _squash(heading) in _squash("".join(pieces)):
+                heading = ""
+            ancestors.append(
+                AncestorText(path, pieces, partial=bool(reasons), heading=heading)
+            )
         unproven.extend(UnprovenText(path, reason) for reason in reasons)
     return SurroundingContext(
         ancestors=tuple(reversed(ancestors)), unproven=tuple(reversed(unproven))
@@ -560,7 +574,7 @@ def page_blocks(
         page_blocks=tuple(
             PageBlock(
                 citation_path=row.row.citation_path,
-                heading=" ".join((row.heading or "").split()),
+                heading=_one_line(row.heading),
                 body=row.body.strip(),
                 after_unit=other_number > number,
             )
