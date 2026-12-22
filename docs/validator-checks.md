@@ -543,8 +543,9 @@ Known limits of the rule:
   prints the 15th only). So table text such as `1st April 15 2nd June 15`
   prints 1 April 2015 (29 dates), and the Nevada manual, which stamps some
   pages with the year first (`13 Nov 01` is 1 November 2013), prints 13
-  November 2001 (about 330 of its 722 stamps). With `of`, a number in front
-  reads the same (`Section 16 of October 2029`); no corpus row has that.
+  November 2001 (288 of its 722 stamps, or up to 297 with the 9 unclear stamps
+  `10 Nov 06`). With `of`, a number in front reads the same
+  (`Section 16 of October 2029`); no corpus row has that.
 - The month rule also refuses right dates. Compared with the reader without it,
   5,113 month dates on 3,369 corpus rows no longer print a first of the month
   (a date that a row prints more than once counts once). 1,319 of these rows
@@ -561,10 +562,16 @@ Known limits of the rule:
   word that does not open its clause (`amounts effective January 2026`):
   `beginning` 79, `effective` 66, `revised` 48, `starting` 18, `issued` 10,
   `dated` 6, `updated` 2. `as of` (67) and `for the month of` (18) are no
-  dating text, because most of their dates are no start. About 10 of the 56
+  dating text, because most of their dates are no start. About 10 of the 55
   dates lost with these forms are one, such as `As of June 2023`
   (`us-ny/policy/otda/tanf-state-plan-2024-2026/page-12`) and `$70.00 as of
   July 2023` (`us-wa/regulation/388/388-478/388-478-0055`).
+- `benefit month of` must open its clause too. That refuses one example month in
+  the corpus (`Earned income is added for the benefit month of April 2009`,
+  `us-ks/manual/dcf/keesm/keesm9371/block-1`). It also refuses right starts:
+  `Effective for the benefit month of March 2026`, `Effective with the benefit
+  month of` and `Beginning with the benefit month of` print nothing. No corpus
+  row has these forms with a date.
 - 254 units have no basis at all because of the month rule (49 of the 3,369
   rows did not resolve and are not counted). 58 are rows of 42 U.S.C. 61 are
   Massachusetts pages (106 CMR): 60 have only the footer stamp `3/2018`, and one
@@ -575,16 +582,20 @@ Known limits of the rule:
   `us-il/manual/dhs/csmm/134674/block-6` (an allowance table with an `Effective
   Date` column) and
   `us-fl/manual/dcf/ess-program-policy-manual/appendix-a-10-federal-benefit-rates/page-1`.
-- Six landed modules have a start that only a month form in the unit text
-  states and that the month rule no longer prints:
+- At least seven landed modules have a start that only a month form in the unit
+  text states and that the month rule no longer prints:
   `us/statutes/42/415/b.yaml` (1979-01-01),
   `us/policies/ssa/cola/2026.yaml` (2026-01-01),
-  `us/policies/ssa/poms/si/02005.001/block-28.yaml` (five example months), and
-  the modules of `us-de/regulation/title-16/4000-financial-responsibility/4007.2`
+  `us/policies/ssa/poms/si/02005.001/block-28.yaml` (five example months),
+  `us-il/policies/dhs/csmm/25-06-01.yaml` (1983-08-01 and 2002-01-01, from
+  `us-il/manual/dhs/csmm/19812`), and the modules of
+  `us-de/regulation/title-16/4000-financial-responsibility/4007.2`
   (2002-10-01), `us-fl/manual/dcf/ess-program-policy-manual/`
   `appendix-a-12-state-funded-programs-eligibility-standards/page-1`
   (2025-01-01) and `us-wa/regulation/388/388-478/388-478-0055` (2023-07-01).
-  `validate` does not change for them; a new encode loses the printed basis.
+  The number is a minimum, because about 14,700 citations of landed modules did
+  not resolve in the count. `validate` does not change for these modules; a new
+  encode loses the printed basis.
 - The generator prompt does not state the month rule, so a model can offer a
   start that the check refuses.
 - An Illinois manual memo number in the unit text (`WAG 06-20-00`, `PM
