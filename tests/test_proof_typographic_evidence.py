@@ -653,6 +653,7 @@ def test_repair_keeps_the_sign_of_a_joint_return_parenthetical(tmp_path):
         ("the amount is $41,675\n\n- 10 -\n", "the amount is $41,675"),
         ("the amount is $41,675\n- 10 -\n$2,800 in the case", "the amount is $41,675"),
         ("the amount is $41,675\n- 10 -", "the amount is $41,675"),
+        ("- 9 -\n\n($500 in the case of a joint return)", "$500 in the case"),
     ],
 )
 def test_a_printed_page_number_beside_an_amount_is_no_sign(source, excerpt):
@@ -672,6 +673,7 @@ def test_a_printed_page_number_beside_an_amount_is_no_sign(source, excerpt):
         ("- 9,000 -\n55,800 dollars", "55,800 dollars"),
         ("\N{EN DASH} 9 -\n55,800 dollars", "55,800 dollars"),
         ("+ 9 +\n55,800 dollars", "55,800 dollars"),
+        ("the total\n-500 -\n200 dollars", "200 dollars"),
         # What follows on the next page still belongs to the number.
         ("the rate is 12\n- 10 -\npercent of income", "the rate is 12"),
         ("the amount is 41,675\n- 10 -\n- 2,800 dollars", "the amount is 41,675"),

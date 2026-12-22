@@ -1930,8 +1930,10 @@ def _source_evidence_span_is_bounded(
     return True
 
 
-# A page number printed between two dashes, such as "- 9 -".
-_PRINTED_PAGE_NUMBER = re.compile(r"([-\u2010-\u2015\u2212])[^\S\n]*\d{1,4}[^\S\n]*\1")
+# A page number printed between two dashes, such as "- 9 -". The spaces are equal
+# too: "-500 -" is a negative amount. Long dashes are left out, because the checks
+# below never read one as a sign.
+_PRINTED_PAGE_NUMBER = re.compile(r"([-\u2010-\u2013\u2212])([^\S\n]*)\d{1,4}\2\1")
 
 
 def _without_page_number_line_above(before: str) -> str:
@@ -1941,17 +1943,14 @@ def _without_page_number_line_above(before: str) -> str:
     text above it stays, so a sign there still counts.
     """
 
-    head, line_break, indent = before.rpartition("\n")
-    if not line_break or any(
-        not character.isspace() and not _is_currency_marker(character)
-        for character in indent
-    ):
+    head, line_break, same_line = before.rpartition("\n")
+    if not line_break:
         return before
     text = head.rstrip()
     line = text.rpartition("\n")[2]
     if not _PRINTED_PAGE_NUMBER.fullmatch(line.strip()):
         return before
-    return f"{text[: len(text) - len(line)]}\n{indent}"
+    return f"{text[: len(text) - len(line)]}\n{same_line}"
 
 
 def _without_page_number_line_below(after: str) -> str:
