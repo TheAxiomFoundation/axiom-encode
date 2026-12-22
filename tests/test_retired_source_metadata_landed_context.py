@@ -365,20 +365,26 @@ def test_the_landing_lookup_agrees_with_git(migrated, capsys):
     raw = receipt.read_bytes()
     (receipt.parent / "0-another.json").write_text("{}\n")
     commit(repo, "a sibling, not the receipt")
-    for step in (receipt.unlink, lambda: receipt.write_bytes(raw)):
+    for step in (
+        receipt.unlink,
+        lambda: receipt.write_bytes(raw),
+        lambda: receipt.write_bytes(raw + b"\n"),
+        lambda: receipt.chmod(0o755),
+    ):
         step()
-        commit(repo, "receipt removed or added")
+        commit(repo, "receipt removed, added, edited or made executable")
     git(repo, "checkout", "-b", "side")
     receipt.unlink()
     commit(repo, "removed on a side branch")
-    receipt.write_bytes(raw)
+    receipt.write_bytes(raw + b"\n")
+    receipt.chmod(0o755)
     commit(repo, "added on a side branch")
     tip = merge(repo, "side")
     found = cli._first_parent_commits_changing_path(repo, tip, Path(migrated.receipt))
     assert found == (
         git(repo, "rev-list", "--first-parent", tip, "--", migrated.receipt).split()
     )
-    assert len(found) == 3
+    assert len(found) == 5
 
 
 def test_a_prior_owner_does_not_reach_the_attestation_carry(
