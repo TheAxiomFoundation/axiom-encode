@@ -42,8 +42,8 @@ row is ``needs_split``. An ``act_page`` under a long row holds none of it.
 Without ``text`` nothing can be shown: every long row is ``needs_split``.
 
 A short row never leaves the total without proof (decided 2026-12-22): it is
-``covered`` only when ``text`` gives its full text, the unit above it is in
-scope and the text of that unit contains the text of the short row as a whole
+``covered`` only when ``text`` gives its full text and the full text of the
+unit above it, and the text of that unit contains the text of the short row as a whole
 clause (white space runs count as one space). The match starts the unit text
 or follows ".", ";", ":" or a long dash, with paragraph marks such as "(1)"
 allowed between. It ends with one of those marks, or at the end of the unit
@@ -73,7 +73,8 @@ unit it is part of that unit like any other row. With no text no row is an
 ``act_page``. An ``act_page`` is not a unit and covers no row: the rows under
 it are judged on their own.
 
-A cited path that has no row of its own is held by the nearest ancestor row
+A cited path that has no text of its own, also when rows under it have text
+(they are in scope as usual), is held by the nearest ancestor row
 with text, no higher than three path segments (jurisdiction, source class,
 document). When that row is inside the limits it is a unit and the cited path
 is in ``held``. A holder under the floor is in scope too and is in ``held``:
@@ -131,10 +132,11 @@ _PART = (
     r"(?:sub)?(?:sections?|paragraphs?|parts?|chapters?|clauses?|articles?|"
     r"titles?|divisions?|subdivisions?|items?)"
 )
-_MARK = r"\([0-9A-Za-z]+\)"  # a paragraph mark: "(a)", "(2)", "(iv)"
+# a paragraph mark: "(a)", "(2)", "(iv)", "(AA)"; a word or an amount is not one
+_MARK = r"\((?:\d{1,3}|[A-Za-z]{1,2}|[ivxlc]{1,6}|[IVXLC]{1,6})\)"
 # the name of a part is a number, one letter, a roman numeral or marks: no word
 _NAME = (
-    rf"(?:\d+[A-Za-z]?(?:[.\-]\d+[A-Za-z]?)*|[A-Za-z]|[IVXLC]+)(?:{_MARK})*"
+    rf"(?:\d+[A-Za-z]?(?:[.\-]\d+[A-Za-z]?)*|(?-i:[IVXLC]{{2,}})|[A-Za-z])(?:{_MARK})*"
     rf"|(?:{_MARK})+"
 )
 _JOIN = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|through|to)\s+)"
@@ -163,10 +165,11 @@ _END_MARKS = ".;:\u2014"  # the end of a clause; a long dash ends a heading
 # what stands before a whole clause: the start of the text or a clause end,
 # then paragraph marks; or ", or" / "; and" with at least one paragraph mark
 _OPENS = re.compile(
-    rf"(?:(?:^|[.;:\u2014])\s*(?:{_MARK}\s*)*"
-    rf"|[,;]\s*(?:and|or)\s*(?:{_MARK}\s*)+)$"
+    rf"(?:(?:^|[.;:\u2014])\s*(?P<marks>(?:{_MARK}\s*)*)"
+    rf"|[,;]\s*(?:and|or)\s*(?P<listed>(?:{_MARK}\s*)+))$"
 )
-_MARK_NEXT = re.compile(rf"\s*{_MARK}")
+_MARK_NEXT = re.compile(rf"\s+{_MARK}")
+_ABBREVIATION = re.compile(r"(?:^|[\s.(])[A-Za-z]\.$")  # "U.S.", "No. 5" is not
 Span = tuple[int, int, str]  # start, end and the row that uses the place
 
 
@@ -181,6 +184,31 @@ def _free(at: int, end: int, row: str, taken: list[Span]) -> bool:
     )
 
 
+def _opens(lead: str, touches: bool, needle: str, row: str) -> bool:
+    """Whether a whole clause can start after ``lead`` (white space cut off)."""
+    found = _OPENS.search(lead)
+    if not found:
+        return False
+    marks = re.findall(_MARK, found.group("marks") or found.group("listed") or "")
+    # a paragraph mark before the place is the mark of this row, not a citation
+    if marks and marks[-1][1:-1] != row.rsplit("/", 1)[-1]:
+        return False
+    if lead[-1:] in ".:" and touches:  # "10:30", "12.5", ".50"
+        return False
+    if lead[-1:] in ".," and needle[0].isdigit():
+        return False
+    return not _ABBREVIATION.search(lead)
+
+
+def _closes(needle: str, tail: str) -> bool:
+    """Whether a whole clause ends where ``needle`` ends."""
+    if needle[-1] == "\u2014":
+        return True
+    if needle[-1] in _END_MARKS:
+        return tail[:1] in ("", " ") and not _ABBREVIATION.search(needle)
+    return not tail.strip() or bool(_MARK_NEXT.match(tail))
+
+
 def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | None:
     """The first free place where ``needle`` stands in ``hay`` as a whole clause."""
     if not re.search(r"[0-9A-Za-z]", needle):
@@ -188,16 +216,23 @@ def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | 
     at = hay.find(needle)
     while at >= 0:
         end = at + len(needle)
-        lead, tail = hay[:at].rstrip(), hay[end:]
-        opens = bool(_OPENS.search(lead)) and not (
-            lead[-1:] == "." and lead[-2:-1].isdigit() and needle[0].isdigit()
-        )
-        if needle[-1] in _END_MARKS:
-            closes = not (needle[-1] == "." and tail[:1].isdigit())
-        else:
-            closes = not tail.strip() or bool(_MARK_NEXT.match(tail))
-        if opens and closes and _free(at, end, row, taken):
+        touches = at > 0 and hay[at - 1] != " "
+        if (
+            _opens(hay[:at].rstrip(), touches, needle, row)
+            and _closes(needle, hay[end:])
+            and _free(at, end, row, taken)
+        ):
             return (at, end, row)
+        at = hay.find(needle, at + 1)
+    return None
+
+
+def _any_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | None:
+    """The first free place where ``needle`` stands in ``hay``."""
+    at = hay.find(needle) if needle else -1
+    while at >= 0:
+        if _free(at, at + len(needle), row, taken):
+            return (at, at + len(needle), row)
         at = hay.find(needle, at + 1)
     return None
 
@@ -205,23 +240,37 @@ def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | 
 _LEAD_IN_END = ":\u2014\u2013-"  # a lead-in ends with a colon or a dash
 _HEADING_END = " .:\u2014\u2013-"  # marks that can stand after a heading
 UNPROVEN_HEADING_WORDS = 12
+_EDGE_MARKS = re.compile(rf"^(?:\s*{_MARK})+|(?:{_MARK}\s*)+$")
 
 
-def _residue(parent: str, children: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def _residue(
+    parent: str, children: list[tuple[str, str]], short: set[str] = frozenset()
+) -> list[tuple[str, str]]:
     """The text of ``parent`` outside its child texts, in pieces.
 
     ``children`` are (row, text). Each child text is taken out at one place
-    of its own, the longest first. A piece comes with the row whose text
+    of its own, the longest first. The few words of a short row (``short``)
+    prove a place only with the paragraph mark of that row at the place: its
+    text starts with the mark, or the mark stands directly before it. A piece
+    comes with the row whose text
     stands directly after it ("" for the piece after the last child).
     Paragraph marks are taken out of the pieces.
     """
     taken: list[tuple[int, int, str]] = []
+    resume: dict[str, int] = {}  # where the search for an equal text goes on
     for row, child in sorted(children, key=lambda item: len(item[1]), reverse=True):
-        at = parent.find(child) if child else -1
+        at = parent.find(child, resume.get(child, 0)) if child else -1
         while at >= 0:
             end = at + len(child)
-            if all(end <= start or stop <= at for start, stop, _ in taken):
+            mark = "(" + row.rsplit("/", 1)[-1] + ")"
+            marked = (
+                row not in short
+                or child.startswith(mark)
+                or parent[:at].rstrip().endswith(mark)
+            )
+            if marked and all(end <= a or b <= at for a, b, _ in taken):
                 taken.append((at, end, row))
+                resume[child] = end
                 break
             at = parent.find(child, at + 1)
     pieces, last = [], 0
@@ -229,7 +278,9 @@ def _residue(parent: str, children: list[tuple[str, str]]) -> list[tuple[str, st
         pieces.append((parent[last:start], row))
         last = stop
     pieces.append((parent[last:], ""))
-    return [(_spaced(re.sub(_MARK, " ", piece)), row) for piece, row in pieces]
+    # a paragraph mark stands at the start of a piece or directly before a row;
+    # brackets inside a piece, such as "thirty (30) days", are text
+    return [(_spaced(_EDGE_MARKS.sub(" ", piece)), row) for piece, row in pieces]
 
 
 def _has_text(piece: str) -> bool:
@@ -239,19 +290,26 @@ def _has_text(piece: str) -> bool:
 def _parent_state(
     parent: str,
     children: list[tuple[str, str]],
+    short: set[str],
     headings: Mapping[str, str],
     own_heading: str,
     floor: int,
 ) -> str:
     """The state of a long row, from its text outside the rows under it."""
     lead_in, unproven = "", []
-    for index, (piece, row) in enumerate(_residue(parent, children)):
+    pieces = _residue(parent, children, short)
+    if len(pieces) < 2:  # no row under it has a place in its text
+        return NEEDS_SPLIT
+    for index, (piece, row) in enumerate(pieces):
         # a recorded heading is a heading by proof: of the row itself at the
         # start of its text, of a row under it directly before that row
-        own = _spaced(own_heading)
+        own = _spaced(own_heading).rstrip(_HEADING_END)
         if index == 0 and own and piece.startswith(own):
             piece = piece[len(own) :].lstrip(_HEADING_END)
-        heading = _spaced(headings.get(row) or "") if row else ""
+        heading = headings.get(row) if row else ""
+        heading = (
+            _spaced(heading).rstrip(_HEADING_END) if isinstance(heading, str) else ""
+        )
         if heading and piece.rstrip(_HEADING_END).endswith(heading):
             piece = piece.rstrip(_HEADING_END)[: -len(heading)].rstrip()
         if not _has_text(piece):
@@ -413,15 +471,17 @@ def encode_units(
     cited = {p.strip().strip("/") for p in paths if isinstance(p, str)}
     for path in sorted(cited - {""}):
         found = [row for row in corpus.under(path) if has_text(row)]
-        if found:
-            rows.update(found)
+        rows.update(found)
+        if has_text(path):
             continue
+        # the cited path has no text of its own: the row above it holds that
         holder = next(
             (a for a in _ancestors(path, HOLDER_MIN_SEGMENTS) if has_text(a)),
             None,
         )
         if holder is None:
-            result.missing.append(path)
+            if not found:
+                result.missing.append(path)
         elif corpus.chars[holder] > limits.limit_of(holder) or act(holder):
             result.not_carried[path] = holder
         else:  # inside the limits (a unit) or under the floor (a short unit)
@@ -440,35 +500,34 @@ def encode_units(
 
     def long_row_state(row: str) -> str:
         body = full(row)
+        own_heading = (headings or {}).get(row)
         parts = [(child, full(child)) for child in under.get(row, [])]
         if body is None or not parts:
             return NEEDS_SPLIT
         return _parent_state(
             _spaced(body),
             [(child, _spaced(part)) for child, part in parts if part],
+            {child for child, _ in parts if corpus.chars[child] < limits.floor},
             headings or {},
-            (headings or {}).get(row) or "",
+            own_heading if isinstance(own_heading, str) else "",
             limits.floor,
         )
 
     taken: dict[str, list[Span]] = {}  # places of a unit text in use
+    short: list[tuple[str, str]] = []  # short rows under a unit, judged last
     for row in ordered:
         # the unit above a row is its highest ancestor inside the limits
         above = [a for a in _ancestors(row) if a in in_band]
         if above and corpus.chars[row] >= limits.floor:
             result.states[row] = COVERED
+            mine, theirs = full(row), full(above[-1])
+            if mine is not None and theirs is not None:
+                used = taken.setdefault(above[-1], [])
+                place = _any_place(_spaced(mine), _spaced(theirs), row, used)
+                if place is not None:  # its place is not free for a short row
+                    used.append(place)
         elif above:
-            unit, mine, theirs = above[-1], full(row), bodies.get(above[-1])
-            place = None
-            if mine is not None and isinstance(theirs, str):
-                used = taken.setdefault(unit, [])
-                place = _clause_place(_spaced(mine), _spaced(theirs), row, used)
-            if place is not None:
-                used.append(place)
-                result.states[row] = COVERED
-                result.short_covered[row] = unit
-            else:
-                result.states[row] = SHORT_UNIT
+            short.append((row, above[-1]))
         elif row in acts:
             result.states[row] = ACT_PAGE
         elif row in in_band:
@@ -477,4 +536,16 @@ def encode_units(
             result.states[row] = SHORT_UNIT
         else:
             result.states[row] = long_row_state(row)
+    for row, unit in short:
+        mine, theirs = full(row), full(unit)
+        place = None
+        if mine is not None and theirs is not None:
+            used = taken.setdefault(unit, [])
+            place = _clause_place(_spaced(mine), _spaced(theirs), row, used)
+        if place is not None:
+            used.append(place)
+            result.states[row] = COVERED
+            result.short_covered[row] = unit
+        else:
+            result.states[row] = SHORT_UNIT
     return result

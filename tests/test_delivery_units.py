@@ -11,6 +11,7 @@ from axiom_encode.delivery.units import (
     SPLIT_PARENT,
     UNIT,
     UNPROVEN_PARENT,
+    EncodeUnits,
     SizeLimits,
     encode_units,
     is_act_page,
@@ -554,7 +555,7 @@ def test_known_bad_a_short_row_is_covered_only_as_a_whole_clause():
     held = [
         ("(a) In general.\u2014 The rate is 10 percent.", "The rate is 10 percent."),
         ("(1) the income is low; or (2) the person is aged.", "the income is low; or"),
-        ("(1) the income is low, or (2) the person is aged.", "the person is aged."),
+        ("(1) the income is low, or (1) the person is aged.", "the person is aged."),
         ("The rate is 10 percent", "The rate is 10 percent"),  # the unit text ends
     ]
     for unit, row in held:
@@ -699,3 +700,100 @@ def test_a_heading_is_proven_only_by_the_record():
     assert _long_row("", after="Special rule") == NEEDS_SPLIT
     found = encode_units(_corpus({}), [])
     assert found.counts()[UNPROVEN_PARENT] == 0
+
+
+def test_known_bad_text_in_brackets_is_text_and_an_unproven_row_is_owed():
+    # "(30)" inside the text is not a paragraph mark: the digit keeps the row owed
+    assert (
+        _long_row("A household that applies within thirty (30) days receives:")
+        == NEEDS_SPLIT
+    )
+    assert _long_row("", after="(blind)") == NEEDS_SPLIT
+    assert _long_row("", between="130") == NEEDS_SPLIT
+    # a heading record that is not text is no proof and no crash
+    assert _long_row("In general", headings={"us/statute/1/s/1": 5}) == UNPROVEN_PARENT
+    assert (
+        _long_row("In general.", headings={"us/statute/1/s/1": "In general."})
+        == SPLIT_PARENT
+    )
+    found = EncodeUnits(states={"us/statute/1/s": UNPROVEN_PARENT})
+    assert found.owed == {"us/statute/1/s"} and found.counts()[UNPROVEN_PARENT] == 1
+    # no row under the long row has a place in its text: its text proves nothing
+    text = {
+        "us/statute/1/n": "Name: " + "_" * 1600 + ":",
+        "us/statute/1/n/1": _rule(60, "x"),
+    }
+    found = encode_units(_texts(text), ["us/statute/1/n"], text=text)
+    assert found.states["us/statute/1/n"] == NEEDS_SPLIT
+
+
+def test_known_bad_a_cited_path_with_rows_under_it_and_no_text_names_its_holder():
+    corpus = _corpus({"us/statute/1/s": 4000, "us/statute/1/s/a/1": 400})
+    found = encode_units(corpus, ["us/statute/1/s/a"])
+    assert found.units == {"us/statute/1/s/a/1"}
+    assert found.not_carried == {"us/statute/1/s/a": "us/statute/1/s"}
+    assert found.missing == []
+
+
+def test_known_bad_more_false_covers_of_a_short_row():
+    after = " And the rest of the section goes on for a long time" * 4
+    cases = [
+        (
+            "A person described in subparagraph (A), or (B) is not eligible.",
+            "is not eligible.",
+        ),
+        (
+            "The limit is the amount in section 5(b) of the Act.",
+            "The limit is the amount in section 5",
+        ),
+        ("The rate is .50 percent of wages.", "50 percent of wages."),
+        (
+            "An individual must live in the U.S. for 5 years.",
+            "An individual must live in the U.S.",
+        ),
+        (
+            "No U.S. citizen living abroad is eligible.",
+            "citizen living abroad is eligible.",
+        ),
+        ("The period is 10:30 days.", "30 days."),
+        (
+            "(1) one. (2) The limit is $50.",
+            "The limit is $50.",
+        ),  # the mark of another row
+    ]
+    for unit, row in cases:
+        text = {"us/statute/1/s": unit + after, "us/statute/1/s/1": row}
+        found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
+        assert found.states["us/statute/1/s/1"] == SHORT_UNIT, row
+    # the text of the unit must be its full text
+    text = {
+        "us/statute/1/s": "(1) The credit is $500",
+        "us/statute/1/s/1": "The credit is $500",
+    }
+    corpus = _corpus({"us/statute/1/s": 400, "us/statute/1/s/1": 18})
+    found = encode_units(corpus, ["us/statute/1/s"], text=text)
+    assert found.states["us/statute/1/s/1"] == SHORT_UNIT
+    # a place inside a large row under the unit is the place of that row
+    large = "(1) " + _rule(30, "large") + " The limit is $2,000."
+    text = {
+        "us/statute/1/t": large + " " + _rule(30, "more"),
+        "us/statute/1/t/1": large,
+        "us/statute/1/t/2": "The limit is $2,000.",
+    }
+    found = encode_units(_texts(text), ["us/statute/1/t"], text=text)
+    assert found.states["us/statute/1/t/2"] == SHORT_UNIT
+    assert found.covered_not_tested_by_jurisdiction() == {"us": 1}
+
+
+def test_the_rules_take_little_time_on_long_lists():
+    import time
+
+    start = time.perf_counter()
+    assert not is_act_page("Items " + "I, " * 40 + "I are counted.")
+    assert not is_act_page("Title civil is repealed.")
+    same = _rule(3, "same")
+    text = {"us/statute/1/s": " ".join([same] * 1500)}
+    text.update({f"us/statute/1/s/{n}": same for n in range(1500)})
+    found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
+    assert time.perf_counter() - start < 5
+    assert found.states["us/statute/1/s"] == NEEDS_SPLIT  # short rows with no mark
