@@ -120,6 +120,7 @@ from axiom_encode.harness.proof_validator import (
     _normalize_atom_path,
     _source_proof_evidence_spans,
 )
+from axiom_encode.harness.publisher_spans import PublisherSpans
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
     certify_repayment_alternatives,
@@ -3584,11 +3585,115 @@ def numeric_occurrences_without_us_bibliographic_locators(
     return inventory.kept if inventory.consistent else inventory.occurrences
 
 
+# How often `_publisher_recall_view` may read one body. A reading shows one more
+# place of a percentage, week or year value whose earlier places are excused.
+_PUBLISHER_RECALL_READINGS = 12
+
+
+def _publisher_recall_view(
+    source_text: str,
+    publisher_spans: PublisherSpans,
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    *,
+    read_text: str | None = None,
+) -> tuple[NumericOccurrenceLike, ...]:
+    """The numbers that a New Zealand body with checked publisher marks demands.
+
+    ``source_text`` is the whole stripped body. ``read_text`` is the text the
+    numbers are read from: the body itself (the default) or the body with its
+    represented numbers replaced by as many spaces. Both have the same length,
+    so an occurrence of either has a position in the body, and the marks, the
+    worked examples, the temporal prefaces and the reference word lists are
+    always those of the whole body.
+
+    The marks are complete for labels and partial for references. They
+    therefore add to the text evidence for references, examples and prefaces,
+    and replace only the reading that rewrites the text first (the bare label
+    mask and the other recall masks). An occurrence is excused when
+
+    - one mark other than a heading contains all of it;
+    - it is a label joined to the next line's word "An";
+    - it lies in a worked example;
+    - it starts a temporal preface; or
+    - it is, as a whole span, a reference that the New Zealand word lists or
+      the subdivision reader find in the body, outside a reference's heading.
+
+    The extractor reports a percentage, week or year value only at its first
+    place, so an excused first place can hide an operative later one. The
+    excused occurrences are therefore blanked and the text is read again. An
+    occurrence of a value just excused is taken in at a new place, and tested
+    like any other. Blanking can also join two numbers or words that the body
+    keeps apart; such a reading is no demand, but it is blanked in turn, since
+    it can hide a later place too. This second look only adds demands. If the
+    last reading still excuses something, what it excused stays demanded.
+    """
+
+    corpus_citation_path = publisher_spans.citation_path
+    example_spans = nz_example_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    heading_positions = _nz_recall_heading_positions(source_text)
+    reference_spans = _nz_numeric_recall_discharge_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    ).union(
+        span
+        for span in _english_subdivision_numeric_recall_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        if span[0] not in heading_positions
+    )
+
+    def excused(occurrence: NumericOccurrenceLike) -> bool:
+        span = (occurrence.start, occurrence.end)
+        return (
+            publisher_spans.covers(*span)
+            or publisher_spans.is_label_read_with_an(source_text, *span)
+            or _in_example_span(span, example_spans)
+            or _temporal_occurrence_is_recall_exempt_preface(occurrence, source_text)
+            or span in reference_spans
+        )
+
+    characters = list(source_text if read_text is None else read_text)
+    demanded: list[NumericOccurrenceLike] = []
+    dropped: list[NumericOccurrenceLike] = []
+    places: set[tuple[int, int]] = set()
+    blanked: set[int] = set()
+    for reading in range(_PUBLISHER_RECALL_READINGS):
+        found = extract_numeric_occurrences("".join(characters))
+        if reading:
+            values = {occurrence.value for occurrence in dropped}
+            found = [
+                occurrence
+                for occurrence in found
+                if occurrence.value in values
+                and (occurrence.start, occurrence.end) not in places
+            ]
+        dropped = []
+        for occurrence in found:
+            positions = range(occurrence.start, occurrence.end)
+            places.add((occurrence.start, occurrence.end))
+            if excused(occurrence) or not blanked.isdisjoint(positions):
+                dropped.append(occurrence)
+            else:
+                demanded.append(occurrence)
+        if not dropped:
+            break
+        for occurrence in dropped:
+            for position in range(occurrence.start, occurrence.end):
+                if characters[position] not in "\r\n":
+                    characters[position] = " "
+                    blanked.add(position)
+    else:
+        demanded.extend(dropped)
+    return tuple(demanded)
+
+
 def complete_source_numeric_recall_occurrences(
     authoritative_source_text: str,
     *,
     corpus_citation_path: str,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
+    publisher_spans: PublisherSpans | None = None,
     exempt_source_spans: Iterable[tuple[int, int]] = (),
     discharge_records: list[dict[str, Any]] | None = None,
     rulespec_content: str | None = None,
@@ -3620,6 +3725,14 @@ def complete_source_numeric_recall_occurrences(
     ``rulespec_content``, when given, is the module; a number of a requirement
     reference that it names (`numeric_recall_requirement_references`) is
     discharged as `analyze_complete_source_unit` discharges it.
+
+    ``publisher_spans``, when given for exactly this New Zealand unit and
+    stored body, selects `_publisher_recall_view` instead: the raw body's
+    numbers less what the marks and the text evidence for references, worked
+    examples and prefaces excuse. `analyze_complete_source_unit` demands the
+    same occurrences, except that it takes no ``exempt_source_spans``. Without
+    marks this function demands the numbers of a worked example, and
+    `analyze_complete_source_unit` does not.
     """
 
     source_text = authoritative_source_text.strip()
@@ -3629,6 +3742,23 @@ def complete_source_numeric_recall_occurrences(
         for start, end in exempt_source_spans
         for position in range(start, end)
     }
+    if publisher_spans is not None and publisher_spans.matches(
+        corpus_citation_path, authoritative_source_text
+    ):
+        kept = _publisher_recall_view(
+            source_text, publisher_spans, extract_numeric_occurrences
+        )
+        if exempt:
+            kept = tuple(
+                item
+                for item in kept
+                if not all(i in exempt for i in range(item.start, item.end))
+            )
+        if discharge_records is not None:
+            discharge_records.extend(
+                digit_joiner_records(source_text, (item.span for item in kept))
+            )
+        return kept
     structural = _us_structural_locator_positions(
         source_text, corpus_citation_path=corpus_citation_path
     )
@@ -9960,6 +10090,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    publisher_spans: PublisherSpans | None = None,
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
 ) -> CompleteSourceUnitAnalysis:
@@ -9969,6 +10100,11 @@ def analyze_complete_source_unit(
     A caller that resolves the unit from the corpus passes it, also when the
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
+
+    ``publisher_spans`` are the publisher's marks of one New Zealand row. They
+    count only for the exact unit and stored body they were read from,
+    including whitespace; numeric recall then demands what
+    `_publisher_recall_view` keeps.
 
     ``unit_heading`` is the unit's heading in the bound corpus release; the
     structural proof of an empty module's claim reads it
@@ -10019,6 +10155,14 @@ def analyze_complete_source_unit(
                     referral_context=referral_context,
                     source_text=source_text,
                     raw_source_text=authoritative_source_text,
+                    publisher_spans=(
+                        publisher_spans
+                        if publisher_spans is not None
+                        and publisher_spans.matches(
+                            corpus_citation_path, authoritative_source_text
+                        )
+                        else None
+                    ),
                     corpus_citation_path=corpus_citation_path,
                     test_cases=test_cases,
                     extract_numeric_occurrences=extract_numeric_occurrences,
@@ -10222,6 +10366,7 @@ def _analyze_rulespec_payload(
     imported_proof_source_context: Mapping[str, str | None] | None = None,
     source_context: Mapping[str, str | None] | None = None,
     raw_source_text: str | None = None,
+    publisher_spans: PublisherSpans | None = None,
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     referral_context: Any = None,
@@ -10970,9 +11115,17 @@ def _analyze_rulespec_payload(
     # unrepresented text's map when represented spans exist.
     source_recall_map = recall_map
 
-    numeric_recall_text = authoritative_numeric_recall_text(
-        source_text, corpus_citation_path=corpus_citation_path, _source_map=recall_map
-    )
+    # A row with checked publisher marks is read from the raw body, where every
+    # number keeps its position: no mask rewrites the text before extraction.
+    # `_publisher_recall_view` then decides which numbers are demanded.
+    def recall_text(text: str, mapping: _NumericRecallSourceMap) -> str:
+        if publisher_spans is not None:
+            return text
+        return authoritative_numeric_recall_text(
+            text, corpus_citation_path=corpus_citation_path, _source_map=mapping
+        )
+
+    numeric_recall_text = recall_text(source_text, recall_map)
     unrepresented_source_text = source_text
     unrepresented_recall_text = numeric_recall_text
     if (
@@ -10986,14 +11139,15 @@ def _analyze_rulespec_payload(
             represented_annual_spans
             | represented_measurement_spans
             | represented_form_spans
-            # Establish full-source locators before masking their layout.
-            | set(form_numeric_locator_spans(source_text)),
+            # Establish full-source locators before masking their layout. A row
+            # with checked publisher marks has no text mask in either view.
+            | (
+                set(form_numeric_locator_spans(source_text))
+                if publisher_spans is None
+                else set()
+            ),
         )
-        unrepresented_recall_text = authoritative_numeric_recall_text(
-            unrepresented_source_text,
-            corpus_citation_path=corpus_citation_path,
-            _source_map=recall_map,
-        )
+        unrepresented_recall_text = recall_text(unrepresented_source_text, recall_map)
 
     recall_views = [(source_text, numeric_recall_text)]
     if unrepresented_recall_text is not numeric_recall_text:
@@ -11087,26 +11241,38 @@ def _analyze_rulespec_payload(
     structural_locators = _us_structural_locator_positions(
         source_text, corpus_citation_path=corpus_citation_path
     )
-    source_occurrences = _structural_source_view(
-        tuple(
+
+    def demanded_occurrences(
+        inventory: _UsLocatorFilteredInventory,
+        text: str,
+        mapping: _NumericRecallSourceMap,
+    ) -> tuple[NumericOccurrenceLike, ...]:
+        if publisher_spans is not None:
+            # `text` is the body, or the body with represented numbers blanked
+            # in place. The evidence is always read from the whole body.
+            return _publisher_recall_view(
+                source_text,
+                publisher_spans,
+                extract_numeric_occurrences,
+                read_text=text,
+            )
+        return tuple(
             occurrence
             for occurrence in (
-                source_inventory.kept
-                if drop_us_locators
-                else source_inventory.occurrences
+                inventory.kept if drop_us_locators else inventory.occurrences
             )
-            if not _temporal_occurrence_is_recall_exempt_preface(
-                occurrence,
-                numeric_recall_text,
-            )
+            if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
             and not (
                 example_spans
                 and _in_example_span(
-                    source_recall_map.source_span(occurrence.start, occurrence.end),
+                    mapping.source_span(occurrence.start, occurrence.end),
                     example_spans,
                 )
             )
-        ),
+        )
+
+    source_occurrences = _structural_source_view(
+        demanded_occurrences(source_inventory, numeric_recall_text, source_recall_map),
         source_text,
         source_recall_map,
         structural_locators,
@@ -11138,24 +11304,8 @@ def _analyze_rulespec_payload(
         or represented_measurement_spans
         or represented_form_spans
     ):
-        unrepresented_occurrences = tuple(
-            occurrence
-            for occurrence in (
-                unrepresented_inventory.kept
-                if drop_us_locators
-                else unrepresented_inventory.occurrences
-            )
-            if not _temporal_occurrence_is_recall_exempt_preface(
-                occurrence,
-                unrepresented_recall_text,
-            )
-            and not (
-                example_spans
-                and _in_example_span(
-                    recall_map.source_span(occurrence.start, occurrence.end),
-                    example_spans,
-                )
-            )
+        unrepresented_occurrences = demanded_occurrences(
+            unrepresented_inventory, unrepresented_recall_text, recall_map
         )
     named_values = (
         tuple(float(value) for value in artifact_numeric_values)
@@ -11167,8 +11317,13 @@ def _analyze_rulespec_payload(
         )
     )
     covered_source_values = len(source_occurrences) - len(unrepresented_occurrences)
-    nz_discharges = _nz_numeric_recall_discharge_spans(
-        source_text, corpus_citation_path=corpus_citation_path
+    # `_publisher_recall_view` has already applied these word lists.
+    nz_discharges = (
+        _nz_numeric_recall_discharge_spans(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        if publisher_spans is None
+        else frozenset()
     )
     missing_source_values: list[float] = []
     missing_occurrences: list[NumericOccurrenceLike] = []

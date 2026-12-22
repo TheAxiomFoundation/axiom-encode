@@ -242,6 +242,7 @@ from .proof_validator import (
     interpretation_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .publisher_spans import corpus_publisher_spans
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -39688,6 +39689,9 @@ class ValidatorPipeline:
                 corpus_citation_path
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            publisher_spans=corpus_publisher_spans(
+                corpus_citation_path, self.local_corpus_release
+            ),
             sibling_headings=functools.partial(
                 corpus_sibling_headings,
                 corpus_citation_path,
