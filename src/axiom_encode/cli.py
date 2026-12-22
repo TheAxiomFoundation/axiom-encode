@@ -3947,7 +3947,9 @@ def main():
             "not referenced yet, exactly one scope module defines NEW with "
             "the entity, period and dtype of OLD, and no module left in scope "
             "defines OLD. Give it in the same call as the --remove of the "
-            "module that defines OLD. Prints the line before and after."
+            "module that defines OLD, before that module's file is deleted "
+            "(for example before `retire`): OLD's entity, period and dtype "
+            "are read from it. Prints the line before and after."
         ),
     )
     program_scope_parser.add_argument(
