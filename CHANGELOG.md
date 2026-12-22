@@ -1,3 +1,32 @@
+## 0.2.2500
+
+- Admit a proven waiver restate when the held main verifier moves (#2794)
+
+## 0.2.2499
+
+- Verify a landed migration receipt in the tree in which it landed (#2784)
+
+## 0.2.2498
+
+- Release a dated manual heading's number that the document's sequence proves (#2793)
+
+## 0.2.2497
+
+- Numeric recall: release the labels of whole flattened list runs (#2783)
+
+## 0.2.2496
+
+- Make the contributor dry run read the queue without claiming (#2780)
+
+## 0.2.2495
+
+- Release form codes, clock ranges, worksheet references and letterheads from numeric recall by structure (#2775)
+
+## 0.2.2494
+
+- Read independent table rows as exception pairs; read "at least an average of N" with a rate as a bound (#2768)
+- Prove running page headers and footers against the document's other pages (#2757)
+
 ## 0.2.2493
 
 - Discharge NZ Part-of-Schedule chains, ITA alphanumeric sections, and Income Test locators (#2766)

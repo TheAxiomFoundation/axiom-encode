@@ -68,6 +68,7 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
+from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
     PLAIN_RULE_FIELDS,
@@ -780,6 +781,14 @@ _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.Contex
 # whole unit read alike.
 _PROVEN_RUNNING_HEADER_ITEMS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = (
     contextvars.ContextVar("_PROVEN_RUNNING_HEADER_ITEMS", default=())
+)
+# The spaced row labels (`1 – 2`, as their two numbers) that the complete
+# household-size tables of the unit under analysis prove to be ranges of sizes,
+# not subtraction. `_proven_household_size_row_scope` proves them on the whole
+# unit; the arithmetic masker then blanks the dash wherever such a label stands,
+# so a clause, a proof excerpt and the whole unit read alike.
+_PROVEN_HOUSEHOLD_SIZE_LABELS: contextvars.ContextVar[frozenset[tuple[str, str]]] = (
+    contextvars.ContextVar("_PROVEN_HOUSEHOLD_SIZE_LABELS", default=frozenset())
 )
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
@@ -4441,6 +4450,24 @@ _US_STREET_ADDRESS_NUMERIC_RECALL = re.compile(
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
     r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
     rf"\s+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
+)
+# The same address set as a letterhead block (US sources): the house number
+# opens its line, the street stays on that line, and the `City, ST 12345` line
+# follows on one of the next two lines (`5600 Cox Road\n\nGlen Allen, VA
+# 23060`). An amount that ends a line before a block of capitalized words is
+# not a house number: the number must open its own line.
+_US_STREET_ADDRESS_LINE_NUMERIC_RECALL = re.compile(
+    r"(?m)^[ \t]*(?P<house>\d{1,6})"
+    r"[ \t]+[A-Z][A-Za-z.'’-]*(?:[ \t]+[A-Z][A-Za-z.'’-]*){0,4}[ \t]+"
+    r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|Center|Drive|Dr\.?|Lane|Ln\.?|Parkway|"
+    r"Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
+    r"(?:,?[ \t]+[NS]\.?[EW]\.?(?![\w'’-]))?"
+    r"(?:,[ \t]*(?:Suite|Ste\.?|Room|Rm\.?)[ \t]+(?=[A-Z]*\d)[A-Z\d]{1,6}"
+    r"(?:-\d{1,6})?(?![\w'’-]))?"
+    r"[ \t]*(?:\r?\n[ \t]*){1,2}[A-Za-z .'-]+,[ \t]*"
+    r"(?:A[KLRSZ]|C[AOT]|D[CE]|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|M[ADEINOPST]|"
+    r"N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
+    rf"[ \t]+\d{{5}}(?:{_US_ZIP_PLUS_FOUR_EXTENSION})?(?!\d)"
 )
 _US_STREET_ADDRESS_CURRENCY_PREFIX = re.compile(r"(?:[$¢£¥€₹₩]|\b(?i:usd))\Z")
 
@@ -8958,11 +8985,22 @@ def _imperative_arithmetic_operand_is_numeric(operand: str) -> bool:
     return _formula_operand_is_numeric(operand)
 
 
-@functools.lru_cache(maxsize=4096)
 def _source_imperative_arithmetic_operations(
     source_text: str,
 ) -> tuple[_SourceImperativeArithmeticOperation, ...]:
     """Recognize four complete binary imperatives without truncating context."""
+
+    return _cached_source_imperative_arithmetic_operations(
+        source_text, _PROVEN_HOUSEHOLD_SIZE_LABELS.get()
+    )
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_source_imperative_arithmetic_operations(
+    source_text: str,
+    proven_labels: frozenset[tuple[str, str]],
+) -> tuple[_SourceImperativeArithmeticOperation, ...]:
+    """Cache by the proven labels too: the operand reader masks their dashes."""
 
     quoted = _annual_source_quoted_spans(source_text)
     if quoted is None:
@@ -9356,7 +9394,10 @@ def _without_manual_typography_operators(source_text: str) -> str:
             masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
                 match.end() - match.start()
             )
-    for start, end in _worksheet_referral_typography_spans(source_text):
+    for start, end in (
+        *_worksheet_referral_typography_spans(source_text),
+        *_proven_household_size_row_dash_spans(source_text),
+    ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
     has_list_bullet = False
@@ -9431,6 +9472,95 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
     r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
     r"Virgin[ \t]+Islands\b)|(?:Alaska|Hawaii|Guam|Virgin[ \t]+Islands)\b)"
 )
+# A USDA household-size table whose columns are jurisdictions: `Household Size
+# 48 States and D.C. Guam ... Alaska (Urban) ... Hawaii 1 – 2 $25 $36 ...`. The
+# capitalized caption, then only columns of the closed jurisdiction set (with
+# their area in parentheses, or the areas on a second header line), then only
+# rows, each a size label with its own `$` cells. The table is complete only when
+# the text ends there or continues with one of the two texts that USDA's memos
+# print next; any other continuation may be a computation on the last row.
+_HOUSEHOLD_SIZE_ROW_CELLS = (
+    r"(?:\s+\$[ \t]*\d+(?:,\d{3})*(?:\.\d\d)?(?:[ \t]+per additional person)?)+"
+)
+_HOUSEHOLD_SIZE_JURISDICTION_TABLE = re.compile(
+    r"(?<![\w$])Household[ \t]+Size"
+    rf"(?:\s+(?:{_JURISDICTION_SET_LABEL.pattern}|Alaska|Hawaii|Guam|"
+    r"(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands)"
+    r"(?:\s+\((?:Urban|Rural[ \t]+[12])\))?)+"
+    r"(?:\s+(?:Urban|Rural[ \t]+[12]))*"
+    r"(?P<rows>(?:\s+[1-9]\d?(?:\+|\s*[-–—]\s*[1-9]\d?)?"
+    rf"{_HOUSEHOLD_SIZE_ROW_CELLS})++)"
+    r"(?=\s*\Z|\s+(?:Guidance documents lack the force and effect of law|"
+    r"SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS)\b)"
+)
+# One white-space character (or line break) on each side of the dash, as printed.
+# A reader that blanks a phrase leaves a longer gap, which is never the label.
+_HOUSEHOLD_SIZE_SPACED_RANGE_LABEL = re.compile(
+    r"(?<!\S)(?P<low>[1-9]\d?)(?:\r\n|\s)(?P<dash>[-–])(?:\r\n|\s)"
+    r"(?P<high>[1-9]\d?)(?!\S)"
+)
+
+
+def _proven_household_size_labels(unit_source_text: str) -> frozenset[tuple[str, str]]:
+    """The spaced range labels that the unit's complete tables prove.
+
+    The label must rise (`1 – 2`, not `4 – 1`); a minus sign stays subtraction. A
+    label proves nothing when one of its numbers also stands beside a spaced dash
+    outside the rows of a complete table, whatever else stands there (`Income;1 –
+    2 $25`, `1 – converted rate is 30 2`): a clause can start or end next to the
+    label, and a reader that blanks words can join its two halves. The label
+    printed as `1 -2`, as in the header of another table, can't become `1 – 2`.
+    """
+
+    row_spans = [
+        table.span("rows")
+        for table in _HOUSEHOLD_SIZE_JURISDICTION_TABLE.finditer(unit_source_text)
+    ]
+    labels = {
+        (label["low"], label["high"])
+        for span in row_spans
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(
+            unit_source_text, *span
+        )
+        if int(label["low"]) < int(label["high"])
+    }
+    return frozenset(
+        (low, high)
+        for low, high in labels
+        if all(
+            any(start <= half.start() and half.end() <= end for start, end in row_spans)
+            for half in re.finditer(
+                rf"(?<!\d){low}\s+[-–](?!{high}(?!\d))|[-–]\s+{high}(?!\d)",
+                unit_source_text,
+            )
+        )
+    )
+
+
+def _proven_household_size_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the dash in each proven household-size row label of the text."""
+
+    proven = _PROVEN_HOUSEHOLD_SIZE_LABELS.get()
+    if not proven:
+        return []
+    return [
+        label.span("dash")
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(source_text)
+        if (label["low"], label["high"]) in proven
+    ]
+
+
+@contextlib.contextmanager
+def _proven_household_size_row_scope(unit_source_text: str) -> Iterator[None]:
+    """Read the unit's proven household-size range labels as labels."""
+
+    token = _PROVEN_HOUSEHOLD_SIZE_LABELS.set(
+        _proven_household_size_labels(unit_source_text)
+    )
+    try:
+        yield
+    finally:
+        _PROVEN_HOUSEHOLD_SIZE_LABELS.reset(token)
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
@@ -9816,6 +9946,7 @@ def analyze_complete_source_unit(
             corpus_citation_path, unit_source_text=authoritative_source_text
         ),
         _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
+        _proven_household_size_row_scope(authoritative_source_text),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
@@ -20832,6 +20963,7 @@ def manual_outcome_exception_advice(
     with (
         _us_manual_prose_scope(corpus_citation_path),
         _proven_running_header_scope(corpus_citation_path, body),
+        _proven_household_size_row_scope(body),
     ):
         branches = recognize_source_structure(
             body, corpus_citation_path=corpus_citation_path
@@ -22141,6 +22273,35 @@ def _us_manual_page_role_spans(
 #       number, the first two of a five-digit number) and M is greater than
 #       N. A range of another section's numbers keeps its demand. The
 #       tokenizer already reads `<PROG> <N>` as a reference.
+# 9. Labeled form number (US): a line that holds only `FORM NUMBER`, a dash or
+#    colon and a numeric form code `<3 digits>-<2 digits>-<2 to 4 digits>`
+#    with an optional capital suffix (`FORM NUMBER - 032-03-0419`, `032-03-
+#    729B`). Every digit of the code is released. The same code in a
+#    sentence keeps its demand.
+# 10. Form revision stamp (US): a numeric form code with a two-digit edition
+#    and a language tag, then the revision month and year in parentheses
+#    (`032-03-0388-05-eng (7/13)`, `032-02-0089-08-eng (1/12)`, `... (09.2024)`).
+#    The tag is `eng` or `spa`; the month is 1 to 12. Every digit of the
+#    stamp is released. A code without the tag or without the dated
+#    parenthesis keeps its demand.
+# 11. Clock-time range (US): two clock times joined by `to`, `until`,
+#    `through` or a dash, each an hour 1 to 12 with optional `:MM` minutes and
+#    `a.m.` or `p.m.` (`from 8:15 a.m. to 5:00 p.m.`). The digits of both
+#    times are released. A single clock time (a deadline) keeps its demand.
+# 12. Worksheet line reference (US): `(<N> minus|plus|times <M>)` inside the
+#    text of a numbered line `<K>.` that opens a line, when every label 1..K
+#    opens its own line in text order before it, N and M are two different
+#    labels below K (`3. Difference (1 minus 2)`). N and M are released; the
+#    line labels themselves are not touched by this shape.
+# 13. Manual part cross-reference continuation (US manual): `Part
+#    <ROMAN>.<LETTER>.<N>` then `and` or `or` and a bare item number M greater
+#    than N (`Part XII.A.5 and 9`). M is released when no unit word, `%` or
+#    amount follows it.
+# 14. Dated heading in the document's sequence (US manual): the number of a
+#    dated heading as in shape 8.b, also directly after a sentence on its line
+#    and also with its stamp on the next line, when the bound pages of the same
+#    document prove that the number stands in order between the headings around
+#    it (`dated_heading_sequence`). No bound pages, no release.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
@@ -22292,6 +22453,33 @@ _US_TENNESSEE_RULE_NUMBER = re.compile(
 )
 _US_TENNESSEE_REGULATION_PATH = re.compile(
     r"us-tn/regulation/(?P<chapter>[0-9]{4}-[0-9]{2})/(?P<part>[0-9]{2})/"
+)
+_US_LABELED_FORM_NUMBER = re.compile(
+    r"(?m)^[ \t]*FORM[ \t]+NUMBER[ \t]*[-–—:][ \t]*"
+    r"(?P<code>[0-9]{3}-[0-9]{2}-[0-9]{2,4}[A-Z]?)[ \t\r]*$"
+)
+_US_FORM_REVISION_STAMP = re.compile(
+    r"(?<![\w.,/‐-―−-])"
+    r"(?P<stamp>[0-9]{3}-[0-9]{2}-[0-9]{3,4}[A-Z]?-[0-9]{2}-(?:eng|spa)"
+    r"[ \t]*\((?:0?[1-9]|1[0-2])[/.](?:[0-9]{2}|(?:19|20)[0-9]{2})\))"
+    r"(?![\w])"
+)
+_US_CLOCK_TIME = (
+    r"(?:1[0-2]|0?[1-9])(?::[0-5][0-9])?[ \t]*(?:[ap]\.[ \t]?m\.|[AP]\.?M\.?)"
+)
+_US_CLOCK_TIME_RANGE = re.compile(
+    rf"(?<![\w.,:$/‐-―−-])(?P<first>{_US_CLOCK_TIME})"
+    r"[ \t]+(?:to|until|through|-|–|—)[ \t]+"
+    rf"(?P<second>{_US_CLOCK_TIME})(?![\w])"
+)
+_US_WORKSHEET_LINE = re.compile(r"(?m)^[ \t]*(?P<label>[1-9][0-9]?)\.[ \t]+[^\n]*$")
+_US_WORKSHEET_LINE_REFERENCE = re.compile(
+    r"\((?P<first>[1-9][0-9]?)[ \t]+(?:minus|plus|times)[ \t]+"
+    r"(?P<second>[1-9][0-9]?)\)"
+)
+_US_MANUAL_PART_REFERENCE_CONTINUATION = re.compile(
+    r"(?<![\w.])Part[ \t]+[IVXL]{1,6}\.[A-Z]\.(?P<first>[1-9][0-9]?)"
+    r"[ \t]+(?:and|or)[ \t]+(?P<number>[1-9][0-9]?)(?![\w,])"
 )
 _US_OWN_SECTION_PATH_ITEM = re.compile(
     r"(?<![A-Za-z])(?:in|[Ss]ee|[Uu]nder|[Pp]ursuant[ \t]+to|[Pp]er|"
@@ -22741,7 +22929,153 @@ def _us_numeric_locator_shape_spans(
         taken = {span for spans in shapes.values() for span in spans}
         for name, spans in _us_manual_section_page_spans(text).items():
             shapes[name] = [span for span in spans if span not in taken]
+        taken = {span for spans in shapes.values() for span in spans}
+        shapes["dated-heading-in-document-sequence"] = [
+            span
+            for span in dated_heading_sequence_spans(
+                text, corpus_citation_path=corpus_citation_path
+            )
+            if span not in taken
+        ]
+    shapes.update(_us_form_and_worksheet_shape_spans(text, corpus_citation_path))
     return {name: tuple(spans) for name, spans in shapes.items() if spans}
+
+
+def _digit_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The runs of ASCII digits in `text[start:end]`."""
+
+    return [
+        (start + match.start(), start + match.end())
+        for match in re.finditer(r"[0-9]+", text[start:end])
+    ]
+
+
+_US_LETTERHEAD_OPERATOR_WORD_BEFORE = re.compile(
+    r"(?<![A-Za-z])(?:plus|minus|times)\Z", flags=re.IGNORECASE
+)
+
+
+def _us_letterhead_continues_amount(text: str, start: int) -> bool:
+    """Whether the number at `start` continues an amount from the line above.
+
+    The last character before it (across white space) is a digit, a binding
+    character (`_us_locator_binding_character`: a currency sign, sign,
+    operator or dash), or a comma or period directly after a digit (`$1,`
+    then `500 Cox Road`), or the line above ends in `plus`, `minus` or
+    `times`. Inspection walks back without copying a prefix of the text.
+    """
+
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    if index < 0:
+        return False
+    last = text[index]
+    if last.isdigit() or _us_locator_binding_character(last):
+        return True
+    if last in ",." and index > 0 and text[index - 1].isdigit():
+        return True
+    return (
+        _US_LETTERHEAD_OPERATOR_WORD_BEFORE.search(text, max(0, index - 5), index + 1)
+        is not None
+    )
+
+
+def _us_street_address_line_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """The digits of each letterhead street address of a US source.
+
+    Read on the unmasked source, so a deletion of other text can never put a
+    number at the start of a line. A house number after a currency sign or
+    `USD` (across white space), or one that continues an amount from the line
+    above (`_us_letterhead_continues_amount`), keeps its demand.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    spans: list[tuple[int, int]] = []
+    for match in _US_STREET_ADDRESS_LINE_NUMERIC_RECALL.finditer(text):
+        if _us_street_address_or_amount(match) == match.group(0):
+            continue
+        if _us_letterhead_continues_amount(text, match.start("house")):
+            continue
+        spans.extend(_digit_run_spans(text, *match.span()))
+    return tuple(spans)
+
+
+def _us_form_revision_stamp_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Shape 10: the digits of each form revision stamp of a US source.
+
+    Read on the unmasked source: the manual revision-stamp mask may already
+    have blanked the dated parenthesis, which is part of the proof.
+    """
+
+    if not _US_CORPUS_CITATION_PATH.match(corpus_citation_path):
+        return ()
+    return tuple(
+        span
+        for match in _US_FORM_REVISION_STAMP.finditer(text)
+        for span in _digit_run_spans(text, *match.span("stamp"))
+    )
+
+
+def _us_worksheet_reference_spans(text: str) -> list[tuple[int, int]]:
+    """Shape 12: line references of a worksheet whose lines 1..K are proven."""
+
+    lines = list(_US_WORKSHEET_LINE.finditer(text))
+    spans: list[tuple[int, int]] = []
+    for index, line in enumerate(lines):
+        label = int(line["label"])
+        first_row = index - label + 1
+        if first_row < 0 or [
+            int(item["label"]) for item in lines[first_row : index + 1]
+        ] != list(range(1, label + 1)):
+            continue
+        for reference in _US_WORKSHEET_LINE_REFERENCE.finditer(
+            text, line.end("label"), line.end()
+        ):
+            first, second = int(reference["first"]), int(reference["second"])
+            if (
+                first != second
+                and first < label
+                and second < label
+                and not _us_locator_is_bound(text, reference.start(), reference.end())
+            ):
+                spans.extend((reference.span("first"), reference.span("second")))
+    return spans
+
+
+def _us_form_and_worksheet_shape_spans(
+    text: str, corpus_citation_path: str
+) -> dict[str, list[tuple[int, int]]]:
+    """Shapes 9 and 11 to 13 (shape 10 is read on the unmasked source)."""
+
+    shapes: dict[str, list[tuple[int, int]]] = {
+        "labeled-form-number": [
+            span
+            for match in _US_LABELED_FORM_NUMBER.finditer(text)
+            for span in _digit_run_spans(text, *match.span("code"))
+        ],
+        "clock-time-range": [
+            span
+            for match in _US_CLOCK_TIME_RANGE.finditer(text)
+            if not _us_locator_is_bound(text, match.start(), match.end("first"))
+            for name in ("first", "second")
+            for span in _digit_run_spans(text, *match.span(name))
+        ],
+        "worksheet-line-reference": _us_worksheet_reference_spans(text),
+    }
+    if _is_us_manual_citation_path(corpus_citation_path):
+        shapes["part-reference-continuation"] = [
+            match.span("number")
+            for match in _US_MANUAL_PART_REFERENCE_CONTINUATION.finditer(text)
+            if int(match["number"]) > int(match["first"])
+            and not _us_locator_is_bound(text, match.start("number"), match.end())
+        ]
+    return shapes
 
 
 def _us_numeric_locator_spans(
@@ -24847,9 +25181,17 @@ def authoritative_numeric_recall_text(
 
     sub = re.sub if _source_map is None else _source_map.sub
     mask = _mask_numeric_spans if _source_map is None else _source_map.mask
+    form_revision_stamps = _us_form_revision_stamp_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    letterhead_addresses = _us_street_address_line_spans(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
     source_text = _without_us_manual_locators(
         source_text, corpus_citation_path=corpus_citation_path
     )
+    source_text = mask(source_text, form_revision_stamps)
+    source_text = mask(source_text, letterhead_addresses)
     source_text = mask(
         source_text,
         _us_manual_page_role_spans(

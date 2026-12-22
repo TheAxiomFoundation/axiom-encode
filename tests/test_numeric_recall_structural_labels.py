@@ -170,6 +170,7 @@ def test_every_rule_is_registered():
     assert set(labels.STRUCTURAL_LABEL_RULES) == {
         labels.RULE_LIST_ORDINAL,
         labels.RULE_INLINE_LIST_ORDINAL,
+        labels.RULE_WHOLE_LIST_ORDINAL,
         labels.RULE_HISTORY_BLOCK,
         labels.RULE_RUNNING_HEADER,
         labels.RULE_SIBLING_PAGE_HEADER,
