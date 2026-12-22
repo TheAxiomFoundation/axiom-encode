@@ -1,3 +1,11 @@
+## 0.2.2502
+
+- Keep counts after NZ Roman sections and in serial-comma lists (#2798)
+- Read a spaced household-size range label as a label, not subtraction (#2802)
+- Drop the fiscal 2027 producer of the SNAP plan cost (#2806)
+- Link the Codex login and its lock, or stop before Codex starts (#2805)
+- Exit 77 when the provider refuses the Codex login (#2804)
+
 ## 0.2.2501
 
 - Check encoder sessions before public telemetry uploads (#2797)
