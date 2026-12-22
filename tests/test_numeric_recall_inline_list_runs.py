@@ -838,7 +838,7 @@ WHOLE_KEPT = [
         id="heading-run-with-a-phrase-item",
     ),
     pytest.param(
-        "The office reviews: 1. Program Violation (IPV) 2. Work Rule (WR) 3. Bonds",
+        "The office reviews: 1. Program Violation (IPV) 2. A Court Order (CO) 3. Bonds",
         id="closed-brackets-with-no-ended-member",
     ),
     # Review round 3.
@@ -881,6 +881,36 @@ WHOLE_KEPT = [
         "Office Rules 1. The worker signs. 2. The worker files form No.\n            3. "
         "The unit closes it.",
         id="form-number-on-an-indented-line",
+    ),
+    # Review round 4.
+    pytest.param(
+        "The program serves: 1. Pregnant women. 2. Families with children between birth "
+        "and 3. The office refers other families.",
+        id="range-after-the-last-ended-label",
+    ),
+    pytest.param(
+        "The worker applies: 1. The gross income test. 2. The deductions in section "
+        "273.9 (d) 3. The office records the result.",
+        id="paragraph-designator-before-a-number",
+    ),
+    pytest.param(
+        "The worker applies: 1. The gross income test. 2. The steps in paragraphs (b) "
+        "and 3. The office records the result.",
+        id="designator-and-a-conjunction-before-a-number",
+    ),
+    pytest.param(
+        "The unit includes: 1. A single adult. 2. Children who are two (2) or 3. The "
+        "office counts no others.",
+        id="number-in-parentheses-before-a-conjunction",
+    ),
+    pytest.param(
+        "Reporting Requirements 1. The worker signs. 2. The worker completes the form "
+        "in App. 3. The unit closes it.",
+        id="appendix-abbreviation",
+    ),
+    pytest.param(
+        "Program Strikes 1. Warning letter. 2. A suspension. 3. Termination.",
+        id="heading-that-names-strikes",
     ),
     pytest.param(
         "Reporting Requirements 1. all applicants report. 2. the office records it. "

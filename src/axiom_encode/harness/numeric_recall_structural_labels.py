@@ -38,26 +38,27 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     proof that every quantity is caught.
 ``list-ordinal/whole-run``
     The flattened ``N.`` lists that ``list-ordinal/inline-run`` does not read:
-    an item has no full stop (``5. Stocks 6. Bonds 7. Savings bonds.``), the list
-    opens the body of a heading (``Reporting Requirements 1. All households
-    ...``), or the lead-in ends in a conjunction or a modal verb after a quantity
-    word (``one month shall: 1. Receive ...``). The rule reads every ``N.`` token
-    of the unit and proves a run as a whole or not at all. The tokens are exactly
-    ``1..k`` with k >= 3, each within ``INLINE_RUN_WINDOW`` of the one before.
-    Any other ``N.`` token inside the run, or in reach after it, voids the run,
-    except a ``1.`` after its last label, which can only start another run. Label
-    1 follows a lead-in colon, or a title case phrase that opens its line or
-    follows the end of a sentence. Every item starts with a capital letter, and
-    the numbers do not count or key the items. At least one later label follows
+    an item has no full stop (``5. Stocks 6. Bonds 7. Savings bonds.``), the
+    list opens the body of a heading (``Reporting Requirements 1. All
+    households ...``), or the lead-in ends in a conjunction or a modal verb
+    after a quantity word (``one month shall: 1. Receive ...``). The rule
+    reads every ``N.`` token that text follows on its line, and proves a run
+    as a whole or not at all. The tokens are exactly ``1..k`` with k >= 3,
+    each within ``INLINE_RUN_WINDOW`` of the one before. Any other ``N.``
+    token inside the run, or in reach after it, voids the run, except a ``1.``
+    after its last label, which can only start another run. Label 1 follows a
+    lead-in colon, or a title case phrase that opens its line or follows the
+    end of a sentence. Every item starts with a capital letter, and the
+    numbers do not count or key the items. At least one later label follows
     the end of a sentence, an item separator or a blank line. Any other later
     label is allowed only after a lead-in colon and only when its item ends in
-    the list conjunction, in closed parentheses or curly quotes, or, before the
-    last label of the first kind, as a short phrase of plain words with no
-    auxiliary verb. The word lists of the rule only refuse (a heading that names
-    a quantity or a key, an item that opens with a number word, a word that takes
-    a number before the label). They are no proof that every quantity is caught:
-    a schedule with an unlisted key as its heading (``Priority 1. ...``) reads as
-    a list.
+    the list conjunction, in closed parentheses or curly quotes, or, before
+    the last label of the first kind, as a short phrase of plain words with no
+    auxiliary verb. The word lists of the rule only refuse (a heading that
+    names a quantity or a key, an item that opens with a number word, a word
+    that takes a number before the label). They are no proof that every
+    quantity is caught: a schedule with an unlisted key as its heading
+    (``Priority 1. ...``) reads as a list.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -1605,6 +1606,16 @@ _LEAD_WITHOUT_QUANTITY = re.compile(
 _LIST_CONJUNCTION_BEFORE = re.compile(
     r"(?P<before>[^\W\d_]{2,}|[)\]\"”’]),?[ \t]+(?:and|or)[ \t]+\Z"
 )
+# Refusal only: the end of an item that a number can continue (`the steps in (b) and`,
+# `section 273.9 (d)`, `children between birth and`).
+_NUMBER_CONTINUES_ITEM = re.compile(
+    r"\((?:[0-9]{1,3}|[A-Za-z]|[ivx]{1,4})\)(?:,?[ \t]+(?:and|or))?[ \t]*\Z|"
+    r"(?i:(?<![A-Za-z])between(?![A-Za-z])[^,;.]*[ \t]and[ \t]*\Z)"
+)
+# Refusal only: an abbreviation that takes a number, more than the shared list holds.
+_REFERENCE_ABBREVIATION = re.compile(
+    r"(?<![A-Za-z])(?i:app|art|attach|exh?|fig|pt|reg|sch|sect|stat|subpt|tab|vol)\.\Z"
+)
 _ETC_BEFORE = re.compile(r"[,;)\w][ \t]+etc\.[)\]\"”’]?\s+\Z")
 # Refusal only: a word that takes the number after it (`households of 2.`, `Under
 # Age 1.`, `See Section 3.`).
@@ -1623,7 +1634,8 @@ _TAKES_A_NUMBER = re.compile(
 _NAMES_A_SCHEDULE_KEY = re.compile(
     r"(?<![A-Za-z])(?i:(?:class|offens|phas|penalt|categor)(?:e|es|y|ies)?|"
     r"(?:violation|occurrence|sanction|tier|step|group|region|zone|grade|stage|area|"
-    r"district|bracket|bedroom)s?)(?![A-Za-z])"
+    r"district|bracket|bedroom|strike|infraction|rank|score|scoring|rating|point|"
+    r"code)s?)(?![A-Za-z])"
 )
 # Refusal only, in a heading: `Length of Disqualification 1. Ineligible for a year.`
 _NAMES_A_DISQUALIFICATION = re.compile(r"(?i:disqualif)")
@@ -1732,7 +1744,7 @@ def _fragment_ends_item(item: str, *, phrase: bool) -> bool:
     """
 
     item = _plain_text(item)
-    if "\n" in item:
+    if "\n" in item or _NUMBER_CONTINUES_ITEM.search(item):
         return False
     if joined := _LIST_CONJUNCTION_BEFORE.search(item):
         # A sentence inside the item can end in a count (`a mother and 3.`).
@@ -1763,8 +1775,8 @@ class _RunToken:
     #: The text before the label on its line.
     line: str
     #: The label follows an item separator or the end of a sentence, on its own line
-    #: or the line before, or a blank line. The full stop of an abbreviation (`pp.
-    #: 4.`) ends no sentence.
+    #: or the line before, or a blank line. The full stop of a listed abbreviation
+    #: (`pp. 4.`) ends no sentence.
     ended: bool
     #: The item starts with a word that a number counts (`2. Children`).
     counted: bool
@@ -1790,7 +1802,7 @@ def _run_tokens(text: str) -> list[_RunToken]:
         abbreviation = (
             _US_MANUAL_ABBREVIATION_BEFORE.search(before.rstrip()[-12:]) is not None
             and _ETC_BEFORE.search(before) is None
-        )
+        ) or _REFERENCE_ABBREVIATION.search(before.rstrip()[-12:]) is not None
         after = _plain_text(text[match.end() : match.end() + 80])
         tokens.append(
             _RunToken(
