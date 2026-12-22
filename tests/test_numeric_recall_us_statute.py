@@ -146,6 +146,7 @@ def test_an_amount_beside_a_note_stays_demanded():
         ("under sections 642(b), 651, or 661; and", "651 661"),
         ("under Sections 642(b) , 651 , and 661 .", "651 661"),
         ("sections 642(b), 651, and 661(a) allowable", "651"),
+        ("sections 642(b), 1956, and 1957(c) of title 18", "1956"),
         ("sections 408(d)(9)(D)(iii), 651, and 661(a)(12) allowable", "651"),
         # 42 U.S.C. 1490a.
         ("under section 1484, 1485, or 1486 of this title after", "1486"),
@@ -171,10 +172,9 @@ def test_section_lists_are_released(monkeypatch, text, released):
     assert read_without_the_rules(monkeypatch, text) == expected
     values, records, analysis_records = read(text)
     assert values == []
-    assert {r["rule"] for r in (*records, *analysis_records)} == {
-        labels.RULE_US_SECTION_LIST
-    }
-    assert [text[slice(*r["span"])] for r in analysis_records] == released.split()
+    assert {r["rule"] for r in records} == {labels.RULE_US_SECTION_LIST}
+    assert [text[slice(*r["span"])] for r in records] == released.split()
+    assert records == analysis_records
 
 
 KEPT = [
@@ -185,6 +185,7 @@ KEPT = [
     ("sections 642(b) and 30 USD", [30]),
     ("sections 642(b) and 30 ≥ 20", [20, 30]),
     ("sections 642(b) and 30 or more", [30]),
+    ("sections 642(b) and 30 or thereafter", [30]),
     ("sections 642(b) and 30, or more,", [30]),
     ("sections 642(b) and 3, but not more than 5,", [3, 5]),
     ("sections 642(b) and 3, not more than 5,", [3, 5]),
@@ -198,8 +199,16 @@ KEPT = [
         for word in (
             *("greater", "higher", "larger", "longer", "lesser"),
             *("lower", "shorter", "smaller", "fewer"),
+            *("more", "less", "additional", "further", "later", "earlier"),
+            *("succeeding", "preceding", "maximum", "minimum", "excess"),
         )
     ),
+    # The word stands right after "any", "the" or "such", or one word later.
+    ("sections 63(c), 151(b), and 5 or any more", [5]),
+    ("sections 63(c), 151(b), and 25 and the 3 succeeding years", [3, 25]),
+    ("sections 63(c), 151(b), and 500 or such additional amount", [500]),
+    ("sections 63(c), 151(b), and 10 or the maximum rate", [10]),
+    ("sections 63(c), 151(b), and 3 and such later years", [3]),
     ("sections 642(b), 30, and 10(ten) days", [30]),
     ("sections 642(b), 651, and $661.", [651, 661]),
     ("sections 642(b), 651, and 1,000.", [651, 1000]),
@@ -300,13 +309,13 @@ def test_records_come_back_in_source_order():
     )
     values, records, analysis_records = read(text)
     assert values == []
-    for found in (records, analysis_records):
-        spans = [r["span"] for r in found]
-        assert spans == sorted(spans)
-    assert [text[slice(*r["span"])] for r in analysis_records] == [
+    spans = [r["span"] for r in records]
+    assert spans == sorted(spans)
+    assert [text[slice(*span)] for span in spans] == [
         *("1", "651", "661"),
         *("2", "1", "1", "3"),
     ]
-    # The first reading takes 651 and 661 from the text without citations, and
-    # records no discharge of such a number, whichever rule makes it.
-    assert [text[slice(*r["span"])] for r in records] == ["1", "2", "1", "1", "3"]
+    assert records == analysis_records
+    # Each record also gives the words that prove the release.
+    assert records[1]["text"] == "sections 642(b), 651, and 661"
+    assert records[4]["text"] == "1 1 So in original."

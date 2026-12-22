@@ -995,9 +995,11 @@ _US_SECTION_TAIL = re.compile(
     r"|\s{0,8}(?:\Z|[.;)]|,(?!\s{0,8}(?:\d|(?:and|or|but|not)\b)))"
     r"|(?:\s{0,8},)?\s{1,8}(?:and|or)\s{1,8}"
     r"(?:the|this|any|such|section|subsection|paragraph)\b"
-    # "or any greater number of", "or such other number of"
+    # "or any greater number of", "or such other number of", "and the 3
+    # succeeding years"
     r"(?!(?:\s{1,8}\w{1,20})?\s{1,8}(?:greater|higher|larger|longer|lesser|lower"
-    r"|shorter|smaller|fewer|number)\b)",
+    r"|shorter|smaller|fewer|number|more|less|additional|further|later|earlier"
+    r"|succeeding|preceding|maximum|minimum|excess)\b)",
     re.I,
 )
 

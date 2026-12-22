@@ -164,7 +164,7 @@ under `advisory_findings` (the key is absent when a fixture has none), and a
 changed advisory finding is snapshot drift. A fixture that is clean only
 because its findings are advisory is not a guarded clean fixture.
 
-Thirteen fixtures carry a `gates-collapsed` finding, now advisory. Twelve stay
+Fifteen fixtures carry a `gates-collapsed` finding, now advisory. Fourteen stay
 refused by other findings. Fixture `36596173514` had no other finding and
 replays clean with one advisory finding.
 
