@@ -781,13 +781,13 @@ _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.Contex
 _PROVEN_RUNNING_HEADER_ITEMS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = (
     contextvars.ContextVar("_PROVEN_RUNNING_HEADER_ITEMS", default=())
 )
-# The rows of the unit under analysis whose spaced label (`1 – 2 $25 $36`) a
-# complete household-size table proves to be a range of sizes, not subtraction.
-# `_proven_household_size_row_scope` proves them on the whole unit and keeps each
-# as its printed tokens; the arithmetic masker then blanks the dash wherever such
-# a whole row stands, so a clause, a proof excerpt and the whole unit read alike.
-_PROVEN_HOUSEHOLD_SIZE_ROWS: contextvars.ContextVar[frozenset[tuple[str, ...]]] = (
-    contextvars.ContextVar("_PROVEN_HOUSEHOLD_SIZE_ROWS", default=frozenset())
+# The spaced row labels (`1 – 2`, as their two numbers) that the complete
+# household-size tables of the unit under analysis prove to be ranges of sizes,
+# not subtraction. `_proven_household_size_row_scope` proves them on the whole
+# unit; the arithmetic masker then blanks the dash wherever such a label stands,
+# so a clause, a proof excerpt and the whole unit read alike.
+_PROVEN_HOUSEHOLD_SIZE_LABELS: contextvars.ContextVar[frozenset[tuple[str, str]]] = (
+    contextvars.ContextVar("_PROVEN_HOUSEHOLD_SIZE_LABELS", default=frozenset())
 )
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
@@ -8984,11 +8984,22 @@ def _imperative_arithmetic_operand_is_numeric(operand: str) -> bool:
     return _formula_operand_is_numeric(operand)
 
 
-@functools.lru_cache(maxsize=4096)
 def _source_imperative_arithmetic_operations(
     source_text: str,
 ) -> tuple[_SourceImperativeArithmeticOperation, ...]:
     """Recognize four complete binary imperatives without truncating context."""
+
+    return _cached_source_imperative_arithmetic_operations(
+        source_text, _PROVEN_HOUSEHOLD_SIZE_LABELS.get()
+    )
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_source_imperative_arithmetic_operations(
+    source_text: str,
+    proven_labels: frozenset[tuple[str, str]],
+) -> tuple[_SourceImperativeArithmeticOperation, ...]:
+    """Cache by the proven labels too: the operand reader masks their dashes."""
 
     quoted = _annual_source_quoted_spans(source_text)
     if quoted is None:
@@ -9481,53 +9492,57 @@ _HOUSEHOLD_SIZE_JURISDICTION_TABLE = re.compile(
     r"(?=\s*\Z|\s+(?:Guidance documents lack the force and effect of law|"
     r"SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS)\b)"
 )
-_HOUSEHOLD_SIZE_SPACED_RANGE_ROW = re.compile(
-    r"(?<!\S)(?P<low>[1-9]\d?)\s+(?P<dash>[-–])\s+(?P<high>[1-9]\d?)"
-    rf"{_HOUSEHOLD_SIZE_ROW_CELLS}"
+_HOUSEHOLD_SIZE_SPACED_RANGE_LABEL = re.compile(
+    r"(?<!\S)(?P<low>[1-9]\d?)\s+(?P<dash>[-–])\s+(?P<high>[1-9]\d?)(?!\S)"
 )
 
 
-def _proven_household_size_rows(unit_source_text: str) -> frozenset[tuple[str, ...]]:
-    """The spaced-range rows that the unit's complete tables prove, as tokens.
+def _proven_household_size_labels(unit_source_text: str) -> frozenset[tuple[str, str]]:
+    """The spaced range labels that the unit's complete tables prove.
 
     The label must rise (`1 – 2`, not `4 – 1`); a minus sign stays subtraction. A
-    label that also stands outside the rows of a complete table proves nothing,
-    whatever stands around it there (`Income;1 – 2 $25`): a clause can start or
-    end next to it, and then read it as the whole row.
+    label proves nothing when one of its numbers also stands beside a spaced dash
+    outside the rows of a complete table, whatever else stands there (`Income;1 –
+    2 $25`, `1 – converted rate is 30 2`): a clause can start or end next to the
+    label, and a reader that blanks words can join its two halves. The label
+    printed as `1 -2`, as in the header of another table, can't become `1 – 2`.
     """
 
     row_spans = [
         table.span("rows")
         for table in _HOUSEHOLD_SIZE_JURISDICTION_TABLE.finditer(unit_source_text)
     ]
-    proven: dict[tuple[str, str], set[tuple[str, ...]]] = {}
-    for span in row_spans:
-        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(unit_source_text, *span):
-            if int(row["low"]) < int(row["high"]):
-                label = (row["low"], row["high"])
-                proven.setdefault(label, set()).add(tuple(row.group().split()))
-    for low, high in list(proven):
-        if any(
-            not any(
-                start <= label.start() and label.end() <= end
-                for start, end in row_spans
+    labels = {
+        (label["low"], label["high"])
+        for span in row_spans
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(
+            unit_source_text, *span
+        )
+        if int(label["low"]) < int(label["high"])
+    }
+    return frozenset(
+        (low, high)
+        for low, high in labels
+        if all(
+            any(start <= half.start() and half.end() <= end for start, end in row_spans)
+            for half in re.finditer(
+                rf"(?<!\d){low}\s+[-–](?!{high}(?!\d))|[-–]\s+{high}(?!\d)",
+                unit_source_text,
             )
-            for label in re.finditer(rf"{low}\s+[-–]\s+{high}", unit_source_text)
-        ):
-            del proven[low, high]
-    return frozenset(row for rows in proven.values() for row in rows)
+        )
+    )
 
 
 def _proven_household_size_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
-    """Spans of the label dash in each proven household-size row of the text."""
+    """Spans of the dash in each proven household-size row label of the text."""
 
-    proven = _PROVEN_HOUSEHOLD_SIZE_ROWS.get()
+    proven = _PROVEN_HOUSEHOLD_SIZE_LABELS.get()
     if not proven:
         return []
     return [
-        row.span("dash")
-        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(source_text)
-        if tuple(row.group().split()) in proven
+        label.span("dash")
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(source_text)
+        if (label["low"], label["high"]) in proven
     ]
 
 
@@ -9535,13 +9550,13 @@ def _proven_household_size_row_dash_spans(source_text: str) -> list[tuple[int, i
 def _proven_household_size_row_scope(unit_source_text: str) -> Iterator[None]:
     """Read the unit's proven household-size range labels as labels."""
 
-    token = _PROVEN_HOUSEHOLD_SIZE_ROWS.set(
-        _proven_household_size_rows(unit_source_text)
+    token = _PROVEN_HOUSEHOLD_SIZE_LABELS.set(
+        _proven_household_size_labels(unit_source_text)
     )
     try:
         yield
     finally:
-        _PROVEN_HOUSEHOLD_SIZE_ROWS.reset(token)
+        _PROVEN_HOUSEHOLD_SIZE_LABELS.reset(token)
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:

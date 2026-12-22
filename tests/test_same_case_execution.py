@@ -686,9 +686,11 @@ def test_unhashable_citation_declines_before_mapping_lookup():
 @pytest.mark.parametrize(
     ("after", "excerpt", "expected"),
     (
-        # The page's complete table proves the dash of the label to be a range.
+        # The page's complete table proves the dash of the label to be a range,
+        # also in an excerpt that leaves out a cell of the row.
+        ("", "1 – 2 $25 $36", False),
         ("", "1 – 2 $25", False),
-        ("", "Household Size Guam 1 – 2 $25", False),
+        ("", "Household Size Guam Hawaii 1 – 2 $25 $36", False),
         # The same row outside a complete table, and a real subtraction.
         (" Rows", "1 – 2 $25", True),
         (
@@ -722,7 +724,7 @@ def test_formula_proof_reads_a_range_label_as_its_page_does(after, excerpt, expe
             }
         ]
     }
-    body = f"Household Size Guam 1 – 2 $25{after}"
+    body = f"Household Size Guam Hawaii 1 – 2 $25 $36{after}"
     pipe = SimpleNamespace(
         _source_texts_for_rulespec_content=lambda _: None,
         _proof_source_texts_for_rulespec_content=lambda *a, **k: {citation: body},
