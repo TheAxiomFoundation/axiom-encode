@@ -475,13 +475,16 @@ def second_import(rules, cases):
         two_imports,
         lambda rules, cases: rules.append(sets("low", "high")),
         lambda rules, cases: rules.append(
+            {**rule("other", "1", FIRST), "kind": "derived_relation"}
+        ),
+        lambda rules, cases: rules.append(
             {**sets("low", "high"), **rule("replacement", "1", FIRST)}
         ),
         lambda rules, cases: rules[2].update(rounding=dict(mode="up")),
         lambda rules, cases: rules[0].update(default=0),
         lambda rules, cases: rules[0]["versions"][0].update(note="up to $9,000"),
     ],
-    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input first-amount-ends other-amount-ends amount-ends-by-alias open-version-again start-twice amount-gap amount-late other-module one-other-module atom-kind atom-version atom-field rule-twice amount-twice formula-beside-versions relation-kind second-import two-imports sets sets-on-a-parameter rounding default version-field".split(),
+    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input first-amount-ends other-amount-ends amount-ends-by-alias open-version-again start-twice amount-gap amount-late other-module one-other-module atom-kind atom-version atom-field rule-twice amount-twice formula-beside-versions relation-kind second-import two-imports sets another-kind sets-on-a-parameter rounding default version-field".split(),
 )
 def test_module_that_is_right_only_in_part(amend):
     """The two cases pass, and something beside them does not hold."""
