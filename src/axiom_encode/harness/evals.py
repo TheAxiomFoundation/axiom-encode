@@ -32,7 +32,7 @@ import requests
 import yaml
 from axiom_oracles.bridges.registry import load_policyengine_registry
 
-from axiom_encode import __version__, review_value_evidence
+from axiom_encode import __version__, review_second_read, review_value_evidence
 from axiom_encode import corpus_resolver as _corpus_resolver
 from axiom_encode.checks import (
     ValidationIssue,
@@ -11244,6 +11244,7 @@ def _evaluate_artifact_in_scope(
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
         value_evidence: dict[str, Any] | None = None
+        second_read: dict[str, Any] | None = None
         if skip_reviewers or (
             reviewers_require_deterministic_pass and deterministic_rejected
         ):
@@ -11276,6 +11277,21 @@ def _evaluate_artifact_in_scope(
                     generalist_review_result,
                     source_text=review_source.text,
                 )
+            if review_second_read.REVIEW_SECOND_READ in (
+                review_second_read.MODE_REPORT,
+                review_second_read.MODE_RELEASE,
+            ):
+                second_read = review_second_read.collect_review_second_read(
+                    pipeline,
+                    validation_file,
+                    generalist_review_result,
+                    source_text=review_source.text,
+                )
+                # Never in ``report``: the owner decides on ``release``.
+                if review_second_read.releases_refusal(second_read):
+                    generalist_review_result = replace(
+                        generalist_review_result, passed=True
+                    )
 
     content = rulespec_file.read_text()
     evaluation_source_text = (
@@ -11590,6 +11606,8 @@ def _evaluate_artifact_in_scope(
     # log keeps its results; no persisted or signed shape holds it.
     if value_evidence is not None:
         setattr(metrics, review_value_evidence.METRICS_ATTR, value_evidence)
+    if second_read is not None:
+        setattr(metrics, review_second_read.METRICS_ATTR, second_read)
     return metrics
 
 
