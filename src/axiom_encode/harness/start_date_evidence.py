@@ -819,22 +819,38 @@ def _month_alternatives(month: int) -> str:
 # What must stand directly in front of a month-level date (``March 2026``,
 # ``03/2026``) for it to print the first of that month: a word that dates a
 # start or an edition ("effective", "revised", "beginning"), or "for the month
-# of" or "benefit month of". Any other text in front may name a part of the month ("the fifteenth day
-# of", "the end of", "mid-", "15-") or its end ("through"), so the date is not
-# read. A plain parenthesis ("(03/2026)") is no dating text: it also closes
-# "repealed (03/2026)" and a law citation.
+# of" or "benefit month of". Any other text in front may name a part of the
+# month ("the fifteenth day of", "the end of", "mid-", "15-") or its end
+# ("through"), so the date is not read. A parenthesis ("(03/2026)") is no dating
+# text: it also closes "repealed (03/2026)" and a law citation.
 #
-# The dating word itself must open its clause: directly in front of it stands the
-# start of the text, a blank line, a character that is no letter ("Page 15
-# Rev.", "The limit is $50, effective"), or a form of "be" or "become"
-# ("Amended effective" counts as one word). After any other word the date is not
-# read, so "no longer effective March 2026" prints nothing.
+# The dating word itself must open its clause: directly in front of it stands
+# the start of the text, a blank line, a character that is no letter ("Page 15
+# Rev.", "The limit is $50, effective"), or a form of "be" or "become". After
+# any other word the date is not read, so "no longer effective March 2026"
+# prints nothing. The condition sees only that one word: "will no longer be
+# effective March 2026" still prints (a known limit).
+#
+# Every word here has a reading in the published corpus. A form without one
+# ("eff.", "revision", "amended") is not in the list. "Effective date", "issue
+# date" and "revision date" are labels (:func:`text_prints_date`).
+_MONTH_LEVEL_WORDS = (
+    "effective",
+    "revised",
+    "rev",
+    "updated",
+    "issued",
+    "dated",
+    "beginning",
+    "starting",
+    "commencing",
+    r"as\s+of",
+)
 _MONTH_LEVEL_LEAD = re.compile(
     r"(?:^|\n\s*\n|[\d_]|[^\w\s]|\b(?:is|are|was|were|be|becomes?|became))\s*"
-    r"(?<!\w[-\u2010\u2011])\b(?:amended\s+)?"
-    r"\b(?:effective(?:\s+dates?)?|eff|revised|revision|rev|updated|amended|issued|"
-    r"dated|beginning|starting|commencing|as\s+of)\b\.?"
-    r"\s*:?\s*\(?\s*(?:(?:in|on|with|for)\s+)?(?:(?:the\s+)?month\s+of\s+)?$"
+    r"(?<!\w[-\u2010\u2011])"
+    rf"\b(?:{'|'.join(_MONTH_LEVEL_WORDS)})\b\.?"
+    r"\s*:?\s*(?:(?:in|with|for)\s+)?(?:the\s+month\s+of\s+)?$"
     r"|\b(?:for\s+the|benefit)\s+month\s+of\s+$",
     re.IGNORECASE,
 )

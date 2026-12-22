@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import re
 from datetime import date
 from types import SimpleNamespace
 
@@ -1108,7 +1109,7 @@ def test_a_fragment_of_the_unit_text_prints_no_date(body, excerpt, start):
 @pytest.mark.parametrize(
     ("excerpt", "printed"),
     [
-        ("Amended effective March 2026.", True),
+        ("Amended, effective March 2026.", True),
         ("Effective March 1, 2026.", True),
         ("2026-03-01 amendment.", True),
         # A month with a year, or a day-first date, at the very start of an
@@ -2243,6 +2244,15 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "Revision Date 15-March 2026",
         "Effective Date: the fifteenth day of March, 2026",
         "Effective Date: 15/03/2026",
+        # Forms without a reading in the published corpus.
+        "Eff. March 2026.",
+        "Revision March 2026.",
+        "Amended March 2026.",
+        "Amended effective March 2026.",
+        "Effective dates March 2026.",
+        "Effective (March 2026)",
+        "Effective on March 2026.",
+        "The beginning month of March 2026.",
         # Another label is no start and no version date.
         "Expiration Date: March 2026",
         "Due Date: 03/2026",
@@ -2273,14 +2283,11 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
         "Effective in March 2026 the limit is $50.",
         "Effective for the month of March 2026.",
         "Beginning with March 2026 the limit is $50.",
-        "Amended March 2026.",
-        "Amended effective March 2026.",
         "The limit is effective March 2026.",
         "The limit is $50, effective March 2026.",
         "The limit is $50.\n\nEffective March 2026",
         "Limits of the allowance\n\nEffective March 2026",
         "Page 15 Rev. 3/2026 Q.",
-        "Effective (March 2026)",
         "The limit for the month of March 2026 is $50.",
         "The benefit month of 03/2026.",
     ],
@@ -2288,6 +2295,78 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
 def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
     assert sde.text_prints_date(text, date(2026, 3, 1))
     assert not sde.text_prints_date(text, date(2026, 3, 2))
+
+
+# Every word that may stand directly in front of a month-level date: the good
+# text, and the same word after a word that turns or changes its meaning.
+_MONTH_LEVEL_CASES = {
+    "effective": (
+        "The limit is $50, effective March 2026.",
+        "The limit is no longer effective March 2026.",
+    ),
+    "revised": (
+        "Section 5. Revised: March 2026",
+        "The limit was never revised March 2026.",
+    ),
+    "rev": ("Page 15 Rev. 3/2026 Q.", "The page has no rev. 3/2026 stamp."),
+    "updated": (
+        "Outreach flyer (updated March 2026)",
+        "The limit was not updated March 2026.",
+    ),
+    "issued": (
+        "The transmittal was issued in March 2026.",
+        "The transmittal was never issued in March 2026.",
+    ),
+    "dated": (
+        "Form 4025, dated 3/2026, is the form.",
+        "The form is not dated 3/2026.",
+    ),
+    "beginning": (
+        "Beginning in March 2026, the limit is $50.",
+        "The limit is no longer beginning in March 2026.",
+    ),
+    "starting": (
+        "Starting March 2026, the limit is $50.",
+        "The limit is not starting March 2026.",
+    ),
+    "commencing": (
+        "The limit is $50, commencing in March 2026.",
+        "The limit is not commencing in March 2026.",
+    ),
+    r"as\s+of": (
+        "As of March 2026, the limit is $50.",
+        "The limit ended as of March 2026.",
+    ),
+}
+
+
+def test_every_month_level_word_has_its_cases():
+    assert set(sde._MONTH_LEVEL_WORDS) == set(_MONTH_LEVEL_CASES)
+
+
+@pytest.mark.parametrize("word", _MONTH_LEVEL_CASES)
+def test_a_month_level_word_prints_only_where_it_opens_its_clause(word):
+    good, bad = _MONTH_LEVEL_CASES[word]
+    assert sde.text_prints_date(good, date(2026, 3, 1))
+    assert found(module("2026-03-01"), evidence(), text=good) == []
+    assert not sde.text_prints_date(bad, date(2026, 3, 1))
+    assert found(module("2026-03-01"), evidence(), text=bad) == [
+        (WITHOUT, "2026-03-01")
+    ]
+
+
+@pytest.mark.parametrize("word", _MONTH_LEVEL_CASES)
+def test_a_text_with_a_month_level_word_needs_that_word(word):
+    good, _ = _MONTH_LEVEL_CASES[word]
+    pattern = re.compile(rf"\b{word}\b\.?:?", re.IGNORECASE)
+    assert pattern.search(good)
+    assert not sde.text_prints_date(pattern.sub("the", good), date(2026, 3, 1))
+
+
+@pytest.mark.parametrize("front", ["been", "being", "last", "has"])
+def test_only_a_form_of_be_or_become_may_stand_before_the_word(front):
+    text = f"The limit {front} revised March 2026."
+    assert not sde.text_prints_date(text, date(2026, 3, 1))
 
 
 @pytest.mark.parametrize(
