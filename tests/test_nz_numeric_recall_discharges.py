@@ -463,6 +463,7 @@ def test_roman_sections_and_serial_lists_keep_their_counts(source, numbers):
         ("section MC 6(1), MD 7(2)(a) and II 8", (6, 7, 8)),
         ("sections MC 6, MC 7(1) and II 8", (6, 7, 8)),
         ("section MC 6 (Users), and II 8", (6, 8)),
+        ("section MC 6 (Tax rate No. 2), and II 8", (6, 8)),
         # A letter in the subsection, a line break, a heading and a phrase.
         ("section MC 6, MD 7(1B), and II 8", (6, 7, 8)),
         ("sections MC 6, MD 7(1), MX 9(2A) and II 8", (6, 7, 9, 8)),
@@ -507,6 +508,8 @@ def test_the_first_number_of_a_list_with_a_roman_section_is_demanded(reference):
         ("The notice falls under section MC 3;\n\nII 8 weeks", 3),
         ("The notice falls under section MC 3 and section II 8.", 3),
         ("The notice falls under section MC 3 of the Act (LI 2014/209).", 3),
+        # A section named inside the reference's own heading.
+        ("Under section MC 6 (Users of II 3), a user pays.", 6),
     ],
 )
 def test_genuine_references_beside_counts_stay_discharged(source, number):

@@ -23580,16 +23580,21 @@ def _nz_recall_roman_section_follows(
     roman_starts: Sequence[int],
     sentence_ends: Sequence[int],
     position: int,
+    after: int,
     heading_positions: set[int],
 ) -> bool:
     """Whether the rest of the sentence names a Roman-numbered section.
+
+    ``position`` is the end of the reference and ``after`` the end of its own
+    heading, if it has one: a stop inside the heading ("Tax rate No. 2") doesn't
+    end the sentence, and a section named inside it doesn't count.
 
     The whole sentence counts, not the list items that the loops can read: a
     list can go on past a comma, a subsection, a heading, a line break or a
     phrase ("section MC 6, MD 7(1B), and, if requested, II 1").
     """
 
-    end = bisect.bisect_left(sentence_ends, position)
+    end = bisect.bisect_left(sentence_ends, after)
     limit = sentence_ends[end] if end < len(sentence_ends) else None
     for index in range(bisect.bisect_left(roman_starts, position), len(roman_starts)):
         start = roman_starts[index]
@@ -23746,7 +23751,7 @@ def _nz_recall_ita_section_spans(
         end = closer_pos
         if lead["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS or (
             _nz_recall_roman_section_follows(
-                roman_starts, sentence_ends, lead.end(), heading_positions
+                roman_starts, sentence_ends, lead.end(), closer_pos, heading_positions
             )
         ):
             # The digits may be counts, so none is discharged. Reject only here:
