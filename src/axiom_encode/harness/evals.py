@@ -32,7 +32,7 @@ import requests
 import yaml
 from axiom_oracles.bridges.registry import load_policyengine_registry
 
-from axiom_encode import __version__
+from axiom_encode import __version__, review_value_evidence
 from axiom_encode import corpus_resolver as _corpus_resolver
 from axiom_encode.checks import (
     ValidationIssue,
@@ -1076,6 +1076,10 @@ class EvalArtifactMetrics:
     generalist_review_score: float | None = None
     generalist_review_issues: list[str] = field(default_factory=list)
     generalist_review_prompt_sha256: str | None = None
+    # Checked claims behind a refusal of the generalist reviewer
+    # (``review_value_evidence.py``). A report: no verdict, gate or retry
+    # reads it. ``None`` unless the collection is switched on there.
+    generalist_review_value_evidence: dict[str, object] | None = None
     policyengine_pass: bool | None = None
     policyengine_score: float | None = None
     policyengine_issues: list[str] = field(default_factory=list)
@@ -5746,6 +5750,7 @@ _REVIEWER_DEPENDENT_METRIC_FIELDS = (
     "generalist_review_score",
     "generalist_review_issues",
     "generalist_review_prompt_sha256",
+    "generalist_review_value_evidence",
     "generalist_review_codex_fallback_kill",
 )
 
@@ -6753,6 +6758,13 @@ def _eval_result_from_payload(
             ),
             generalist_review_prompt_sha256=metrics_payload.get(
                 "generalist_review_prompt_sha256"
+            ),
+            generalist_review_value_evidence=(
+                dict(metrics_payload["generalist_review_value_evidence"])
+                if isinstance(
+                    metrics_payload.get("generalist_review_value_evidence"), dict
+                )
+                else None
             ),
             generalist_review_codex_fallback_kill=(
                 metrics_payload.get("generalist_review_codex_fallback_kill") is True
@@ -11243,6 +11255,7 @@ def _evaluate_artifact_in_scope(
         # model and never gates apply on the reviewer, so in that lane a
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
+        review_evidence_report: dict[str, Any] | None = None
         if skip_reviewers or (
             reviewers_require_deterministic_pass and deterministic_rejected
         ):
@@ -11267,6 +11280,15 @@ def _evaluate_artifact_in_scope(
                     passed=False,
                     error=str(exc),
                     issues=[f"Reviewer error: {exc}"],
+                )
+            if review_value_evidence.COLLECT_REVIEW_VALUE_EVIDENCE:
+                review_evidence_report = (
+                    review_value_evidence.collect_review_value_evidence(
+                        pipeline,
+                        validation_file,
+                        generalist_review_result,
+                        source_text=review_source.text,
+                    )
                 )
 
     content = rulespec_file.read_text()
@@ -11550,6 +11572,7 @@ def _evaluate_artifact_in_scope(
         generalist_review_score=generalist_review_result.score,
         generalist_review_issues=generalist_review_result.issues,
         generalist_review_prompt_sha256=generalist_review_result.prompt_sha256,
+        generalist_review_value_evidence=review_evidence_report,
         generalist_review_codex_fallback_kill=generalist_review_result.codex_fallback_kill,
         policyengine_pass=(
             policyengine_result.passed if policyengine_result is not None else None
