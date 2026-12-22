@@ -479,7 +479,9 @@ Known limits of the rule:
   In one text the Act only names a program, in another its enactment is the
   start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
   2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
-  names such an Act therefore has no basis from the snapshot.
+  names such an Act therefore has no basis from the snapshot. Two stored pages
+  are such dead ends: `us-in/manual/dfr/snap-tanf-program-policy-manual/page-240`
+  and `page-271`.
 - The unit text also reads these as dates, so they bar the snapshot: an
   Indiana public law number with a one- or two-digit law number
   (`P.L.9-2024`), a dotted section number that is a valid date
@@ -495,6 +497,50 @@ Known limits of the rule:
   new content under the same name at the same index keeps the carried start,
   and so does a new unnamed rule at the index of an unnamed predecessor rule
   (owner decision: the same rule is the same index and label).
+- A basis names the place of a date, not its kind. `printed` and `metadata` say
+  where the date was found; they do not say that it is an effective date. A
+  version date (the issue or revision date of this version of the section) gets
+  the same basis as a stated effective date, and the record does not tell them
+  apart ([#2782](https://github.com/TheAxiomFoundation/axiom-encode/issues/2782)).
+  Cases: the issue stamps of the Minnesota Combined Manual (`printed`), and
+  `us-az/manual/des/faa3/arizona-residency/block-3` and
+  `us-md/manual/dhs/snap/210-income/block-3` (`metadata`; the row's own notes
+  name the date a revision date).
+- The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
+  the date of that version of the section; the rule itself can be older. A
+  reader of 20 sampled pages found no page that states another start for its
+  rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
+  shows that its rules began on the issue date. 2,781 corpus rows carry the
+  stamp.
+- A printed date is accepted without a check of its role. Two known wrong
+  passes: the date of an example person
+  (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
+  as its start (`us/manual/ssa/poms/si/01130.680/block-3`). A date with a day
+  counts after any text (`no longer effective March 1, 2026`), and so does a
+  month after `for the month of` or `benefit month of` (`through the benefit
+  month of March 2026`).
+- The month rule also refuses right dates. Compared with the reader without it,
+  6,680 month dates on 3,387 corpus rows no longer print a first of the month.
+  1,321 of them are Oregon edition stamps (`(07/2026)`); those rows state the
+  same date in their metadata, which is a basis. Many others name a period, an
+  end or a law citation. Some are starts: `on or after
+  October 1996` (2 rows), `since` (61 rows; `effective since` 1 row), a dating
+  word after another word (`amounts effective January 2026`, 69 rows;
+  `beginning`, 58; `Waiver Revised: March 2022`, 18), and `from` (113). `takes
+  effect March 2026` does not occur in the corpus. The generator prompt does
+  not state the month rule, so a model can offer a start that the check
+  refuses.
+- An Illinois manual memo number in the unit text (`WAG 06-20-00`, `PM
+  03-02-00`) reads as a date, in both directions: it bars the snapshot (on
+  2,909 of 7,700 Illinois manual rows it is the only date form;
+  `us-il/manual/dhs/csmm/33527/block-1` and `61206/block-1` are stored dead
+  ends), and it can support a wrong start (`2000-06-20` from `WAG 06-20-00`).
+  Tracked in
+  [#2781](https://github.com/TheAxiomFoundation/axiom-encode/issues/2781).
+- A range of years joined by a hyphen or a slash (`2026-27`, `2006-2008`,
+  `2024/2025`) is no date for the unit text reader unless a label such as `FY`
+  stands in front, so it does not bar the snapshot. In 59 corpus rows it is the
+  only date form.
 
 Run the tests of this rule with
 `uv run --offline --python 3.13 --extra dev python -m pytest -q tests/test_start_date_basis.py`
