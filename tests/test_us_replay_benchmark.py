@@ -46,6 +46,7 @@ from scripts.replay_us_failure_bundles import (
     analyzer_module_paths,
     build_parser,
     build_report,
+    bundle_case,
     case_is_control,
     compare_reports,
     discover_bundle_modules,
@@ -1419,15 +1420,16 @@ def test_exports_bind_the_exact_bytes_of_the_context_module(tmp_path):
     written = CONTEXT_MODULE.replace("\n", "\r\n")
     bundle = _synthetic_bundle(tmp_path, written)
     (module,) = discover_bundle_modules(bundle.parent)
-    case = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
+    extracted = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
 
-    (export,) = import_export_bindings(case)
-    symbols, _unresolved = import_symbol_contents(case)
+    for case in (extracted, bundle_case(module)):
+        (export,) = import_export_bindings(case)
+        symbols, _unresolved = import_symbol_contents(case)
 
-    assert export.content_sha256 == hashlib.sha256(written.encode()).hexdigest()
-    assert export.canonical_target == f"us:statutes/26/1#{export.export_name}"
-    # The numeric reader takes the text as ``Path.read_text`` gives it.
-    assert symbols == [(export.export_name, CONTEXT_MODULE)]
+        assert export.content_sha256 == hashlib.sha256(written.encode()).hexdigest()
+        assert export.canonical_target == f"us:statutes/26/1#{export.export_name}"
+        # The numeric reader takes the text as ``Path.read_text`` gives it.
+        assert symbols == [(export.export_name, CONTEXT_MODULE)]
 
 
 def test_imports_resolve_from_context_and_can_be_disabled(tmp_path):

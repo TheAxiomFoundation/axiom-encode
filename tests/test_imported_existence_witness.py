@@ -110,6 +110,7 @@ def checks(
     amend_provider=None,
     amend=None,
     declared=(),
+    more_imports=(),
 ):
     provider = _provider(expression, extra=extra)
     if amend_provider:
@@ -146,7 +147,7 @@ def checks(
         rules.append(other)
     module = dict(
         format="rulespec/v1",
-        imports=[IMPORT_URI],
+        imports=[IMPORT_URI, *more_imports],
         inputs=[
             dict(name=name, entity="Household", dtype="Judgment", period="Month")
             for name in declared
@@ -347,14 +348,28 @@ SWAPPED = f"if {EXPORT}: low else: high"
 OWN = "us:policies/synthetic/page-7"
 
 
-def until(number, last, *more):
+def until(number, last, *more, key="effective_to"):
     """End the first version of a rule, and add versions after it."""
 
     def amend(rules, cases):
-        rules[number]["versions"][0]["effective_to"] = last
+        rules[number]["versions"][0][key] = last
         rules[number]["versions"] += more
 
     return amend
+
+
+def open_version_applies_again(rules, cases):
+    """The second version of the rule ends with the amounts, and the first doesn't."""
+
+    for held in rules[:2]:
+        held["versions"][0]["effective_to"] = "2027-09-30"
+    rules[2]["versions"].append(
+        dict(later(SELECT, "2027-01-01"), effective_to="2027-09-30")
+    )
+
+
+def start_stands_twice(rules, cases):
+    rules[2]["versions"] += [later(SELECT, "2027-10-01") for _ in range(2)]
 
 
 def output_module(*modules):
@@ -380,6 +395,25 @@ def twice(number, formula):
         rules.insert(0, copy)
 
     return amend
+
+
+def sets(target, value):
+    """A source relation that replaces the formula of a rule after loading."""
+
+    return dict(
+        name="replacement",
+        kind="source_relation",
+        source_relation=dict(type="sets", target=target, value=value),
+    )
+
+
+def two_imports(rules, cases):
+    """The rule's own formula with two proofs, one with the wrong bytes."""
+
+    identity = dict(target=IMPORT_URI, output=EXPORT, hash="sha256:" + "0" * 64)
+    rules[2]["metadata"]["proof"]["atoms"].append(
+        {"kind": "import", "path": "versions[0].formula", "import": identity}
+    )
 
 
 def second_import(rules, cases):
@@ -421,6 +455,9 @@ def second_import(rules, cases):
         ],
         until(0, "2026-10-31"),
         until(1, "2026-10-31"),
+        until(0, "2026-10-31", key="to"),
+        open_version_applies_again,
+        start_stands_twice,
         until(0, "2026-12-31", later("4750", "2027-02-01")),
         lambda rules, cases: rules[1]["versions"][0].update(
             effective_from="2026-02-01"
@@ -435,8 +472,16 @@ def second_import(rules, cases):
         lambda rules, cases: rules[2].update(formula=SWAPPED),
         lambda rules, cases: rules[2].update(kind="derived_relation"),
         second_import,
+        two_imports,
+        lambda rules, cases: rules.append(sets("low", "high")),
+        lambda rules, cases: rules.append(
+            {**sets("low", "high"), **rule("replacement", "1", FIRST)}
+        ),
+        lambda rules, cases: rules[2].update(rounding=dict(mode="up")),
+        lambda rules, cases: rules[0].update(default=0),
+        lambda rules, cases: rules[0]["versions"][0].update(note="up to $9,000"),
     ],
-    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input first-amount-ends other-amount-ends amount-gap amount-late other-module one-other-module atom-kind atom-version atom-field rule-twice amount-twice formula-beside-versions relation-kind second-import".split(),
+    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input first-amount-ends other-amount-ends amount-ends-by-alias open-version-again start-twice amount-gap amount-late other-module one-other-module atom-kind atom-version atom-field rule-twice amount-twice formula-beside-versions relation-kind second-import two-imports sets sets-on-a-parameter rounding default version-field".split(),
 )
 def test_module_that_is_right_only_in_part(amend):
     """The two cases pass, and something beside them does not hold."""
@@ -525,6 +570,26 @@ def test_provider_that_changes_while_the_rule_applies(amend_provider):
 )
 def test_provider_that_stays_the_same(amend_provider):
     assert BOUNDARY not in checks(amend_provider=amend_provider)
+
+
+def test_provider_whose_count_is_replaced_after_loading():
+    """``J`` still reads ``> 0``, and the engine would run ``== 1``."""
+
+    def amend(text):
+        payload = yaml.safe_load(text)
+        other = yaml.safe_load(yaml.safe_dump(payload["rules"][-1]))
+        other["name"] = "exactly_one"
+        other["versions"][0]["formula"] = COUNT + " == 1"
+        payload["rules"] += [other, sets(EXPORT, "exactly_one")]
+        return yaml.safe_dump(payload)
+
+    assert BOUNDARY in checks(amend_provider=amend)
+
+
+def test_module_with_another_import():
+    """Any module of the program can replace a formula, so none may be unread."""
+
+    assert BOUNDARY in checks(more_imports=["us:policies/other#anything"])
 
 
 def test_undated_provider_rule():

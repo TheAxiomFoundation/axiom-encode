@@ -10256,10 +10256,6 @@ def _analyze_rulespec_payload(
         for rule in payload.get("rules", [])
         if isinstance(rule, dict) and str(rule.get("name") or "").strip()
     }
-    repeated_rule_names = len(named_rules) < sum(
-        isinstance(rule, dict) and bool(str(rule.get("name") or "").strip())
-        for rule in payload.get("rules", [])
-    )
     execution_test_cases = test_cases
     test_cases = _typed_numeric_expected_cases(test_cases, named_rules)
     test_cases = _typed_date_cases(test_cases, payload)
@@ -10819,7 +10815,7 @@ def _analyze_rulespec_payload(
                     },
                 },
                 local_rules=named_rules,
-                repeated_rule_names=repeated_rule_names,
+                module_payload=payload,
                 module_imports_nothing=_module_imports_nothing(payload),
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
@@ -31692,7 +31688,7 @@ def _companion_test_issues(
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
-    repeated_rule_names: bool = False,
+    module_payload: Mapping[str, Any] | None = None,
     module_imports_nothing: bool = False,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
@@ -32205,7 +32201,7 @@ def _companion_test_issues(
                 text=source_text,
                 covering=_rules_covering_branch(branch, principal_rule_paths),
                 rules=local_rules or {},
-                repeated_rule_names=repeated_rule_names,
+                payload=module_payload or {},
                 local_module=local_module,
                 inputs=declared_input_names,
                 cases=asserted_by_rule,

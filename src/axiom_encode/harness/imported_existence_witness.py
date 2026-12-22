@@ -12,7 +12,10 @@ records them for one source unit and one exact text
 boundary stays missing. With one, all of these must hold:
 
 * The text states the number 1 once, inside the recorded first row.
-* No rule name stands twice in the module.
+* The module has that one import, and no rule name stands twice in it. All its rules
+  are parameters and derived rules, and so are the imported module's, beside its
+  data relations. A ``sets`` relation in either would replace a formula after
+  loading, and this check reads the written one.
 * Every rule of the module that names ``J`` is ``if J: X else: Y`` in each of its
   versions. ``X`` and ``Y`` are parameters that hold the amounts of the first and
   the other row in each of theirs, on every day that the rule covers. One such
@@ -41,6 +44,8 @@ from importlib.resources import files
 from . import source_completeness as sc
 from .count_where_witness import _count_comparisons, _output_value, _version_texts
 from .imported_judgment_resolution import (
+    _VERSION_FIELDS,
+    PLAIN_RULE_FIELDS,
     evaluate_imported_judgment,
     scoped_imported_judgment_providers,
 )
@@ -190,28 +195,54 @@ def _entry(value, citation, text, extract):
     return entry
 
 
-def _dated(rule):
-    versions = rule.get("versions")
-    return isinstance(versions, list) and all(
-        isinstance(version, dict) and version.get("effective_from")
-        for version in versions
+def _as_written(payload, provider):
+    """Whether the engine runs the formulas that the two modules print."""
+
+    rules, imports = payload.get("rules"), payload.get("imports")
+    if not isinstance(rules, list) or not isinstance(imports, list):
+        return False
+    if len(imports) != 1 or not all(
+        isinstance(rule, Mapping)
+        and rule.get("kind") in ("parameter", "derived")
+        and "source_relation" not in rule
+        for rule in (*rules, *provider.rules.values())
+    ):
+        return False
+    names = [str(rule.get("name")).strip() for rule in rules]
+    return len(set(names)) == len(names)
+
+
+def _plain(rule):
+    """Whether the rule has only fields that this check reads or that say nothing."""
+
+    return set(rule) <= PLAIN_RULE_FIELDS and all(
+        set(version) <= _VERSION_FIELDS for version in rule["versions"]
     )
 
 
 def _steady(rule):
-    """The formula of a dated rule that is the same in every version, or None."""
+    """The formula of a plain rule that is the same in every version, or None."""
 
     texts = _version_texts(rule)
-    return texts[0] if texts and len(set(texts)) == 1 and _dated(rule) else None
+    return texts[0] if texts and len(set(texts)) == 1 and _plain(rule) else None
 
 
 def _days(rule):
-    """The days on which the rule has a version, as (first, last) pairs."""
+    """The (first, last) days of each version, by its own dates.
 
+    The engine takes the latest start among the versions that hold on a day, so an
+    open version applies again once a later one has ended.
+    """
+
+    intervals = sc._effective_formula_version_intervals(rule)
+    if not intervals or not all(start for _, _, start, _ in intervals):
+        return []
     return sorted(
-        (start, end or _LAST_DAY)
-        for _, _, start, end in sc._effective_formula_version_intervals(rule)
-        if start
+        (
+            str(version["effective_from"]).strip(),
+            str(version.get("effective_to") or _LAST_DAY).strip(),
+        )
+        for version in rule["versions"]
     )
 
 
@@ -269,13 +300,14 @@ def _count(provider, case, reader):
 def _holds(rule, amount):
     """Whether a parameter has this amount in every version."""
 
+    texts = _version_texts(rule) if isinstance(rule, Mapping) else None
     return (
-        isinstance(rule, Mapping)
+        bool(texts)
         and rule.get("kind") == "parameter"
-        and _dated(rule)
+        and _plain(rule)
         and all(
             _AMOUNT.fullmatch(text) and Decimal(text) == Decimal(amount)
-            for text in _version_texts(rule) or ("",)
+            for text in texts
         )
     )
 
@@ -362,7 +394,7 @@ def witnesses(
     text,
     covering,
     rules,
-    repeated_rule_names,
+    payload,
     local_module,
     inputs,
     cases,
@@ -370,8 +402,7 @@ def witnesses(
     citation,
 ):
     entry = _entry(value, citation, text, extract)
-    # ``rules`` keeps only the last rule of a name.
-    if entry is None or repeated_rule_names:
+    if entry is None:
         return False
     module, _, judgment = entry.imported_judgment.partition("#")
     provider = scoped_imported_judgment_providers().get(judgment)
@@ -380,6 +411,7 @@ def witnesses(
         or module not in provider.module_keys
         or judgment in rules
         or judgment in inputs
+        or not _as_written(payload, provider)
     ):
         return False
     identities = {
@@ -398,7 +430,6 @@ def witnesses(
             not match
             or match[1] != judgment
             or rule.get("kind") != "derived"
-            or "formula" in rule
             or _formula_imports(rule, judgment) != identities
             or not _proven(
                 name, match.groups()[1:], entry, provider, rules, cases, local_module

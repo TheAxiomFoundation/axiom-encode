@@ -522,8 +522,8 @@ def _companion_cases(tests: str | None) -> list[object] | None:
 def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]:
     """Run ``analyze_complete_source_unit`` on one case as the CI validator does.
 
-    ``use_context=False`` leaves out imported symbol contents, resolved
-    deferral providers and same-act aliases from the source metadata.
+    ``use_context=False`` leaves out imported symbol contents, import bindings,
+    resolved deferral providers and same-act aliases from the source metadata.
     """
 
     from axiom_encode.checks import partition_by_enforcement

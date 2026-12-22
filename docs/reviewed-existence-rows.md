@@ -36,7 +36,9 @@ An entry does not switch the check off. The boundary is answered only when:
 
 1. The citation, the SHA-256 and both rows at their offsets match the unit under
    validation, and the number 1 stands once in the text, inside `first_row`.
-2. No rule name stands twice in the module. Every rule that names
+2. The module has one import, its rules are parameters and derived rules, and no rule
+   name stands twice. (A source relation of type `sets` could replace a formula
+   after loading. The imported module may hold none either.) Every rule that names
    `imported_judgment` is `if J: X else: Y` in each of its versions, and `X` and `Y`
    are parameters that hold the two recorded amounts, in that order, in each of
    theirs. Both have an amount on every day that the rule covers.
@@ -54,8 +56,9 @@ no answer, and the finding stays.
 
 The check does not compare the condition that the row prints with the condition
 that the statute rule tests. `reason` and `not_examined` say what the reviewer read
-about that. It also does not judge a rule that reads `J` only through another rule,
-such as `if limit == 4750: low else: high`.
+about that. It does not compare the dates of the rules with the period that the text
+prints. It also does not judge a rule that reads `J` only through another rule, such
+as `if limit == 4750: low else: high`.
 
 ## Add an entry
 
