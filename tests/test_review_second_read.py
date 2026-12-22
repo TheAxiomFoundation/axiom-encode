@@ -826,14 +826,15 @@ def test_a_claude_only_call_never_falls_back_to_codex(tmp_path, monkeypatch, mis
         monkeypatch.setattr(
             validator_pipeline, "_resolve_local_reviewer_executable", lambda _name: None
         )
-    with (
-        patch.object(validator_pipeline, "_run_codex_reviewer_cli") as codex,
-        patch.object(
-            validator_pipeline,
-            "_run_subprocess_with_idle_timeout",
-            side_effect=FileNotFoundError("claude"),
-        ),
-    ):
+
+    # A plain fake: a mock would keep, and print, the environment of the call.
+    def no_program(*_args, **_options):
+        raise FileNotFoundError("claude")
+
+    monkeypatch.setattr(
+        validator_pipeline, "_run_subprocess_with_idle_timeout", no_program
+    )
+    with patch.object(validator_pipeline, "_run_codex_reviewer_cli") as codex:
         output, returncode = validator_pipeline.run_claude_code(
             "read this", cwd=tmp_path, claude_only=True
         )
