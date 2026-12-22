@@ -937,19 +937,30 @@ def run_claude_code(
     model: str = REVIEWER_CLI_MODEL,
     timeout: int = 120,
     cwd: Optional[Path] = None,
+    *,
+    claude_only: bool = False,
+    effort: str | None = None,
 ) -> tuple[str, int]:
     """
     Run reviewer CLI as subprocess.
 
     Prefer Claude Code CLI when available, but fall back to Codex CLI on
     machines where Claude is not installed. This keeps reviewer-based evals
-    working in local Codex-only environments.
+    working in local Codex-only environments. With ``claude_only`` there is
+    no other CLI: the call goes to Claude, or it fails.
 
     Returns:
         Tuple of (output text, return code)
     """
+
+    def without_claude() -> tuple[str, int]:
+        if claude_only:
+            _note_reviewer_cli_started(None, None)
+            return f"{_REVIEWER_UNAVAILABLE}: claude was not found on PATH", 1
+        return _run_codex_reviewer_cli(prompt, timeout=timeout, cwd=cwd)
+
     reviewer_cli_preference = os.getenv("AXIOM_ENCODE_REVIEWER_CLI", "").strip().lower()
-    if reviewer_cli_preference == "codex":
+    if reviewer_cli_preference == "codex" and not claude_only:
         return _run_codex_reviewer_cli(prompt, timeout=timeout, cwd=cwd)
 
     claude_executable = "claude"
@@ -957,7 +968,7 @@ def run_claude_code(
     if _local_reviewer_context_active():
         resolved_claude = _resolve_local_reviewer_executable("claude")
         if resolved_claude is None:
-            return _run_codex_reviewer_cli(prompt, timeout=timeout, cwd=cwd)
+            return without_claude()
         claude_executable = resolved_claude
         local_environment = _local_reviewer_environment([resolved_claude])
     _note_reviewer_cli_started("claude", model)
@@ -980,6 +991,7 @@ def run_claude_code(
         "",
         "--model",
         model,
+        *(() if effort is None else ("--effort", effort)),
         "-p",
         prompt,
     ]
@@ -1019,7 +1031,7 @@ def run_claude_code(
     except subprocess.TimeoutExpired as exc:
         return f"Timeout after {exc.timeout}s", 1
     except FileNotFoundError:
-        return _run_codex_reviewer_cli(prompt, timeout=timeout, cwd=cwd)
+        return without_claude()
     except Exception as e:
         return f"Error: {e}", 1
 

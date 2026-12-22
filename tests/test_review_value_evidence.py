@@ -991,7 +991,7 @@ def test_the_collection_is_off():
     assert evidence.COLLECT_REVIEW_VALUE_EVIDENCE is False
 
 
-def _evaluate(tmp_path, review):
+def _evaluate(tmp_path, review, **options):
     rulespec_file = _generated_rulespec_file_path(tmp_path, "statutes/24/a.yaml")
     rulespec_file.write_text(
         "format: rulespec/v1\n"
@@ -1018,6 +1018,7 @@ def _evaluate(tmp_path, review):
             policy_repo_root=_canonical_rulespec_content_root(tmp_path, "us"),
             axiom_rules_path=Path("/nonexistent/axiom-rules-engine"),
             source_text="The amount is $1,000.",
+            **options,
         )
 
 
