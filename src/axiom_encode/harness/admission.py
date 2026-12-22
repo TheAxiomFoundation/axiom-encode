@@ -499,10 +499,19 @@ def _read_frozen_artifact(
 def _surrounding_context_artifact(root: Path, record: object) -> dict[str, str]:
     """Check the frozen surrounding context file that the manifest names."""
 
-    if not isinstance(record, dict) or "file" not in record:
-        return {}
-    digest = record.get("sha256")
-    if record["file"] != SURROUNDING_CONTEXT_FILE_NAME or not isinstance(digest, str):
+    if record is None:
+        record = {}
+    if (
+        isinstance(record, dict)
+        and not record.keys() & {"file", "sha256", "ancestors", "page_blocks"}
+        and not (root / SURROUNDING_CONTEXT_FILE_NAME).exists()
+    ):
+        return {}  # no text was given
+    digest = record.get("sha256") if isinstance(record, dict) else None
+    if (
+        not isinstance(digest, str)
+        or record.get("file") != SURROUNDING_CONTEXT_FILE_NAME
+    ):
         raise _FrozenContextError(
             "invalid-context-artifact",
             "The manifest must name the surrounding context file and its sha256",

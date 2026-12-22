@@ -99,7 +99,7 @@ _ABBREVIATIONS = "par pars subpar subpars sub subs subd subds s ss sec secs art 
 _INLINE_ITEM = re.compile(
     "".join(rf"(?<!\b{word})" for word in _ABBREVIATIONS.split())
     + r"(?<!\)\s[0-9])(?<!\)\s[0-9]{2})"
-    + rf"[.;:—–]\s*(?:(?:and|or)\s+)?\({_TOKEN}\)",
+    + rf"[.;:!?—–][\"”’')\]]*\s*(?:(?:and|or)\s+)?\({_TOKEN}\)",
     re.IGNORECASE,
 )
 _LINE_START = re.compile(r"(?:\A|\n)")

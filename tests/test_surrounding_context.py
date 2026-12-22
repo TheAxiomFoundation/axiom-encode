@@ -362,6 +362,8 @@ def test_trailing_section_notes_are_not_given(tmp_path):
         "1) Hidden paragraph.",
         "Each counts. (10) Hidden paragraph.",
         "Each counts; and (d) hidden item.",
+        "What counts? (10) Hidden paragraph.",
+        "It says “each counts.” (10) Hidden paragraph.",
     ],
 )
 def test_a_paragraph_without_a_row_is_never_given(tmp_path, gap):
@@ -856,7 +858,10 @@ def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch
 def test_every_generalist_review_call_passes_the_ancestor_text():
     """A new review path must state its ancestor context, and never `None`."""
 
-    text = Path(cli.__file__).read_text(encoding="utf-8")
+    package = Path(cli.__file__).parent
+    text = "\n".join(
+        path.read_text(encoding="utf-8") for path in sorted(package.rglob("*.py"))
+    )
     for call in (
         "= _promotion_generalist_review(",
         "= _promotion_generalist_review_record(",
@@ -890,8 +895,10 @@ def test_admission_refuses_a_changed_ancestor_file(tmp_path):
     }
     artifacts = admission._surrounding_context_artifact(tmp_path, record)
     assert artifacts == {"surrounding_context": record["sha256"]}
-    assert admission._surrounding_context_artifact(tmp_path, None) == {}
-    assert admission._surrounding_context_artifact(tmp_path, {"not_proven": []}) == {}
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert admission._surrounding_context_artifact(empty, None) == {}
+    assert admission._surrounding_context_artifact(empty, {"not_proven": []}) == {}
 
     for bad in (
         {"file": file.name},
@@ -899,6 +906,14 @@ def test_admission_refuses_a_changed_ancestor_file(tmp_path):
         {**record, "file": "../" + file.name},
         {**record, "file": None},
         {**record, "file": 1},
+        {"sha256": record["sha256"]},
+        {"ancestors": [{"corpus_citation_path": "us/statute/1", "own_text": ["x"]}]},
+        {"page_blocks": []},
+        "text",
+        [],
+        # The workspace has a file that the manifest does not name.
+        None,
+        {"not_proven": []},
     ):
         with pytest.raises(admission._FrozenContextError, match="must name"):
             admission._surrounding_context_artifact(tmp_path, bad)
