@@ -34,24 +34,40 @@ _AFTER_ESCAPED_MARK = (
     r"(?:(?<=\\[nrtbf])"
     r"|(?<=\\u(?:00[0-9ab]|20[0-9a-f]|30[0-9a-f])[0-9a-f])(?<!\\u00a7))"
 )
+# A terminal color code, as it is or written as an escape. Its last letter is not
+# part of the word after it.
+_COLOR_CODE = r"(?:\x1b|\\(?:u001[bB]|x1[bB]|033|e))\[[0-9;:]*+[A-Za-z]"
+
+
+def _start(not_after: str, escape: str = _AFTER_ESCAPE) -> str:
+    """Where a match can start: not after a character of ``not_after``.
+
+    An escape or a color code in front doesn't count. The match takes the color
+    code along, because a lookbehind can't have a variable width.
+    """
+    return rf"(?:(?<![{not_after}])|{escape}|{_COLOR_CODE})"
+
+
 _LOCAL_PATH_RE = re.compile(
     "|".join(
         (
-            # file: URLs and Windows drive or UNC paths
-            rf"(?:(?<![A-Za-z0-9])|{_AFTER_ESCAPE})file:/+{_HOME_TAIL}",
-            rf"(?:(?<![A-Za-z0-9])|{_AFTER_ESCAPE})"
-            rf"[A-Za-z]:[\\/](?=[^\\/\s\"']+[\\/]){_HOME_TAIL}",
+            # file: URLs and Windows drive or UNC paths. "amount_b:\n\" is a formula
+            # line in quoted YAML: "_b" is no drive, and "\n" alone is no folder.
+            rf"{_start('A-Za-z0-9')}file:/+{_HOME_TAIL}",
+            rf"{_start('A-Za-z0-9_')}[A-Za-z]:"
+            r"(?!\\(?-i:[nrtbf]|u[0-9a-fA-F]{4})[\\/])"
+            rf"[\\/](?=[^\\/\s\"']+[\\/]){_HOME_TAIL}",
             rf"\\\\[A-Za-z0-9._$-]+\\{_HOME_TAIL}",
-            rf"(?<![A-Za-z0-9._-])\\(?:users|home)\\{_HOME_TAIL}",
+            rf"{_start('A-Za-z0-9._-')}\\(?:users|home)\\{_HOME_TAIL}",
             # home folders; not a ``home`` segment inside a relative path or a URL
-            rf"(?:(?<![A-Za-z0-9._-])|{_AFTER_ESCAPE})/(?:users|home)/{_POSIX_HOME_TAIL}",
-            rf"(?:(?<![A-Za-z0-9._/-])|{_AFTER_ESCAPE})~[A-Za-z0-9._-]*/"
+            rf"{_start('A-Za-z0-9._-')}/(?:users|home)/{_POSIX_HOME_TAIL}",
+            rf"{_start('A-Za-z0-9._/-')}~[A-Za-z0-9._-]*/"
             rf"(?=[A-Za-z0-9._-]+/){_POSIX_HOME_TAIL}",
             rf"\$\{{?HOME\b\}}?(?:/{_POSIX_HOME_TAIL})?",
             # other system roots
-            rf"(?:(?<![A-Za-z0-9._~/-])|{_AFTER_ESCAPE})/(?:{_PATH_ROOTS})/{_PATH_TAIL}",
+            rf"{_start('A-Za-z0-9._~/-')}/(?:{_PATH_ROOTS})/{_PATH_TAIL}",
             # any other absolute path of three segments or more
-            rf"(?:(?<![A-Za-z0-9._~/:§-])|{_AFTER_ESCAPED_MARK})"
+            rf"{_start('A-Za-z0-9._~/:§-', _AFTER_ESCAPED_MARK)}"
             rf"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]{_PATH_TAIL}",
         )
     ),
@@ -59,50 +75,82 @@ _LOCAL_PATH_RE = re.compile(
 )
 # The final check looks for these even where the scrub pattern found no path.
 _HOME_ROOT_RE = re.compile(
-    rf"(?:(?<![A-Za-z0-9._-])|{_AFTER_ESCAPE})[\\/](?:users|home)[\\/]",
-    re.IGNORECASE,
+    rf"{_start('A-Za-z0-9._-')}[\\/](?:users|home)[\\/]", re.IGNORECASE
 )
 _EMAIL_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}(?:@|%40)"
-    r"(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}"
-    r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@localhost\b"
+    rf"(?:(?<![A-Za-z0-9._%+-])|{_COLOR_CODE})[A-Za-z0-9._%+-]{{1,64}}"
+    r"(?:(?:@|%40)(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}|@localhost\b)"
 )
-_WORD_START = rf"(?:\b|{_AFTER_ESCAPE})"
+_WORD_START = rf"(?:\b|{_AFTER_ESCAPE}|{_COLOR_CODE})"
+# The name of a rule or a provision can start like a key: "sess-2023-chapter-12" is
+# a session law. A name holds only lower-case words and plain numbers. A word has
+# at most 19 letters, a number at most 8 digits (a date): nearly every word of the
+# published rule names fits, and an unbroken run of 20 can be a whole key.
+_NAME = r"(?:(?:[a-z]{1,19}+|[0-9]{1,8}+)(?![A-Za-z0-9])[-_]*+){1,40}+(?![A-Za-z0-9])"
 _AUTH_MATERIAL_RES = (
-    ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    (
+        "jwt",
+        # From the first "eyJ" of a run only: where that one fails, a later one
+        # fails too, and to try each of them takes quadratic time.
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?>[A-Za-z0-9_-]*?eyJ)[A-Za-z0-9_-]{10,}+"
+            r"\.[A-Za-z0-9_-]{10}"
+        ),
+    ),
     (
         "api_key",
         re.compile(
             # Supabase project keys. A bare ``sb`` prefix is not a key:
             # "sb_1383_..." and "sb-1383-..." are bill names.
             rf"{_WORD_START}(?:sb_(?:secret|publishable)[-_][A-Za-z0-9_-]+"
-            r"|(?:sk|sbp|sess|ghp|gho|ghu|ghs|ghr|github_pat)[-_][A-Za-z0-9_-]{20,}"
-            r"|hf_[A-Za-z0-9]{20,}"
-            r"|AKIA[0-9A-Z]{16}\b"
-            r"|AIza[A-Za-z0-9_-]{30,}"
-            r"|xox[abprs]-[A-Za-z0-9-]{10,})"
+            # ``sk_`` also starts the names of Saskatchewan rules. There it needs a
+            # form of Stripe's keys, or a run that is longer than a word.
+            r"|(?:sk-|sk_(?=(?:live|test|org)_|[A-Za-z0-9]{20})"
+            r"|(?:sbp|sess|gh[pousr]|github_pat|glpat)[-_])"
+            rf"(?!{_NAME})[A-Za-z0-9_-]{{20}}"
+            r"|hf_[A-Za-z0-9]{20}"
+            r"|A[KS]IA[0-9A-Z]{16}\b"
+            r"|AIza[A-Za-z0-9_-]{30}"
+            r"|(?:xox[abprs]|xapp)-[A-Za-z0-9-]{10})"
         ),
     ),
     (
         "bearer",
         # The token must hold a digit or "=": "Basic Responsibilities" is prose.
         re.compile(
-            rf"(?i){_WORD_START}(?:bearer|basic)\s+"
+            rf"(?i){_WORD_START}(?:bearer|basic)"
+            # Quoted output writes the space as an escape too.
+            rf"(?:\s++|%20|\\++(?:[nrt\s]|u00[2a]0|x[2a]0|040)|{_COLOR_CODE})++"
             r"(?=[A-Za-z._~+/-]{0,400}[0-9=])"
-            r"[A-Za-z0-9._~+/=-]{16,}"
+            r"[A-Za-z0-9._~+/=-]{16}"
         ),
     ),
-    ("token_field", re.compile(rf"(?i){_WORD_START}(?:access|refresh|id)_token\b")),
+    (
+        "token_field",
+        re.compile(
+            rf"(?i){_WORD_START}(?:access|refresh|id)_token\b"
+            # "unexpected token: name" is prose: the value must hold a letter
+            # beside a digit.
+            r"|token\\*+[\"']?\s*+[=:]\s*+\\*+[\"']?"
+            r"(?=[A-Za-z0-9._~+/=-]{0,64}?(?:[a-z][0-9]|[0-9][a-z]))"
+            r"[A-Za-z0-9._~+/=-]{16}"
+        ),
+    ),
     (
         "credential_field",
         re.compile(
             r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?(?:access[_-]?)?key"
+            r"|access[_-]?key[_-]?id|session[_-]?token(?!s)"
+            r"|x-amz-(?:credential|signature|security-token)"
             r"|client[_-]?secret|service[_-]?role[_-]?key)[A-Za-z0-9_]{0,40}"
             # A quote inside quoted text carries one or more backslashes.
             r"\\*[\"']?\s*[=:]\s*(?!(?:true|false|null|none)\b)\S"
         ),
     ),
-    ("url_credential", re.compile(r"://[^/\s:@]+:[^@/\s]+@")),
+    (
+        "url_credential",
+        re.compile(r"://[^/\s:@]+:[^@/\s]+@|hooks\.slack\.com/services/\w"),
+    ),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 )
 _MIN_SENSITIVE_TOKEN_LENGTH = 4
@@ -294,12 +342,6 @@ _ENCODER_WORD_FIELDS = frozenset(
     }
 )
 _ENCODER_WORD_RE = re.compile(r"[\w.:+/-]{1,200}")
-# Fields that name a provision. A citation path is public, and its words can look
-# like a key: "us-ak/statute/sess-2023-chapter-12-section-4".
-_PROVISION_FIELDS = frozenset(
-    {"citation", "citation_path", "clause", "locator", "module"}
-)
-_PROVISION_PATH_RE = re.compile(r"(?:path:)?[a-z]{2}(?:-[a-z0-9]+)*(?:/[\w.,()§:+-]+)+")
 _FIELD_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -309,14 +351,23 @@ def withheld_text(kinds: Iterable[str]) -> str:
 
 
 def _checked_text(
-    text: str, sensitive_tokens: Collection[str], counts: Counter
+    text: str,
+    sensitive_tokens: Collection[str],
+    counts: Counter,
+    *,
+    whole: bool = False,
 ) -> tuple[str, list[str]]:
-    """``text`` scrubbed, and the kinds of private text a check still finds."""
+    """``text`` scrubbed, and the kinds of private text a check still finds.
+
+    With ``whole``, what the scrub replaced is a finding too.
+    """
     # Before the scrub too: it can take half of a credential away.
     kinds = set(auth_material_in(text))
     replaced: Counter = Counter()
     cleaned = _scrub_text(text, replaced)
     kinds.update(privacy_violations(cleaned, sensitive_tokens))
+    if whole:
+        kinds.update(replaced)
     if not kinds:
         counts.update(replaced)
     return cleaned, sorted(kinds)
@@ -335,37 +386,41 @@ def scrub_or_withhold(
 
     For a row that is sent whatever its text holds. A string that fails becomes
     ``<withheld: kinds>`` and stays a string; numbers, flags and nulls are kept.
+    ``rulespec_content`` fails also when the scrub alone would change it.
     ``withheld`` gets the kinds of each finding by field, such as
     ``iterations[0].errors[0].message``, never the text. A value with nothing
     private in it comes back unchanged.
     """
     if isinstance(value, str):
-        if name in _PROVISION_FIELDS and _PROVISION_PATH_RE.fullmatch(value):
-            return value
         if name in _ENCODER_WORD_FIELDS and _ENCODER_WORD_RE.fullmatch(value):
             sensitive_tokens = ()
-        cleaned, kinds = _checked_text(value, sensitive_tokens, counts)
+        # A module with one word replaced reads as other rules.
+        whole = name == "rulespec_content"
+        cleaned, kinds = _checked_text(value, sensitive_tokens, counts, whole=whole)
         if not kinds:
             return cleaned
         withheld[field] = kinds
         return withheld_text(kinds)
     if isinstance(value, dict):
         row: dict = {}
-        accounts = {token.casefold() for token in sensitive_tokens}
+        accounts = [f"_{token.casefold()}_" for token in sensitive_tokens]
         for key, item in value.items():
             label, kinds = key, []
             if isinstance(key, str):
-                # The encoder wrote its field names and the columns of the row, so
-                # an account like "agent" inside "agent_type" is chance.
-                own_word = _FIELD_NAME_RE.fullmatch(key) and (
-                    not field or key.casefold() not in accounts
+                # The columns of the row are the encoder's own, so an account like
+                # "agent" inside "agent_type" is chance. Below them, a name is
+                # compared word by word: "count" is no part of "accounts".
+                words = f"_{key.casefold()}_"
+                own_word = _FIELD_NAME_RE.fullmatch(key) and not (
+                    field and any(account in words for account in accounts)
                 )
                 label, kinds = _checked_text(
                     key, () if own_word else sensitive_tokens, counts
                 )
-                # The name of a credential counts only beside a value; a number
-                # stands for any value here.
-                beside = item if item is None or isinstance(item, bool) else 0
+                # The name of a credential counts only beside a value. One text
+                # that looks like a token stands for every text and list.
+                scalar = item is None or isinstance(item, (bool, int, float))
+                beside = item if scalar else "a1" * 8
                 kinds = sorted({*kinds, *auth_material_in({key: beside})})
                 if kinds:
                     label = withheld_text(kinds)

@@ -13,6 +13,7 @@ from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
+from axiom_encode.telemetry_privacy import _AUTH_MATERIAL_RES, privacy_violations, scrub
 
 from axiom_encode import supabase_sync
 from axiom_encode.harness.encoding_db import (
@@ -23,7 +24,6 @@ from axiom_encode.harness.encoding_db import (
     TokenUsage,
 )
 from axiom_encode.supabase_sync import encoding_run_payload, sync_run_to_supabase
-from axiom_encode.telemetry_privacy import privacy_violations, scrub
 
 ACCOUNT = "quillfeather"
 PATH = f"/home/{ACCOUNT}/batch/out.yaml"
@@ -31,6 +31,28 @@ ADDRESS = "someone@example.org"
 BEARER = "Bearer " + "a1" * 12
 API_KEY = "sk" + "-" + "b" * 24
 CHECK = "ci:complete-source-unit"
+SESSION_LAW = "us-ak/statute/" + "sess" + "-2023-chapter-12-section-4"
+# A formula of a module in quoted YAML: a line that ends in "_b:", then an escaped
+# line break and the backslash that folds the string.
+FORMULA = r"""    formula: "if reduction_exceeds_amount_b:\n\
+      \  max(0, reduction - amount_b)"
+"""
+KEY_PREFIXES = [
+    prefix + mark
+    for prefix, mark in (
+        ("sk", "-"),
+        ("sk", "-proj-"),
+        ("sk", "-ant-"),
+        ("sk", "_live_"),
+        ("sk", "_test_"),
+        ("sess", "-"),
+        ("ghp", "_"),
+        ("ghs", "_"),
+        ("sbp", "_"),
+        ("github", "_pat_"),
+        ("glpat", "-"),
+    )
+]
 
 
 @pytest.fixture(autouse=True)
@@ -137,8 +159,25 @@ class TestRunRow:
         assert row["outcome"]["primary_error"] == cleaned
         assert row["iterations"][0]["errors"][0]["message"] == f"[{CHECK}] {cleaned}"
         assert cleaned in row["note"]
-        assert row["rulespec_content"].endswith("\nformat: rulespec/v1\nrules: []\n")
-        assert held_back(row) == {}
+        # A module with a word replaced reads as other rules, so none is sent.
+        assert row["rulespec_content"] == ""
+        assert held_back(row) == {"rulespec_content": ["email", "local_path"]}
+
+    def test_module_and_paths_that_only_look_private_are_kept(self):
+        rule = "sk" + "_labour_sponsored_vcc_registered_saskatchewan_line_75"
+        module = f"rules:\n- name: {rule}\n  versions:\n{FORMULA}"
+        run = failed_run(
+            f"rule `{rule}` lacks a boundary test",
+            citation=SESSION_LAW,
+            file_path=f"{SESSION_LAW}.yaml",
+            rulespec_content=module,
+        )
+        built = encoding_run_payload(run, "ci_only")
+
+        row = sent_row(run)
+
+        assert row["rulespec_content"] == module
+        assert {**row, "synced_at": None} == {**built, "synced_at": None}
 
     @pytest.mark.parametrize(
         ("private", "kind"),
@@ -256,6 +295,23 @@ class TestRunRow:
             "other": 1,
         }
 
+    def test_field_name_is_compared_word_by_word(self, monkeypatch):
+        monkeypatch.setattr(
+            supabase_sync,
+            "machine_sensitive_tokens",
+            lambda *, include_home=True: frozenset({ACCOUNT, "count"}),
+        )
+        counts = {f"made_by_{ACCOUNT}": 3, "accounts": 2, "count_total": 1}
+        outcome = {"status": "standalone_failed", "by_user": counts}
+
+        row = sent_row(failed_run(outcome=outcome, iterations=[]))
+
+        assert row["outcome"]["by_user"] == {
+            "<withheld: machine_identity>": 3,
+            "accounts": 2,
+            "<withheld: machine_identity> 2": 1,
+        }
+
     def test_private_ids_do_not_share_a_row(self):
         rows = [
             sent_row(failed_run(id=f"{name}@example.org")) for name in ("one", "two")
@@ -288,13 +344,18 @@ class TestRunRow:
         issues = row["iterations"][0]["errors"][0]["issue_document"]["issues"]
         assert issues[0]["check"] == CHECK
 
-    def test_provision_that_looks_like_a_key_is_kept(self):
-        citation = "us-ak/statute/" + "sess" + "-2023-chapter-12-section-4"
-
+    @pytest.mark.parametrize(
+        ("citation", "kind"),
+        [
+            (f"my/clients/{ACCOUNT}/act.txt", "machine_identity"),
+            (f"us/{API_KEY}", "auth_material:api_key"),
+        ],
+    )
+    def test_citation_gets_the_same_check(self, citation, kind):
         row = sent_row(failed_run(citation=citation))
 
-        assert row["citation"] == citation
-        assert held_back(row) == {}
+        assert row["citation"] == f"<withheld: {kind}>"
+        assert held_back(row) == {"citation": [kind]}
 
     @pytest.mark.parametrize(("hosted", "kept"), [(True, True), (False, False)])
     def test_shared_actions_account_is_an_ordinary_word(
@@ -335,6 +396,123 @@ class TestPatterns:
 
         found = privacy_violations({"note": template.format(escape + BEARER)}, ())
         assert found == ["auth_material:bearer"]
+
+    @pytest.mark.parametrize(
+        "color",
+        ["\x1b[31m", "\x1b[1;31m\x1b[K", r"\u001b[31m", r"\x1b[31m", r"\033[31m"],
+    )
+    def test_color_code_does_not_hide_what_follows_it(self, color):
+        windows = rf"C:\work\{ACCOUNT}\out.yaml"
+        for path in (PATH, windows, f"~/{ACCOUNT}/out.yaml", f"/some/tree/{ACCOUNT}"):
+            cleaned = scrub(f"failed: {color}{path}", Counter())
+            assert ACCOUNT not in cleaned and cleaned.endswith("<local-path>")
+        assert scrub(f"ask{color}{ADDRESS} now", Counter()).endswith("<email> now")
+
+        for secret, kind in ((BEARER, "bearer"), (API_KEY, "api_key")):
+            found = privacy_violations({"note": f"failed: {color}{secret}"}, ())
+            assert found == [f"auth_material:{kind}"]
+        plain = f"failed: {color}us/statute/7/2014/e/6"
+        assert scrub(plain, Counter()) == plain
+
+    @pytest.mark.parametrize("space", [r"\u0020", r"\\u0020", r"\x20", r"\t", "%20"])
+    def test_bearer_token_after_an_escaped_space(self, space):
+        found = privacy_violations({"note": BEARER.replace(" ", space)}, ())
+        assert found == ["auth_material:bearer"]
+
+        prose = f"the bearer{space}responsibilities of an agency"
+        assert privacy_violations({"note": prose}, ()) == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            r"if amount_b:\n\ then",
+            r"if amount_2b:\n\ then",
+            r"Option A:\n\nthe first",
+            r"Option A:\u201c\n",
+        ],
+    )
+    def test_escape_after_a_colon_is_not_a_drive(self, text):
+        assert scrub(text, Counter()) == text
+
+    @pytest.mark.parametrize("folder", ["new", "temp", "u201", "n-1"])
+    def test_drive_path_that_starts_like_an_escape_is_replaced(self, folder):
+        path = rf"C:\{folder}\{ACCOUNT}\x"
+        assert scrub(f"see {path}", Counter()) == "see <local-path>"
+
+    @pytest.mark.parametrize("prefix", KEY_PREFIXES)
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "Ab3" * 12,
+            "a1b2c3d4" * 5,
+            "qzxkvjwhpltnbrdgmcfs" * 2,
+            "0123456789" * 3,
+            "a1b2c3d4-e5f6a7b8-c9d0e1f2",
+        ],
+    )
+    def test_key_is_held_back(self, prefix, body):
+        text = f"refused: {prefix}{body}"
+        assert privacy_violations({"note": text}, ()) == ["auth_material:api_key"]
+
+    @pytest.mark.parametrize("prefix", KEY_PREFIXES)
+    @pytest.mark.parametrize(
+        "words",
+        ["telecommunications-service-credit-2025", "chapter_12_section_4_20250101"],
+    )
+    def test_name_that_starts_like_a_key_is_kept(self, prefix, words):
+        text = f"rule {prefix}{words}.yaml"
+        assert privacy_violations({"note": text}, ()) == []
+
+    @pytest.mark.parametrize(
+        ("text", "kind"),
+        [
+            ("sk" + "_" + "3f9a1c7e5b2d8046" * 3, "api_key"),
+            ("AS" + "IA" + "A2" * 8, "api_key"),
+            ("xa" + "pp-1-A0123456789-" + "3f9a" * 8, "api_key"),
+            ("AWS_SESSION" + "_TOKEN=" + "Fw0" * 8, "credential_field"),
+            ('"Session' + 'Token": "' + "Fw0" * 8 + '"', "credential_field"),
+            ("R2_ACCESS" + "_KEY_ID=" + "3f9a" * 8, "credential_field"),
+            (
+                "https://files.example.org/x?X-Amz-" + "Signature=" + "3f9a" * 16,
+                "credential_field",
+            ),
+            (
+                "https://files.example.org/x?X-Amz-" + "Credential=ab%2F2025",
+                "credential_field",
+            ),
+            (
+                "https://hooks.slack" + ".com/services/T0123/B0123/" + "a1" * 12,
+                "url_credential",
+            ),
+            ("tok" + "en: " + "a1b2" * 5, "token_field"),
+            ("GITHUB_TOK" + "EN=" + "a1b2" * 5, "token_field"),
+        ],
+    )
+    def test_credential_shape_is_held_back(self, text, kind):
+        assert f"auth_material:{kind}" in privacy_violations({"note": text}, ())
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "rule sk_graduate_tuition_tax_credit_rc360_line_43 is unused",
+            "the ASIA PACIFIC region",
+            "input_tokens=47332 session_tokens: 47332",
+            "access_key_id: null",
+            "https://files.example.org/x?X-Amz-Date=20250101",
+            "https://hooks.slack.com/docs",
+            "unexpected token: amount_2025_threshold_joint",
+        ],
+    )
+    def test_text_beside_a_credential_shape_is_kept(self, text):
+        assert privacy_violations({"note": text}, ()) == []
+
+    def test_jwt_search_reads_a_run_once(self):
+        # A search that starts at each "eyJ" reads the rest of the run each time.
+        jwt = dict(_AUTH_MATERIAL_RES)["jwt"]
+        text = ("ey" + "Jabcdefghijk") * 20 + "." + "a" * 12
+
+        assert [at for at in range(len(text)) if jwt.match(text, at)] == [0]
+        assert jwt.search(f"id%3D{text}")
 
     @pytest.mark.parametrize(
         "text",

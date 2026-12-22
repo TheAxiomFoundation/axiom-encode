@@ -79,21 +79,34 @@ break or quote can hide what follows it:
    its line or quote, because a user folder may hold spaces), a `file:` URL, a
    drive or UNC path, a path under a system root (`/opt`, `/private`, `/var`,
    `/tmp`, `/nix`, `/workspace`, ...), and any other absolute path of three
-   segments or more. An e-mail address becomes `<email>`. The summary counts
-   the replacements. The scrub can remove harmless text too (the rest of a
-   line after a home path, an absolute path inside a repository). A `home` or
-   `users` segment inside a relative path, a citation or a URL is kept.
+   segments or more. An e-mail address becomes `<email>`. A terminal color
+   code or an escaped character right before a path doesn't hide it. The summary
+   counts the replacements. The scrub can remove harmless text too (the rest of
+   a line after a home path, an absolute path inside a repository). A `home` or
+   `users` segment inside a relative path, a citation or a URL is kept, and so
+   is a formula line that ends in `_b:` and an escaped line break, which looks
+   like a drive.
 2. **Hold back.** A string is held back when, after the scrub, it still holds a
    local path, an e-mail address, or
    the user or host name of the machine that runs the sync (names of four
    characters or more); or when, before or after the scrub, it holds text
-   shaped like auth material (a JWT, a provider API key, a bearer or basic
-   header whose token holds a digit or `=`, a token or password field with a
-   value, a URL with a password, a private key header). The whole string is
+   shaped like auth material: a JWT, a provider API key, a bearer or basic
+   header whose token holds a digit or `=`, a private key header, a URL with a
+   password, a Slack webhook URL, or the name of a credential with a value (a
+   password, an API key, a secret key, an access key id, a session token, the
+   signature of a presigned URL). The name `access_token`, `refresh_token` or
+   `id_token` is enough by itself. Any other `token` field counts when its value
+   has 16 characters or more and a letter beside a digit. The whole string is
    replaced by `<withheld: kinds>`, for example
    `<withheld: auth_material:bearer>`, and the rest of the row is written. The
    summary lists the row id, the fields and the kinds under `withheld_text`,
    never the matched text.
+
+The name of a rule or a provision can start like an API key: `sk_` is also
+Saskatchewan, and `sess-2023-chapter-12-section-4` is a session law. After such a
+prefix, lower-case words of up to 19 letters and numbers of up to 8 digits,
+joined by `_` or `-`, are read as a name and kept. After `sk_`, a key must also
+go on with `live_`, `test_` or `org_`, or with 20 letters and digits in a row.
 
 The check is a pattern list, not a proof. It can also hold back prose that is
 shaped like auth material, such as "password: a personal number". Validator
@@ -105,20 +118,25 @@ in the middle of a key or an address, and such a half is not recognized.
 
 The row that `encode` uploads for a hosted or local run goes through the same two
 steps (`supabase_sync.publishable_run_row`). It is always written, because the
-dashboard and the run count need it. A row with nothing private in it is sent
-unchanged.
+dashboard and the run count need it. A row in which neither step finds anything
+is sent unchanged, except that its note is cut to length.
 
 | Column | Can it hold free text? |
 | --- | --- |
-| `citation` | Yes: what the user typed. A citation path (`us/statute/...`) is kept as it is, because its words can look like a key. |
+| `citation` | Yes: what the user typed. It gets the same two steps as any other text. |
 | `file_path` | Yes: a path on the machine. A module below `generated/<lane>/<model>/` keeps that part, as `local-path/generated/...`, because the dashboard reads the repository path from it. Any other local path becomes `<local-path>`. |
-| `rulespec_content` | Yes: the module the model wrote. It is held back as an empty string, because the site shows any other text as the rules of a provision. |
+| `rulespec_content` | Yes: the module the model wrote. It is sent as written or not at all: a path or an address that the scrub would replace also holds it back, because a module with a word replaced reads as other rules. It is held back as an empty string, because the site shows any other text as the rules of a provision. |
 | `note` | Yes: the apply error, the messages of the iterations and the review findings. It is cut to 2,000 characters after the check. |
 | `iterations` | Yes: `errors[].message`, `variable`, `fix_applied`, and the texts of `issue_document` (`message`, `expected`, `found`, `evidence`, `value`, and the locators). The attempt, model, times, costs, gate, check id and fingerprint are the encoder's own. |
 | `outcome` | Yes: `primary_error`, `apply_error`, `applied_files`, `validation_failures[].detail`, the evidence of `failure_class`, the review texts, and any key that the encoder made from the words of a message, such as in `validation_failure_counts`. The counts are kept under the cleaned name. `status`, times and hashes are the encoder's own. |
 | `complexity` | Only `cross_references`, which quotes the source. |
 | `id`, `session_id`, `agent_type`, `agent_model`, `encoder_version`, `data_source`, `timestamp`, `synced_at`, `github_run_*` | No. They are checked too, but not compared with the names of the machine, which can share a word such as `codex`. |
 | `has_issues`, `scores`, the duration, token, cost and attempt columns | No: numbers and flags. |
+
+The names of the columns are not compared with the names of the machine. A field
+name inside a column is, word by word between its underscores. On a machine whose
+account is `validation`, the name `validation_failure_counts` is therefore held
+back, and its counts are kept.
 
 When a text was held back, `outcome.withheld_text` says so:
 
