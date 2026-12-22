@@ -8,7 +8,7 @@ import os
 import re
 import socket
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,16 +22,25 @@ _PATH_ROOTS = (
 _PATH_TAIL = r"""[^\s"'`<>|,;)\]}]*"""
 _HOME_TAIL = r"""[^"'`<>|;\r\n]*"""
 # The same tail, but it also ends at a line break written as an escape.
-_POSIX_HOME_TAIL = r"""(?:[^"'`<>|;\r\n\\]|\\(?![nrt"']))*"""
+# Possessive, so a long line keeps no backtracking state for each character.
+_POSIX_HOME_TAIL = r"""(?:[^"'`<>|;\r\n\\]++|\\(?![nrt"']))*+"""
 # Quoted output (a repr, a line of JSON inside a message) writes a line break as
-# a backslash and a letter. That letter is not part of the word after it.
-_AFTER_ESCAPE = r"(?<=\\[nrt])"
+# a backslash and a letter, and a curly quote as a backslash, "u" and four hex
+# digits. Those characters are not part of the word after them.
+_AFTER_ESCAPE = r"(?:(?<=\\[nrtbf])|(?<=\\u[0-9a-fA-F]{4}))"
+# The same, but of the "u" escapes only spaces and punctuation: an escaped letter
+# belongs to a word, and a section sign to a citation.
+_AFTER_ESCAPED_MARK = (
+    r"(?:(?<=\\[nrtbf])"
+    r"|(?<=\\u(?:00[0-9ab]|20[0-9a-f]|30[0-9a-f])[0-9a-f])(?<!\\u00a7))"
+)
 _LOCAL_PATH_RE = re.compile(
     "|".join(
         (
             # file: URLs and Windows drive or UNC paths
-            rf"(?<![A-Za-z0-9])file:/+{_HOME_TAIL}",
-            rf"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?=[^\\/\s\"']+[\\/]){_HOME_TAIL}",
+            rf"(?:(?<![A-Za-z0-9])|{_AFTER_ESCAPE})file:/+{_HOME_TAIL}",
+            rf"(?:(?<![A-Za-z0-9])|{_AFTER_ESCAPE})"
+            rf"[A-Za-z]:[\\/](?=[^\\/\s\"']+[\\/]){_HOME_TAIL}",
             rf"\\\\[A-Za-z0-9._$-]+\\{_HOME_TAIL}",
             rf"(?<![A-Za-z0-9._-])\\(?:users|home)\\{_HOME_TAIL}",
             # home folders; not a ``home`` segment inside a relative path or a URL
@@ -42,7 +51,7 @@ _LOCAL_PATH_RE = re.compile(
             # other system roots
             rf"(?:(?<![A-Za-z0-9._~/-])|{_AFTER_ESCAPE})/(?:{_PATH_ROOTS})/{_PATH_TAIL}",
             # any other absolute path of three segments or more
-            rf"(?:(?<![A-Za-z0-9._~/:§-])|{_AFTER_ESCAPE})"
+            rf"(?:(?<![A-Za-z0-9._~/:§-])|{_AFTER_ESCAPED_MARK})"
             rf"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]{_PATH_TAIL}",
         )
     ),
@@ -129,7 +138,9 @@ def machine_sensitive_tokens(*, include_home: bool = True) -> frozenset[str]:
     )
 
 
-_JSON_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+# Possessive: a plain repeat keeps state for every character, which took about
+# 500 MB for an error text of 1 MB.
+_JSON_STRING_RE = re.compile(r'"(?:[^"\\]++|\\.)*+"')
 
 
 def _json_literals(text: str) -> list[str] | None:
@@ -207,7 +218,7 @@ def scrub(value: Any, counts: Counter) -> Any:
     return value
 
 
-def privacy_violations(row: dict, sensitive_tokens: Iterable[str]) -> list[str]:
+def privacy_violations(row: Any, sensitive_tokens: Iterable[str]) -> list[str]:
     """Why a scrubbed row must still not be sent; empty when it may be.
 
     Names the kind of each finding only, never the text that matched.
@@ -247,3 +258,158 @@ def auth_material_kinds(text: str) -> list[str]:
         for kind, pattern in _AUTH_MATERIAL_RES
         if pattern.search(text)
     ]
+
+
+# Fields whose value is a word of the encoder's own, such as a status or a check
+# id. An account can share such a word ("encoder"), so these values are not
+# compared with the names of this machine.
+_ENCODER_WORD_FIELDS = frozenset(
+    {
+        "agent_model",
+        "agent_type",
+        "category",
+        "check",
+        "check_registry_sha256",
+        "class",
+        "data_source",
+        "encoder_run_id",
+        "encoder_version",
+        "error_type",
+        "fingerprint",
+        "finished_at",
+        "gate",
+        "github_run_id",
+        "github_run_url",
+        "id",
+        "message_sha256",
+        "model",
+        "outcome",
+        "schema",
+        "session_id",
+        "started_at",
+        "status",
+        "subclass",
+        "synced_at",
+        "timestamp",
+    }
+)
+_ENCODER_WORD_RE = re.compile(r"[\w.:+/-]{1,200}")
+# Fields that name a provision. A citation path is public, and its words can look
+# like a key: "us-ak/statute/sess-2023-chapter-12-section-4".
+_PROVISION_FIELDS = frozenset(
+    {"citation", "citation_path", "clause", "locator", "module"}
+)
+_PROVISION_PATH_RE = re.compile(r"(?:path:)?[a-z]{2}(?:-[a-z0-9]+)*(?:/[\w.,()§:+-]+)+")
+_FIELD_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def withheld_text(kinds: Iterable[str]) -> str:
+    """What a row says in place of a text that was held back."""
+    return f"<withheld: {', '.join(kinds)}>"
+
+
+def _checked_text(
+    text: str, sensitive_tokens: Collection[str], counts: Counter
+) -> tuple[str, list[str]]:
+    """``text`` scrubbed, and the kinds of private text a check still finds."""
+    # Before the scrub too: it can take half of a credential away.
+    kinds = set(auth_material_in(text))
+    replaced: Counter = Counter()
+    cleaned = _scrub_text(text, replaced)
+    kinds.update(privacy_violations(cleaned, sensitive_tokens))
+    if not kinds:
+        counts.update(replaced)
+    return cleaned, sorted(kinds)
+
+
+def scrub_or_withhold(
+    value: Any,
+    sensitive_tokens: Collection[str],
+    counts: Counter,
+    withheld: dict[str, list[str]],
+    *,
+    field: str = "",
+    name: str = "",
+) -> Any:
+    """``value`` scrubbed, with each string that still fails a check held back.
+
+    For a row that is sent whatever its text holds. A string that fails becomes
+    ``<withheld: kinds>`` and stays a string; numbers, flags and nulls are kept.
+    ``withheld`` gets the kinds of each finding by field, such as
+    ``iterations[0].errors[0].message``, never the text. A value with nothing
+    private in it comes back unchanged.
+    """
+    if isinstance(value, str):
+        if name in _PROVISION_FIELDS and _PROVISION_PATH_RE.fullmatch(value):
+            return value
+        if name in _ENCODER_WORD_FIELDS and _ENCODER_WORD_RE.fullmatch(value):
+            sensitive_tokens = ()
+        cleaned, kinds = _checked_text(value, sensitive_tokens, counts)
+        if not kinds:
+            return cleaned
+        withheld[field] = kinds
+        return withheld_text(kinds)
+    if isinstance(value, dict):
+        row: dict = {}
+        accounts = {token.casefold() for token in sensitive_tokens}
+        for key, item in value.items():
+            label, kinds = key, []
+            if isinstance(key, str):
+                # The encoder wrote its field names and the columns of the row, so
+                # an account like "agent" inside "agent_type" is chance.
+                own_word = _FIELD_NAME_RE.fullmatch(key) and (
+                    not field or key.casefold() not in accounts
+                )
+                label, kinds = _checked_text(
+                    key, () if own_word else sensitive_tokens, counts
+                )
+                # The name of a credential counts only beside a value; a number
+                # stands for any value here.
+                beside = item if item is None or isinstance(item, bool) else 0
+                kinds = sorted({*kinds, *auth_material_in({key: beside})})
+                if kinds:
+                    label = withheld_text(kinds)
+                # Two names can become the same text; keep both values.
+                first, copies = label, 1
+                while label in row:
+                    copies += 1
+                    label = f"{first} {copies}"
+            where = f"{field}.{label}" if field else str(label)
+            if kinds:
+                withheld[where] = kinds
+            if any(kind.startswith("auth_material:") for kind in kinds) and isinstance(
+                item, (str, dict, list, tuple)
+            ):
+                # What stands beside such a name can be the credential itself.
+                row[label] = (
+                    withheld_text(kinds)
+                    if isinstance(item, str)
+                    else {}
+                    if isinstance(item, dict)
+                    else []
+                )
+                continue
+            # The check definitions in an issue document are fixed public text.
+            definitions = key == "checks" and "check_registry_sha256" in value
+            row[label] = scrub_or_withhold(
+                item,
+                () if definitions else sensitive_tokens,
+                counts,
+                withheld,
+                field=where,
+                name=key if isinstance(key, str) else "",
+            )
+        return row
+    if isinstance(value, (list, tuple)):
+        return [
+            scrub_or_withhold(
+                item,
+                sensitive_tokens,
+                counts,
+                withheld,
+                field=f"{field}[{index}]",
+                name=name,
+            )
+            for index, item in enumerate(value)
+        ]
+    return value

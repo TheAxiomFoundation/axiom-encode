@@ -573,7 +573,7 @@ class TestPrivacy:
         assert PATH_PLACEHOLDER in text and EMAIL_PLACEHOLDER in text
         assert result.scrubbed["local_path"] >= 1
         assert result.scrubbed["email"] >= 1
-        assert result.refusals == []
+        assert result.withheld == []
 
     def test_encoder_file_path_is_never_sent(self, tmp_path):
         run_dir = make_run_folder(tmp_path, [attempt_row()], [encoder_run()])
@@ -698,7 +698,7 @@ class TestPrivacy:
         assert cleaned == {PATH_PLACEHOLDER: [{"k": f"x {PATH_PLACEHOLDER}"}]}
         assert counts["local_path"] == 2
 
-    def test_row_naming_the_machine_user_is_refused(self, tmp_path):
+    def test_text_naming_the_machine_user_is_held_back(self, tmp_path):
         run_dir = make_run_folder(
             tmp_path,
             [attempt_row()],
@@ -707,16 +707,25 @@ class TestPrivacy:
 
         result = plan(run_dir, sensitive_tokens=("somebody-local",))
 
-        assert result.rows == []
-        assert result.skipped == {"refused_privacy": 1}
-        assert result.refusals == [
+        assert len(result.rows) == 1
+        assert result.skipped == {}
+        assert result.withheld == [
             {
                 "id": local_row_id(RUN_NAME, CITATION, "745d8f2a"),
-                "kinds": ["machine_identity"],
+                "fields": [
+                    {"field": field, "kinds": ["machine_identity"]}
+                    for field in (
+                        "iterations[0].errors[0].message",
+                        "iterations[0].errors[0].issue_document.issues[0].message",
+                        "note",
+                    )
+                ],
             }
         ]
-        # The refusal names the kind, never the matched text.
-        assert "omebody" not in json.dumps(result.summary())
+        # The row says the same, and neither holds the matched text.
+        notice = result.rows[0]["outcome"]["withheld_text"]
+        assert notice["fields"] == result.withheld[0]["fields"]
+        assert "omebody" not in json.dumps([result.summary(), result.rows])
 
     @pytest.mark.parametrize(
         ("message", "kind"),
@@ -735,15 +744,21 @@ class TestPrivacy:
             ("postgresql://postgres:secretpw@localhost:5432/db", "url_credential"),
         ],
     )
-    def test_row_with_auth_material_is_refused(self, tmp_path, message, kind):
+    def test_auth_material_is_held_back(self, tmp_path, message, kind):
         run_dir = make_run_folder(
             tmp_path, [attempt_row()], [encoder_run(message=message)]
         )
 
         result = plan(run_dir)
 
-        assert result.rows == []
-        assert f"auth_material:{kind}" in result.refusals[0]["kinds"]
+        [row] = result.rows
+        error = row["iterations"][0]["errors"][0]
+        assert error["message"].startswith("<withheld: ")
+        assert f"auth_material:{kind}" in result.withheld[0]["fields"][0]["kinds"]
+        assert message not in json.dumps(row)
+        assert privacy_violations(row, ()) == []
+        # The label of a local row is still there beside the notice.
+        assert row["outcome"]["local_batch"]["run_name"] == RUN_NAME
 
     def test_row_naming_a_senate_bill_is_kept(self, tmp_path):
         message = "encoded us-ca/statute/sb-1383-short-lived-climate-pollutants"
@@ -753,7 +768,7 @@ class TestPrivacy:
 
         result = plan(run_dir)
 
-        assert result.refusals == []
+        assert result.withheld == []
         assert len(result.rows) == 1
 
     def test_short_machine_names_are_not_used_as_tokens(self):
@@ -845,13 +860,27 @@ class TestCommand:
         assert "Error syncing run" in captured.err
         assert json.loads(captured.out)["summary"]["failed"] == 1
 
-    def test_privacy_refusal_gives_a_nonzero_exit(self, tmp_path, monkeypatch, capsys):
+    def test_row_with_withheld_text_is_written_and_listed(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        private = "Bearer " + "a1" * 15
         run_dir = make_run_folder(
-            tmp_path, [attempt_row()], [encoder_run(message="Bearer " + "a1" * 15)]
+            tmp_path, [attempt_row()], [encoder_run(message=private)]
         )
+        client = FakeClient()
+        monkeypatch.setattr(local_run_sync, "get_supabase_client", lambda: client)
         monkeypatch.setattr(local_run_sync, "machine_sensitive_tokens", frozenset)
 
-        assert main(["--dry-run", str(run_dir)]) == 1
+        assert main(["--write", str(run_dir)]) == 0
+
+        captured = capsys.readouterr()
+        summary = json.loads(captured.out.splitlines()[-1])["summary"]
+        assert summary["written"] == 1
+        [entry] = summary["withheld_text"]
+        assert entry["id"] == client.upserts[0][2]["id"]
+        assert {"field": "note", "kinds": ["auth_material:bearer"]} in entry["fields"]
+        sent = json.dumps(client.upserts[0][2])
+        assert private not in captured.out + captured.err + sent
 
     def test_a_mode_is_required(self, tmp_path):
         with pytest.raises(SystemExit):

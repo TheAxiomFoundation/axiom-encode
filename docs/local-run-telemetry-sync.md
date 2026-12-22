@@ -22,7 +22,7 @@ python -m axiom_encode.local_run_sync --write <run folder> [<run folder> ...]
 ```
 
 One of `--dry-run` and `--write` is required. The command exits 0 when every
-row was written (or would be), 1 when a row was refused by the privacy check or
+row was written (or would be), also when the privacy check held text back, 1 when
 an upsert failed, and 2 when a run folder cannot be read (it does not exist,
 `results.jsonl` is missing or malformed, two folders share a name) or `--write`
 has no credential. A folder is named by its resolved path, so `.` and the full
@@ -44,7 +44,8 @@ The place of the database comes from the folder layout. The absolute paths that
 ## The row
 
 The row is the same payload the encode command syncs for a hosted run
-(`supabase_sync.encoding_run_payload`), with these differences:
+(`supabase_sync.encoding_run_payload`, then `supabase_sync.publishable_run_row`),
+with these differences:
 
 | Column | Local row |
 | --- | --- |
@@ -82,19 +83,64 @@ break or quote can hide what follows it:
    the replacements. The scrub can remove harmless text too (the rest of a
    line after a home path, an absolute path inside a repository). A `home` or
    `users` segment inside a relative path, a citation or a URL is kept.
-2. **Refuse.** A row is not written when, after the scrub, it still holds a
+2. **Hold back.** A string is held back when, after the scrub, it still holds a
    local path, an e-mail address, or
    the user or host name of the machine that runs the sync (names of four
    characters or more); or when, before or after the scrub, it holds text
    shaped like auth material (a JWT, a provider API key, a bearer or basic
    header whose token holds a digit or `=`, a token or password field with a
-   value, a URL with a password, a private key header). The summary lists the
-   row id and the kind of finding, never the matched text.
+   value, a URL with a password, a private key header). The whole string is
+   replaced by `<withheld: kinds>`, for example
+   `<withheld: auth_material:bearer>`, and the rest of the row is written. The
+   summary lists the row id, the fields and the kinds under `withheld_text`,
+   never the matched text.
 
-The check is a pattern list, not a proof. It can also refuse prose that is
+The check is a pattern list, not a proof. It can also hold back prose that is
 shaped like auth material, such as "password: a personal number". Validator
 messages quote short fragments of the source and of the candidate, as they do in
-hosted rows.
+hosted rows. A text that the encoder itself cut short before it stored it can end
+in the middle of a key or an address, and such a half is not recognized.
+
+## Run rows
+
+The row that `encode` uploads for a hosted or local run goes through the same two
+steps (`supabase_sync.publishable_run_row`). It is always written, because the
+dashboard and the run count need it. A row with nothing private in it is sent
+unchanged.
+
+| Column | Can it hold free text? |
+| --- | --- |
+| `citation` | Yes: what the user typed. A citation path (`us/statute/...`) is kept as it is, because its words can look like a key. |
+| `file_path` | Yes: a path on the machine. A module below `generated/<lane>/<model>/` keeps that part, as `local-path/generated/...`, because the dashboard reads the repository path from it. Any other local path becomes `<local-path>`. |
+| `rulespec_content` | Yes: the module the model wrote. It is held back as an empty string, because the site shows any other text as the rules of a provision. |
+| `note` | Yes: the apply error, the messages of the iterations and the review findings. It is cut to 2,000 characters after the check. |
+| `iterations` | Yes: `errors[].message`, `variable`, `fix_applied`, and the texts of `issue_document` (`message`, `expected`, `found`, `evidence`, `value`, and the locators). The attempt, model, times, costs, gate, check id and fingerprint are the encoder's own. |
+| `outcome` | Yes: `primary_error`, `apply_error`, `applied_files`, `validation_failures[].detail`, the evidence of `failure_class`, the review texts, and any key that the encoder made from the words of a message, such as in `validation_failure_counts`. The counts are kept under the cleaned name. `status`, times and hashes are the encoder's own. |
+| `complexity` | Only `cross_references`, which quotes the source. |
+| `id`, `session_id`, `agent_type`, `agent_model`, `encoder_version`, `data_source`, `timestamp`, `synced_at`, `github_run_*` | No. They are checked too, but not compared with the names of the machine, which can share a word such as `codex`. |
+| `has_issues`, `scores`, the duration, token, cost and attempt columns | No: numbers and flags. |
+
+When a text was held back, `outcome.withheld_text` says so:
+
+```json
+{
+  "schema": "axiom-encode/withheld-text/v1",
+  "fields": [{"field": "note", "kinds": ["auth_material:bearer"]}]
+}
+```
+
+`encode` and `sync-applied-runs` also print one line per such run to stderr:
+`run_text_withheld=<run id>: note (auth_material:bearer)`.
+
+A value under a field name such as `access_token` is held back together with the
+name. An id that is itself private is replaced by a hash of it, so that each run
+keeps its own row.
+
+The live row of a run in flight (`encodings.live_encoding_runs`) holds free text
+in `citation` and `model`, which are what the user typed. Both go through the
+same two steps. Its `runner` names the machine and the account on purpose, so
+that the dashboard can count machines; the comparison with those names is left
+out. The other fields are ids, times, phases and short tokens.
 
 ## Encoder session uploads
 
@@ -123,8 +169,8 @@ stay as they were. The database doesn't record `encode --no-sync`, so
 `sync-agent-sessions` also reads those sessions; pass `--session` to send one.
 
 A refused session leaves the separate `encoding_runs` upload and the exit
-status of `encode` unchanged. That run row does not go through this check.
-The broader scrub of local batch rows described above still applies.
+status of `encode` unchanged. That run row has [its own pass](#run-rows) through
+the same scrub and check: it is sent without the text that fails.
 
 ## Skips
 
@@ -139,7 +185,6 @@ The summary counts every attempt that gives no row:
 | `encoder_db_has_journal` | A non-empty `-wal` or `-journal` file sits next to the database, so the immutable read could be stale. |
 | `attempt_without_utc_time` | No time with a zone. |
 | `duplicate_run_folder`, `duplicate_attempt` | The same folder or attempt was given twice. Two different folders with one name are an error. |
-| `refused_privacy` | See above. |
 
 ## What the ops dashboard shows
 
