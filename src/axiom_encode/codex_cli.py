@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -12,6 +13,48 @@ from pathlib import Path
 DEFAULT_CODEX_REASONING_EFFORT = "low"
 # Allow two 45-second shutdown waits (see issue #2527), plus 5 seconds to exit.
 CODEX_SHUTDOWN_GRACE_SECONDS = 95
+
+# `encode` exits with this status when the provider refuses the Codex login, so
+# a caller can stop using that login. It is EX_NOPERM in sysexits.h.
+CODEX_LOGIN_REFUSED_EXIT_CODE = 77
+CODEX_LOGIN_REFUSED_NOTICE = (
+    "Codex login refused: the provider did not accept this Codex login. "
+    "Sign in to Codex again before the next encode."
+)
+# How Codex reports a login its provider will not refresh: the
+# REFRESH_TOKEN_*_MESSAGE constants in codex-rs/login/src/auth/manager.rs
+# (Codex 0.177.3). It reports a refresh that may still work in other words.
+_REFUSED_REFRESH_MESSAGES = tuple(
+    f"Your access token could not be refreshed{reason}"
+    for reason in (
+        " because your refresh token has expired.",
+        " because your refresh token was already used.",
+        " because your refresh token was revoked.",
+        " because you have since logged out or signed in to another account.",
+        ". Please log out and sign in again.",
+    )
+)
+# Codex reports a 401 that outlived its own token refresh as
+# "unexpected status 401 Unauthorized: <reason>, url: <url>, ...".
+_UNAUTHORIZED = re.compile(
+    r"unexpected status 401 Unauthorized(?:: (?P<reason>.*?))?(?:, url: .*)?",
+    re.DOTALL,
+)
+# The words of a body that says no more than the status. Codex writes "Unknown
+# error" for an empty one.
+_NO_REASON = ("", "unknown error", "unauthorized", "detail unauthorized")
+# Both also match inside codes such as "token_expired" and "model_not_found".
+_LOGIN_REASON = re.compile(
+    r"(?<![a-z])(?:authentication|credentials?|bearer|tokens?|api[ _]key"
+    r"|(?:sign|log|signing|logging) in)(?![a-z])",
+    re.IGNORECASE,
+)
+# The provider can answer 401 to a login it accepts.
+_OTHER_REASON = re.compile(
+    r"(?<![a-z])(?:models?|limit(?:s|ed)?|quota|usage|plans?|billing"
+    r"|permissions?|scopes?)(?![a-z])",
+    re.IGNORECASE,
+)
 
 
 def stop_codex_process(process: subprocess.Popen[str]) -> bool:
@@ -82,6 +125,57 @@ def with_codex_model_availability_hint(error: str | None) -> str | None:
         "--runner codex:MODEL`, or AXIOM_ENCODE_REVIEWER_CODEX_MODEL=MODEL "
         "for the Codex reviewer."
     )
+
+
+def _message_refuses_login(message: object) -> bool:
+    """Return whether one Codex failure message says the login was refused.
+
+    A 401 counts when it gives no reason or names the credential. One that
+    names a model, a limit, a plan or a permission, or anything else, does not.
+    """
+    if not isinstance(message, str):
+        return False
+    if message.startswith(_REFUSED_REFRESH_MESSAGES):
+        return True
+    unauthorized = _UNAUTHORIZED.fullmatch(message)
+    if unauthorized is None:
+        return False
+    reason = unauthorized["reason"] or ""
+    if " ".join(re.findall(r"\w+", reason)).lower() in _NO_REASON:
+        return True
+    return bool(_LOGIN_REASON.search(reason)) and not _OTHER_REASON.search(reason)
+
+
+def codex_reports_refused_login(stdout: str) -> bool:
+    """Return whether Codex's own events say the provider refused its login.
+
+    ``stdout`` is the event stream of `codex exec --json`. Only its `error` and
+    `turn.failed` events are read, never an answer, a command's output or the
+    log on stderr, which can all quote the same words. An `error` event is not
+    always the end: Codex can reconnect. So its last word on the turn decides,
+    and a turn that went on or completed was not refused.
+    """
+    refused = False
+    for line in stdout.split("\n"):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "turn.completed":
+            return False
+        if kind == "error":
+            refused = _message_refuses_login(event.get("message"))
+        elif kind == "turn.failed":
+            failure = event.get("error")
+            message = failure.get("message") if isinstance(failure, dict) else None
+            if message:
+                refused = _message_refuses_login(message)
+        elif isinstance(kind, str) and kind.startswith("item."):
+            refused = False
+    return refused
 
 
 def codex_auth_json_path() -> Path:

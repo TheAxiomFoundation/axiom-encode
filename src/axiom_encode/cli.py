@@ -141,6 +141,8 @@ from .checks import (
     typed_issue_document,
 )
 from .codex_cli import (
+    CODEX_LOGIN_REFUSED_EXIT_CODE,
+    CODEX_LOGIN_REFUSED_NOTICE,
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     validate_codex_reasoning_effort,
@@ -46902,8 +46904,10 @@ def _run_encode_attempts_with_retries(
             prepared_source=None if failed_attempts else prepared_source,
         )
         loop_timer.mark(PHASE_RETRY_HANDOFF)
+        login_refused = getattr(execution.result, "codex_login_refused", False) is True
         next_model = None
-        if _encode_attempt_was_validator_rejected(
+        # Another try would only spend the refused login again.
+        if not login_refused and _encode_attempt_was_validator_rejected(
             execution.result,
             execution.outcome,
         ):
@@ -47084,6 +47088,9 @@ def _run_encode_attempts_with_retries(
                 else first_typed_check_id(logged_run)
             ),
         )
+        if login_refused and not encode_succeeded:
+            print(CODEX_LOGIN_REFUSED_NOTICE)
+            sys.exit(CODEX_LOGIN_REFUSED_EXIT_CODE)
         if apply_requested:
             sys.exit(0 if execution.apply_passed else 1)
         sys.exit(0 if execution.result.success else 1)
