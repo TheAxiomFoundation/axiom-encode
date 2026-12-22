@@ -10,6 +10,7 @@ from axiom_encode.delivery.units import (
     SHORT_UNIT,
     SPLIT_PARENT,
     UNIT,
+    UNPROVEN_PARENT,
     SizeLimits,
     encode_units,
     is_act_page,
@@ -51,6 +52,7 @@ def test_the_largest_row_inside_the_limits_is_the_unit_and_covers_its_children()
         NEEDS_SPLIT: 0,
         SHORT_UNIT: 1,
         ACT_PAGE: 0,
+        UNPROVEN_PARENT: 0,
         "short_covered": 0,
         "covered_not_tested": 1,
     }
@@ -213,23 +215,14 @@ def test_known_bad_a_long_row_with_text_of_its_own_stays_owed():
     assert found.states["us/statute/1/s"] == NEEDS_SPLIT
     assert found.owed == {"us/statute/1/s", "us/statute/1/s/1"}
 
-    def state_with(left: str) -> str:
+    # known bad: a one-line rate outside the rows under it left the total
+    for rate in ("The rate is 20 percent.", "The rate is twenty percent."):
         text = {
-            "us/statute/1/s": f"(a) {child} {left} (2) " + _rule(200, "other"),
+            "us/statute/1/s": f"{child} {rate}",
             "us/statute/1/s/1": child,
-            "us/statute/1/s/2": "(2) " + _rule(200, "other"),
         }
         found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
-        return found.states["us/statute/1/s"]
-
-    # the text left outside the rows under it is the measure: the floor
-    assert state_with("x" * 149) == SPLIT_PARENT
-    assert state_with("x" * 150) == NEEDS_SPLIT
-    # known bad: a one-line rate outside the rows under it left the total
-    assert state_with("The rate is 20 percent.") == NEEDS_SPLIT
-    assert state_with("The rate is twenty percent.") == SPLIT_PARENT
-    # paragraph marks are not text
-    assert state_with("(A) (B) (C) " * 60 + "x" * 149) == SPLIT_PARENT
+        assert found.states["us/statute/1/s"] == NEEDS_SPLIT, rate
     # text that is not the full text of the long row shows nothing
     text = {"us/statute/1/s": child, "us/statute/1/s/1": child}
     corpus = _corpus({"us/statute/1/s": 9000, "us/statute/1/s/1": len(child)})
@@ -638,3 +631,71 @@ def test_the_act_page_rule_takes_little_time_on_a_long_list():
     start = time.perf_counter()
     assert not is_act_page("Items " + "doctors, " * 60 + "are counted.")
     assert time.perf_counter() - start < 1
+
+
+def _long_row(before: str, between: str = "", after: str = "", headings=None):
+    """The state of a long row with two rows under it and this text of its own."""
+    one, two = "(1) " + _rule(200, "one"), "(2) " + _rule(200, "two")
+    text = {
+        "us/statute/1/s": " ".join(f"{before} {one} {between} {two} {after}".split()),
+        "us/statute/1/s/1": one,
+        "us/statute/1/s/2": two,
+    }
+    found = encode_units(_texts(text), ["us/statute/1/s"], text=text, headings=headings)
+    assert {"us/statute/1/s/1", "us/statute/1/s/2"} <= found.owed
+    return found.states["us/statute/1/s"]
+
+
+def test_a_long_row_gives_its_place_only_with_no_text_a_lead_in_or_a_recorded_heading():
+    assert _long_row("") == SPLIT_PARENT
+    assert _long_row("(a)") == SPLIT_PARENT  # a paragraph mark is not text
+    # a lead-in ends with a colon or a dash directly before the first row under it
+    assert _long_row("For purposes of this section\u2014") == SPLIT_PARENT
+    assert _long_row("(a) The following terms apply:") == SPLIT_PARENT
+    # known bad: a rule with a number word outside the rows under it left the total
+    assert _long_row("The rate is twenty percent.") != SPLIT_PARENT
+    assert (
+        _long_row(
+            "The rate is twenty percent of the income of the household for each month."
+        )
+        == NEEDS_SPLIT
+    )
+    assert _long_row("", after="The rate is twenty percent.") == NEEDS_SPLIT
+    # a lead-in with a digit, or at the size of a unit, can hold a rule
+    assert _long_row("If income is under 130 percent:") == NEEDS_SPLIT
+    assert _long_row(_rule(40, "long")[:-1] + ":") == NEEDS_SPLIT
+    # a lead-in stands before the first row only
+    assert _long_row("", between="and in all other cases:") != SPLIT_PARENT
+
+
+def test_a_heading_is_proven_only_by_the_record():
+    headings = {
+        "us/statute/1/s": "Definitions",
+        "us/statute/1/s/1": "In general",
+        "us/statute/1/s/2": "Special rule",
+    }
+    # no record: text that looks like a heading is owed, in a group of its own
+    assert _long_row("In general", "Special rule") == UNPROVEN_PARENT
+    assert (
+        _long_row("In general.\u2014", "Special rule.\u2014", headings=headings)
+        == SPLIT_PARENT
+    )
+    assert (
+        _long_row("Definitions. In general", "Special rule", headings=headings)
+        == SPLIT_PARENT
+    )
+    assert (
+        _long_row("For purposes of this section\u2014 In general", headings=headings)
+        == SPLIT_PARENT
+    )
+    # the heading of another row, or more text than the heading, proves nothing
+    assert _long_row("Special rule", headings=headings) == UNPROVEN_PARENT
+    assert (
+        _long_row("In general the rate is one half", headings=headings)
+        == UNPROVEN_PARENT
+    )
+    # the unproven group is short text with no digit directly before a row under it
+    assert _long_row("", "Rate of 20 percent") == NEEDS_SPLIT
+    assert _long_row("", after="Special rule") == NEEDS_SPLIT
+    found = encode_units(_corpus({}), [])
+    assert found.counts()[UNPROVEN_PARENT] == 0
