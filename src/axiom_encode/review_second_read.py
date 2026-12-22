@@ -18,8 +18,9 @@ hold, and in every other case it stays:
   result of a household whether it is done or not;
 - each verdict carries a quote, and code finds every quote word for word in
   the source;
-- for a ``staff_duty``, code also finds the sentence of the duty in the module,
-  in its summary or in one proof excerpt, so that the duty is kept. The quote
+- for a ``staff_duty``, code also finds one sentence of the duty in the module,
+  in its summary or in one proof excerpt. When a reason names several duties,
+  only the reads judge that the others are kept. The quote
   must be a whole sentence as far as its marks show, because the rest of a
   sentence can state a consequence;
 - the third read finds no case, neither for a reason nor for anything else in
@@ -34,7 +35,8 @@ reviewer wrote only in its ``reasoning`` reaches no read.
 
 :data:`REVIEW_SECOND_READ` is the one switch. ``off`` makes no call. ``report``
 makes the calls and records the outcome beside the verdict; no verdict, gate or
-persisted row reads it. ``release`` also lets the outcome turn the refusal into
+persisted row reads it. The calls take time, up to three times the reviewer
+timeout, inside whatever time limit the encode runs under. ``release`` also lets the outcome turn the refusal into
 a pass of the eval. That step is a decision of the owner, and it is not made.
 Even then the review record of an apply keeps the refusal of the reviewer. But
 the eval row then says ``pass`` beside the score and the reasons of a refusal,
@@ -100,6 +102,8 @@ NONE: Final = "none"
 _VERDICTS: Final = frozenset({WRONG, STAFF_DUTY, RIGHT, TWO_READINGS, UNCLEAR})
 _RESULTS: Final = frozenset({CASE, TWO_READINGS, NONE})
 _MIN_QUOTE_WORDS: Final = 4
+# The mark that the pipeline puts before a non-blocking issue.
+_NOTE_MARK: Final = "[non-blocking]"
 _PARAGRAPH_BREAK: Final = re.compile(r"\n[^\S\n]*\n\s*")
 _CLOSERS: Final = r"[\"\u201d\u2019')]*"
 # The end of a sentence: a mark after a word in small letters, a word of three
@@ -483,7 +487,9 @@ def _review_stays(review: ValidationResult, *, other_evidence: bool) -> list[str
     A chunked review stops at the first call that refuses. What the later calls
     would have shown was never reviewed, so its reasons are not all there are.
     The pipeline writes its score mark only for a call with no blocking reason;
-    beside a reason it is text of the reviewer that no read is asked about.
+    beside a reason it is text of the reviewer that no read is asked about. A
+    blocking reason that the reviewer itself marks as non-blocking looks like a
+    note here, so the mark in the reply of the reviewer keeps the refusal too.
     """
 
     stays = []
@@ -491,7 +497,9 @@ def _review_stays(review: ValidationResult, *, other_evidence: bool) -> list[str
         stays.append("review_not_complete")
     if other_evidence:
         stays.append("reviewer_had_other_evidence")
-    if any(SCORE_ISSUE_PREFIX in issue for issue in review.issues):
+    if any(SCORE_ISSUE_PREFIX in issue for issue in review.issues) or _NOTE_MARK in (
+        review.raw_output or ""
+    ):
         stays.append("reason_not_read")
     return stays
 

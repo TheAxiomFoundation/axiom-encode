@@ -607,7 +607,7 @@ def test_the_review_must_have_shown_every_text_whole(evidence, complete):
     assert review_saw_every_text(evidence) is complete
 
 
-def _review(tmp_path, monkeypatch, rules, *, refused_call):
+def _review(tmp_path, monkeypatch, rules, *, refused_call, blocking=REASONS):
     """The real review of a module of ``rules`` rules, and its number of calls."""
 
     rule = tmp_path / "rule.yaml"
@@ -627,7 +627,7 @@ def _review(tmp_path, monkeypatch, rules, *, refused_call):
         reply = {
             "score": 4.0 if refused else 9.0,
             "passed": not refused,
-            "blocking_issues": REASONS if refused else [],
+            "blocking_issues": blocking if refused else [],
             "non_blocking_issues": [],
             "reasoning": "Read.",
         }
@@ -699,6 +699,22 @@ def _collect(
 
 
 GOOD = [_reply(_good_read()), _reply(_good_read()), _adversary_reply(*_no_case())]
+
+
+@pytest.mark.parametrize("hidden", [True, False])
+def test_a_blocking_reason_that_calls_itself_a_note_keeps_the_refusal(
+    tmp_path, monkeypatch, module_file, hidden
+):
+    """It would reach neither read as a reason."""
+
+    extra = ["[non-blocking] The $50 rule is missing."] if hidden else []
+    review, _calls = _review(
+        tmp_path, monkeypatch, 1, refused_call=1, blocking=[*extra, *REASONS]
+    )
+    report, _calls = _collect(module_file, GOOD, review)
+    assert report["blocking_issue_count"] == 2
+    assert report["stays"] == (["reason_not_read"] if hidden else [])
+    assert report["would_release"] is not hidden
 
 
 def test_three_separate_calls_go_to_claude_only(module_file):
@@ -948,6 +964,28 @@ def test_a_report_changes_no_verdict_and_no_persisted_shape(
         "reasons": REPORT["reasons"],
     }
     assert "words of a reply" not in str(event)
+
+
+@pytest.mark.parametrize("replies", [GOOD, ["no JSON"] * 3, []])
+def test_the_collection_itself_changes_nothing_in_the_eval(
+    tmp_path, monkeypatch, replies
+):
+    """The real collection behind the eval path, with written replies only."""
+
+    base = asdict(_evaluate(tmp_path / "off", _refusal()))
+    monkeypatch.setattr(second, "REVIEW_SECOND_READ", second.MODE_REPORT)
+    left = list(replies)
+    monkeypatch.setattr(
+        validator_pipeline, "run_claude_code", lambda *_a, **_k: (left.pop(0), 0)
+    )
+    metrics = _evaluate(tmp_path / "on", _refusal())
+    assert asdict(metrics) == base
+    report = getattr(metrics, second.METRICS_ATTR)
+    assert report["status"] == ("collected" if replies is GOOD else "not_collected")
+    event = _review_event(metrics)
+    assert event["status"] == "failed"
+    assert event["attrs"]["second_read"]["released"] is False
+    assert "Because the source says so." not in str(event)
 
 
 @pytest.mark.parametrize("evidence", ["advisory", "oracle"])
