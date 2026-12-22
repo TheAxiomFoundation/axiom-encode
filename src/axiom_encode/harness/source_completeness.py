@@ -68,6 +68,7 @@ from axiom_encode.harness.bound_form_operands import (
 )
 from axiom_encode.harness.bound_schedule_execution import observe_schedule
 from axiom_encode.harness.bound_schedule_operands import ScheduleBinding, bind_schedule
+from axiom_encode.harness.dated_heading_sequence import dated_heading_sequence_spans
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.imported_judgment_resolution import (
     PLAIN_RULE_FIELDS,
@@ -22183,6 +22184,11 @@ def _us_manual_page_role_spans(
 #    <ROMAN>.<LETTER>.<N>` then `and` or `or` and a bare item number M greater
 #    than N (`Part XII.A.5 and 9`). M is released when no unit word, `%` or
 #    amount follows it.
+# 14. Dated heading in the document's sequence (US manual): the number of a
+#    dated heading as in shape 8.b, also directly after a sentence on its line
+#    and also with its stamp on the next line, when the bound pages of the same
+#    document prove that the number stands in order between the headings around
+#    it (`dated_heading_sequence`). No bound pages, no release.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")
@@ -22810,6 +22816,14 @@ def _us_numeric_locator_shape_spans(
         taken = {span for spans in shapes.values() for span in spans}
         for name, spans in _us_manual_section_page_spans(text).items():
             shapes[name] = [span for span in spans if span not in taken]
+        taken = {span for spans in shapes.values() for span in spans}
+        shapes["dated-heading-in-document-sequence"] = [
+            span
+            for span in dated_heading_sequence_spans(
+                text, corpus_citation_path=corpus_citation_path
+            )
+            if span not in taken
+        ]
     shapes.update(_us_form_and_worksheet_shape_spans(text, corpus_citation_path))
     return {name: tuple(spans) for name, spans in shapes.items() if spans}
 
