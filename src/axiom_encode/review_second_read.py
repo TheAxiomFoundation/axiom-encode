@@ -113,7 +113,7 @@ _NO_END: Final = re.compile(
     r"(?:\b(?:no|nos|sec|secs|dept|div|mr|mrs|ms|dr|st|pt|pts|art|vol|ch|par|para|fig"
     r"|app|reg|regs|subch|subsec|approx|inc|co|corp|etc|vs|cf|ex|incl|supp|supv|admin"
     r"|attach|exh|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)"
-    r"|(?:\A|\s)(?:[ivx]{1,5}|\((?:[ivx]{1,5}|\d{1,3}|[a-z]{1,2})\)))\.\Z",
+    r"|(?:\A|\s)(?:[ivx]{1,5}|\(?(?:[ivx]{1,5}|\d{1,3}|[a-z]{1,2})\)))\.\Z",
     re.IGNORECASE,
 )
 # A heading is short, ends without a mark in a word with a capital, a number or
@@ -357,10 +357,10 @@ def _states_a_sentence(source: str, quote: str) -> bool:
     """Whether the quote is a whole sentence of the source, as its marks show.
 
     Four words of a duty prove nothing about the rest of its sentence, which
-    can state a consequence. ``source`` keeps its line breaks here. An item
-    that is marked as one of a list is refused, because what it means can stand
-    in the words before the list. An item that lost its mark, after another
-    whole sentence, looks like a sentence of its own.
+    can state a consequence. ``source`` keeps its line breaks here. The first
+    sentence of a marked list item is refused, because what it means can stand
+    in the words before the list. A later sentence of an item, or an item that
+    lost its mark, looks like a sentence of its own.
     """
 
     text = "\n".join(_plain(part) for part in _PARAGRAPH_BREAK.split(source.strip()))
@@ -379,7 +379,7 @@ def _states_a_sentence(source: str, quote: str) -> bool:
                 or (paragraph and _is_heading(before[before.rfind("\n") + 1 :]))
             )
             and _ends_a_sentence(text[start:end])
-            and not re.match(r"\S| ?[a-z0-9\u00a7]|\n[a-z]", rest)
+            and not re.match(r"\S| ?[a-z0-9#\u00a7]|\n[a-z]", rest)
         ):
             return True
     return False

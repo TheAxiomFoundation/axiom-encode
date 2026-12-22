@@ -283,6 +283,14 @@ def test_a_duty_must_be_in_the_source_and_in_the_module(duty, code):
             "The worker sends it.",
         ),
         (
+            "Ineligible unless: a). The worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        (
+            "The worker must send the notice in Form Pkg. #35 or the case closes.",
+            "The worker must send the notice in Form Pkg.",
+        ),
+        (
             "Ineligible unless:\n\n(1). The worker sends the notice.",
             "The worker sends the notice.",
         ),
