@@ -28,7 +28,8 @@ the unchanged runner and the fake encoder.
 Changed here since the copy: the outcome `context_incomplete`. The encoder's
 pre-encode gate stops a manual block whose page is too long to show; the unit
 is final, uses no attempt, and moves no `unknown`, pause or infrastructure
-counter. The evidence copy also keeps `surrounding-context.txt`. The digests
+counter. The totals in the summary (`totals.attempts`, attempts by outcome)
+count its record. The evidence copy also keeps `surrounding-context.txt`. The digests
 above are those of the first copy.
 
 From now on, a change to the runner lands here first, through a reviewed pull

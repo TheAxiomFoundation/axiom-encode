@@ -363,6 +363,7 @@ def test_trailing_section_notes_are_not_given(tmp_path):
         "Each counts. (10) Hidden paragraph.",
         "Each counts; and (d) hidden item.",
         "What counts? (10) Hidden paragraph.",
+        "It counts [always!] (10) Hidden paragraph.",
         "It says “each counts.” (10) Hidden paragraph.",
     ],
 )
