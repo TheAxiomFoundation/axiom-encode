@@ -13,7 +13,6 @@ from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
-from axiom_encode.telemetry_privacy import _AUTH_MATERIAL_RES, privacy_violations, scrub
 
 from axiom_encode import supabase_sync
 from axiom_encode.harness.encoding_db import (
@@ -23,9 +22,25 @@ from axiom_encode.harness.encoding_db import (
     IterationError,
     TokenUsage,
 )
+from axiom_encode.harness.evals import (
+    _VALIDATION_ISSUE_CLASSIFIERS,
+    classify_validation_issue,
+    summarize_validation_failures,
+)
 from axiom_encode.supabase_sync import encoding_run_payload, sync_run_to_supabase
+from axiom_encode.telemetry_privacy import (
+    _AUTH_MATERIAL_RES,
+    _NAMED_MESSAGE_CLASSES,
+    privacy_violations,
+    scrub,
+)
 
 ACCOUNT = "quillfeather"
+# Another person than the account of this machine: only a rule for paths or
+# addresses can find the name.
+PERSON = "marlowquist"
+PASSWORD = "pass" + "word"
+SECRET = "hunterwombat"
 PATH = f"/home/{ACCOUNT}/batch/out.yaml"
 ADDRESS = "someone@example.org"
 BEARER = "Bearer " + "a1" * 12
@@ -37,14 +52,14 @@ SESSION_LAW = "us-ak/statute/" + "sess" + "-2023-chapter-12-section-4"
 FORMULA = r"""    formula: "if reduction_exceeds_amount_b:\n\
       \  max(0, reduction - amount_b)"
 """
-KEY_PREFIXES = [
+# After these, lower-case words and numbers are a name.
+NAME_PREFIXES = [
     prefix + mark
     for prefix, mark in (
         ("sk", "-"),
         ("sk", "-proj-"),
         ("sk", "-ant-"),
-        ("sk", "_live_"),
-        ("sk", "_test_"),
+        ("sk", "_org_"),
         ("sess", "-"),
         ("ghp", "_"),
         ("ghs", "_"),
@@ -53,6 +68,8 @@ KEY_PREFIXES = [
         ("glpat", "-"),
     )
 ]
+# After these, any 20 characters are a key.
+KEY_PREFIXES = [*NAME_PREFIXES, "sk" + "_live_", "sk" + "_test_"]
 
 
 @pytest.fixture(autouse=True)
@@ -285,6 +302,49 @@ class TestRunRow:
         assert row["outcome"][f"<withheld: {kind}> 2"] == {}
         assert privacy_violations(row, ()) == []
 
+    def test_plain_value_beside_the_name_of_a_credential_is_held_back(self):
+        outcome = {
+            "status": "standalone_failed",
+            PASSWORD: "plain words",
+            "api_key": ["more words"],
+            "unit_token": "person",
+            "max_token": 64000,
+        }
+
+        row = sent_row(failed_run(outcome=outcome, iterations=[]))
+
+        text = json.dumps(row["outcome"])
+        assert "words" not in text and "person" not in text
+        assert row["outcome"]["max_token"] == 64000
+        assert sorted(held_back(row).values()) == [
+            ["auth_material:credential_field"],
+            ["auth_material:credential_field"],
+            ["auth_material:token_field"],
+        ]
+
+    def test_equal_labels_are_numbered(self):
+        by_user = {f"{ACCOUNT} {number}": number for number in range(1, 5)}
+        outcome = {"status": "standalone_failed", "by_user": by_user}
+
+        row = sent_row(failed_run(outcome=outcome, iterations=[]))
+
+        label = "<withheld: machine_identity>"
+        assert row["outcome"]["by_user"] == {
+            label: 1,
+            f"{label} 2": 2,
+            f"{label} 3": 3,
+            f"{label} 4": 4,
+        }
+
+    def test_log_line_names_ten_fields_at_most(self, capsys):
+        outcome = {"status": "x", "texts": [f"by {ACCOUNT}"] * 12}
+
+        sent_row(failed_run(outcome=outcome, iterations=[]))
+
+        line = capsys.readouterr().err
+        assert line.count("machine_identity") == 10
+        assert line.endswith("; and 2 more\n")
+
     def test_field_named_after_the_account_is_renamed(self):
         outcome = {"status": "standalone_failed", "by_user": {ACCOUNT: 3, "other": 1}}
 
@@ -344,6 +404,44 @@ class TestRunRow:
         issues = row["iterations"][0]["errors"][0]["issue_document"]["issues"]
         assert issues[0]["check"] == CHECK
 
+    def test_what_a_person_can_type_is_compared_with_the_account(self):
+        run = failed_run(
+            agent_model=f"ft:gpt-5:{ACCOUNT}::ab12", session_id=f"{ACCOUNT}-1"
+        )
+        run.iterations[0].model = f"{ACCOUNT}-large"
+        issues = run.iterations[0].errors[0].issue_document["issues"]
+        issues[0].update(check=None, kind="schema", category=ACCOUNT)
+
+        row = sent_row(run)
+
+        assert ACCOUNT not in json.dumps(row)
+        kind = ["machine_identity"]
+        assert held_back(row) == {
+            "agent_model": kind,
+            "session_id": kind,
+            "iterations[0].model": kind,
+            "iterations[0].errors[0].issue_document.issues[0].category": kind,
+        }
+
+    @pytest.mark.parametrize("account", ["claude", "opus", "complete"])
+    def test_public_model_and_declared_category_are_kept(self, monkeypatch, account):
+        monkeypatch.setattr(
+            supabase_sync,
+            "machine_sensitive_tokens",
+            lambda *, include_home=True: frozenset({account}),
+        )
+        run = failed_run("a boundary test", agent_model="claude-opus-5-6")
+        run.iterations[0].model = "claude-opus-5-6-20261101"
+        issue = run.iterations[0].errors[0].issue_document["issues"][0]
+        issue.update(check=f"{CHECK}/tests", kind=f"{CHECK}/tests", category=CHECK)
+
+        row = sent_row(run)
+
+        assert row["agent_model"] == "claude-opus-5-6"
+        assert row["iterations"][0]["model"] == "claude-opus-5-6-20261101"
+        issues = row["iterations"][0]["errors"][0]["issue_document"]["issues"]
+        assert issues[0]["category"] == CHECK
+
     @pytest.mark.parametrize(
         ("citation", "kind"),
         [
@@ -377,9 +475,181 @@ class TestRunRow:
         assert ("runner" in row["outcome"]["primary_error"]) is kept
 
 
+PRIVATE_MESSAGES = [
+    (f"login failed, {PASSWORD}: {SECRET}", [SECRET]),
+    (f"login failed: --{PASSWORD} {SECRET}", [SECRET]),
+    (f"mail {PERSON}@acmecorp.example refused", [PERSON, "acmecorp"]),
+    (f"no file in /Users/Ann {PERSON} now", [PERSON]),
+    (f"written by {ACCOUNT}", [ACCOUNT]),
+    ("bad key sk" + "-proj-" + SECRET * 2, [SECRET]),
+]
+
+
+def failures_run(*messages: str, gate: str = "ci") -> EncodingRun:
+    """A failed run whose outcome and tries the encoder made from ``messages``."""
+    issues = [
+        {
+            "gate": gate,
+            "kind": classify_validation_issue(message),
+            "message": message,
+            "category": "toolchain" if message.startswith("[toolchain]") else None,
+            "check": None,
+        }
+        for message in messages
+    ]
+    error = IterationError("validation", messages[0], issue_document={"issues": issues})
+    outcome = summarize_validation_failures([(gate, list(messages))])
+    return failed_run(
+        outcome={"final_success": False, **outcome},
+        iterations=[Iteration(attempt=1, duration_ms=1, errors=[error])],
+        rulespec_content="rules: []\n",
+    )
+
+
+class TestClassesMadeFromMessages:
+    def test_named_classes_are_those_of_the_encoder(self):
+        named = {name for _, name in _VALIDATION_ISSUE_CLASSIFIERS}
+
+        assert named | {"unclassified"} == _NAMED_MESSAGE_CLASSES
+
+    @pytest.mark.parametrize(("message", "words"), PRIVATE_MESSAGES)
+    def test_no_word_of_a_private_message_is_sent(self, message, words):
+        run = failures_run(message, "amount lacks a boundary test")
+        built = json.dumps(encoding_run_payload(run, "ci_only")).lower()
+
+        row = sent_row(run)
+
+        sent = json.dumps(row).lower()
+        for word in words:
+            assert word in built and word not in sent
+        outcome = row["outcome"]
+        clean = "amount_lacks_a_boundary_test"
+        classes = [entry["message_class"] for entry in outcome["validation_failures"]]
+        assert classes == ["unclassified", clean]
+        assert outcome["validation_failure_counts"] == {
+            "ci:unclassified": 1,
+            f"ci:{clean}": 1,
+        }
+        issues = row["iterations"][0]["errors"][0]["issue_document"]["issues"]
+        assert [issue["kind"] for issue in issues] == ["unclassified", clean]
+
+    def test_counts_of_private_messages_are_added(self):
+        messages = [message for message, _ in PRIVATE_MESSAGES]
+        run = failures_run(*messages, "proof atom missing", "amount lacks a test")
+
+        counts = sent_row(run)["outcome"]["validation_failure_counts"]
+
+        assert counts == {
+            "ci:unclassified": len(messages),
+            "ci:proof_atoms": 1,
+            "ci:amount_lacks_a_test": 1,
+        }
+
+    def test_class_the_encoder_knows_by_name_is_kept(self):
+        row = sent_row(failures_run(f"[toolchain] compile failed in {PATH}"))
+
+        failure = row["outcome"]["validation_failures"][0]
+        assert failure["message_class"] == "compile"
+        assert failure["detail"] == "[toolchain] compile failed in <local-path>"
+        assert row["outcome"]["validation_failure_counts"] == {"ci:compile": 1}
+        issues = row["iterations"][0]["errors"][0]["issue_document"]["issues"]
+        assert (issues[0]["kind"], issues[0]["category"]) == ("compile", "toolchain")
+
+    def test_word_behind_the_cut_of_a_message_is_not_sent(self):
+        # The recorded detail ends after 240 characters, before the secret.
+        quoted = "`" + "a" * 240 + "`"
+        run = failures_run(f"{quoted} refused, {PASSWORD}: {SECRET}")
+        run.iterations = []
+        failure = run.outcome["validation_failures"][0]
+        assert SECRET in failure["message_class"] and SECRET not in failure["detail"]
+
+        row = sent_row(run)
+
+        assert SECRET not in json.dumps(row)
+        assert row["outcome"]["validation_failure_counts"] == {"ci:unclassified": 1}
+
+    def test_class_of_a_message_that_was_left_out_is_not_sent(self):
+        # The outcome lists 40 failures and counts all of them.
+        letters = "abcdefghijklmnopqrstuvwxyz"
+        clean = [f"rule {a}{b} is unused" for a in "ab" for b in letters[:20]]
+        run = failures_run(*clean, f"login failed, {PASSWORD}: {SECRET}")
+        run.iterations = []
+        counts = run.outcome["validation_failure_counts"]
+        assert any(SECRET in key for key in counts)
+
+        row = sent_row(run)
+
+        assert SECRET not in json.dumps(row)
+        sent = row["outcome"]["validation_failure_counts"]
+        assert len(sent) == 41 and sent["ci:unclassified"] == 1
+        assert sum(sent.values()) == sum(counts.values())
+
+    def test_clean_classes_are_sent_as_built(self):
+        run = failures_run("amount lacks a boundary test", "proof atom missing")
+        built = encoding_run_payload(run, "ci_only")
+
+        assert {**sent_row(run), "synced_at": None} == {**built, "synced_at": None}
+
+    @pytest.mark.parametrize(("message", "words"), PRIVATE_MESSAGES[2:4])
+    def test_outcome_in_a_session_event_holds_no_such_class(self, message, words):
+        run = failures_run(message, "amount lacks a boundary test")
+        stored = json.dumps(run.outcome, indent=2, sort_keys=True)
+        found: set[str] = set()
+
+        event = supabase_sync._check_session_row(
+            {"id": "1", "content": stored}, frozenset(), found
+        )
+
+        assert found == set()
+        assert not any(word in event["content"].lower() for word in words)
+        assert "amount_lacks_a_boundary_test" in event["content"]
+        counts = json.loads(event["content"])["validation_failure_counts"]
+        assert counts["ci:unclassified"] == 1
+
+    def test_session_event_without_private_text_is_not_rewritten(self):
+        run = failures_run("amount lacks a boundary test")
+        for content in (
+            json.dumps(run.outcome),
+            'cut {"message_class": "x',
+            '{"message_class": "x',
+            "plain",
+            None,
+        ):
+            event = supabase_sync._check_session_row(
+                {"id": "1", "content": content}, frozenset(), set()
+            )
+            assert event["content"] == content
+
+
 class TestPatterns:
     @pytest.mark.parametrize(
-        "escape", [r"\u201c", r"\u00a0", r"\u003c", r"\f", r"\b", r"\n"]
+        "escape",
+        [
+            r"\u201c",
+            r"\u00a0",
+            r"\u003c",
+            r"\f",
+            r"\b",
+            r"\n",
+            r"\v",
+            r"\a",
+            r"\0",
+            r"\e",
+            r"\_",
+            r"\N",
+            r"\L",
+            r"\P",
+            r"\x00",
+            r"\xa0",
+            r"\xe2\x80\x9c",
+            r"\302\240",
+            r"\342\200\234",
+            r"\033",
+            r"\U0001f512",
+            "%20",
+            "%22",
+            "%2F",
+        ],
     )
     @pytest.mark.parametrize(
         "template",
@@ -399,7 +669,18 @@ class TestPatterns:
 
     @pytest.mark.parametrize(
         "color",
-        ["\x1b[31m", "\x1b[1;31m\x1b[K", r"\u001b[31m", r"\x1b[31m", r"\033[31m"],
+        [
+            "\x1b[31m",
+            "\x1b[1;31m\x1b[K",
+            "\x1b[?25h",
+            "\x1b(B",
+            "\x1b(B\x1b[m",
+            r"\u001b[31m",
+            r"\x1b[31m",
+            r"\033[31m",
+            r"\x1b[?25l",
+            r"\x1b(B",
+        ],
     )
     def test_color_code_does_not_hide_what_follows_it(self, color):
         windows = rf"C:\work\{ACCOUNT}\out.yaml"
@@ -439,6 +720,119 @@ class TestPatterns:
         path = rf"C:\{folder}\{ACCOUNT}\x"
         assert scrub(f"see {path}", Counter()) == "see <local-path>"
 
+    @pytest.mark.parametrize(
+        "escape",
+        [
+            r"\n",
+            r"\b",
+            r"\f",
+            r"\v",
+            r"\0",
+            r"\L",
+            r"\xa0",
+            r"\u2192",
+            r"\ufeff",
+            r"\ud83d\ude00",
+            r"\302\240",
+            r"\U0001f512",
+            "%22",
+        ],
+    )
+    def test_escape_does_not_hide_other_paths_or_a_key(self, escape):
+        for path in (f"/scratch/{PERSON}/a", rf"C:\work\{PERSON}\a", f"~/{PERSON}/a/b"):
+            cleaned = scrub(f"failed: {escape}{path} now", Counter())
+            assert PERSON not in cleaned
+        found = privacy_violations({"note": f"failed: {escape}{API_KEY}"}, ())
+        assert found == ["auth_material:api_key"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            r"7 U.S.C. \xa7\xa7 2011; \xa7/a/b/c",
+            r"fami\xc3\xa6/bolig/x/y",
+            r"b\303\270/bolig/x/y",
+            "https://law.example.org/title%29/b/c/d",
+            "https://law.example.org/a%20b/c/d/e",
+        ],
+    )
+    def test_escaped_letter_belongs_to_its_word(self, text):
+        assert scrub(text, Counter()) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            f"cc -I/home/{PERSON}/proj/include x.c",
+            f"['ld', '-L/Users/{PERSON}/lib']",
+            f"open /mnt/c/Users/Ann {PERSON}/My Files/a.txt failed",
+            f"open /System/Volumes/Data/Users/Ann {PERSON}/a.txt failed",
+            f"open /scratch/home/Ann {PERSON}/a.txt failed",
+            rf"wrote log_C:\work\{PERSON}\x.txt",
+            f"wrote log_C:/work/{PERSON}/x.txt",
+        ],
+    )
+    def test_path_with_the_name_of_another_person_is_replaced(self, text):
+        assert PERSON not in scrub(text, Counter())
+
+    @pytest.mark.parametrize(
+        "text",
+        ["vitamin-A/home/care", "nursing/home/care", "rate_a:/b", "us:/a"],
+    )
+    def test_text_that_only_looks_like_a_path_is_kept(self, text):
+        assert scrub(text, Counter()) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            r"Schedule A:\nIncome\nExpenses",
+            r"Class B:\r\nSpouse\r\nChild",
+            r"Option a:\nincome\nexpenses\nall other amounts.",
+            r"if amount_b:\nincome\nexpenses",
+            r"Class A:\nincome (7 CFR 273.9)\nassets under 7 U.S.C. 2014, i.e. cash",
+        ],
+    )
+    def test_heading_before_an_escaped_line_break_is_not_a_drive(self, text):
+        assert scrub(f'summary: "{text}"', Counter()) == f'summary: "{text}"'
+
+        module = f'summary: "{text}"\nother: "Part c:\\nnew\\ttable"\n'
+        row = sent_row(failed_run(rulespec_content=module))
+        assert row["rulespec_content"] == module
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            rf"C:\new\{PERSON}\x",
+            rf"C:\nina\notes\{PERSON}.txt",
+            rf"C:\nina\n{PERSON}.txt",
+            rf"C:\b\{PERSON}\x",
+            rf"A:\nC:\work\{PERSON}\x",
+        ],
+    )
+    def test_drive_path_beside_such_an_escape_is_replaced(self, path):
+        assert PERSON not in scrub(f'see "{path}"', Counter())
+
+    def test_drive_path_after_an_escape_empties_a_module(self):
+        module = rf'summary: "Schedule A:\nC:\work\{PERSON}\x"'
+
+        row = sent_row(failed_run(rulespec_content=module))
+
+        assert row["rulespec_content"] == ""
+        assert held_back(row) == {"rulespec_content": ["local_path"]}
+
+    def test_chain_of_addresses_ends_after_a_few_looks(self):
+        # Each replacement makes only the next address readable.
+        chain = ("1" + "x" * 62 + "@b.co") * 200
+
+        counts: Counter = Counter()
+        cleaned = scrub(chain, counts)
+
+        assert counts["email"] < 10
+        assert "email" in privacy_violations({"note": cleaned}, ())
+        row = sent_row(failed_run(chain))
+        assert row["note"] == "<withheld: email>"
+        # A text that settles is sent.
+        text = f"{'1' + 'x' * 62}@b.co7{ADDRESS} at {PATH}"
+        assert scrub(text, Counter()).endswith("<email> at <local-path>")
+
     @pytest.mark.parametrize("prefix", KEY_PREFIXES)
     @pytest.mark.parametrize(
         "body",
@@ -454,13 +848,58 @@ class TestPatterns:
         text = f"refused: {prefix}{body}"
         assert privacy_violations({"note": text}, ()) == ["auth_material:api_key"]
 
-    @pytest.mark.parametrize("prefix", KEY_PREFIXES)
+    @pytest.mark.parametrize("prefix", NAME_PREFIXES)
     @pytest.mark.parametrize(
         "words",
         ["telecommunications-service-credit-2025", "chapter_12_section_4_20250101"],
     )
     def test_name_that_starts_like_a_key_is_kept(self, prefix, words):
         text = f"rule {prefix}{words}.yaml"
+        assert privacy_violations({"note": text}, ()) == []
+
+    @pytest.mark.parametrize("prefix", ["sk" + "_prod_", "sk" + "_dev_"])
+    def test_key_after_one_short_word_is_held_back(self, prefix):
+        found = privacy_violations({"note": f"refused: {prefix}{'Ab3xY9' * 4}"}, ())
+        assert found == ["auth_material:api_key"]
+
+    @pytest.mark.parametrize("prefix", ["sk" + "_live_", "sk" + "_test_"])
+    def test_words_after_a_stripe_prefix_are_a_key(self, prefix):
+        found = privacy_violations({"note": f"{prefix}our-company-proxy-master"}, ())
+        assert found == ["auth_material:api_key"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            f"db-tool --{PASSWORD} {SECRET} --host h",
+            f"db-tool --{PASSWORD}={SECRET}",
+            f"tool --api-key {SECRET} go",
+            f"tool --token {SECRET}",
+            f"tool --github-token '{SECRET}'",
+            f"tool --secret {SECRET}",
+            f"tool --token the-{SECRET}",
+            f"Command '['tool', '--{PASSWORD}', '{SECRET}']' returned 1",
+            f'["tool", "--token", "{SECRET}"]',
+            rf"{{\"args\": [\"--api-key\", \"{SECRET}\"]}}",
+        ],
+    )
+    def test_value_of_a_flag_is_held_back(self, text):
+        found = privacy_violations({"note": text}, ())
+        assert found == ["auth_material:credential_field"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "--token is required",
+            "argument --token: expected one argument",
+            f"usage: tool [--{PASSWORD} PASSWORD] [--api-key API_KEY] [--token TOKEN]",
+            "use --secret or --token to set it",
+            "--max-tokens 64000",
+            "tool --token $GH_TOKEN",
+            "tool --token --verbose",
+            "['--token', '--verbose']",
+        ],
+    )
+    def test_flag_without_a_value_is_kept(self, text):
         assert privacy_violations({"note": text}, ()) == []
 
     @pytest.mark.parametrize(
@@ -486,6 +925,23 @@ class TestPatterns:
             ),
             ("tok" + "en: " + "a1b2" * 5, "token_field"),
             ("GITHUB_TOK" + "EN=" + "a1b2" * 5, "token_field"),
+            (
+                "https://files.example.org/x?X-Goog-" + "Signature=" + "3f9a" * 16,
+                "credential_field",
+            ),
+            (
+                "https://files.example.org/x?X-Amz-" + "Security-Token=ab%2Fcd",
+                "credential_field",
+            ),
+            ("signing" + "_key: " + "a1b2" * 5, "credential_field"),
+            ("SIGNING" + "_KEY_B64=" + "a1b2" * 5, "credential_field"),
+            ("private" + '_key = "' + "a1b2" * 5 + '"', "credential_field"),
+            ("GH_access" + "_token " + "a1b2" * 5, "token_field"),
+            ("tok" + "en: v1:" + "a1b2" * 5, "token_field"),
+            ("tok" + "en=2025-01-" + "a1b2" * 5, "token_field"),
+            ("redis://:" + SECRET + "@cache.example.org:6379", "url_credential"),
+            ("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----", "private_key"),
+            ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "private_key"),
         ],
     )
     def test_credential_shape_is_held_back(self, text, kind):
@@ -501,6 +957,13 @@ class TestPatterns:
             "https://files.example.org/x?X-Amz-Date=20250101",
             "https://hooks.slack.com/docs",
             "unexpected token: amount_2025_threshold_joint",
+            "public_key: a1b2c3d4e5f6a7b8c9d0",
+            "signing_key_id: release-2025 private_key_name: release",
+            "https://files.example.org/x?X-Goog-Date=20250101",
+            "https://files.example.org:8443/x and me@work",
+            "unexpected token: us-il:policies/dhs/csmm/16981#limit_2025",
+            "unexpected token: 2025-01-01T10:00:00Z in line 4",
+            "-----BEGIN PUBLIC KEY-----",
         ],
     )
     def test_text_beside_a_credential_shape_is_kept(self, text):

@@ -22,6 +22,7 @@ from axiom_encode.harness.encoding_db import (
     IterationError,
     TokenUsage,
 )
+from axiom_encode.harness.evals import summarize_validation_failures
 from axiom_encode.local_run_sync import (
     EMAIL_PLACEHOLDER,
     PATH_PLACEHOLDER,
@@ -727,6 +728,17 @@ class TestPrivacy:
         assert notice["fields"] == result.withheld[0]["fields"]
         assert "omebody" not in json.dumps([result.summary(), result.rows])
 
+    def test_class_made_from_a_private_message_is_not_sent(self, tmp_path):
+        message = "login failed, pass" + "word: hunterwombat"
+        run = encoder_run(message=message)
+        run.outcome.update(summarize_validation_failures([("ci", [message])]))
+        run_dir = make_run_folder(tmp_path, [attempt_row()], [run])
+
+        [row] = plan(run_dir).rows
+
+        assert "hunterwombat" not in json.dumps(row)
+        assert row["outcome"]["validation_failure_counts"] == {"ci:unclassified": 1}
+
     @pytest.mark.parametrize(
         ("message", "kind"),
         [
@@ -881,6 +893,20 @@ class TestCommand:
         assert {"field": "note", "kinds": ["auth_material:bearer"]} in entry["fields"]
         sent = json.dumps(client.upserts[0][2])
         assert private not in captured.out + captured.err + sent
+
+    def test_dry_run_with_withheld_text_exits_0(self, tmp_path, monkeypatch, capsys):
+        private = "Bearer " + "a1" * 15
+        run_dir = make_run_folder(
+            tmp_path, [attempt_row()], [encoder_run(message=private)]
+        )
+        monkeypatch.setattr(local_run_sync, "machine_sensitive_tokens", frozenset)
+
+        assert main(["--dry-run", str(run_dir)]) == 0
+
+        captured = capsys.readouterr()
+        summary = json.loads(captured.out.splitlines()[-1])["summary"]
+        assert len(summary["withheld_text"]) == 1
+        assert private not in captured.out + captured.err
 
     def test_a_mode_is_required(self, tmp_path):
         with pytest.raises(SystemExit):

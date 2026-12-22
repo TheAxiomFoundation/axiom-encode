@@ -34,6 +34,7 @@ from .telemetry_privacy import (
     privacy_violations,
     scrub,
     scrub_or_withhold,
+    without_message_words,
 )
 
 ENCODINGS_SCHEMA = "encodings"
@@ -337,14 +338,17 @@ def publishable_run_row(
     a finding is refused. A run row is not, because the dashboard and the run
     count need it: the text with the finding is replaced by the kinds of the
     finding, and ``outcome.withheld_text`` lists the fields. A row with nothing
-    private in it comes back unchanged, except that its note is cut to length.
+    private in it comes back unchanged, except that its note is cut to length and a
+    class with words that the row does not show is replaced.
     """
     withheld: dict[str, list[str]] = {}
     counts = Counter() if counts is None else counts
-    clean = dict(row)
+    tokens = frozenset(sensitive_tokens)
+    # First, while the messages still say what a class was made from.
+    clean = without_message_words(row, tokens)
     if "file_path" in clean:
         clean["file_path"] = _publishable_file_path(clean["file_path"], counts)
-    clean = scrub_or_withhold(clean, frozenset(sensitive_tokens), counts, withheld)
+    clean = scrub_or_withhold(clean, tokens, counts, withheld)
     if clean.get("id") != row.get("id"):
         # The id is the key of the table: one text for every such run would put
         # them all on one row.
@@ -810,11 +814,29 @@ def _session_label(session_id: str, tokens: frozenset[str]) -> str:
     return session_id
 
 
+def _without_message_words(content: object, tokens: frozenset[str]) -> object:
+    """The outcome that an encode stores in an event, without the classes that were
+    made from a message the scrub changes. Any other content comes back as it is."""
+    if not isinstance(content, str) or '"message_class"' not in content:
+        return content
+    try:
+        outcome = json.loads(content)
+    except (ValueError, RecursionError):
+        return content
+    safe = without_message_words(outcome, tokens)
+    if safe == outcome:
+        return content  # As it was stored, to the byte.
+    # The layout in which the encoder stores it.
+    return json.dumps(safe, indent=2, sort_keys=True)
+
+
 def _check_session_row(row: dict, tokens: frozenset[str], violations: set[str]) -> dict:
     # Before the scrub: it can take half of a credential away.
     violations.update(auth_material_in(row))
     if "cwd" in row:
         row["cwd"] = None  # Clear any path stored by an earlier upload.
+    if "content" in row:
+        row["content"] = _without_message_words(row["content"], tokens)
     cleaned = scrub(row, Counter())
     # Refuse rather than rewriting a key or timestamp on replay.
     for key in ("id", "session_id", "timestamp", "started_at", "ended_at"):
