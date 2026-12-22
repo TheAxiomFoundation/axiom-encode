@@ -32145,28 +32145,45 @@ def _companion_test_issues(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                 )
             )
+            unique = (
+                sum(
+                    1
+                    for occurrence in extract_numeric_occurrences(branch.text)
+                    if float(occurrence.value) == float(boundary.value)
+                )
+                == 1
+            )
+            covering = tuple(
+                sorted(_rules_covering_branch(branch, principal_rule_paths))
+            )
             if count_where_witnesses(
                 float(boundary.value),
                 count_source[0],
                 source_polarity=count_source[1],
-                boundary_value_is_unique=(
-                    sum(
-                        1
-                        for occurrence in extract_numeric_occurrences(branch.text)
-                        if float(occurrence.value) == float(boundary.value)
-                    )
-                    == 1
-                ),
+                boundary_value_is_unique=unique,
                 declared_input_names=frozenset(declared_input_names),
-                covering_rule_names=tuple(
-                    sorted(_rules_covering_branch(branch, principal_rule_paths))
-                ),
+                covering_rule_names=covering,
                 principal_rules=principal_rules,
                 parameter_rules=parameter_rules,
                 asserted_by_rule=asserted_by_rule,
                 parse=_parse_formula_expression,
                 key_names=_input_key_names,
                 case_period=_normalized_case_period,
+            ):
+                continue
+            from .imported_existence_witness import witnesses as existence_witnesses
+
+            if existence_witnesses(
+                float(boundary.value),
+                *count_source,
+                unique,
+                text=branch.text,
+                covering=covering,
+                rules=local_rules or {},
+                inputs=declared_input_names,
+                cases=asserted_by_rule,
+                extract=extract_numeric_occurrences,
+                citation=corpus_citation_path,
             ):
                 continue
         if not _rules_covering_branch(branch, principal_rule_paths) and (
@@ -32233,6 +32250,8 @@ def _companion_test_issues(
                 )
             )
     if missing_boundaries:
+        from .imported_existence_witness import repair_hint
+
         assert first_missing_boundary is not None
         subject_branch, subject_boundary = first_missing_boundary
         rendered = ", ".join(
@@ -32250,6 +32269,12 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                     numeric_input_names=numeric_input_names,
                     corpus_citation_path=corpus_citation_path,
+                )
+                + repair_hint(
+                    missing_boundaries,
+                    principal_rule_paths,
+                    principal_rules,
+                    floor_imported_exports,
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),

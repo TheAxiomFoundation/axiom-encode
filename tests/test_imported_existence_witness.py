@@ -1,0 +1,250 @@
+"""Synthetic test-made modules, never encoder outputs, with a USDA page excerpt."""
+
+import pytest
+import yaml
+
+from tests.test_witness_through_derived_and_imported import (
+    BOUNDARY,
+    EXPORT,
+    IMPORT_URI,
+    PROVIDER_MODULE,
+    _binding,
+    _checks,
+    _consumer,
+    _provider,
+    _row,
+)
+
+FIRST = (
+    "Households with at least one member who is age 60 or older or is disabled* $4,750"
+)
+OTHER = "All other households $3,000"
+PAGE = (
+    f"Household Type Maximum Amount {FIRST} {OTHER} *The asset limit for elderly "
+    "or disabled households also serves as the threshold for substantial lottery or gambling winnings."
+)
+CITATION = "us/guidance/synthetic/page-7"
+COUNT = "count_where(member_of_household, member_receives_cash_aid)"
+SELECT = f"if {EXPORT}: high else: low"
+ROWS = f"{PROVIDER_MODULE}#relation.member_of_household"
+
+
+def rule(name, formula, excerpt, kind="parameter"):
+    atom = dict(
+        path="versions[0].formula",
+        kind="parameter" if kind == "parameter" else "condition",
+        source=dict(corpus_citation_path=CITATION, excerpt=excerpt),
+    )
+    return dict(
+        name=name,
+        kind=kind,
+        entity="Household",
+        period="Month",
+        dtype="Judgment" if formula == EXPORT else "Money",
+        metadata=dict(proof=dict(atoms=[atom])),
+        versions=[dict(effective_from="2026-01-01", formula=formula)],
+    )
+
+
+def checks(
+    *,
+    source=PAGE,
+    formula=SELECT,
+    excerpts=(FIRST, OTHER),
+    expression=COUNT + " > 0",
+    extra="",
+    proof=True,
+    wrong=False,
+    yes=(True,),
+    no=(False,),
+    period="2026-10",
+    changed=False,
+    direct=False,
+    same=False,
+    reverse=False,
+    predicate=None,
+    start="2026-01-01",
+):
+    provider = _provider(expression, extra=extra)
+    if predicate:
+        payload = yaml.safe_load(provider)
+        member = dict(
+            payload["rules"][-1],
+            name="qualifies",
+            entity="Person",
+            versions=[dict(effective_from="2026-01-01", formula=predicate)],
+        )
+        payload["rules"].append(member)
+        provider = yaml.safe_dump(payload).replace(
+            COUNT, "count_where(member_of_household, qualifies)"
+        )
+    binding = _binding(provider)
+    result = rule("result", formula, source, "derived")
+    result["versions"][0]["effective_from"] = start
+    if proof:
+        identity = dict(
+            target=IMPORT_URI,
+            output=EXPORT,
+            hash="sha256:" + ("0" * 64 if wrong else binding.content_sha256),
+        )
+        result["metadata"]["proof"]["atoms"].append(
+            {"kind": "import", "path": "versions[0].formula", "import": identity}
+        )
+    module = dict(
+        format="rulespec/v1",
+        imports=[IMPORT_URI],
+        module=dict(source_verification=dict(corpus_citation_path=CITATION)),
+        rules=[
+            rule("high", "4750", excerpts[0]),
+            rule("low", "3000", excerpts[1]),
+            result,
+        ],
+    )
+    cases = []
+    for holds, rows in [(True, yes), (False, no)]:
+        inputs = {EXPORT: holds} if direct else {ROWS: [_row(v) for v in rows]}
+        if direct == "also":
+            inputs = {EXPORT: True, ROWS: [_row(v) for v in rows]}
+        if changed and holds:
+            inputs["other"] = 42
+        values = ("not_holds", "holds") if formula == EXPORT else (3000, 4750)
+        cases.append(
+            dict(
+                name=str(holds),
+                period="2026-10" if holds else period,
+                input=inputs,
+                output={"result": values[(holds != reverse) or same]},
+            )
+        )
+    return _checks(
+        yaml.safe_dump(module),
+        cases,
+        source=source,
+        citation=CITATION,
+        bindings=(binding,),
+    )
+
+
+def test_page():
+    assert BOUNDARY not in checks()
+
+
+@pytest.mark.parametrize(
+    "expression", [COUNT + " >= 1", "0 < " + COUNT, "1 <= " + COUNT]
+)
+def test_judgment(expression):
+    assert BOUNDARY not in checks(formula=EXPORT, expression=expression)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(formula=f"if {EXPORT}: low else: high", reverse=True),
+        dict(excerpts=(OTHER, FIRST)),
+        dict(excerpts=(PAGE, OTHER)),
+        dict(excerpts=(FIRST, PAGE)),
+        dict(proof=False),
+        dict(wrong=True),
+        dict(extra="imports: [other]\n"),
+        dict(expression=COUNT + " > 1"),
+        dict(expression=COUNT + " >= 2"),
+        dict(expression=COUNT + " == 1"),
+        dict(expression="len(member_of_household) > 0"),
+        dict(expression=COUNT + " > 0 and true"),
+        dict(changed=True),
+        dict(period="2026-11"),
+        dict(yes=(True, True)),
+        dict(no=()),
+        dict(direct=True),
+        dict(same=True),
+        dict(direct="also"),
+        dict(start="2027-01-01"),
+        dict(predicate="member_receives_cash_aid >= 1", yes=(2,), no=(0,)),
+        dict(formula=f"not {EXPORT}"),
+        dict(formula=f"if {EXPORT}: 4750 else: low"),
+        dict(formula=f"if {EXPORT} and true: high else: low"),
+    ],
+    ids="swap excerpts both-high both-low proof hash imports gt ge eq len joined input period two empty direct same override future predicate negated literal conjunction".split(),
+)
+def test_refused(change):
+    assert BOUNDARY in checks(**change)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "more than one",
+        "at least two",
+        "no more than one",
+        "unless at least one",
+        "at least one member and one",
+    ],
+)
+def test_source(phrase):
+    first = FIRST.replace("at least one", phrase)
+    assert BOUNDARY in checks(
+        source=PAGE.replace(FIRST, first), formula=EXPORT, excerpts=(first, OTHER)
+    )
+
+
+def test_bare_one_has_no_interval():
+    from axiom_encode.harness import source_completeness as sc
+    from axiom_encode.harness.imported_existence_witness import eligible
+    from axiom_encode.harness.validator_pipeline import (
+        extract_typed_numeric_occurrences_from_text as extract,
+    )
+
+    text = "one member"
+    branch = sc.SourceStructureBranch((), "unit", "unit", text, 0, len(text))
+    interval, polarity = sc._source_interval_and_polarity_for_boundary(
+        branch, next(iter(extract(text))), extract_numeric_occurrences=extract
+    )
+    assert not eligible(1, interval, polarity, True, text)
+
+
+def test_member_predicate():
+    assert BOUNDARY not in checks(
+        predicate="member_receives_cash_aid >= 60", yes=(60,), no=(59,)
+    )
+
+
+def test_existing_control():
+    assert not checks(source=OTHER, formula="low")
+
+
+@pytest.mark.parametrize(
+    "expression, inputs",
+    [
+        ("len(member_of_household) > 0", {ROWS: [_row(True)]}),
+        (COUNT + " > 0", {EXPORT: True}),
+    ],
+)
+def test_no_count_even_before_pairing(expression, inputs):
+    from axiom_encode.harness.imported_existence_witness import _count
+    from axiom_encode.harness.imported_judgment_resolution import (
+        imported_judgment_providers,
+    )
+
+    provider = _provider(expression)
+    bound = imported_judgment_providers(
+        yaml.safe_load(_consumer(provider)), [_binding(provider)]
+    )
+    assert _count(bound[EXPORT], dict(period="2026-10", input=inputs)) is None
+
+
+def test_missing_proof_hint(monkeypatch):
+    from axiom_encode.harness import source_completeness as sc
+
+    analyze = sc.analyze_complete_source_unit
+    findings = []
+
+    def capture(*args, **kwargs):
+        result = analyze(*args, **kwargs)
+        findings.extend(str(i) for i in result.issues if i.check == BOUNDARY)
+        return result
+
+    monkeypatch.setattr(sc, "analyze_complete_source_unit", capture)
+    checks(proof=False)
+    assert "import proof on the rule" in findings.pop()
+    checks(source=PAGE.replace("at least one", "at least two"))
+    assert "import proof on the rule" not in findings.pop()

@@ -356,6 +356,17 @@ def resolve_imported_judgment(
 ) -> bool | None:
     """Evaluate the export for this case, or ``None`` when anything is open."""
 
+    return evaluate_imported_judgment(provider, case, {}, {})
+
+
+def evaluate_imported_judgment(
+    provider: ImportedJudgmentProvider,
+    case: Mapping[str, Any],
+    expressions: dict[str, ast.expr],
+    counts: dict[ast.Call, int],
+) -> bool | None:
+    """Record reached expressions and counts, usable only on success."""
+
     from .source_completeness import (
         _UNRESOLVED_CONDITION_VALUE,
         _evaluate_rulespec_formula,
@@ -401,6 +412,7 @@ def resolve_imported_judgment(
         expression = _parse_formula_expression(text) if text is not None else None
         if expression is None:
             raise _Unresolved
+        expressions[name] = expression
         environment: dict[str, Any] = {}
         calls: dict[int, str] = {}
         skipped: set[int] = set()
@@ -439,6 +451,7 @@ def resolve_imported_judgment(
                     if held is None:
                         raise _Unresolved
                     result += int(held)
+                counts[node] = result
             placeholder = f"resolved_call_{len(calls)}"
             while placeholder in reserved:
                 placeholder += "_"
