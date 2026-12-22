@@ -1,30 +1,37 @@
-"""Prove a lower bound of one through a scoped imported Judgment.
+"""Prove "at least one" through an imported count, for reviewed source texts.
 
 "Households with at least one member who ... $4,750 All other households $3,000"
 states the limit 1. A module that imports the statute's own count,
 ``count_where(R, P) > 0``, answers it with ``if J: X else: Y`` and two cases that
-differ only in the member list. All of these must hold:
+differ only in the member list.
 
-* The text states an included lower bound of one, once. Its sentence has no
-  exception language, and no negative word stands before the number.
-* The noun after the number names what is counted, such as ``member`` for
-  ``member_of_household``: the part of ``R`` before ``_of_``, or the subject of
-  ``P``.
-* ``X`` is the first amount printed after the number and ``Y`` the next one, the
-  sentence prints none before the number, and each parameter's proof quotes its
-  own row.
-* ``J`` is bound by its import proof, and its formula is only that count.
+Which amount belongs to which household, and which statute rule answers the
+condition, are readings of the text. Nothing here makes them: a registry entry
+records them for one source unit and one exact text
+(``docs/reviewed-existence-rows.md``). Without an entry for that text the
+boundary stays missing. With one, all of these must hold:
+
+* The text states the number 1 once, inside the recorded first row.
+* Every rule of the module that names ``J`` is ``if J: X else: Y``. ``X`` and
+  ``Y`` are parameters with the amounts of the first and the other row. One such
+  rule covers the boundary.
+* ``J`` is the recorded rule, bound by its import proof, and its formula is only
+  a count above zero.
 * Two cases of one period differ only in the rows of ``R``. One holds exactly
   one qualifying member, the other at least one member and none that qualifies.
-  They assert ``X`` and ``Y``.
-
-Whether the imported rule tests the condition that the text states is not
-checked here, as it is not for a count in the module's own rules.
+  They assert ``X`` and ``Y``, for every such rule.
 """
 
 import ast
+import hashlib
+import json
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
+from functools import lru_cache
+from importlib.resources import files
 
 from . import source_completeness as sc
 from .count_where_witness import _count_comparisons, _output_value, _version_texts
@@ -33,67 +40,140 @@ from .imported_judgment_resolution import (
     scoped_imported_judgment_providers,
 )
 
+REGISTRY_PATH = "data/reviewed_existence_rows.jsonl"
 _NAME = r"([A-Za-z_]\w*)"
 _SELECTOR = re.compile(rf"if\s+{_NAME}\s*:\s*{_NAME}\s+else\s*:\s*{_NAME}")
-_NEGATIVE = re.compile(
-    r"\b(?:no|not|none|nor|neither|never|without|cannot|lacks?|lacking|"
-    r"exclud\w+|other\s+than|\w+n['\u2019]t)\b",
-    re.IGNORECASE,
-)
-_FUNCTION_WORDS = frozenset(
-    "a an and are as at by for from has have in is of on or such that the to "
-    "which who whom whose with".split()
-)
-_PREDICATE_VERBS = frozenset("are has have is meets receives was were".split())
-_CURRENCY = "$\u20ac\u00a3"
+_AMOUNT = re.compile(r"\d+(?:\.\d+)?")
+_TARGET = re.compile(r"[a-z]{2}(?:-[a-z]+)*:[\w./-]+#[A-Za-z_]\w*")
 
 
-def _sentence(text, position):
-    """The start and end of the sentence around ``position``.
+def _fields(value, names, where):
+    if not isinstance(value, Mapping) or set(value) != set(names):
+        raise ValueError(f"{where} has missing or unknown fields")
+    return value
 
-    A mark that may belong to an abbreviation ends none, and neither does a
-    line break or a semicolon, so an "unless" before a list still counts.
-    """
 
-    ends = [
-        match.start()
-        for match in re.finditer(r"[.!?]", text)
-        if sc._excepted_item_sentence_ends_at(text, match.start())
-    ]
-    return (
-        max((end + 1 for end in ends if end < position), default=0),
-        min((end for end in ends if end >= position), default=len(text)),
+def _line(value, where):
+    if not isinstance(value, str) or not value.strip() or len(value.splitlines()) != 1:
+        raise ValueError(f"{where} must be one nonblank line")
+    return value
+
+
+@dataclass(frozen=True)
+class Row:
+    """A printed row at an exact character offset, and its amount."""
+
+    start: int
+    text: str
+    amount: str
+
+    @classmethod
+    def from_mapping(cls, value, where):
+        _fields(value, cls.__dataclass_fields__, where)
+        if type(value["start"]) is not int or value["start"] < 0:
+            raise ValueError(f"{where}.start must be an integer >= 0")
+        _line(value["text"], f"{where}.text")
+        if not isinstance(value["amount"], str) or not _AMOUNT.fullmatch(
+            value["amount"]
+        ):
+            raise ValueError(f"{where}.amount must be a plain decimal string")
+        return cls(**value)
+
+    @property
+    def end(self):
+        return self.start + len(self.text)
+
+
+@dataclass(frozen=True)
+class ReviewedExistenceRows:
+    citation_path: str
+    source_text_sha256: str
+    first_row: Row
+    other_row: Row
+    imported_judgment: str
+    reason: str
+    not_examined: str
+    reviewer: str
+    reviewed_at: str
+
+    @classmethod
+    def from_mapping(cls, value):
+        data = dict(_fields(value, cls.__dataclass_fields__, "entry"))
+        for name in (
+            "citation_path",
+            "reason",
+            "not_examined",
+            "reviewer",
+            "reviewed_at",
+        ):
+            _line(data[name], name)
+        if not re.fullmatch(r"[0-9a-f]{64}", str(data["source_text_sha256"])):
+            raise ValueError("source_text_sha256 must be a lowercase sha256")
+        if not _TARGET.fullmatch(str(data["imported_judgment"])):
+            raise ValueError("imported_judgment must be <jurisdiction>:<module>#<rule>")
+        if date.fromisoformat(data["reviewed_at"]).isoformat() != data["reviewed_at"]:
+            raise ValueError("reviewed_at must have the form YYYY-MM-DD")
+        for name in ("first_row", "other_row"):
+            data[name] = Row.from_mapping(data[name], name)
+        first, other = data["first_row"], data["other_row"]
+        if first.start < other.end and other.start < first.end:
+            raise ValueError("the two rows overlap")
+        return cls(**data)
+
+    def matches(self, citation, text):
+        return (
+            citation == self.citation_path
+            and hashlib.sha256(text.encode()).hexdigest() == self.source_text_sha256
+            and all(
+                text[row.start : row.end] == row.text
+                for row in (self.first_row, self.other_row)
+            )
+        )
+
+
+def _without_duplicate_keys(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a registry line repeats a JSON key")
+    return dict(pairs)
+
+
+def parse_entries(raw):
+    """Parse registry text. A malformed or duplicate entry is an error."""
+
+    entries = tuple(
+        ReviewedExistenceRows.from_mapping(
+            json.loads(line, object_pairs_hook=_without_duplicate_keys)
+        )
+        for line in raw.splitlines()
+        if line
+    )
+    keys = {(entry.citation_path, entry.source_text_sha256) for entry in entries}
+    if len(keys) != len(entries):
+        raise ValueError("two entries for one text")
+    return entries
+
+
+@lru_cache(maxsize=1)
+def load_entries():
+    return parse_entries(
+        files("axiom_encode.harness")
+        .joinpath(REGISTRY_PATH)
+        .read_text(encoding="utf-8")
     )
 
 
-def _only_one(text, extract):
-    """Where the text states its only 1, or None.
+def _entry(value, citation, text, extract):
+    """The entry for this exact text when the boundary is its only 1, or None."""
 
-    A boundary's own offsets count in a copy of the text without its page
-    numbers. The extractor's count in the text itself.
-    """
-
+    if value != 1 or not citation:
+        return None
+    entry = next((e for e in load_entries() if e.matches(citation, text)), None)
+    if entry is None:
+        return None
     ones = [n.start for n in extract(text) if n.value == 1]
-    return ones[0] if len(ones) == 1 else None
-
-
-def eligible(value, interval, polarity, unique, text, position):
-    if not (
-        value == 1
-        and unique
-        and polarity >= 0
-        and interval is not None
-        and interval.lower is not None
-        and interval.lower.value == 1
-        and interval.lower_inclusive
-        and interval.upper is None
-    ):
-        return False
-    start, end = _sentence(text, position)
-    return not (
-        sc._EXCEPTION_LANGUAGE.search(text, start, end)
-        or _NEGATIVE.search(text, start, position)
-    )
+    if len(ones) != 1 or not entry.first_row.start <= ones[0] < entry.first_row.end:
+        return None
+    return entry
 
 
 def _dated(rule):
@@ -133,212 +213,104 @@ def _count(provider, case):
         for node in ast.walk(body)
     ):
         return None
-    relation, predicate = (argument.id for argument in call.args)
-    key = f"{next(iter(provider.module_keys))}#relation.{relation}"
+    key = f"{next(iter(provider.module_keys))}#relation.{call.args[0].id}"
     if not case["input"].get(key):
         return None
-    return key, counts[call], relation.lower(), predicate.lower().split("_")
+    return key, counts[call]
 
 
-def _names_the_count(text, position, relation, predicate):
-    """Whether the noun after the number is the kind of row that is counted.
+def _amount(rule, case):
+    if not rule or rule.get("kind") != "parameter" or not _dated(rule):
+        return None
+    formula = (sc._rule_formula_text_for_case(rule, case) or "").strip()
+    return Decimal(formula) if _AMOUNT.fullmatch(formula) else None
 
-    Adjectives may come first. Two joined ones must both be words of the
-    predicate's name, so "one month and a member" names no count.
-    """
 
-    kinds = set(relation.split("_of_")[0].split("_"))
-    verb = next((i for i, w in enumerate(predicate) if w in _PREDICATE_VERBS), 0)
-    kinds.update(predicate[:verb])
-    after = re.sub(r"\A\w+", "", text[position : position + 120])
-    adjectives = []
-    for word in re.findall(r"[^\W_]+|[^\w\s-]", after)[:6]:
-        word = word.lower()
-        if word in kinds:
+def _proven(name, names, entry, provider, rules, cases):
+    """Whether two cases of the rule prove both rows."""
+
+    rule, judgment = rules[name], provider.export_name
+    expected = [Decimal(entry.other_row.amount), Decimal(entry.first_row.amount)]
+    seen = []
+    for case in cases.get(name, ()):
+        if (
+            not sc._is_iso_calendar_date(sc._normalized_case_period(case))
+            or sc._rule_formula_text_for_case(rule, case) is None
+            or [_amount(rules.get(n), case) for n in reversed(names)] != expected
+        ):
+            continue
+        result = _count(provider, case)
+        if result is None or result[1] not in (0, 1):
+            continue
+        key, count = result
+        rest = {k: v for k, v in case["input"].items() if k != key}
+        if any(judgment in sc._input_key_names(k) for k in rest):
+            continue
+        found, actual = _output_value(case, name)
+        if not found or sc._rulespec_runtime_decimal(actual) != expected[count]:
+            continue
+        # Python equality alone equates a Boolean input with 0 or 1.
+        context = (case["period"], key, {k: repr(v) for k, v in rest.items()})
+        if (1 - count, context) in seen:
             return True
-        if word in {"and", "or", ","}:
-            if not all(adjective in predicate for adjective in adjectives):
-                return False
-        elif word in _FUNCTION_WORDS or not word.isalpha():
-            return False
-        else:
-            adjectives.append(word)
+        seen.append((count, context))
     return False
 
 
-def _printed_amounts(text, position, extract):
-    """The two amounts printed next after the number, as decimals.
-
-    When a currency mark follows the number at all, only marked amounts count,
-    so an age in the condition is no amount. An amount before the number in the
-    same sentence may belong to it, so then there are none.
-    """
-
-    numbers = sorted(extract(text), key=lambda n: n.start)
-    marked = [
-        n
-        for n in numbers
-        if text[n.start] in _CURRENCY
-        or text[: n.start].rstrip(" ")[-1:] in tuple(_CURRENCY)
-    ]
-    if any(n.start > position for n in marked):
-        numbers = marked
-    start, _ = _sentence(text, position)
-    if any(start <= n.start < position for n in numbers):
-        return []
-    return [Decimal(str(n.value)) for n in numbers if n.start > position][:2]
-
-
-def _amounts(names, rules, case, text, extract, citation, printed):
-    values, evidence = [], []
-    for name in names:
-        rule = rules.get(name)
-        if not rule or rule.get("kind") != "parameter" or not _dated(rule):
-            return None
-        formula = sc._rule_formula_text_for_case(rule, case)
-        if not formula or not re.fullmatch(r"\d+(?:\.\d+)?", formula.strip()):
-            return None
-        values.append(Decimal(formula))
-        evidence.append(
-            [
-                (
-                    path == citation and excerpt in text,
-                    [Decimal(str(n.value)) for n in extract(excerpt)],
-                )
-                for path, excerpt in sc._rule_source_excerpts(rule)
-            ]
-        )
-    x, y = values
-    first, other = evidence
+def witnesses(value, *, text, covering, rules, inputs, cases, extract, citation):
+    entry = _entry(value, citation, text, extract)
+    if entry is None:
+        return False
+    module, _, judgment = entry.imported_judgment.partition("#")
+    provider = scoped_imported_judgment_providers().get(judgment)
     if (
-        [x, y] == printed
-        and any(
-            in_text and nums.count(1) == 1 and x in nums and y not in nums
-            for in_text, nums in first
-        )
-        and not any(1 in nums for _, nums in other)
-        and any(in_text and y in nums and x not in nums for in_text, nums in other)
-    ):
-        return y, x
-    return None
-
-
-def witnesses(
-    value,
-    interval,
-    polarity,
-    unique,
-    *,
-    text,
-    covering,
-    rules,
-    inputs,
-    cases,
-    extract,
-    citation,
-):
-    providers = scoped_imported_judgment_providers()
-    if not providers or value != 1:
-        return False
-    position = _only_one(text, extract)
-    if position is None or not eligible(
-        value, interval, polarity, unique, text, position
+        provider is None
+        or module not in provider.module_keys
+        or judgment in rules
+        or judgment in inputs
     ):
         return False
-    printed = _printed_amounts(text, position, extract)
-    for name in covering:
-        rule = rules.get(name, {})
+    imports = {
+        name: sc._rule_external_imports(rule).get(judgment, set())
+        for name, rule in rules.items()
+    }
+    # A second rule could give the rows the other way round, so each must hold.
+    readers = [
+        name
+        for name, rule in rules.items()
+        if re.search(rf"\b{judgment}\b", str(rule.get("versions")))
+    ]
+    for name in readers:
+        rule = rules[name]
         formulas = _version_texts(rule)
+        match = _SELECTOR.fullmatch(formulas[0]) if formulas else None
         if (
-            rule.get("kind") != "derived"
-            or not formulas
+            not match
+            or match[1] != judgment
+            or rule.get("kind") != "derived"
             or not _dated(rule)
             or len(set(formulas)) != 1
+            or len(imports[name]) != 1
+            or any(other - imports[name] for other in imports.values())
+            or not _proven(name, match.groups()[1:], entry, provider, rules, cases)
         ):
-            continue
-        match = _SELECTOR.fullmatch(formulas[0])
-        if not match:
-            continue
-        judgment, *names = match.groups()
-        provider = providers.get(judgment)
-        if not provider or judgment in rules or judgment in inputs:
-            continue
-        proof = sc._rule_external_imports(rule).get(judgment)
-        if (
-            not proof
-            or len(proof) != 1
-            or any(
-                sc._rule_external_imports(other).get(judgment, set()) - proof
-                for other in rules.values()
+            return False
+    return not set(readers).isdisjoint(covering)
+
+
+def repair_hint(missing, *, text, extract, citation):
+    """Say what the entry for this text asks for, when there is one."""
+
+    for _, boundary in missing:
+        entry = _entry(float(boundary.value), citation, text, extract)
+        if entry is not None:
+            judgment = entry.imported_judgment.partition("#")[2]
+            return (
+                f" For `{entry.first_row.text}`: import `{entry.imported_judgment}` by "
+                f"name, write one rule `if {judgment}: <parameter "
+                f"{entry.first_row.amount}> else: <parameter {entry.other_row.amount}>`"
+                ", put the import proof on that rule, and add two cases of one period "
+                "that differ only in the member list: one with exactly one qualifying "
+                "member, one with members of whom none qualifies."
             )
-        ):
-            continue
-        seen = []
-        for case in cases.get(name, ()):
-            if not sc._is_iso_calendar_date(sc._normalized_case_period(case)):
-                continue
-            if sc._rule_formula_text_for_case(rule, case) is None:
-                continue
-            result = _count(provider, case)
-            if result is None:
-                continue
-            key, count, relation, predicate = result
-            rest = {k: v for k, v in case["input"].items() if k != key}
-            if (
-                count not in (0, 1)
-                or any(judgment in sc._input_key_names(k) for k in rest)
-                or not _names_the_count(text, position, relation, predicate)
-            ):
-                continue
-            expected = _amounts(names, rules, case, text, extract, citation, printed)
-            found, actual = _output_value(case, name)
-            if (
-                not expected
-                or not found
-                or sc._rulespec_runtime_decimal(actual) != expected[count]
-            ):
-                continue
-            # Python equality alone equates a Boolean input with 0 or 1.
-            context = (case["period"], key, {k: repr(v) for k, v in rest.items()})
-            if (1 - count, context) in seen:
-                return True
-            seen.append((count, context))
-    return False
-
-
-def repair_hint(missing, paths, rules, local_names, extract):
-    """Say what this witness needs when the text and a covering rule fit it.
-
-    A module import (``module`` without ``#name``) binds nothing, so the name
-    the rule reads looks like an undeclared input here. The sentence is
-    conditional for that reason.
-    """
-
-    for branch, boundary in missing:
-        if boundary.value != 1 or boundary.has_rate_context:
-            continue
-        position = _only_one(branch.text, extract)
-        if position is None or not eligible(
-            float(boundary.value),
-            *sc._source_interval_and_polarity_for_boundary(
-                branch, boundary, extract_numeric_occurrences=extract
-            ),
-            True,
-            branch.text,
-            position,
-        ):
-            continue
-        for name in sorted(sc._rules_covering_branch(branch, paths)):
-            for formula in _version_texts(rules[name]) or ():
-                match = _SELECTOR.fullmatch(formula)
-                if not match or match[1] in local_names:
-                    continue
-                return (
-                    f" If `{match[1]}` is an imported Judgment that counts members, "
-                    f"import it by name (`<module>#{match[1]}`), put its import proof "
-                    f"on `{name}`, and add two cases that differ only in the member "
-                    "list: one with exactly one qualifying member, one with members "
-                    "of whom none qualifies. Quote only each amount's own row in "
-                    "its proof excerpt."
-                )
     return ""

@@ -32168,24 +32168,22 @@ def _companion_test_issues(
                     extract_numeric_occurrences=extract_numeric_occurrences,
                 )
             )
-            unique = (
-                sum(
-                    1
-                    for occurrence in extract_numeric_occurrences(branch.text)
-                    if float(occurrence.value) == float(boundary.value)
-                )
-                == 1
-            )
-            covering = tuple(
-                sorted(_rules_covering_branch(branch, principal_rule_paths))
-            )
             if count_where_witnesses(
                 float(boundary.value),
                 count_source[0],
                 source_polarity=count_source[1],
-                boundary_value_is_unique=unique,
+                boundary_value_is_unique=(
+                    sum(
+                        1
+                        for occurrence in extract_numeric_occurrences(branch.text)
+                        if float(occurrence.value) == float(boundary.value)
+                    )
+                    == 1
+                ),
                 declared_input_names=frozenset(declared_input_names),
-                covering_rule_names=covering,
+                covering_rule_names=tuple(
+                    sorted(_rules_covering_branch(branch, principal_rule_paths))
+                ),
                 principal_rules=principal_rules,
                 parameter_rules=parameter_rules,
                 asserted_by_rule=asserted_by_rule,
@@ -32198,10 +32196,8 @@ def _companion_test_issues(
 
             if existence_witnesses(
                 float(boundary.value),
-                *count_source,
-                unique,
-                text=branch.text,
-                covering=covering,
+                text=source_text,
+                covering=_rules_covering_branch(branch, principal_rule_paths),
                 rules=local_rules or {},
                 inputs=declared_input_names,
                 cases=asserted_by_rule,
@@ -32295,10 +32291,9 @@ def _companion_test_issues(
                 )
                 + repair_hint(
                     missing_boundaries,
-                    principal_rule_paths,
-                    principal_rules,
-                    {*(local_rules or ()), *declared_input_names},
-                    extract_numeric_occurrences,
+                    text=source_text,
+                    extract=extract_numeric_occurrences,
+                    citation=corpus_citation_path,
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),

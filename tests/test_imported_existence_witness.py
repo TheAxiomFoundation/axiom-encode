@@ -1,13 +1,20 @@
-"""An imported "at least one" rule answers a source-stated lower bound of one.
+"""An imported "at least one" rule answers a reviewed source text.
 
-The modules built here are synthetic and test-made, never encoder outputs. Only
-``real_page`` reads an encoder candidate, from the replay benchmark.
+The modules and the entry ``ENTRY`` built here are synthetic and test-made, never
+encoder outputs or readings of law. Only ``real_page`` reads an encoder
+candidate, from the replay benchmark, and the committed entry.
 """
 
+import hashlib
+import json
+import tomllib
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 import yaml
+
+from axiom_encode.harness import imported_existence_witness as witness
 
 from tests.test_witness_through_derived_and_imported import (
     BOUNDARY,
@@ -33,6 +40,35 @@ CITATION = "us/guidance/synthetic/page-7"
 COUNT = "count_where(member_of_household, member_receives_cash_aid)"
 SELECT = f"if {EXPORT}: high else: low"
 ROWS = f"{PROVIDER_MODULE}#relation.member_of_household"
+
+
+def entry(source=PAGE, citation=CITATION, first=FIRST, other=OTHER, **changes):
+    value = dict(
+        citation_path=citation,
+        source_text_sha256=hashlib.sha256(source.encode()).hexdigest(),
+        first_row=dict(start=source.index(first), text=first, amount="4750"),
+        other_row=dict(start=source.index(other), text=other, amount="3000"),
+        imported_judgment=IMPORT_URI,
+        reason="synthetic",
+        not_examined="synthetic",
+        reviewer="synthetic",
+        reviewed_at="2026-12-22",
+    )
+    return {**value, **changes}
+
+
+@pytest.fixture(autouse=True)
+def entries(monkeypatch):
+    """The committed entries and one for the synthetic page."""
+
+    held = [*witness.load_entries(), parsed(entry())]
+    monkeypatch.setattr(witness, "load_entries", lambda: tuple(held))
+    return held
+
+
+def parsed(value):
+    (result,) = witness.parse_entries(json.dumps(value))
+    return result
 
 
 def rule(name, formula, excerpt, kind="parameter"):
@@ -70,6 +106,8 @@ def checks(
     reverse=False,
     predicate=None,
     start="2026-01-01",
+    second=None,
+    second_proof=True,
 ):
     provider = _provider(expression, extra=extra)
     if predicate:
@@ -85,7 +123,7 @@ def checks(
             COUNT, "count_where(member_of_household, qualifies)"
         )
     binding = _binding(provider)
-    result = rule("result", formula, source, "derived")
+    result = rule("result", formula, source.strip(), "derived")
     result["versions"][0]["effective_from"] = start
     if proof:
         identity = dict(
@@ -96,6 +134,12 @@ def checks(
         result["metadata"]["proof"]["atoms"].append(
             {"kind": "import", "path": "versions[0].formula", "import": identity}
         )
+    rules = [result]
+    if second:
+        other = rule("second", second, source.strip(), "derived")
+        atoms = result["metadata"]["proof"]["atoms"]
+        other["metadata"]["proof"]["atoms"] += atoms[1:] if second_proof else []
+        rules.append(other)
     module = dict(
         format="rulespec/v1",
         imports=[IMPORT_URI],
@@ -103,7 +147,7 @@ def checks(
         rules=[
             rule("high", "4750", excerpts[0]),
             rule("low", "3000", excerpts[1]),
-            result,
+            *rules,
         ],
     )
     cases = []
@@ -119,7 +163,10 @@ def checks(
                 name=str(holds),
                 period="2026-10" if holds else period,
                 input=inputs,
-                output={"result": values[(holds != reverse) or same]},
+                output={
+                    "result": values[(holds != reverse) or same],
+                    **({"second": second_value(second, holds)} if second else {}),
+                },
             )
         )
     return _checks(
@@ -129,6 +176,13 @@ def checks(
         citation=CITATION,
         bindings=(binding,),
     )
+
+
+def second_value(formula, holds):
+    if formula == EXPORT:
+        return "holds" if holds else "not_holds"
+    upside_down = formula.startswith("if not") or formula.endswith("else: high")
+    return 4750 if holds != upside_down else 3000
 
 
 def test_page():
@@ -143,34 +197,9 @@ def test_count_spelling(expression):
 
 
 @pytest.mark.parametrize(
-    "tail",
-    [
-        " Guidance has no force of law, unless a statute expressly says so.",
-        " No other amount applies. The U.S. rule stands, except as noted.",
-    ],
-)
-def test_exception_language_in_another_sentence(tail):
-    assert BOUNDARY not in checks(source=PAGE + tail)
-
-
-def test_page_number_before_the_table():
-    """The boundary is found in a copy of the text without the page number."""
-
-    source = f"Page 7 of 7 {PAGE}"
-    assert BOUNDARY not in checks(source=source)
-    first = FIRST.replace("with ", "without ", 1)
-    assert BOUNDARY in checks(
-        source=source.replace(FIRST, first), excerpts=(first, OTHER)
-    )
-
-
-@pytest.mark.parametrize(
     "change",
     [
         dict(formula=f"if {EXPORT}: low else: high", reverse=True),
-        dict(excerpts=(OTHER, FIRST)),
-        dict(excerpts=(PAGE, OTHER)),
-        dict(excerpts=(FIRST, PAGE)),
         dict(proof=False),
         dict(wrong=True),
         dict(extra="imports: [other]\n"),
@@ -193,127 +222,99 @@ def test_page_number_before_the_table():
         dict(formula=f"if {EXPORT}: 4750 else: low"),
         dict(formula=f"if {EXPORT} and true: high else: low"),
     ],
-    ids="swap excerpts both-high both-low proof hash imports gt ge eq len joined input period two empty direct same override future predicate negated judgment literal conjunction".split(),
+    ids="swap proof hash imports gt ge eq len joined input period two empty direct same override future predicate negated judgment literal conjunction".split(),
 )
 def test_refused(change):
     assert BOUNDARY in checks(**change)
 
 
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "more than one",
-        "at least two",
-        "no more than one",
-        "unless at least one",
-        "without at least one",
-        "at least one month and a",
-        "at least one vehicle and a",
-        "at least one household vehicle and a",
-        "at least one vehicle or",
-        "at least one household with a",
-        "at least one member and one",
-    ],
-)
-def test_source(phrase):
-    first = FIRST.replace("at least one", phrase)
-    assert first != FIRST
-    assert BOUNDARY in checks(
-        source=PAGE.replace(FIRST, first), excerpts=(first, OTHER)
-    )
-
-
-@pytest.mark.parametrize(
-    "lead", ["Except as noted, ", "This does not apply in the U.S. Virgin Islands; "]
-)
-def test_exception_language_in_the_same_sentence(lead):
-    assert BOUNDARY in checks(source=lead + PAGE)
+def swapped(**changes):
+    return dict(formula=f"if {EXPORT}: low else: high", reverse=True) | changes
 
 
 LABEL = FIRST.removesuffix(" $4,750")
-PROSE = f"The limit is $4,750 for {LABEL}, and $3,000 for all others."
-AMOUNT_FIRST = (
-    f"Maximum Amount Household Type $4,750 {LABEL} $3,000 All other households"
-)
-OTHER_FIRST = f"Household Type Maximum Amount {OTHER} {FIRST}"
+TEXTS = [
+    f"Page 7 of 7 {PAGE}",
+    PAGE.replace("Maximum Amount", "Maximum  Amount"),
+    PAGE.replace("at least one", "more than one"),
+    PAGE.replace("with at least one", "without at least one"),
+    PAGE.replace("at least one member", "at least one SNAP allotment"),
+    f"For {LABEL}, the asset limit rises from $3,000 to $4,750.",
+    f"The limit is $4,750 for {LABEL}, and $3,000 for all others.",
+    f"Household Type Maximum Amount {OTHER} {FIRST}",
+    f"{FIRST} Households with children $3,000 All other households $2,500",
+    f"{FIRST} {OTHER} with children Households without children $2,500",
+    f"{LABEL} $4,500 $4,750 All other households $3,000 $3,250",
+]
 
 
-@pytest.mark.parametrize(
-    "source, high, low",
-    [
-        (PROSE, "The limit is $4,750", f"{LABEL}, and $3,000"),
-        (AMOUNT_FIRST, "Household Type $4,750", f"{LABEL} $3,000"),
-        (OTHER_FIRST, "$4,750", f"$3,000 {LABEL}"),
-    ],
-    ids=["prose", "amount before label", "other row first"],
-)
-def test_swapped_amounts(source, high, low):
-    """The excerpts look like rows, but the text gives the two the other way."""
+@pytest.mark.parametrize("source", TEXTS)
+@pytest.mark.parametrize("module", [{}, swapped()], ids=["same way", "swapped"])
+def test_no_entry_for_the_text(source, module):
+    """No text is read: without its own entry, no module passes."""
 
-    assert high in source and low in source and LABEL != FIRST
-    assert BOUNDARY in checks(
-        source=source,
-        excerpts=(high, low),
-        formula=f"if {EXPORT}: low else: high",
-        reverse=True,
-    )
+    assert BOUNDARY in checks(source=source, excerpts=(source, source), **module)
 
 
-def test_an_amount_before_the_number():
-    """The row printed after the condition is not always the other row."""
-
-    lead = "Household Type Maximum Amount All other households $2,500"
-    source = f"{lead} {FIRST} Homes $3,000"
-    assert BOUNDARY in checks(source=source, excerpts=(FIRST, "Homes $3,000"))
-    assert BOUNDARY not in checks(source=f"A home is worth $20 here. {PAGE}")
+def test_surrounding_space_is_no_change():
+    assert BOUNDARY not in checks(source=f"\n {PAGE}\n")
 
 
-@pytest.mark.parametrize(
-    "phrase, named",
-    [
-        ("one member who", True),
-        ("1 member who", True),
-        ("one elderly member who", True),
-        ("one elderly or disabled member who", True),
-        ("one elderly, disabled member who", True),
-        ("one veteran or disabled member who", False),
-        ("one household vehicle", False),
-        ("one household with a member", False),
-        ("one month and a member", False),
-        ("one of whose members", False),
-        ("one. Member", False),
-        ("one", False),
-    ],
-)
-def test_noun_after_the_number(phrase, named):
-    from axiom_encode.harness.imported_existence_witness import _names_the_count
-
-    predicate = "snap_member_is_elderly_or_disabled".split("_")
-    assert _names_the_count(phrase, 0, "member_of_household", predicate) is named
+def test_entry_of_another_unit(entries):
+    entries[:] = [parsed(entry(citation=CITATION + "0"))]
+    assert BOUNDARY in checks()
 
 
-def test_a_later_amount_is_not_the_other_row():
-    source = f"{PAGE} The reporting threshold is $150."
+def test_entry_says_which_amount_is_whose(entries):
+    """The same text with the rows the other way round."""
+
+    source = f"Household Type Maximum Amount {OTHER} {FIRST}"
+    entries.append(parsed(entry(source)))
     assert BOUNDARY not in checks(source=source)
-    assert BOUNDARY in checks(
-        source=source.replace(OTHER, "All other households $2,500 Homes $3,000"),
-        excerpts=(FIRST, "Homes $3,000"),
-    )
+    assert BOUNDARY in checks(source=source, **swapped())
 
 
-def test_bare_one_has_no_interval():
-    from axiom_encode.harness import source_completeness as sc
-    from axiom_encode.harness.imported_existence_witness import eligible
-    from axiom_encode.harness.validator_pipeline import (
-        extract_typed_numeric_occurrences_from_text as extract,
-    )
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(imported_judgment=f"{PROVIDER_MODULE}0#{EXPORT}"),
+        dict(imported_judgment=f"{PROVIDER_MODULE}#{EXPORT}_of_another_kind"),
+        dict(first_row=dict(start=PAGE.index(OTHER), text=OTHER, amount="4750"))
+        | dict(other_row=dict(start=PAGE.index(FIRST), text=FIRST, amount="3000")),
+        dict(first_row=dict(start=PAGE.index(FIRST), text=FIRST, amount="4751")),
+        dict(other_row=dict(start=PAGE.index(OTHER) + 1, text=OTHER, amount="3000")),
+    ],
+    ids=["module", "rule", "one outside the first row", "amount", "offset"],
+)
+def test_entry_that_does_not_fit(entries, change):
+    entries[:] = [parsed(entry(**change))]
+    assert BOUNDARY in checks()
 
-    text = "one member"
-    branch = sc.SourceStructureBranch((), "unit", "unit", text, 0, len(text))
-    interval, polarity = sc._source_interval_and_polarity_for_boundary(
-        branch, next(iter(extract(text))), extract_numeric_occurrences=extract
-    )
-    assert not eligible(1, interval, polarity, True, text, 0)
+
+def test_a_second_one_in_the_text(entries):
+    source = f"{PAGE} Each household files 1 form."
+    entries.append(parsed(entry(source)))
+    assert BOUNDARY in checks(source=source)
+
+
+@pytest.mark.parametrize(
+    "formula, proof",
+    [
+        (f"if {EXPORT}: low else: high", True),
+        (f"if {EXPORT}: high else: low", False),
+        (f"if not {EXPORT}: high else: low", True),
+        (EXPORT, True),
+    ],
+    ids=["swapped", "no import proof", "not", "copy"],
+)
+def test_every_rule_that_names_the_judgment_must_hold(formula, proof):
+    """A right rule does not cover for a second one that reads the import."""
+
+    assert BOUNDARY in checks(second=formula, second_proof=proof)
+
+
+def test_second_right_rule():
+    assert BOUNDARY not in checks(second=SELECT)
 
 
 def test_member_predicate():
@@ -401,15 +402,114 @@ def test_real_page_with_a_whole_module_import(messages):
         return text.replace(named, f"  - {REAL_MODULE}\n")
 
     assert BOUNDARY in real_page(whole_module, bound=False)
-    assert f"import it by name (`<module>#{REAL_EXPORT}`)" in messages.pop()
+    message = messages.pop()
+    assert f"import `{REAL_MODULE}#{REAL_EXPORT}` by name" in message
+    assert f"if {REAL_EXPORT}: <parameter 4750> else: <parameter 3000>" in message
 
 
-def test_missing_proof_hint(messages):
+def test_real_page_with_the_rows_swapped():
+    first, other = (
+        "snap_asset_limit_elderly_or_disabled_member",
+        "snap_asset_limit_other_households",
+    )
+
+    def swap(text):
+        old = f"if {REAL_EXPORT}: {first} else: {other}"
+        assert text.count(old) == 1
+        return text.replace(old, f"if {REAL_EXPORT}: {other} else: {first}")
+
+    assert BOUNDARY in real_page(swap)
+
+
+def test_hint_only_with_an_entry(messages):
     checks(proof=False)
-    assert "put its import proof on `result`" in messages.pop()
-    for phrase in ("at least two", "more than one", "no more than one"):
-        first = FIRST.replace("at least one", phrase)
-        checks(source=PAGE.replace(FIRST, first), excerpts=(first, OTHER))
-        assert "import proof" not in messages.pop()
-    checks(source=f"Except as noted, {PAGE}", proof=False)
-    assert "import proof" not in messages.pop()
+    assert f"import `{IMPORT_URI}` by name" in messages.pop()
+    checks(source=PAGE.replace("Maximum", "Highest"), proof=False)
+    assert "by name" not in messages.pop()
+
+
+# --------------------------------------------------------------------------
+# The committed entries
+
+
+def committed_text():
+    return (
+        files("axiom_encode.harness")
+        .joinpath(witness.REGISTRY_PATH)
+        .read_text(encoding="utf-8")
+    )
+
+
+def test_committed_entries_are_canonical_and_packaged():
+    lines = committed_text().splitlines()
+    committed = witness.parse_entries(committed_text())
+    assert committed
+    for line, held in zip(lines, committed, strict=True):
+        value = json.loads(line)
+        assert list(value) == list(held.__dataclass_fields__)
+        assert line == json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    project = tomllib.loads(
+        (Path(__file__).parent.parent / "pyproject.toml").read_text()
+    )
+    wheel = project["tool"]["hatch"]["build"]["targets"]["wheel"]
+    assert "src/axiom_encode/harness/" + witness.REGISTRY_PATH in wheel["artifacts"]
+
+
+def test_every_committed_entry_matches_a_replay_fixture():
+    from axiom_encode.harness.validator_pipeline import (
+        extract_typed_numeric_occurrences_from_text as extract,
+    )
+
+    sources = {}
+    for path in REAL.parent.glob("*/fixture.json"):
+        citation = json.loads(path.read_text())["citation"]
+        text = (path.parent / "source.txt").read_text().strip()
+        sources.setdefault(citation, []).append(text)
+    for held in witness.parse_entries(committed_text()):
+        text = next(
+            t
+            for t in sources[held.citation_path]
+            if held.matches(held.citation_path, t)
+        )
+        assert witness._entry(1, held.citation_path, text, extract) == held
+        for row, amount in (
+            (held.first_row, held.first_row.amount),
+            (held.other_row, held.other_row.amount),
+        ):
+            assert row.text.endswith(f"${int(amount):,}")
+
+
+BAD = [
+    dict(citation_path=""),
+    dict(source_text_sha256="0" * 63),
+    dict(source_text_sha256="A" * 64),
+    dict(first_row=dict(start=0, text=FIRST)),
+    dict(first_row=dict(start=-1, text=FIRST, amount="4750")),
+    dict(first_row=dict(start=True, text=FIRST, amount="4750")),
+    dict(first_row=dict(start=0, text="two\nlines", amount="4750")),
+    dict(first_row=dict(start=0, text=FIRST, amount=4750)),
+    dict(first_row=dict(start=0, text=FIRST, amount="4,750")),
+    dict(other_row=dict(start=PAGE.index(FIRST) + 5, text=OTHER, amount="3000")),
+    dict(imported_judgment="us:statutes/7/2012/j"),
+    dict(imported_judgment="*#rule"),
+    dict(reason=" "),
+    dict(not_examined=None),
+    dict(reviewer=""),
+    dict(reviewed_at="20261222"),
+    dict(reviewed_at="2026-13-01"),
+    dict(extra="field"),
+]
+
+
+@pytest.mark.parametrize("change", BAD)
+def test_malformed_entry_is_an_error(change):
+    with pytest.raises(ValueError):
+        parsed(entry(**change))
+
+
+def test_repeated_text_or_key_is_an_error():
+    line = json.dumps(entry())
+    with pytest.raises(ValueError):
+        witness.parse_entries(f"{line}\n{line}\n")
+    with pytest.raises(ValueError):
+        witness.parse_entries(line[:-1] + ', "reviewer": "twice"}')

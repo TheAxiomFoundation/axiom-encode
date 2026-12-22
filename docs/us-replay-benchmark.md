@@ -290,8 +290,9 @@ of a whole module binds nothing, here or in production.
 
 `local-usda-snap-fy2027-cola-asset-limit-existence-20261222` holds page 7 of
 USDA's fiscal year 2027 SNAP memo. The text says "at least one member", and the
-answer is a count in the imported statute module. Its `fixture.json` records two
-changes to the encoder's refused candidate: a named import and an import proof.
+answer is a count in the imported statute module (`docs/reviewed-existence-rows.md`).
+Its `fixture.json` records two changes to the encoder's refused candidate: a named
+import and an import proof.
 
 ## Public fixtures and the private held-out set
 
