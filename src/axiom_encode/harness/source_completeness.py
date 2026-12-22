@@ -10818,6 +10818,7 @@ def _analyze_rulespec_payload(
                     },
                 },
                 local_rules=named_rules,
+                module_payload=payload,
                 module_imports_nothing=_module_imports_nothing(payload),
                 principal_rule_paths=principal_rule_paths,
                 principal_formula_clause_rules=principal_formula_clause_rules,
@@ -31690,6 +31691,7 @@ def _companion_test_issues(
     local_floor_source_context: Mapping[str, str | None] | None = None,
     referral_context: Any = None,
     local_rules: Mapping[str, Mapping[str, Any]] | None = None,
+    module_payload: Mapping[str, Any] | None = None,
     module_imports_nothing: bool = False,
 ) -> list[str]:
     from .student_loan_schedule_evidence import _student_loan_context
@@ -32195,6 +32197,21 @@ def _companion_test_issues(
                 case_period=_normalized_case_period,
             ):
                 continue
+            from .imported_existence_witness import witnesses as existence_witnesses
+
+            if existence_witnesses(
+                float(boundary.value),
+                text=source_text,
+                covering=_rules_covering_branch(branch, principal_rule_paths),
+                rules=local_rules or {},
+                payload=module_payload or {},
+                local_module=local_module,
+                inputs=declared_input_names,
+                cases=asserted_by_rule,
+                extract=extract_numeric_occurrences,
+                citation=corpus_citation_path,
+            ):
+                continue
         if not _rules_covering_branch(branch, principal_rule_paths) and (
             branch in formula_output_reported_branches
             or branch.path in structure_reported_paths
@@ -32259,6 +32276,8 @@ def _companion_test_issues(
                 )
             )
     if missing_boundaries:
+        from .imported_existence_witness import repair_hint
+
         assert first_missing_boundary is not None
         subject_branch, subject_boundary = first_missing_boundary
         rendered = ", ".join(
@@ -32276,6 +32295,12 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                     numeric_input_names=numeric_input_names,
                     corpus_citation_path=corpus_citation_path,
+                )
+                + repair_hint(
+                    missing_boundaries,
+                    text=source_text,
+                    extract=extract_numeric_occurrences,
+                    citation=corpus_citation_path,
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),

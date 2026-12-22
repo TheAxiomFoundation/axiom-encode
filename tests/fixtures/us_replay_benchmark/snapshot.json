@@ -2,8 +2,8 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 76,
-  "clean": 23,
+  "cases": 77,
+  "clean": 24,
   "issues": 2754,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
@@ -3648,6 +3648,14 @@
   },
   "local-usda-snap-fy2026-income-standards-year-label-20261217": {
    "citation": "us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
+  "local-usda-snap-fy2027-cola-asset-limit-existence-20261222": {
+   "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-7",
    "control": false,
    "issues": 0,
    "rules": {},
