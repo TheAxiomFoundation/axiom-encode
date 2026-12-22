@@ -1,12 +1,14 @@
-"""The own text of the units above a source unit, as labelled context.
+"""Text around a source unit that decides how the unit applies.
 
-A child paragraph row of a statute or regulation holds only its own text. The
-words that say what the paragraph does ("The following are excluded:") often
-stand in the row above it, before the first child paragraph or after the last
-one. This module finds that text for the encoder and the reviewer.
+A unit's row holds its own text only. Two kinds of text outside it can decide
+what the unit does, and to whom. This module finds both for the encoder and
+the reviewer.
 
-The *own text* of an ancestor row is its stored text that is inside no child
-row. It is found by position, never by wording:
+**Ancestors of a statute or regulation unit.** The words that say what a child
+paragraph does ("The following are excluded:") often stand in the row above
+it, before the first child paragraph or after the last one. The *own text* of
+an ancestor row is its stored text that is inside no child row. It is found by
+position, never by wording:
 
 1. A row that carries the publisher's paragraph spans (``own_char_spans``)
    gives them directly. A section whose child rows all carry their span in
@@ -21,13 +23,21 @@ reason instead: a child that is not found, extents that overlap, a piece that
 opens with a paragraph marker for which no row exists, and a piece directly
 after a child row that has no text of its own.
 
+**The other blocks of a manual page.** A manual page is stored as one row per
+heading (``<page>/block-N``). One block often limits the whole page ("for
+elderly participants only"), and it can stand before or after the unit. Which
+block does so is a question of meaning, so no block is selected: a block unit
+gets every other block of its page in page order. When their text is longer
+than ``PAGE_BLOCK_TEXT_LIMIT`` it gets none, and the context is *incomplete*:
+the pre-encode gate then stops the encode before any model call.
+
 The result is context. It is not part of the unit: it never enters
 ``source.txt``, the unit body, the source attestation or the reviewed source
-excerpt. A proof atom may quote it only under the ancestor's own citation
-path; under the unit's path the excerpt check refuses it.
+excerpt. A proof atom may quote it only under the citation path that prints
+it; under the unit's path the excerpt check refuses it.
 
-Units with no ancestors by path (manual, policy, guidance and form units) and
-units whose ancestors have no own text get nothing at all.
+A unit whose ancestors have no own text, and a unit with no other block on its
+page, get nothing at all.
 """
 
 from __future__ import annotations
@@ -45,9 +55,9 @@ from axiom_encode.corpus_resolver import (
     parent_citation_paths,
 )
 
-ANCESTOR_CONTEXT_FILE_NAME = "ancestor-context.txt"
+SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
-#: Reasons for text that is not given (``UnprovenAncestorText.reason``).
+#: Reasons for text that is not given (``UnprovenText.reason``).
 CHILD_NOT_FOUND = "child-text-not-found"
 CHILD_REPEATED = "child-text-found-more-than-once"
 CHILDREN_OVERLAP = "child-texts-overlap"
@@ -55,6 +65,10 @@ CHILD_WITHOUT_TEXT = "text-after-child-without-text"
 MARKER_WITHOUT_ROW = "paragraph-marker-without-row"
 SPANS_DO_NOT_FIT = "publisher-spans-do-not-fit"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
+
+#: The most text of other page blocks that a unit gets, in characters.
+PAGE_BLOCK_TEXT_LIMIT = 40_000
+_PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
 # A printed paragraph marker: digits, one or two letters, or a roman numeral,
 # in parentheses or before a full stop.
@@ -77,26 +91,54 @@ class AncestorText:
 
 
 @dataclass(frozen=True)
-class UnprovenAncestorText:
+class UnprovenText:
     citation_path: str
     reason: str
 
 
 @dataclass(frozen=True)
-class AncestorContext:
-    """The own text above one unit, outermost ancestor first."""
+class PageBlock:
+    """Another block of the unit's manual page, whole and as stored."""
+
+    citation_path: str
+    heading: str
+    body: str
+    after_unit: bool
+
+
+@dataclass(frozen=True)
+class IncompleteContext:
+    """The other blocks of a page are too long to give."""
+
+    page: str
+    characters: int
+
+    @property
+    def message(self) -> str:
+        return (
+            f"the other blocks of this unit's page have {self.characters} "
+            f"characters (limit {PAGE_BLOCK_TEXT_LIMIT}), so a limit that one "
+            "of them states cannot be shown to the encoder"
+        )
+
+
+@dataclass(frozen=True)
+class SurroundingContext:
+    """The text around one unit: ancestors outermost first, or page blocks."""
 
     ancestors: tuple[AncestorText, ...] = ()
-    unproven: tuple[UnprovenAncestorText, ...] = ()
+    unproven: tuple[UnprovenText, ...] = ()
+    page_blocks: tuple[PageBlock, ...] = ()
+    incomplete: IncompleteContext | None = None
 
     def __bool__(self) -> bool:
-        return bool(self.ancestors or self.unproven)
+        return self != SurroundingContext()
 
     @property
     def text(self) -> str:
-        """The labelled text; empty when no ancestor text is given."""
+        """The labelled text; empty when no text is given."""
 
-        blocks = []
+        parts = []
         for ancestor in self.ancestors:
             body = "\n[child units stand here]\n".join(ancestor.pieces)
             note = (
@@ -104,20 +146,30 @@ class AncestorContext:
                 if ancestor.partial
                 else ""
             )
-            blocks.append(f"--- {ancestor.citation_path} ---\n{body}{note}")
-        return "\n\n".join(blocks) + "\n" if blocks else ""
+            parts.append(f"--- {ancestor.citation_path} ---\n{body}{note}")
+        before = [block for block in self.page_blocks if not block.after_unit]
+        after = [block for block in self.page_blocks if block.after_unit]
+        if self.page_blocks:
+            parts += [
+                *map(_labelled_block, before),
+                "[the unit to encode stands here]",
+                *map(_labelled_block, after),
+            ]
+        return "\n\n".join(parts) + "\n" if parts else ""
 
     def manifest_payload(self) -> dict[str, object]:
         """The record for ``context-manifest.json``.
 
-        It repeats the text: an evidence copy may keep the manifest only.
+        It repeats the ancestor text, which no row holds on its own. A page
+        block is a row of the pinned release, so its digest identifies it.
         """
 
         payload: dict[str, object] = {}
         text = self.text
         if text:
-            payload["file"] = ANCESTOR_CONTEXT_FILE_NAME
-            payload["sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            payload["file"] = SURROUNDING_CONTEXT_FILE_NAME
+            payload["sha256"] = _sha256(text)
+        if self.ancestors:
             payload["ancestors"] = [
                 {
                     "corpus_citation_path": item.citation_path,
@@ -130,7 +182,30 @@ class AncestorContext:
                 {"corpus_citation_path": item.citation_path, "reason": item.reason}
                 for item in self.unproven
             ]
+        if self.page_blocks:
+            payload["page_blocks"] = [
+                {
+                    "corpus_citation_path": item.citation_path,
+                    "body_sha256": _sha256(item.body),
+                }
+                for item in self.page_blocks
+            ]
+        if self.incomplete:
+            payload["context_incomplete"] = {
+                "page": self.incomplete.page,
+                "characters": self.incomplete.characters,
+                "limit": PAGE_BLOCK_TEXT_LIMIT,
+            }
         return payload
+
+
+def _labelled_block(block: PageBlock) -> str:
+    heading = f"\n[heading: {block.heading}]" if block.heading else ""
+    return f"--- {block.citation_path} ---{heading}\n{block.body}"
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -433,13 +508,13 @@ def _own_text(
     return tuple(pieces), tuple(dict.fromkeys(reasons))
 
 
-def build_ancestor_context(
+def ancestor_texts(
     citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
-) -> AncestorContext:
+) -> SurroundingContext:
     """The own text above ``citation_path`` in ``rows`` (path to active row)."""
 
     ancestors: list[AncestorText] = []
-    unproven: list[UnprovenAncestorText] = []
+    unproven: list[UnprovenText] = []
     held = citation_path in rows
     for path in parent_citation_paths(citation_path):
         if path not in rows:
@@ -448,31 +523,73 @@ def build_ancestor_context(
             # The unit is cut out of this row: the row's own text is not
             # separated from the unit by any child row.
             held = True
-            unproven.append(UnprovenAncestorText(path, UNIT_HAS_NO_ROW))
+            unproven.append(UnprovenText(path, UNIT_HAS_NO_ROW))
             continue
         if not rows[path].body:
             continue
         pieces, reasons = _own_text(path, rows)
         if pieces:
             ancestors.append(AncestorText(path, pieces, partial=bool(reasons)))
-        unproven.extend(UnprovenAncestorText(path, reason) for reason in reasons)
-    return AncestorContext(tuple(reversed(ancestors)), tuple(reversed(unproven)))
+        unproven.extend(UnprovenText(path, reason) for reason in reasons)
+    return SurroundingContext(
+        ancestors=tuple(reversed(ancestors)), unproven=tuple(reversed(unproven))
+    )
 
 
-def ancestor_context(
+def page_blocks(
+    citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> SurroundingContext:
+    """The other blocks of the manual page of a block unit."""
+
+    unit = _PAGE_BLOCK_PATH.fullmatch(citation_path)
+    if unit is None or citation_path not in rows:
+        return SurroundingContext()
+    page, number = unit.group("page"), int(unit.group("number"))
+    others: list[tuple[int, ActiveCorpusBodyRow]] = []
+    for path, row in rows.items():
+        other = _PAGE_BLOCK_PATH.fullmatch(path)
+        if other is None or other.group("page") != page or path == citation_path:
+            continue
+        if row.body.strip():
+            others.append((int(other.group("number")), row))
+    others.sort(key=lambda item: item[0])
+    characters = sum(len(row.body) for _, row in others)
+    if characters > PAGE_BLOCK_TEXT_LIMIT:
+        return SurroundingContext(incomplete=IncompleteContext(page, characters))
+    return SurroundingContext(
+        page_blocks=tuple(
+            PageBlock(
+                citation_path=row.row.citation_path,
+                heading=" ".join((row.heading or "").split()),
+                body=row.body.strip(),
+                after_unit=other_number > number,
+            )
+            for other_number, row in others
+        )
+    )
+
+
+def surrounding_context(
     citation_path: str | None, release: LocalCorpusRelease
-) -> AncestorContext:
-    """The own text above one unit of ``release``.
+) -> SurroundingContext:
+    """The text around one unit of ``release``.
 
     ``citation_path`` is the requested canonical corpus path of the unit. The
     encoder input and every review of the unit call this function with the
     same two values, so they read the same text.
     """
 
-    if citation_path is None or not parent_citation_paths(citation_path):
-        return AncestorContext()
+    if citation_path is None:
+        return SurroundingContext()
+    parents = parent_citation_paths(citation_path)
+    block = _PAGE_BLOCK_PATH.fullmatch(citation_path)
+    if parents:
+        top, build = parents[-1], ancestor_texts
+    elif block is not None:
+        top, build = block.group("page"), page_blocks
+    else:
+        return SurroundingContext()
     jurisdiction, document_class = citation_path.split("/")[:2]
-    top = parent_citation_paths(citation_path)[-1]
     rows = {
         row.row.citation_path: row
         for row in iter_active_local_corpus_rows(
@@ -483,45 +600,90 @@ def ancestor_context(
         )
         if (row.row.citation_path + "/").startswith(top + "/")
     }
-    return build_ancestor_context(citation_path, rows)
+    return build(citation_path, rows)
 
 
-def encoder_guidance(text: str | None) -> str:
-    """The encoder prompt section; empty when there is no ancestor text."""
+_ANCESTOR_USE = """\
+- Give this unit's rule the effect and direction that the ancestor text states:
+  whether it includes or excludes, requires or exempts, to whom, when, and
+  "only" or "unless". Never encode an exclusion as an inclusion or an exemption
+  as a requirement."""
+_PAGE_BLOCK_USE = """\
+- Read which people, cases and costs this unit covers. When another block limits
+  the whole page or this unit's item (for example to elderly participants, or
+  to costs that nobody else pays), this unit's rule must carry that limit:
+  import that block's rule when the workspace has it, or else use an input that
+  names the condition. A limit that a block states for its own item only does
+  not apply to this unit."""
 
-    if not text:
+
+def encoder_guidance(context: SurroundingContext | None) -> str:
+    """The encoder prompt section; empty when there is no text to give."""
+
+    text = context.text if context is not None else ""
+    if context is None or not text:
         return ""
+    if context.page_blocks:
+        what = "the other blocks of this unit's manual page, in page order"
+        use, owner = _PAGE_BLOCK_USE, "block"
+    else:
+        what = "the own text of the units that contain this unit, outermost first"
+        use, owner = _ANCESTOR_USE, "ancestor"
     return f"""
-Ancestor context (`./{ANCESTOR_CONTEXT_FILE_NAME}`): the own text of the units that contain
-this unit, outermost first, each under its corpus citation path. It is law and
-it says how this unit applies: whether the unit includes or excludes, requires
-or exempts, to whom, when, and "only" or "unless".
+Surrounding context (`./{SURROUNDING_CONTEXT_FILE_NAME}`): {what}.
+Each part stands under its corpus citation path. It is authoritative for how this
+unit applies.
 - The unit to encode is still `./source.txt` alone. Do not encode the other
-  items, the amounts or the complete result of an ancestor.
-- Give this unit's rule the effect and direction that the ancestor text states.
-  Never encode an exclusion as an inclusion or an exemption as a requirement.
-- Each rule still needs its proof excerpt from this unit. When the ancestor
-  text decides the effect of a rule, add one more source proof atom that quotes
-  it verbatim, with `corpus_citation_path` set to that ANCESTOR's path below.
-  This is allowed in addition to the proof rules below. Never quote ancestor
-  text under this unit's own path: that excerpt is refused.
-=== BEGIN {ANCESTOR_CONTEXT_FILE_NAME} ===
+  items, amounts or results that the surrounding context states.
+{use}
+- Each rule still needs its proof excerpt from this unit. When the surrounding
+  context decides the effect of a rule, add one more source proof atom that
+  quotes it verbatim, with `corpus_citation_path` set to that {owner}'s path
+  below. This is allowed in addition to the proof rules below. Never quote it
+  under this unit's own path: that excerpt is refused. Text in square brackets
+  on a line of its own is a label, not source text.
+=== BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
 {text.rstrip()}
-=== END {ANCESTOR_CONTEXT_FILE_NAME} ===
+=== END {SURROUNDING_CONTEXT_FILE_NAME} ===
 """
 
 
-def reviewer_guidance(text: str | None) -> str:
-    """The reviewer's context section; empty when there is no ancestor text."""
+def reviewer_guidance(context: SurroundingContext | None) -> str:
+    """The reviewer's context section; empty when there is no text to give."""
 
-    if not text:
+    text = context.text if context is not None else ""
+    if context is None or not text:
         return ""
+    if context.page_blocks:
+        what = "the other blocks of the manual page of this source slice, in page order"
+        blocking = (
+            "the RuleSpec gives the slice's effect to a person, case or cost that "
+            "another block excludes from it, and no condition, import or input "
+            "carries that limit. Example: a block limits the page to elderly "
+            "participants and the RuleSpec allows the item for every participant. "
+            "A limit that a block states for its own item only does not count."
+        )
+        whole = "the other blocks, or omits their items, conditions or amounts"
+    else:
+        what = (
+            "the own text of the units that contain this source slice, outermost first"
+        )
+        blocking = (
+            "the direction that the RuleSpec encodes for this slice contradicts the "
+            "ancestor text. Examples: the ancestor text excludes the item and the "
+            "RuleSpec includes it; the ancestor text exempts the person and the "
+            "RuleSpec imposes the requirement; or the reverse of either."
+        )
+        whole = (
+            "the whole parent rule, omits the parent's other items, conditions or "
+            "amounts, or states the slice's condition without its effect"
+        )
     return f"""
 
-Ancestor context: the own text of the units that contain this source slice, outermost first, each under its corpus citation path. It is authoritative law for how the slice applies, and it is NOT part of the slice.
-- BLOCKING: the direction that the RuleSpec encodes for this slice contradicts the ancestor text. Examples: the ancestor text excludes the item and the RuleSpec includes it; the ancestor text exempts the person and the RuleSpec imposes the requirement; or the reverse of either.
-- NOT blocking: the RuleSpec does not restate the whole parent rule, omits the parent's other items, conditions or amounts, or states the slice's condition without its effect.
-- A proof atom may quote this text under the ancestor's own citation path, in addition to an excerpt from the slice.
-=== BEGIN ANCESTOR CONTEXT ===
+Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
+- BLOCKING: {blocking}
+- NOT blocking: the RuleSpec does not restate {whole}.
+- A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
+=== BEGIN SURROUNDING CONTEXT ===
 {text.rstrip()}
-=== END ANCESTOR CONTEXT ==="""
+=== END SURROUNDING CONTEXT ==="""

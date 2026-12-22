@@ -1,9 +1,11 @@
-"""The own text of the units above a child paragraph, as labelled context.
+"""The text around a unit that decides how it applies, as labelled context.
 
-A child paragraph row holds its own text only. The text that says what the
-paragraph does stands in the rows above it. These tests pin four things: the
-text is found by position, unproven text is never given, the encoder and every
-review read the same text, and nothing of it becomes text of the unit.
+A unit's row holds its own text only. For a statute or regulation paragraph,
+the rows above say what it does; for a block of a manual page, another block
+can say to whom it applies. These tests pin five things: the text is found by
+position, unproven text is never given, a page that is too long stops the
+encode, the encoder and every review read the same text, and nothing of it
+becomes text of the unit.
 """
 
 import hashlib
@@ -17,7 +19,7 @@ import pytest
 from axiom_encode import cli
 from axiom_encode.corpus_attestation_carry import unit_object_digest
 from axiom_encode.harness import admission, evals
-from axiom_encode.harness import ancestor_context as ac
+from axiom_encode.harness import surrounding_context as sc
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
 from axiom_encode.harness.validator_pipeline import (
     GENERALIST_REVIEWER_PROMPT,
@@ -59,8 +61,8 @@ def _release(root: Path, rows: list[dict], scope=SCOPE):
     return bind_test_corpus_release(corpus, "lead-in-test", [scope])
 
 
-def _context(tmp_path, rows, path=CHILD_PATH, scope=SCOPE) -> ac.AncestorContext:
-    return ac.ancestor_context(path, _release(tmp_path, rows, scope))
+def _context(tmp_path, rows, path=CHILD_PATH, scope=SCOPE) -> sc.SurroundingContext:
+    return sc.surrounding_context(path, _release(tmp_path, rows, scope))
 
 
 def _given(context) -> dict[str, tuple[str, ...]]:
@@ -144,7 +146,7 @@ def test_the_publisher_spans_decide_when_they_are_stated(tmp_path):
     rows[1]["metadata"]["parent_body_sha256"] = "0" * 64
     context = _context(tmp_path / "stale", rows)
     assert context.text == ""
-    assert _reasons(context) == {f"{SECTION}/c": ac.SPANS_DO_NOT_FIT}
+    assert _reasons(context) == {f"{SECTION}/c": sc.SPANS_DO_NOT_FIT}
 
 
 def test_a_us_code_child_without_its_marker_and_heading_is_found(tmp_path):
@@ -268,7 +270,7 @@ def test_a_paragraph_without_a_row_is_never_given(tmp_path):
     context = _context(tmp_path, rows)
 
     assert _given(context) == {f"{SECTION}/c": (LEAD,)}
-    assert _reasons(context) == {f"{SECTION}/c": ac.MARKER_WITHOUT_ROW}
+    assert _reasons(context) == {f"{SECTION}/c": sc.MARKER_WITHOUT_ROW}
     assert "Hidden paragraph" not in context.text
     assert "is not shown" in context.text
 
@@ -281,7 +283,7 @@ def test_a_paragraph_without_a_row_is_never_given(tmp_path):
                 {"citation_path": f"{SECTION}/c", "body": f"{LEAD}\n\n(8) Other."},
                 {"citation_path": CHILD_PATH, "body": CHILD},
             ],
-            ac.CHILD_NOT_FOUND,
+            sc.CHILD_NOT_FOUND,
         ),
         (
             [
@@ -291,7 +293,7 @@ def test_a_paragraph_without_a_row_is_never_given(tmp_path):
                 },
                 {"citation_path": CHILD_PATH, "body": CHILD},
             ],
-            ac.CHILD_REPEATED,
+            sc.CHILD_REPEATED,
         ),
         (
             [
@@ -299,7 +301,7 @@ def test_a_paragraph_without_a_row_is_never_given(tmp_path):
                 {"citation_path": CHILD_PATH, "body": CHILD},
                 {"citation_path": f"{SECTION}/c/x", "body": "from an assistance"},
             ],
-            ac.CHILDREN_OVERLAP,
+            sc.CHILDREN_OVERLAP,
         ),
     ],
 )
@@ -328,13 +330,13 @@ def test_text_after_a_child_without_text_is_not_attributed(tmp_path):
         scope=scope,
     )
     assert _given(context) == {parent: ("It may—",)}
-    assert _reasons(context) == {parent: ac.CHILD_WITHOUT_TEXT}
+    assert _reasons(context) == {parent: sc.CHILD_WITHOUT_TEXT}
 
 
 def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
     rows = _rows()
     context = _context(tmp_path, rows, path=f"{CHILD_PATH}/i")
-    assert _reasons(context) == {CHILD_PATH: ac.UNIT_HAS_NO_ROW}
+    assert _reasons(context) == {CHILD_PATH: sc.UNIT_HAS_NO_ROW}
     assert _given(context) == {f"{SECTION}/c": (LEAD, TAIL)}
 
 
@@ -342,12 +344,18 @@ def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "document_class", ["manual", "policy", "guidance", "form", "rulemaking"]
+    "path",
+    [
+        "us-xx/manual/agency/snap/chapter-1/page-2",
+        "us-xx/manual/agency/snap/chapter-1",
+        "us-xx/policy/agency/snap/block-2",
+        "us-xx/guidance/agency/snap/block-2",
+        "us/form/irs/1040/block-2",
+    ],
 )
-def test_a_class_without_legal_ancestors_gets_nothing(document_class):
-    path = f"us-xx/{document_class}/agency/snap/chapter-1/page-2"
+def test_a_unit_outside_both_kinds_gets_nothing(path):
     # The release is not read at all.
-    assert ac.ancestor_context(path, release=None) == ac.AncestorContext()
+    assert sc.surrounding_context(path, release=None) == sc.SurroundingContext()
 
 
 def _workspace_files(root: Path) -> dict[str, bytes]:
@@ -358,7 +366,7 @@ def _workspace_files(root: Path) -> dict[str, bytes]:
     }
 
 
-def _run(tmp_path, release, path, monkeypatch):
+def _run(tmp_path, release, path, monkeypatch, jurisdiction="us"):
     """One encode without a model; return workspace, prompt and result."""
 
     install_test_eval_evidence_keys(monkeypatch)
@@ -380,7 +388,7 @@ def _run(tmp_path, release, path, monkeypatch):
         citations=[path],
         runner_specs=["codex:gpt-5.4"],
         output_root=tmp_path / "out",
-        policy_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        policy_path=_canonical_rulespec_content_root(tmp_path, jurisdiction),
         runtime_axiom_rules_path=tmp_path / "axiom-rules-engine",
         corpus_release=release,
         mode="cold",
@@ -399,15 +407,15 @@ def test_a_unit_whose_ancestors_have_no_own_text_is_byte_identical(
     files = _workspace_files(workspace.root)
 
     # The same encode with the whole feature taken out.
-    monkeypatch.setattr(ac, "ancestor_context", lambda *_: None)
+    monkeypatch.setattr(sc, "surrounding_context", lambda *_: sc.SurroundingContext())
     before, prompt_before, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
 
     assert str(prompt) == str(prompt_before)
     assert files == _workspace_files(before.root)
-    assert ac.ANCESTOR_CONTEXT_FILE_NAME not in files
-    assert "ancestor_context" not in json.loads(files["context-manifest.json"])
+    assert sc.SURROUNDING_CONTEXT_FILE_NAME not in files
+    assert "surrounding_context" not in json.loads(files["context-manifest.json"])
     assert evals.generalist_review_source(
-        CHILD, ancestor_context=""
+        CHILD, surrounding_context=sc.SurroundingContext()
     ) == evals.generalist_review_source(CHILD)
 
 
@@ -429,17 +437,17 @@ def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
     assert SIBLING not in prompt
 
     assert files["source.txt"].decode() == CHILD
-    context_file = files[ac.ANCESTOR_CONTEXT_FILE_NAME]
+    context_file = files[sc.SURROUNDING_CONTEXT_FILE_NAME]
     manifest = json.loads(files["context-manifest.json"])
-    assert manifest["ancestor_context"] == {
-        "file": ac.ANCESTOR_CONTEXT_FILE_NAME,
+    assert manifest["surrounding_context"] == {
+        "file": sc.SURROUNDING_CONTEXT_FILE_NAME,
         "sha256": hashlib.sha256(context_file).hexdigest(),
         "ancestors": [
             {"corpus_citation_path": f"{SECTION}/c", "own_text": [LEAD, TAIL]}
         ],
     }
     assert (
-        ac.ANCESTOR_CONTEXT_FILE_NAME,
+        sc.SURROUNDING_CONTEXT_FILE_NAME,
         len(context_file.decode()),
         "required",
     ) in workspace.input_accounting
@@ -459,16 +467,16 @@ def test_unproven_ancestor_text_changes_the_manifest_only(tmp_path, monkeypatch)
     release = _release(tmp_path, rows)
     workspace, prompt, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
     files = _workspace_files(workspace.root)
-    monkeypatch.setattr(ac, "ancestor_context", lambda *_: None)
+    monkeypatch.setattr(sc, "surrounding_context", lambda *_: sc.SurroundingContext())
     _before, prompt_before, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
 
     assert str(prompt) == str(prompt_before)
-    assert ac.ANCESTOR_CONTEXT_FILE_NAME not in files
-    assert json.loads(files["context-manifest.json"])["ancestor_context"] == {
+    assert sc.SURROUNDING_CONTEXT_FILE_NAME not in files
+    assert json.loads(files["context-manifest.json"])["surrounding_context"] == {
         "not_proven": [
             {
                 "corpus_citation_path": f"{SECTION}/c",
-                "reason": ac.CHILD_NOT_FOUND,
+                "reason": sc.CHILD_NOT_FOUND,
             }
         ]
     }
@@ -486,8 +494,8 @@ def test_a_change_of_the_parent_text_leaves_the_unit_identity_alone(tmp_path):
     second = evals.resolve_corpus_source_unit(CHILD_PATH, two)
 
     assert (
-        ac.ancestor_context(CHILD_PATH, one).text
-        != ac.ancestor_context(CHILD_PATH, two).text
+        sc.surrounding_context(CHILD_PATH, one).text
+        != sc.surrounding_context(CHILD_PATH, two).text
     )
     assert first.body == second.body == CHILD
     volatile = {
@@ -581,7 +589,11 @@ def _reviewer(monkeypatch, tmp_path) -> list[str]:
 
 def test_the_reviewer_context_says_which_defect_blocks():
     source = evals.generalist_review_source(
-        CHILD, advisory_context="ADVISORY", ancestor_context=f"{LEAD}\n"
+        CHILD,
+        advisory_context="ADVISORY",
+        surrounding_context=sc.SurroundingContext(
+            ancestors=(sc.AncestorText(f"{SECTION}/c", (LEAD,)),)
+        ),
     )
     assert source.text == CHILD
     context = source.single_call_context()
@@ -590,16 +602,16 @@ def test_the_reviewer_context_says_which_defect_blocks():
     assert "NOT blocking: the RuleSpec does not restate the whole parent" in context
     assert context.endswith("ADVISORY")
     # The shared template is unchanged, so a unit without ancestors is too.
-    assert "Ancestor context" not in GENERALIST_REVIEWER_PROMPT
+    assert "Surrounding context" not in GENERALIST_REVIEWER_PROMPT
 
 
 def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch):
     release = _release(tmp_path, _rows())
     unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
     seen = _reviewer(monkeypatch, tmp_path)
-    context = cli._review_ancestor_context(unit.source_attestation, release)
-    assert context == ac.ancestor_context(CHILD_PATH, release).text
-    assert LEAD in context
+    context = cli._review_surrounding_context(unit.source_attestation, release)
+    assert context == sc.surrounding_context(CHILD_PATH, release)
+    assert LEAD in context.text
 
     relative = Path("us/regulations/7-cfr/900/9/c/9.yaml")
     pair = {relative: b"format: rulespec/v1\n", cli._rulespec_test_path(relative): b""}
@@ -608,7 +620,7 @@ def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch
         cwd=tmp_path,
         applied=pair,
         rulespec_relative=relative,
-        ancestor_context=context,
+        surrounding_context=context,
     )
     [source] = seen
     assert source.text == CHILD
@@ -632,27 +644,27 @@ def test_every_generalist_review_call_passes_the_ancestor_text():
             while depth:
                 depth += {"(": 1, ")": -1}.get(tail[end], 0)
                 end += 1
-            assert "ancestor_context=" in tail[:end], call
+            assert "surrounding_context=" in tail[:end], call
 
 
 # -- frozen evidence ----------------------------------------------------------
 
 
 def test_admission_refuses_a_changed_ancestor_file(tmp_path):
-    file = tmp_path / ac.ANCESTOR_CONTEXT_FILE_NAME
+    file = tmp_path / sc.SURROUNDING_CONTEXT_FILE_NAME
     file.write_text("one\n")
     record = {
         "file": file.name,
         "sha256": hashlib.sha256(b"one\n").hexdigest(),
     }
-    artifacts = admission._ancestor_context_artifact(tmp_path, record)
-    assert artifacts == {"ancestor_context": record["sha256"]}
-    assert admission._ancestor_context_artifact(tmp_path, None) == {}
-    assert admission._ancestor_context_artifact(tmp_path, {"not_proven": []}) == {}
+    artifacts = admission._surrounding_context_artifact(tmp_path, record)
+    assert artifacts == {"surrounding_context": record["sha256"]}
+    assert admission._surrounding_context_artifact(tmp_path, None) == {}
+    assert admission._surrounding_context_artifact(tmp_path, {"not_proven": []}) == {}
 
     file.write_text("two\n")
     with pytest.raises(admission._FrozenContextError, match="sha256 mismatch"):
-        admission._ancestor_context_artifact(tmp_path, record)
+        admission._surrounding_context_artifact(tmp_path, record)
 
 
 def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
@@ -679,3 +691,134 @@ def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
     [source] = seen
     assert source.text == CHILD
     assert LEAD in source.context_after
+
+
+# -- manual pages -------------------------------------------------------------
+
+MANUAL = ("us-az", "manual", "2026-01-01-faa")
+PAGE = "us-az/manual/des/faa5/medical-expenses"
+SCOPE_BLOCK = "Medical expenses are a deduction for elderly participants only."
+UNIT_BLOCK = "The costs for hospital stays are allowable expense deductions."
+LATE_BLOCK = "A cost that a third party pays is not allowable."
+
+
+def _page(*bodies: str) -> list[dict]:
+    return [
+        {"citation_path": PAGE, "heading": "Medical expenses", "body": ""},
+        *(
+            {
+                "citation_path": f"{PAGE}/block-{number}",
+                "heading": f"Part {number}",
+                "body": body,
+            }
+            for number, body in enumerate(bodies, start=1)
+        ),
+        # A page whose path starts with the same letters is another page.
+        {"citation_path": f"{PAGE}-verification/block-1", "body": "Other page."},
+    ]
+
+
+def _page_context(tmp_path, *bodies, number=2):
+    return _context(
+        tmp_path, _page(*bodies), path=f"{PAGE}/block-{number}", scope=MANUAL
+    )
+
+
+def test_a_block_gets_the_other_blocks_of_its_page_in_order(tmp_path):
+    # Eleven blocks: page order is numeric, not alphabetic.
+    bodies = [f"Text of block {number}." for number in range(1, 12)]
+    context = _page_context(tmp_path, *bodies, number=3)
+
+    assert [item.citation_path for item in context.page_blocks] == [
+        f"{PAGE}/block-{number}" for number in range(1, 12) if number != 3
+    ]
+    text = context.text
+    assert "Text of block 3." not in text
+    assert "Other page." not in text
+    here = text.index("[the unit to encode stands here]")
+    assert text.index("Text of block 2.") < here < text.index("Text of block 4.")
+    assert f"--- {PAGE}/block-1 ---\n[heading: Part 1]\nText of block 1." in text
+
+
+def test_the_encoder_gets_the_page_blocks_apart_from_the_source(tmp_path, monkeypatch):
+    release = _release(tmp_path, _page(SCOPE_BLOCK, UNIT_BLOCK, LATE_BLOCK), MANUAL)
+    path = f"{PAGE}/block-2"
+    workspace, prompt, result = _run(
+        tmp_path, release, path, monkeypatch, jurisdiction="us-az"
+    )
+    files = _workspace_files(workspace.root)
+
+    # Known bad: without the other blocks the limit is nowhere in the input.
+    assert SCOPE_BLOCK in prompt
+    assert LATE_BLOCK in prompt
+    assert files["source.txt"].decode() == UNIT_BLOCK
+    payload = json.loads(files["context-manifest.json"])["surrounding_context"]
+    assert payload["page_blocks"] == [
+        {
+            "corpus_citation_path": f"{PAGE}/block-{number}",
+            "body_sha256": hashlib.sha256(body.encode()).hexdigest(),
+        }
+        for number, body in ((1, SCOPE_BLOCK), (3, LATE_BLOCK))
+    ]
+    assert (
+        result.source_attestation["resolved_text_sha256"]
+        == hashlib.sha256(UNIT_BLOCK.encode()).hexdigest()
+    )
+    review = evals.generalist_review_source(
+        UNIT_BLOCK, surrounding_context=sc.surrounding_context(path, release)
+    )
+    assert SCOPE_BLOCK in review.context_after
+    assert "BLOCKING: the RuleSpec gives the slice's effect" in review.context_after
+
+
+def test_a_page_with_one_block_is_byte_identical(tmp_path, monkeypatch):
+    release = _release(tmp_path, _page(UNIT_BLOCK), MANUAL)
+    path = f"{PAGE}/block-1"
+    workspace, prompt, _result = _run(
+        tmp_path, release, path, monkeypatch, jurisdiction="us-az"
+    )
+    files = _workspace_files(workspace.root)
+    monkeypatch.setattr(sc, "surrounding_context", lambda *_: sc.SurroundingContext())
+    before, prompt_before, _result = _run(
+        tmp_path, release, path, monkeypatch, jurisdiction="us-az"
+    )
+    assert str(prompt) == str(prompt_before)
+    assert files == _workspace_files(before.root)
+    assert "surrounding_context" not in json.loads(files["context-manifest.json"])
+
+
+def test_a_page_at_the_limit_is_given_and_one_over_it_is_not(tmp_path):
+    fits = _page_context(tmp_path / "fits", "a" * sc.PAGE_BLOCK_TEXT_LIMIT, UNIT_BLOCK)
+    assert fits.incomplete is None
+    assert len(fits.page_blocks) == 1
+
+    over = _page_context(
+        tmp_path / "over", "a" * sc.PAGE_BLOCK_TEXT_LIMIT, UNIT_BLOCK, "b"
+    )
+    # Nothing is given: a part of the page would look like all of it.
+    assert over.text == ""
+    assert over.page_blocks == ()
+    assert over.manifest_payload() == {
+        "context_incomplete": {
+            "page": PAGE,
+            "characters": sc.PAGE_BLOCK_TEXT_LIMIT + 1,
+            "limit": sc.PAGE_BLOCK_TEXT_LIMIT,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "accepted"), [(f"{PAGE}/block-1", True), (f"{PAGE}/block-2", False)]
+)
+def test_a_page_limit_is_quoted_under_its_own_block_only(tmp_path, path, accepted):
+    release = _release(tmp_path, _page(SCOPE_BLOCK, UNIT_BLOCK), MANUAL)
+    atoms = ((f"{PAGE}/block-2", UNIT_BLOCK), (path, SCOPE_BLOCK))
+    module = _module(*atoms).replace(CHILD_PATH, f"{PAGE}/block-2")
+    texts = {
+        cited: evals.resolve_corpus_source_unit(cited, release).body
+        for cited, _excerpt in atoms
+    }
+    issues = validate_rulespec_proofs(module, source_texts=texts).issues
+    assert [issue.partition(":")[0] for issue in issues] == (
+        [] if accepted else ["Proof source evidence not found"]
+    )
