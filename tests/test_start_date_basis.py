@@ -2456,6 +2456,13 @@ def test_an_act_year_in_a_sentence_that_can_date_something_bars(text):
         "is dated by",
         "applies from",
         "applies following",
+        "applies once",
+        "applies when",
+        "is in force with",
+        "is operative with",
+        "is retroactive to",
+        "changed in the wake of",
+        "came with the signature of",
     ],
 )
 def test_each_dating_word_keeps_the_act_year(phrase):

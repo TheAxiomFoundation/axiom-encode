@@ -737,9 +737,10 @@ _DATING_WORD = re.compile(
     r"becom(?:es?|ing)|signed|adopt\w*|approv\w*|since|after|afterwards?|before|"
     r"prior|previous\w*|earlier|later|until|till|through|thru|upon|as\s+of|"
     r"time\s+of|beg[aiu]n\w*|commenc\w*|start\w*|expir\w*|sunset\w*|"
-    r"terminat\w*|implement\w*|dates?|dated)\b"
+    r"terminat\w*|implement\w*|dates?|dated|in\s+force|operative|"
+    r"retroactiv\w*|wake\s+of|signature)\b"
     # "From the Food and Nutrition Act of 2008 the limit is ..."
-    r"|\b(?:from|following)\s+the\s+(?:(?-i:[A-Z])[\w'\u2019-]*,?\s+(?:and\s+)?)+Act\b",
+    r"|\b(?:from|following|once|when)\s+the\s+(?:(?-i:[A-Z])[\w'\u2019-]*,?\s+(?:and\s+)?)+Act\b",
     re.IGNORECASE,
 )
 # A sentence end that is certain: a full stop after a lower-case word of four
