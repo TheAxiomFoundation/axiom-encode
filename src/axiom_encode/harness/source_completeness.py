@@ -13013,8 +13013,7 @@ CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT = declare_check(
     "complete-source-unit:deferral/no-rule-foreign-unit",
     title="No-rule module whose deferrals name no output of its own unit",
     requires=(
-        "A module with no rules that lists `module.deferred_outputs` names at "
-        "least one output of its own source unit there."
+        "A module with no rules does not list only deferrals of other source units."
     ),
     why=(
         "Completeness reads a deferral only at the unit's own anchor. A module "
@@ -13023,8 +13022,9 @@ CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT = declare_check(
         "module without the deferral is refused."
     ),
     fix=(
-        "Encode every rule the unit states. Remove a deferral that names an "
-        "output of another unit."
+        "Remove each deferral that names an output of another unit, and encode "
+        "every rule the unit states. Do not invent a rule the source does not "
+        "state."
     ),
     cause="encoder_output",
     gate="ci",
@@ -13078,6 +13078,23 @@ CHECK_DEFERRAL_REASON_IMPRECISE = declare_check(
 )
 
 
+def _own_unit_targets(corpus_citation_path: str) -> tuple[str, ...]:
+    """The exact RuleSpec targets that name this source unit.
+
+    The deferral anchors, and the module path that the encoder writes. The two
+    differ for a dotted state leaf (`.../9041.5` is written at `.../9041/5`)
+    and for a UK section path.
+    """
+
+    targets = list(_deferral_anchor_bases(corpus_citation_path))
+    try:
+        path = citation_rulespec_path(corpus_citation_path)
+    except ValueError:
+        return tuple(targets)
+    targets.append(f"{path.parts[0]}:{'/'.join(path.with_suffix('').parts[1:])}")
+    return tuple(dict.fromkeys(targets))
+
+
 def _no_rule_foreign_deferral_issues(
     payload: Mapping[str, Any],
     *,
@@ -13085,48 +13102,41 @@ def _no_rule_foreign_deferral_issues(
 ) -> list[str]:
     """Refuse a module with no rules when no deferral names its own unit.
 
-    The caller calls this when `_deferred_coverage` read no entry. A module
-    target can also nest a dotted leaf (`.../9041.5` is written at
-    `.../9041/5`), so both spellings are read as the same unit here. A module
-    with a rule is left as before: its own rules answer for the unit's text.
+    The caller calls this when `_deferred_coverage` read no entry. An entry
+    names the own unit only at an exact target of the unit or below it: another
+    case, a file suffix or a longer leaf is another target. A module with a
+    rule is left as before: its own rules answer for the unit's text.
     """
 
     module = payload.get("module")
     records = module.get("deferred_outputs") if isinstance(module, Mapping) else None
     if not records or payload.get("rules") not in (None, []):
         return []
-
-    def segments(target: str) -> tuple[str, ...]:
-        return tuple(part for part in re.split(r"[/.]", target.lower()) if part)
-
-    own_units = [
-        segments(item) for item in _deferral_anchor_bases(corpus_citation_path)
-    ]
+    own_targets = _own_unit_targets(corpus_citation_path)
     for record in records if isinstance(records, list) else ():
         output = record.get("output") if isinstance(record, dict) else None
         if not isinstance(output, str):
             continue
-        named = segments(output.strip().partition("#")[0])
-        if any(named[: len(own)] == own for own in own_units):
+        named = "/".join(
+            normalize_rulespec_path_segment(part)
+            for part in output.strip().partition("#")[0].split("/")
+        )
+        if any(named == own or named.startswith(f"{own}/") for own in own_targets):
             return []
-    own_target = _deferral_anchor_bases(corpus_citation_path)[-1]
     return [
         ValidationIssue(
-            "[complete-source-unit:deferral] The module has no rules and no "
+            "[complete-source-unit:deferral] The module has no rules, and no "
             "`module.deferred_outputs` entry names an output of its own source "
-            f"unit `{own_target}`, so it says nothing about the text of "
-            f"{corpus_citation_path}. Encode every rule the unit states. Remove "
-            "a deferral that names an output of another unit.",
+            f"unit {corpus_citation_path}, so it says nothing about the unit's "
+            "text. Remove each deferral that names an output of another unit, "
+            "and encode every rule the unit states. Do not invent a rule the "
+            "source does not state.",
             check=CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT,
             subject=IssueSubject(
                 citation=corpus_citation_path, field="module.deferred_outputs"
             ),
-            expected=(
-                "a rule of the unit"
-                if _manual_or_form_module_target(corpus_citation_path)
-                else f"a rule, or a deferral at {own_target}"
-            ),
-            found="no rules and no deferral at the unit's own target",
+            expected="every rule the unit states, and no deferral of another unit",
+            found="no rules, and deferrals of other units only",
         )
     ]
 

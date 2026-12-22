@@ -14274,6 +14274,10 @@ _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES = {
     "complete-source-unit:deferral/branch-dropped-from-output": (
         _MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL
     ),
+    "complete-source-unit:deferral/no-rule-foreign-unit": (
+        f"{_MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL} Do not invent a rule the "
+        "source does not state."
+    ),
     "complete-source-unit:deferral/non-source-root": (
         _MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL
     ),

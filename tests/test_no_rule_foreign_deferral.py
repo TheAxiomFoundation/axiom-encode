@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from axiom_encode.checks import load_checks
+from axiom_encode.harness import evals
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.encodebench_stages import stage_for_check
 from axiom_encode.harness.validator_pipeline import (
@@ -70,6 +71,11 @@ def _entry(output):
         [_entry("us-az:policies/des/no-such-page/block-1#x")],
         [_entry(f"{MODULE}/block-10#x")],  # a name that only begins like block-1
         [_entry(f"{MODULE}/block-998#x"), _entry(f"{MODULE}/block-999#x")],
+        # Spellings that no reader reads and that are not the module's target.
+        [_entry(f"{MODULE}/block-1.yaml#x")],
+        [_entry(f"{MODULE}/Block-1#x")],
+        [_entry(f"{MODULE}/block-1.foo#x")],
+        [_entry(MODULE + "#x")],  # the parent page
         ["not a mapping"],
         [{"reason": "no output"}],
         {"output": f"{MODULE}/block-999#x"},  # not a list: nothing reads it
@@ -113,6 +119,15 @@ def test_a_module_with_a_rule_is_unchanged():
             "us-ne/regulation/title-475/chapter-3/001.03.b",
             "us-ne:regulations/title-475/chapter-3/001/03/b#status_met",
         ),
+        (
+            "us-de/regulation/title-16/9000-food-stamp-program/9041.5",
+            "us-de:regulations/title-16/9000-food-stamp-program/9041/5/a#limit",
+        ),
+        (
+            "uk/statute/ukpga/1992/4/section/8",
+            "uk:statutes/ukpga/1992/4/8#claimant_condition",
+        ),
+        ("us/statute/42/1437c\u20131", "us:statutes/42/1437c\u20131/b#plan"),
         ("us/regulation/7/273/6/g", "us:regulations/7-cfr/273/6/g#entry"),
         ("us/regulation/7/273/6/g", "us:regulations/7-cfr/273/6/g/1#entry"),
     ],
@@ -121,11 +136,55 @@ def test_each_spelling_of_the_own_unit_is_the_own_unit(citation, output):
     assert CHECK not in _found([_entry(output)], citation=citation)
 
 
-def test_a_dotted_leaf_of_another_unit_is_refused():
-    assert CHECK in _found(
-        [_entry("us-de:regulations/title-16/9000-food-stamp-program/9041/6#x")],
-        citation="us-de/regulation/title-16/9000-food-stamp-program/9041.5",
+@pytest.mark.parametrize(
+    ("citation", "output"),
+    [
+        (
+            "us-de/regulation/title-16/9000-food-stamp-program/9041.5",
+            "us-de:regulations/title-16/9000-food-stamp-program/9041/6#x",
+        ),
+        # Section 17041.5 is not a part of section 17041.
+        ("us-ca/statute/rtc/17041", "us-ca:statutes/rtc/17041.5#x"),
+        ("us/statute/26/24/c", "us:statutes/26/24/C#x"),
+        ("us/statute/26/24/c", "us:statutes/26/24#x"),
+        ("us/regulation/7/273/9", "us:regulations/7-cfr/273.9#x"),
+    ],
+)
+def test_another_unit_or_an_unread_spelling_is_refused(citation, output):
+    assert CHECK in _found([_entry(output)], citation=citation)
+
+
+CLAUSE = sc.SourceStructureBranch(
+    path=("9",), kind="paragraph", label="(9)", text="x", start=0, end=1
+)
+
+
+def test_a_credited_definition_deferral_is_not_foreign(monkeypatch):
+    # `_deferred_coverage` can credit a clause at another file target.
+    def credited(*_args, deferred_clauses, **_kwargs):
+        deferred_clauses.append(CLAUSE)
+        return set(), []
+
+    deferred = [_entry(f"{MODULE}/block-999#x")]
+    without = _found(deferred)
+    monkeypatch.setattr(sc, "_deferred_coverage", credited)
+    # Exactly this refusal goes; an analysis error would add another.
+    without.remove(CHECK)
+    assert _found(deferred) == without
+
+
+def test_the_messages_never_offer_a_deferral_and_forbid_an_invented_rule():
+    (issue,) = sc._no_rule_foreign_deferral_issues(
+        {"module": {"deferred_outputs": [_entry(f"{MODULE}/block-999#x")]}},
+        corpus_citation_path=MANUAL,
     )
+    check = load_checks()[CHECK]
+    manual_fix = evals._MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES[CHECK]
+    assert MANUAL in str(issue)
+    for text in (str(issue), check.fix, manual_fix):
+        assert "Do not invent a rule the source does not state." in text
+    assert "No deferral is credited in a manual or form unit" in manual_fix
+    assert "or defer" not in f"{issue} {check.requires} {check.fix}"
 
 
 def test_the_check_is_declared_blocking_and_staged():

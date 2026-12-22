@@ -171,10 +171,10 @@
     {
       "category": "complete-source-unit:deferral",
       "cause": "encoder_output",
-      "fix": "Encode every rule the unit states. Remove a deferral that names an output of another unit.",
+      "fix": "Remove each deferral that names an output of another unit, and encode every rule the unit states. Do not invent a rule the source does not state.",
       "gate": "ci",
       "id": "complete-source-unit:deferral/no-rule-foreign-unit",
-      "requires": "A module with no rules that lists `module.deferred_outputs` names at least one output of its own source unit there.",
+      "requires": "A module with no rules does not list only deferrals of other source units.",
       "severity": "important",
       "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
       "title": "No-rule module whose deferrals name no output of its own unit",
