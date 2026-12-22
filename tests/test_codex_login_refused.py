@@ -71,10 +71,17 @@ MODEL_400 = (
     'with a ChatGPT account."}}'
 )
 USAGE_LIMIT = "You've hit your usage limit. Try again later."
+# For a ChatGPT login, Codex looks up workspace routing before a model request.
+# This is DiscoveryUnauthorized in codex-rs/app-server/src/request_processors/
+# account_processor/workspace_routing.rs, Codex 0.177.3. It covers a login still
+# refused after a good token refresh, and a refresh that failed for a passing
+# reason, so it doesn't prove a refusal.
+ROUTING_401 = "workspace routing discovery unauthorized (401)"
 # Not the login, or not clear that it is.
 OTHER_ERRORS = [
     MODEL_400,
     USAGE_LIMIT,
+    ROUTING_401,
     f"{STATUS_401}: The 'gpt-6-luna' model is not supported when using Codex "
     f"with a ChatGPT account.{URL}",
     f"{STATUS_401}: Your token has no access to this model.{URL}",
@@ -411,6 +418,13 @@ def test_no_token_or_account_is_printed(encode):
 @pytest.mark.parametrize("message", [MODEL_400, USAGE_LIMIT])
 def test_an_unavailable_model_and_a_usage_limit_exit_1(encode, message):
     code, codex, output = encode(refused_run(message))
+    assert (code, codex.starts) == (1, 1)
+    assert "login refused" not in output.out
+
+
+def test_a_401_from_the_workspace_routing_lookup_exits_1(encode):
+    """A known limit: this can be a refused login, but its text can't prove it."""
+    code, codex, output = encode(refused_run(ROUTING_401))
     assert (code, codex.starts) == (1, 1)
     assert "login refused" not in output.out
 

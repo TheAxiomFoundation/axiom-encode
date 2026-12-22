@@ -34,8 +34,12 @@ _REFUSED_REFRESH_MESSAGES = tuple(
         ". Please log out and sign in again.",
     )
 )
-# Codex reports a 401 that outlived its own token refresh as
+# Codex reports a 401 on a model request that outlived its own token refresh as
 # "unexpected status 401 Unauthorized: <reason>, url: <url>, ...".
+# For a ChatGPT login it looks up workspace routing first, and a 401 there ends
+# as "workspace routing discovery unauthorized (401)". That text covers a login
+# the provider still refuses after a good refresh, and also a refresh that
+# failed for a passing reason. It proves neither, so it does not count.
 _UNAUTHORIZED = re.compile(
     r"unexpected status 401 Unauthorized(?:: (?P<reason>.*?))?(?:, url: .*)?",
     re.DOTALL,
@@ -130,8 +134,9 @@ def with_codex_model_availability_hint(error: str | None) -> str | None:
 def _message_refuses_login(message: object) -> bool:
     """Return whether one Codex failure message says the login was refused.
 
-    A 401 counts when it gives no reason or names the credential. One that
-    names a model, a limit, a plan or a permission, or anything else, does not.
+    A 401 on a model request counts when it gives no reason or names the
+    credential. One that names a model, a limit, a plan or a permission, or
+    anything else, does not. Nor does a 401 from the workspace routing lookup.
     """
     if not isinstance(message, str):
         return False
