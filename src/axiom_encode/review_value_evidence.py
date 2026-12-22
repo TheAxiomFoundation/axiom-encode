@@ -616,7 +616,12 @@ def _may_name(text: str, name: str) -> bool:
 
     if _names_exactly(text, name):
         return True
-    text = re.sub(r"(?<=\w)['\u2019]s\b", "", text)
+    # A possessive "s" may be a word of the name or not: read the text both ways.
+    bare = re.sub(r"(?i)(?<=\w)['\u2019]s\b", "", text)
+    return _words_name(text, name) or _words_name(bare, name)
+
+
+def _words_name(text: str, name: str) -> bool:
     words = [
         (_forms(word), token.start() if "_" in token[0] else None)
         for token in re.finditer(r"\w+", text)
