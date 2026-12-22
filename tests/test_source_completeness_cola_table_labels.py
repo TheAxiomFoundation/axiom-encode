@@ -374,6 +374,8 @@ def test_household_size_range_row_outside_a_table_proves_nothing(other):
         ("Line 1 –total", False),
         ("Total – 2 cards", False),
         ("Total –\n2 cards", False),
+        ("Total - 2 cards", False),
+        ("Line 1\n– total", False),
         # Another number stands beside the dash.
         ("Fiscal years 2021 – 2027", True),
         ("Line 3 – total – 25 cards", True),
@@ -388,6 +390,21 @@ def test_household_size_range_row_outside_a_table_proves_nothing(other):
 def test_a_label_number_beside_another_spaced_dash_proves_nothing(beside, proven):
     source_text = f"{beside}. Household Size Guam 1 – 2 $25"
     assert bool(_label_dashes(source_text)) is proven
+
+
+def test_a_blanked_phrase_on_each_side_of_the_dash_is_no_label():
+    """Neither number stands beside the dash, so the table still proves its label."""
+
+    table = f"Household Size Guam 1 – 2 $25{DISCLAIMER}"
+    pay = "Pay equals 1 converted rate is 30 – converted rate is 12.50 2 $25 per month."
+    source_text = f"{table} {pay}"
+    assert _label_dashes(source_text) == [(22, 23)]
+    assert _formula_branches(table) == []
+    assert _formula_branches(source_text)
+    with sc._proven_household_size_row_scope(table):
+        for text in ("1  – 2 $25", "1 –  2 $25", "1 \n– 2 $25"):
+            assert sc._proven_household_size_row_dash_spans(text) == []
+        assert sc._proven_household_size_row_dash_spans("1\r\n–\r\n2 $25") == [(3, 4)]
 
 
 def test_household_size_range_label_is_masked_as_whole_numbers_only():

@@ -7,10 +7,12 @@ differ only in the member list. All of these must hold:
 
 * The text states an included lower bound of one, once. Its sentence has no
   exception language, and no negative word stands before the number.
-* The noun after the number names what is counted: one of the next three words,
-  before any function word, is part of the name of ``R`` or ``P``.
-* ``X`` is the first amount printed after the number and ``Y`` the next one, and
-  each parameter's proof quotes its own row.
+* The noun after the number names what is counted, such as ``member`` for
+  ``member_of_household``: the part of ``R`` before ``_of_``, or the subject of
+  ``P``.
+* ``X`` is the first amount printed after the number and ``Y`` the next one, the
+  sentence prints none before the number, and each parameter's proof quotes its
+  own row.
 * ``J`` is bound by its import proof, and its formula is only that count.
 * Two cases of one period differ only in the rows of ``R``. One holds exactly
   one qualifying member, the other at least one member and none that qualifies.
@@ -42,6 +44,7 @@ _FUNCTION_WORDS = frozenset(
     "a an and are as at by for from has have in is of on or such that the to "
     "which who whom whose with".split()
 )
+_PREDICATE_VERBS = frozenset("are has have is meets receives was were".split())
 _CURRENCY = "$\u20ac\u00a3"
 
 
@@ -61,6 +64,17 @@ def _sentence(text, position):
         max((end + 1 for end in ends if end < position), default=0),
         min((end for end in ends if end >= position), default=len(text)),
     )
+
+
+def _only_one(text, extract):
+    """Where the text states its only 1, or None.
+
+    A boundary's own offsets count in a copy of the text without its page
+    numbers. The extractor's count in the text itself.
+    """
+
+    ones = [n.start for n in extract(text) if n.value == 1]
+    return ones[0] if len(ones) == 1 else None
 
 
 def eligible(value, interval, polarity, unique, text, position):
@@ -123,18 +137,32 @@ def _count(provider, case):
     key = f"{next(iter(provider.module_keys))}#relation.{relation}"
     if not case["input"].get(key):
         return None
-    counted = {*relation.lower().split("_"), *predicate.lower().split("_")}
-    return key, counts[call], counted
+    return key, counts[call], relation.lower(), predicate.lower().split("_")
 
 
-def _names_the_count(text, position, counted):
-    """Whether the noun phrase after the number shares a word with the count."""
+def _names_the_count(text, position, relation, predicate):
+    """Whether the noun after the number is the kind of row that is counted.
 
-    for word in re.findall(r"[^\W_]+", text[position : position + 120])[1:4]:
-        if word.lower() in _FUNCTION_WORDS:
-            return False
-        if word.lower() in counted:
+    Adjectives may come first. Two joined ones must both be words of the
+    predicate's name, so "one month and a member" names no count.
+    """
+
+    kinds = set(relation.split("_of_")[0].split("_"))
+    verb = next((i for i, w in enumerate(predicate) if w in _PREDICATE_VERBS), 0)
+    kinds.update(predicate[:verb])
+    after = re.sub(r"\A\w+", "", text[position : position + 120])
+    adjectives = []
+    for word in re.findall(r"[^\W_]+|[^\w\s-]", after)[:6]:
+        word = word.lower()
+        if word in kinds:
             return True
+        if word in {"and", "or", ","}:
+            if not all(adjective in predicate for adjective in adjectives):
+                return False
+        elif word in _FUNCTION_WORDS or not word.isalpha():
+            return False
+        else:
+            adjectives.append(word)
     return False
 
 
@@ -142,19 +170,23 @@ def _printed_amounts(text, position, extract):
     """The two amounts printed next after the number, as decimals.
 
     When a currency mark follows the number at all, only marked amounts count,
-    so an age in the condition is no amount.
+    so an age in the condition is no amount. An amount before the number in the
+    same sentence may belong to it, so then there are none.
     """
 
-    after = sorted(
-        (n for n in extract(text) if n.start > position), key=lambda n: n.start
-    )
+    numbers = sorted(extract(text), key=lambda n: n.start)
     marked = [
         n
-        for n in after
+        for n in numbers
         if text[n.start] in _CURRENCY
         or text[: n.start].rstrip(" ")[-1:] in tuple(_CURRENCY)
     ]
-    return [Decimal(str(n.value)) for n in (marked or after)[:2]]
+    if any(n.start > position for n in marked):
+        numbers = marked
+    start, _ = _sentence(text, position)
+    if any(start <= n.start < position for n in numbers):
+        return []
+    return [Decimal(str(n.value)) for n in numbers if n.start > position][:2]
 
 
 def _amounts(names, rules, case, text, extract, citation, printed):
@@ -208,13 +240,10 @@ def witnesses(
     providers = scoped_imported_judgment_providers()
     if not providers or value != 1:
         return False
-    # The boundary's own offsets count in a copy of the text without its page
-    # numbers. The extractor's count in the text itself.
-    ones = [n.start for n in extract(text) if n.value == 1]
-    if len(ones) != 1:
-        return False
-    position = ones[0]
-    if not eligible(value, interval, polarity, unique, text, position):
+    position = _only_one(text, extract)
+    if position is None or not eligible(
+        value, interval, polarity, unique, text, position
+    ):
         return False
     printed = _printed_amounts(text, position, extract)
     for name in covering:
@@ -253,12 +282,12 @@ def witnesses(
             result = _count(provider, case)
             if result is None:
                 continue
-            key, count, counted = result
+            key, count, relation, predicate = result
             rest = {k: v for k, v in case["input"].items() if k != key}
             if (
                 count not in (0, 1)
                 or any(judgment in sc._input_key_names(k) for k in rest)
-                or not _names_the_count(text, position, counted)
+                or not _names_the_count(text, position, relation, predicate)
             ):
                 continue
             expected = _amounts(names, rules, case, text, extract, citation, printed)
@@ -277,8 +306,8 @@ def witnesses(
     return False
 
 
-def repair_hint(missing, paths, rules, local_names):
-    """Say what this witness needs when a covering rule has the right shape.
+def repair_hint(missing, paths, rules, local_names, extract):
+    """Say what this witness needs when the text and a covering rule fit it.
 
     A module import (``module`` without ``#name``) binds nothing, so the name
     the rule reads looks like an undeclared input here. The sentence is
@@ -287,6 +316,17 @@ def repair_hint(missing, paths, rules, local_names):
 
     for branch, boundary in missing:
         if boundary.value != 1 or boundary.has_rate_context:
+            continue
+        position = _only_one(branch.text, extract)
+        if position is None or not eligible(
+            float(boundary.value),
+            *sc._source_interval_and_polarity_for_boundary(
+                branch, boundary, extract_numeric_occurrences=extract
+            ),
+            True,
+            branch.text,
+            position,
+        ):
             continue
         for name in sorted(sc._rules_covering_branch(branch, paths)):
             for formula in _version_texts(rules[name]) or ():

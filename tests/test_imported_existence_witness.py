@@ -209,6 +209,9 @@ def test_refused(change):
         "without at least one",
         "at least one month and a",
         "at least one vehicle and a",
+        "at least one household vehicle and a",
+        "at least one vehicle or",
+        "at least one household with a",
         "at least one member and one",
     ],
 )
@@ -254,6 +257,39 @@ def test_swapped_amounts(source, high, low):
         formula=f"if {EXPORT}: low else: high",
         reverse=True,
     )
+
+
+def test_an_amount_before_the_number():
+    """The row printed after the condition is not always the other row."""
+
+    lead = "Household Type Maximum Amount All other households $2,500"
+    source = f"{lead} {FIRST} Homes $3,000"
+    assert BOUNDARY in checks(source=source, excerpts=(FIRST, "Homes $3,000"))
+    assert BOUNDARY not in checks(source=f"A home is worth $20 here. {PAGE}")
+
+
+@pytest.mark.parametrize(
+    "phrase, named",
+    [
+        ("one member who", True),
+        ("1 member who", True),
+        ("one elderly member who", True),
+        ("one elderly or disabled member who", True),
+        ("one elderly, disabled member who", True),
+        ("one veteran or disabled member who", False),
+        ("one household vehicle", False),
+        ("one household with a member", False),
+        ("one month and a member", False),
+        ("one of whose members", False),
+        ("one. Member", False),
+        ("one", False),
+    ],
+)
+def test_noun_after_the_number(phrase, named):
+    from axiom_encode.harness.imported_existence_witness import _names_the_count
+
+    predicate = "snap_member_is_elderly_or_disabled".split("_")
+    assert _names_the_count(phrase, 0, "member_of_household", predicate) is named
 
 
 def test_a_later_amount_is_not_the_other_row():
@@ -317,7 +353,7 @@ REAL_MODULE = "us:statutes/7/2012/j"
 
 
 def real_page(change=lambda text: text, bound=True):
-    """The encoder's own page 7 candidate, with the statute it imports."""
+    """The encoder's page 7 candidate with a named import and an import proof."""
     provider = (REAL / "providers/us/statutes/7/2012/j.yaml").read_text()
     uri = f"{REAL_MODULE}#{REAL_EXPORT}"
     binding = _binding(
@@ -371,5 +407,9 @@ def test_real_page_with_a_whole_module_import(messages):
 def test_missing_proof_hint(messages):
     checks(proof=False)
     assert "put its import proof on `result`" in messages.pop()
-    checks(source=PAGE.replace("at least one", "at least two"))
+    for phrase in ("at least two", "more than one", "no more than one"):
+        first = FIRST.replace("at least one", phrase)
+        checks(source=PAGE.replace(FIRST, first), excerpts=(first, OTHER))
+        assert "import proof" not in messages.pop()
+    checks(source=f"Except as noted, {PAGE}", proof=False)
     assert "import proof" not in messages.pop()

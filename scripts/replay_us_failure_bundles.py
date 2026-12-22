@@ -418,9 +418,10 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
 def import_export_bindings(case: ReplayCase) -> tuple[ResolvedImportedExport, ...]:
     """Bind each directly imported export to its context module by identity.
 
-    Mirrors ``ValidatorPipeline._complete_source_unit_import_bindings``: the
-    rules that evaluate an imported Judgment read these, and they need the
-    module's own bytes, digest and canonical target.
+    Follows ``ValidatorPipeline._complete_source_unit_import_bindings``, with no
+    jurisdiction root and a relative ``resolved_path``: the rules that evaluate
+    an imported Judgment read these, and they need the module's own bytes,
+    digest and canonical target.
     """
 
     from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
