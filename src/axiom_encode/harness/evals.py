@@ -237,6 +237,7 @@ from .policyengine_runtime import (
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
 from .proof_validator import find_interpretation_yaml_issues
+from .publisher_spans import corpus_publisher_spans
 from .source_completeness import (
     _deferral_anchor_bases,
     _rulespec_target_base,
@@ -11258,15 +11259,26 @@ def _evaluate_artifact_in_scope(
                 )
 
     content = rulespec_file.read_text()
-    evaluation_source_text = (
-        _complete_source_unit_eval_text(
-            content,
-            local_corpus_release=local_corpus_release,
-            source_citation_path=source_citation_path,
+    publisher_spans = None
+    evaluation_source_text = source_text
+    if require_complete_source_unit:
+        # The pipeline also binds a path supplied only by encode's attestation.
+        # Never pair that row's marks with a module-selected body.
+        publisher_spans = corpus_publisher_spans(
+            pipeline.source_citation_path
+            or _module_corpus_citation_path(content)
+            or "",
+            local_corpus_release,
         )
-        if require_complete_source_unit
-        else source_text
-    )
+        evaluation_source_text = (
+            publisher_spans.body
+            if publisher_spans is not None
+            else _complete_source_unit_eval_text(
+                content,
+                local_corpus_release=local_corpus_release,
+                source_citation_path=source_citation_path,
+            )
+        )
     # A cited path that cannot be sliced refuses the candidate (as in CI)
     # instead of stopping the evaluation; the unit's own path still raises.
     with _citation_slice_failure_scope(
@@ -11303,7 +11315,11 @@ def _evaluate_artifact_in_scope(
     # unit.  Generated-number grounding remains scoped exactly as it is in the
     # default lane so an unrelated sibling branch cannot legitimize a literal.
     grounding_module_source_text = source_text or numeric_source_text or ""
-    numeric_source_citation_path = source_citation_path
+    numeric_source_citation_path = (
+        publisher_spans.citation_path
+        if publisher_spans is not None
+        else source_citation_path
+    )
     if numeric_source_citation_path is None:
         with contextlib.suppress(ValueError, TypeError, yaml.YAMLError):
             numeric_payload = yaml.safe_load(content)
@@ -11349,6 +11365,7 @@ def _evaluate_artifact_in_scope(
                     if half_up_helper_count
                     else ()
                 ),
+                publisher_spans=publisher_spans,
                 discharge_records=numeric_occurrence_discharges,
                 rulespec_content=content,
             )

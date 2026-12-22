@@ -1,0 +1,1 @@
+- Use publisher-marked labels and references for New Zealand complete-source numeric recall when the signed corpus row supplies verified positions. Keep amounts in headings and numbers crossing a mark's boundary in scope.
