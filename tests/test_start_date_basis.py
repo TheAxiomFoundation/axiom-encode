@@ -2290,6 +2290,7 @@ def test_a_month_after_a_date_label_is_read_in_any_case():
         "of March, 2026, by notice.",
         "the month of March, 2026, by notice.",
         "for the month of March, 2026, by notice.",
+        "for the month of 03/2026, by notice.",
         "(March, 2026), by notice.",
         "from March, 2026 the household applies.",
         "(03/2026), by notice.",
@@ -2496,6 +2497,7 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
         "The Budget Act of 2024 (October 1) sets the limit.",
         "The Budget Act of 2024, 1 October, sets the limit.",
         "The Railroad Retirement Act of 1974 was amended in 2008 to add the exclusion.",
+        "The limits in sections 1802 and 2015 apply.",
     ],
 )
 def test_an_act_or_public_law_year_bars_the_snapshot(text):
