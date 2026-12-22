@@ -118,6 +118,7 @@
     "proof:source-evidence/out-of-scope": "proof",
     "proof:source-evidence/path-unsliceable": "proof",
     "repair:companion-preservation": "out_of_encoder",
+    "review-content/no-digest": "structure",
     "review-finding:unaddressed": "structure",
     "rulespec:engine-unread-key/formula-beside-values": "structure",
     "rulespec:engine-unread-key/merge-key": "structure",

@@ -226,6 +226,7 @@ from .engine_binding import (
 )
 from .failure_classes import PRE_ENCODE_BLOCKED_STATUS, failure_class_payload
 from .generalist_review_record import (
+    CHECK_REVIEW_CONTENT,
     EMPTY_DEFERRED_COMPANION_TEST,
     GENERALIST_REVIEW_FIELD,
     AppliedPair,
@@ -236,6 +237,7 @@ from .generalist_review_record import (
     build_generalist_review_record,
     empty_deferred_companion_test,
     generalist_review_record_issues,
+    review_content_issues,
     review_requirement_refusal,
 )
 from .harness import import_load_guard as _import_load_guard
@@ -16519,9 +16521,9 @@ def _review_record_encoder_commit() -> str | None:
 
 
 def _create_review_record(args) -> int:
-    """Review one candidate unit and always leave a record; 0 only for a pass.
+    """Review one digestible candidate unit and leave a record; 0 only for a pass.
 
-    Once the two files of the unit are read, every outcome writes the record
+    Once both files have review content digests, every outcome writes the record
     file: a passed review, a review that did not pass, and an attempt that
     gave no usable record (status ``error``, with the reason). The raw
     reviewer output is written beside it as ``<record file>.raw.txt``.
@@ -16579,6 +16581,9 @@ def _create_review_record(args) -> int:
     citation, relative, rulespec, companion, head = _review_record_unit_bytes(
         repo_path, args.citation
     )
+    problems = review_content_issues(relative, rulespec, companion)
+    if problems:
+        raise ValueError("\n".join(problems))
     replacement = (
         None
         if replacement_base is None
@@ -48546,20 +48551,26 @@ def _run_encode_attempt(
             print(f"  apply=blocked_generation:{detail}")
         else:
             report_phase(PHASE_APPLY)
-            yaml_preflight_issue = _generated_rulespec_yaml_nonparser_issue(
-                result,
-                Path(str(getattr(result, "output_file", "") or "")),
-                output_root=args.output,
-            )
-            if yaml_preflight_issue is not None:
-                full_validation_issues = (yaml_preflight_issue,)
-                retry_validation_issues = (yaml_preflight_issue,)
+            # Overlay validation can supersede ordinary compile/CI failures.
+            # Keep digest refusals blocking and retryable before apply repairs.
+            problems = _review_preflight_issues(full_validation_issues)
+            if not problems:
+                issue = _generated_rulespec_yaml_nonparser_issue(
+                    result,
+                    Path(str(getattr(result, "output_file", "") or "")),
+                    output_root=args.output,
+                )
+                if issue is not None:
+                    problems = (issue,)
+            if problems:
+                full_validation_issues = retry_validation_issues = problems
+                yaml_preflight_issue = "\n".join(problems)
                 outcome["status"] = "apply_blocked_validation"
                 outcome["overlay_validation_success"] = False
                 outcome["apply_error"] = yaml_preflight_issue
                 _replace_overlay_validation_failures(
                     outcome,
-                    [yaml_preflight_issue],
+                    list(problems),
                 )
                 outcome["final_success"] = False
                 print(f"  apply=blocked_validation:{yaml_preflight_issue}")
@@ -51392,6 +51403,14 @@ def _record_applied_generalist_review(result, outcome: dict) -> None:
         f"  generalist_review_record={record.get('status')}"
         + (f":{record['reason']}" if record.get("reason") else "")
         + " (final apply plan)"
+    )
+
+
+def _review_preflight_issues(issues: Sequence[str]) -> tuple[str, ...]:
+    return tuple(
+        issue
+        for issue in issues
+        if getattr(issue, "check", None) == CHECK_REVIEW_CONTENT.id
     )
 
 

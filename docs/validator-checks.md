@@ -68,6 +68,17 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   relative to the checkout root, so the same relative path in two
   jurisdictions gets two fingerprints.
 
+## Generated YAML and review records
+
+`review-content/no-digest` blocks a generated module or companion test that
+cannot bind a review verdict. Each affected file gets one CI finding with
+the cause and, when available, the one-based line and column. Spell the
+value out at each place instead of reusing collections or merging mappings.
+Use unique scalar keys. Unused anchors and scalar aliases are allowed.
+
+`review-record create` checks both files before starting a reviewer or
+writing a record. Standalone `validate` keeps its existing checks.
+
 ## Enforcement: blocking and advisory
 
 A check is `blocking` unless its declaration says `enforcement="advisory"`.

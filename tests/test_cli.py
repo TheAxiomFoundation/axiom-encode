@@ -7130,8 +7130,9 @@ class TestCmdValidate:
         assert exc_info.value.code == 0
         assert walked_roots == [tmp_path / "rulespec-us"]
 
+    @pytest.mark.parametrize("module", ["{}", "{a: &v [1], b: *v}"])
     def test_validate_real_pipeline_compiles_from_exact_content_root(
-        self, capsys, tmp_path
+        self, capsys, tmp_path, module
     ):
         from axiom_encode.harness.validator_pipeline import (
             ValidationResult,
@@ -7139,7 +7140,7 @@ class TestCmdValidate:
         )
 
         rulespec_file = self._module(tmp_path, "real-root.yaml")
-        rulespec_file.write_text("format: rulespec/v1\nmodule: {}\nrules: []\n")
+        rulespec_file.write_text(f"format: rulespec/v1\nmodule: {module}\nrules: []\n")
         binary = self.axiom_rules_path / "axiom-rules-engine"
         binary.write_text(
             "#!/bin/sh\n"

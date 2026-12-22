@@ -410,6 +410,29 @@ def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
         )
 
 
+@pytest.mark.parametrize("bad", ["demo.yaml", "demo.test.yaml", "both"])
+def test_create_requires_digests_before_review(tmp_path, capsys, bad):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    out = tmp_path / "record.json"
+    names = ("demo.yaml", "demo.test.yaml")
+    files = [b"a: &v []\nb: *v" if bad in (name, "both") else b"{}" for name in names]
+    unit = CITATION, Path(names[0]), *files, "a" * 40
+    with (
+        patch.object(cli, "_review_record_unit_bytes", return_value=unit),
+        patch.object(
+            cli, "_promotion_generalist_review", side_effect=lambda **kw: pytest.fail()
+        ),
+    ):
+        assert create(tmp_path, repo, out) == 2
+    printed = capsys.readouterr().out
+    for name in names:
+        if bad in (name, "both"):
+            assert f"{name} line 2, column 4: YAML alias" in printed
+    assert not out.exists()
+    assert not out.with_suffix(".json.raw.txt").exists()
+
+
 def test_create_render_and_verify_round_trip(tmp_path, capsys):
     promotion = _Promotion(tmp_path / "p")
     out = tmp_path / "record.json"

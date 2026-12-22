@@ -94,6 +94,7 @@ output cannot place a string of its choice in a signed manifest.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -105,7 +106,7 @@ from typing import Any, Iterable, Mapping
 
 import yaml
 
-from axiom_encode.checks import ValidationIssue, declare_check
+from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.constants import RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX
 from axiom_encode.generalist_review_chunks import (
     MAX_CHUNKS_PER_FILE,
@@ -278,7 +279,21 @@ _SEQ_TAG = "tag:yaml.org,2002:seq"
 
 
 class _ReviewContentLoader(yaml.SafeLoader):
-    """Retain whether a scalar's tag was implicit, without global changes."""
+    """Keep implicit scalar tags and alias locations local to this loader."""
+
+    def get_event(self):
+        event = super().get_event()
+        if isinstance(event, yaml.events.AliasEvent) and event.anchor in self.anchors:
+            node = self.anchors[event.anchor]
+            # The composer returns the anchored node for every alias. Scalar
+            # aliases are legal, but can be the second key of a mapping.
+            if isinstance(node, yaml.ScalarNode):
+                alias = copy.copy(node)
+                alias.start_mark = event.start_mark
+                self.anchors[event.anchor] = alias
+            elif not hasattr(node, "_review_alias_mark"):
+                node._review_alias_mark = event.start_mark
+        return event
 
     def compose_scalar_node(self, anchor):
         event = self.peek_event()
@@ -470,6 +485,32 @@ def _mapping_item(node: yaml.Node | None, key: str) -> yaml.Node | None:
     return None
 
 
+class _DigestProblem(ValueError):
+    def __init__(self, cause: str, mark=None):
+        super().__init__(cause)
+        self.line = mark.line + 1 if mark else None
+        self.column = mark.column + 1 if mark else None
+
+    @classmethod
+    def after(cls, cause: str, prefix: str) -> _DigestProblem:
+        error = cls(cause)
+        lines = re.split(r"\r\n|[\r\n\x85\u2028\u2029]", prefix)
+        error.line = len(lines)
+        error.column = len(lines[-1]) + 1
+        return error
+
+
+def _compose_review_content(text: str) -> yaml.Node | None:
+    # As in yaml.compose, but keep the reader position on stack exhaustion.
+    loader = _ReviewContentLoader(text)
+    try:
+        return loader.get_single_node()
+    except RecursionError as exc:
+        raise _DigestProblem("YAML nested too deeply", loader.get_mark()) from exc
+    finally:
+        loader.dispose()
+
+
 def _canonical_node(
     node: yaml.Node | None,
     *,
@@ -551,7 +592,7 @@ def _canonical_node(
         # one (`! "yes"` loads as True) and the tag above calls a string.
         return ["scalar", tag, value, implicit_yaml12_non_string, pyyaml_tag]
     if id(node) in seen:
-        raise ValueError("YAML alias")
+        raise _DigestProblem("YAML alias", node._review_alias_mark)
     seen.add(id(node))
     if isinstance(node, yaml.SequenceNode):
         return [
@@ -566,24 +607,27 @@ def _canonical_node(
         key_values: set[tuple[object, ...]] = set()
         for key_node, value_node in node.value:
             if key_node.tag == _MERGE_TAG:
-                raise ValueError("YAML merge key")
+                raise _DigestProblem("YAML merge key", key_node.start_mark)
             key = json.dumps(
                 _canonical_node(key_node, drop=drop, seen=seen), sort_keys=True
             )
             if key in keys:
-                raise ValueError("repeated YAML key")
+                raise _DigestProblem("repeated YAML key", key_node.start_mark)
             keys.add(key)
             if not isinstance(key_node, yaml.ScalarNode):
                 # `yaml.safe_load` cannot build a mapping with a sequence or
                 # a mapping as a key, so no reader's value is known for it.
-                raise ValueError("unreadable YAML key")
+                raise _DigestProblem("unreadable YAML key", key_node.start_mark)
             # Keys with different text can still be one key for a reader
             # (`0x10` and `16`): the loaded value then depends on the key
             # order, which this digest ignores. Refuse them like a repeated
             # key. Every scalar key has at least one identity.
-            identities = _scalar_key_identities(key_node)
+            try:
+                identities = _scalar_key_identities(key_node)
+            except ValueError as exc:
+                raise _DigestProblem(str(exc), key_node.start_mark) from exc
             if not identities or identities & key_values:
-                raise ValueError("repeated YAML key")
+                raise _DigestProblem("repeated YAML key", key_node.start_mark)
             key_values |= identities
             # A left-out value is still walked, so an alias of it is refused.
             item = _canonical_node(value_node, drop=drop, seen=seen)
@@ -603,7 +647,12 @@ def _canonical_node(
 _ABSENT_TEST_CONTENT_SHA256 = hashlib.sha256(b'["absent"]').hexdigest()
 
 
-def review_content_sha256(raw: bytes | None, *, rulespec: bool) -> str | None:
+def review_content_sha256(
+    raw: bytes | None,
+    *,
+    rulespec: bool,
+    _problems: list[_DigestProblem] | None = None,
+) -> str | None:
     """Digest the content of one reviewed or applied YAML file.
 
     ``raw`` None is an absent file. A file that cannot be decoded or parsed
@@ -617,15 +666,32 @@ def review_content_sha256(raw: bytes | None, *, rulespec: bool) -> str | None:
     ``[]``) has one digest: the apply stamp can add an empty ``module``.
     """
 
+    def refuse(problem: _DigestProblem) -> None:
+        if _problems is not None:
+            _problems.append(problem)
+
     if raw is None and not rulespec:
         return _ABSENT_TEST_CONTENT_SHA256
     if raw is None:
         root: yaml.Node | None = None
     else:
         try:
-            root = yaml.compose(raw.decode("utf-8"), Loader=_ReviewContentLoader)
-        except (UnicodeError, yaml.YAMLError, RecursionError, ValueError):
-            return None
+            text = raw.decode("utf-8")
+            root = _compose_review_content(text)
+        except _DigestProblem as exc:
+            return refuse(exc)
+        except UnicodeDecodeError as exc:
+            prefix = raw[: exc.start].decode("utf-8")
+            return refuse(_DigestProblem.after("invalid UTF-8", prefix))
+        except yaml.reader.ReaderError as exc:
+            return refuse(_DigestProblem.after(exc.reason, text[: exc.position]))
+        except yaml.YAMLError as exc:
+            problem = getattr(exc, "problem", None) or "invalid YAML"
+            return refuse(_DigestProblem(problem, getattr(exc, "problem_mark", None)))
+        except RecursionError:
+            return refuse(_DigestProblem("YAML nested too deeply"))
+        except ValueError:
+            return refuse(_DigestProblem("invalid YAML"))
     drop: dict[int, frozenset[str]] = {}
     if rulespec and isinstance(root, yaml.MappingNode):
         module = _mapping_item(root, "module")
@@ -659,9 +725,49 @@ def review_content_sha256(raw: bytes | None, *, rulespec: bool) -> str | None:
             ensure_ascii=True,
             allow_nan=False,
         )
-    except (TypeError, ValueError, RecursionError):
-        return None
+    except _DigestProblem as exc:
+        return refuse(exc)
+    except RecursionError:
+        return refuse(_DigestProblem("YAML nested too deeply", root.start_mark))
+    except (TypeError, ValueError):
+        return refuse(_DigestProblem("unsupported YAML content"))
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+CHECK_REVIEW_CONTENT = declare_check(
+    "review-content/no-digest",
+    title="Generated YAML has no review content digest",
+    requires="Both the module and its companion test have review content digests.",
+    why="A review cannot pass unless its verdict binds to both files.",
+    fix="Use UTF-8 YAML with unique scalar keys. Spell the value out at each place.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/generalist_review_record.py:review_content_issues",
+)
+
+
+def review_content_issues(
+    module: PurePosixPath, rulespec: bytes | None, companion: bytes | None
+) -> list[ValidationIssue]:
+    issues = []
+    test = PurePosixPath(companion_test_manifest_path(module.as_posix()))
+    for path, raw, is_module in ((module, rulespec, True), (test, companion, False)):
+        problems: list[_DigestProblem] = []
+        review_content_sha256(raw, rulespec=is_module, _problems=problems)
+        for result in problems:
+            location = path.as_posix()
+            if result.line is not None:
+                location += f" line {result.line}, column {result.column}"
+            issues.append(
+                ValidationIssue(
+                    f"[review-content] {location}: {result}. "
+                    f"{CHECK_REVIEW_CONTENT.fix}",
+                    check=CHECK_REVIEW_CONTENT,
+                    subject=IssueSubject(module=path.as_posix(), line=result.line),
+                    found=str(result),
+                )
+            )
+    return issues
 
 
 def apply_stamp_dump(payload: object) -> str:

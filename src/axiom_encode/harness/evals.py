@@ -77,6 +77,7 @@ from axiom_encode.encode_timing import (
     timed_phase,
 )
 from axiom_encode.generalist_review_chunks import ReviewSource
+from axiom_encode.generalist_review_record import review_content_issues
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -11814,6 +11815,25 @@ def _evaluate_generated_artifact_with_repairs(
             path.read_bytes() if path.exists() else None
             for path in (rulespec_file, test_file)
         )
+        relative = _relative_rulespec_source_path(rulespec_file) or Path(
+            rulespec_file.name
+        )
+        problems = review_content_issues(relative, *artifact_state)
+        # Keep the existing parse diagnostic that triggers source quoting.
+        if problems and not (
+            problems[0].subject.module == relative.as_posix()
+            and problems[0].found == "mapping values are not allowed here"
+        ):
+            return EvalArtifactMetrics(
+                compile_pass=False,
+                compile_issues=[],
+                ci_pass=False,
+                ci_issues=list(problems),
+                embedded_source_present=False,
+                grounded_numeric_count=0,
+                ungrounded_numeric_count=0,
+                grounding=[],
+            )
         metrics = evaluate_artifact(
             rulespec_file=rulespec_file,
             policy_repo_root=policy_repo_root,
@@ -11828,7 +11848,7 @@ def _evaluate_generated_artifact_with_repairs(
             oracle=oracle,
             policyengine_runtime=policyengine_runtime,
             policyengine_rule_hint=policyengine_rule_hint,
-            skip_reviewers=skip_reviewers,
+            skip_reviewers=skip_reviewers or bool(problems),
             reviewers_require_deterministic_pass=reviewers_require_deterministic_pass,
             source_metadata=source_metadata,
             local_corpus_release=local_corpus_release,
@@ -11841,6 +11861,9 @@ def _evaluate_generated_artifact_with_repairs(
         )
         if metrics is None:
             return None
+        if problems:
+            metrics.ci_pass = False
+            metrics.ci_issues[:0] = problems
         if source_binding_refusal is not None:
             metrics.ci_pass = False
             metrics.ci_issues.append(_source_binding_issue(source_binding_refusal))
