@@ -774,7 +774,7 @@ WHOLE_KEPT = [
         id="penalty-steps-after-an-article",
     ),
     pytest.param(
-        "Disqualification Rules 1. Upon the first violation, the unit warns. 2. After the second violation, it suspends. 3. On the third violation, it closes the case.",
+        "Office Rules 1. Upon the first violation, the unit warns. 2. After the second violation, it suspends. 3. On the third violation, it closes the case.",
         id="penalty-steps-after-a-preposition",
     ),
     pytest.param(
@@ -831,6 +831,15 @@ WHOLE_KEPT = [
     pytest.param(
         "Household size, May: 1. Base pay. 2. Double pay. 3. Triple pay.",
         id="lead-in-that-ends-in-a-month",
+    ),
+    pytest.param(
+        "Reporting Requirements 1. Cash on hand 2. Shares are listed. 3. The unit "
+        "files it.",
+        id="heading-run-with-a-phrase-item",
+    ),
+    pytest.param(
+        "The office reviews: 1. Program Violation (IPV) 2. Work Rule (WR) 3. Bonds",
+        id="closed-brackets-with-no-ended-member",
     ),
     # Review round 3.
     pytest.param(
