@@ -13089,8 +13089,10 @@ def _own_unit_targets(corpus_citation_path: str) -> tuple[str, ...]:
 
     targets = list(_deferral_anchor_bases(corpus_citation_path))
     root = targets[0].partition("/")[0]
-    literal = "/".join(corpus_citation_path.strip("/").split("/")[2:])
-    if literal:
+    _, _, tail = corpus_citation_path.strip("/").partition("/")
+    document_class, _, literal = tail.partition("/")
+    # A rulemaking anchor has a segment that its citation has not.
+    if literal and document_class != "rulemaking":
         targets.append(f"{root}/{literal}")
     try:
         path = citation_rulespec_path(corpus_citation_path)

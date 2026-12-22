@@ -131,6 +131,7 @@ def test_a_module_with_a_rule_is_unchanged():
         ("us/statute/42/1437c\u20131", "us:statutes/42/1437c\u20131/b#plan"),
         ("us/statute/42/1437c\u20131", "us:statutes/42/1437c-1/b#plan"),
         ("us-nc/statute/105/105-153.5", "us-nc:statutes/105/105-153.5/b#other"),
+        ("us/rulemaking/90-fr-1/x", "us:policies/rulemaking/90-fr-1/x#y"),
         ("us-nc/statute/105/105-153.5", "us-nc:statutes/105/105-153/5/b#other"),
         ("us/regulation/7/273/6/g", "us:regulations/7-cfr/273/6/g#entry"),
         ("us/regulation/7/273/6/g", "us:regulations/7-cfr/273/6/g/1#entry"),
@@ -150,6 +151,7 @@ def test_each_spelling_of_the_own_unit_is_the_own_unit(citation, output):
         # Section 17041.5 is not a part of section 17041.
         ("us-ca/statute/rtc/17041", "us-ca:statutes/rtc/17041.5#x"),
         ("us/statute/26/24/c", "us:statutes/26/24/C#x"),
+        ("us/rulemaking/90-fr-1/x", "us:policies/90-fr-1/x#y"),
         ("us/statute/26/24/c", "us:statutes/26/24#x"),
         ("us/regulation/7/273/9", "us:regulations/7-cfr/273.9#x"),
         ("us/regulation/7/273/9", "us:regulations/7\u2013cfr/273/9#x"),
