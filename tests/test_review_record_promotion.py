@@ -385,7 +385,10 @@ def run_cli(*arguments) -> int:
 
 
 def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
-    source = SimpleNamespace(body="authoritative source text\r\n")
+    source = SimpleNamespace(
+        body="authoritative source text\r\n",
+        source_attestation={"requested_corpus_citation_path": CITATION},
+    )
     (tmp_path / "corpus").mkdir(exist_ok=True)
     with (
         stub_surrounding_context(),

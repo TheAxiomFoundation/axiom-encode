@@ -20,7 +20,8 @@ position, never by wording:
 
 Text that is not proven to be own text is never given. It is reported with a
 reason instead: a child that is not found, extents that overlap, a piece that
-opens with a paragraph marker for which no row exists, a piece directly after
+prints a paragraph marker for which no row exists (at the start of a line, or
+after a closed sentence or item), a piece directly after
 a child row that has no text of its own, a piece that starts in the middle of
 a line after a child whose row stops in the middle of its sentence (or the same
 before an unmarked child), and text between the rows that stand for a child without text.
@@ -75,7 +76,8 @@ MARKER_WITHOUT_ROW = "paragraph-marker-without-row"
 SPANS_DO_NOT_FIT = "publisher-spans-do-not-fit"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
 
-#: The most text of other page blocks that a unit gets, in characters.
+#: The most text of other page blocks that a unit gets, in characters. It
+#: counts the stored bodies; headings and labels come on top.
 PAGE_BLOCK_TEXT_LIMIT = 40_000
 _PAGE_BLOCK_PATH = re.compile(r"(?P<page>[^/]+/manual/.+)/block-(?P<number>[0-9]+)")
 
@@ -90,6 +92,16 @@ _MARKER = re.compile(
     rf"[\[“\"\s]*(?:\((?P<a>{_TOKEN})\)|(?P<b>{_TOKEN})(?:\.(?=\s|$)|\)))"
 )
 _INLINE_MARKER = re.compile(rf"\({_TOKEN}\)")
+# A marker inside a line opens an item when the sentence or item before it is
+# closed. After an abbreviation ("under par. (a)") or a numbered part ("under
+# par. (am) 6. and (ar)") it is a cross-reference.
+_ABBREVIATIONS = "par pars subpar subpars sub subs subd subds s ss sec secs art ch cl"
+_INLINE_ITEM = re.compile(
+    "".join(rf"(?<!\b{word})" for word in _ABBREVIATIONS.split())
+    + r"(?<!\)\s[0-9])(?<!\)\s[0-9]{2})"
+    + rf"[.;:—–]\s*(?:(?:and|or)\s+)?\({_TOKEN}\)",
+    re.IGNORECASE,
+)
 _LINE_START = re.compile(r"(?:\A|\n)")
 # A child row that ends like this ends its sentence or its list item.
 _CLOSED_TEXT = re.compile(r"[.;:,!?—–](?:\s*(?:and|or))?[\"”’')\]]*\Z")
@@ -529,9 +541,11 @@ def _without_own_marker(piece: str, segment: str) -> str:
 
 
 def _opens_paragraph(piece: str) -> bool:
-    """A line of ``piece`` opens with a paragraph marker."""
+    """``piece`` prints a paragraph marker that opens a line or an item."""
 
-    return any(_MARKER.match(piece, at.end()) for at in _LINE_START.finditer(piece))
+    return _INLINE_ITEM.search(piece) is not None or any(
+        _MARKER.match(piece, at.end()) for at in _LINE_START.finditer(piece)
+    )
 
 
 def _own_text(
@@ -558,6 +572,7 @@ def _own_text(
     limit = len(text)
     if row.row.jurisdiction == "us" and row.row.document_class == "regulation":
         # Trailing section notes are publisher apparatus, not section text.
+        # They are not reported: no part of the law is lost.
         limit = cfr_section_note_start(text) or limit
     pieces: list[str] = []
     for index, span in enumerate(spans):

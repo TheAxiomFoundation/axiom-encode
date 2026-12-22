@@ -30,6 +30,10 @@ from axiom_encode.harness.evals import (
 )
 from axiom_encode.signing_broker import SigningBroker
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.surrounding_context_fixtures import (
+    ancestor_text_of,
+    stub_surrounding_context,
+)
 from tests.test_cli import TEST_APPLY_SIGNING_BROKER, _bind_test_corpus_release
 
 CITATION_PATH = "us/statute/26/1/j/2"
@@ -1161,6 +1165,31 @@ def test_finding_noop_feedback_survives_retries_until_exhaustion(run_encode_appl
     ]
     attempt.apply.assert_not_called()
     attempt.signer.apply_ed25519_sign.assert_not_called()
+
+
+def test_the_apply_review_reads_the_text_around_the_unit(run_encode_apply, monkeypatch):
+    seen = []
+    real = cli._review_validated_apply_pair
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs["surrounding_context"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "_review_validated_apply_pair", spy)
+    with stub_surrounding_context():
+        attempt = run_encode_apply(
+            _rulespec_with_summary("One. Two.", changed=True),
+            BASE_CASES,
+            replaced_rulespec=_rulespec_with_summary("One.\n\nTwo."),
+            replaced_tests=BASE_CASES,
+            canonical_baseline=True,
+            finding=True,
+            signed=True,
+            require_review=True,
+        )
+    assert attempt.run.outcome["summary_whitespace_restored"] is True
+    [context] = seen
+    assert ancestor_text_of(CITATION_PATH) in context.text
 
 
 def _rulespec_with_summary(summary, *, changed=False):

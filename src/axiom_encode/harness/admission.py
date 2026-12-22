@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import __version__
 from ..corpus_resolver import LocalCorpusRelease, ResolvedCorpusSource
+from .surrounding_context import SURROUNDING_CONTEXT_FILE_NAME
 
 COMPLETE_SOURCE_UNIT_CATEGORIES = (
     "authoritative-source",
@@ -498,13 +499,19 @@ def _read_frozen_artifact(
 def _surrounding_context_artifact(root: Path, record: object) -> dict[str, str]:
     """Check the frozen surrounding context file that the manifest names."""
 
-    if not isinstance(record, dict) or not record.get("file"):
+    if not isinstance(record, dict) or "file" not in record:
         return {}
+    digest = record.get("sha256")
+    if record["file"] != SURROUNDING_CONTEXT_FILE_NAME or not isinstance(digest, str):
+        raise _FrozenContextError(
+            "invalid-context-artifact",
+            "The manifest must name the surrounding context file and its sha256",
+        )
     artifact = _read_frozen_artifact(
-        root / record["file"],
+        root / SURROUNDING_CONTEXT_FILE_NAME,
         label="surrounding_context",
         category="context-artifact",
-        expected_sha256=record.get("sha256"),
+        expected_sha256=digest,
     )
     return {"surrounding_context": hashlib.sha256(artifact).hexdigest()}
 

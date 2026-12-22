@@ -16630,8 +16630,8 @@ def _create_review_record(args) -> int:
             applied={relative: rulespec, _rulespec_test_path(relative): companion},
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
-            surrounding_context=_surrounding_context.surrounding_context(
-                citation, corpus_release
+            surrounding_context=_review_surrounding_context(
+                source_unit.source_attestation, corpus_release
             ),
         )
         issues = review.issues if isinstance(review.issues, list) else []

@@ -7,11 +7,20 @@ unknown result or an infrastructure error.
 
 import importlib.util
 import json
+import re
 import sqlite3
 import sys
+import types
 from pathlib import Path
 
 import pytest
+
+from axiom_encode.delivery.attempts import NOTE_OUTCOMES
+from axiom_encode.harness.encodebench_facts import (
+    QUEUE_ATTEMPT_SCHEMA,
+    QUEUE_OUTCOME_CLASSES,
+    read_queue_records,
+)
 
 FOLDER = Path(__file__).resolve().parents[1] / "scripts" / "local_encode_runner"
 CITATION = "us-tx/manual/hhs/handbook/a-100/block-2"
@@ -135,3 +144,112 @@ def test_the_parallel_runner_moves_no_counter_on_the_stop():
     branch = body[stop : body.index("return None, None", stop)]
     assert "self.log(" in branch
     assert " = " not in branch and "+=" not in branch
+
+
+def test_every_runner_outcome_is_classified_by_its_readers(runner, tmp_path):
+    """The fact table refuses a whole results file for one unknown outcome."""
+
+    outcomes = {
+        value
+        for name, value in vars(runner).items()
+        if name.isupper() and isinstance(value, str) and re.fullmatch(r"[a-z_]+", value)
+    }
+    # Results of a unit or of a retry; no record has them as its outcome.
+    outcomes -= {
+        runner.INFRA_GAVE_UP,
+        runner.REVIEW_REPLACED,
+        runner.REVIEW_NOT_BETTER,
+    }
+    assert {"clean_candidate", "context_incomplete"} <= outcomes
+    assert outcomes <= set(QUEUE_OUTCOME_CLASSES)
+    no_call = {*runner.NOTE_OUTCOMES, runner.CONTEXT_INCOMPLETE}
+    assert no_call == NOTE_OUTCOMES
+    assert no_call == {k for k, v in QUEUE_OUTCOME_CLASSES.items() if v == "note"}
+
+    results = tmp_path / "results.jsonl"
+    record = {
+        "schema": QUEUE_ATTEMPT_SCHEMA,
+        "run_name": "r",
+        "citation": CITATION,
+        "attempt": 1,
+    }
+    results.write_text(json.dumps({**record, "outcome": "context_incomplete"}) + "\n")
+    notes = []
+    assert read_queue_records([results], notes=notes) == []
+    assert [note["outcome"] for note in notes] == ["context_incomplete"]
+
+
+def test_the_serial_runner_moves_no_counter_on_the_stop(runner, tmp_path, monkeypatch):
+    """An infrastructure error before and after the stop are two in a row."""
+
+    outcomes = {"a": "infra_error", "b": "context_incomplete", "c": "infra_error"}
+    for name, value in {
+        "load_worklist": [],
+        "select_units": [{"citation_path": unit} for unit in outcomes],
+        "main_module_info": {},
+        "scan_citing_modules": {},
+        "validate_runtime_prefix": ("0", []),
+        "forbidden_env_names": [],
+        "sha256_file": "0",
+    }.items():
+        monkeypatch.setattr(runner, name, lambda *_args, _value=value: _value)
+    monkeypatch.setattr(runner.signal, "signal", lambda *_args: None)
+    done = {}
+
+    class Serial(runner.Runner):
+        def __init__(self):
+            self.cfg = {
+                "worklist": "w",
+                "selection": None,
+                "policy_repo_path": str(tmp_path),
+                "runtime_prefix": "p",
+                "include_cited": False,
+                "run_name": "r",
+                "auth_check_every_units": 0,
+                "abort_after_consecutive_infra": 2,
+                "gap_seconds": 0,
+            }
+            self.args = types.SimpleNamespace(only=None, dry_run=False, max_units=0)
+            self.root, self.invocation_id = tmp_path, "now"
+            self.pins, self.fake, self.interrupted = {}, True, False
+
+        def state_for(self, unit):
+            result = done.get(unit, "pending")
+            return {
+                "terminal": unit in done,
+                "result": result,
+                "review_feedback": False,
+            }
+
+        def run_attempt(self, row):
+            done[row["citation_path"]] = outcomes[row["citation_path"]]
+            return {
+                "outcome": outcomes[row["citation_path"]],
+                "outcome_detail": "",
+                "infra_kind": "network",
+                "attempt": 1,
+                "policy_repo_clean_after": True,
+            }
+
+        def auth_check(self, _when):
+            return {"ok": True, "problems": []}
+
+        def abort(self, reason):
+            return reason
+
+    for name in (
+        "acquire_lock",
+        "other_supervisor_pids",
+        "load_rows",
+        "preflight",
+        "help_preflight",
+        "discard_orphans",
+        "record_review_note",
+        "write_summary",
+        "stop_reason",
+        "sleep",
+        "log",
+    ):
+        monkeypatch.setattr(Serial, name, lambda *_args, **_kwargs: None)
+    assert "2 consecutive infrastructure failures" in str(Serial().run())
+    assert list(done) == ["a", "b", "c"]

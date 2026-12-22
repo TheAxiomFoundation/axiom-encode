@@ -152,6 +152,20 @@ def test_the_publisher_spans_decide_when_they_are_stated(tmp_path):
     ]
     assert _given(_context(tmp_path / "good", rows)) == {f"{SECTION}/c": (LEAD_TEXT,)}
 
+    # Spans that overlap or leave the paragraph are not used.
+    own = rows[1]["metadata"]["own_char_spans"]
+    for name, bad in {
+        "order": [[20, 30], [0, 10]],
+        "overlap": [[0, 20], [10, 30]],
+        "outside": [[0, len(section) + 1]],
+        "type": [["0", 5]],
+    }.items():
+        rows[1]["metadata"]["own_char_spans"] = bad
+        context = _context(tmp_path / name, rows)
+        assert context.text == "", name
+        assert _reasons(context) == {f"{SECTION}/c": sc.SPANS_DO_NOT_FIT}, name
+    rows[1]["metadata"]["own_char_spans"] = own
+
     # Spans of another section text are not used, and nothing replaces them.
     rows[1]["metadata"]["parent_body_sha256"] = "0" * 64
     context = _context(tmp_path / "stale", rows)
@@ -246,6 +260,34 @@ def test_a_reference_that_ends_the_lead_in_is_no_marker(tmp_path):
     assert _given(context) == {f"{SECTION}/c": (lead.removeprefix("(c) "),)}
 
 
+def test_a_first_child_without_a_row_inside_the_lead_in_is_not_given(tmp_path):
+    body = "(c) Interview. (1) The agency shall interview.\n\n(2) It shall record."
+    rows = [
+        {"citation_path": f"{SECTION}/c", "body": body},
+        {"citation_path": f"{SECTION}/c/2", "body": "(2) It shall record."},
+    ]
+    context = _context(tmp_path, rows, path=f"{SECTION}/c/2")
+    assert context.text == ""
+    assert _reasons(context) == {f"{SECTION}/c": sc.MARKER_WITHOUT_ROW}
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "Except as provided in par. (a), the agency shall pay:",
+        "Subject to subs. (3) to (5), the agency shall pay:",
+        "Notwithstanding pars. (am) 6. and (ar) 16. (b), the agency shall pay:",
+        "Under paragraphs (a), (b), and (c), the agency shall pay:",
+    ],
+)
+def test_a_cross_reference_in_the_lead_in_is_no_marker(tmp_path, lead):
+    rows = [
+        {"citation_path": f"{SECTION}/c", "body": f"(c) {lead}\n\n{CHILD}"},
+        {"citation_path": CHILD_PATH, "body": CHILD},
+    ]
+    assert _given(_context(tmp_path, rows)) == {f"{SECTION}/c": (lead,)}
+
+
 def test_the_end_of_a_word_is_no_marker(tmp_path):
     # "service." ends in "e.", the printed form of a marker for segment `e`.
     body = f"{LEAD}\n\n(d) Pay for a service.\n\nRent is excluded."
@@ -291,6 +333,20 @@ def test_trailing_section_notes_are_not_given(tmp_path):
     context = _context(tmp_path, rows, path=f"{SECTION}/a")
     assert not context
 
+    # Only federal regulations print such notes; other text is never cut.
+    note = "Editorial Note: For Federal Register citations, see it."
+    parent = "us/statute/42/900/a"
+    context = _context(
+        tmp_path / "statute",
+        [
+            {"citation_path": parent, "body": f"It may—\n\n(1) pay.\n\n{note}"},
+            {"citation_path": f"{parent}/1", "body": "(1) pay."},
+        ],
+        path=f"{parent}/1",
+        scope=("us", "statute", "2026-01-01-usc"),
+    )
+    assert _given(context) == {parent: ("It may—", note)}
+
 
 # -- what is not proven -------------------------------------------------------
 
@@ -304,6 +360,8 @@ def test_trailing_section_notes_are_not_given(tmp_path):
         "(iii-a) Hidden paragraph.",
         "8a. Hidden paragraph.",
         "1) Hidden paragraph.",
+        "Each counts. (10) Hidden paragraph.",
+        "Each counts; and (d) hidden item.",
     ],
 )
 def test_a_paragraph_without_a_row_is_never_given(tmp_path, gap):
@@ -814,8 +872,8 @@ def test_every_generalist_review_call_passes_the_ancestor_text():
                 end += 1
             assert re.search(
                 r"surrounding_context=(?:surrounding_context,"
-                r"|_review_surrounding_context\("
-                r"|_surrounding_context\.surrounding_context\()",
+                r"|_review_surrounding_context\(\s*(?:source_unit\.source_attestation"
+                r"|unit\[\"source_attestation\"\]|source_attestation), )",
                 tail[:end],
             ), call
 
@@ -834,6 +892,16 @@ def test_admission_refuses_a_changed_ancestor_file(tmp_path):
     assert artifacts == {"surrounding_context": record["sha256"]}
     assert admission._surrounding_context_artifact(tmp_path, None) == {}
     assert admission._surrounding_context_artifact(tmp_path, {"not_proven": []}) == {}
+
+    for bad in (
+        {"file": file.name},
+        {**record, "sha256": None},
+        {**record, "file": "../" + file.name},
+        {**record, "file": None},
+        {**record, "file": 1},
+    ):
+        with pytest.raises(admission._FrozenContextError, match="must name"):
+            admission._surrounding_context_artifact(tmp_path, bad)
 
     file.write_text("two\n")
     with pytest.raises(admission._FrozenContextError, match="sha256 mismatch"):
