@@ -738,12 +738,13 @@ def format_excluded_import_note(exclusions: Mapping[str, tuple[str, list[str]]])
         "These modules exist in the policy repository but are not import "
         "targets for this module. Do not import them. A value that this source "
         "states, encode as a rule under its own name, also when one of them "
-        "names it. When this source needs, but does not state, a quantity that "
-        "one of them names, declare it as an input whose name equals that name, "
-        "so that the module that states it fills it by name. Use that name also "
-        "where another rule of this prompt builds an input name from a "
-        "paragraph pointer; build one only for a quantity that no listed name "
-        "states.",
+        "names it. When this source needs, but does not state, exactly the "
+        "quantity that one of them names, declare it as an input whose name "
+        "equals that name, so that the module that states it fills it by name. "
+        "A name that also covers a result that this source states is not that "
+        "quantity. Use such a name also where another rule of this prompt "
+        "builds an input name from a paragraph, subsection or section pointer; "
+        "build one only for a quantity that no listed name states.",
         "",
     ]
     for base, (reason, names) in sorted(exclusions.items()):

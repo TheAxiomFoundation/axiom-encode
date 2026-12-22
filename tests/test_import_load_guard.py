@@ -614,7 +614,9 @@ def test_excluded_import_note_lists_every_name_and_ranks_the_name_rules():
     note = guard.format_excluded_import_note({"us:x/y": ("contains it", names)})
     assert all(f"`{name}`" in note for name in names) and "more" not in note
     assert "A value that this source states, encode as a rule" in note
-    assert "from a paragraph pointer" in note
+    assert "from a paragraph, subsection or section pointer" in note
+    assert "does not state, exactly the quantity" in note
+    assert "also covers a result that this source states is not that" in note
     many = [f"amount_{index}" for index in range(guard.MAX_NOTE_NAMES + 3)]
     assert "and 3 more" in guard.format_excluded_import_note({"us:x/y": ("r", many)})
 
