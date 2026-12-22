@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 75 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 76 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -243,13 +243,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 60 distinct citations, including federal
+The fixture inventory covers 61 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 75 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 76 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 22 clean fixtures and 53 refused fixtures, with 2,754
+The snapshot pins 23 clean fixtures and 53 refused fixtures, with 2,754
 blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
@@ -286,11 +286,12 @@ separately:
 | `local-us-ar-snap-manual-page-412-section-entry-20261217` | 13,450 | 65,536 |
 | `local-usda-snap-fy2026-income-standards-year-label-20261217` | 32,571 | 65,536 |
 | `local-usc-26-642-b-footnote-marks-20261222` | 61,233 | 65,536 |
+| `local-usda-snap-fy2027-cola-household-size-range-20261222` | 45,793 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,239,271 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,744,546 bytes
-under 7,077,888. The test checks each named fixture and the shared subtotal;
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,790,339 bytes
+under 7,143,424. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
