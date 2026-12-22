@@ -4035,6 +4035,9 @@ def _run_eval_suite_with_signer(
                                 raise ValueError(
                                     f"Unsupported eval suite case kind '{case.kind}'"
                                 )
+                        except CodexLoginLinkError:
+                            # Every Codex case would stop here: score none of them.
+                            raise
                         except Exception as exc:
                             runner_case_results = _suite_case_failure_results(
                                 case,
@@ -20618,21 +20621,102 @@ def _codex_timeout_error(
     )
 
 
+class CodexLoginLinkError(RuntimeError):
+    """The Codex login could not be linked, so no Codex process was started.
+
+    The machine is at fault, not the module: this ends the run and must never
+    become a scored or retried result.
+    """
+
+
 def _prepare_codex_eval_home(codex_home: Path) -> Path:
     """Create a minimal CODEX_HOME for eval subprocesses without user skills."""
     codex_home.mkdir(parents=True, exist_ok=True)
     (codex_home / "skills").mkdir(exist_ok=True)
-    source_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    for filename in ("auth.json", "installation_id"):
-        source = source_home / filename
-        target = codex_home / filename
-        if target.exists() or target.is_symlink() or not source.exists():
-            continue
+    # Codex runs in another folder, so links need absolute targets. Resolving a
+    # CODEX_HOME that is itself a link keeps the whole call on one source home.
+    source_home = Path(
+        os.path.realpath(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    )
+    _link_codex_login(source_home, codex_home)
+    source = source_home / "installation_id"
+    target = codex_home / "installation_id"
+    if not target.exists() and not target.is_symlink() and source.exists():
         try:
             target.symlink_to(source)
         except OSError:
             shutil.copy2(source, target)
     return codex_home
+
+
+def _codex_may_refresh_login(auth_file: Path) -> bool:
+    """Whether Codex could replace the token in ``auth_file``; yes if unknown.
+
+    Only a login with a refresh token is ever replaced. A saved API key has none.
+    """
+    try:
+        login = json.loads(auth_file.read_bytes())
+        return bool((login.get("tokens") or {}).get("refresh_token"))
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return True
+
+
+def _link_codex_login(source_home: Path, codex_home: Path) -> None:
+    """Link ``auth.json`` and ``auth.lock`` into ``codex_home``, or raise.
+
+    Never a copy: a token refreshed inside a copy is deleted with the temporary
+    folder, and the original may no longer work. The lock may not exist yet.
+    Codex opens it with create, which makes the real file through the link, so
+    nothing is created here. Without ``auth.json`` there is no login to protect,
+    and a run on an API key goes ahead. With an API key saved in ``auth.json``,
+    a lock that can't be used is left out: nothing would be saved under it.
+    """
+    linked: list[Path] = []
+    not_linked = (
+        "could not be linked into the run's temporary Codex home",
+        "axiom-encode never copies a Codex login.",
+    )
+    fault, note = not_linked
+    name = "auth.json"
+    try:
+        try:
+            (source_home / name).stat()
+            has_login = True
+        except (FileNotFoundError, NotADirectoryError):
+            has_login = False
+        for name in ("auth.json", "auth.lock"):
+            source = source_home / name
+            target = codex_home / name
+            if not (target.is_symlink() and os.readlink(target) == str(source)):
+                if os.path.lexists(target):
+                    raise FileExistsError(f"it already holds another {name}")
+                if not has_login:
+                    continue
+                try:
+                    if name == "auth.lock":
+                        # Codex opens the lock after the provider has replaced the
+                        # token, so a lock it can't open would lose the new one.
+                        fault = "can't be opened for writing"
+                        note = "Codex needs it to save the login after a refresh."
+                        with contextlib.suppress(FileNotFoundError):
+                            os.close(os.open(source, os.O_RDWR))
+                        fault, note = not_linked
+                    target.symlink_to(source)
+                except OSError:
+                    if name == "auth.lock" and not _codex_may_refresh_login(
+                        source_home / "auth.json"
+                    ):
+                        continue
+                    raise
+            linked.append(target)
+    except OSError as exc:
+        # Only links to the source go; a file found here is not ours to delete.
+        for target in linked:
+            target.unlink(missing_ok=True)
+        raise CodexLoginLinkError(
+            f"Codex was not started: {name} in {source_home} {fault} "
+            f"({exc.strerror or exc}). {note}"
+        ) from exc
 
 
 def _codex_prompt_timeouts(workspace: EvalWorkspace) -> tuple[int, int]:

@@ -889,12 +889,19 @@ token from being copied out by accident, not a deliberate leak. A child that
 encodes a token (for example as base64) or prints it in pieces gets it past
 the redaction, so treat Codex output as sensitive wherever it is kept.
 
-Generation runs Codex in a temporary home whose `auth.json` symlinks or copies
-the encoder's own. A token refresh that writes through the symlink updates the
-encoder's file. A refresh that replaces the file, or any refresh of a copy,
-stays in the temporary home and is discarded with it, so the encoder's file
-keeps the older token, which the provider may already have rotated out. Under
-the supervisor, the encoder's file is the `auth.json` in the supervisor's
+Generation runs Codex in a temporary home whose `auth.json` and `auth.lock` are
+symlinks to the encoder's own. The login is never copied: if either file cannot
+be linked, or an existing lock cannot be opened for writing, the run stops
+before Codex starts, with an error that names the source home. A login with no
+refresh token, such as a saved API key, is never refreshed, so a run on one
+goes ahead without a lock it cannot use. A token refresh that writes through
+the symlink updates the encoder's file. A refresh that replaces the symlink
+itself stays in the temporary home and is discarded with it, so the encoder's
+file keeps the older token, which the provider may already have rotated out.
+Codex 0.177.3 takes `auth.lock` while it saves a login, so the link makes
+generation wait for any other Codex process that is saving to the same home.
+Codex creates the lock in the source home, through the link, if it is not there
+yet. Under the supervisor, the encoder's files are those in the supervisor's
 scratch home. The reviewer runs in that home directly.
 
 After a launch, the supervisor validates the scratch `auth.json` once it has

@@ -270,6 +270,7 @@ from .harness.evals import (
     _EVAL_RESULT_ARTIFACT_SPECS,
     GENERALIST_REVIEW_EVIDENCE_ATTR,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+    CodexLoginLinkError,
     ValidationRetryCandidate,
     _amendment_documents_visible_in_context_manifest,
     _bind_eval_result_payload,
@@ -5186,7 +5187,10 @@ def main():
     elif args.command == "manifest-census":
         cmd_manifest_census(args)
     elif args.command == "encode":
-        cmd_encode(args)
+        try:
+            cmd_encode(args)
+        except CodexLoginLinkError as exc:
+            sys.exit(str(exc))
     elif args.command == "eval":
         cmd_eval(args)
     elif args.command == "eval-source":

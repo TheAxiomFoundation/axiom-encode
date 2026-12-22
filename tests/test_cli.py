@@ -18991,6 +18991,69 @@ rules:
         assert "Codex backend requires authentication" in out
         assert "auth.json" in out
 
+    @pytest.mark.parametrize("name", ["auth.json", "auth.lock"])
+    def test_encode_stops_when_the_codex_login_cannot_be_linked(
+        self, capsys, tmp_path, monkeypatch, name
+    ):
+        """One plain line and exit 1: no Codex start, retry, escalation or run row."""
+        source_home = tmp_path / "source-home"
+        source_home.mkdir()
+        (source_home / "auth.json").write_text(
+            '{"tokens": {"refresh_token": "made-up"}}'
+        )
+        started = tmp_path / "codex-started"
+        codex = tmp_path / "codex"
+        codex.write_text(f"#!/bin/sh\necho start >> '{started}'\nexit 1\n")
+        codex.chmod(0o755)
+        monkeypatch.setenv("CODEX_HOME", str(source_home))
+        monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(codex))
+        monkeypatch.setenv("AXIOM_CORPUS_RELEASE_PUBLIC_KEY", TEST_RELEASE_PUBLIC_KEY)
+        args = self._make_args(
+            tmp_path, backend="codex", sync=False, escalation_enabled=True
+        )
+        link = os.symlink
+        refused = []
+
+        def refuse(source, target, *rest, **options):
+            if Path(target).name == name:
+                refused.append(target)
+                raise OSError(1, "links are off here")
+            return link(source, target, *rest, **options)
+
+        monkeypatch.setattr(os, "symlink", refuse)
+        argv = [
+            "axiom_encode",
+            "encode",
+            args.citation,
+            "--corpus-path",
+            str(args.corpus_path),
+            "--axiom-rules-engine-path",
+            str(args.axiom_rules_path),
+            "--policy-repo-path",
+            str(args.policy_repo_path),
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch(
+                "axiom_encode.cli.cmd_encode",
+                side_effect=lambda _parsed: cmd_encode(args),
+            ),
+            pytest.raises(SystemExit) as stopped,
+        ):
+            main()
+
+        # A text code is printed on stderr and exits 1.
+        message = stopped.value.code
+        assert isinstance(message, str)
+        assert "\n" not in message
+        assert str(source_home.resolve()) in message
+        assert name in message
+        assert "links are off here" in message
+        assert len(refused) == 1
+        assert not started.exists()
+        assert "success=" not in capsys.readouterr().out
+        assert EncodingDB(args.db).get_recent_runs(limit=5) == []
+
     def test_encode_apply_without_signer_fails_preflight_before_backend(self, tmp_path):
         args = self._make_args(tmp_path, apply=True)
         signing_error = (
