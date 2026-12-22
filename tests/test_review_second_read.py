@@ -12,7 +12,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -30,6 +30,7 @@ from axiom_encode.harness.evals import GENERALIST_REVIEW_EVIDENCE_ATTR
 from axiom_encode.harness.policyengine_runtime import PolicyEngineRuntime
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log_export import _gate_events_from_metrics
+from tests.environment_assertions import raising
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.test_evals import _test_policyengine_runtime
 from tests.test_generalist_review_record import (
@@ -827,12 +828,11 @@ def test_a_claude_only_call_never_falls_back_to_codex(tmp_path, monkeypatch, mis
             validator_pipeline, "_resolve_local_reviewer_executable", lambda _name: None
         )
 
-    # A plain fake: a mock would keep, and print, the environment of the call.
-    def no_program(*_args, **_options):
-        raise FileNotFoundError("claude")
-
+    # As a program that is not there; a plain fake would show the environment.
     monkeypatch.setattr(
-        validator_pipeline, "_run_subprocess_with_idle_timeout", no_program
+        validator_pipeline,
+        "_run_subprocess_with_idle_timeout",
+        MagicMock(side_effect=raising(FileNotFoundError("claude"))),
     )
     with patch.object(validator_pipeline, "_run_codex_reviewer_cli") as codex:
         output, returncode = validator_pipeline.run_claude_code(
