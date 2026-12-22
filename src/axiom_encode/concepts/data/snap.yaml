@@ -8,9 +8,9 @@ format: axiom-encode/concepts/v1
 #
 # A concept republished per period lists every accepted producer, one per
 # vintage, in `producer_anchors` (the cost-of-living allotment concepts
-# below have one module per fiscal year). List a module only when its source
-# sets that amount: the two allotment concepts below do not have the same
-# producers. A module may define the name only at a listed anchor, and test
+# below have one module per fiscal year). List a module only when it defines
+# that name: the two allotment concepts below do not have the same producers.
+# A module may define the name only at a listed anchor, and test
 # auto-repair never moves a reference from one vintage to another.
 # `producer_anchor`, when also present, must be one of the listed anchors; it
 # is kept for back-compat and is never used to pick a vintage. Add the next
@@ -284,8 +284,8 @@ concepts:
       cost-of-living modules set to the one-person maximum allotment.
       Consumers for those years take 8 percent of it to compute the minimum
       benefit (7 U.S.C. 2017(a), 7 CFR 273.10(e)(2)(ii)(C)). FY2027 has no
-      producer, because that year's memorandum prints the finished minimum
-      allotments instead of a plan cost. An FY2027 consumer reads the minimum
+      producer: 8 percent of that year's one-person maximum no longer gives
+      every printed minimum. An FY2027 consumer reads the minimum
       from us:policies/usda/fns/snap-fy2027-cola/page-5, which has one rule
       per area: snap_minimum_allotment_48_states_dc,
       snap_minimum_allotment_alaska_urban,
