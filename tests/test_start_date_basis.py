@@ -2376,6 +2376,50 @@ def test_each_form_of_be_or_become_may_stand_before_the_word(front):
     assert sde.text_prints_date(text, date(2026, 3, 1))
 
 
+@pytest.mark.parametrize(
+    ("text", "wrong", "right"),
+    [
+        ("Payment 2 June 15, 2026", "2015-06-02", "2026-06-15"),
+        ("VerDate Sep 11 2014 10:09 Oct 18, 2018 Jkt", "2018-10-09", "2018-10-18"),
+        ("Procedure Changes 580.6 July 26, 2010 OPS", "2026-07-06", "2010-07-26"),
+        ("Payment 4 January 15,2027.", "2015-01-04", None),
+        ("12.12 December 31,1989 12.40", "2031-12-12", None),
+        ("Payment 2 June 15 2026", "2015-06-02", "2026-06-15"),
+        ("Payment 2 June 15th, 2026", "2015-06-02", "2026-06-15"),
+        ("Payment 2 June 15 , 2026", "2015-06-02", None),
+        ("Payment 2 June 15,\n2026", "2015-06-02", "2026-06-15"),
+        ("Payment 2 June 15\n  2026", "2015-06-02", "2026-06-15"),
+        ("Payment 2nd June 15, 2026", "2015-06-02", "2026-06-15"),
+    ],
+)
+def test_two_digits_before_a_four_digit_year_are_a_day(text, wrong, right):
+    wrong = date.fromisoformat(wrong)
+    assert not sde.text_prints_date(text, wrong)
+    assert not sde.text_prints_date(text, wrong.replace(year=wrong.year - 100))
+    assert found(module(wrong.isoformat()), evidence(), text=text) == [
+        (WITHOUT, wrong.isoformat())
+    ]
+    if right:
+        assert sde.text_prints_date(text, date.fromisoformat(right))
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Manual 18 Nov 25 MTL 22/25", "2025-11-18"),
+        ("Rev. 15 Mar 26", "2026-03-15"),
+        ("Rev. 15 Mar 26, page 3", "2026-03-15"),
+        ("Rev. 15 Mar 26, 1500 households", "2026-03-15"),
+        ("Rev. 15 Mar 26, 20261 cases", "2026-03-15"),
+        ("Rev. 15 Mar 26\n\n2026 standards", "2026-03-15"),
+        ("due June 15, 2026", "2026-06-15"),
+        ("Rev. 15 March 2026", "2026-03-15"),
+    ],
+)
+def test_a_two_digit_year_without_a_four_digit_year_after_it_prints(text, value):
+    assert sde.text_prints_date(text, date.fromisoformat(value))
+
+
 @pytest.mark.parametrize("front", ["been", "being", "last", "has"])
 def test_only_a_form_of_be_or_become_may_stand_before_the_word(front):
     text = f"The limit {front} revised March 2026."

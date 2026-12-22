@@ -638,6 +638,10 @@ _ORDINAL = r"(?i:st|nd|rd|th)?"
 # The words that may stand between a day number and its month name:
 # "15th of March", "the 15th day of March".
 _DAY_OF = r"(?i:(?:\s+day)?\s+of)"
+# Two digits before a four-digit year are a day, not a year: "Payment 2 June
+# 15, 2026" is 15 June 2026 and no 2 June 2015. A comma, an ordinal and one
+# line break may stand between; a blank line ends the date.
+_BEFORE_A_YEAR = rf"{_ORDINAL}(?:[^\S\n]*,)?[^\S\n]*\n?[^\S\n]*(?:19|20)\d{{2}}(?!\d)"
 
 
 def _month_forms(month: str) -> tuple[str, ...]:
@@ -890,7 +894,9 @@ def text_prints_date(text: str, value: date) -> bool:
         rf"(?<![\d/-]){year:04d}-0?{month}-0?{day}(?![\d/-])",
         rf"(?<![\d/-])0?{month}[/-]0?{day}[/-]{year_forms}(?![\d/-])",
         rf"\b{name}\s+0?{day}{ordinal},?\s+{year:04d}(?!\d)",
-        rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year_forms}(?!\d)",
+        rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year:04d}(?!\d)",
+        rf"(?<![\d/-])0?{day}{ordinal}\s+{name},?\s+{year % 100:02d}(?!\d)"
+        rf"(?!{_BEFORE_A_YEAR})",
         # With "of" only a four-digit year: "Directive 21 of February 12, 2013"
         # is no 21 February 2012.
         rf"(?<![\d/-])0?{day}{ordinal}{_DAY_OF}\s+{name},?\s+{year:04d}(?!\d)",

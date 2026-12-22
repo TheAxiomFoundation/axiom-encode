@@ -536,14 +536,15 @@ Known limits of the rule:
   Date`. In the published corpus none of the 1,045 months after a dating word
   and none of the 2,885 after a label is negated or ended.
 - A day-first date without `of` also reads a number that belongs to the text in
-  front: `Volume 1 March 2009` prints 1 March 2009, and `Payment 2 June 15,
-  2026` prints 2 June 2015, because a two-digit year counts. In the corpus, 287
-  such dates (204 rows) stand in front of a date with its own four-digit year,
-  and about 40 of the 43 with a four-digit year are a page, volume, version or
-  section number. The Nevada manual stamps some pages with the year first (`13
-  Nov 01` is 1 November 2013 and prints 13 November 2001). With `of`, a number
-  in front reads the same (`Section 16 of October 2029`); no corpus row has
-  that.
+  front: `Volume 1 March 2009` prints 1 March 2009, and `Page 1 JULY 2020`
+  prints 1 July 2020. In the corpus, about 40 of the 43 such dates (33 rows)
+  take a page, volume, version or section number as the day. A two-digit year
+  counts, except in front of a four-digit year (`Payment 2 June 15, 2026`
+  prints the 15th only). So table text such as `1st April 15 2nd June 15`
+  prints 1 April 2015 (29 dates), and the Nevada manual, which stamps some
+  pages with the year first (`13 Nov 01` is 1 November 2013), prints 13
+  November 2001 (about 330 of its 722 stamps). With `of`, a number in front
+  reads the same (`Section 16 of October 2029`); no corpus row has that.
 - The month rule also refuses right dates. Compared with the reader without it,
   5,113 month dates on 3,369 corpus rows no longer print a first of the month
   (a date that a row prints more than once counts once). 1,319 of these rows
