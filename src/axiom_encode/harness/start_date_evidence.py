@@ -713,15 +713,15 @@ _METADATA_DATE = re.compile(
 # that can stand capitalized before "Act of" and are no name ("Under Act of
 # 1996", "THE Act of 2008"). ``_DATING_WORD`` are words that can make the
 # citation date something ("effective on the date of enactment of the ... Act
-# of 2008"): with one in the same sentence, the year stays a stated date.
+# of 2008", "After Act of 2008"): with one in the same sentence, the year stays
+# a stated date.
 _NO_ACT_NAME_WORD = (
-    r"(?i:an?|the|this|that|these|those|such|said|each|any|every|all|no|some|"
-    r"our|their|its|your|my|his|her|which|what|and|or|but|nor|as|by|per|under|"
-    r"in|of|on|at|to|into|from|with|within|without|for|since|after|before|"
-    r"until|till|upon|through|during|via|see|also|if|when|while|where|"
-    r"amended|amending|amends|revised|enacted|enacting|effective|added|passed|"
-    r"original|new|prior|former|current|same|other|another|state|federal|"
-    r"public|private|local|session|laws?|congress|section|title|chapter|part)"
+    r"(?i:an?|the|this|that|these|those|such|said|each|any|every|all|no|some|our|"
+    r"their|its|your|my|his|her|which|what|and|or|but|nor|as|by|per|under|in|of|"
+    r"on|at|to|into|from|with|within|without|for|during|via|see|also|if|when|"
+    r"while|where|amended|amending|amends|revised|added|original|new|former|"
+    r"current|same|other|another|state|federal|public|private|local|session|laws?|"
+    r"congress|section|title|chapter|part)"
 )
 _CITATION_YEARS = tuple(
     re.compile(pattern)
