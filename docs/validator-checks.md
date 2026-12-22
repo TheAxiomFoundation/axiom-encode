@@ -331,16 +331,9 @@ versions), in this order (`start_basis`):
   support. Month names are read with their capital (capitalized or in
   capitals; May only as `May`, because "may" is a verb), and a day-first
   date reads with `of` (`the 15th day of March, 2026` prints the 15th, not
-  the first of March). A date derived from a printed one (the first day of
-  a printed year or fiscal year, the day after a printed date) is not
-  printed, with one exception: the day after the end of a printed period
-  (two day-level dates joined only by `through`, `thru` or `until`,
-  `text_prints_period`) is printed for a start whose rule has its next
-  earlier start at the period's first date. The rule then states the period
-  as its own version, and the start closes it. The day after the end of a
-  period that the rule does not start (another program's period, an
-  example), of a month-level period, or of two dates in separate clauses,
-  has no basis.
+  the first of March). A date derived from a printed one (the day after
+  it, also the day after the end of a printed period, or the first day of a
+  printed year or fiscal year) is not printed.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
@@ -484,9 +477,6 @@ Known limits of the rule:
   new content under the same name at the same index keeps the carried start,
   and so does a new unnamed rule at the index of an unnamed predecessor rule
   (owner decision: the same rule is the same index and label).
-- The period-end basis trusts the module's version pair. A module that
-  encodes an example period as two versions of a rule gets the day after
-  its end, as its first date already gets `printed`.
 
 Run the tests of this rule with
 `uv run --offline --python 3.13 --extra dev python -m pytest -q tests/test_start_date_basis.py`

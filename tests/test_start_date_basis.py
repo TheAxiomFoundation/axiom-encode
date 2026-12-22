@@ -2108,20 +2108,17 @@ def test_numbers_in_metadata_stay_no_dates(text):
     assert not sde.metadata_text_prints_date(text)
 
 
-# The day after the printed end of a period (review round 4, S4).
-IL_PERIOD = (
-    "The entire state was exempt from the SNAP Work Requirement 1/01/2009 "
-    "through 12/31/2018. A nonexempt SNAP customer who would have been subject "
-    "to the SNAP Work Requirement was still required to participate in SNAP E&T."
-)
+# The day after the printed end of a period is a derived date. It has no basis,
+# also when the rule's version before it starts at the period's first date: the
+# code cannot show that the period is this provision's (review round 5, B1).
 
 
-def _versions_module(*rules_starts: tuple[str, ...]) -> dict:
+def _versions_module(*starts: str) -> dict:
     return {
         "format": "rulespec/v1",
         "rules": [
             {
-                "name": f"exemption_applies_{index}",
+                "name": "exemption_applies",
                 "kind": "derived",
                 "dtype": "Boolean",
                 "entity": "Household",
@@ -2130,90 +2127,76 @@ def _versions_module(*rules_starts: tuple[str, ...]) -> dict:
                     {"effective_from": start, "formula": "true"} for start in starts
                 ],
             }
-            for index, starts in enumerate(rules_starts)
         ],
     }
 
 
-def _bases(payload: dict, text: str) -> list[tuple[str, str, str | None]]:
-    ev = evidence(stated_metadata=MetadataStartDates())
-    return [
-        (record.rule, record.effective_from, record.basis)
-        for record in module_start_bases(payload, text, evidence=ev)
-    ]
-
-
-def test_the_day_after_a_printed_period_end_closes_that_period():
-    payload = _versions_module(("2009-01-01", "2019-01-01"))
-    assert _bases(payload, IL_PERIOD) == [
-        ("exemption_applies_0", "2009-01-01", "printed"),
-        ("exemption_applies_0", "2019-01-01", "printed"),
-    ]
-    assert found(payload, evidence(), text=IL_PERIOD) == []
-    # Other spellings of the same period, and versions out of order.
-    for text in (
-        "The state was exempt January 1, 2009 through December 31, 2018.",
-        "The state was exempt 2009-01-01 until 2018-12-31.",
-        "The state was exempt 1 January 2009 thru 31 December 2018.",
-    ):
-        assert _bases(_versions_module(("2019-01-01", "2009-01-01")), text) == [
-            ("exemption_applies_0", "2019-01-01", "printed"),
-            ("exemption_applies_0", "2009-01-01", "printed"),
-        ]
-
-
 @pytest.mark.parametrize(
-    ("text", "rules_starts"),
+    ("text", "starts", "derived"),
     [
-        # The end of another program's period, with no version of this rule
-        # at the period's start.
         (
-            "TANF grants were suspended 1/01/2009 through 12/31/2018. The SNAP "
-            "household receives the allowance when it pays the expense.",
-            (("2019-01-01",),),
-        ),
-        # The end of an example period.
-        (
-            "For example, a household certified 1/01/2026 through 6/30/2026 "
-            "must recertify before its period ends.",
-            (("2026-07-01",),),
-        ),
-        # The period's start is a version of another rule.
-        (IL_PERIOD, (("2009-01-01",), ("2019-01-01",))),
-        # Another version stands between the period's start and the day after
-        # its end.
-        (IL_PERIOD, (("2009-01-01", "2015-01-01", "2019-01-01"),)),
-        # The two dates are not one period: other words stand between them.
-        (
-            "The state was exempt from 1/01/2009. The waiver was renewed "
-            "through 12/31/2018.",
-            (("2009-01-01", "2019-01-01"),),
+            "The State was exempt from the requirement 1/01/2009 through 12/31/2018.",
+            ("2009-01-01", "2019-01-01"),
+            "2019-01-01",
         ),
         (
-            "The state was exempt 1/01/2009, and the county until 12/31/2018.",
-            (("2009-01-01", "2019-01-01"),),
+            "The TANF pilot ran 1/1/2025 through 12/31/2025. SNAP households "
+            "receive the allowance.",
+            ("2025-01-01", "2026-01-01"),
+            "2026-01-01",
         ),
-        # A period whose end is a month, not a day, gives no day after.
         (
-            "The state was exempt January 2009 through December 2018.",
-            (("2009-01-01", "2019-01-01"),),
+            "For example, a household certified 1/1/2025 through 12/31/2025 must "
+            "recertify.",
+            ("2025-01-01", "2026-01-01"),
+            "2026-01-01",
+        ),
+        (
+            "Certification period: 1/1/2025 through 12/31/2025. The deduction is $50.",
+            ("2025-01-01", "2026-01-01"),
+            "2026-01-01",
+        ),
+        (
+            "The limit was not suspended January 1, 2025 through December 31, 2025.",
+            ("2025-01-01", "2026-01-01"),
+            "2026-01-01",
+        ),
+        (
+            "Revised January 1, 2025\n\nThrough December 31, 2025, workers may use "
+            "the old form.",
+            ("2025-01-01", "2026-01-01"),
+            "2026-01-01",
+        ),
+        # "until January 1, 2026" ends the day before it: one day late.
+        (
+            "The allowance is $50 from January 1, 2025 until January 1, 2026.",
+            ("2025-01-01", "2026-01-02"),
+            "2026-01-02",
+        ),
+        # Three fixed periods, then an invented version after the last one.
+        (
+            "The three-year periods are: November 1, 2025 through October 31, 2028 "
+            "November 1, 2028 through October 31, 2031 November 1, 2031 through "
+            "October 31, 2034",
+            ("2025-11-01", "2028-11-01", "2031-11-01", "2034-11-01"),
+            "2034-11-01",
         ),
     ],
     ids=[
+        "own-period",
         "other-program",
         "example",
-        "start-in-another-rule",
-        "version-between",
-        "two-sentences",
-        "not-adjacent",
-        "month-end",
+        "certification-period",
+        "negated",
+        "two-paragraphs",
+        "exclusive-until",
+        "after-three-periods",
     ],
 )
-def test_the_day_after_a_period_end_needs_that_period_in_this_rule(text, rules_starts):
-    bases = _bases(_versions_module(*rules_starts), text)
-    after = [basis for _rule, start, basis in bases if start == "2019-01-01"]
-    after += [basis for _rule, start, basis in bases if start == "2026-07-01"]
-    assert after and all(basis is None for basis in after)
+def test_the_day_after_a_printed_period_has_no_basis(text, starts, derived):
+    assert found(_versions_module(*starts), evidence(), text=text) == [
+        (WITHOUT, derived)
+    ]
 
 
 @pytest.mark.parametrize(
