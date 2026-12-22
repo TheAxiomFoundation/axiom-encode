@@ -288,7 +288,7 @@ def metadata_start_dates(
             dates.append((name, parsed))
     for name in STATED_DATE_NOTE_FIELDS:
         value = metadata.get(name)
-        if isinstance(value, str) and text_prints_any_date(value):
+        if isinstance(value, str) and _note_prints_any_date(value):
             unreadable.append(name)
         elif value is not None and not isinstance(value, str):
             unreadable.append(name)
@@ -756,6 +756,16 @@ def text_prints_any_date(text: str) -> bool:
     return _legacy_text_prints_any_date(
         _without_citation_years(text)
     ) or metadata_text_prints_date(text)
+
+
+def _note_prints_any_date(text: str) -> bool:
+    """:func:`text_prints_any_date` for a metadata note: every year counts.
+
+    A note such as ``Amended by the Food and Nutrition Act of 2008`` says
+    where the date of the text comes from, so its citation year bars too.
+    """
+
+    return _legacy_text_prints_any_date(text) or metadata_text_prints_date(text)
 
 
 def _legacy_text_prints_any_date(text: str) -> bool:

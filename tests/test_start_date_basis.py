@@ -2361,3 +2361,22 @@ def test_a_year_outside_an_act_name_or_citation_still_bars_the_snapshot(text):
     assert found(module("2026-08-01"), ev, text=text) == [
         (SNAPSHOT_CHECK, "2026-08-01")
     ]
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Amended by the Food and Nutrition Act of 2008.",
+        "Effective upon enactment of the Agricultural Act of 2014.",
+        "Public Law 110-246 (2008)",
+        "Section 2015(d) of this title.",
+    ],
+)
+def test_a_citation_year_in_a_metadata_note_still_dates_the_text(note):
+    metadata = {"effective_date_note": note, "manual_revision_date": "2025-03-01"}
+    stated = metadata_start_dates(metadata, source_as_of=date(2026, 7, 17))
+    assert stated.unreadable_fields == ("effective_date_note",)
+    # The note overrides the revision date, so that is no basis either.
+    ev = evidence(stated_metadata=stated)
+    assert found(module("2025-03-01"), ev) == [(WITHOUT, "2025-03-01")]
+    assert [check for check, _ in found(module("2026-08-01"), ev)] == [SNAPSHOT_CHECK]
