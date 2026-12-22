@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from axiom_encode.codex_cli import (
+    codex_sandbox_args,
+    codex_sandbox_executable,
     resolve_codex_cli,
     with_codex_model_availability_hint,
 )
@@ -446,16 +448,31 @@ class CodexCLIBackend(EncoderBackend):
     ) -> tuple[str, int]:
         """Run codex exec with writes confined to the output directory."""
         execution_root = writable_dir.resolve()
+        codex_executable = codex_sandbox_executable(resolve_codex_cli())
+        environment = scrub_attestation_signing_keys()
+        # The scrubbed environment has no CODEX_HOME, so Codex uses
+        # $HOME/.codex; the profile denies the home that Codex will use.
+        codex_home = Path(
+            environment.get("CODEX_HOME")
+            or Path(environment.get("HOME") or Path.home()) / ".codex"
+        )
         cmd = [
-            resolve_codex_cli(),
+            codex_executable,
             "exec",
             "--json",
             "--model",
             model,
             "-C",
             str(execution_root),
-            "--sandbox",
-            self.sandbox,
+            # The mode, and a profile under which the model's commands read
+            # only the output directory and the files outside the home folder;
+            # the Codex home and its login file are denied.
+            *codex_sandbox_args(
+                self.sandbox,
+                execution_root,
+                codex_home=codex_home,
+                codex_executable=codex_executable,
+            ),
             # The prompt carries the whole source text. As an argv element it
             # hits the kernel's argument limits (131,072 bytes per argument on
             # Linux, ARG_MAX in total on macOS) and exec fails with E2BIG
@@ -475,7 +492,7 @@ class CodexCLIBackend(EncoderBackend):
                 errors="surrogateescape",
                 timeout=timeout,
                 cwd=execution_root,
-                env=scrub_attestation_signing_keys(),
+                env=environment,
             )
             return result.stdout + result.stderr, result.returncode
         except subprocess.TimeoutExpired:

@@ -45,6 +45,8 @@ from axiom_encode.codex_cli import (
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     codex_auth_secrets,
+    codex_sandbox_args,
+    codex_sandbox_executable,
     redact_codex_auth_secrets,
     resolve_codex_cli,
     stop_codex_process,
@@ -7794,6 +7796,10 @@ def prepare_eval_workspace(
             manifest_payload["context_budget"] = manifest_budget_record
         return json.dumps(manifest_payload, indent=2, sort_keys=True)
 
+    # The Codex sandbox lets the model read this workspace's parent (for
+    # `ls -la`) and denies only "withheld-context" in it by name
+    # (codex_eval_sandbox_args). Put nothing else here that the model must
+    # not read, or deny it there too.
     withheld_context_root = workspace_root.parent / "withheld-context"
     context_files, withheld_context_files, context_budget_record = (
         _enforce_eval_context_budget(
@@ -20329,7 +20335,7 @@ def _run_codex_prompt_eval(
         last_message_file.unlink()
 
     cmd = [
-        resolve_codex_cli(),
+        codex_sandbox_executable(resolve_codex_cli()),
         "exec",
         "--json",
         "--skip-git-repo-check",
@@ -20342,8 +20348,8 @@ def _run_codex_prompt_eval(
         f"model_reasoning_effort={json.dumps(reasoning_effort)}",
         "-C",
         str(workspace.root),
-        "-s",
-        "read-only",
+        # Filled in below, once the run's Codex home exists.
+        "<sandbox>",
         # The prompt goes on stdin ("-"), not argv: a large source text as one
         # argument fails exec with E2BIG before Codex starts.
         "-",
@@ -20368,8 +20374,13 @@ def _run_codex_prompt_eval(
         tempfile.NamedTemporaryFile(mode="w+", delete=False) as stderr_file,
     ):
         codex_home = _prepare_codex_eval_home(Path(codex_home_dir))
-        # auth.json is readable from the read-only sandbox. Record its
-        # credential strings now and after the run, and keep none of them.
+        sandbox_slot = cmd.index("<sandbox>")
+        cmd[sandbox_slot : sandbox_slot + 1] = codex_eval_sandbox_args(
+            workspace.root, codex_home, codex_executable=cmd[0]
+        )
+        # auth.json was readable from the read-only sandbox before the profile
+        # above. Record its credential strings now and after the run, and keep
+        # none of them.
         auth_secrets = codex_auth_secrets(codex_home)
         codex_env = scrub_attestation_signing_keys()
         codex_env["CODEX_HOME"] = str(codex_home)
@@ -20615,6 +20626,31 @@ def _codex_timeout_error(
     return (
         f"Codex eval timed out: {limit}; {last_event}{age}; "
         f"{len(events)} events, {commands} completed commands, no final answer"
+    )
+
+
+def codex_eval_sandbox_args(
+    workspace_root: Path, codex_home: Path, *, codex_executable: str | None
+) -> list[str]:
+    """Read-only sandbox for an eval encode: the workspace and no home folder.
+
+    The model's commands read the workspace, its parent (only the workspace
+    is in it, and ``ls -la`` lists ``..``) and the files outside the account's
+    home folder. Denied: the policy checkouts and corpus (in the home folder),
+    the context the budget withheld from the workspace, the run's Codex home
+    with the login file (a link, so both ends), and the Codex home it was
+    copied from.
+    """
+    return codex_sandbox_args(
+        "read-only",
+        workspace_root,
+        codex_home=codex_home,
+        codex_executable=codex_executable,
+        deny=(
+            workspace_root.parent / "withheld-context",
+            Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"),
+        ),
+        keep_readable=(workspace_root.parent,),
     )
 
 
