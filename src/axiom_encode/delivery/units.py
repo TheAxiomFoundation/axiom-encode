@@ -24,22 +24,22 @@ The total of a program (``owed``) is its units, its ``needs_split`` rows, its
 also while no unit can carry it (decided 2026-12-21). A long row gives its
 place to the rows under it only with proof (decided 2026-12-22): ``text``
 gives its full text, and after the texts of the rows directly under it are
-taken out of it (each at one place of its own), the text that is left, with
-paragraph marks such as "(a)" not counted, is one of these only:
+taken out of it (each at one place of its own), NOTHING is left but paragraph
+marks such as "(a)" at the start of a piece or directly before a row. There
+is no exception for a heading or a lead-in: on real rows both were found to
+hold rules (the first sentence of a rule recorded as a heading; a lead-in
+that is the operator of the rows under it).
 
-- nothing;
-- a recorded heading (``headings``): the heading of the long row at the start
-  of its text, or the heading of a row under it directly before that row;
-- a lead-in: text before the first row under it that ends with a colon or a
-  dash, has no digit and is shorter than the floor.
-
-Else the long row is owed and the rows under it are judged too. It is
-``parent_residue_unproven_heading`` when all the other text is pieces of at
-most 12 words with no digit, each directly before a row under it: these look
-like headings that no record proves. They are in the total, counted apart in
-``counts()``, and they are not rows for the corpus to split. Every other long
-row is ``needs_split``. An ``act_page`` under a long row holds none of it.
-Without ``text`` nothing can be shown: every long row is ``needs_split``.
+Every other long row is owed, and the rows under it are judged too. Where the
+text that is left is only headings or lead-ins, the total counts the long row
+one time too many; that is the price of never dropping a rule. To show the
+size of this, a long row is ``parent_residue_unproven_heading`` when all the
+text that is left is pieces of at most 12 words with no digit, each directly
+before a row under it. That state only sorts owed rows for reports: it is in
+the total and it is not a row for the corpus to split. Every other long row
+is ``needs_split``. An ``act_page`` under a long row holds none of it. The
+few words of a short row are taken out only at the paragraph mark of that
+row. Without ``text`` nothing can be shown: every long row is ``needs_split``.
 
 A short row never leaves the total without proof (decided 2026-12-22): it is
 ``covered`` only when ``text`` gives its full text and the full text of the
@@ -237,8 +237,6 @@ def _any_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | Non
     return None
 
 
-_LEAD_IN_END = ":\u2014\u2013-"  # a lead-in ends with a colon or a dash
-_HEADING_END = " .:\u2014\u2013-"  # marks that can stand after a heading
 UNPROVEN_HEADING_WORDS = 12
 _EDGE_MARKS = re.compile(rf"^(?:\s*{_MARK})+|(?:{_MARK}\s*)+$")
 
@@ -287,49 +285,22 @@ def _has_text(piece: str) -> bool:
     return any(char.isalnum() for char in piece)
 
 
-def _parent_state(
-    parent: str,
-    children: list[tuple[str, str]],
-    short: set[str],
-    headings: Mapping[str, str],
-    own_heading: str,
-    floor: int,
-) -> str:
+def _parent_state(parent: str, children: list[tuple[str, str]], short: set[str]) -> str:
     """The state of a long row, from its text outside the rows under it."""
-    lead_in, unproven = "", []
     pieces = _residue(parent, children, short)
     if len(pieces) < 2:  # no row under it has a place in its text
         return NEEDS_SPLIT
-    for index, (piece, row) in enumerate(pieces):
-        # a recorded heading is a heading by proof: of the row itself at the
-        # start of its text, of a row under it directly before that row
-        own = _spaced(own_heading).rstrip(_HEADING_END)
-        if index == 0 and own and piece.startswith(own):
-            piece = piece[len(own) :].lstrip(_HEADING_END)
-        heading = headings.get(row) if row else ""
-        heading = (
-            _spaced(heading).rstrip(_HEADING_END) if isinstance(heading, str) else ""
-        )
-        if heading and piece.rstrip(_HEADING_END).endswith(heading):
-            piece = piece.rstrip(_HEADING_END)[: -len(heading)].rstrip()
-        if not _has_text(piece):
-            continue
-        if index == 0 and piece[-1] in _LEAD_IN_END:
-            lead_in = piece
-        elif (
-            row
-            and len(piece.split()) <= UNPROVEN_HEADING_WORDS
-            and not any(char.isdigit() for char in piece)
-        ):
-            unproven.append(piece)
-        else:
-            return NEEDS_SPLIT
-    # a lead-in with a number, or at the size of a unit, can hold a rule
-    if any(char.isdigit() for char in lead_in):
-        return NEEDS_SPLIT
-    if sum(char.isalnum() for char in lead_in) >= floor:
-        return NEEDS_SPLIT
-    return UNPROVEN_PARENT if unproven else SPLIT_PARENT
+    left = [(piece, row) for piece, row in pieces if _has_text(piece)]
+    if not left:
+        return SPLIT_PARENT
+    # owed in each case; the group only says what the text looks like
+    looks_like_heading = all(
+        row
+        and len(piece.split()) <= UNPROVEN_HEADING_WORDS
+        and not any(char.isdigit() for char in piece)
+        for piece, row in left
+    )
+    return UNPROVEN_PARENT if looks_like_heading else NEEDS_SPLIT
 
 
 STATUTE = "statute"
@@ -434,14 +405,12 @@ def encode_units(
     paths: Iterable[str],
     limits: SizeLimits = DEFAULT_LIMITS,
     text: Mapping[str, str] | None = None,
-    headings: Mapping[str, str] | None = None,
 ) -> EncodeUnits:
     """Judge the corpus rows at or under ``paths`` against ``limits``.
 
     ``text`` gives the body text of rows by citation path. It is needed to
     show that a unit holds a short row and to find an ``act_page``. A row
-    with no text there is judged as if nothing can be shown. ``headings``
-    gives the recorded heading of rows (the heading field of the corpus row).
+    with no text there is judged as if nothing can be shown.
     """
     result = EncodeUnits()
     bodies = text or {}
@@ -500,7 +469,6 @@ def encode_units(
 
     def long_row_state(row: str) -> str:
         body = full(row)
-        own_heading = (headings or {}).get(row)
         parts = [(child, full(child)) for child in under.get(row, [])]
         if body is None or not parts:
             return NEEDS_SPLIT
@@ -508,9 +476,6 @@ def encode_units(
             _spaced(body),
             [(child, _spaced(part)) for child, part in parts if part],
             {child for child, _ in parts if corpus.chars[child] < limits.floor},
-            headings or {},
-            own_heading if isinstance(own_heading, str) else "",
-            limits.floor,
         )
 
     taken: dict[str, list[Span]] = {}  # places of a unit text in use

@@ -71,9 +71,9 @@ def test_a_long_row_gives_its_place_to_the_rows_under_it():
     b2 = "(2) " + _rule(300, "gamma")  # long leaf
     c = "(c) " + _rule(8, "delta")  # short, parent is not a unit
     text = {
-        "us/statute/7/2014": f"{a} (b) In general.\u2014 {b1} {b2} {c}",
+        "us/statute/7/2014": f"{a} (b) {b1} {b2} {c}",
         "us/statute/7/2014/a": a,
-        "us/statute/7/2014/b": f"(b) In general.\u2014 {b1} {b2}",
+        "us/statute/7/2014/b": f"(b) {b1} {b2}",
         "us/statute/7/2014/b/1": b1,
         "us/statute/7/2014/b/2": b2,
         "us/statute/7/2014/c": c,
@@ -634,7 +634,7 @@ def test_the_act_page_rule_takes_little_time_on_a_long_list():
     assert time.perf_counter() - start < 1
 
 
-def _long_row(before: str, between: str = "", after: str = "", headings=None):
+def _long_row(before: str, between: str = "", after: str = "") -> str:
     """The state of a long row with two rows under it and this text of its own."""
     one, two = "(1) " + _rule(200, "one"), "(2) " + _rule(200, "two")
     text = {
@@ -642,80 +642,42 @@ def _long_row(before: str, between: str = "", after: str = "", headings=None):
         "us/statute/1/s/1": one,
         "us/statute/1/s/2": two,
     }
-    found = encode_units(_texts(text), ["us/statute/1/s"], text=text, headings=headings)
+    found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
     assert {"us/statute/1/s/1", "us/statute/1/s/2"} <= found.owed
-    return found.states["us/statute/1/s"]
+    state = found.states["us/statute/1/s"]
+    assert (state == SPLIT_PARENT) != ("us/statute/1/s" in found.owed)
+    return state
 
 
-def test_a_long_row_gives_its_place_only_with_no_text_a_lead_in_or_a_recorded_heading():
+def test_a_long_row_gives_its_place_only_when_no_text_of_its_own_is_left():
     assert _long_row("") == SPLIT_PARENT
     assert _long_row("(a)") == SPLIT_PARENT  # a paragraph mark is not text
-    # a lead-in ends with a colon or a dash directly before the first row under it
-    assert _long_row("For purposes of this section\u2014") == SPLIT_PARENT
-    assert _long_row("(a) The following terms apply:") == SPLIT_PARENT
-    # known bad: a rule with a number word outside the rows under it left the total
-    assert _long_row("The rate is twenty percent.") != SPLIT_PARENT
-    assert (
-        _long_row(
-            "The rate is twenty percent of the income of the household for each month."
-        )
-        == NEEDS_SPLIT
-    )
-    assert _long_row("", after="The rate is twenty percent.") == NEEDS_SPLIT
-    # a lead-in with a digit, or at the size of a unit, can hold a rule
-    assert _long_row("If income is under 130 percent:") == NEEDS_SPLIT
-    assert _long_row(_rule(40, "long")[:-1] + ":") == NEEDS_SPLIT
-    # a lead-in stands before the first row only
-    assert _long_row("", between="and in all other cases:") != SPLIT_PARENT
-
-
-def test_a_heading_is_proven_only_by_the_record():
-    headings = {
-        "us/statute/1/s": "Definitions",
-        "us/statute/1/s/1": "In general",
-        "us/statute/1/s/2": "Special rule",
-    }
-    # no record: text that looks like a heading is owed, in a group of its own
+    # known bad: a lead-in and a heading held rules and left the total
+    for before in (
+        "For purposes of this section\u2014",
+        "The tax is twenty percent of the sum of\u2014",
+        "A household is ineligible if:",
+        "In general",
+        "Income means all income from any source",
+        "The rate is twenty percent.",
+    ):
+        assert _long_row(before) == UNPROVEN_PARENT, before
     assert _long_row("In general", "Special rule") == UNPROVEN_PARENT
-    assert (
-        _long_row("In general.\u2014", "Special rule.\u2014", headings=headings)
-        == SPLIT_PARENT
-    )
-    assert (
-        _long_row("Definitions. In general", "Special rule", headings=headings)
-        == SPLIT_PARENT
-    )
-    assert (
-        _long_row("For purposes of this section\u2014 In general", headings=headings)
-        == SPLIT_PARENT
-    )
-    # the heading of another row, or more text than the heading, proves nothing
-    assert _long_row("Special rule", headings=headings) == UNPROVEN_PARENT
-    assert (
-        _long_row("In general the rate is one half", headings=headings)
-        == UNPROVEN_PARENT
-    )
-    # the unproven group is short text with no digit directly before a row under it
-    assert _long_row("", "Rate of 20 percent") == NEEDS_SPLIT
-    assert _long_row("", after="Special rule") == NEEDS_SPLIT
-    found = encode_units(_corpus({}), [])
-    assert found.counts()[UNPROVEN_PARENT] == 0
+    assert _long_row("", after="The rate is twenty percent.") == NEEDS_SPLIT
 
 
-def test_known_bad_text_in_brackets_is_text_and_an_unproven_row_is_owed():
-    # "(30)" inside the text is not a paragraph mark: the digit keeps the row owed
+def test_the_report_group_is_short_text_with_no_digit_directly_before_a_row():
+    assert _long_row(" ".join(["word"] * 12)) == UNPROVEN_PARENT
+    assert _long_row(" ".join(["word"] * 13)) == NEEDS_SPLIT
+    assert _long_row("If income is under 130 percent:") == NEEDS_SPLIT
+    assert _long_row("", between="130") == NEEDS_SPLIT
+    assert _long_row("In general", after="Special rule") == NEEDS_SPLIT
+    # "(30)" inside the text is not a paragraph mark
     assert (
         _long_row("A household that applies within thirty (30) days receives:")
         == NEEDS_SPLIT
     )
     assert _long_row("", after="(blind)") == NEEDS_SPLIT
-    assert _long_row("", between="130") == NEEDS_SPLIT
-    # a heading record that is not text is no proof and no crash
-    assert _long_row("In general", headings={"us/statute/1/s/1": 5}) == UNPROVEN_PARENT
-    assert (
-        _long_row("In general.", headings={"us/statute/1/s/1": "In general."})
-        == SPLIT_PARENT
-    )
     found = EncodeUnits(states={"us/statute/1/s": UNPROVEN_PARENT})
     assert found.owed == {"us/statute/1/s"} and found.counts()[UNPROVEN_PARENT] == 1
     # no row under the long row has a place in its text: its text proves nothing
