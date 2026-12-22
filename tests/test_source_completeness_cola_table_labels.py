@@ -1,6 +1,6 @@
 """USDA jurisdiction tables: label shapes beyond the #2012 column label.
 
-The FY2027 SNAP cost-of-living memo flattens three more table shapes that
+The FY2027 SNAP cost-of-living memo flattens four more table shapes that
 numeric recall and the formula-branch check misread:
 
 * a row label `48 States and D.C. $217 ...` under an `Area` caption, with
@@ -9,7 +9,9 @@ numeric recall and the formula-branch check misread:
 * a table title `... for 48 States and D.C.` directly before the `Household
   Size` caption and the column label that the #2012 rule masks;
 * the header `Area 1-2 3 4 5 6+ 48 States`, where `6+` is the last range label,
-  not addition.
+  not addition;
+* the row label `1 – 2 $25 $36 ...` under a `Household Size` caption and
+  jurisdiction columns, where the spaced dash is a range, not subtraction.
 
 The label's `48` leaves both gates (typed numeric recall and the positional
 occurrence view of #2336); every amount stays demanded. All windows are a
@@ -18,9 +20,12 @@ few words of the public USDA memo or synthetic.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.coverage_index import format_coverage_index
 from tests.test_evals_complete_source_occurrence_text import (
     _recall_values,
     _scalar_module,
@@ -150,3 +155,247 @@ def test_range_header_plus_label_is_not_arithmetic(source_text):
 )
 def test_real_addition_stays_arithmetic(source_text):
     assert sc._has_substantive_arithmetic_expression(source_text)
+
+
+# The minimum-allotment table of the FY2027 memo, page 5, as printed. The clause
+# splitter ends a clause at `U.S.`, so the caption and the row label stand in
+# different clauses.
+MINIMUM_ALLOTMENT_TABLE = (
+    "MINIMUM SNAP ALLOTMENTS OCTOBER 1, 2026, TO SEPTEMBER 30, 2027 Household "
+    "Size 48 States and D.C. Guam U.S. Virgin Islands Alaska (Urban) Alaska "
+    "(Rural 1) Alaska (Rural 2) Hawaii 1 – 2 $25 $36 $32 $31 $40 $49 $40"
+)
+# The FY2024 memo prints the areas of Alaska on a second header line.
+FY2024_TABLE = (
+    "Household Size 48 States and DC Guam U.S. Virgin Islands Alaska Hawaii "
+    "Urban Rural 1 Rural 2 1 – 2 $23 $34 $30 $30 $38 $46 $42"
+)
+# The texts that the memos print after the table.
+DISCLAIMER = " Guidance documents lack the force and effect of law."
+NEXT_TABLE = "\n\nSUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS"
+ROW_PAGE = "us/guidance/usda/fns/snap-fy2027-cola/page-5"
+SPACED_LABEL = re.compile(r"\d (?P<dash>[-–]) \d")
+
+
+def _formula_branches(source_text: str) -> list[sc.SourceStructureBranch]:
+    """The formula branches as the complete-source analysis of the unit reads them."""
+    with sc._proven_household_size_row_scope(source_text):
+        return list(
+            sc._source_formula_branches(
+                source_text,
+                corpus_citation_path=ROW_PAGE,
+                branches=(),
+                active_branches=(),
+                deferred_paths=set(),
+            )
+        )
+
+
+def _label_dashes(source_text: str) -> list[tuple[int, int]]:
+    """The label dashes that the unit proves."""
+    with sc._proven_household_size_row_scope(source_text):
+        return sc._proven_household_size_row_dash_spans(source_text)
+
+
+def _reads_arithmetic(source_text: str) -> bool:
+    with sc._proven_household_size_row_scope(source_text):
+        return sc._has_substantive_arithmetic_expression(source_text)
+
+
+@pytest.mark.parametrize(
+    "source_text",
+    (
+        MINIMUM_ALLOTMENT_TABLE,
+        MINIMUM_ALLOTMENT_TABLE.replace("–", "-"),
+        MINIMUM_ALLOTMENT_TABLE + "\n",
+        MINIMUM_ALLOTMENT_TABLE + DISCLAIMER,
+        FY2024_TABLE,
+        FY2024_TABLE + NEXT_TABLE,
+        # Rows before and after the label; line breaks between the cells.
+        "Household Size Guam 1 $306 2 $562 3 – 8 $1,841",
+        "Household Size\nGuam\nHawaii\n1 – 2\n$25\n$36\n3 – 4\n$30.50\n$41",
+        "Household Size Guam 8 $1,841 9 – 17 $225 per additional person 18+ $3,887",
+        "Household Size Virgin Islands 1-2 $32 3 – 4 $ 40",
+        # Every table of the unit, with the same row twice.
+        MINIMUM_ALLOTMENT_TABLE + DISCLAIMER + " " + MINIMUM_ALLOTMENT_TABLE,
+    ),
+)
+def test_household_size_range_row_label_is_not_arithmetic(source_text):
+    printed = [label.span("dash") for label in SPACED_LABEL.finditer(source_text)]
+    assert printed and _label_dashes(source_text) == printed
+    assert not _reads_arithmetic(source_text)
+    assert _formula_branches(source_text) == []
+    with sc._proven_household_size_row_scope(source_text):
+        assert "subtract" not in sc._formula_operation_kinds(source_text)
+
+
+@pytest.mark.parametrize(
+    "source_text",
+    (
+        # Real subtraction, with and without a caption.
+        "income 100 – 40",
+        "Line 1 – 2",
+        "size 8 – 2 $25",
+        "household size 4 – 1 times $25",
+        "Household Size Guam income 100 – 40 $5",
+        # The label must be a range of small whole numbers.
+        "Household Size Guam 2 – 1 $25",
+        "Household Size Guam 2 – 2 $25",
+        "Household Size Guam 0 – 2 $25",
+        "Household Size Guam 100 – 200 $25",
+        "Household Size Guam $1 – 2 $25",
+        "Household Size Guam 1.5 – 2 $25",
+        "Household Size Guam 1 – 2.5 $25",
+        "Household Size Guam 1 – 2% $25",
+        "Household Size Guam 1 – 2 – 3 $25",
+        # A minus sign is subtraction.
+        "Household Size Guam 1 − 2 $25",
+        # The caption is capitalized and whole, and only it names household sizes.
+        "household size Guam 1 – 2 $25",
+        "Household size Guam 1 – 2 $25",
+        "SubHousehold Size Guam 1 – 2 $25",
+        "$Household Size Guam 1 – 2 $25",
+        "Family Size Guam 1 – 2 $25",
+        "Household Income Guam 1 – 2 $25",
+        "Area Guam 1 – 2 $25",
+        # The caption needs a jurisdiction column first, and only columns and rows
+        # may stand between it and the label.
+        "Household Size 1 – 2 $25",
+        "Household Size Texas 1 – 2 $25",
+        "Household Size Urban 1 – 2 $25",
+        "Household Size (Urban) 1 – 2 $25",
+        "Household Size (Urban 1 – 2 $25",
+        "Household Size Rural 1 1 – 2 $25",
+        "Household Size Urban Guam 1 – 2 $25",
+        "Household Size Alaska (Urban 1 – 2 $25",
+        "Household Size Alaska Urban) 1 – 2 $25",
+        "Household Size Guam amounts are 1 – 2 $25",
+        "Household Size Guam = 1 – 2 $25",
+        "Household Size Guam 5 1 – 2 $25",
+        "Household Size for Guam 1 – 2 $25",
+        "Household Size Guam and Hawaii 1 – 2 $25 $36",
+        "Household Size Guam or Hawaii 1 – 2 $25 $36",
+        # The `1` is part of the column label `Rural 1`.
+        "Household Size Alaska Rural 1 – 2 $25",
+        # The label's own `$` cell follows it directly.
+        "Household Size Guam 1 – 2",
+        "Household Size Guam 1 – 2 25",
+        "Household Size Guam 1 – 2 25%",
+        "Household Size Guam 1 – 2 members $25",
+        "Household Size Guam 1 – 2 = $25",
+        "Household Size Guam 1 – 2 × $25",
+        # An operator or prose after the cells.
+        "Household Size Guam 1 – 2 $25 × 3",
+        "Household Size Guam 1 – 2 $25 – $5",
+        "Household Size Guam Hawaii 1 – 2 $25 $36 – $5",
+        "Household Size Guam 1 – 2 $25 3 $30 – $5",
+        "Household Size Guam 1 – 2 $25 times 3",
+        "Household Size Guam 1 – 2 $25 + $5",
+        "Household Size Guam 1 – 2 $25\n+ $5",
+        "Household Size Guam 1 – 2 $25 - $5",
+        "Household Size Guam 1 – 2 $25 − $5",
+        "Household Size Guam 1 – 2 $25 — $5",
+        "Household Size Guam 1 – 2 $25 = $50",
+        "Household Size Guam 1 – 2 $25 / $5",
+        "Household Size Guam 1 – 2 $25/$5",
+        "Household Size Guam 1 – 2 $25 * 3",
+        "Household Size Guam 1 – 2 $25 (less $5)",
+        "Household Size Guam 1 – 2 $25.5",
+        # A number after the cells that is not a row's size label.
+        "Household Size Guam 1 – 2 $25 3 × $30",
+        "Household Size Guam 1 – 2 $25 3 = $75",
+        "Household Size Guam 1 – 2 $25 3 less $5",
+        "Household Size Guam 1 – 2 $25 3 members × $30",
+        "Household Size Guam 1 – 2 $25 3 – 4 times $30",
+        MINIMUM_ALLOTMENT_TABLE + " 2. Line 1 less $5",
+        # A capitalized word after the cells, operation or not: only the two
+        # texts that the memos print next end the table.
+        *(
+            f"Household Size Guam 1 – 2 $25 {word} 3"
+            for word in "Add SUBTRACT Deduct Reduce Multiply Divide Plus Minus Less "
+            "Times X Rows".split()
+        ),
+        "Household Size Guam 1 – 2 $25\nReduced by $5 for each late day.",
+        "Household Size Guam 1 – 2 $25\n\nReduced by $5 for each late day.",
+        "Household Size Guam 1 – 2 $25 Increased by $5 for each additional member.",
+        "Household Size Guam 1 – 2 $25 Additional members",
+        "Household Size Guam 1 – 2 $25 Guidance text.",
+        "Household Size Guam 1 – 2 $25" + DISCLAIMER.lower(),
+        "Household Size Guam 1 – 2 $25" + NEXT_TABLE.title(),
+        "Household Size Guam 1 – 2 $25" + NEXT_TABLE + "X",
+        MINIMUM_ALLOTMENT_TABLE + " Subtract line 1 from line 2",
+    ),
+)
+def test_other_spaced_dash_stays_arithmetic(source_text):
+    assert _label_dashes(source_text) == []
+    assert _reads_arithmetic(source_text)
+    assert _formula_branches(source_text)
+
+
+def test_household_size_range_row_does_not_exempt_the_next_row():
+    source_text = "Household Size Guam 1 – 2 $25 4 – 3 $30"
+    assert _label_dashes(source_text) == [(22, 23)]
+    assert _reads_arithmetic(source_text)
+    assert _formula_branches(source_text)
+
+
+@pytest.mark.parametrize("other", ("Income 1 – 2 $25", "Income 1 – 2 $25 – $5"))
+def test_household_size_range_row_outside_a_table_proves_nothing(other):
+    source_text = f"Household Size Guam 1 – 2 $25{DISCLAIMER} {other}"
+    assert _label_dashes(source_text) == []
+    assert _formula_branches(source_text)
+
+
+def test_household_size_range_row_is_proven_by_the_whole_unit_only():
+    clause = MINIMUM_ALLOTMENT_TABLE.split("U.S.")[1]
+    assert sc._has_substantive_arithmetic_expression(MINIMUM_ALLOTMENT_TABLE)
+    with sc._proven_household_size_row_scope(MINIMUM_ALLOTMENT_TABLE + DISCLAIMER):
+        assert not sc._has_substantive_arithmetic_expression(clause)
+        assert not sc._has_substantive_arithmetic_expression(MINIMUM_ALLOTMENT_TABLE)
+        # Part of the row is not the proven row.
+        assert sc._has_substantive_arithmetic_expression("Hawaii 1 – 2 $25 $36")
+    # A clause that ends like a table proves nothing for a unit that goes on.
+    whole = "Household Size Guam 1 – 2 $25 Reduced by $5"
+    with sc._proven_household_size_row_scope(whole):
+        assert sc._has_substantive_arithmetic_expression(
+            "Household Size Guam 1 – 2 $25"
+        )
+    assert sc._PROVEN_HOUSEHOLD_SIZE_ROWS.get() == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("next_text", "operations"),
+    (
+        (DISCLAIMER + " Net income equals income + 100.", {"add"}),
+        (DISCLAIMER + " Net income equals income – 100.", {"subtract"}),
+        # Nothing ends the clause between the table and the formula.
+        (" " + NEXT_TABLE.strip() + " Net income equals income + 100.", {"add"}),
+        (" " + NEXT_TABLE.strip() + " Net income equals income – 100.", {"subtract"}),
+    ),
+)
+def test_household_size_range_row_adds_no_operation(next_text, operations):
+    for label in ("1 – 2", "1-2"):
+        source_text = MINIMUM_ALLOTMENT_TABLE.replace("1 – 2", label) + next_text
+        with sc._proven_household_size_row_scope(source_text):
+            branches = _formula_branches(source_text)
+            assert len(branches) == 1
+            kinds = sc._formula_operation_kinds(branches[0].computation_text)
+        assert kinds == operations
+
+
+def test_coverage_index_reads_the_household_size_range_row_as_a_label():
+    index = format_coverage_index(MINIMUM_ALLOTMENT_TABLE + DISCLAIMER, ROW_PAGE)
+    assert "formula_coordinates=0;" in index
+    index = format_coverage_index(MINIMUM_ALLOTMENT_TABLE + " Rows", ROW_PAGE)
+    assert "formula_coordinates=1;" in index
+
+
+def test_household_size_range_row_keeps_every_number_demanded():
+    closed = MINIMUM_ALLOTMENT_TABLE.replace("1 – 2", "1-2")
+    demanded = _recall_values(MINIMUM_ALLOTMENT_TABLE, ROW_PAGE)
+    assert demanded == _recall_values(closed, ROW_PAGE)
+    assert demanded[-9:] == [1.0, 2.0, 25.0, 36.0, 32.0, 31.0, 40.0, 49.0, 40.0]
+    module = _scalar_module(ROW_PAGE, None)
+    assert _typed_unnamed(module, MINIMUM_ALLOTMENT_TABLE, ROW_PAGE) == _typed_unnamed(
+        module, closed, ROW_PAGE
+    )
