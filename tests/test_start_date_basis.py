@@ -2307,32 +2307,77 @@ def text_prints_date_in(text: str, value: str) -> bool:
 
 
 # --------------------------------------------------------------------------
-# A year in an Act's name or citation (review round 4, part B)
+# A year that only names an Act or a public law (review rounds 4 and 5)
 # --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        # Act names.
-        "Benefits under section 3(a)(1) of the Railroad Retirement Act of 1974 "
-        "( 45 U.S.C. 231b(a)(1) ) are excluded.",
+        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
+        "Payments under the Trade Act of 1974\n(f27) are exempt by federal law.",
         "Assistance under the Food and Nutrition Act of 2008 is excluded.",
-        # Public law citations.
         "Benefits under Public Law 93-647 (1974) are excluded.",
         "Benefits under Pub. L. 93-647 (1974) are excluded.",
-        # Section numbers in a citation.
-        "Any payment made under section 2015(d)(4)(I) of this title is excluded.",
-        "Medical assistance under section 1931 of the Social Security Act is excluded.",
-        "Claims made pursuant to section 2025(c) of this title are excluded.",
-        "Training under section 2015(d) or section 2025(h)(1)(F) of this title.",
+        # A dating word in another sentence, after a certain sentence end.
+        "Aid under the Housing Act of 1959 is excluded. Report a change before "
+        "the household moves.",
+        "The effective case action stays. Aid under the Housing Act of 1959 is "
+        "excluded.",
     ],
 )
-def test_a_year_in_an_act_name_or_citation_is_no_stated_date(text):
+def test_a_year_that_only_names_an_act_is_no_stated_date(text):
     assert not sde.text_prints_any_date(text)
     ev = evidence()
     assert ev.snapshot_barriers(text) == ()
     assert found(module("2026-08-01"), ev, text=text) == []
+
+
+def _bars_the_snapshot(text: str) -> None:
+    assert sde.text_prints_any_date(text)
+    ev = evidence()
+    assert "the unit text prints a date" in ev.snapshot_barriers(text)
+    assert found(module("2026-08-01"), ev, text=text) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
+    # The shape of 7 USC 2016(f)(3): the enactment of the Act is the date.
+    _bars_the_snapshot(
+        "(3) Prohibition\nEffective on the date of enactment of the Food, "
+        "Conservation, and Energy Act of 2008, no State may issue a coupon."
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Effective upon enactment of the Agricultural Act of 2014, aid is excluded.",
+        "This section takes effect with the Agricultural Act of 2014.",
+        "The limit applies after the Agricultural Act of 2014 became law.",
+        "Since the Food and Nutrition Act of 2008, the limit is 130 percent.",
+        "From the Food and Nutrition Act of 2008 the limit is 130 percent.",
+        "Following the Food and Nutrition Act of 2008 the limit is 130 percent.",
+        "The limit was 130 percent until the Food and Nutrition Act of 2008.",
+        "The limit begins with the Food and Nutrition Act of 2008.",
+        "The limit applies as of the Food and Nutrition Act of 2008.",
+        "The limit was adopted in the Food and Nutrition Act of 2008.",
+        "At the time of the Food and Nutrition Act of 2008 the limit was $50.",
+        "Effective Public Law 110-246 (2008), the limit is 130 percent.",
+        "Since Public Law 110-246 (2008) the limit is 130 percent.",
+        # A doubtful sentence end counts as the same sentence.
+        "Effective Date\n\nThe Food and Nutrition Act of 2008",
+        "Effective on enactment of:\n\n(A) the Agricultural Act of 2014; or",
+        "Effective under 7 U.S.C. 2011 et seq. The Food and Nutrition Act of 2008 "
+        "sets the limit.",
+        "The limit is effective; the Food and Nutrition Act of 2008 sets it.",
+        "Effective as in 1 Stat. The Food and Nutrition Act of 2008 sets the limit.",
+        "Effective as in supp. The Food and Nutrition Act of 2008 sets the limit.",
+    ],
+)
+def test_an_act_year_in_a_sentence_that_can_date_something_bars(text):
+    _bars_the_snapshot(text)
 
 
 @pytest.mark.parametrize(
@@ -2341,26 +2386,42 @@ def test_a_year_in_an_act_name_or_citation_is_no_stated_date(text):
         "The exclusion is effective 1974.",
         "Beginning in fiscal year 2008, the exclusion applies.",
         "The Railroad Retirement Act of 1974 was amended in 2008 to add the exclusion.",
-        "Benefits under the Railroad Retirement Act of 1974 paid after October "
-        "2008 are excluded.",
-        "This paragraph applies to benefits under the Social Security Act paid "
-        "after 2008.",
+        "Aid under the Railroad Retirement Act of 1974 paid in October 2008 counts.",
+        "This applies to aid under the Social Security Act paid in 2008.",
+        "In 2008 aid under the Railroad Retirement Act of 1974 was excluded.",
+        "Payments made in 2015 under this section are excluded.",
+        "Under Public Law 110-246, signed in 2008, the exclusion applies.",
+        "Under Public Law 110-246, of 2008, the exclusion applies.",
+        # No name word in front of "Act of".
         "As amended by an act of 2008, the exclusion applies.",
         "As Amended By An Act of 2008, the exclusion applies.",
         "The Act of 2008 added the exclusion.",
-        "Under Public Law 110-246, enacted in 2008, the exclusion applies.",
-        "Section 2015 was added in 1977.",
-        "In section 2026 the State agency acts.",
-        "Payments made in 2015 under this section are excluded.",
+        "THE Act of 2008 added the exclusion.",
+        "AN Act of 2008 added the exclusion.",
+        "Under Act of 1996 the limit is $50.",
+        "By Act of 1996, the limit is $50.",
+        "Per Act of 1996 the limit is $50.",
+        "As Amended Act of 2008.",
+        "Our Act of 2008 set the limit.",
+        "State Act of 2008 set the limit.",
+        "Social Security. Act of 2008",
+        "Section 5, Act of 2008.",
+        # A year that stands near an Act's name but is not its "Act of" year.
+        "The 2008 Food Act sets the limit.",
+        "The Fiscal Year 2008 Appropriations Act sets the limit.",
+        "The Food Act Amendments of 2008 set the limit.",
+        "The Food Act, 2008 sets the limit.",
+        "The Food Act (2008) sets the limit.",
+        "Aid under the Retirement Act of 1974 and 1980 is excluded.",
+        "Aid under the Retirement Act of 1974, 1980 is excluded.",
+        "The Standards of 2008 set the limit.",
+        "The limit (2008) is $50.",
+        "The limit (in 2008) is $50.",
+        "The limit in 2008 (as revised) is $50.",
     ],
 )
-def test_a_year_outside_an_act_name_or_citation_still_bars_the_snapshot(text):
-    assert sde.text_prints_any_date(text)
-    ev = evidence()
-    assert "the unit text prints a date" in ev.snapshot_barriers(text)
-    assert found(module("2026-08-01"), ev, text=text) == [
-        (SNAPSHOT_CHECK, "2026-08-01")
-    ]
+def test_a_year_that_is_not_an_act_name_year_bars_the_snapshot(text):
+    _bars_the_snapshot(text)
 
 
 @pytest.mark.parametrize(

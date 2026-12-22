@@ -463,18 +463,30 @@ Known limits of the rule:
 - The unit text and the metadata strings use different date readers. The unit
   text bars the snapshot when it prints any date or a bare year
   (`text_prints_any_date`), so a date-silent paragraph that names a year
-  ("taxable years beginning after 2025") loses the snapshot. A four-digit
-  number that is structurally part of an Act's name or of a citation is no
-  year there (`_CITATION_YEARS`): a capitalized name word, then `Act of`
-  and the year ("Railroad Retirement Act of 1974", not "an act of 2008" or
-  "The Act of 2008"); `Public Law 93-647 (1974)` or `Pub. L. 93-647 (1974)`;
-  and a section number followed by a parenthesized subsection or by
-  `of this title` / `of the <Name>` ("section 2015(d)", "section 1931 of the
-  Social Security Act"). Every other year still bars the snapshot, also in
-  the same sentence ("the Act of 1974 was amended in 2008"), and so does a
-  month next to a year ("October 2008"). In the metadata
+  ("taxable years beginning after 2025") loses the snapshot. In the metadata
   strings a bare year is no date (`metadata_text_prints_date`), so a section
-  number or an identifier does not bar the snapshot.
+  number or an identifier does not bar the snapshot; in a metadata note every
+  year counts.
+- A year that only names an Act or a public law is no year in the unit text
+  (`_without_citation_years`). Two forms count: a capitalized name word, then
+  `Act of` and the year ("the Railroad Retirement Act of 1974"), and
+  `Public Law 93-647 (1974)` or `Pub. L. 93-647 (1974)`. The year stays a
+  stated date when its sentence has a word that can date something
+  (`_DATING_WORD`: "effective on the date of enactment of the ... Act of
+  2008", 7 U.S.C. 2016(f)(3)), or when the word before `Act of` is no name
+  (`_NO_ACT_NAME_WORD`: "Under Act of 1996"). A sentence ends only at a full
+  stop after a lower-case word of four or more letters and before a capital
+  letter; a blank line, a semicolon or an abbreviation does not end it. Both
+  word lists only narrow the rule. A phrase in another sentence ("on and
+  after the effective date of this amendatory Act") is not read.
+- The unit text also reads these as dates, so they bar the snapshot: an
+  Indiana public law number with a one- or two-digit law number
+  (`P.L.9-2024`), a dotted section number that is a valid date
+  (`2020.10.05 TIME STANDARDS`), a range of section or list numbers after
+  "through" (`2-15 through 2-70`, `3.6.17 through 3.6.20`), a list number
+  after "calendar year" (`calendar year 11.`), and a fraction, an hour range
+  or an age range at a line end or after a temporal word (`1/12`, `6-12`).
+- The capitals `MAY 1, 2026` print no date: `MAY` can be the verb.
 - The snapshot basis has two values, `source_as_of` and the evidence floor.
   When a metadata field restates `source_as_of` exactly, both values stay a
   basis, as for any unit that states nothing.
