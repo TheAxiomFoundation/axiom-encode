@@ -9,8 +9,8 @@ paragraph at the module target with its sentence quoted in `reason`, so an
 encoder that followed it was refused. The prompt now offers no deferral for
 these units and names the encoded forms instead; these tests pin the prompt
 and the validator together. A duty of the agency or the worker is not an output:
-it is cited in the `source:` of the rule whose condition it governs, as the
-older administrative-text rules say, so a unit that states only such a duty
+it is quoted in a proof excerpt of the rule whose condition it governs or in
+`module.summary`, so a unit that states only such a duty
 ends unproven instead of clean. All source texts are synthetic.
 """
 
@@ -167,7 +167,9 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "including the deferral form of the cross-reference rules. Use these "
         "forms instead:",
         "A branch that states only a duty of the agency or the worker is covered "
-        "by citing it in the `source:` of the rule whose condition it governs",
+        "by a proof excerpt that quotes it word for word, in the rule whose "
+        "condition it governs; when it governs no rule, quote it in "
+        "`module.summary`",
         "a value or determination that the source text names but does not "
         "state, and takes from another section, page, or chart",
         "otherwise declare it as a local input of the rule that uses it, named "
@@ -181,8 +183,10 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "a duty of the agency or the worker, such as to verify, document, "
         "contact, record, post, request, refer, notify, or monitor: it is not an "
         "entitlement rule",
-        "cite it in the `source:` of the rule whose condition it governs, or "
-        "keep it in `module.summary`; do not make it an output",
+        "As for any administrative duty, do not make it an output. Quote its sentence word for word in a proof "
+        "excerpt of the rule whose condition it governs, or in "
+        "`module.summary`. When it governs no rule, use `module.summary`. A "
+        "`source:` locator alone does not state the duty",
         "A number that the duty states, such as a deadline in days, is still a "
         "`kind: parameter` rule with that value; no formula needs to read it",
         "inside a worker instruction: it is still a rule. Such instructions "
@@ -706,8 +710,9 @@ def test_the_manual_retry_guidance_says_a_duty_is_no_output():
     )
     assert (
         "A branch that states only a duty of the agency or the worker is "
-        "covered by citing it in the `source:` of the rule whose condition it "
-        "governs; do not make the duty an output." in retry
+        "covered by a proof excerpt that quotes it word for word, in the rule "
+        "whose condition it governs; when it governs no rule, quote it in "
+        "`module.summary`. Do not make the duty an output." in retry
     )
     assert "that a worker instruction states is still a rule to encode" in retry
     assert "A number that the duty states is still a `kind: parameter` rule" in retry
@@ -798,6 +803,39 @@ _EXAMPLE_CASES = [
         "output": {"countable_earned_income": 0},
     },
 ]
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+def test_a_proof_excerpt_of_the_duty_covers_its_marked_branch(quoted):
+    """The form the prompt asks for clears the validator's branch check."""
+
+    duty = "The worker must verify earned income with a pay stub."
+    payload = yaml.safe_load(_example_module([]))
+    rule = payload["rules"][-1]
+    atoms = [_excerpt_atom("Deduct $50 from earned income.")]
+    if quoted:
+        atoms.append(_excerpt_atom(duty))
+    rule["metadata"] = {"proof": {"atoms": atoms}}
+    issues = _complete_source_issues(
+        yaml.safe_dump(payload, sort_keys=False),
+        f"(1) Deduct $50 from earned income.\n(2) {duty}",
+        _EXAMPLE_CASES,
+    )
+    unencoded = [
+        issue
+        for issue in issues
+        if issue.check == "complete-source-unit:structure/branch-unencoded"
+    ]
+    assert len(unencoded) == (0 if quoted else 1), issues
+    assert all("(2)" in str(issue) or "/2" in str(issue) for issue in unencoded)
+
+
+def _excerpt_atom(excerpt):
+    return {
+        "path": "versions[0].formula",
+        "kind": "condition",
+        "source": {"corpus_citation_path": MANUAL, "excerpt": excerpt},
+    }
 
 
 def test_a_worked_example_goes_in_tests_and_unread_example_parameters():
