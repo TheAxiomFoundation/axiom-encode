@@ -2192,6 +2192,12 @@ def test_an_excerpt_cut_between_the_day_and_the_month_prints_nothing(excerpt):
     ]
 
 
+def test_an_excerpt_that_starts_with_from_may_prints_nothing():
+    excerpt = "from May, 2026 the household applies."
+    assert sde.text_prints_date(excerpt, date(2026, 5, 1))
+    assert not sde.excerpt_prints_date(excerpt, date(2026, 5, 1))
+
+
 # The day after the printed end of a period is a derived date. It has no basis,
 # also when the rule's version before it starts at the period's first date: the
 # code cannot show that the period is this provision's (review round 5, B1).
