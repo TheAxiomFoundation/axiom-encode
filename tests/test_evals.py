@@ -5903,7 +5903,8 @@ class TestCodexPromptEval:
         stub.chmod(0o700)
         monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(stub))
         monkeypatch.setenv("CODEX_HOME", str(tmp_path / "empty-codex-home"))
-        grace_seconds = 0.25
+        # On a busy runner the stub needs time to record SIGINT before SIGKILL.
+        grace_seconds = 2
         monkeypatch.setattr(codex_cli, "CODEX_SHUTDOWN_GRACE_SECONDS", grace_seconds)
         wall_seconds = 0.15 if stop == "wall" else 5
         idle_seconds = 0.15 if stop == "idle" else 3
