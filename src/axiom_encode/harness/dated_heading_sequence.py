@@ -13,19 +13,21 @@ A number is released when all of these hold:
 
 1. **Form.** The heading opens its line, and the text before it is complete: the
    end of a sentence, a line that ends in a dated stamp, or the page's first
-   line, when that line does not break off inside a sentence. A line in the
-   middle of a sentence (``may not be more than`` / ``5720 Farm Loans``) opens
-   no heading, nor does one after a listed abbreviation, a single letter, a
-   roman numeral or a number of one or two digits (a list label), with or
-   without brackets. A heading that opens its page needs a bound page before it
-   that does not break off inside a sentence. The heading is on one line with
-   its stamp, or a whole line whose next line with text opens with the stamp.
-   The title is the title of shape 8: it opens with a capital letter and holds
-   no digit (except one digit after ``Step`` or ``Process``) and no quantity or
-   unit word; its lower case words are the small words of a title, and it does
-   not end in one or inside a bracket. N is in the family of the page's first
-   line (``SECTION 5000`` owns 5000 to 5999), a part after its point does not
-   start with 0, and PROG is the page's own program.
+   line, when that line does not break off inside a sentence. Or it directly
+   follows the full stop of a sentence on its line (``... are excluded. 5720
+   Farm Loans ABC Manual 01/01/00``). A line in the middle of a sentence (``may
+   not be more than`` / ``5720 Farm Loans``) opens no heading, nor does one
+   after a listed abbreviation, a single letter, a roman numeral or a number of
+   one or two digits (a list label), with or without brackets. A heading that
+   opens its page needs a bound page before it that does not break off inside a
+   sentence. The heading is on one line with its stamp, or a whole line whose
+   next line with text opens with the stamp. The title is the title of shape 8:
+   it opens with a capital letter and holds no digit (except one digit after
+   ``Step`` or ``Process``) and no quantity or unit word; its lower case words
+   are the small words of a title, and it does not end in one or inside a
+   bracket. N is in the family of the page's first line (``SECTION 5000`` owns
+   5000 to 5999), a part after its point does not start with 0, and PROG is the
+   page's own program.
 2. **Same page in the corpus.** The unit's own page of the bound document holds
    the same heading (number, title, program and date).
 3. **Sequence.** The nearest `NEIGHBOURS` headings on the pages before the
@@ -173,13 +175,14 @@ def _reads_as_a_title(title: str) -> bool:
 
 
 def _opens_a_heading(text: str, start: int, first_line_end: int) -> bool:
-    """Whether `start` opens its line after complete text (part 1)."""
+    """Whether `start` opens its line after complete text, or directly follows
+    the full stop of a sentence on its line (part 1)."""
 
     lowest = max(0, start - WINDOW)
     before = text[lowest:start].rstrip()
     gap = text[lowest + len(before) : start]
     if not ("\n" in gap or "\r" in gap):
-        return False
+        return before.endswith(".") and _ends_a_sentence(before)
     return (
         (lowest + len(before) <= first_line_end and not _breaks_off(before))
         or _STAMP_ENDS.search(before[-64:]) is not None

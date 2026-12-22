@@ -22185,10 +22185,10 @@ def _us_manual_page_role_spans(
 #    than N (`Part XII.A.5 and 9`). M is released when no unit word, `%` or
 #    amount follows it.
 # 14. Dated heading in the document's sequence (US manual): the number of a
-#    dated heading as in shape 8.b (its stamp can open the next line), when the
-#    bound pages of the same document prove that the number stands in order
-#    between the headings around it (`dated_heading_sequence`). No bound
-#    pages, no release.
+#    dated heading as in shape 8.b, also directly after a sentence on its line
+#    and also with its stamp on the next line, when the bound pages of the same
+#    document prove that the number stands in order between the headings around
+#    it (`dated_heading_sequence`). No bound pages, no release.
 # ---------------------------------------------------------------------------
 _US_LOCATOR_WINDOW = 64
 _US_LOCATOR_BINDING_SIGNS = frozenset("$¢£¥€₹₩+=×÷*/<>≤≥±~≈#")

@@ -685,6 +685,87 @@ def test_real_value_after_the_heading_keeps_its_demand(tail, value, gap):
     assert sorted([*on, 5720.0]) == off
 
 
+# --- A heading directly after a sentence --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "These loans are excluded as income.",
+        "These loans are excluded. See ABC 5600.2.",
+        "The limit is $45.",
+        "The office counts 45 loans (see the table).",
+    ],
+)
+def test_heading_after_a_sentence_is_released(before):
+    _assert_released(_page(f"{before} {STAMPED} {BODY}"), ["5720"])
+
+
+def test_value_that_ends_the_sentence_before_keeps_its_demand():
+    source = _page(f"The limit is $45. {STAMPED} {BODY}")
+    assert 45.0 in _values(source, _own(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(f"See ABC 5600 {STAMPED}", id="number-of-a-reference-before"),
+        pytest.param(f"The office reviews {STAMPED}", id="middle-of-a-sentence"),
+        pytest.param(f"The office reviews No. {STAMPED}", id="abbreviation-no"),
+        pytest.param(f"The office reviews Sec. {STAMPED}", id="abbreviation-sec"),
+        pytest.param(f"The office reviews Sect. {STAMPED}", id="abbreviation-sect"),
+        pytest.param(f"The office counts approx. {STAMPED}", id="abbreviation-approx"),
+        pytest.param(f"The office reviews Fig. {STAMPED}", id="abbreviation-fig"),
+        pytest.param(f"The office reviews U.S. {STAMPED}", id="initials"),
+        pytest.param(f"The office acts under A. {STAMPED}", id="single-letter"),
+        pytest.param(f"1. {STAMPED}", id="list-label"),
+        pytest.param(f"The factor is 0.{STAMPED}", id="decimal"),
+        pytest.param(f"The factor is .{STAMPED}", id="decimal-with-no-zero"),
+        pytest.param(f"The office acts; {STAMPED}", id="semicolon"),
+        pytest.param(f"The office acts: {STAMPED}", id="colon"),
+        pytest.param(f"The office acts, {STAMPED}", id="comma"),
+        pytest.param(f"Does the office act? {STAMPED}", id="question-mark"),
+        pytest.param(
+            f"The limit is $45. 5720 households are counted. {BODY}",
+            id="amount-ends-the-sentence-and-a-value-opens-the-next",
+        ),
+        pytest.param(
+            f"The limit is $45. $5720 Farm Loans ABC Manual 01/01/00 {BODY}",
+            id="amount-opens-the-next-sentence",
+        ),
+        pytest.param(
+            "The office acts. 5720 Farm Loans are counted. ABC Manual 01/01/00",
+            id="stamp-in-a-later-sentence",
+        ),
+        pytest.param(
+            f"The office acts.{' ' * 600}{STAMPED}", id="blank-longer-than-the-window"
+        ),
+        pytest.param(f"Step 1. {STAMPED}", id="step-label"),
+        pytest.param(f"iv. {STAMPED}", id="roman-label"),
+        pytest.param(f"The office reviews Dept. {STAMPED}", id="abbreviation-dept"),
+        pytest.param(
+            "The office acts. " + _heading("5735", "Farm Loans"),
+            id="number-out-of-the-sequence",
+        ),
+    ],
+)
+def test_number_that_no_sentence_end_precedes_is_kept(source):
+    source = _page(source)
+    _assert_kept(source, _own(source))
+
+
+def test_heading_after_a_sentence_with_another_outline_title_is_kept():
+    source = _page(f"{BODY} {STAMPED}")
+    _assert_kept(
+        source, {**_own(source), 3: _page(BODY, top=f"{OUTLINE}5720 Tools\n\n")}
+    )
+
+
+def test_page_on_one_line_is_released():
+    source = f"{TOP.strip()} The office acts. {STAMPED} {BODY}"
+    _assert_released(source, ["5720"])
+
+
 def test_the_nearest_headings_of_a_page_are_its_neighbours():
     """The last headings of the page before, not its first ones."""
 
@@ -699,6 +780,13 @@ def test_heading_in_the_middle_of_a_sentence_is_no_neighbour():
     assert _released(OWN, _with(p6=middle)) == []
     pages = {**PAGES, 6: middle, 7: PAGES[6], 8: PAGES[7]}
     assert _released(OWN, pages) == ["5720"]
+
+
+def test_neighbour_after_a_sentence_counts():
+    pages = _with(
+        p6=_page(f"{BODY} " + _heading("5710", "Rented Cars")),
+    )
+    _assert_kept(OWN, pages)
 
 
 # --- Cost ---------------------------------------------------------------------------
