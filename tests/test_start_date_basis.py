@@ -2252,7 +2252,7 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "Effective dates March 2026.",
         "Effective (March 2026)",
         "Effective on March 2026.",
-        "The beginning month of March 2026.",
+        "Beginning month of March 2026.",
         # "As of" and "for the month of" date a fact or a month, not a start.
         "As of March 2026, the limit is $50.",
         "The limit is $50 as of March 2026.",
