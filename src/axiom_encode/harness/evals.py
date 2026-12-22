@@ -1076,10 +1076,6 @@ class EvalArtifactMetrics:
     generalist_review_score: float | None = None
     generalist_review_issues: list[str] = field(default_factory=list)
     generalist_review_prompt_sha256: str | None = None
-    # Checked claims behind a refusal of the generalist reviewer
-    # (``review_value_evidence.py``). A report: no verdict, gate or retry
-    # reads it. ``None`` unless the collection is switched on there.
-    generalist_review_value_evidence: dict[str, object] | None = None
     policyengine_pass: bool | None = None
     policyengine_score: float | None = None
     policyengine_issues: list[str] = field(default_factory=list)
@@ -1120,6 +1116,10 @@ class EvalArtifactMetrics:
     # unit's own tests run against them as free inputs.
     name_fill_inputs: list[dict[str, Any]] = field(default_factory=list)
     generalist_review_codex_fallback_kill: bool = False
+    # Checked claims behind a refusal of the generalist reviewer
+    # (``review_value_evidence.py``). A report: no verdict, gate or retry
+    # reads it. ``None`` unless the collection is switched on there.
+    generalist_review_value_evidence: dict[str, object] | None = None
 
 
 _VALIDATION_ISSUE_CLASSIFIERS: tuple[tuple[re.Pattern[str], str], ...] = (
