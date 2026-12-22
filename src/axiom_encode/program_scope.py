@@ -204,6 +204,27 @@ def _token_count(text: str, name: str) -> int:
     return len(re.findall(_NAME_TOKEN.format(re.escape(name)), text))
 
 
+def _scalar_token_count(root, name: str) -> int:
+    """Occurrences of ``name`` in the decoded value of every scalar node.
+
+    A quoted scalar can spell a name with escapes or a line continuation
+    that the raw text does not show, so the counts read decoded values.
+    """
+
+    count = 0
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ScalarNode):
+            count += _token_count(node.value, name)
+        elif isinstance(node, MappingNode):
+            for key_node, value_node in node.value:
+                stack.extend((key_node, value_node))
+        elif isinstance(node, SequenceNode):
+            stack.extend(node.value)
+    return count
+
+
 def _module_signatures(module_file: Path) -> dict[str, tuple[object, object, object]]:
     """Rule name -> (entity, period, dtype) for one RuleSpec module file."""
 
@@ -303,16 +324,16 @@ def _replace_reference_text(
             "--replace-reference refuses a ProgramSpec with a YAML anchor, "
             "alias or merge key"
         )
-    old_count = _token_count(text, old)
+    root = yaml.compose(text)
+    old_count = max(_token_count(text, old), _scalar_token_count(root, old))
     if old_count != 1:
         raise ProgramScopeError(
             f"{old} must occur exactly once in the ProgramSpec text, as a "
             f"condition name; it occurs {old_count} times"
         )
-    if _token_count(text, new) != 0:
+    if _token_count(text, new) or _scalar_token_count(root, new):
         raise ProgramScopeError(f"{new} is already referenced in the ProgramSpec")
 
-    root = yaml.compose(text)
     transformations = (
         _mapping_value(root, "transformations")
         if isinstance(root, MappingNode)

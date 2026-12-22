@@ -1213,3 +1213,50 @@ def test_program_scope_sync_command_prints_the_reference_lines(
     assert "updated: programs/us-az/snap/fy-2026.yaml scope=state" in out
     assert "  before:       - old_categorical_route" in out
     assert "  after:        - new_categorical_route" in out
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        # NEW spelled with an escape in a double-quoted condition.
+        ('      - "new_categorical\\x5froute"\n', "already referenced"),
+        # OLD spelled with an escape in another transformation's text.
+        (
+            "  - pattern: all_of\n    name: az_other\n"
+            '    formula: "old_categorical\\x5froute"\n',
+            "exactly once.*2 times",
+        ),
+        # OLD split by a double-quoted line continuation.
+        (
+            "  - pattern: all_of\n    name: az_other\n"
+            '    formula: "old_categorical\\\n      _route"\n',
+            "exactly once.*2 times",
+        ),
+    ],
+    ids=["escaped-new", "escaped-old", "continued-old"],
+)
+def test_replace_reference_counts_decoded_scalar_values(
+    tmp_path: Path, extra: str, match: str
+) -> None:
+    repo, spec = _ref_repo(tmp_path, _REF_SPEC + extra)
+    before = spec.read_text()
+    with pytest.raises(ProgramScopeError, match=match):
+        _swap(repo)
+    assert spec.read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("federal", "match"),
+    [
+        ("    - 1\n", "must contain only strings"),
+        ("    - ../x\n", "safe repo-relative"),
+    ],
+    ids=["non-string", "unsafe-path"],
+)
+def test_replace_reference_rejects_a_bad_other_scope_key(
+    tmp_path: Path, federal: str, match: str
+) -> None:
+    spec_text = _REF_SPEC.replace("    - regulations/7-cfr/273/9\n", federal)
+    repo, _ = _ref_repo(tmp_path, spec_text)
+    with pytest.raises(ProgramScopeError, match=match):
+        _swap(repo)
