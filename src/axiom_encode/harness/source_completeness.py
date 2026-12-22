@@ -3964,6 +3964,35 @@ _NZ_RECALL_ITA_AMBIGUOUS_CODES = frozenset(
 _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES = frozenset(
     {"AS", "AT", "BY", "IF", "IN", "IS", "OF", "ON", "OR", "TO"}
 )
+# Two-letter Roman numerals that number a section ("Section II 1 of the forms"),
+# so the digits after them can be a count. The other two-letter Roman numerals
+# (CC, CD, CV, CX, DC, DI, DV, DX, MC, MD, ML, MX) are section codes of the
+# Income Tax Act 2007; MI is one of the 2004 Act, which the 2007 Act still cites.
+# IV is both: the 2007 Act has one section IV 1, with no text left. It is here
+# because "Section IV" is an ordinary heading, and a demanded citation is the
+# safe error.
+_NZ_RECALL_ROMAN_SECTION_NUMERALS = frozenset(
+    {
+        "CI",
+        "CL",
+        "CM",
+        "DL",
+        "II",
+        "IV",
+        "IX",
+        "LI",
+        "LV",
+        "LX",
+        "MM",
+        "MV",
+        "VI",
+        "XC",
+        "XI",
+        "XL",
+        "XV",
+        "XX",
+    }
+)
 _NZ_RECALL_ITA_STRONG_INTRO_WORDS = frozenset(
     {
         "under",
@@ -4015,6 +4044,14 @@ _NZ_RECALL_ITA_SECTION_ITEM = (
     rf"(?P<letter>(?-i:[A-Z])?)"
     rf"(?u:(?![\w/]|[.,]\d))"
 )
+# A Roman-numbered section wherever it stands in a sentence. One with its own
+# `section` ("section MC 6 and section II 8") is a separate citation.
+_NZ_RECALL_ROMAN_SECTION_ITEM = re.compile(
+    rf"(?<!\w)(?P<own>[Ss]ections?\s+)?"
+    rf"(?:{'|'.join(sorted(_NZ_RECALL_ROMAN_SECTION_NUMERALS))})\s+"
+    rf"{_NZ_RECALL_ORDINAL}[A-Z]?(?![\w/]|[.,]\d)"
+)
+_NZ_RECALL_SENTENCE_END = re.compile(r"[.?!](?=\s++(?![a-z])|\Z)|\n[^\S\n]*+\n")
 _NZ_RECALL_ITA_SECTION_LEAD = re.compile(
     rf"(?<!-)(?u:\b)(?-i:[Ss]ection(?P<plural>s)?){_SAME_LINE_SPACE}+"
     + _NZ_RECALL_ITA_SECTION_ITEM,
@@ -4043,8 +4080,9 @@ _NZ_RECALL_COUNT_VALUE = (
 # or compound sentences ("... in section ME 3, and 25% of the excess is abated.").
 _NZ_RECALL_ITA_BROKEN_CONTINUATION = re.compile(
     r"(?:"
-    # Serial comma list of counts: ", 4 or 5", ", 4, 5", ", 4 and 5"
-    r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+)?\s++(?i:and|or|to|through)\s++\d|"
+    # List of counts, with or without a serial comma: ", 4 or 5", ", 4, 5, and 6"
+    r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+|\s++)"
+    r"(?i:and|or|to|through)\s++\d|"
     # Explicit coordinator with post-coordinator interjection after comma (", or, if requested, 4")
     # or without comma ("or, if requested, 4", "or at least 4", "or four"):
     r"(?:\s*+,\s*+(?i:and|or)[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|"
@@ -23651,12 +23689,51 @@ def _nz_recall_part_of_schedule_spans(
         yield lead.start(), lead.span("part")
 
 
+def _nz_recall_roman_section_follows(
+    roman_starts: Sequence[int],
+    sentence_ends: Sequence[int],
+    position: int,
+    after: int,
+    heading_positions: set[int],
+) -> bool:
+    """Whether the rest of the sentence names a Roman-numbered section.
+
+    ``position`` is the end of the reference and ``after`` the end of its own
+    heading, if it has one: a stop inside the heading ("Tax rate No. 2") doesn't
+    end the sentence, and a section named inside it doesn't count.
+
+    The whole sentence counts, not the list items that the loops can read: a
+    list can go on past a comma, a subsection, a heading, a line break or a
+    phrase ("section MC 6, MD 7(1B), and, if requested, II 1").
+    """
+
+    end = bisect.bisect_left(sentence_ends, after)
+    limit = sentence_ends[end] if end < len(sentence_ends) else None
+    for index in range(bisect.bisect_left(roman_starts, position), len(roman_starts)):
+        start = roman_starts[index]
+        if limit is not None and start > limit:
+            return False
+        if start not in heading_positions:
+            return True
+    return False
+
+
 def _nz_recall_ita_section_spans(
     text: str, heading_positions: set[int], *, source_text: str | None = None
 ) -> Iterable[tuple[int, int]]:
     """Yield digit spans in NZ Income Tax Act alphanumeric section references."""
 
     raw_text = text if source_text is None else source_text
+    roman_starts = [
+        item.start()
+        for item in _NZ_RECALL_ROMAN_SECTION_ITEM.finditer(text)
+        if item["own"] is None and item.start() not in heading_positions
+    ]
+    sentence_ends = (
+        [stop.start() for stop in _NZ_RECALL_SENTENCE_END.finditer(text)]
+        if roman_starts
+        else []
+    )
     end = 0
     for lead in _NZ_RECALL_ITA_SECTION_LEAD.finditer(text):
         if (
@@ -23785,6 +23862,14 @@ def _nz_recall_ita_section_spans(
             assert heading is not None
             heading_positions.update(range(*heading.span()))
         end = closer_pos
+        if lead["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS or (
+            _nz_recall_roman_section_follows(
+                roman_starts, sentence_ends, lead.end(), closer_pos, heading_positions
+            )
+        ):
+            # The digits may be counts, so none is discharged. Reject only here:
+            # the heading above must still shield the numbers inside it.
+            continue
         for span, is_plain_ordinal, _item_end in items:
             if is_plain_ordinal and span[0] not in heading_positions:
                 yield span
