@@ -1436,6 +1436,15 @@ def test_a_public_law_row_with_created_date_is_still_barred(tmp_path):
         "uscode.house.gov/download/usc07.xml",
         "https://example.test/?host=uscode.house.gov",
         "https://[uscode.house.gov/usc07.xml",
+        # Malformed locations that a lenient reader takes for the host.
+        "https://evil.example\\@uscode.house.gov/usc07.xml",
+        "https://user@uscode.house.gov/usc07.xml",
+        "https://uscode.house.gov\\.example.test/usc07.xml",
+        "https://uscode.house.gov:abc/usc07.xml",
+        "https://uscode.house.gov:99999/usc07.xml",
+        "https://uscode.house.gov:/usc07.xml",
+        "https://uscode.house.gov./usc07.xml",
+        "https://www.uscode.house.gov/usc07.xml",
     ],
 )
 def test_a_look_alike_host_keeps_created_date_a_stated_date(tmp_path, source_url):
@@ -1481,6 +1490,35 @@ def test_the_us_code_exemption_is_only_created_date_at_the_top_level():
         source_url=US_CODE_URL,
     )
     assert read.unreadable_fields == ("enacted_date", "history")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Effective October 1, 2008",
+        "2026-04-17T10:00:00Z",
+        "2026-04-31",
+        "04/17/2026",
+        "Created 2026-04-17",
+        {"date": "2026-04-17"},
+        ["2026-04-17"],
+    ],
+)
+def test_only_an_iso_created_date_is_a_capture_date(value):
+    read = metadata_start_dates(
+        {"created_date": value}, source_as_of=SNAPSHOT, source_url=US_CODE_URL
+    )
+    assert read.unreadable_fields == ("created_date",)
+
+
+def test_a_field_that_repeats_the_created_date_is_a_stated_date():
+    # The exemption is for the field, not for its value.
+    read = metadata_start_dates(
+        {**CREATED, "publication_date": CREATED["created_date"]},
+        source_as_of=SNAPSHOT,
+        source_url=US_CODE_URL,
+    )
+    assert read.unreadable_fields == ("publication_date",)
 
 
 def test_the_resolver_carries_source_url_beside_the_row_identity(tmp_path):

@@ -340,9 +340,10 @@ versions), in this order (`start_basis`):
   line, a character that is no letter, or a form of `be` or `become`. After any
   other text the month prints nothing (`the end of March 2026`, `mid-March
   2026`, `the fifteenth day of March, 2026`, `through March 2026`, `in March
-  2026`, `no longer effective March 2026`, `from March 2026`, `(03/2026)`). A date derived from a printed one (the day after
-  it, also the day after the end of a printed period, or the first day of a
-  printed year or fiscal year) is not printed.
+  2026`, `no longer effective March 2026`, `from March 2026`, `(03/2026)`). A
+  date derived from a printed one (the day after it, also the day after the end
+  of a printed period, or the first day of a printed year or fiscal year) is
+  not printed.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
@@ -378,12 +379,14 @@ versions), in this order (`start_basis`):
   and on a US Code row the top-level `created_date` are exempt), and the
   `expression_date` equals `source_as_of`.
 
-`created_date` is a capture field only on a row whose `source_url` is an
-`http` or `https` URL whose host, parsed from the URL, is exactly
-`uscode.house.gov`: the US Code ingest writes
-there the date its USLM file was made. On any other row, or with no
+`created_date` is a capture field only when its value is one ISO date and the
+row's `source_url` is an `http` or `https` URL whose network location, parsed
+from the URL, is exactly `uscode.house.gov` (a valid port may follow; a user
+part or a backslash does not count): the US Code ingest writes there the date
+its USLM file was made. On any other row, with any other value, or with no
 `source_url`, it stays a stated date, because another ingest writes an
-enactment date under that name. The resolver reads `source_url` beside the
+enactment date under that name. Another field with the same value stays a
+stated date too. The resolver reads `source_url` beside the
 row identity; it is never part of the row identity or the source attestation.
 
 The unit's row is the attested one. The attestation must name the request

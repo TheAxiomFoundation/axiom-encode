@@ -249,10 +249,15 @@ def is_us_code_source_url(source_url: object) -> bool:
         return False
     try:
         parts = urlsplit(source_url)
-        host = parts.hostname
+        port = parts.port
     except ValueError:
         return False
-    return parts.scheme.lower() in {"http", "https"} and host == US_CODE_SOURCE_HOST
+    # The whole network location is the host and at most a valid port: no user
+    # part, and no backslash, which some readers take for a slash.
+    return parts.scheme.lower() in {"http", "https"} and parts.netloc.lower() in {
+        US_CODE_SOURCE_HOST,
+        f"{US_CODE_SOURCE_HOST}:{port}",
+    }
 
 
 def metadata_start_dates(
@@ -270,7 +275,8 @@ def metadata_start_dates(
     :data:`MECHANICAL_DATE_FIELDS` are skipped at every depth) are
     unreadable: they bar the snapshot and support nothing. On a row whose
     ``source_url`` is a US Code URL (:func:`is_us_code_source_url`), the
-    top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` are skipped too.
+    top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` with a strict ISO date are
+    skipped too.
     """
 
     if not isinstance(metadata, Mapping):
@@ -295,7 +301,12 @@ def metadata_start_dates(
     listed = set(STATED_DATE_FIELDS) | set(STATED_DATE_NOTE_FIELDS)
     capture = set(MECHANICAL_DATE_FIELDS)
     if is_us_code_source_url(source_url):
-        capture.update(US_CODE_CAPTURE_DATE_FIELDS)
+        # Only the ISO date that the US Code ingest writes is a file date.
+        capture.update(
+            name
+            for name in US_CODE_CAPTURE_DATE_FIELDS
+            if _strict_iso_date(metadata.get(name)) is not None
+        )
     if source_as_of is None:
         source_as_of = _strict_iso_date(metadata.get("source_as_of"))
     for name in sorted(str(key) for key in metadata):
