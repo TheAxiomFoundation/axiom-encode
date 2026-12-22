@@ -770,3 +770,256 @@ def test_sync_program_scope_rejects_discovery_scope(tmp_path: Path) -> None:
             scope="jurisdictions",
             add=["us-sc"],
         )
+
+
+# --replace-reference: one bare condition name swapped for another.
+
+_REF_SPEC = (
+    "# header\n"
+    "program: us-az/snap\n"
+    "period: 2026-01\n\n"
+    "scope:\n"
+    "  federal:\n"
+    "    - regulations/7-cfr/273/9\n"
+    "  state:\n"
+    "    - policies/des/cat/legacy\n"
+    "    - policies/des/other\n\n"
+    "outputs:\n"
+    "  - snap_benefit\n\n"
+    "transformations:\n"
+    "  - pattern: any_of\n"
+    "    name: az_income_and_resource_eligible\n"
+    "    entity: Household\n"
+    "    dtype: Judgment\n"
+    "    period: Month\n"
+    "    conditions:\n"
+    "      - old_categorical_route\n"
+    "      - az_ordinary_eligible\n"
+)
+
+
+def _rule(name: str, entity: str = "Household", period: str = "Month") -> str:
+    return (
+        f"  - name: {name}\n"
+        "    kind: derived\n"
+        f"    entity: {entity}\n"
+        "    dtype: Judgment\n"
+        f"    period: {period}\n"
+    )
+
+
+def _ref_repo(tmp_path: Path, spec_text: str = _REF_SPEC) -> tuple[Path, Path]:
+    repo = tmp_path / "rulespec-us"
+    spec = repo / "programs/us-az/snap/fy-2026.yaml"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(spec_text)
+    modules = {
+        "us/regulations/7-cfr/273/9": _rule("snap_standard_income_eligible"),
+        "us-az/policies/des/cat/legacy": _rule("old_categorical_route"),
+        "us-az/policies/des/cat/new": _rule("new_categorical_route"),
+        "us-az/policies/des/other": _rule("az_other_rule"),
+        "us-az/policies/des/wrong-entity": _rule("new_categorical_route", "Person"),
+        "us-az/policies/des/also-new": _rule("new_categorical_route"),
+        "us-az/policies/des/also-old": _rule("old_categorical_route"),
+    }
+    for path, rules in modules.items():
+        module = repo / f"{path}.yaml"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text("format: rulespec/v1\nrules:\n" + rules)
+    return repo, spec
+
+
+def _swap(repo: Path, **kwargs):
+    arguments = {
+        "repo": repo,
+        "program_spec": Path("programs/us-az/snap/fy-2026.yaml"),
+        "scope": "state",
+        "add": ["policies/des/cat/new"],
+        "remove": ["policies/des/cat/legacy"],
+        "replace_reference": "old_categorical_route=new_categorical_route",
+    }
+    arguments.update(kwargs)
+    return sync_program_scope(**arguments)
+
+
+def test_replace_reference_swaps_one_token_and_reports_the_line(
+    tmp_path: Path,
+) -> None:
+    repo, spec = _ref_repo(tmp_path)
+    before = spec.read_text()
+
+    result = _swap(repo)
+
+    after = spec.read_text()
+    assert result.changed is True
+    assert result.replaced_reference == (
+        "old_categorical_route",
+        "new_categorical_route",
+    )
+    assert result.reference_line_before == "      - old_categorical_route"
+    assert result.reference_line_after == "      - new_categorical_route"
+    assert after.splitlines()[result.reference_line_number - 1] == (
+        "      - new_categorical_route"
+    )
+    expected = before.replace(
+        "    - policies/des/cat/legacy\n", "    - policies/des/cat/new\n"
+    ).replace("      - old_categorical_route\n", "      - new_categorical_route\n")
+    assert after == expected
+
+
+def test_replace_reference_check_mode_does_not_write(tmp_path: Path) -> None:
+    repo, spec = _ref_repo(tmp_path)
+    before = spec.read_text()
+
+    result = _swap(repo, write=False)
+
+    assert result.changed is True
+    assert result.reference_line_after == "      - new_categorical_route"
+    assert spec.read_text() == before
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["old_categorical_route", "Old=new", "a=a", "old=new=x", "old = new", "=new"],
+)
+def test_replace_reference_rejects_a_malformed_argument(
+    tmp_path: Path, value: str
+) -> None:
+    repo, spec = _ref_repo(tmp_path)
+    before = spec.read_text()
+    with pytest.raises(ProgramScopeError, match="OLD=NEW|must differ"):
+        _swap(repo, replace_reference=value)
+    assert spec.read_text() == before
+
+
+def test_replace_reference_rejects_old_that_occurs_twice(tmp_path: Path) -> None:
+    repo, spec = _ref_repo(
+        tmp_path,
+        _REF_SPEC + "  # old_categorical_route is read here\n",
+    )
+    before = spec.read_text()
+    with pytest.raises(ProgramScopeError, match="exactly once.*2 times"):
+        _swap(repo)
+    assert spec.read_text() == before
+
+
+def test_replace_reference_rejects_missing_old(tmp_path: Path) -> None:
+    repo, _ = _ref_repo(tmp_path)
+    with pytest.raises(ProgramScopeError, match="0 times"):
+        _swap(repo, replace_reference="absent_route=new_categorical_route")
+
+
+def test_replace_reference_rejects_old_outside_conditions(tmp_path: Path) -> None:
+    spec_text = _REF_SPEC.replace(
+        "      - old_categorical_route\n", "      - az_other_rule\n"
+    ).replace("  - snap_benefit\n", "  - old_categorical_route\n")
+    repo, _ = _ref_repo(tmp_path, spec_text)
+    with pytest.raises(ProgramScopeError, match="not a bare condition name"):
+        _swap(repo)
+
+
+def test_replace_reference_rejects_quoted_condition(tmp_path: Path) -> None:
+    spec_text = _REF_SPEC.replace(
+        "      - old_categorical_route\n", "      - 'old_categorical_route'\n"
+    )
+    repo, _ = _ref_repo(tmp_path, spec_text)
+    with pytest.raises(ProgramScopeError, match="plain, unquoted"):
+        _swap(repo)
+
+
+def test_replace_reference_rejects_new_already_referenced(tmp_path: Path) -> None:
+    spec_text = _REF_SPEC.replace(
+        "      - az_ordinary_eligible\n", "      - new_categorical_route\n"
+    )
+    repo, _ = _ref_repo(tmp_path, spec_text)
+    with pytest.raises(ProgramScopeError, match="already referenced"):
+        _swap(repo)
+
+
+def test_replace_reference_rejects_new_without_definer(tmp_path: Path) -> None:
+    repo, _ = _ref_repo(tmp_path)
+    with pytest.raises(
+        ProgramScopeError, match="new_categorical_route must be defined.*found 0"
+    ):
+        _swap(repo, add=[])
+
+
+def test_replace_reference_rejects_two_definers_of_new(tmp_path: Path) -> None:
+    repo, _ = _ref_repo(tmp_path)
+    with pytest.raises(ProgramScopeError, match="found 2"):
+        _swap(repo, add=["policies/des/cat/new", "policies/des/also-new"])
+
+
+def test_replace_reference_rejects_entity_mismatch(tmp_path: Path) -> None:
+    repo, _ = _ref_repo(tmp_path)
+    with pytest.raises(ProgramScopeError, match="does not match"):
+        _swap(repo, add=["policies/des/wrong-entity"])
+
+
+def test_replace_reference_rejects_old_still_defined(tmp_path: Path) -> None:
+    repo, _ = _ref_repo(tmp_path)
+    with pytest.raises(ProgramScopeError, match="still defined"):
+        _swap(repo, remove=[])
+
+
+def test_replace_reference_rejects_old_without_one_definer_before(
+    tmp_path: Path,
+) -> None:
+    spec_text = _REF_SPEC.replace(
+        "    - policies/des/other\n",
+        "    - policies/des/also-old\n    - policies/des/other\n",
+    )
+    repo, _ = _ref_repo(tmp_path, spec_text)
+    with pytest.raises(ProgramScopeError, match="before the change.*found 2"):
+        _swap(repo, remove=["policies/des/cat/legacy", "policies/des/also-old"])
+
+
+def test_replace_reference_rejects_a_change_of_more_than_one_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, spec = _ref_repo(tmp_path)
+    before = spec.read_text()
+    original = program_scope._splice_reference
+
+    def faulty(text, node, new):
+        # A splice that also rewrites another name must be refused, not written.
+        return original(text, node, new).replace("az_ordinary_eligible", "az_x")
+
+    monkeypatch.setattr(program_scope, "_splice_reference", faulty)
+    with pytest.raises(ProgramScopeError, match="more than one token"):
+        _swap(repo)
+    assert spec.read_text() == before
+
+
+def test_replace_reference_rejects_a_same_line_change_of_another_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec_text = _REF_SPEC.replace(
+        "    conditions:\n      - old_categorical_route\n      - az_ordinary_eligible\n",
+        "    conditions: [old_categorical_route, az_ordinary_eligible]\n",
+    )
+    repo, spec = _ref_repo(tmp_path, spec_text)
+    before = spec.read_text()
+    original = program_scope._splice_reference
+
+    def faulty(text, node, new):
+        return original(text, node, new).replace("az_ordinary_eligible]", "az_x]")
+
+    monkeypatch.setattr(program_scope, "_splice_reference", faulty)
+    with pytest.raises(ProgramScopeError, match="more than one token"):
+        _swap(repo)
+    assert spec.read_text() == before
+
+
+def test_replace_reference_swaps_one_name_in_a_flow_condition_list(
+    tmp_path: Path,
+) -> None:
+    spec_text = _REF_SPEC.replace(
+        "    conditions:\n      - old_categorical_route\n      - az_ordinary_eligible\n",
+        "    conditions: [old_categorical_route, az_ordinary_eligible]\n",
+    )
+    repo, _ = _ref_repo(tmp_path, spec_text)
+    result = _swap(repo, write=False)
+    assert result.reference_line_after == (
+        "    conditions: [new_categorical_route, az_ordinary_eligible]"
+    )

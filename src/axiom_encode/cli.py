@@ -3939,6 +3939,17 @@ def main():
         help="Module path to remove without jurisdiction prefix or .yaml (repeatable)",
     )
     program_scope_parser.add_argument(
+        "--replace-reference",
+        metavar="OLD=NEW",
+        help=(
+            "Swap one bare transformation condition name OLD for NEW, after "
+            "the scope change. Refuses unless OLD occurs exactly once, NEW is "
+            "not referenced yet, exactly one scope module defines NEW with "
+            "the entity, period and dtype of OLD, and no module left in scope "
+            "defines OLD. Prints the line before and after."
+        ),
+    )
+    program_scope_parser.add_argument(
         "--check",
         action="store_true",
         help="Do not write; exit nonzero when the requested scope state differs",
@@ -9040,8 +9051,12 @@ def _rulespec_output_matches(actual: dict, expected) -> bool:
 
 def cmd_program_scope_sync(args):
     """Apply or check one deterministic ProgramSpec scope update."""
-    if not args.add and not args.remove:
-        raise SystemExit("program-scope-sync requires at least one --add or --remove")
+    replace_reference = getattr(args, "replace_reference", None)
+    if not args.add and not args.remove and replace_reference is None:
+        raise SystemExit(
+            "program-scope-sync requires at least one --add, --remove or "
+            "--replace-reference"
+        )
     try:
         result = sync_program_scope(
             repo=args.repo,
@@ -9050,6 +9065,7 @@ def cmd_program_scope_sync(args):
             add=args.add,
             remove=args.remove,
             write=not args.check,
+            replace_reference=replace_reference,
         )
     except (OSError, ProgramScopeError) as exc:
         raise SystemExit(f"program-scope-sync failed: {exc}") from exc
@@ -9063,6 +9079,10 @@ def cmd_program_scope_sync(args):
             else ("updated" if result.changed else "unchanged")
         )
         print(f"{action}: {result.program_spec} scope={result.scope}")
+        if result.replaced_reference is not None:
+            print(f"reference line {result.reference_line_number}:")
+            print(f"  before: {result.reference_line_before}")
+            print(f"  after:  {result.reference_line_after}")
     if args.check and result.changed:
         raise SystemExit(1)
 

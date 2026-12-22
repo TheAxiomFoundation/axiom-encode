@@ -31,6 +31,11 @@ class ProgramScopeSyncResult:
     added: tuple[str, ...]
     removed: tuple[str, ...]
     changed: bool
+    # Set only when a reference replacement was requested.
+    replaced_reference: tuple[str, str] | None = None
+    reference_line_number: int | None = None
+    reference_line_before: str | None = None
+    reference_line_after: str | None = None
 
 
 def _mapping_value(node: MappingNode, key: str):
@@ -176,6 +181,230 @@ def _updated_scope_text(
     return "".join(updated_lines)
 
 
+_RULE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+_NAME_TOKEN = r"(?<![A-Za-z0-9_]){}(?![A-Za-z0-9_])"
+
+
+def _parse_reference_replacement(value: str) -> tuple[str, str]:
+    old, separator, new = str(value).partition("=")
+    if (
+        not separator
+        or not _RULE_NAME_PATTERN.fullmatch(old)
+        or not (_RULE_NAME_PATTERN.fullmatch(new))
+    ):
+        raise ProgramScopeError(
+            f"--replace-reference must be OLD=NEW with two bare rule names: {value!r}"
+        )
+    if old == new:
+        raise ProgramScopeError("--replace-reference OLD and NEW must differ")
+    return old, new
+
+
+def _token_count(text: str, name: str) -> int:
+    return len(re.findall(_NAME_TOKEN.format(re.escape(name)), text))
+
+
+def _module_signatures(module_file: Path) -> dict[str, tuple[object, object, object]]:
+    """Rule name -> (entity, period, dtype) for one RuleSpec module file."""
+
+    try:
+        payload = yaml.safe_load(module_file.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ProgramScopeError(
+            f"cannot read scope module {module_file}: {exc}"
+        ) from exc
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if rules is None:
+        return {}
+    if not isinstance(rules, list):
+        raise ProgramScopeError(f"scope module {module_file} has malformed rules")
+    signatures: dict[str, tuple[object, object, object]] = {}
+    for rule in rules:
+        if isinstance(rule, dict) and isinstance(rule.get("name"), str):
+            signatures[rule["name"]] = (
+                rule.get("entity"),
+                rule.get("period"),
+                rule.get("dtype"),
+            )
+    return signatures
+
+
+def _definers(
+    *,
+    repo: Path,
+    program: str,
+    scopes: dict[str, tuple[str, ...]],
+    name: str,
+) -> list[tuple[str, tuple[object, object, object]]]:
+    """Every scope module that defines ``name``, with its rule signature."""
+
+    found: list[tuple[str, tuple[object, object, object]]] = []
+    for key, items in sorted(scopes.items()):
+        prefix = _scope_prefix(program, key)
+        for item in items:
+            module_file = repo / prefix / f"{item}.yaml"
+            if not module_file.is_file():
+                raise ProgramScopeError(
+                    f"scope module does not resolve: {prefix}/{item}.yaml"
+                )
+            signature = _module_signatures(module_file).get(name)
+            if signature is not None:
+                found.append((f"{prefix}/{item}", signature))
+    return found
+
+
+def _import_scopes(payload: dict, *, override: tuple[str, tuple[str, ...]] | None):
+    raw_scopes = payload.get("scope")
+    scopes: dict[str, tuple[str, ...]] = {}
+    for key, items in (raw_scopes or {}).items():
+        if key in _NON_IMPORT_SCOPE_KEYS:
+            continue
+        if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
+            raise ProgramScopeError(
+                f"ProgramSpec scope {key!r} must contain only strings"
+            )
+        scopes[str(key)] = tuple(_normalize_scope_path(item) for item in items)
+    if override is not None:
+        scopes[override[0]] = override[1]
+    return scopes
+
+
+def _splice_reference(text: str, node: ScalarNode, new: str) -> str:
+    return text[: node.start_mark.index] + new + text[node.end_mark.index :]
+
+
+def _replace_reference_text(
+    *,
+    text: str,
+    repo: Path,
+    program: str,
+    scopes_before: dict[str, tuple[str, ...]],
+    scopes_after: dict[str, tuple[str, ...]],
+    old: str,
+    new: str,
+) -> tuple[str, int, str, str]:
+    """Swap the one bare condition reference ``old`` for ``new``.
+
+    Returns the new text, the 1-based line number, and the line before and
+    after. Refuses anything that is not exactly that one token.
+    """
+
+    old_count = _token_count(text, old)
+    if old_count != 1:
+        raise ProgramScopeError(
+            f"{old} must occur exactly once in the ProgramSpec text, as a "
+            f"condition name; it occurs {old_count} times"
+        )
+    if _token_count(text, new) != 0:
+        raise ProgramScopeError(f"{new} is already referenced in the ProgramSpec")
+
+    root = yaml.compose(text)
+    transformations = (
+        _mapping_value(root, "transformations")
+        if isinstance(root, MappingNode)
+        else None
+    )
+    matches: list[ScalarNode] = []
+    if isinstance(transformations, SequenceNode):
+        for item in transformations.value:
+            if not isinstance(item, MappingNode):
+                continue
+            conditions = _mapping_value(item, "conditions")
+            if not isinstance(conditions, SequenceNode):
+                continue
+            for node in conditions.value:
+                if (
+                    isinstance(node, ScalarNode)
+                    and node.tag == "tag:yaml.org,2002:str"
+                    and node.value == old
+                ):
+                    matches.append(node)
+    if len(matches) != 1:
+        raise ProgramScopeError(
+            f"{old} is not a bare condition name of a transformation"
+        )
+    node = matches[0]
+    if (
+        node.style is not None
+        or node.start_mark.line != node.end_mark.line
+        or text[node.start_mark.index : node.end_mark.index] != old
+        or _node_reference_count(root, node) > 1
+    ):
+        raise ProgramScopeError(
+            f"{old} must be a plain, unquoted, one-line condition scalar"
+        )
+
+    before_definers = _definers(
+        repo=repo, program=program, scopes=scopes_before, name=old
+    )
+    if len(before_definers) != 1:
+        raise ProgramScopeError(
+            f"{old} must be defined by exactly one scope module before the "
+            f"change, to compare entity and period; found {len(before_definers)}"
+        )
+    left = _definers(repo=repo, program=program, scopes=scopes_after, name=old)
+    if left:
+        raise ProgramScopeError(
+            f"{old} is still defined by a scope module after the change: "
+            + ", ".join(module for module, _ in left)
+        )
+    new_definers = _definers(repo=repo, program=program, scopes=scopes_after, name=new)
+    if len(new_definers) != 1:
+        raise ProgramScopeError(
+            f"{new} must be defined by exactly one scope module after the "
+            f"change; found {len(new_definers)}"
+        )
+    old_signature = before_definers[0][1]
+    new_signature = new_definers[0][1]
+    if None in old_signature[:2] or old_signature != new_signature:
+        raise ProgramScopeError(
+            f"{new} (entity, period, dtype {new_signature}) does not match "
+            f"{old} ({old_signature})"
+        )
+
+    updated = _splice_reference(text, node, new)
+    before_lines = text.splitlines(keepends=True)
+    after_lines = updated.splitlines(keepends=True)
+    differing = [
+        index
+        for index, (left_line, right_line) in enumerate(
+            zip(before_lines, after_lines, strict=True)
+        )
+        if left_line != right_line
+    ]
+    line = node.start_mark.line
+    if (
+        len(before_lines) != len(after_lines)
+        or differing != [line]
+        or re.sub(_NAME_TOKEN.format(re.escape(old)), new, before_lines[line], count=1)
+        != after_lines[line]
+    ):
+        raise ProgramScopeError("the reference change would touch more than one token")
+    try:
+        updated_payload = yaml.safe_load(updated)
+    except yaml.YAMLError as exc:
+        raise ProgramScopeError(
+            f"refusing to write invalid ProgramSpec YAML: {exc}"
+        ) from exc
+    expected_payload = yaml.safe_load(text)
+    for transformation in expected_payload.get("transformations") or []:
+        conditions = (
+            transformation.get("conditions")
+            if isinstance(transformation, dict)
+            else None
+        )
+        if isinstance(conditions, list):
+            transformation["conditions"] = [new if c == old else c for c in conditions]
+    if updated_payload != expected_payload:
+        raise ProgramScopeError("the reference change would touch more than one token")
+    return (
+        updated,
+        line + 1,
+        before_lines[line].rstrip("\r\n"),
+        after_lines[line].rstrip("\r\n"),
+    )
+
+
 def sync_program_scope(
     *,
     repo: Path,
@@ -184,6 +413,7 @@ def sync_program_scope(
     add: list[str] | tuple[str, ...] = (),
     remove: list[str] | tuple[str, ...] = (),
     write: bool = True,
+    replace_reference: str | None = None,
 ) -> ProgramScopeSyncResult:
     """Apply one scope update while preserving all unrelated ProgramSpec text."""
 
@@ -294,6 +524,11 @@ def sync_program_scope(
     existing = tuple(_normalize_scope_path(item.value) for item in target_node.value)
     if len(set(existing)) != len(existing):
         raise ProgramScopeError(f"ProgramSpec scope {scope!r} contains duplicate paths")
+    reference = (
+        _parse_reference_replacement(replace_reference)
+        if replace_reference is not None
+        else None
+    )
     additions = tuple(dict.fromkeys(_normalize_scope_path(item) for item in add))
     removals = tuple(dict.fromkeys(_normalize_scope_path(item) for item in remove))
     overlap = set(additions) & set(removals)
@@ -343,8 +578,9 @@ def sync_program_scope(
         else:
             desired_list.append(item)
     desired = tuple(desired_list)
-    changed = desired != existing
-    if changed and write:
+    scope_changed = desired != existing
+    updated = text
+    if scope_changed:
         updated = _updated_scope_text(
             text=text,
             target_node=target_node,
@@ -361,7 +597,21 @@ def sync_program_scope(
             raise ProgramScopeError(
                 "refusing to write a ProgramSpec whose updated scope does not match"
             )
-
+    reference_line: tuple[int, str, str] | None = None
+    if reference is not None:
+        old, new = reference
+        updated, line_number, line_before, line_after = _replace_reference_text(
+            text=updated,
+            repo=repo,
+            program=program.strip(),
+            scopes_before=_import_scopes(payload, override=None),
+            scopes_after=_import_scopes(payload, override=(scope, desired)),
+            old=old,
+            new=new,
+        )
+        reference_line = (line_number, line_before, line_after)
+    changed = updated != text
+    if changed and write:
         temporary_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -389,4 +639,8 @@ def sync_program_scope(
         added=tuple(item for item in additions if item not in existing),
         removed=tuple(item for item in removals if item in existing),
         changed=changed,
+        replaced_reference=reference,
+        reference_line_number=reference_line[0] if reference_line else None,
+        reference_line_before=reference_line[1] if reference_line else None,
+        reference_line_after=reference_line[2] if reference_line else None,
     )
