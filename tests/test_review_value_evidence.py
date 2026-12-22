@@ -390,6 +390,13 @@ def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason)
         ("tax_due ignores each household member.", "tax_due", False),
         ("tax_due ignores the boxes.", "tax_due", False),
         ("tax_due ignores independents and boxed goods.", "tax_due", True),
+        ("tax_due ignores net losses.", "tax_due", False),
+        ("tax_due ignores a net loss.", "tax_due", False),
+        ("tax_due ignores filing statuses.", "tax_due", False),
+        ("tax_due ignores work days.", "tax_due", False),
+        ("tax_due ignores the state tax.", "tax_due", False),
+        ("tax_due ignores tax_due_cap.", "tax_due", False),
+        ("tax_due ignores any due_cap.", "tax_due", False),
     ],
 )
 def test_a_name_that_is_a_word_of_prose_never_helps_a_refutation(issue, rule, fits):
@@ -406,6 +413,11 @@ def test_a_name_that_is_a_word_of_prose_never_helps_a_refutation(issue, rule, fi
                 "household_members",
                 "box",
                 "dependents",
+                "net_loss",
+                "filing_status",
+                "work_day",
+                "state_taxes",
+                "due",
             ],
         )
 
@@ -636,6 +648,33 @@ def test_two_rules_of_one_name_are_unverifiable():
     twin["id"] = "us:policies/other/module#blind_deduction"
     payload["program"]["derived"].append(twin)
     assert _reason(_claim(), payload=payload) == "ambiguous_name"
+
+
+def test_an_issue_that_names_an_input_of_another_module_is_not_refuted():
+    payload = _payload()
+    other = _item("base_income", _input("sighted"))
+    other["id"] = "us:policies/other/module#base_income"
+    payload["program"]["derived"].append(other)
+    issue = "countable_income ignores a sighted person."
+    assert (
+        _reason(_claim(), issue=issue, payload=payload) == "issue_names_another_input"
+    )
+
+
+def test_an_issue_that_names_a_rule_the_compiler_left_out_is_not_refuted():
+    payload = _payload()
+    payload["program"]["derived"].pop()
+    issue = "countable_income ignores the may-deduct test."
+    assert _reason(_claim(), issue=issue, payload=payload) == "issue_names_another_rule"
+
+
+def test_an_issue_that_names_an_imported_parameter_is_not_refuted():
+    payload = _payload()
+    limit = copy.deepcopy(payload["program"]["parameters"][0])
+    limit.update(id="us:policies/other/module#asset_limit", name="asset_limit")
+    payload["program"]["parameters"].append(limit)
+    issue = "countable_income ignores the asset limits."
+    assert _reason(_claim(), issue=issue, payload=payload) == "issue_names_another_rule"
 
 
 @pytest.mark.parametrize("read", [True, False])

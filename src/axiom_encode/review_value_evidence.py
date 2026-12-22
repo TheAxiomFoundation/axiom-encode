@@ -591,17 +591,45 @@ def _names_exactly(text: str, name: str) -> bool:
     return "_" in name and bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text))
 
 
+def _forms(word: str) -> set[str]:
+    """The word and each singular it may have: two words with a common form
+    may be the same word."""
+
+    word = word.lower()
+    forms = {word}
+    if word.endswith("s"):
+        forms.add(word[:-1])
+    if word.endswith("es"):
+        forms.add(word[:-2])
+    if word.endswith("ies"):
+        forms.add(word[:-3] + "y")
+    return forms
+
+
 def _may_name(text: str, name: str) -> bool:
     """Whether ``text`` may name this rule or input, also as words of prose:
-    ``blind_deduction`` as "Blind deductions" or "blind-deduction"."""
+    ``blind_deduction`` as "Blind deductions" or "blind-deduction".
 
-    *first, last = [re.escape(word) for word in name.split("_") if word] or [name]
-    if last.endswith(("y", "ies")):
-        last = re.sub(r"(?:y|ies)$", "", last) + "(?:y|ies)"
-    else:
-        last = re.sub(r"(?<=\w\w)s$", "", last) + "(?:e?s)?"
-    words = r"[\s_-]+".join([*first, last])
-    return re.search(rf"(?<!\w){words}(?!\w)", text, re.IGNORECASE) is not None
+    Words inside one longer identifier are not prose: ``countable_income`` does
+    not name ``income``.
+    """
+
+    if _names_exactly(text, name):
+        return True
+    words = [
+        (_forms(word), token.start() if "_" in token[0] else None)
+        for token in re.finditer(r"\w+", text)
+        for word in token[0].split("_")
+        if word
+    ]
+    wanted = [_forms(word) for word in name.split("_") if word]
+    for start in range(len(words) - len(wanted) + 1):
+        found = words[start : start + len(wanted)]
+        if all(forms & want for (forms, _), want in zip(found, wanted, strict=True)):
+            identifiers = {identifier for _, identifier in found}
+            if len(identifiers) != 1 or identifiers == {None}:
+                return True
+    return False
 
 
 def _check_issue_fits_claim(
