@@ -7,6 +7,7 @@ All external dependencies (supabase, sqlite DBs, env vars) are mocked.
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from axiom_encode import __version__
+from axiom_encode import EncodingDB, __version__
 from axiom_encode.supabase_sync import (
     ENCODINGS_SCHEMA,
     TELEMETRY_SCHEMA,
@@ -24,7 +25,6 @@ from axiom_encode.supabase_sync import (
     sync_agent_sessions_to_supabase,
     sync_all_runs,
     sync_run_to_supabase,
-    sync_transcripts_to_supabase,
 )
 from tests.eval_evidence_fixtures import (
     TEST_APPLY_PRIVATE_KEY_B64,
@@ -487,195 +487,318 @@ class TestFetchRunsFromSupabase:
 
 
 # =========================================================================
-# sync_transcripts_to_supabase
-# =========================================================================
-
-
-class TestSyncTranscriptsToSupabase:
-    def test_no_transcript_db(self):
-        with patch.object(Path, "exists", return_value=False):
-            result = sync_transcripts_to_supabase()
-            assert result["total"] == 0
-            assert "error" in result
-
-    def test_sync_all_unsynced(self, tmp_path):
-        # Create a temporary transcript DB
-        db_path = tmp_path / "transcripts.db"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("""
-            CREATE TABLE agent_transcripts (
-                id INTEGER PRIMARY KEY,
-                session_id TEXT,
-                tool_use_id TEXT,
-                subagent_type TEXT,
-                prompt TEXT,
-                description TEXT,
-                response_summary TEXT,
-                transcript TEXT,
-                message_count INTEGER,
-                created_at TEXT,
-                uploaded_at TEXT
-            )
-        """)
-        conn.execute(
-            "INSERT INTO agent_transcripts VALUES (1, 'sess-1', 'tu-1', 'encoder', 'prompt', 'desc', 'summary', '[]', 5, '2024-01-01', NULL)"
-        )
-        conn.commit()
-        conn.close()
-
-        mock_client = MagicMock()
-        mock_client.schema.return_value.table.return_value.upsert.return_value.execute.return_value = MagicMock(
-            data=[{"id": 1}]
-        )
-
-        with patch("axiom_encode.supabase_sync.TRANSCRIPT_DB", db_path):
-            result = sync_transcripts_to_supabase(client=mock_client)
-            assert result["synced"] == 1
-            assert result["total"] == 1
-            mock_client.schema.assert_called_once_with(TELEMETRY_SCHEMA)
-            mock_client.schema.return_value.table.assert_called_once_with(
-                "agent_transcripts"
-            )
-
-    def test_sync_with_session_filter(self, tmp_path):
-        db_path = tmp_path / "transcripts.db"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("""
-            CREATE TABLE agent_transcripts (
-                id INTEGER PRIMARY KEY,
-                session_id TEXT,
-                tool_use_id TEXT,
-                subagent_type TEXT,
-                prompt TEXT,
-                description TEXT,
-                response_summary TEXT,
-                transcript TEXT,
-                message_count INTEGER,
-                created_at TEXT,
-                uploaded_at TEXT
-            )
-        """)
-        conn.execute(
-            "INSERT INTO agent_transcripts VALUES (1, 'sess-1', 'tu-1', 'encoder', 'prompt', 'desc', 'summary', NULL, 5, '2024-01-01', NULL)"
-        )
-        conn.execute(
-            "INSERT INTO agent_transcripts VALUES (2, 'sess-2', 'tu-2', 'encoder', 'prompt', 'desc', 'summary', NULL, 3, '2024-01-01', NULL)"
-        )
-        conn.commit()
-        conn.close()
-
-        mock_client = MagicMock()
-        mock_client.schema.return_value.table.return_value.upsert.return_value.execute.return_value = MagicMock(
-            data=[{"id": 1}]
-        )
-
-        with patch("axiom_encode.supabase_sync.TRANSCRIPT_DB", db_path):
-            result = sync_transcripts_to_supabase(
-                session_id="sess-1", client=mock_client
-            )
-            assert result["synced"] == 1
-            assert result["total"] == 1
-
-    def test_sync_failure_during_upsert(self, tmp_path):
-        db_path = tmp_path / "transcripts.db"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("""
-            CREATE TABLE agent_transcripts (
-                id INTEGER PRIMARY KEY,
-                session_id TEXT,
-                tool_use_id TEXT,
-                subagent_type TEXT,
-                prompt TEXT,
-                description TEXT,
-                response_summary TEXT,
-                transcript TEXT,
-                message_count INTEGER,
-                created_at TEXT,
-                uploaded_at TEXT
-            )
-        """)
-        conn.execute(
-            "INSERT INTO agent_transcripts VALUES (1, 'sess-1', 'tu-1', 'encoder', 'prompt', 'desc', 'summary', '[]', 5, '2024-01-01', NULL)"
-        )
-        conn.commit()
-        conn.close()
-
-        mock_client = MagicMock()
-        mock_client.schema.return_value.table.return_value.upsert.return_value.execute.side_effect = Exception(
-            "Connection error"
-        )
-
-        with patch("axiom_encode.supabase_sync.TRANSCRIPT_DB", db_path):
-            result = sync_transcripts_to_supabase(client=mock_client)
-            assert result["failed"] == 1
-
-    def test_sync_empty_result(self, tmp_path):
-        db_path = tmp_path / "transcripts.db"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("""
-            CREATE TABLE agent_transcripts (
-                id INTEGER PRIMARY KEY,
-                session_id TEXT,
-                tool_use_id TEXT,
-                subagent_type TEXT,
-                prompt TEXT,
-                description TEXT,
-                response_summary TEXT,
-                transcript TEXT,
-                message_count INTEGER,
-                created_at TEXT,
-                uploaded_at TEXT
-            )
-        """)
-        conn.execute(
-            "INSERT INTO agent_transcripts VALUES (1, 'sess-1', 'tu-1', 'encoder', 'prompt', 'desc', 'summary', '[]', 5, '2024-01-01', NULL)"
-        )
-        conn.commit()
-        conn.close()
-
-        mock_client = MagicMock()
-        mock_client.schema.return_value.table.return_value.upsert.return_value.execute.return_value = MagicMock(
-            data=[]
-        )
-
-        with patch("axiom_encode.supabase_sync.TRANSCRIPT_DB", db_path):
-            result = sync_transcripts_to_supabase(client=mock_client)
-            assert result["failed"] == 1
-
-    def test_creates_client_if_not_provided(self, tmp_path):
-        db_path = tmp_path / "transcripts.db"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("""
-            CREATE TABLE agent_transcripts (
-                id INTEGER PRIMARY KEY,
-                session_id TEXT,
-                tool_use_id TEXT,
-                subagent_type TEXT,
-                prompt TEXT,
-                description TEXT,
-                response_summary TEXT,
-                transcript TEXT,
-                message_count INTEGER,
-                created_at TEXT,
-                uploaded_at TEXT
-            )
-        """)
-        conn.commit()
-        conn.close()
-
-        mock_client = MagicMock()
-        with patch("axiom_encode.supabase_sync.TRANSCRIPT_DB", db_path):
-            with patch(
-                "axiom_encode.supabase_sync.get_supabase_client",
-                return_value=mock_client,
-            ):
-                result = sync_transcripts_to_supabase()
-                assert result["total"] == 0
-
-
-# =========================================================================
 # sync_agent_sessions_to_supabase
 # =========================================================================
+
+
+@pytest.fixture
+def session_db(tmp_path):
+    return EncodingDB(tmp_path / "encodings.db")
+
+
+@pytest.fixture
+def session_client():
+    client = MagicMock()
+    client.schema.return_value.table.side_effect = {
+        "sdk_sessions": MagicMock(),
+        "sdk_session_events": MagicMock(),
+    }.__getitem__
+    return client
+
+
+class TestSessionPrivacy:
+    @pytest.mark.parametrize(
+        "private_id",
+        [
+            "person@example.org",
+            "encode\n/home/person/private",
+            json.dumps({"password": "fixture"}),
+        ],
+    )
+    def test_private_id_is_not_rewritten_or_printed(
+        self, session_db, session_client, capsys, private_id
+    ):
+        session_db.start_session(session_id=private_id, run_id="one")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+        captured = capsys.readouterr()
+        assert private_id not in captured.out + captured.err
+
+    def test_auth_in_private_id_is_not_printed(
+        self, session_db, session_client, capsys
+    ):
+        key = "sk" + "-" + "f" * 24
+        session_db.start_session(session_id=f"encode\n{key}", run_id="one")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+        captured = capsys.readouterr()
+        assert key not in captured.out + captured.err
+
+    def test_auth_field_before_key_scrub(self, session_db, session_client, capsys):
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(
+            session.id, "encode_request", metadata={"/home/person/password": "fixture"}
+        )
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+        assert "auth_material:credential_field" in capsys.readouterr().err
+
+    def test_blank_run_id(self, session_db, session_client):
+        session_db.start_session(run_id=" \t\n")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result == {"total": 0, "synced": 0, "failed": 0}
+        session_client.schema.assert_not_called()
+
+    def test_auth_in_original_cwd(self, session_db, session_client):
+        key = "sk" + "-" + "f" * 24
+        session_db.start_session(run_id="one", cwd=f"/home/person/{key}")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+
+    def test_machine_name_in_event(self, session_db, session_client, monkeypatch):
+        monkeypatch.setenv("USER", "personalname")
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(session.id, "encode_result", "written by PersonalName")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+
+    def test_auth_in_original_metadata(self, session_db, session_client):
+        session = session_db.start_session(run_id="one")
+        key = "sk" + "-" + "d" * 24
+        session_db.log_event(
+            session.id,
+            "encode_request",
+            metadata={"note": f"first line\n/Users/example/work {key}"},
+        )
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+
+    def test_auth_before_scrub(self, session_db, session_client, capsys):
+        session = session_db.start_session(session_id="encode-one", run_id="one")
+        key = "sk" + "-" + "a" * 24
+        # The home-path pattern consumes the rest of this line, including the key.
+        content = f"person@example.org /Users/someone/work {key}"
+        session_db.log_event(session.id, "encode_issue", content)
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result == {"total": 1, "synced": 0, "failed": 1}
+        session_client.schema.assert_not_called()
+        captured = capsys.readouterr()
+        message = captured.out + captured.err
+        assert session.id in message and "auth_material:api_key" in message
+        assert all(text not in message for text in ("person@", "someone", key))
+
+    def test_scrubs_session_and_events(self, session_db, session_client):
+        private = "person@example.org /home/someone/project"
+        clean = "<email> <local-path>"
+        session = session_db.start_session(
+            model=private,
+            cwd="/home/someone",
+            run_id="one",
+            axiom_encode_version=private,
+        )
+        event = session_db.log_event(
+            session.id,
+            "encode_request",
+            private,
+            tool_name=private,
+            metadata={private: [private]},
+        )
+        session_db.update_session_tokens(
+            session.id, input_tokens=11, output_tokens=9, cache_read_tokens=5
+        )
+        session_db.end_session(session.id)
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result == {"total": 1, "synced": 1, "failed": 0}
+        table = session_client.schema(TELEMETRY_SCHEMA).table
+        row = table("sdk_sessions").upsert.call_args.args[0]
+        assert row["cwd"] is None
+        assert row["model"] == row["encoder_version"] == clean
+        assert (
+            row["id"] == session.id
+            and row["started_at"] == session.started_at.isoformat()
+        )
+        assert (
+            row["ended_at"] == session_db.get_session(session.id).ended_at.isoformat()
+        )
+        assert (
+            row["input_tokens"],
+            row["output_tokens"],
+            row["cache_read_tokens"],
+        ) == (11, 9, 5)
+        assert table("sdk_session_events").upsert.call_args.args[0] == [
+            {
+                "id": event.id,
+                "session_id": session.id,
+                "sequence": 1,
+                "timestamp": event.timestamp.isoformat(),
+                "event_type": "encode_request",
+                "content": clean,
+                "tool_name": clean,
+                "metadata": {clean: [clean]},
+            }
+        ]
+
+    def test_auth_across_content_limit(self, session_db, session_client):
+        session = session_db.start_session(run_id="one")
+        key = "sk" + "-" + "b" * 24
+        session_db.log_event(session.id, "encode_result", " " * 9995 + key)
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+
+    def test_cuts_only_after_scrub(self, session_db, session_client):
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(
+            session.id, "encode_result", "person@example.org " + "z" * 10000
+        )
+        sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        upsert = (
+            session_client.schema(TELEMETRY_SCHEMA).table("sdk_session_events").upsert
+        )
+        assert upsert.call_args.args[0][0]["content"] == "<email> " + "z" * 9992
+
+    def test_last_event_blocks_all_batches(self, session_db, session_client):
+        session = session_db.start_session(run_id="one")
+        with sqlite3.connect(session_db.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO session_events (id, session_id, sequence, event_type, content) "
+                "VALUES (?, ?, ?, 'encode_result', 'ok')",
+                [(str(i), session.id, i) for i in range(1, 101)],
+            )
+        key = "ghp" + "_" + "c" * 24
+        session_db.log_event(session.id, "encode_issue", metadata={key: "private"})
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+
+    @pytest.mark.parametrize("explicit", [False, True])
+    @pytest.mark.parametrize(
+        "match", ["cwd", "axiom_encode_version", "autorac_version", "no_column"]
+    )
+    def test_requires_run_id(self, session_db, session_client, explicit, match, capsys):
+        session = session_db.start_session(
+            cwd="/work/axiom-encode" if match in {"cwd", "no_column"} else "/work",
+            axiom_encode_version="0.1" if match == "axiom_encode_version" else "",
+            run_id="" if match == "cwd" else None,
+        )
+        with sqlite3.connect(session_db.db_path) as conn:
+            if match == "autorac_version":
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN autorac_version TEXT DEFAULT '1.0'"
+                )
+            if match == "no_column":
+                conn.execute("ALTER TABLE sessions RENAME COLUMN run_id TO legacy_id")
+        result = sync_agent_sessions_to_supabase(
+            session_id=session.id if explicit else None,
+            client=session_client,
+            db_path=session_db.db_path,
+        )
+        assert result == {"total": 0, "synced": 0, "failed": 0}
+        session_client.schema.assert_not_called()
+        if explicit:
+            captured = capsys.readouterr()
+            message = captured.out + captured.err
+            assert session.id in message and "run_id" in message
+
+    def test_hosted_runner(self, session_db, session_client, monkeypatch):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("GITHUB_RUN_ID", "12345")
+        monkeypatch.setenv("USER", "runner")
+        monkeypatch.setenv("HOME", "/home/runner")
+        cwd = "/home/runner/work/axiom-encode/axiom-encode"
+        session = session_db.start_session(run_id="one", cwd=cwd)
+        kinds = ["encode_request", "encode_result", "encode_outcome", "encode_issue"]
+        for kind in kinds:
+            session_db.log_event(session.id, kind, f"runner opened {cwd}/output.yaml")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["synced"] == 1
+        table = session_client.schema(TELEMETRY_SCHEMA).table
+        events = table("sdk_session_events").upsert.call_args.args[0]
+        assert [row["event_type"] for row in events] == kinds
+        assert all(row["content"] == "runner opened <local-path>" for row in events)
+        assert table("sdk_sessions").upsert.call_args.args[0]["cwd"] is None
+
+    @pytest.mark.parametrize(
+        "account,actions,run_id",
+        [
+            ("individual", "false", ""),
+            ("runner", "false", "123"),
+            ("runner", "true", "invalid"),
+            ("individual", "true", "123"),
+        ],
+    )
+    def test_machine_name_refuses_session(
+        self, session_db, session_client, monkeypatch, capsys, account, actions, run_id
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", actions)
+        monkeypatch.setenv("GITHUB_RUN_ID", run_id)
+        monkeypatch.setenv("USER", account)
+        session = session_db.start_session(run_id="one", model=f"model for {account}")
+        session_db.log_event(session.id, "encode_request", "ok")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+        captured = capsys.readouterr()
+        message = captured.out + captured.err
+        assert "machine_identity" in message and account not in message
+
+
+def test_read_only_public_roles_migration():
+    path = Path(__file__).parents[1] / "migrations" / "010_read_only_public_roles.sql"
+    sql = " ".join(re.sub(r"--[^\n]*", "", path.read_text()).lower().split())
+    tables = {
+        "encodings.encoding_runs",
+        "telemetry.agent_transcripts",
+        "telemetry.sdk_sessions",
+        "telemetry.sdk_session_events",
+    }
+    assert set(re.findall(r"\b\w+\.\w+\b", sql)) == tables
+    assert set(re.findall(r"\bgrant [^;]+;", sql)) == {
+        f"grant select on {table} to anon, authenticated;" for table in tables
+    }
+    for table in tables:
+        assert f"if to_regclass('{table}') is not null then" in sql
+        assert (
+            f"revoke all privileges on {table} from anon, authenticated, public;" in sql
+        )
+    assert all(
+        word not in sql for word in ("service_role", "policy", "row level security")
+    )
 
 
 class TestSyncAgentSessionsToSupabase:
@@ -692,6 +815,7 @@ class TestSyncAgentSessionsToSupabase:
         conn.execute("""
             CREATE TABLE sessions (
                 id TEXT PRIMARY KEY,
+                run_id TEXT,
                 started_at TEXT,
                 ended_at TEXT,
                 model TEXT,
@@ -716,7 +840,7 @@ class TestSyncAgentSessionsToSupabase:
             )
         """)
         conn.execute(
-            "INSERT INTO sessions VALUES ('agent-test-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 2, 100, 50, 10, 0.01)"
+            "INSERT INTO sessions VALUES ('agent-test-1', 'run-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 2, 100, 50, 10, 0.01)"
         )
         conn.execute(
             "INSERT INTO session_events VALUES ('ev-1', 'agent-test-1', 1, '2024-01-01', 'tool_call', 'Read', 'content', '{}')"
@@ -733,9 +857,7 @@ class TestSyncAgentSessionsToSupabase:
         )
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
             assert result["synced"] == 1
             assert result["total"] == 1
             mock_client.schema.assert_any_call(TELEMETRY_SCHEMA)
@@ -748,6 +870,7 @@ class TestSyncAgentSessionsToSupabase:
         conn.execute("""
             CREATE TABLE sessions (
                 id TEXT PRIMARY KEY,
+                run_id TEXT,
                 started_at TEXT,
                 ended_at TEXT,
                 model TEXT,
@@ -773,7 +896,7 @@ class TestSyncAgentSessionsToSupabase:
         """)
         conn.execute(
             "INSERT INTO sessions VALUES "
-            "('agent-test-unknown', '2024-01-01', '2024-01-01', "
+            "('agent-test-unknown', 'run-1', '2024-01-01', '2024-01-01', "
             "'gpt-5.6-terra', '/tmp', 0, 272001, 1, 0, NULL)"
         )
         conn.commit()
@@ -785,9 +908,7 @@ class TestSyncAgentSessionsToSupabase:
         )
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
 
         assert result["synced"] == 1
         session_payload = (
@@ -803,6 +924,7 @@ class TestSyncAgentSessionsToSupabase:
         conn.execute("""
             CREATE TABLE sessions (
                 id TEXT PRIMARY KEY,
+                run_id TEXT,
                 started_at TEXT,
                 ended_at TEXT,
                 model TEXT,
@@ -827,7 +949,7 @@ class TestSyncAgentSessionsToSupabase:
             )
         """)
         conn.execute(
-            "INSERT INTO sessions VALUES ('agent-test-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, 0, 0, 0, 0)"
+            "INSERT INTO sessions VALUES ('agent-test-1', 'run-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, 0, 0, 0, 0)"
         )
         conn.commit()
         conn.close()
@@ -849,6 +971,7 @@ class TestSyncAgentSessionsToSupabase:
         conn.execute("""
             CREATE TABLE sessions (
                 id TEXT PRIMARY KEY,
+                run_id TEXT,
                 started_at TEXT,
                 ended_at TEXT,
                 model TEXT,
@@ -873,7 +996,7 @@ class TestSyncAgentSessionsToSupabase:
             )
         """)
         conn.execute(
-            "INSERT INTO sessions VALUES ('agent-test-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, 0, 0, 0, 0)"
+            "INSERT INTO sessions VALUES ('agent-test-1', 'run-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, 0, 0, 0, 0)"
         )
         conn.commit()
         conn.close()
@@ -884,9 +1007,7 @@ class TestSyncAgentSessionsToSupabase:
         )
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
             assert result["failed"] == 1
 
     def test_sync_default_filters_to_axiom_encode_sessions(self, tmp_path):
@@ -924,7 +1045,7 @@ class TestSyncAgentSessionsToSupabase:
             "INSERT INTO sessions VALUES ('general-1', '', '2024-01-01', '2024-01-01', 'opus', '/Users/maxghenis', 0, 0, 0, 0, 0, '')"
         )
         conn.execute(
-            "INSERT INTO sessions VALUES ('axiom-1', '', '2024-01-02', '2024-01-02', 'opus', '/Users/maxghenis/TheAxiomFoundation/axiom-encode', 0, 0, 0, 0, 0, '0.4.2')"
+            "INSERT INTO sessions VALUES ('axiom-1', 'run-1', '2024-01-02', '2024-01-02', 'opus', '/Users/maxghenis/TheAxiomFoundation/axiom-encode', 0, 0, 0, 0, 0, '0.4.2')"
         )
         conn.commit()
         conn.close()
@@ -946,46 +1067,18 @@ class TestSyncAgentSessionsToSupabase:
         assert session_payload["id"] == "axiom-1"
         assert session_payload["encoder_version"] == "0.4.2"
 
-    def test_creates_client_if_not_provided(self, tmp_path):
-        db_path = tmp_path / "encodings.db"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("""
-            CREATE TABLE sessions (
-                id TEXT PRIMARY KEY,
-                started_at TEXT,
-                ended_at TEXT,
-                model TEXT,
-                cwd TEXT,
-                event_count INTEGER DEFAULT 0,
-                input_tokens INTEGER DEFAULT 0,
-                output_tokens INTEGER DEFAULT 0,
-                cache_read_tokens INTEGER DEFAULT 0,
-                estimated_cost_usd REAL DEFAULT 0
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE session_events (
-                id TEXT PRIMARY KEY,
-                session_id TEXT,
-                sequence INTEGER,
-                timestamp TEXT,
-                event_type TEXT,
-                tool_name TEXT,
-                content TEXT,
-                metadata_json TEXT
-            )
-        """)
-        conn.commit()
-        conn.close()
-
-        mock_client = MagicMock()
-        with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            with patch(
-                "axiom_encode.supabase_sync.get_supabase_client",
-                return_value=mock_client,
-            ):
-                result = sync_agent_sessions_to_supabase()
-                assert result["total"] == 0
+    def test_creates_client_if_not_provided(self, session_db, session_client):
+        with patch(
+            "axiom_encode.supabase_sync.get_supabase_client",
+            return_value=session_client,
+        ) as factory:
+            result = sync_agent_sessions_to_supabase(db_path=session_db.db_path)
+            assert result["total"] == 0
+            factory.assert_not_called()
+            session_db.start_session(run_id="one")
+            result = sync_agent_sessions_to_supabase(db_path=session_db.db_path)
+        factory.assert_called_once_with()
+        assert result["synced"] == 1
 
 
 # =========================================================================
@@ -1961,6 +2054,7 @@ class TestSyncSessionTokenColumns:
         conn.execute("""
             CREATE TABLE sessions (
                 id TEXT PRIMARY KEY,
+                run_id TEXT,
                 started_at TEXT,
                 ended_at TEXT,
                 model TEXT,
@@ -1988,7 +2082,7 @@ class TestSyncSessionTokenColumns:
         """)
         conn.execute(
             "INSERT INTO sessions VALUES "
-            "('agent-test-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, "
+            "('agent-test-1', 'run-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, "
             "100, 50, 10, 20, 5, 0.01)"
         )
         conn.commit()
@@ -2004,9 +2098,7 @@ class TestSyncSessionTokenColumns:
         )
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
         assert result["synced"] == 1
         payload = (
             mock_client.schema.return_value.table.return_value.upsert.call_args.args[0]
@@ -2025,14 +2117,13 @@ class TestSyncSessionTokenColumns:
         ]
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
         assert result["synced"] == 1
         assert result["failed"] == 0
         upsert_calls = (
             mock_client.schema.return_value.table.return_value.upsert.call_args_list
         )
+        assert all(call.args[0]["cwd"] is None for call in upsert_calls)
         assert "cache_creation_tokens" in upsert_calls[0].args[0]
         assert "cache_creation_tokens" not in upsert_calls[1].args[0]
         assert "reasoning_output_tokens" not in upsert_calls[1].args[0]
@@ -2046,9 +2137,7 @@ class TestSyncSessionTokenColumns:
         execute.side_effect = Exception("Connection reset by peer")
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
         assert result["synced"] == 0
         assert result["failed"] == 1
         upsert_calls = (
@@ -2062,7 +2151,7 @@ class TestSyncSessionTokenColumns:
         conn = sqlite3.connect(str(db_path))
         conn.execute(
             "INSERT INTO sessions VALUES "
-            "('agent-legacy', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, "
+            "('agent-legacy', 'run-1', '2024-01-01', '2024-01-01', 'opus', '/tmp', 0, "
             "0, 0, 0, 0, 0, 0)"
         )
         conn.commit()
@@ -2090,7 +2179,7 @@ class TestSyncSessionTokenColumns:
         conn = sqlite3.connect(str(db_path))
         conn.execute(
             "INSERT INTO sessions VALUES "
-            "('agent-test-2', '2024-01-02', '2024-01-02', 'opus', '/tmp', 0, "
+            "('agent-test-2', 'run-1', '2024-01-02', '2024-01-02', 'opus', '/tmp', 0, "
             "10, 5, 1, 2, 0, 0.001)"
         )
         conn.commit()
@@ -2105,9 +2194,7 @@ class TestSyncSessionTokenColumns:
         ]
 
         with patch("axiom_encode.supabase_sync.ENCODINGS_DB", db_path):
-            result = sync_agent_sessions_to_supabase(
-                client=mock_client, include_all=True
-            )
+            result = sync_agent_sessions_to_supabase(client=mock_client)
         assert result["synced"] == 2
         assert result["failed"] == 0
         upsert_calls = (

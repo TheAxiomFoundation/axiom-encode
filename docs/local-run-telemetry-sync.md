@@ -92,6 +92,31 @@ counts as writable:
 The check is a pattern list, not a proof. Validator messages quote short
 fragments of the source and of the candidate, as they do in hosted rows.
 
+## Encoder session uploads
+
+The local batch sync above continues to omit sessions. The separate
+`axiom-encode sync-agent-sessions` command reads sessions with a non-empty
+`run_id` from the encoder database. Use `--session encode-<run_id>` to narrow
+the selection. A folder name, version, or explicit session ID cannot substitute
+for a run ID. A database without that column has no eligible sessions.
+There is no longer an `--all` option or a `sync-transcripts` command.
+`transcript-stats` reads historical upload markers from the local database.
+
+This command and the session upload at the end of `encode` check the session
+and all its events before the first session or event write. They send
+`cwd` as null, which also clears an old path on replay. They check the full
+original text for auth material, scrub strings including metadata keys, then
+limit each event's content to 10,000 characters and check the final rows.
+A finding anywhere skips the entire session. The warning lists the finding
+kinds and the session ID, redacting the ID if it is itself private.
+On GitHub Actions (`GITHUB_ACTIONS=true` with a numeric run ID),
+only the shared account name `runner` is exempt from the machine identity check.
+Paths under its home directory still get scrubbed.
+
+A refused session leaves the separate `encoding_runs` upload and the exit
+status of `encode` unchanged. That run row does not go through this check.
+The broader scrub of local batch rows described above still applies.
+
 ## Skips
 
 The summary counts every attempt that gives no row:
