@@ -1,3 +1,7 @@
+## 0.2.2499
+
+- Verify a landed migration receipt in the tree in which it landed (#2784)
+
 ## 0.2.2498
 
 - Release a dated manual heading's number that the document's sequence proves (#2793)
