@@ -745,7 +745,7 @@ def format_excluded_import_note(exclusions: Mapping[str, tuple[str, list[str]]])
         "name from a paragraph, subsection or section pointer; build one only "
         "for a quantity that no listed name states. A listed name that also "
         "covers a result that this source states does not name that quantity "
-        "exactly: do not use it.",
+        "exactly: do not use it as the input name.",
         "",
     ]
     for base, (reason, names) in sorted(exclusions.items()):
