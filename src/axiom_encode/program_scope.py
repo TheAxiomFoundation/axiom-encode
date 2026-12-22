@@ -289,6 +289,20 @@ def _replace_reference_text(
     after. Refuses anything that is not exactly that one token.
     """
 
+    try:
+        events = list(yaml.parse(text))
+    except yaml.YAMLError as exc:
+        raise ProgramScopeError(f"invalid ProgramSpec YAML: {exc}") from exc
+    if any(
+        isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None)
+        for event in events
+    ):
+        # An anchor, alias or merge key can make one text token stand for
+        # several references, so the one-token guarantee needs none.
+        raise ProgramScopeError(
+            "--replace-reference refuses a ProgramSpec with a YAML anchor, "
+            "alias or merge key"
+        )
     old_count = _token_count(text, old)
     if old_count != 1:
         raise ProgramScopeError(
@@ -328,7 +342,6 @@ def _replace_reference_text(
         node.style is not None
         or node.start_mark.line != node.end_mark.line
         or text[node.start_mark.index : node.end_mark.index] != old
-        or _node_reference_count(root, node) > 1
     ):
         raise ProgramScopeError(
             f"{old} must be a plain, unquoted, one-line condition scalar"
@@ -363,29 +376,8 @@ def _replace_reference_text(
         )
 
     updated = _splice_reference(text, node, new)
-    before_lines = text.splitlines(keepends=True)
-    after_lines = updated.splitlines(keepends=True)
-    differing = [
-        index
-        for index, (left_line, right_line) in enumerate(
-            zip(before_lines, after_lines, strict=True)
-        )
-        if left_line != right_line
-    ]
-    line = node.start_mark.line
-    if (
-        len(before_lines) != len(after_lines)
-        or differing != [line]
-        or re.sub(_NAME_TOKEN.format(re.escape(old)), new, before_lines[line], count=1)
-        != after_lines[line]
-    ):
-        raise ProgramScopeError("the reference change would touch more than one token")
-    try:
-        updated_payload = yaml.safe_load(updated)
-    except yaml.YAMLError as exc:
-        raise ProgramScopeError(
-            f"refusing to write invalid ProgramSpec YAML: {exc}"
-        ) from exc
+    # The parsed result must equal the input with only that one condition
+    # renamed. Both texts are alias-free, so no list is shared.
     expected_payload = yaml.safe_load(text)
     for transformation in expected_payload.get("transformations") or []:
         conditions = (
@@ -395,7 +387,32 @@ def _replace_reference_text(
         )
         if isinstance(conditions, list):
             transformation["conditions"] = [new if c == old else c for c in conditions]
+    try:
+        updated_payload = yaml.safe_load(updated)
+    except yaml.YAMLError:
+        updated_payload = None
     if updated_payload != expected_payload:
+        raise ProgramScopeError(
+            "the reference change would change more than one condition"
+        )
+    # The text must differ in that one line, by that one token: comments
+    # and formatting stay byte-identical.
+    before_lines = text.splitlines(keepends=True)
+    after_lines = updated.splitlines(keepends=True)
+    line = node.start_mark.line
+    if (
+        len(before_lines) != len(after_lines)
+        or [
+            index
+            for index, (left_line, right_line) in enumerate(
+                zip(before_lines, after_lines, strict=True)
+            )
+            if left_line != right_line
+        ]
+        != [line]
+        or re.sub(_NAME_TOKEN.format(re.escape(old)), new, before_lines[line], count=1)
+        != after_lines[line]
+    ):
         raise ProgramScopeError("the reference change would touch more than one token")
     return (
         updated,
@@ -598,6 +615,11 @@ def sync_program_scope(
                 "refusing to write a ProgramSpec whose updated scope does not match"
             )
     reference_line: tuple[int, str, str] | None = None
+    if reference is not None and not removals:
+        raise ProgramScopeError(
+            "--replace-reference needs the --remove of the module that defines "
+            "OLD in the same call"
+        )
     if reference is not None:
         old, new = reference
         updated, line_number, line_before, line_after = _replace_reference_text(

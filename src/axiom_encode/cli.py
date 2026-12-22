@@ -3946,7 +3946,8 @@ def main():
             "the scope change. Refuses unless OLD occurs exactly once, NEW is "
             "not referenced yet, exactly one scope module defines NEW with "
             "the entity, period and dtype of OLD, and no module left in scope "
-            "defines OLD. Prints the line before and after."
+            "defines OLD. Give it in the same call as the --remove of the "
+            "module that defines OLD. Prints the line before and after."
         ),
     )
     program_scope_parser.add_argument(
