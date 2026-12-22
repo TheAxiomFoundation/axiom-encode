@@ -46,6 +46,7 @@ from scripts.replay_us_failure_bundles import (
     analyzer_module_paths,
     build_parser,
     build_report,
+    bundle_case,
     case_is_control,
     compare_reports,
     discover_bundle_modules,
@@ -55,6 +56,7 @@ from scripts.replay_us_failure_bundles import (
     format_summary,
     gate_markdown,
     guard_violations,
+    import_export_bindings,
     import_symbol_contents,
     issue_rule,
     load_bundle_cases,
@@ -131,6 +133,9 @@ YEAR_LABEL_FIXTURE_ALLOWANCE = 64 * 1024
 # formula-branch check read as subtraction.
 SIZE_RANGE_FIXTURE = "local-usda-snap-fy2027-cola-household-size-range-20261222"
 SIZE_RANGE_FIXTURE_ALLOWANCE = 64 * 1024
+# "At least one member", answered by a count in an imported statute module.
+EXISTENCE_FIXTURE = "local-usda-snap-fy2027-cola-asset-limit-existence-20261222"
+EXISTENCE_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -144,6 +149,7 @@ MAX_FIXTURE_BYTES = (
     + SECTION_ENTRY_FIXTURE_ALLOWANCE
     + YEAR_LABEL_FIXTURE_ALLOWANCE
     + SIZE_RANGE_FIXTURE_ALLOWANCE
+    + EXISTENCE_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -431,6 +437,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert SIZE_RANGE_FIXTURE_ALLOWANCE == (
         (size_range_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    existence_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / EXISTENCE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < existence_bytes <= EXISTENCE_FIXTURE_ALLOWANCE
+    assert EXISTENCE_FIXTURE_ALLOWANCE == (
+        (existence_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -444,6 +459,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - section_entry_bytes
         - year_label_bytes
         - size_range_bytes
+        - existence_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
@@ -1398,6 +1414,22 @@ def test_extract_copies_only_imported_context_and_authenticates(tmp_path):
     assert provenance["recorded_rules"] == {"complete-source-unit:tests": 1}
     with pytest.raises(FileExistsError):
         extract_fixture(module, tmp_path / "fixtures")
+
+
+def test_exports_bind_the_exact_bytes_of_the_context_module(tmp_path):
+    written = CONTEXT_MODULE.replace("\n", "\r\n")
+    bundle = _synthetic_bundle(tmp_path, written)
+    (module,) = discover_bundle_modules(bundle.parent)
+    extracted = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
+
+    for case in (extracted, bundle_case(module)):
+        (export,) = import_export_bindings(case)
+        symbols, _unresolved = import_symbol_contents(case)
+
+        assert export.content_sha256 == hashlib.sha256(written.encode()).hexdigest()
+        assert export.canonical_target == f"us:statutes/26/1#{export.export_name}"
+        # The numeric reader takes the text as ``Path.read_text`` gives it.
+        assert symbols == [(export.export_name, CONTEXT_MODULE)]
 
 
 def test_imports_resolve_from_context_and_can_be_disabled(tmp_path):
