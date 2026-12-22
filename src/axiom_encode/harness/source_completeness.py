@@ -23568,6 +23568,27 @@ def _nz_recall_part_of_schedule_spans(
         yield lead.start(), lead.span("part")
 
 
+def _nz_recall_roman_section_follows(
+    text: str, position: int, heading_positions: set[int]
+) -> bool:
+    """Whether the rest of a section list names a Roman-numbered section.
+
+    The item loops stop early: a singular lead takes no comma ("section MC 6,
+    MD 7, and II 1"), and no loop reads past a subsection ("MC 6, MC 7(1) and
+    II 1"). The items read here are never discharged. They only show that the
+    list numbers its sections with Roman numerals.
+    """
+
+    while cont := _NZ_RECALL_ITA_SECTION_CONTINUATION.match(text, position):
+        if cont.start() in heading_positions:
+            return False
+        if cont["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS:
+            return True
+        suffix = _NZ_RECALL_ITA_SUBSECTION_SUFFIX.match(text, cont.end())
+        position = suffix.end() if suffix else cont.end()
+    return False
+
+
 def _nz_recall_ita_section_spans(
     text: str, heading_positions: set[int], *, source_text: str | None = None
 ) -> Iterable[tuple[int, int]]:
@@ -23707,7 +23728,9 @@ def _nz_recall_ita_section_spans(
             assert heading is not None
             heading_positions.update(range(*heading.span()))
         end = closer_pos
-        if has_roman_numeral:
+        if has_roman_numeral or _nz_recall_roman_section_follows(
+            text, closer_pos, heading_positions
+        ):
             # The digits may be counts, so none is discharged. Reject only here:
             # the heading above must still shield the numbers inside it.
             continue

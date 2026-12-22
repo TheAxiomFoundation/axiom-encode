@@ -457,6 +457,12 @@ def test_roman_sections_and_serial_lists_keep_their_counts(source, numbers):
         ("sections MC 6\u2013XX 8", (6, 8)),
         ("section MC 6 or IX 8", (6, 8)),
         ("section XI 6 or MC 8", (6, 8)),
+        # A comma after a singular lead, and a subsection inside the list.
+        ("section MC 6, MD 7, and II 8", (6, 7, 8)),
+        ("section MC 6, II 8", (6, 8)),
+        ("section MC 6(1), MD 7(2)(a) and II 8", (6, 7, 8)),
+        ("sections MC 6, MC 7(1) and II 8", (6, 7, 8)),
+        ("section MC 6 (Users), and II 8", (6, 8)),
     ],
 )
 def test_a_roman_section_anywhere_in_a_list_keeps_every_number(reference, numbers):
@@ -466,9 +472,24 @@ def test_a_roman_section_anywhere_in_a_list_keeps_every_number(reference, number
 
 
 @pytest.mark.parametrize(
+    "reference",
+    [
+        "section MC 6 or IX 8",
+        "section MC 6, MD 7, and II 8",
+        "sections MC 6, MC 7(1) and II 8",
+    ],
+)
+def test_the_first_number_of_a_list_with_a_roman_section_is_demanded(reference):
+    # Read by the real inventory tokenizer, which skips the later numbers.
+    _demands(f"Under {reference} of the prescribed forms.", 6)
+
+
+@pytest.mark.parametrize(
     ("source", "number"),
     [
         ("The notice is issued under section MC 3.", 3),
+        ("The notice is issued under section MC 3, MD 7, and MZ 1.", 3),
+        ("The notice is issued under section MC 3(1), and MD 7(2).", 3),
         ("The notice is issued under section MC 3 of the Income Tax Act 2007.", 3),
         ("Under section MC 6, the grant of $90, and 25% of the excess, is paid.", 6),
         ("Under section MC 6, 25 applicants qualify, and 90 days apply.", 6),
@@ -526,6 +547,8 @@ def test_numbers_after_roman_sections_are_demanded_in_every_form(
     for one, other in ((roman, code), (code, roman)):
         for reference in (
             f"{keyword} {one} {first} or {other} {second}",
+            f"{keyword} {one} {first}, {code} 500, and {other} {second}",
+            f"{keyword} {one} {first}(1), {code} 500(2)(a) or {other} {second}",
             f"{keyword}s {one} {first}, {code} 500 and {other} {second}",
         ):
             _demands(f"See {reference}{tail}", first, second, extractor=_digits)
@@ -549,11 +572,15 @@ def test_a_code_reference_alone_is_discharged(code, number, keyword):
         lambda n: "See Section II 1 of the forms. " * n,
         lambda n: "See section MC 30, 60, and 90 days on. " * n,
         lambda n: "See section II 1" + " or MC 2 or IV 3" * n + " weeks.",
+        lambda n: "See section MC 1" + ", MC 2(1)(a)" * n + " and II 3.",
         lambda n: "See section MC 30" + ", 60" * n + ", and 90 days on.",
         lambda n: "See section MC 30, 60," + " " * (20 * n) + "days on.",
         lambda n: "See section MC 30, 60" + " " * (20 * n) + ",x days on.",
     ],
-    ids=["roman", "serial", "roman-list", "long-serial", "space-after", "space-before"],
+    ids=[
+        *("roman", "serial", "roman-list", "comma-list"),
+        *("long-serial", "space-after", "space-before"),
+    ],
 )
 def test_roman_and_serial_scans_grow_linearly(build):
     def check(spans):
