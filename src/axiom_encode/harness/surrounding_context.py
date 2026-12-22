@@ -21,10 +21,11 @@ position, never by wording:
 Text that is not proven to be own text is never given. It is reported with a
 reason instead: a child that is not found, extents that overlap, a piece that
 prints a paragraph marker for which no row exists (at the start of a line, or
-after a closed sentence or item), a piece directly after
-a child row that has no text of its own, a piece that starts in the middle of
-a line after a child whose row stops in the middle of its sentence (or the same
-before an unmarked child), and text between the rows that stand for a child without text.
+after a closed sentence or item), a piece directly after a child row that has
+no text of its own, a piece that starts in the middle of a line after a child
+whose row stops in the middle of its sentence (or the same before an unmarked
+child), text between the rows that stand for a child without text, and a
+federal section with too many paragraphs to read its layout.
 
 The ancestor's own printed marker ("(c)") is left out of its text: the
 citation path above the text names the paragraph, and the proof check refuses
