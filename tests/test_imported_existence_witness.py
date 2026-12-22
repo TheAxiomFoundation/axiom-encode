@@ -109,6 +109,7 @@ def checks(
     second_proof=True,
     amend_provider=None,
     amend=None,
+    declared=(),
 ):
     provider = _provider(expression, extra=extra)
     if amend_provider:
@@ -146,6 +147,10 @@ def checks(
     module = dict(
         format="rulespec/v1",
         imports=[IMPORT_URI],
+        inputs=[
+            dict(name=name, entity="Household", dtype="Judgment", period="Month")
+            for name in declared
+        ],
         module=dict(source_verification=dict(corpus_citation_path=CITATION)),
         rules=[
             rule("high", "4750", excerpts[0]),
@@ -339,6 +344,51 @@ def reader(formula, /, **fields):
 
 
 SWAPPED = f"if {EXPORT}: low else: high"
+OWN = "us:policies/synthetic/page-7"
+
+
+def until(number, last, *more):
+    """End the first version of a rule, and add versions after it."""
+
+    def amend(rules, cases):
+        rules[number]["versions"][0]["effective_to"] = last
+        rules[number]["versions"] += more
+
+    return amend
+
+
+def output_module(*modules):
+    """Assert the result of each case under the path of a module."""
+
+    def amend(rules, cases):
+        for case, module in zip(cases, modules, strict=True):
+            case["output"] = {f"{module}#result": case["output"]["result"]}
+
+    return amend
+
+
+def import_atom(**fields):
+    return lambda rules, cases: rules[2]["metadata"]["proof"]["atoms"][1].update(fields)
+
+
+def twice(number, formula):
+    """Put a rule of the same name before the rule that the cases exercise."""
+
+    def amend(rules, cases):
+        copy = yaml.safe_load(yaml.safe_dump(rules[number]))
+        copy["versions"][0]["formula"] = formula
+        rules.insert(0, copy)
+
+    return amend
+
+
+def second_import(rules, cases):
+    """A parameter that also claims the import, with the bytes of another module."""
+
+    identity = dict(target=IMPORT_URI, output=EXPORT, hash="sha256:" + "0" * 64)
+    rules[0]["metadata"]["proof"]["atoms"].append(
+        {"kind": "import", "path": "versions[0].formula", "import": identity}
+    )
 
 
 @pytest.mark.parametrize(
@@ -369,8 +419,24 @@ SWAPPED = f"if {EXPORT}: low else: high"
             case["input"].update(other=value)
             for case, value in zip(cases, (1, True), strict=True)
         ],
+        until(0, "2026-10-31"),
+        until(1, "2026-10-31"),
+        until(0, "2026-12-31", later("4750", "2027-02-01")),
+        lambda rules, cases: rules[1]["versions"][0].update(
+            effective_from="2026-02-01"
+        ),
+        output_module("us:policies/other", "us:policies/other"),
+        output_module(OWN, "us:policies/other"),
+        import_atom(kind="amount"),
+        import_atom(path="versions[99].formula"),
+        import_atom(path="versions[0].effective_from"),
+        twice(2, SWAPPED),
+        twice(0, "3000"),
+        lambda rules, cases: rules[2].update(formula=SWAPPED),
+        lambda rules, cases: rules[2].update(kind="derived_relation"),
+        second_import,
     ],
-    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input".split(),
+    ids="tab newline rule-level null-versions both-levels parameter-kind amount-later swap-later swap-earlier expression no-formula undated-amount derived-amount rule-later undated-rule local-rule tables boolean-input first-amount-ends other-amount-ends amount-gap amount-late other-module one-other-module atom-kind atom-version atom-field rule-twice amount-twice formula-beside-versions relation-kind second-import".split(),
 )
 def test_module_that_is_right_only_in_part(amend):
     """The two cases pass, and something beside them does not hold."""
@@ -385,8 +451,14 @@ def test_module_that_is_right_only_in_part(amend):
         lambda rules, cases: rules[2]["versions"].append(later(SELECT)),
         lambda rules, cases: [case.update(tables={}) for case in cases],
         lambda rules, cases: [case["input"].update(other=1) for case in cases],
+        until(0, "2026-12-31", later("4750", "2027-01-01")),
+        lambda rules, cases: [
+            until(number, "2027-09-30")(rules, cases) for number in range(3)
+        ],
+        output_module(OWN, OWN),
+        lambda rules, cases: rules[2]["versions"][0].update(formula=f" {SELECT}\n"),
     ],
-    ids="same-amount-later same-rule-later same-tables same-input".split(),
+    ids="same-amount-later same-rule-later same-tables same-input amount-in-two-parts all-end own-module spaces".split(),
 )
 def test_module_that_is_right_throughout(amend):
     assert BOUNDARY not in checks(amend=amend)
@@ -398,6 +470,61 @@ def test_module_that_is_right_throughout(amend):
 )
 def test_formula_that_is_more_than_a_count_above_zero(expression):
     assert BOUNDARY in checks(expression=expression)
+
+
+def test_declared_input_of_the_same_name():
+    assert BOUNDARY not in checks(declared=["other"])
+    assert BOUNDARY in checks(declared=[EXPORT])
+
+
+def amended_provider(name, *more, **first):
+    """Change the first version of a provider rule, and add versions after it."""
+
+    def amend(text):
+        payload = yaml.safe_load(text)
+        member = yaml.safe_load(yaml.safe_dump(payload["rules"][-1]))
+        member.update(name="qualifies", entity="Person")
+        member["versions"][0]["formula"] = "member_receives_cash_aid"
+        payload["rules"][-1]["versions"][0]["formula"] = QUALIFIES + " > 0"
+        payload["rules"].append(member)
+        (held,) = (rule for rule in payload["rules"] if rule["name"] == name)
+        held["versions"][0].update(first)
+        held["versions"] += more
+        return yaml.safe_dump(payload)
+
+    return amend
+
+
+QUALIFIES = "count_where(member_of_household, qualifies)"
+
+
+@pytest.mark.parametrize(
+    "amend_provider",
+    [
+        amended_provider(EXPORT, later(QUALIFIES + " == 1")),
+        amended_provider(EXPORT, later(QUALIFIES + " >= 1")),
+        amended_provider("qualifies", later("not member_receives_cash_aid")),
+        amended_provider(EXPORT, effective_to="2026-12-31"),
+        amended_provider("qualifies", effective_to="2026-12-31"),
+    ],
+    ids="count spelling member count-ends member-ends".split(),
+)
+def test_provider_that_changes_while_the_rule_applies(amend_provider):
+    """The two cases of October 2026 pass, and a later month doesn't hold."""
+
+    assert BOUNDARY in checks(amend_provider=amend_provider)
+
+
+@pytest.mark.parametrize(
+    "amend_provider",
+    [
+        amended_provider(EXPORT),
+        amended_provider(EXPORT, later(QUALIFIES + " > 0")),
+    ],
+    ids=["one version", "same count later"],
+)
+def test_provider_that_stays_the_same(amend_provider):
+    assert BOUNDARY not in checks(amend_provider=amend_provider)
 
 
 def test_undated_provider_rule():
@@ -428,9 +555,9 @@ def test_unreadable_registry_is_no_fault_of_the_module(monkeypatch, tmp_path):
 
     monkeypatch.undo()
     monkeypatch.setattr(witness, "files", lambda package: tmp_path)
-    for text in (None, "{}\n"):
-        if text:
-            (tmp_path / "data").mkdir()
+    (tmp_path / "data").mkdir()
+    for text in (None, "", "\n", "{}\n"):
+        if text is not None:
             (tmp_path / witness.REGISTRY_PATH).write_text(text)
         with pytest.raises(RuntimeError, match="can't be read"):
             witness.load_entries.__wrapped__()
@@ -463,7 +590,9 @@ def test_no_count_even_before_pairing(expression, inputs):
     bound = imported_judgment_providers(
         yaml.safe_load(_consumer(provider)), [_binding(provider)]
     )
-    assert _count(bound[EXPORT], dict(period="2026-10", input=inputs)) is None
+    reader = dict(versions=[dict(effective_from="2026-01-01", formula=SELECT)])
+    case = dict(period="2026-10", input=inputs)
+    assert _count(bound[EXPORT], case, reader) is None
 
 
 REAL = Path(__file__).parent / "fixtures/us_replay_benchmark"
@@ -602,6 +731,7 @@ BAD = [
     dict(citation_path=""),
     dict(source_text_sha256="0" * 63),
     dict(source_text_sha256="A" * 64),
+    dict(source_text_sha256=int("1" * 64)),
     dict(first_row=dict(start=0, text=FIRST)),
     dict(first_row=dict(start=-1, text=FIRST, amount="4750")),
     dict(first_row=dict(start=True, text=FIRST, amount="4750")),
@@ -611,6 +741,7 @@ BAD = [
     dict(other_row=dict(start=PAGE.index(FIRST) + 5, text=OTHER, amount="3000")),
     dict(imported_judgment="us:statutes/7/2012/j"),
     dict(imported_judgment="*#rule"),
+    dict(imported_judgment=None),
     dict(reason=" "),
     dict(not_examined=None),
     dict(reviewer=""),

@@ -222,10 +222,14 @@ def _json_object(data: bytes, label: str) -> dict[str, Any]:
     return payload
 
 
+def _universal_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _rulespec_text(data: bytes) -> str:
     """Decode RuleSpec bytes as ``Path.read_text`` does in the CI validator."""
 
-    return data.decode().replace("\r\n", "\n").replace("\r", "\n")
+    return _universal_newlines(data.decode())
 
 
 def _sha256(data: bytes | str) -> str:
@@ -281,6 +285,7 @@ class ReplayCase:
     source: str
     source_metadata: Mapping[str, Any] | None
     policy_prefix: str | None
+    # Each context module's exact text: its digest binds an import by identity.
     context: Mapping[str, str] = field(default_factory=dict)
     provenance: Mapping[str, Any] = field(default_factory=dict)
 
@@ -411,7 +416,7 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
         if (key, symbol) in seen:
             continue
         seen.add((key, symbol))
-        bindings.append((symbol, content))
+        bindings.append((symbol, _universal_newlines(content)))
     return bindings, unresolved
 
 
@@ -474,7 +479,7 @@ def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[s
             unresolved.append(target)
             continue
         try:
-            provider = _safe_load_unique_keys(content)
+            provider = _safe_load_unique_keys(_universal_newlines(content))
         except (ValueError, yaml.YAMLError):
             continue
         if not isinstance(provider, dict) or provider.get("format") != "rulespec/v1":
@@ -699,7 +704,7 @@ def load_fixture(directory: Path) -> ReplayCase:
         else None
     )
     context = {
-        key: _rulespec_text(raw[relative])
+        key: raw[relative].decode()
         for key, relative in metadata["context_imports"].items()
     }
     return ReplayCase(
@@ -1010,7 +1015,7 @@ def bundle_case(
         source=source,
         source_metadata=source_metadata,
         policy_prefix=policy_prefix,
-        context={key: _rulespec_text(data) for key, (_p, data) in context.items()},
+        context={key: data.decode() for key, (_p, data) in context.items()},
     )
 
 

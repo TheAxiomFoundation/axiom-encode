@@ -36,14 +36,18 @@ An entry does not switch the check off. The boundary is answered only when:
 
 1. The citation, the SHA-256 and both rows at their offsets match the unit under
    validation, and the number 1 stands once in the text, inside `first_row`.
-2. Every rule of the module that names `imported_judgment` is
-   `if J: X else: Y` in each of its versions, and `X` and `Y` are parameters that
-   hold the two recorded amounts, in that order, in each of theirs.
-3. The import is bound by its proof to the exact bytes of the provider, and the
-   imported formula is only a count above zero.
+2. No rule name stands twice in the module. Every rule that names
+   `imported_judgment` is `if J: X else: Y` in each of its versions, and `X` and `Y`
+   are parameters that hold the two recorded amounts, in that order, in each of
+   theirs. Both have an amount on every day that the rule covers.
+3. A `kind: import` proof atom of that formula binds the import to the exact bytes
+   of the provider. The imported formula is only a count above zero. That formula,
+   and each rule that the count reads, is the same in all versions and covers the
+   same days.
 4. Two test cases of one period differ only in the member list. One holds exactly
    one qualifying member and gets the first amount. The other holds members of
-   whom none qualifies and gets the other amount.
+   whom none qualifies and gets the other amount. Both assert the module's own
+   output, by its bare name or under the module's own path.
 
 A changed byte of the text, another citation, another rule or another amount gives
 no answer, and the finding stays.
@@ -65,6 +69,8 @@ such as `if limit == 4750: low else: high`.
 4. Append the entry as one compact JSON line, in the field order above.
 5. The pull request declares `Validation effect: loosen` and
    `Changed checks: complete-source-unit:tests/boundary-unexercised`.
+
+The registry can't be empty: remove the check with its last entry.
 
 When the corpus text of a unit changes, its entry stops applying. Read the new text
 and add a new entry; don't edit the digest alone.

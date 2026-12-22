@@ -285,8 +285,12 @@ fixture directories and excludes the root snapshot.
 
 The replay binds each named import (`<module>#<rule>`) to its context module
 with that module's bytes, digest and canonical target, as the CI validator
-does. Checks that evaluate an imported Judgment read these bindings. An import
-of a whole module binds nothing, here or in production.
+does. Two checks evaluate an imported Judgment through these bindings:
+`tests/boundary-unexercised` for a reviewed text, and
+`tests/formula-branch-unwitnessed` for any text. Before the replay had the
+bindings, it could report the second one where CI did not. No fixture's result
+changed for that reason. An import of a whole module binds nothing, here or in
+production.
 
 `local-usda-snap-fy2027-cola-asset-limit-existence-20261222` holds page 7 of
 USDA's fiscal year 2027 SNAP memo. The text says "at least one member", and the
