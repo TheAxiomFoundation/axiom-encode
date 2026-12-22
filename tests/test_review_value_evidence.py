@@ -398,6 +398,7 @@ def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason)
         ("tax_due ignores the household\u2019s members.", "tax_due", False),
         ("tax_due ignores old-age.", "tax_due", False),
         ("tax_due ignores the state tax.", "tax_due", False),
+        ("The tax_due cap is missing.", "tax_due", False),
         ("tax_due ignores tax_due_cap.", "tax_due", False),
         ("tax_due ignores any due_cap.", "tax_due", False),
     ],
@@ -408,7 +409,7 @@ def test_a_name_that_is_a_word_of_prose_never_helps_a_refutation(issue, rule, fi
             issue,
             rule,
             "blind",
-            rules=["result", "tax_due"],
+            rules=["result", "tax_due", "tax_due_cap"],
             inputs=[
                 "blind",
                 "elderly",
