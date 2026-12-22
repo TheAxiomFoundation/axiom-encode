@@ -18,6 +18,7 @@ from unittest.mock import Mock
 import pytest
 
 from axiom_encode import cli
+from axiom_encode.cfr_block_outline import CfrBlockSliceRefusal
 from axiom_encode.corpus_attestation_carry import unit_object_digest
 from axiom_encode.harness import admission, evals
 from axiom_encode.harness import surrounding_context as sc
@@ -272,6 +273,61 @@ def test_a_first_child_without_a_row_inside_the_lead_in_is_not_given(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("segment", "body", "children", "unit"),
+    [
+        # A child row that stops early leaves the unit's own text behind it.
+        (
+            "a",
+            "(1) In general\nThe amount is—\n(A) the base sum.",
+            {"1": "In general\nThe amount is—", "1/A": "the base sum."},
+            "1/A",
+        ),
+        # A paragraph without a row has the marker of the row itself.
+        (
+            "a",
+            "(1) In general, X.\n(A) the base sum.\n(2) Other.",
+            {"1": "(1) In general, X.", "2": "(2) Other."},
+            "2",
+        ),
+        (
+            "5",
+            "(4) First.\n(5) Unlisted para.\n(6) Third.",
+            {"4": "(4) First.", "6": "(6) Third."},
+            "6",
+        ),
+    ],
+)
+def test_a_marker_after_the_first_child_is_not_the_marker_of_the_row(
+    tmp_path, segment, body, children, unit
+):
+    parent = f"us/statute/42/900/{segment}"
+    rows = [
+        {"citation_path": parent, "body": body},
+        *(
+            {"citation_path": f"{parent}/{name}", "body": text}
+            for name, text in children.items()
+        ),
+    ]
+    scope = ("us", "statute", "2026-01-01-usc")
+    context = _context(tmp_path, rows, path=f"{parent}/{unit}", scope=scope)
+    assert context.text == ""
+    assert parent in _reasons(context)
+
+
+def test_a_section_that_the_outline_refuses_is_reported(tmp_path, monkeypatch):
+    def refuse(_text):
+        raise CfrBlockSliceRefusal("too many blocks")
+
+    monkeypatch.setattr(sc, "cfr_section_note_start", refuse)
+    context = _context(tmp_path, _rows())
+    assert context.text == ""
+    assert _reasons(context) == {
+        SECTION: sc.SECTION_NOT_READ,
+        f"{SECTION}/c": sc.SECTION_NOT_READ,
+    }
+
+
+@pytest.mark.parametrize(
     "lead",
     [
         "Except as provided in par. (a), the agency shall pay:",
@@ -365,6 +421,7 @@ def test_trailing_section_notes_are_not_given(tmp_path):
         "What counts? (10) Hidden paragraph.",
         "It counts [always!] (10) Hidden paragraph.",
         "It says “each counts.” (10) Hidden paragraph.",
+        "The income is the household's. (10) Hidden paragraph.",
     ],
 )
 def test_a_paragraph_without_a_row_is_never_given(tmp_path, gap):

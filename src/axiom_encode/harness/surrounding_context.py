@@ -55,7 +55,10 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from axiom_encode.cfr_block_outline import cfr_section_note_start
+from axiom_encode.cfr_block_outline import (
+    CfrBlockSliceRefusal,
+    cfr_section_note_start,
+)
 from axiom_encode.corpus_resolver import (
     ActiveCorpusBodyRow,
     LocalCorpusRelease,
@@ -74,6 +77,7 @@ CHILD_CUT_SHORT = "child-row-cuts-a-line"
 TEXT_INSIDE_CHILD = "text-inside-child-without-text"
 MARKER_WITHOUT_ROW = "paragraph-marker-without-row"
 SPANS_DO_NOT_FIT = "publisher-spans-do-not-fit"
+SECTION_NOT_READ = "section-layout-not-read"
 UNIT_HAS_NO_ROW = "unit-is-a-slice-of-this-row"
 
 #: The most text of other page blocks that a unit gets, in characters. It
@@ -97,7 +101,7 @@ _INLINE_MARKER = re.compile(rf"\({_TOKEN}\)")
 # par. (am) 6. and (ar)") it is a cross-reference.
 _ABBREVIATIONS = "par pars subpar subpars sub subs subd subds s ss sec secs art ch cl"
 _INLINE_ITEM = re.compile(
-    "".join(rf"(?<!\b{word})" for word in _ABBREVIATIONS.split())
+    "".join(rf"(?<!(?<![’'])\b{word})" for word in _ABBREVIATIONS.split())
     + r"(?<!\)\s[0-9])(?<!\)\s[0-9]{2})"
     + rf"[.;:!?—–][\"”’')\]]*\s*(?:(?:and|or)\s+)?\({_TOKEN}\)",
     re.IGNORECASE,
@@ -481,8 +485,8 @@ def _publisher_span(
 
 def _publisher_own_spans(
     row: ActiveCorpusBodyRow, rows: Mapping[str, ActiveCorpusBodyRow]
-) -> tuple[str, list[_Span]] | None:
-    """Own spans that the row's metadata states, in its section text."""
+) -> tuple[str, int, list[_Span]] | None:
+    """The section text, where the row starts in it, and its stated own spans."""
 
     stated = row.metadata.get("own_char_spans")
     if stated is None:
@@ -496,7 +500,7 @@ def _publisher_own_spans(
     bounds = [place[0], *(edge for span in checked for edge in span), place[1]]
     if bounds != sorted(bounds):
         raise _NotProven(SPANS_DO_NOT_FIT)
-    return frontier.body, [_Span(start, end) for start, end in checked]
+    return frontier.body, place[0], [_Span(start, end) for start, end in checked]
 
 
 def _section_spans(
@@ -555,29 +559,32 @@ def _own_text(
 
     row = rows[path]
     children = _nearest_children(path, rows)
-    text = row.body
+    text, row_start = row.body, 0
     reasons: list[str] = []
     try:
         stated = _publisher_own_spans(row, rows)
         if stated is not None:
-            text, spans = stated
+            text, row_start, spans = stated
         else:
             section = _section_spans(row, children, rows)
             if section is not None:
                 spans = section
             else:
                 spans, reasons = _subtracted_pieces(row, children, rows)
+        limit = len(text)
+        if row.row.jurisdiction == "us" and row.row.document_class == "regulation":
+            # Trailing section notes are publisher apparatus, not section text.
+            # They are not reported: no part of the law is lost.
+            limit = cfr_section_note_start(text) or limit
     except _NotProven as exc:
         return (), (exc.reason,)
-    limit = len(text)
-    if row.row.jurisdiction == "us" and row.row.document_class == "regulation":
-        # Trailing section notes are publisher apparatus, not section text.
-        # They are not reported: no part of the law is lost.
-        limit = cfr_section_note_start(text) or limit
+    except CfrBlockSliceRefusal:
+        return (), (SECTION_NOT_READ,)
     pieces: list[str] = []
-    for index, span in enumerate(spans):
+    for span in spans:
         piece = text[span.start : min(span.end, limit)].strip()
-        if index == 0:
+        if not text[row_start : span.start].strip():
+            # Only the text that opens the row can print the row's own marker.
             piece = _without_own_marker(piece, path.rpartition("/")[2])
         if re.search(r"\w", piece) is None:
             continue
@@ -787,6 +794,7 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
 Surrounding context: {what}, each part under its corpus citation path. It is authoritative for how the slice applies, and it is NOT part of the slice.
 - BLOCKING: {blocking}
 - NOT blocking: the RuleSpec does not restate {whole}.
+- For the blocking point above, this section decides over a general rule on omitted siblings or parent consequences.
 - A proof atom may quote this text under the citation path that prints it, in addition to an excerpt from the slice.
 === BEGIN SURROUNDING CONTEXT ===
 {text.rstrip()}
