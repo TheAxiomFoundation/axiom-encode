@@ -14,11 +14,14 @@ moves the hold may therefore restate those fingerprints, and only those.
 
 | File | Allowed change |
 |---|---|
-| `.axiom/workflow-toolchain.toml` | `encoder_verifier_hold`, and `shared_workflow_ref` when the change also adopts a workflow. Both sides stay on `encoder_verifier = "main"`. |
+| `.axiom/workflow-toolchain.toml` | `encoder_verifier_hold`, and `shared_workflow_ref` when the change also adopts a workflow. Both sides stay on `encoder_verifier = "main"`, and the file holds no other table. |
 | `known-validation-gaps.yaml` | The active fingerprints that the record names. Every other byte stays. |
 | `.axiom/toolchain.toml` | `validation_waiver_set_sha256`, the digest of that ledger. |
-| `.axiom/verifier-hold-restate.json` | The record. The next restate replaces it. |
-| `.github/workflows/repository-checks.yml` | The workflow pin. |
+| `.axiom/verifier-hold-restate.json` | The record. It stays in the repository, and the next restate replaces it. |
+| `.github/workflows/repository-checks.yml` (or `.yaml`) | Meant for the workflow pin. The guard does not judge the content of this file. |
+
+No other file may change. A retirement, a repaired module, a corpus re-pin or a
+migration goes in its own change.
 
 ## The record
 
@@ -26,7 +29,8 @@ For each restated module the record names the path, the digest of the module and
 of its companion test, the held verifier commit on each side, the fingerprint and
 the full canonical outcome on each side, and the added findings.
 
-The guard (`guard-generated`) refuses the change unless all of this is true:
+The guard (`guard-generated`, with and without `--all`) refuses the change unless
+all of this is true:
 
 - The verifier commits are the holds of the protected base and of the change.
 - The module and its companion test have the recorded bytes on both sides.
@@ -38,8 +42,9 @@ The guard (`guard-generated`) refuses the change unless all of this is true:
 - The ledger is the protected-base ledger with exactly these fingerprints
   replaced.
 
-The audit (`validation-waivers audit --verifier-hold-restate --scope full`)
-checks the record against the checkout again, and then runs the new verifier on
+The audit (`validation-waivers audit --verifier-hold-restate --scope full
+--verifier-commit <commit>`) requires that the given verifier commit is the new
+hold, checks the record against the checkout again, and then runs the new verifier on
 every waived module. A module that the record omits fails there, because the new
 verifier observes another fingerprint. A record that the new verifier does not
 observe fails for the same reason. So the restated set equals the measured
@@ -50,6 +55,14 @@ shows the exact text of each one.
 
 A waived module that passes at the new hold needs its waiver retired. That is not
 part of this change, and the command refuses it.
+
+## Going back
+
+A restated hold move is forward only. The reverse move loses the added findings,
+so the guard refuses its record, and a plain revert has no record. If the new
+verifier is wrong, move the hold forward to a repaired commit. If that cannot wait,
+switch to `encoder_verifier = "pinned"`: a mode switch may restate the ledger under
+its own rule.
 
 ## Write the change
 

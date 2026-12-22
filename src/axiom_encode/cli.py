@@ -6764,6 +6764,8 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
             )
         if requested_scope != "full":
             raise ValueError("--verifier-hold-restate requires --scope full")
+        if getattr(args, "verifier_commit", None) is None:
+            raise ValueError("--verifier-hold-restate requires --verifier-commit")
         needed = {
             _hold_restate.RECORD_PATH,
             _hold_restate.WORKFLOW_TOOLCHAIN_PATH,
@@ -6796,7 +6798,7 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
             _hold_restate.audit_hold_restate_issues(
                 root,
                 base_ledger=Path(protected_base_path).read_bytes(),
-                verifier_commit=getattr(args, "verifier_commit", None),
+                verifier_commit=args.verifier_commit,
             )
         )
     else:
@@ -30849,6 +30851,20 @@ def _guard_generated_change_issues(
         path for path in changed if _is_auxiliary_provenance_receipt_path(Path(path))
     ]
     if not protected and not changed_manifest_paths and not auxiliary_receipt_paths:
+        if _guard_change_needs_hold_restate(
+            repo_path, base_ref=base_ref, head_ref=head_ref, changed=changed
+        ):
+            _identity, hold_restate_issues = _guard_manifest_waiver_set_identity(
+                repo_path,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                changed=changed,
+                protected=protected,
+                roots=roots,
+                current_waiver_set_sha256=current_waiver_set_sha256,
+            )
+            if hold_restate_issues:
+                return hold_restate_issues
         if _replacement_receipt.enabled():
             # A change of only an old-layout owner, a program spec or another
             # unprotected file can still break an installed receipt's
@@ -34694,23 +34710,12 @@ def _retired_source_metadata_introduced_transitions(
     return transitions
 
 
-def _guard_verifier_hold_restate_issues(
-    repo_path: Path,
-    *,
-    base_ref: str | None,
-    head_ref: str | None,
-    changed: set[str],
-    current_waiver_set_sha256: str,
-) -> list[str] | None:
-    """Judge a ledger change that rides with a move of the held main verifier.
+def _guard_hold_restate_readers(
+    repo_path: Path, *, base_ref: str, head_ref: str | None
+) -> tuple[Callable[[str], bytes | None], Callable[[str], bytes | None]]:
+    """Read files of the base and of the head: Git objects, or the working file
+    when no head ref is given. An unreadable file raises RuntimeError."""
 
-    None means that the change does not move the hold, so another rule applies.
-    Every input comes from Git objects, or from the working file when no head
-    ref is given. An unreadable input raises RuntimeError.
-    """
-
-    if base_ref is None:
-        return None
     checkout = _hold_restate.checkout_reader(repo_path)
 
     def at_head(path: str) -> bytes | None:
@@ -34721,12 +34726,35 @@ def _guard_verifier_hold_restate_issues(
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"Cannot read {path}: {exc}") from exc
 
-    return _hold_restate.guard_hold_restate_issues(
-        at_base=lambda path: _guard_commit_file_bytes(repo_path, base_ref, path),
-        at_head=at_head,
-        changed=changed,
-        checkout_ledger_sha256=current_waiver_set_sha256,
-    )
+    return lambda path: _guard_commit_file_bytes(repo_path, base_ref, path), at_head
+
+
+def _guard_change_needs_hold_restate(
+    repo_path: Path,
+    *,
+    base_ref: str | None,
+    head_ref: str | None,
+    changed: Sequence[str],
+) -> bool:
+    """Return whether a change without RuleSpec files still needs the ledger rule.
+
+    That is a change of the restate record, or of the ledger together with a
+    move of the held main verifier.
+    """
+
+    if _hold_restate.RECORD_PATH in changed:
+        return True
+    if _validation_waivers.DEFAULT_WAIVER_PATH not in changed or base_ref is None:
+        return False
+    try:
+        return _hold_restate.moves_hold(
+            *_guard_hold_restate_readers(
+                repo_path, base_ref=base_ref, head_ref=head_ref
+            )
+        )
+    except RuntimeError:
+        # The ledger rule reads the same files again and reports the refusal.
+        return True
 
 
 def _guard_migration_waiver_transition_issues(
@@ -34866,12 +34894,14 @@ def _guard_manifest_waiver_set_identity(
         return current_waiver_set_sha256, []
 
     try:
-        hold_issues = _guard_verifier_hold_restate_issues(
-            repo_path,
-            base_ref=base_ref,
-            head_ref=head_ref,
+        at_base, at_head = _guard_hold_restate_readers(
+            repo_path, base_ref=base_ref, head_ref=head_ref
+        )
+        hold_issues = _hold_restate.guard_hold_restate_issues(
+            at_base=at_base,
+            at_head=at_head,
             changed=changed_set,
-            current_waiver_set_sha256=current_waiver_set_sha256,
+            checkout_ledger_sha256=current_waiver_set_sha256,
         )
         if hold_issues is not None:
             if hold_issues:

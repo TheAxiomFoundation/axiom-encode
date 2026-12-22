@@ -34,13 +34,16 @@ import argparse
 import hashlib
 import json
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.corpus_resolver import read_bounded_regular_file
+from axiom_encode.validation_waiver_migration import (
+    finding_difference,
+    toolchain_postimage,
+)
 from axiom_encode.validation_waiver_restate import (
     Restated,
     RestatePlan,
@@ -49,10 +52,12 @@ from axiom_encode.validation_waiver_restate import (
     _load_ledger,
     _write_all,
     fingerprint_canonical_outcome,
-    outcome_passed,
     rewrite_ledger,
 )
-from axiom_encode.validation_waivers import DEFAULT_WAIVER_PATH
+from axiom_encode.validation_waivers import (
+    DEFAULT_WAIVER_PATH,
+    WaiverTransitionError,
+)
 
 RECORD_PATH: Final = ".axiom/verifier-hold-restate.json"
 RECORD_SCHEMA: Final = "axiom-encode/verifier-hold-restate/v1"
@@ -70,8 +75,11 @@ CHANGED_PATHS: Final = frozenset(
         WORKFLOW_TOOLCHAIN_PATH,
         RECORD_PATH,
         ".github/workflows/repository-checks.yml",
+        ".github/workflows/repository-checks.yaml",
     }
 )
+
+Reader = Callable[[str], bytes | None]
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
@@ -121,10 +129,11 @@ def _workflow_table(raw: bytes | None) -> dict[str, Any] | None:
     import tomllib
 
     try:
-        table = tomllib.loads((raw or b"").decode("utf-8")).get("workflow_toolchain")
+        document = tomllib.loads((raw or b"").decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
-    return table if isinstance(table, dict) else None
+    table = document.get("workflow_toolchain")
+    return table if isinstance(table, dict) and len(document) == 1 else None
 
 
 def verifier_hold_move(
@@ -159,44 +168,32 @@ def record_bytes(record: Mapping[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-def _findings(outcome: Mapping[str, Any]) -> Counter[tuple[str, str]]:
-    found: Counter[tuple[str, str]] = Counter()
-    for name, result in outcome["validate"]["validators"].items():
-        found.update((name, issue) for issue in result["issues"])
-    return found
-
-
 def added_findings(
     path: str, base: Mapping[str, Any], head: Mapping[str, Any]
-) -> list[dict[str, str]]:
+) -> list[Mapping[str, str]]:
     """Return the findings that ``head`` adds; refuse any other difference."""
 
-    before, after = _findings(base), _findings(head)
-    lost = before - after
+    try:
+        added, lost = finding_difference(base, head, path=path)
+    except WaiverTransitionError as error:
+        raise RestateRefused(str(error)) from error
     if lost:
         raise RestateRefused(
             f"{path}: the new verifier no longer reports a finding that the "
-            f"waiver covers: {min(lost)[1]}"
+            f"waiver covers: {lost[0]['finding']}"
         )
-    added = after - before
     if not added:
         raise RestateRefused(f"{path}: the new verifier adds no finding")
     if base["companion"] != head["companion"]:
         raise RestateRefused(f"{path}: the companion test result differs")
     for name, result in head["validate"]["validators"].items():
-        # The error of a validator repeats one of its findings, or it is text
-        # of its own, which must then be the approved text.
         approved = base["validate"]["validators"].get(name, {}).get("error")
-        if result["error"] != approved and result["error"] not in result["issues"]:
+        if result["error"] not in (None, approved, *result["issues"]):
+            # A validator that stopped on an error of its own did not measure.
             raise RestateRefused(
                 f"{path}: the error of validator {name} is no finding of it"
             )
-    if set(base["validate"]["validators"]) - set(head["validate"]["validators"]):
-        raise RestateRefused(f"{path}: a failing validator is gone")
-    return [
-        {"validator": name, "finding": finding}
-        for name, finding in sorted(added.elements())
-    ]
+    return list(added)
 
 
 def restated_ledger(
@@ -221,28 +218,6 @@ def _replace_once(raw: bytes, key: str, old: str, new: str) -> bytes:
     )
 
 
-def _restated_toolchain(
-    toolchain: bytes, *, base_ledger: bytes, head_ledger: bytes
-) -> bytes:
-    return _replace_once(
-        toolchain,
-        "validation_waiver_set_sha256",
-        hashlib.sha256(base_ledger).hexdigest(),
-        hashlib.sha256(head_ledger).hexdigest(),
-    )
-
-
-def toolchain_restates_digest(
-    base: bytes, head: bytes, *, base_ledger: bytes, head_ledger: bytes
-) -> bool:
-    try:
-        return head == _restated_toolchain(
-            base, base_ledger=base_ledger, head_ledger=head_ledger
-        )
-    except RestateRefused:
-        return False
-
-
 def _checked_module(raw: object) -> Mapping[str, Any]:
     if not isinstance(raw, dict) or set(raw) != _MODULE_KEYS:
         raise RestateRefused(f"a module entry must hold {sorted(_MODULE_KEYS)}")
@@ -264,8 +239,6 @@ def _checked_module(raw: object) -> Mapping[str, Any]:
             raise RestateRefused(
                 f"{path}: the {side} outcome does not hash to its fingerprint"
             )
-        if outcome_passed(outcome) or outcome["validate"]["passed"]:
-            raise RestateRefused(f"{path}: the {side} outcome is no failure")
     if raw["added_findings"] != added_findings(
         path, raw["base"]["outcome"], raw["head"]["outcome"]
     ):
@@ -310,7 +283,7 @@ def hold_restate_issues(
     head_ledger: bytes,
     holds: tuple[str, str] | None,
     head_hold: str | None = None,
-    read_sides: Iterable[Callable[[str], bytes | None]],
+    read_sides: Iterable[Reader],
 ) -> list[ValidationIssue]:
     """Return why a ledger change is not the restate that its record proves.
 
@@ -376,18 +349,26 @@ def hold_restate_issues(
     return []
 
 
+def _moved_holds(at_base: Reader, at_head: Reader) -> tuple[str, str] | None:
+    return verifier_hold_move(
+        at_base(WORKFLOW_TOOLCHAIN_PATH), at_head(WORKFLOW_TOOLCHAIN_PATH)
+    )
+
+
+def moves_hold(at_base: Reader, at_head: Reader) -> bool:
+    return _moved_holds(at_base, at_head) is not None
+
+
 def guard_hold_restate_issues(
     *,
-    at_base: Callable[[str], bytes | None],
-    at_head: Callable[[str], bytes | None],
+    at_base: Reader,
+    at_head: Reader,
     changed: Iterable[str],
     checkout_ledger_sha256: str,
 ) -> list[ValidationIssue] | None:
     """Judge a guarded ledger change; None when it does not move the hold."""
 
-    holds = verifier_hold_move(
-        at_base(WORKFLOW_TOOLCHAIN_PATH), at_head(WORKFLOW_TOOLCHAIN_PATH)
-    )
+    holds = _moved_holds(at_base, at_head)
     if holds is None:
         return None
     ledgers = {
@@ -396,6 +377,12 @@ def guard_hold_restate_issues(
     }
     other = sorted(set(changed) - CHANGED_PATHS)
     head_digest = hashlib.sha256(ledgers["head_ledger"]).hexdigest()
+    try:
+        expected_toolchain = toolchain_postimage(
+            at_base(TOOLCHAIN_PATH) or b"", ledgers["head_ledger"]
+        )
+    except WaiverTransitionError as error:
+        return [_refusal(str(error))]
     problems = {
         # The digest that the guard uses comes from the checkout. The Git
         # change must authorize that same ledger.
@@ -404,11 +391,7 @@ def guard_hold_restate_issues(
         ),
         "the change cannot also change " + ", ".join(other): bool(other),
         f"{TOOLCHAIN_PATH} may change only its ledger digest": (
-            not toolchain_restates_digest(
-                at_base(TOOLCHAIN_PATH) or b"",
-                at_head(TOOLCHAIN_PATH) or b"",
-                **ledgers,
-            )
+            at_head(TOOLCHAIN_PATH) != expected_toolchain
         ),
     }
     issues = [_refusal(text) for text, found in problems.items() if found]
@@ -427,7 +410,7 @@ def record_without_restate() -> ValidationIssue:
     )
 
 
-def checkout_reader(root: Path) -> Callable[[str], bytes | None]:
+def checkout_reader(root: Path) -> Reader:
     def read(path: str) -> bytes | None:
         target = root / path
         if not target.exists() and not target.is_symlink():
@@ -440,15 +423,14 @@ def checkout_reader(root: Path) -> Callable[[str], bytes | None]:
 
 
 def audit_hold_restate_issues(
-    root: Path, *, base_ledger: bytes, verifier_commit: str | None
+    root: Path, *, base_ledger: bytes, verifier_commit: object
 ) -> list[ValidationIssue]:
     """Check the record against the head checkout, for the waiver audit."""
 
     read = checkout_reader(root)
-    hold = (_workflow_table(read(WORKFLOW_TOOLCHAIN_PATH)) or {}).get(
-        "encoder_verifier_hold"
-    )
-    if verifier_commit is not None and verifier_commit != hold:
+    table = _workflow_table(read(WORKFLOW_TOOLCHAIN_PATH)) or {}
+    hold = table.get("encoder_verifier_hold")
+    if table.get("encoder_verifier") != "main" or verifier_commit != hold:
         return [_refusal("the running verifier is not the held verifier of the change")]
     return hold_restate_issues(
         read(RECORD_PATH),
@@ -579,11 +561,7 @@ def build_hold_restate(
         raise RestateRefused(issues[0])
     return {
         DEFAULT_WAIVER_PATH: head_ledger,
-        TOOLCHAIN_PATH: _restated_toolchain(
-            read(TOOLCHAIN_PATH) or b"",
-            base_ledger=ledger_raw,
-            head_ledger=head_ledger,
-        ),
+        TOOLCHAIN_PATH: toolchain_postimage(read(TOOLCHAIN_PATH) or b"", head_ledger),
         WORKFLOW_TOOLCHAIN_PATH: workflow,
         RECORD_PATH: record,
     }

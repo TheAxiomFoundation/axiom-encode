@@ -15,7 +15,10 @@ import pytest
 
 from axiom_encode import cli
 from axiom_encode import validation_waiver_hold_restate as hold
-from axiom_encode.validation_waiver_restate import RestateRefused
+from axiom_encode.validation_waiver_restate import (
+    RestateRefused,
+    fingerprint_canonical_outcome,
+)
 from axiom_encode.validation_waivers import canonicalize_outcome, fingerprint_outcome
 
 OLD, NEW = "1" * 40, "2" * 40
@@ -170,7 +173,7 @@ class Case:
             ).hexdigest(),
         )
 
-    def audit_issues(self, *, verifier_commit: str | None = NEW) -> list[str]:
+    def audit_issues(self, *, verifier_commit: str = NEW) -> list[str]:
         return hold.audit_hold_restate_issues(
             self.root, base_ledger=self.base_ledger, verifier_commit=verifier_commit
         )
@@ -205,7 +208,6 @@ def test_the_measured_difference_is_restated_and_admitted(case, head, capsys):
     # The manifests keep the identity of the protected-base ledger.
     assert case.guard(head=head) == (hashlib.sha256(case.base_ledger).hexdigest(), [])
     assert case.audit_issues() == []
-    assert case.audit_issues(verifier_commit=None) == []
 
 
 def test_the_change_may_adopt_the_shared_workflow(case):
@@ -356,15 +358,63 @@ def test_only_added_findings_count_as_a_difference():
             hold.added_findings(MODULE, base, row["outcome"])
     twice = _row(MODULE, [KNOWN, FOUND, FOUND])["outcome"]
     assert len(hold.added_findings(MODULE, base, twice)) == 2
-    gone = copy.deepcopy(_row(MODULE, [KNOWN, FOUND])["outcome"])
-    base["validate"]["validators"]["zz"] = {"error": "e", "issues": []}
-    with pytest.raises(RestateRefused, match="a failing validator is gone"):
-        hold.added_findings(MODULE, base, gone)
+
+
+def _validator(error: str | None, *issues: str) -> dict:
+    return {"error": error, "issues": sorted(issues)}
+
+
+def test_the_own_error_text_of_a_validator_is_a_finding():
+    base = _row(MODULE, [KNOWN])["outcome"]
+    own = _validator("engine: crashed", "x")
+    base["validate"]["validators"]["compile"] = own
+    for compiled, message in (
+        # The approved error text is gone behind a new one.
+        (_validator("new", "new", "x"), "no longer reports a finding"),
+        (_validator(None, "new", "x"), "no longer reports a finding"),
+        # The new verifier stops on another error of its own.
+        (_validator("engine: other", "engine: crashed", "x"), "is no finding of it"),
+    ):
+        head = copy.deepcopy(base)
+        head["validate"]["validators"]["compile"] = compiled
+        with pytest.raises(RestateRefused, match=message):
+            hold.added_findings(MODULE, base, head)
+    head = copy.deepcopy(base)
+    head["validate"]["validators"]["compile"] = _validator(
+        "engine: crashed", "new", "x"
+    )
+    assert hold.added_findings(MODULE, base, head) == [
+        {"validator": "compile", "finding": "new"}
+    ]
+    # A validator that fails without a finding cannot be measured.
+    head["validate"]["validators"]["proof"] = _validator(None)
+    with pytest.raises(RestateRefused, match="with no error and no finding"):
+        hold.added_findings(MODULE, base, head)
+    # The whole failing validator is gone.
+    with pytest.raises(RestateRefused, match="no longer reports a finding"):
+        hold.added_findings(MODULE, base, _row(MODULE, [KNOWN, FOUND])["outcome"])
+
+
+def test_a_module_that_failed_only_its_companion_test_can_gain_a_finding(tmp_path):
+    def row(issues):
+        row = _row(SECOND, issues)
+        failure = {"case": "c", "file": "other.test.yaml", "message": "m"}
+        row["outcome"]["companion"] |= {"passed": False, "failures": [failure]}
+        row["passed"] = False
+        row["fingerprint"] = fingerprint_canonical_outcome(row["outcome"])
+        return row
+
+    first = _row(MODULE, [KNOWN])
+    case = Case(tmp_path, [first, row([])], [first, row([FOUND])]).build()
+    assert case.guard()[1] == [] == case.audit_issues()
+    case.after[1]["outcome"]["companion"]["failures"][0]["message"] = "other"
+    with pytest.raises(RestateRefused, match="no longer reports a finding"):
+        hold.added_findings(SECOND, case.before[1]["outcome"], case.after[1]["outcome"])
 
 
 def test_a_module_that_passes_at_the_new_hold_is_no_restate(case):
     _swap_head(case, _row(MODULE, []), [])
-    case.assert_refused("the head outcome is no failure")
+    case.assert_refused("no longer reports a finding")
 
 
 def _edit(record: dict, change: str) -> dict:
@@ -481,6 +531,89 @@ def test_the_guard_judges_the_ledger_of_the_checkout(case):
 def test_the_audit_refuses_a_verifier_that_the_change_does_not_hold(case):
     (issue,) = case.audit_issues(verifier_commit=OLD)
     assert "the running verifier is not the held verifier" in issue
+    case.write(hold.WORKFLOW_TOOLCHAIN_PATH, _workflow(NEW, mode="pinned"))
+    (issue,) = case.audit_issues()
+    assert "the running verifier is not the held verifier" in issue
+
+
+@pytest.mark.parametrize("verifier", ["main", None, NEW])
+def test_the_audit_refuses_an_invalid_base_verifier(case, verifier):
+    # The audit does not see the protected hold, so it checks the form.
+    record = case.record()
+    record["modules"][0]["base"]["verifier"] = verifier
+    case.set_record(record)
+    (issue,) = case.audit_issues()
+    assert "the base verifier is invalid" in issue
+
+
+# The guard entry point --------------------------------------------------------
+
+
+def _guard_entry(case: Case, *, all_files: bool) -> list[str]:
+    case.commit()
+    ledger = hashlib.sha256(case.read(hold.DEFAULT_WAIVER_PATH)).hexdigest()
+    with (
+        patch.object(cli, "load_rulespec_toolchain"),
+        patch.object(cli, "load_rulespec_local_corpus_release"),
+        patch.object(cli, "verify_rulespec_validation_waiver_set", return_value=ledger),
+    ):
+        return cli._guard_generated_change_issues(
+            case.root, corpus_path=case.tmp, base_ref=case.base, all_files=all_files
+        )
+
+
+def test_the_guard_applies_the_rule_in_both_modes(case):
+    # Without --all, a change without RuleSpec files is otherwise not judged.
+    assert _guard_entry(case, all_files=False) == []
+    case.write(hold.RECORD_PATH, b"garbage")
+    for all_files in (False, True):
+        (issue,) = _guard_entry(case, all_files=all_files)
+        assert "is not JSON" in issue
+    (case.root / hold.RECORD_PATH).unlink()
+    for all_files in (False, True):
+        (issue,) = _guard_entry(case, all_files=all_files)
+        assert f"needs {hold.RECORD_PATH}" in issue
+
+
+def test_the_guard_leaves_a_ledger_change_without_a_hold_move_to_the_other_rules(
+    tmp_path,
+):
+    case = Case(tmp_path)
+    case.set_ledger(_ledger(case.after))
+    assert _guard_entry(case, all_files=False) == []
+    case.write(hold.WORKFLOW_TOOLCHAIN_PATH, _workflow(NEW))
+    (issue,) = _guard_entry(case, all_files=False)
+    assert f"needs {hold.RECORD_PATH}" in issue
+
+
+def test_an_unreadable_hold_is_a_refusal_in_diff_mode(case, monkeypatch):
+    def unreadable(*_args):
+        raise RuntimeError("refused query")
+
+    (case.root / hold.RECORD_PATH).unlink()
+    monkeypatch.setattr(cli, "_guard_commit_file_bytes", unreadable)
+    (issue,) = _guard_entry(case, all_files=False)
+    assert "cannot read the kind of ledger change: refused query" in issue
+
+
+def test_a_hold_move_carries_no_retirement_and_no_repaired_module(case):
+    # Each of the two is legal alone. Together, the record cannot show which
+    # change removed the finding.
+    case.set_ledger(_ledger(case.after[:1]))
+    case.write(SECOND, b"format: rulespec/v1\n# repaired\n")
+    case.assert_refused("with exactly the fingerprints", by_audit=False)
+    case.assert_refused(f"cannot also change {SECOND}", by_audit=False)
+
+
+def test_no_record_rides_with_a_migration_receipt(case):
+    with patch.object(
+        cli, "_guard_migration_waiver_transition_issues", return_value=[]
+    ):
+        case.assert_refused(
+            "in a change that moves encoder_verifier_hold", by_audit=False
+        )
+        (case.root / hold.RECORD_PATH).unlink()
+        assert case.guard()[1] == []
 
 
 # What counts as a move of the hold ------------------------------------------
@@ -490,6 +623,7 @@ def test_the_audit_refuses_a_verifier_that_the_change_does_not_hold(case):
     ("base", "head"),
     [
         (_workflow(OLD), _workflow(OLD)),
+        (_workflow(OLD, mode="pinned"), _workflow(NEW, mode="pinned")),
         (_workflow(OLD, mode="pinned"), _workflow(NEW)),
         (_workflow(OLD), _workflow(NEW, mode="pinned")),
         (_workflow(OLD), _workflow(NEW, engine="f")),
@@ -501,6 +635,7 @@ def test_the_audit_refuses_a_verifier_that_the_change_does_not_hold(case):
         (_workflow(OLD), None),
         (_workflow(OLD), b"\xff"),
         (_workflow(OLD), b"workflow_toolchain = 1\n"),
+        (_workflow(OLD), _workflow(NEW) + b"[other]\nx = 1\n"),
     ],
 )
 def test_only_a_hold_that_moves_alone_is_a_move(base, head):
@@ -623,7 +758,8 @@ def _audit(case: Case, observed: list[dict], *, changed=FILES, **change) -> int:
     args = _audit_args(
         case.root, base_file, changed_file, _bound_corpus(case.tmp, case.root)
     )
-    for key, value in ({"verifier_hold_restate": True} | change).items():
+    defaults = {"verifier_hold_restate": True, "verifier_commit": NEW}
+    for key, value in (defaults | change).items():
         setattr(args, key, value)
     with (
         patch.object(
@@ -673,6 +809,8 @@ def test_the_shadow_selection_does_not_judge_a_hold_restate(case, capsys):
 def test_the_audit_flag_needs_the_full_scope_and_the_files(case):
     with pytest.raises(ValueError, match="requires --scope full"):
         _audit(case, case.after, scope="incremental")
+    with pytest.raises(ValueError, match="requires --verifier-commit"):
+        _audit(case, case.after, verifier_commit=None)
     with pytest.raises(ValueError, match="cannot be used with --verifier-restate"):
         _audit(case, case.after, verifier_restate=True)
     for missing in (FILES[0], FILES[2], FILES[3]):
