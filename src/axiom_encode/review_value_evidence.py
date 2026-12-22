@@ -23,13 +23,14 @@ source requires (Y). The executor says what the module does give:
     The module gives X in both cases, and X differs from Y in at least one.
     This proves what the module does. It does not prove that Y is right.
 ``refuted``
-    The output is the one rule that the text of the issue names. The module
+    The output is the one rule that the text of the issue names, and the text
+    names no input other than the one that differs. The module
     gives Y in both cases, the two Y differ from each other, and X differs from
     Y in at least one. This proves that the claim, as the second call restated
     it, describes the module wrongly at these two points. It proves nothing
     about other points, and it cannot show that the restatement is faithful:
-    a wrong X or Y in it looks the same. An issue that makes a further claim is
-    never ``refuted``, and neither is a claim about a rule seen through another
+    a wrong X, Y or fixed input in it looks the same. An issue that the second
+    call marks as making a further claim is never ``refuted``, and neither is a claim about a rule seen through another
     output: a later step can hide a wrong value, or never read it.
 ``unverifiable``
     Everything else, with the reason. Doubt always ends here.
@@ -568,29 +569,49 @@ def _local_rule_kinds(rulespec_content: str) -> dict[str, str]:
     }
 
 
-def _names(text: str, name: str, *, prose_counts: bool) -> bool:
-    """Whether ``text`` names a rule.
+def _names_exactly(text: str, name: str) -> bool:
+    """Whether ``text`` surely names this rule.
 
-    A name of one plain word, such as ``result``, is also a word of prose. It
-    counts as the name of another rule, but it names the disputed rule only in
-    backticks: each doubt stands in the way of a refutation.
+    A name of one plain word, such as ``result``, is also a word of prose, so
+    it counts in backticks only.
     """
 
     if f"`{name}`" in text:
         return True
-    if "_" not in name and not prose_counts:
-        return False
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+    return "_" in name and bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text))
 
 
-def _check_issue_names_only(issue: str, rule: str, others: Iterable[str]) -> None:
-    """The reviewer's own words, not the restatement, say which rule is wrong."""
+def _may_name(text: str, name: str) -> bool:
+    """Whether ``text`` may name this rule or input, also as words of prose:
+    ``blind_deduction`` as "Blind deductions" or "blind-deduction"."""
 
-    if not _names(issue, rule, prose_counts=False):
+    words = r"[\s_-]+".join(re.escape(word) for word in name.split("_") if word)
+    return re.search(rf"(?<!\w){words}(?:e?s)?(?!\w)", text, re.IGNORECASE) is not None
+
+
+def _check_issue_fits_claim(
+    issue: str,
+    rule: str,
+    condition: str,
+    *,
+    rules: Iterable[str],
+    inputs: Iterable[str],
+) -> None:
+    """The reviewer's own words must be about this rule and this input.
+
+    The second call wrote the claim, and it may have moved to a later rule or
+    to another input, where the module is right. Each doubt stands in the way
+    of a refutation.
+    """
+
+    if not _names_exactly(issue, rule):
         raise _Unverifiable("issue_does_not_name_the_rule", rule)
-    for other in sorted(set(others) - {rule}):
-        if _names(issue, other, prose_counts=True):
+    for other in sorted(set(rules) - {rule}):
+        if _may_name(issue, other):
             raise _Unverifiable("issue_names_another_rule", other)
+    for other in sorted(set(inputs) - {condition}):
+        if _may_name(issue, other):
+            raise _Unverifiable("issue_names_another_input", other)
 
 
 def verify_claim(
@@ -636,8 +657,9 @@ def verify_claim(
             raise _Unverifiable("output_does_not_read_rule", rule)
         output_id = str(item.get("id") or output)
         target = output_id.split("#", 1)[0] if "#" in output_id else None
+        known = _program_inputs(program)
         condition, shared, unread = _case_inputs(
-            claim, reads, known=_program_inputs(program), target=target
+            claim, reads, known=known, target=target
         )
         if unread:
             record["inputs_left_out"] = unread
@@ -712,7 +734,9 @@ def verify_claim(
             raise _Unverifiable("pair_does_not_discriminate")
         if output != rule:
             raise _Unverifiable("rule_is_not_the_output")
-        _check_issue_names_only(issue, rule, kinds.keys() | reads.rules)
+        _check_issue_fits_claim(
+            issue, rule, condition, rules=kinds.keys() | reads.rules, inputs=known
+        )
         if claim["other_claims"]:
             raise _Unverifiable("issue_makes_another_claim")
         record["result"] = REFUTED

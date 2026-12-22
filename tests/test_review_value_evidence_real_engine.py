@@ -217,6 +217,47 @@ def test_a_restatement_that_names_the_later_rule_is_not_refuted(judge):
     assert record["reason"] == "issue_does_not_name_the_rule", record
 
 
+@pytest.mark.parametrize(
+    ("formula", "issue"),
+    [
+        (
+            "if blind: earned_income - amount else: "
+            "(if elderly: earned_income + 1 else: earned_income)",
+            "`result` adds $1 when `elderly` holds.",
+        ),
+        (
+            "earned_income - deduction",
+            "`result` has no $50 reduction for an elderly person.",
+        ),
+    ],
+    ids=["another-branch", "never-read"],
+)
+def test_a_pair_on_another_input_than_the_issue_is_not_refuted(judge, formula, issue):
+    module = (
+        DOWNSTREAM.replace("FORMULA", formula)
+        + """- name: senior_flag
+  kind: derived
+  entity: Person
+  dtype: Judgment
+  period: Month
+  source: Synthetic source
+  versions: [{effective_from: '2026-01-01', formula: 'elderly'}]
+"""
+    )
+    record = judge(
+        _claim(
+            [(True, 400, 350), (False, 400, 400)],
+            rule="result",
+            output="result",
+            inputs={"earned_income": 400, "elderly": False},
+        ),
+        issue=issue,
+        module=module,
+    )
+    assert [float(value) for value in record["actual"]] == [350, 400]
+    assert record["reason"] == "issue_names_another_input", record
+
+
 MISREAD = [(True, 400.5, 350.5), (False, 400.5, 400.5)]
 
 

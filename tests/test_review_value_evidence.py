@@ -352,6 +352,12 @@ def test_a_rule_seen_through_another_output_is_never_refuted(rule):
             "issue_names_another_rule",
         ),
         ("countable_income and `may_deduct` differ.", "issue_names_another_rule"),
+        # The same rule in words of prose.
+        ("Blind deduction has no cap in countable_income.", "issue_names_another_rule"),
+        ("countable_income: no cap on blind-deductions.", "issue_names_another_rule"),
+        # The pair varies ``blind``, but the issue is about another input.
+        ("countable_income ignores `earned_income`.", "issue_names_another_input"),
+        ("countable_income is wrong on Earned Income.", "issue_names_another_input"),
     ],
 )
 def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason):
@@ -362,17 +368,32 @@ def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason)
     assert _verify(defect, issue=issue)["result"] == evidence.CONFIRMED
 
 
-def test_a_rule_named_like_a_word_of_prose():
-    """``result`` in prose may be another rule, and is not the disputed one."""
+@pytest.mark.parametrize(
+    ("issue", "rule", "fits"),
+    [
+        ("`result` has no cap.", "result", True),
+        ("The result has no cap.", "result", False),
+        ("tax_due has no cap.", "tax_due", True),
+        ("tax_due is wrong as a result.", "tax_due", False),
+        ("tax_due gives wrong Results.", "tax_due", False),
+        ("tax_due ignores the elderly.", "tax_due", False),
+    ],
+)
+def test_a_name_that_is_a_word_of_prose_never_helps_a_refutation(issue, rule, fits):
+    def check():
+        evidence._check_issue_fits_claim(
+            issue,
+            rule,
+            "blind",
+            rules=["result", "tax_due"],
+            inputs=["blind", "elderly"],
+        )
 
-    check = evidence._check_issue_names_only
-    check("`result` has no cap.", "result", ["result", "deduction_cap"])
-    for issue, rule in (
-        ("The result has no cap.", "result"),
-        ("tax_due is wrong as a result.", "tax_due"),
-    ):
+    if fits:
+        check()
+    else:
         with pytest.raises(evidence._Unverifiable):
-            check(issue, rule, ["result", "tax_due"])
+            check()
 
 
 def test_a_date_output_is_not_judged():
@@ -595,6 +616,21 @@ def test_two_rules_of_one_name_are_unverifiable():
     twin["id"] = "us:policies/other/module#blind_deduction"
     payload["program"]["derived"].append(twin)
     assert _reason(_claim(), payload=payload) == "ambiguous_name"
+
+
+def test_an_issue_that_names_an_imported_rule_is_not_refuted():
+    """``MODULE`` does not declare the rule; the output reads it."""
+
+    payload = _payload()
+    base = _item("base_income", _input("earned_income"))
+    base["id"] = "us:policies/other/module#base_income"
+    derived = payload["program"]["derived"]
+    derived.append(base)
+    formula = {"kind": "derived", "name": "base_income"}
+    derived[1]["versions"][0]["expr"]["left"] = formula
+    issue = "countable_income drops the base income."
+    assert _reason(_claim(), issue=issue, payload=payload) == "issue_names_another_rule"
+    assert _verify(_claim(), payload=payload)["result"] == evidence.REFUTED
 
 
 def test_an_output_of_an_imported_module_is_unverifiable():
