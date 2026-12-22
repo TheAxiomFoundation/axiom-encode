@@ -1,3 +1,7 @@
+## 0.2.2501
+
+- Check encoder sessions before public telemetry uploads (#2797)
+
 ## 0.2.2500
 
 - Admit a proven waiver restate when the held main verifier moves (#2794)
