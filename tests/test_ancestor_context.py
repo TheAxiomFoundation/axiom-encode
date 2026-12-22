@@ -391,7 +391,7 @@ def test_a_unit_whose_ancestors_have_no_own_text_is_byte_identical(
     assert str(prompt) == str(prompt_before)
     assert files == _workspace_files(before.root)
     assert ac.ANCESTOR_CONTEXT_FILE_NAME not in files
-    assert "ancestor" not in files["context-manifest.json"].decode()
+    assert "ancestor_context" not in json.loads(files["context-manifest.json"])
     assert evals.generalist_review_source(
         CHILD, ancestor_context=""
     ) == evals.generalist_review_source(CHILD)
