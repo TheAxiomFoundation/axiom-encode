@@ -74,6 +74,7 @@ def _entry(output):
         # Spellings that no reader reads and that are not the module's target.
         [_entry(f"{MODULE}/block-1.yaml#x")],
         [_entry(f"{MODULE}/Block-1#x")],
+        [_entry(f"{MODULE}/block\u20131#x")],
         [_entry(f"{MODULE}/block-1.foo#x")],
         [_entry(MODULE + "#x")],  # the parent page
         ["not a mapping"],
@@ -128,6 +129,9 @@ def test_a_module_with_a_rule_is_unchanged():
             "uk:statutes/ukpga/1992/4/8#claimant_condition",
         ),
         ("us/statute/42/1437c\u20131", "us:statutes/42/1437c\u20131/b#plan"),
+        ("us/statute/42/1437c\u20131", "us:statutes/42/1437c-1/b#plan"),
+        ("us-nc/statute/105/105-153.5", "us-nc:statutes/105/105-153.5/b#other"),
+        ("us-nc/statute/105/105-153.5", "us-nc:statutes/105/105-153/5/b#other"),
         ("us/regulation/7/273/6/g", "us:regulations/7-cfr/273/6/g#entry"),
         ("us/regulation/7/273/6/g", "us:regulations/7-cfr/273/6/g/1#entry"),
     ],
@@ -148,6 +152,7 @@ def test_each_spelling_of_the_own_unit_is_the_own_unit(citation, output):
         ("us/statute/26/24/c", "us:statutes/26/24/C#x"),
         ("us/statute/26/24/c", "us:statutes/26/24#x"),
         ("us/regulation/7/273/9", "us:regulations/7-cfr/273.9#x"),
+        ("us/regulation/7/273/9", "us:regulations/7\u2013cfr/273/9#x"),
     ],
 )
 def test_another_unit_or_an_unread_spelling_is_refused(citation, output):

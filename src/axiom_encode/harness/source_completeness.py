@@ -13081,12 +13081,17 @@ CHECK_DEFERRAL_REASON_IMPRECISE = declare_check(
 def _own_unit_targets(corpus_citation_path: str) -> tuple[str, ...]:
     """The exact RuleSpec targets that name this source unit.
 
-    The deferral anchors, and the module path that the encoder writes. The two
-    differ for a dotted state leaf (`.../9041.5` is written at `.../9041/5`)
-    and for a UK section path.
+    Three spellings: the deferral anchors; the citation's own segments, for a
+    landed leaf that is not split (`105-153.5`) or keeps its en dash; and the
+    module path that the encoder writes, for a dotted regulation leaf
+    (`.../9041.5` is written at `.../9041/5`) and a UK section path.
     """
 
     targets = list(_deferral_anchor_bases(corpus_citation_path))
+    root = targets[0].partition("/")[0]
+    literal = "/".join(corpus_citation_path.strip("/").split("/")[2:])
+    if literal:
+        targets.append(f"{root}/{literal}")
     try:
         path = citation_rulespec_path(corpus_citation_path)
     except ValueError:
@@ -13104,7 +13109,7 @@ def _no_rule_foreign_deferral_issues(
 
     The caller calls this when `_deferred_coverage` read no entry. An entry
     names the own unit only at an exact target of the unit or below it: another
-    case, a file suffix or a longer leaf is another target. A module with a
+    case or dash, a file suffix or a longer leaf is another target. A module with a
     rule is left as before: its own rules answer for the unit's text.
     """
 
@@ -13117,10 +13122,7 @@ def _no_rule_foreign_deferral_issues(
         output = record.get("output") if isinstance(record, dict) else None
         if not isinstance(output, str):
             continue
-        named = "/".join(
-            normalize_rulespec_path_segment(part)
-            for part in output.strip().partition("#")[0].split("/")
-        )
+        named = output.strip().partition("#")[0]
         if any(named == own or named.startswith(f"{own}/") for own in own_targets):
             return []
     return [
