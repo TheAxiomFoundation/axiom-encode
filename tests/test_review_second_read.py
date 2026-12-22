@@ -300,6 +300,7 @@ def test_a_duty_must_be_in_the_source_and_in_the_module(duty, code):
             "The worker sends it.",
         ),
         ("Notices of action\n\nThe worker sends it.", "The worker sends it."),
+        ("By Form EBT The worker sends it today.", "The worker sends it today."),
         ("Ineligible in Case 35.\n\nThe worker sends it.", "The worker sends it."),
         ("Go by part b. The worker sends it today.", "The worker sends it today."),
         ("It is so. the worker sends it today.", "the worker sends it today."),
