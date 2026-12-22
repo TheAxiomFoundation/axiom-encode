@@ -294,7 +294,7 @@ def metadata_start_dates(
             dates.append((name, parsed))
     for name in STATED_DATE_NOTE_FIELDS:
         value = metadata.get(name)
-        if isinstance(value, str) and text_prints_any_date(value):
+        if isinstance(value, str) and _note_prints_any_date(value):
             unreadable.append(name)
         elif value is not None and not isinstance(value, str):
             unreadable.append(name)
@@ -714,6 +714,33 @@ _METADATA_DATE = re.compile(
 )
 
 
+# A section number that looks like a year ("section 2015(d)", "section 2015 of
+# this title", "section 2024 of the Social Security Act"), in this form only:
+# "section", the number, then a subsection letter ("(d)", "(aa)") without a space
+# in front, or "of this title", or "of the <Name> Act", with no blank line
+# between the parts. "section 2015" alone, "section 2015 (as amended)" and "in
+# this section 2015" stay a year.
+_SPACE = r"(?:(?!\n\s*\n)\s)+"
+_SECTION_NUMBER_YEAR = re.compile(
+    r"(?<![\w-])(?<!\b(?i:this)\s)(?<!\b(?i:that)\s)(?<!\b(?i:such)\s)"
+    r"(?<!\b(?i:each)\s)"
+    rf"[Ss]ection{_SPACE}(?P<year>(?:19|20)\d{{2}})"
+    r"(?:\((?P<letter>[a-z])(?P=letter)?\)"
+    rf"|{_SPACE}of{_SPACE}this{_SPACE}title\b"
+    rf"|{_SPACE}of{_SPACE}the{_SPACE}[A-Z][\w'\u2019-]*,?{_SPACE}"
+    rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*),?{_SPACE}){{0,8}}?Act\b)"
+)
+
+
+def _without_section_numbers(text: str) -> str:
+    """``text`` with each year that is a section number blanked."""
+
+    spans = [match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)]
+    for start, end in reversed(spans):
+        text = text[:start] + "#" * (end - start) + text[end:]
+    return text
+
+
 def text_prints_any_date(text: str) -> bool:
     """Whether ``text`` prints anything that reads as a calendar date or year.
 
@@ -722,8 +749,17 @@ def text_prints_any_date(text: str) -> bool:
     bare year and a numeric date with a two-digit year (``07-17-26``), which
     in metadata are identifiers. Such a unit text is not date-silent: it bars
     the snapshot. The year of an Act's name or of a public law citation is a
-    year like any other.
+    year like any other; a section number in the form of
+    :func:`_without_section_numbers` is not read.
     """
+
+    return _legacy_text_prints_any_date(
+        _without_section_numbers(text)
+    ) or metadata_text_prints_date(text)
+
+
+def _note_prints_any_date(text: str) -> bool:
+    """:func:`text_prints_any_date` for a metadata note: a section number counts."""
 
     return _legacy_text_prints_any_date(text) or metadata_text_prints_date(text)
 

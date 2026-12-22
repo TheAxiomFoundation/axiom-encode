@@ -542,6 +542,15 @@ Known limits of the rule:
   stands in front, so it does not bar the snapshot. In 59 corpus rows it is the
   only date form.
 
+One form of a year in the unit text is not read (`_SECTION_NUMBER_YEAR`): a
+section number, which is `section`, the number, then a letter label without a
+space in front (`section 2015(d)`, `section 2020(aa)`), `of this title`, or
+`of the <Name> Act`, with no blank line between the parts. `section 2015`
+alone, `section 2015 (as amended)`, `section 2024(FY)`, `this section 2015(d)`
+and `sections 2014 and 2015` stay years, and in a metadata note every year
+counts. A text that labels a yearly table in the same form (`SNAP section
+2026(a) rates`) is read as a section number.
+
 Run the tests of this rule with
 `uv run --offline --python 3.13 --extra dev python -m pytest -q tests/test_start_date_basis.py`
 (the worktree `.venv` has no pytest; `--extra dev` installs it from the
