@@ -281,6 +281,24 @@ under 6,750,208. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
+### Imports bound by identity
+
+The replay binds each named import (`<module>#<rule>`) to its context module
+with that module's bytes, digest and canonical target, as the CI validator
+does. Two checks evaluate an imported Judgment through these bindings:
+`tests/boundary-unexercised` for a reviewed text, and
+`tests/formula-branch-unwitnessed` for any text. Other checks read the imported
+module's inputs and rounding rules through them. Before the replay had the
+bindings, it could report such a finding where CI did not. No fixture's result
+changed for that reason. An import of a whole module binds nothing, here or in
+production.
+
+`local-usda-snap-fy2027-cola-asset-limit-existence-20261222` holds page 7 of
+USDA's fiscal year 2027 SNAP memo. The text says "at least one member", and the
+answer is a count in the imported statute module (`docs/reviewed-existence-rows.md`).
+Its `fixture.json` records two changes to the encoder's refused candidate: a named
+import and an import proof.
+
 ## Public fixtures and the private held-out set
 
 The repository contains public, visible fixtures. Keep held-out cases and
