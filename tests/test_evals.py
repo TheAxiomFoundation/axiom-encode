@@ -25465,8 +25465,9 @@ class TestCodexEvalHomeLogin:
         codex = tmp_path / "codex"
         codex.write_text(
             "#!/bin/sh\n"
-            f"cat \"$CODEX_HOME/auth.json\" > '{seen}'\n"
-            f"ls \"$CODEX_HOME\" >> '{seen}'\n"
+            # The encoder gives Codex an empty PATH.
+            f"/bin/cat \"$CODEX_HOME/auth.json\" > '{seen}'\n"
+            f"/bin/ls \"$CODEX_HOME\" >> '{seen}'\n"
             "exit 1\n"
         )
         codex.chmod(0o755)
