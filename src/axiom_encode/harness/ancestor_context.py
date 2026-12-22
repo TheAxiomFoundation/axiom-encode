@@ -333,9 +333,7 @@ def _publisher_own_spans(
         return None
     frontier = rows.get(str(row.metadata.get("assertion_frontier")))
     place = _publisher_span(row, frontier)
-    spans = (
-        [_int_pair(item) for item in stated] if isinstance(stated, list) else [None]
-    )
+    spans = [_int_pair(item) for item in stated] if isinstance(stated, list) else [None]
     if place is None or frontier is None or any(span is None for span in spans):
         raise _NotProven(SPANS_DO_NOT_FIT)
     checked = [span for span in spans if span is not None]

@@ -1,0 +1,667 @@
+"""The own text of the units above a child paragraph, as labelled context.
+
+A child paragraph row holds its own text only. The text that says what the
+paragraph does stands in the rows above it. These tests pin four things: the
+text is found by position, unproven text is never given, the encoder and every
+review read the same text, and nothing of it becomes text of the unit.
+"""
+
+import hashlib
+import json
+import types
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from axiom_encode import cli
+from axiom_encode.corpus_attestation_carry import unit_object_digest
+from axiom_encode.harness import admission, evals
+from axiom_encode.harness import ancestor_context as ac
+from axiom_encode.harness.proof_validator import validate_rulespec_proofs
+from axiom_encode.harness.validator_pipeline import (
+    GENERALIST_REVIEWER_PROMPT,
+    ValidatorPipeline,
+)
+from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
+from tests.release_object_fixtures import bind_test_corpus_release
+from tests.test_corpus_attestation_carry import _write_rows
+from tests.test_evals import _canonical_rulespec_content_root
+
+SCOPE = ("us", "regulation", "2026-01-01-snap")
+SECTION = "us/regulation/7/900/9"
+LEAD = "(c) Income exclusions. Only the following items shall be excluded:"
+TAIL = "The State agency applies each exclusion once."
+CHILD = "(9) Moneys withheld from an assistance payment."
+CHILD_PATH = f"{SECTION}/c/9"
+SIBLING = "(8) Loans of 40 dollars."
+
+
+def _rows(*, lead=LEAD, tail=TAIL, extra=()) -> list[dict]:
+    paragraph = "\n\n".join(part for part in (lead, SIBLING, CHILD, tail) if part)
+    return [
+        {
+            "citation_path": SECTION,
+            "body": f"(a) Scope. This is it.\n\n{paragraph}",
+            "heading": "Income and deductions.",
+        },
+        {"citation_path": f"{SECTION}/a", "body": "(a) Scope. This is it."},
+        {"citation_path": f"{SECTION}/c", "body": paragraph},
+        {"citation_path": f"{SECTION}/c/8", "body": SIBLING},
+        {"citation_path": CHILD_PATH, "body": CHILD},
+        *extra,
+    ]
+
+
+def _release(root: Path, rows: list[dict], scope=SCOPE):
+    corpus = root / "axiom-corpus"
+    _write_rows(corpus, scope, rows)
+    return bind_test_corpus_release(corpus, "lead-in-test", [scope])
+
+
+def _context(tmp_path, rows, path=CHILD_PATH, scope=SCOPE) -> ac.AncestorContext:
+    return ac.ancestor_context(path, _release(tmp_path, rows, scope))
+
+
+def _given(context) -> dict[str, tuple[str, ...]]:
+    return {item.citation_path: item.pieces for item in context.ancestors}
+
+
+def _reasons(context) -> dict[str, str]:
+    return {item.citation_path: item.reason for item in context.unproven}
+
+
+# -- what is given ------------------------------------------------------------
+
+
+def test_the_text_before_and_after_the_children_is_given(tmp_path):
+    context = _context(tmp_path, _rows())
+
+    assert _given(context) == {f"{SECTION}/c": (LEAD, TAIL)}
+    assert context.unproven == ()
+    # No sibling text: the context is the parent's own words only.
+    assert SIBLING not in context.text
+    assert CHILD not in context.text
+    assert "[child units stand here]" in context.text
+
+
+def test_ancestors_stand_outermost_first(tmp_path):
+    inner = "(i) Payments by a third party, but only if:"
+    leaf = "(A) The payment is made in cash."
+    child = f"(9) Moneys that are\n\n{inner}\n\n{leaf}"
+    paragraph = f"{LEAD}\n\n{child}"
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": f"{SECTION}/c", "body": paragraph},
+            {"citation_path": CHILD_PATH, "body": child},
+            {"citation_path": f"{CHILD_PATH}/i", "body": f"{inner}\n\n{leaf}"},
+            {"citation_path": f"{CHILD_PATH}/i/A", "body": leaf},
+        ],
+        path=f"{CHILD_PATH}/i/A",
+    )
+
+    assert list(_given(context)) == [f"{SECTION}/c", CHILD_PATH, f"{CHILD_PATH}/i"]
+    assert context.text.index(LEAD) < context.text.index("(9) Moneys that are")
+    assert context.text.index("(9) Moneys that are") < context.text.index(inner)
+
+
+def test_the_publisher_spans_decide_when_they_are_stated(tmp_path):
+    section = f"{LEAD}\n\n{CHILD}\n\n{TAIL}"
+    digest = hashlib.sha256(section.encode()).hexdigest()
+    child_at = section.index(CHILD)
+    spans = {
+        "assertion_frontier": SECTION,
+        "parent_body_sha256": digest,
+    }
+    rows = [
+        {"citation_path": SECTION, "body": section},
+        {
+            "citation_path": f"{SECTION}/c",
+            "body": section,
+            "metadata": {
+                **spans,
+                "char_start": 0,
+                "char_end": len(section),
+                # The publisher gives the last sentence to the child.
+                "own_char_spans": [[0, len(LEAD)]],
+            },
+        },
+        {
+            "citation_path": CHILD_PATH,
+            "body": section[child_at:],
+            "metadata": {
+                **spans,
+                "char_start": child_at,
+                "char_end": len(section),
+                "own_char_spans": [[child_at, len(section)]],
+            },
+        },
+    ]
+    assert _given(_context(tmp_path / "good", rows)) == {f"{SECTION}/c": (LEAD,)}
+
+    # Spans of another section text are not used, and nothing replaces them.
+    rows[1]["metadata"]["parent_body_sha256"] = "0" * 64
+    context = _context(tmp_path / "stale", rows)
+    assert context.text == ""
+    assert _reasons(context) == {f"{SECTION}/c": ac.SPANS_DO_NOT_FIT}
+
+
+def test_a_us_code_child_without_its_marker_and_heading_is_found(tmp_path):
+    scope = ("us", "statute", "2026-01-01-usc")
+    parent = "us/statute/42/900/a"
+    body = (
+        "Gross income does not include—\n\n"
+        "(1) Combat pay .— Pay for\n  combat service.\n\n"
+        "(2) Gifts\n\nA gift.\n\n"
+        "Paragraph (2) does not apply to an employee."
+    )
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": parent, "body": body},
+            {
+                "citation_path": f"{parent}/1",
+                "heading": "Combat pay .—",
+                # Whitespace of the row differs from the parent text.
+                "body": "Pay for combat service.",
+            },
+            {"citation_path": f"{parent}/2", "heading": "Gifts", "body": "A gift."},
+        ],
+        path=f"{parent}/2",
+        scope=scope,
+    )
+    assert _given(context) == {
+        parent: (
+            "Gross income does not include—",
+            "Paragraph (2) does not apply to an employee.",
+        )
+    }
+
+
+def test_a_marker_in_the_other_case_never_hides_the_first_child(tmp_path):
+    scope = ("us", "statute", "2026-01-01-usc")
+    parent = "us/statute/42/900/a"
+    body = "The State must—\n\n(i)\n\n(I) pay; and\n\n(II) report.\n\n(ii) stop."
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": parent, "body": body},
+            {"citation_path": f"{parent}/i", "body": "(I) pay; and\n\n(II) report."},
+            {"citation_path": f"{parent}/ii", "body": "(ii) stop."},
+        ],
+        path=f"{parent}/ii",
+        scope=scope,
+    )
+    assert _given(context) == {parent: ("The State must—",)}
+
+
+def test_the_end_of_a_word_is_no_marker(tmp_path):
+    # "service." ends in "e.", the printed form of a marker for segment `e`.
+    body = f"{LEAD}\n\n(d) Pay for a service.\n\nRent is excluded."
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": f"{SECTION}/c", "body": body},
+            {"citation_path": f"{SECTION}/c/d", "body": "(d) Pay for a service."},
+            {"citation_path": f"{SECTION}/c/e", "body": "Rent is excluded."},
+        ],
+        path=f"{SECTION}/c/e",
+    )
+    assert _given(context) == {f"{SECTION}/c": (LEAD,)}
+    assert context.unproven == ()
+
+
+def test_a_heading_only_child_and_a_bodyless_child_are_placed(tmp_path):
+    scope = ("us", "statute", "2026-01-01-usc")
+    parent = "us/statute/42/900/a"
+    body = (
+        "The Secretary may—\n\n(1) Repealed. Pub. L. 1.\n\n"
+        "(2) Grants\n\n(A) make a grant.\n\n(3) make a loan."
+    )
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": parent, "body": body},
+            {"citation_path": f"{parent}/1", "heading": "Repealed. Pub. L. 1."},
+            {"citation_path": f"{parent}/2", "heading": "Grants"},
+            {"citation_path": f"{parent}/2/A", "body": "(A) make a grant."},
+            {"citation_path": f"{parent}/3", "body": "(3) make a loan."},
+        ],
+        path=f"{parent}/3",
+        scope=scope,
+    )
+    assert _given(context) == {parent: ("The Secretary may—",)}
+    assert context.unproven == ()
+
+
+def test_trailing_section_notes_are_not_given(tmp_path):
+    rows = _rows()
+    rows[0]["body"] += "\n\nEditorial Note: For Federal Register citations, see it."
+    context = _context(tmp_path, rows, path=f"{SECTION}/a")
+    assert not context
+
+
+# -- what is not proven -------------------------------------------------------
+
+
+def test_a_paragraph_without_a_row_is_never_given(tmp_path):
+    gap = "(8a) Is not a marker. This text is the parent's.\n\n(b) Hidden paragraph."
+    body = f"{LEAD}\n\n{SIBLING}\n\n{gap}\n\n{CHILD}"
+    rows = _rows()
+    rows[2]["body"] = body
+    rows[0]["body"] = f"(a) Scope. This is it.\n\n{body}"
+    context = _context(tmp_path, rows)
+
+    assert _given(context) == {f"{SECTION}/c": (LEAD,)}
+    assert _reasons(context) == {f"{SECTION}/c": ac.MARKER_WITHOUT_ROW}
+    assert "Hidden paragraph" not in context.text
+    assert "is not shown" in context.text
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason"),
+    [
+        (
+            [
+                {"citation_path": f"{SECTION}/c", "body": f"{LEAD}\n\n(8) Other."},
+                {"citation_path": CHILD_PATH, "body": CHILD},
+            ],
+            ac.CHILD_NOT_FOUND,
+        ),
+        (
+            [
+                {
+                    "citation_path": f"{SECTION}/c",
+                    "body": f"{LEAD}\n\n{CHILD}\n\n{CHILD}",
+                },
+                {"citation_path": CHILD_PATH, "body": CHILD},
+            ],
+            ac.CHILD_REPEATED,
+        ),
+        (
+            [
+                {"citation_path": f"{SECTION}/c", "body": f"{LEAD}\n\n{CHILD}"},
+                {"citation_path": CHILD_PATH, "body": CHILD},
+                {"citation_path": f"{SECTION}/c/x", "body": "from an assistance"},
+            ],
+            ac.CHILDREN_OVERLAP,
+        ),
+    ],
+)
+def test_text_that_is_not_proven_is_reported_and_not_given(tmp_path, rows, reason):
+    context = _context(tmp_path, rows)
+    assert context.text == ""
+    assert _reasons(context) == {f"{SECTION}/c": reason}
+    assert context.manifest_payload() == {
+        "not_proven": [{"corpus_citation_path": f"{SECTION}/c", "reason": reason}]
+    }
+
+
+def test_text_after_a_child_without_text_is_not_attributed(tmp_path):
+    scope = ("us", "statute", "2026-01-01-usc")
+    parent = "us/statute/42/900/a"
+    body = "It may—\n\n(1) Grants\n\n(A) pay.\n\nThis is unclear.\n\n(2) lend."
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": parent, "body": body},
+            {"citation_path": f"{parent}/1", "heading": "Grants"},
+            {"citation_path": f"{parent}/1/A", "body": "(A) pay."},
+            {"citation_path": f"{parent}/2", "body": "(2) lend."},
+        ],
+        path=f"{parent}/2",
+        scope=scope,
+    )
+    assert _given(context) == {parent: ("It may—",)}
+    assert _reasons(context) == {parent: ac.CHILD_WITHOUT_TEXT}
+
+
+def test_a_sliced_unit_reports_the_row_it_is_cut_from(tmp_path):
+    rows = _rows()
+    context = _context(tmp_path, rows, path=f"{CHILD_PATH}/i")
+    assert _reasons(context) == {CHILD_PATH: ac.UNIT_HAS_NO_ROW}
+    assert _given(context) == {f"{SECTION}/c": (LEAD, TAIL)}
+
+
+# -- no change ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "document_class", ["manual", "policy", "guidance", "form", "rulemaking"]
+)
+def test_a_class_without_legal_ancestors_gets_nothing(document_class):
+    path = f"us-xx/{document_class}/agency/snap/chapter-1/page-2"
+    # The release is not read at all.
+    assert ac.ancestor_context(path, release=None) == ac.AncestorContext()
+
+
+def _workspace_files(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _run(tmp_path, release, path, monkeypatch):
+    """One encode without a model; return workspace, prompt and result."""
+
+    install_test_eval_evidence_keys(monkeypatch)
+    name = f"{path.rpartition('/')[2]}"
+    response = evals.EvalPromptResponse(
+        text=(
+            f"=== FILE: {name}.yaml ===\nformat: rulespec/v1\nmodule:\n"
+            f"  source_verification:\n    corpus_citation_path: {path}\n"
+            "  summary: A provision.\nrules: []\n"
+            f"=== FILE: {name}.test.yaml ===\n[]\n"
+        ),
+        duration_ms=1,
+        trace={},
+    )
+    prompt_eval = Mock(return_value=response)
+    monkeypatch.setattr(evals, "_run_prompt_eval", prompt_eval)
+    monkeypatch.setattr(evals, "evaluate_artifact", Mock(return_value=None))
+    [result] = evals.run_model_eval(
+        citations=[path],
+        runner_specs=["codex:gpt-5.4"],
+        output_root=tmp_path / "out",
+        policy_path=_canonical_rulespec_content_root(tmp_path, "us"),
+        runtime_axiom_rules_path=tmp_path / "axiom-rules-engine",
+        corpus_release=release,
+        mode="cold",
+        include_tests=True,
+        skip_reviewers=True,
+    )
+    workspace, prompt = prompt_eval.call_args.args[1:]
+    return workspace, prompt, result
+
+
+def test_a_unit_whose_ancestors_have_no_own_text_is_byte_identical(
+    tmp_path, monkeypatch
+):
+    release = _release(tmp_path, _rows(lead="", tail=""))
+    workspace, prompt, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
+    files = _workspace_files(workspace.root)
+
+    # The same encode with the whole feature taken out.
+    monkeypatch.setattr(ac, "ancestor_context", lambda *_: None)
+    before, prompt_before, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
+
+    assert str(prompt) == str(prompt_before)
+    assert files == _workspace_files(before.root)
+    assert ac.ANCESTOR_CONTEXT_FILE_NAME not in files
+    assert "ancestor" not in files["context-manifest.json"].decode()
+    assert evals.generalist_review_source(
+        CHILD, ancestor_context=""
+    ) == evals.generalist_review_source(CHILD)
+
+
+# -- the encoder input --------------------------------------------------------
+
+
+def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
+    tmp_path, monkeypatch
+):
+    release = _release(tmp_path, _rows())
+    workspace, prompt, result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
+    files = _workspace_files(workspace.root)
+
+    # Known bad: without the ancestor text the model cannot know the direction.
+    assert LEAD in prompt
+    assert TAIL in prompt
+    assert prompt.index("=== END SOURCE.TXT ===") < prompt.index(LEAD)
+    assert f"--- {SECTION}/c ---" in prompt
+    assert SIBLING not in prompt
+
+    assert files["source.txt"].decode() == CHILD
+    context_file = files[ac.ANCESTOR_CONTEXT_FILE_NAME]
+    manifest = json.loads(files["context-manifest.json"])
+    assert manifest["ancestor_context"] == {
+        "file": ac.ANCESTOR_CONTEXT_FILE_NAME,
+        "sha256": hashlib.sha256(context_file).hexdigest(),
+        "ancestors": [
+            {"corpus_citation_path": f"{SECTION}/c", "own_text": [LEAD, TAIL]}
+        ],
+    }
+    assert (
+        ac.ANCESTOR_CONTEXT_FILE_NAME,
+        len(context_file.decode()),
+        "required",
+    ) in workspace.input_accounting
+
+    # Nothing of it reaches the attested identity of the unit.
+    attestation = result.source_attestation
+    child_digest = hashlib.sha256(CHILD.encode()).hexdigest()
+    assert attestation["generation_input_sha256"] == child_digest
+    assert attestation["resolved_text_sha256"] == child_digest
+    assert not [key for key in attestation if "ancestor" in key]
+
+
+def test_unproven_ancestor_text_changes_the_manifest_only(tmp_path, monkeypatch):
+    rows = _rows()
+    rows[2]["body"] = f"{LEAD}\n\n(8) Other text."
+    rows[0]["body"] = f"(a) Scope. This is it.\n\n{rows[2]['body']}"
+    release = _release(tmp_path, rows)
+    workspace, prompt, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
+    files = _workspace_files(workspace.root)
+    monkeypatch.setattr(ac, "ancestor_context", lambda *_: None)
+    _before, prompt_before, _result = _run(tmp_path, release, CHILD_PATH, monkeypatch)
+
+    assert str(prompt) == str(prompt_before)
+    assert ac.ANCESTOR_CONTEXT_FILE_NAME not in files
+    assert json.loads(files["context-manifest.json"])["ancestor_context"] == {
+        "not_proven": [
+            {
+                "corpus_citation_path": f"{SECTION}/c",
+                "reason": ac.CHILD_NOT_FOUND,
+            }
+        ]
+    }
+
+
+# -- landed modules -----------------------------------------------------------
+
+
+def test_a_change_of_the_parent_text_leaves_the_unit_identity_alone(tmp_path):
+    """Landed modules bind the unit; the ancestor text is outside that."""
+
+    one = _release(tmp_path / "one", _rows())
+    two = _release(tmp_path / "two", _rows(lead="(c) Income. All of this counts:"))
+    first = evals.resolve_corpus_source_unit(CHILD_PATH, one)
+    second = evals.resolve_corpus_source_unit(CHILD_PATH, two)
+
+    assert (
+        ac.ancestor_context(CHILD_PATH, one).text
+        != ac.ancestor_context(CHILD_PATH, two).text
+    )
+    assert first.body == second.body == CHILD
+    volatile = {
+        "corpus_release_content_sha256",
+        "corpus_release_selector_sha256",
+        "provision_file_sha256",
+        "row",
+    }
+    assert {
+        key: value
+        for key, value in first.source_attestation.items()
+        if key not in volatile
+    } == {
+        key: value
+        for key, value in second.source_attestation.items()
+        if key not in volatile
+    }
+    # The unit type has no field that could carry ancestor text.
+    assert not [name for name in vars(first) if "ancestor" in name]
+    assert unit_object_digest(first) == unit_object_digest(
+        evals.resolve_corpus_source_unit(CHILD_PATH, one)
+    )
+
+
+# -- proofs -------------------------------------------------------------------
+
+
+def _module(*atoms: tuple[str, str]) -> str:
+    lines = [
+        "format: rulespec/v1",
+        "module:",
+        "  proof_validation:",
+        "    required: true",
+        f"  source_verification:\n    corpus_citation_path: {CHILD_PATH}",
+        "rules:",
+        "  - name: withheld_moneys_excluded",
+        "    kind: derived",
+        "    dtype: Judgment",
+        "    source: 7 CFR 900.9(c)(9)",
+        "    versions:",
+        "      - effective_from: '2026-01-01'",
+        "        formula: moneys_withheld",
+        "    metadata:",
+        "      proof:",
+        "        atoms:",
+    ]
+    for path, excerpt in atoms:
+        lines += [
+            "          - path: versions[0].formula",
+            "            kind: formula",
+            "            source:",
+            f"              corpus_citation_path: {path}",
+            f"              excerpt: {json.dumps(excerpt)}",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _proof_issues(tmp_path, *atoms):
+    release = _release(tmp_path, _rows())
+    texts = {
+        path: evals.resolve_corpus_source_unit(path, release).body
+        for path, _excerpt in atoms
+    }
+    return validate_rulespec_proofs(_module(*atoms), source_texts=texts).issues
+
+
+def test_the_lead_in_may_be_quoted_under_the_ancestor_path(tmp_path):
+    assert _proof_issues(tmp_path, (CHILD_PATH, CHILD), (f"{SECTION}/c", LEAD)) == []
+
+
+def test_the_lead_in_is_refused_under_the_unit_path(tmp_path):
+    [issue] = _proof_issues(tmp_path, (CHILD_PATH, CHILD), (CHILD_PATH, LEAD))
+    assert issue.startswith("Proof source evidence not found")
+
+
+# -- reviewers ----------------------------------------------------------------
+
+
+def _reviewer(monkeypatch, tmp_path) -> list[str]:
+    prompts: list[str] = []
+
+    def run(_self, *args, **kwargs):
+        prompts.append(kwargs["review_source"])
+        return cli.ValidationResult(
+            validator_name="generalist-reviewer", passed=True, score=9.0, issues=[]
+        )
+
+    monkeypatch.setattr(ValidatorPipeline, "_run_reviewer", run)
+    return prompts
+
+
+def test_the_reviewer_context_says_which_defect_blocks():
+    source = evals.generalist_review_source(
+        CHILD, advisory_context="ADVISORY", ancestor_context=f"{LEAD}\n"
+    )
+    assert source.text == CHILD
+    context = source.single_call_context()
+    assert LEAD in context
+    assert "BLOCKING: the direction that the RuleSpec encodes" in context
+    assert "NOT blocking: the RuleSpec does not restate the whole parent" in context
+    assert context.endswith("ADVISORY")
+    # The shared template is unchanged, so a unit without ancestors is too.
+    assert "Ancestor context" not in GENERALIST_REVIEWER_PROMPT
+
+
+def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch):
+    release = _release(tmp_path, _rows())
+    unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
+    seen = _reviewer(monkeypatch, tmp_path)
+    context = cli._review_ancestor_context(unit.source_attestation, release)
+    assert context == ac.ancestor_context(CHILD_PATH, release).text
+    assert LEAD in context
+
+    relative = Path("us/regulations/7-cfr/900/9/c/9.yaml")
+    pair = {relative: b"format: rulespec/v1\n", cli._rulespec_test_path(relative): b""}
+    cli._promotion_generalist_review(
+        source_text=CHILD,
+        cwd=tmp_path,
+        applied=pair,
+        rulespec_relative=relative,
+        ancestor_context=context,
+    )
+    [source] = seen
+    assert source.text == CHILD
+    assert LEAD in source.context_after
+
+
+def test_every_generalist_review_call_passes_the_ancestor_text():
+    """A new review path must state its ancestor context."""
+
+    text = Path(cli.__file__).read_text(encoding="utf-8")
+    for call in (
+        "= _promotion_generalist_review(",
+        "= _promotion_generalist_review_record(",
+        "= _review_validated_apply_pair(",
+        "= _reviewed_replacement_generalist_review(",
+        "= _review_staged_rulespec_pair(",
+    ):
+        assert text.count(call) >= 1
+        for tail in text.split(call)[1:]:
+            depth, end = 1, 0
+            while depth:
+                depth += {"(": 1, ")": -1}.get(tail[end], 0)
+                end += 1
+            assert "ancestor_context=" in tail[:end], call
+
+
+# -- frozen evidence ----------------------------------------------------------
+
+
+def test_admission_refuses_a_changed_ancestor_file(tmp_path):
+    file = tmp_path / ac.ANCESTOR_CONTEXT_FILE_NAME
+    file.write_text("one\n")
+    record = {
+        "file": file.name,
+        "sha256": hashlib.sha256(b"one\n").hexdigest(),
+    }
+    artifacts = admission._ancestor_context_artifact(tmp_path, record)
+    assert artifacts == {"ancestor_context": record["sha256"]}
+    assert admission._ancestor_context_artifact(tmp_path, None) == {}
+    assert admission._ancestor_context_artifact(tmp_path, {"not_proven": []}) == {}
+
+    file.write_text("two\n")
+    with pytest.raises(admission._FrozenContextError, match="sha256 mismatch"):
+        admission._ancestor_context_artifact(tmp_path, record)
+
+
+def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
+    """The encode-time review: the text comes from the release and the path."""
+
+    release = _release(tmp_path, _rows())
+    seen = _reviewer(monkeypatch, tmp_path)
+    ok = types.SimpleNamespace(passed=True, issues=[], error=None, details={})
+    monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", lambda *_a, **_k: ok)
+    monkeypatch.setattr(ValidatorPipeline, "_run_ci", lambda *_a, **_k: ok)
+    root = _canonical_rulespec_content_root(tmp_path / "policy", "us")
+    module = root / "regulations" / "7-cfr" / "900" / "9" / "c" / "9.yaml"
+    module.parent.mkdir(parents=True)
+    module.write_text("format: rulespec/v1\nrules: []\n")
+    unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
+    evals.evaluate_artifact(
+        rulespec_file=module,
+        policy_repo_root=root,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        source_text=unit.body,
+        local_corpus_release=release,
+        source_citation_path=CHILD_PATH,
+    )
+    [source] = seen
+    assert source.text == CHILD
+    assert LEAD in source.context_after

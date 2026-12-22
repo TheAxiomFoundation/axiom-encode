@@ -495,6 +495,20 @@ def _read_frozen_artifact(
     return raw
 
 
+def _ancestor_context_artifact(root: Path, record: object) -> dict[str, str]:
+    """Check the frozen ancestor context file that the manifest names."""
+
+    if not isinstance(record, dict) or not record.get("file"):
+        return {}
+    artifact = _read_frozen_artifact(
+        root / record["file"],
+        label="ancestor_context",
+        category="context-artifact",
+        expected_sha256=record.get("sha256"),
+    )
+    return {"ancestor_context": hashlib.sha256(artifact).hexdigest()}
+
+
 def _generation_failed_without_workspace(result) -> bool:
     """Whether the row itself records a generation that left no workspace.
 
@@ -714,15 +728,9 @@ def _preflight_frozen_context(
                 expected_sha256=context.get(key.removesuffix("_file") + "_sha256"),
             )
             artifacts[key] = hashlib.sha256(artifact).hexdigest()
-    ancestor = context.get("ancestor_context")
-    if isinstance(ancestor, dict) and ancestor.get("file"):
-        artifact = _read_frozen_artifact(
-            manifest.parent / ancestor["file"],
-            label="ancestor_context",
-            category="context-artifact",
-            expected_sha256=ancestor.get("sha256"),
-        )
-        artifacts["ancestor_context"] = hashlib.sha256(artifact).hexdigest()
+    artifacts.update(
+        _ancestor_context_artifact(manifest.parent, context.get("ancestor_context"))
+    )
     for key in ("context_files", "review_findings_files"):
         for item in context.get(key, []):
             artifact = _read_frozen_artifact(
