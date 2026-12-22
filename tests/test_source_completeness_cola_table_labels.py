@@ -339,11 +339,33 @@ def test_household_size_range_row_does_not_exempt_the_next_row():
     assert _formula_branches(source_text)
 
 
-@pytest.mark.parametrize("other", ("Income 1 – 2 $25", "Income 1 – 2 $25 – $5"))
+@pytest.mark.parametrize(
+    "other",
+    (
+        "Income 1 – 2 $25",
+        "Income 1 – 2 $25 – $5",
+        # A clause can start or end next to the label, whatever stands there.
+        "Income;1 – 2 $25",
+        "Income (1 – 2 $25)",
+        "Income:1 – 2 $25 + 3",
+        "Income 1\n– 2 $25",
+        "Income 1 – 2 $25 $36",
+        "Income 1 – 2",
+    ),
+)
 def test_household_size_range_row_outside_a_table_proves_nothing(other):
-    source_text = f"Household Size Guam 1 – 2 $25{DISCLAIMER} {other}"
-    assert _label_dashes(source_text) == []
-    assert _formula_branches(source_text)
+    table = f"Household Size Guam 1 – 2 $25{DISCLAIMER}"
+    assert _label_dashes(table)
+    for source_text in (f"{table} {other}", f"{other}. {table}"):
+        assert _label_dashes(source_text) == []
+        assert _formula_branches(source_text)
+
+
+def test_household_size_range_row_is_masked_as_a_whole_cell_only():
+    with sc._proven_household_size_row_scope("Household Size Guam 1 – 2 $25"):
+        assert sc._proven_household_size_row_dash_spans("1 – 2 $25") == [(2, 3)]
+        for text in ("$1 – 2 $25", "3.1 – 2 $25", "(1 – 2 $25", "1 – 2 $25.50"):
+            assert sc._proven_household_size_row_dash_spans(text) == []
 
 
 def test_household_size_range_row_is_proven_by_the_whole_unit_only():
@@ -374,7 +396,8 @@ def test_household_size_range_row_is_proven_by_the_whole_unit_only():
     ),
 )
 def test_household_size_range_row_adds_no_operation(next_text, operations):
-    for label in ("1 – 2", "1-2"):
+    # Extracted pages also print the label with no-break spaces or wrapped.
+    for label in ("1 – 2", "1-2", "1\u00a0–\u00a02", "1\n– 2", "1 –\n2"):
         source_text = MINIMUM_ALLOTMENT_TABLE.replace("1 – 2", label) + next_text
         with sc._proven_household_size_row_scope(source_text):
             branches = _formula_branches(source_text)
@@ -388,6 +411,32 @@ def test_coverage_index_reads_the_household_size_range_row_as_a_label():
     assert "formula_coordinates=0;" in index
     index = format_coverage_index(MINIMUM_ALLOTMENT_TABLE + " Rows", ROW_PAGE)
     assert "formula_coordinates=1;" in index
+
+
+@pytest.mark.parametrize(
+    "analyze",
+    (
+        lambda text: _typed_unnamed(_scalar_module(ROW_PAGE, 25), text, ROW_PAGE),
+        lambda text: sc.manual_outcome_exception_advice(
+            text, corpus_citation_path="us/manual/fns/snap-quality-control"
+        ),
+    ),
+    ids=("complete-source-unit", "manual-advice"),
+)
+def test_each_analysis_proves_the_household_size_rows_first(monkeypatch, analyze):
+    readings = []
+    find_branches = sc._source_formula_branches
+
+    def reading(source_text, **arguments):
+        readings.append(sc._has_substantive_arithmetic_expression(source_text))
+        return find_branches(source_text, **arguments)
+
+    monkeypatch.setattr(sc, "_source_formula_branches", reading)
+    analyze(MINIMUM_ALLOTMENT_TABLE + DISCLAIMER)
+    assert readings and not any(readings)
+    readings.clear()
+    analyze(MINIMUM_ALLOTMENT_TABLE + " Rows")
+    assert readings and all(readings)
 
 
 def test_household_size_range_row_keeps_every_number_demanded():

@@ -683,6 +683,53 @@ def test_unhashable_citation_declines_before_mapping_lookup():
     assert not e._has_consumer(pipe, "", payload, {"reported"})
 
 
+@pytest.mark.parametrize(
+    ("after", "excerpt", "expected"),
+    (
+        # The page's complete table proves the dash of the label to be a range.
+        ("", "1 – 2 $25", False),
+        ("", "Household Size Guam 1 – 2 $25", False),
+        # The same row outside a complete table, and a real subtraction.
+        (" Rows", "1 – 2 $25", True),
+        (
+            " Guidance documents lack the force and effect of law. Pay 50 – 7.",
+            "50 – 7",
+            True,
+        ),
+    ),
+)
+def test_formula_proof_reads_a_range_label_as_its_page_does(after, excerpt, expected):
+    citation = "us/guidance/test/page-5"
+    payload = {
+        "rules": [
+            {
+                "name": "out",
+                "kind": "derived",
+                "versions": [{"formula": "reported + value"}],
+                "metadata": {
+                    "proof": {
+                        "atoms": [
+                            {
+                                "kind": "formula",
+                                "source": {
+                                    "corpus_citation_path": citation,
+                                    "excerpt": excerpt,
+                                },
+                            }
+                        ]
+                    }
+                },
+            }
+        ]
+    }
+    body = f"Household Size Guam 1 – 2 $25{after}"
+    pipe = SimpleNamespace(
+        _source_texts_for_rulespec_content=lambda _: None,
+        _proof_source_texts_for_rulespec_content=lambda *a, **k: {citation: body},
+    )
+    assert e._has_consumer(pipe, "", payload, {"reported"}) is expected
+
+
 def test_new_invocation_and_new_compile_have_no_prior_evidence(world, tmp_path):
     binary = tmp_path / "binary"
     binary.write_bytes(b"pinned")

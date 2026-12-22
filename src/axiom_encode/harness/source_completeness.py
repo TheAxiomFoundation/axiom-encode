@@ -9482,7 +9482,7 @@ _HOUSEHOLD_SIZE_JURISDICTION_TABLE = re.compile(
     r"SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS)\b)"
 )
 _HOUSEHOLD_SIZE_SPACED_RANGE_ROW = re.compile(
-    r"(?<!\S)(?P<low>[1-9]\d?)[ \t]+(?P<dash>[-–])[ \t]+(?P<high>[1-9]\d?)"
+    r"(?<!\S)(?P<low>[1-9]\d?)\s+(?P<dash>[-–])\s+(?P<high>[1-9]\d?)"
     rf"{_HOUSEHOLD_SIZE_ROW_CELLS}"
 )
 
@@ -9491,26 +9491,31 @@ def _proven_household_size_rows(unit_source_text: str) -> frozenset[tuple[str, .
     """The spaced-range rows that the unit's complete tables prove, as tokens.
 
     The label must rise (`1 – 2`, not `4 – 1`); a minus sign stays subtraction. A
-    row that also stands outside a complete table proves nothing.
+    label that also stands outside the rows of a complete table proves nothing,
+    whatever stands around it there (`Income;1 – 2 $25`): a clause can start or
+    end next to it, and then read it as the whole row.
     """
 
-    in_tables = Counter(
-        tuple(row.group().split())
+    row_spans = [
+        table.span("rows")
         for table in _HOUSEHOLD_SIZE_JURISDICTION_TABLE.finditer(unit_source_text)
-        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(
-            unit_source_text, *table.span("rows")
-        )
-        if int(row["low"]) < int(row["high"])
-    )
-    if not in_tables:
-        return frozenset()
-    everywhere = Counter(
-        tuple(row.group().split())
-        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(unit_source_text)
-    )
-    return frozenset(
-        row for row, count in in_tables.items() if everywhere[row] == count
-    )
+    ]
+    proven: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    for span in row_spans:
+        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(unit_source_text, *span):
+            if int(row["low"]) < int(row["high"]):
+                label = (row["low"], row["high"])
+                proven.setdefault(label, set()).add(tuple(row.group().split()))
+    for low, high in list(proven):
+        if any(
+            not any(
+                start <= label.start() and label.end() <= end
+                for start, end in row_spans
+            )
+            for label in re.finditer(rf"{low}\s+[-–]\s+{high}", unit_source_text)
+        ):
+            del proven[low, high]
+    return frozenset(row for rows in proven.values() for row in rows)
 
 
 def _proven_household_size_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
