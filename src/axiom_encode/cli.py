@@ -123,6 +123,7 @@ from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
+from . import validation_waiver_hold_restate as _hold_restate
 from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
 from . import validation_waiver_read_trace as _waiver_read_trace
@@ -2537,6 +2538,15 @@ def main():
         ),
     )
     validation_waivers_audit_parser.add_argument(
+        "--verifier-hold-restate",
+        action="store_true",
+        help=(
+            "The change moves the held encoder-main verifier: allow only the "
+            f"restate that {_hold_restate.RECORD_PATH} proves, and audit every "
+            "waiver"
+        ),
+    )
+    validation_waivers_audit_parser.add_argument(
         "--partition-key",
         help="This audit job's key in --partition-keys-json",
     )
@@ -2638,6 +2648,16 @@ def main():
         "--json",
         action="store_true",
         help="Output the paths as a JSON array",
+    )
+
+    _hold_restate.add_hold_restate_arguments(
+        validation_waivers_subparsers.add_parser(
+            "hold-restate",
+            help=(
+                "Write the ledger, hold, digest and record of a verifier-hold move "
+                "that adds findings to waived modules"
+            ),
+        )
     )
 
     from .validation_waiver_restate import add_restate_arguments
@@ -6736,9 +6756,27 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
                 "--verifier-restate requires a change of "
                 f"{RULESPEC_WORKFLOW_TOOLCHAIN_RELATIVE.as_posix()}"
             )
+    hold_restate = bool(getattr(args, "verifier_hold_restate", False))
+    if hold_restate:
+        if verifier_restate:
+            raise ValueError(
+                "--verifier-hold-restate cannot be used with --verifier-restate"
+            )
+        if requested_scope != "full":
+            raise ValueError("--verifier-hold-restate requires --scope full")
+        needed = {
+            _hold_restate.RECORD_PATH,
+            _hold_restate.WORKFLOW_TOOLCHAIN_PATH,
+            waiver_path,
+        }
+        if not needed <= set(changed_paths):
+            raise ValueError(
+                "--verifier-hold-restate requires a change of "
+                + ", ".join(sorted(needed))
+            )
     migration_transition_issues = (
         None
-        if verifier_restate
+        if verifier_restate or hold_restate
         else _audit_migration_waiver_transition_issues(
             root,
             changed_paths=changed_paths,
@@ -6751,6 +6789,16 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
         # receipt, or the change is refused. The audit below then compares
         # each changed record with the failure it observes.
         transition_issues = tuple(migration_transition_issues)
+    elif hold_restate:
+        # The record proves which records may change and why. The audit below
+        # then requires the running verifier to observe every head record.
+        transition_issues = tuple(
+            _hold_restate.audit_hold_restate_issues(
+                root,
+                base_ledger=Path(protected_base_path).read_bytes(),
+                verifier_commit=getattr(args, "verifier_commit", None),
+            )
+        )
     else:
         transition_issues = _validation_waivers.protected_base_transition_issues(
             base,
@@ -7551,6 +7599,8 @@ def cmd_validation_waivers(args) -> None:
             exit_code = _cmd_validation_waivers_active_paths(args)
         elif command == "audit-costs":
             exit_code = _cmd_validation_waivers_audit_costs(args)
+        elif command == "hold-restate":
+            exit_code = _hold_restate.run_hold_restate(args)
         elif command == "restate":
             from .validation_waiver_restate import run_restate
 
@@ -34644,6 +34694,41 @@ def _retired_source_metadata_introduced_transitions(
     return transitions
 
 
+def _guard_verifier_hold_restate_issues(
+    repo_path: Path,
+    *,
+    base_ref: str | None,
+    head_ref: str | None,
+    changed: set[str],
+    current_waiver_set_sha256: str,
+) -> list[str] | None:
+    """Judge a ledger change that rides with a move of the held main verifier.
+
+    None means that the change does not move the hold, so another rule applies.
+    Every input comes from Git objects, or from the working file when no head
+    ref is given. An unreadable input raises RuntimeError.
+    """
+
+    if base_ref is None:
+        return None
+    checkout = _hold_restate.checkout_reader(repo_path)
+
+    def at_head(path: str) -> bytes | None:
+        if head_ref is not None:
+            return _guard_commit_file_bytes(repo_path, head_ref, path)
+        try:
+            return checkout(path)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Cannot read {path}: {exc}") from exc
+
+    return _hold_restate.guard_hold_restate_issues(
+        at_base=lambda path: _guard_commit_file_bytes(repo_path, base_ref, path),
+        at_head=at_head,
+        changed=changed,
+        checkout_ledger_sha256=current_waiver_set_sha256,
+    )
+
+
 def _guard_migration_waiver_transition_issues(
     repo_path: Path,
     *,
@@ -34722,10 +34807,13 @@ def _guard_manifest_waiver_set_identity(
     toolchain_path = ".axiom/toolchain.toml"
     changed_set = {Path(path).as_posix() for path in changed}
     metadata_changes = changed_set & {waiver_path, toolchain_path}
-    if waiver_path not in metadata_changes:
+    record_changed = _hold_restate.RECORD_PATH in changed_set
+    if waiver_path not in metadata_changes and not record_changed:
         return current_waiver_set_sha256, []
 
     prefix = "RuleSpec post-apply waiver retirement is invalid: "
+    if waiver_path not in metadata_changes:
+        return current_waiver_set_sha256, [_hold_restate.record_without_restate()]
     if metadata_changes != {waiver_path, toolchain_path}:
         return current_waiver_set_sha256, [
             prefix + f"{waiver_path} and {toolchain_path} must change together"
@@ -34770,12 +34858,30 @@ def _guard_manifest_waiver_set_identity(
                 "RuleSpec migration waiver transition is invalid: " + issue
                 for issue in migration_issues
             ]
+        if record_changed:
+            return current_waiver_set_sha256, [_hold_restate.record_without_restate()]
         # The ledger equals the postimage that the introduced receipts state.
         # Its manifests bind this post-migration ledger; the waiver audit then
         # checks every changed record against the failure it observes.
         return current_waiver_set_sha256, []
 
     try:
+        hold_issues = _guard_verifier_hold_restate_issues(
+            repo_path,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            changed=changed_set,
+            current_waiver_set_sha256=current_waiver_set_sha256,
+        )
+        if hold_issues is not None:
+            if hold_issues:
+                return current_waiver_set_sha256, hold_issues
+            # As for a verifier mode switch: manifests keep the protected-base
+            # ledger identity, and the audit verifies the observed failures.
+            _remember_validation_waiver_ledger(base_bytes)
+            return base_sha256, []
+        if record_changed:
+            return current_waiver_set_sha256, [_hold_restate.record_without_restate()]
         verifier_restate = _guard_change_switches_encoder_verifier(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )

@@ -2357,6 +2357,18 @@
     {
       "category": "validation-waivers:verifier-restate",
       "cause": "encoder_output",
+      "fix": "Measure the waived modules with both held verifiers and write the ledger, the hold and the record with `axiom-encode validation-waivers hold-restate`. Submit any other ledger change in its own pull request.",
+      "gate": "ci",
+      "id": "validation-waivers:verifier-restate/hold-record-invalid",
+      "requires": "A ledger change that rides with a move of the encoder-main verifier hold restates exactly the modules of its record; each has unchanged bytes and fails at the new hold with the approved findings and at least one more.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waiver_hold_restate.py:hold_restate_issues",
+      "title": "A verifier-hold restate is not proven by its record",
+      "why": "A new check can add a finding to a module that a waiver already covers. Any other ledger change would hide a changed module, a lost finding or an unmeasured record behind the verifier move."
+    },
+    {
+      "category": "validation-waivers:verifier-restate",
+      "cause": "encoder_output",
       "fix": "Restore the protected-base entries, owner, issue, expiry and pending records. Change only active fingerprints or remove active-only entries; submit other waiver or policy changes in a separate reviewed transaction.",
       "gate": "ci",
       "id": "validation-waivers:verifier-restate/invalid-removal",
