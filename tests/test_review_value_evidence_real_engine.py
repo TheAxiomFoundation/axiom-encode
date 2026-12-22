@@ -233,26 +233,16 @@ def test_a_restatement_that_names_the_later_rule_is_not_refuted(judge):
     ids=["another-branch", "never-read"],
 )
 def test_a_pair_on_another_input_than_the_issue_is_not_refuted(judge, formula, issue):
-    module = (
-        DOWNSTREAM.replace("FORMULA", formula)
-        + """- name: senior_flag
-  kind: derived
-  entity: Person
-  dtype: Judgment
-  period: Month
-  source: Synthetic source
-  versions: [{effective_from: '2026-01-01', formula: 'elderly'}]
-"""
-    )
+    read = {"elderly": False} if "elderly" in formula else {}
     record = judge(
         _claim(
             [(True, 400, 350), (False, 400, 400)],
             rule="result",
             output="result",
-            inputs={"earned_income": 400, "elderly": False},
+            inputs={"earned_income": 400, **read},
         ),
         issue=issue,
-        module=module,
+        module=DOWNSTREAM.replace("FORMULA", formula),
     )
     assert [float(value) for value in record["actual"]] == [350, 400]
     assert record["reason"] == "issue_names_another_input", record

@@ -29,7 +29,8 @@ source requires (Y). The executor says what the module does give:
     Y in at least one. This proves that the claim, as the second call restated
     it, describes the module wrongly at these two points. It proves nothing
     about other points, and it cannot show that the restatement is faithful:
-    a wrong X, Y or fixed input in it looks the same. An issue that the second
+    a wrong X, Y or fixed input in it looks the same, and so does a rule or an
+    input that the issue describes in other words than its name. An issue that the second
     call marks as making a further claim is never ``refuted``, and neither is a claim about a rule seen through another
     output: a later step can hide a wrong value, or never read it.
 ``unverifiable``
@@ -569,6 +570,15 @@ def _local_rule_kinds(rulespec_content: str) -> dict[str, str]:
     }
 
 
+def _names_in(holder: Mapping[str, Any], *lists: str) -> set[str]:
+    return {
+        str(item["name"])
+        for key in lists
+        for item in holder.get(key) or ()
+        if isinstance(item, dict) and "name" in item
+    }
+
+
 def _names_exactly(text: str, name: str) -> bool:
     """Whether ``text`` surely names this rule.
 
@@ -585,8 +595,13 @@ def _may_name(text: str, name: str) -> bool:
     """Whether ``text`` may name this rule or input, also as words of prose:
     ``blind_deduction`` as "Blind deductions" or "blind-deduction"."""
 
-    words = r"[\s_-]+".join(re.escape(word) for word in name.split("_") if word)
-    return re.search(rf"(?<!\w){words}(?:e?s)?(?!\w)", text, re.IGNORECASE) is not None
+    *first, last = [re.escape(word) for word in name.split("_") if word] or [name]
+    if last.endswith(("y", "ies")):
+        last = re.sub(r"(?:y|ies)$", "", last) + "(?:y|ies)"
+    else:
+        last = re.sub(r"(?<=\w\w)s$", "", last) + "(?:e?s)?"
+    words = r"[\s_-]+".join([*first, last])
+    return re.search(rf"(?<!\w){words}(?!\w)", text, re.IGNORECASE) is not None
 
 
 def _check_issue_fits_claim(
@@ -601,7 +616,8 @@ def _check_issue_fits_claim(
 
     The second call wrote the claim, and it may have moved to a later rule or
     to another input, where the module is right. Each doubt stands in the way
-    of a refutation.
+    of a refutation. An identifier that nothing in the module has is a doubt
+    too: the issue may say that the module misses it.
     """
 
     if not _names_exactly(issue, rule):
@@ -612,6 +628,10 @@ def _check_issue_fits_claim(
     for other in sorted(set(inputs) - {condition}):
         if _may_name(issue, other):
             raise _Unverifiable("issue_names_another_input", other)
+    named = re.findall(r"`([^`]*)`", issue) + re.findall(r"\w*_\w*", issue)
+    unknown = sorted(set(named) - {rule, condition})
+    if unknown:
+        raise _Unverifiable("issue_names_something_else", unknown[0])
 
 
 def verify_claim(
@@ -735,7 +755,11 @@ def verify_claim(
         if output != rule:
             raise _Unverifiable("rule_is_not_the_output")
         _check_issue_fits_claim(
-            issue, rule, condition, rules=kinds.keys() | reads.rules, inputs=known
+            issue,
+            rule,
+            condition,
+            rules=kinds.keys() | _names_in(program, "derived", "parameters"),
+            inputs=known | _names_in(yaml.safe_load(rulespec_content), "inputs"),
         )
         if claim["other_claims"]:
             raise _Unverifiable("issue_makes_another_claim")

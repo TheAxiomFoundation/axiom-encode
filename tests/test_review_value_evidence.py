@@ -38,6 +38,10 @@ SOURCE = (
 QUOTE = "A blind person deducts $50 from earned income."
 TARGET = "us:policies/example/deduction"
 MODULE = """format: rulespec/v1
+inputs:
+- name: blind
+- name: earned_income
+- name: elderly
 rules:
 - name: blind_deduction_amount
   kind: parameter
@@ -358,6 +362,11 @@ def test_a_rule_seen_through_another_output_is_never_refuted(rule):
         # The pair varies ``blind``, but the issue is about another input.
         ("countable_income ignores `earned_income`.", "issue_names_another_input"),
         ("countable_income is wrong on Earned Income.", "issue_names_another_input"),
+        # ``MODULE`` declares ``elderly``, and no rule reads it.
+        ("countable_income ignores `elderly`.", "issue_names_another_input"),
+        # Nothing in the module has these: the issue may say that it misses them.
+        ("countable_income ignores `disabled`.", "issue_names_something_else"),
+        ("countable_income ignores is_disabled.", "issue_names_something_else"),
     ],
 )
 def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason):
@@ -377,6 +386,10 @@ def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason)
         ("tax_due is wrong as a result.", "tax_due", False),
         ("tax_due gives wrong Results.", "tax_due", False),
         ("tax_due ignores the elderly.", "tax_due", False),
+        ("tax_due ignores disabilities.", "tax_due", False),
+        ("tax_due ignores each household member.", "tax_due", False),
+        ("tax_due ignores the boxes.", "tax_due", False),
+        ("tax_due ignores independents and boxed goods.", "tax_due", True),
     ],
 )
 def test_a_name_that_is_a_word_of_prose_never_helps_a_refutation(issue, rule, fits):
@@ -386,7 +399,14 @@ def test_a_name_that_is_a_word_of_prose_never_helps_a_refutation(issue, rule, fi
             rule,
             "blind",
             rules=["result", "tax_due"],
-            inputs=["blind", "elderly"],
+            inputs=[
+                "blind",
+                "elderly",
+                "disability",
+                "household_members",
+                "box",
+                "dependents",
+            ],
         )
 
     if fits:
@@ -618,16 +638,19 @@ def test_two_rules_of_one_name_are_unverifiable():
     assert _reason(_claim(), payload=payload) == "ambiguous_name"
 
 
-def test_an_issue_that_names_an_imported_rule_is_not_refuted():
-    """``MODULE`` does not declare the rule; the output reads it."""
+@pytest.mark.parametrize("read", [True, False])
+def test_an_issue_that_names_an_imported_rule_is_not_refuted(read):
+    """``MODULE`` does not declare the rule. The issue may say that the output
+    uses it wrongly, or that the output should read it."""
 
     payload = _payload()
     base = _item("base_income", _input("earned_income"))
     base["id"] = "us:policies/other/module#base_income"
     derived = payload["program"]["derived"]
     derived.append(base)
-    formula = {"kind": "derived", "name": "base_income"}
-    derived[1]["versions"][0]["expr"]["left"] = formula
+    if read:
+        formula = {"kind": "derived", "name": "base_income"}
+        derived[1]["versions"][0]["expr"]["left"] = formula
     issue = "countable_income drops the base income."
     assert _reason(_claim(), issue=issue, payload=payload) == "issue_names_another_rule"
     assert _verify(_claim(), payload=payload)["result"] == evidence.REFUTED
