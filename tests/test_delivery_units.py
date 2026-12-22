@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from axiom_encode.delivery.scope import CorpusUnits
 from axiom_encode.delivery.units import (
+    ACT_PAGE,
     COVERED,
     NEEDS_SPLIT,
+    SHORT_UNIT,
     SPLIT_PARENT,
-    TOO_SMALL,
     UNIT,
     SizeLimits,
     encode_units,
+    is_act_page,
     source_class,
 )
 
@@ -39,14 +41,17 @@ def test_the_largest_row_inside_the_limits_is_the_unit_and_covers_its_children()
     assert found.states == {
         "us/statute/7/2014/d": UNIT,
         "us/statute/7/2014/d/1": COVERED,
-        "us/statute/7/2014/d/2": COVERED,
+        # short, and no text shows that the unit holds it: owed on its own
+        "us/statute/7/2014/d/2": SHORT_UNIT,
     }
     assert found.counts() == {
         UNIT: 1,
-        COVERED: 2,
+        COVERED: 1,
         SPLIT_PARENT: 0,
         NEEDS_SPLIT: 0,
-        TOO_SMALL: 0,
+        SHORT_UNIT: 1,
+        ACT_PAGE: 0,
+        "short_covered": 0,
     }
 
 
@@ -65,12 +70,13 @@ def test_a_long_row_gives_its_place_to_the_rows_under_it():
     assert found.units == {"us/statute/7/2014/a", "us/statute/7/2014/b/1"}
     assert found.of(SPLIT_PARENT) == {"us/statute/7/2014", "us/statute/7/2014/b"}
     assert found.needs_split == {"us/statute/7/2014/b/2"}
-    assert found.too_small == {"us/statute/7/2014/c"}
-    # the total of a program: units and long rows, not parents or short rows
+    assert found.short_units == {"us/statute/7/2014/c"}
+    # the total of a program: units, long rows and short rows on their own
     assert found.owed == {
         "us/statute/7/2014/a",
         "us/statute/7/2014/b/1",
         "us/statute/7/2014/b/2",
+        "us/statute/7/2014/c",
     }
 
 
@@ -103,7 +109,7 @@ def test_the_floor_and_the_limit_are_inclusive():
     )
     found = encode_units(corpus, ["us/statute/1"])
     assert found.units == {"us/statute/1/b", "us/statute/1/c"}
-    assert found.too_small == {"us/statute/1/a"}
+    assert found.short_units == {"us/statute/1/a"}
     assert found.needs_split == {"us/statute/1/d"}
 
 
@@ -172,15 +178,15 @@ def test_a_long_row_with_only_short_rows_under_it_has_no_unit():
     found = encode_units(corpus, ["us/statute/1/s"])
     assert found.states == {
         "us/statute/1/s": SPLIT_PARENT,
-        "us/statute/1/s/1": TOO_SMALL,
-        "us/statute/1/s/2": TOO_SMALL,
+        "us/statute/1/s/1": SHORT_UNIT,
+        "us/statute/1/s/2": SHORT_UNIT,
     }
 
 
 def test_a_short_row_gives_its_place_to_a_sized_row_under_it():
     corpus = _corpus({"us/statute/1/s": 80, "us/statute/1/s/1": 400})
     found = encode_units(corpus, ["us/statute/1/s"])
-    assert found.states == {"us/statute/1/s": TOO_SMALL, "us/statute/1/s/1": UNIT}
+    assert found.states == {"us/statute/1/s": SHORT_UNIT, "us/statute/1/s/1": UNIT}
 
 
 def test_a_covered_row_can_be_longer_than_the_unit_above_it():
@@ -223,3 +229,97 @@ def test_other_limits_can_be_given():
     assert found.units == {"us/statute/7/2014/e", "us/statute/7/2014/f"}
     assert limits.limit_of("us-co/regulation/10-ccr/1") == 1500
     assert hash(limits) == hash(SizeLimits(floor=50, statute=3000))
+
+
+def test_a_short_row_is_covered_only_when_the_unit_text_contains_its_text():
+    corpus = _corpus(
+        {"us/statute/1/s": 400, "us/statute/1/s/1": 40, "us/statute/1/s/2": 40}
+    )
+    text = {
+        "us/statute/1/s": "(1) The rate is\n 10 percent. " + "x" * 300,
+        "us/statute/1/s/1": "The rate is 10  percent.",
+        "us/statute/1/s/2": "The rate is 12 percent.",  # not in the unit text
+    }
+    found = encode_units(corpus, ["us/statute/1/s"], text=text)
+    assert found.states == {
+        "us/statute/1/s": UNIT,
+        "us/statute/1/s/1": COVERED,
+        "us/statute/1/s/2": SHORT_UNIT,
+    }
+    assert found.short_covered == {"us/statute/1/s/1": "us/statute/1/s"}
+    assert found.owed == {"us/statute/1/s", "us/statute/1/s/2"}
+    assert found.counts()["short_covered"] == 1
+
+
+def test_known_bad_a_short_row_with_a_rule_never_leaves_the_total():
+    """Known bad: a short row whose rule no unit holds fell out of the total."""
+    rule = "The credit is $500."
+    cases = {
+        "no unit above it": ({"us/statute/1/s": 4000, "us/statute/1/s/1": 19}, {}),
+        "no text given": ({"us/statute/1/s": 400, "us/statute/1/s/1": 19}, None),
+        "unit text lacks it": (
+            {"us/statute/1/s": 400, "us/statute/1/s/1": 19},
+            {"us/statute/1/s": "y" * 400, "us/statute/1/s/1": rule},
+        ),
+        "unit text not given": (
+            {"us/statute/1/s": 400, "us/statute/1/s/1": 19},
+            {"us/statute/1/s/1": rule},
+        ),
+        "own text is blank": (
+            {"us/statute/1/s": 400, "us/statute/1/s/1": 19},
+            {"us/statute/1/s": "y" * 400, "us/statute/1/s/1": "  "},
+        ),
+    }
+    for name, (chars, text) in cases.items():
+        found = encode_units(_corpus(chars), ["us/statute/1/s"], text=text)
+        assert "us/statute/1/s/1" in found.owed, name
+
+
+def test_an_act_page_is_amending_instructions_with_no_operative_rule():
+    assert is_act_page("Section 5(a) of the Act is amended by striking paragraph (2).")
+    assert is_act_page("Subsection (b) is hereby repealed.")
+    # no amending instruction: the path or the document never decides
+    assert not is_act_page("An Act to amend the Food and Nutrition Act.")
+    corpus = _corpus({"us/statute/pl/1/a": 300, "us/statute/pl/1/b": 300})
+    text = {
+        "us/statute/pl/1/a": "Section 5(a) is amended by striking paragraph (2).",
+        "us/statute/pl/1/b": "A household is one or more persons who live together.",
+    }
+    found = encode_units(corpus, ["us/statute/pl/1"], text=text)
+    assert found.act_pages == {"us/statute/pl/1/a"}
+    assert found.owed == {"us/statute/pl/1/b"}
+    assert found.counts()[ACT_PAGE] == 1
+    # with no text no row is an act page
+    assert encode_units(corpus, ["us/statute/pl/1"]).act_pages == set()
+
+
+def test_known_bad_an_amending_page_with_a_rule_stays_owed():
+    """Known bad: a page that amends and also states a rule fell out of the total."""
+    pages = [
+        "Section 5 is amended by striking '130' and inserting '200'.",
+        "Section 5 is amended to read: 'The deduction shall be 20 percent.'",
+        "Section 5 is amended by inserting 'a household may deduct shelter costs'.",
+        "Section 5 is amended by striking '$2,250' and inserting '$2,750'.",
+        "Section 5 is amended by adding: the period is 30 days.",
+        "Section 5 is repealed. A household is eligible if income is low.",
+    ]
+    for body in pages:
+        assert not is_act_page(body), body
+        corpus = _corpus({"us/statute/pl/2/a": 300})
+        found = encode_units(
+            corpus, ["us/statute/pl/2"], text={"us/statute/pl/2/a": body}
+        )
+        assert found.owed == {"us/statute/pl/2/a"}, body
+
+
+def test_an_act_page_covers_no_row_and_the_rows_under_it_are_judged():
+    corpus = _corpus({"us/statute/pl/3/a": 600, "us/statute/pl/3/a/1": 300})
+    text = {
+        "us/statute/pl/3/a": "Section 5 is amended by adding at the end the following:",
+        "us/statute/pl/3/a/1": "A household is one or more persons who live together.",
+    }
+    found = encode_units(corpus, ["us/statute/pl/3"], text=text)
+    assert found.states == {
+        "us/statute/pl/3/a": ACT_PAGE,
+        "us/statute/pl/3/a/1": UNIT,
+    }

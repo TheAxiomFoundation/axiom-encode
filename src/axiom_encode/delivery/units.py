@@ -14,19 +14,34 @@ the rows with text at or under the cited paths. Each row gets one state:
 ``split_parent``  over the limit; rows under it are in scope and are judged
 ``needs_split``   over the limit and no row in scope under it: no unit can
                   carry it
-``too_small``     under the floor and no unit above it
+``short_unit``    under the floor, and no unit is shown to hold its text: it
+                  is owed as a unit of its own
+``act_page``      amending instructions only (see below); not owed
 
-``needs_split`` and ``too_small`` rows are not units. The total of a program
-(``owed``) is its units and its ``needs_split`` rows: a rule in a long row is
-law that the program owes, also while no unit can carry it (decided
-2026-12-21). ``too_small`` rows are not in the total; they are reported apart.
-A long row whose rows in scope are all too small is a
-``split_parent`` with no unit under it: its text is in the ``too_small`` count
-only.
+The total of a program (``owed``) is its units, its ``needs_split`` rows and
+its ``short_unit`` rows. A rule in a long row is law that the program owes,
+also while no unit can carry it (decided 2026-12-21). A short row never leaves
+the total without proof (decided 2026-12-22): it is ``covered`` only when the
+unit above it is in scope and the text of that unit contains the text of the
+short row (white space ignored). ``short_covered`` lists those rows with
+their unit. Without ``text`` nothing can be shown, so every short row is a
+``short_unit``. ``counts()`` reports both groups.
 
 "Largest row" takes the body of a parent row to hold the text of the rows
-under it. That holds for statutes. Where a parent row is shorter than a row
-under it, the row under it is still ``covered``.
+under it. That holds for statutes. For a row at or over the floor this is not
+tested: where a parent row is shorter than a row under it, the row under it
+is still ``covered``.
+
+An ``act_page`` is a row that only tells how to change other text. The state
+is given by a feature of the row text alone, never by its document or path:
+the text has an amending instruction (``AMENDING``: "is amended by striking",
+"is amended to read", "is repealed", ...) and has no sign of an operative rule
+(``OPERATIVE``: "shall", "must", "may", an amount, a percentage, a number with
+a unit of time or money, a number in quoted text, ...). A row with both stays
+owed. A row is judged
+only when ``text`` gives its text; with no text no row is an ``act_page``. An
+``act_page`` is not a unit and covers no row: the rows under it are judged on
+their own.
 
 A cited path that has no row of its own is held by the nearest ancestor row
 with text, no higher than three path segments (jurisdiction, source class,
@@ -54,9 +69,10 @@ statute, regulation 32% (1,841)   4% (205)     0% (26)      0% (18)
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from .scope import CorpusUnits
 
@@ -64,8 +80,34 @@ UNIT = "unit"
 COVERED = "covered"
 SPLIT_PARENT = "split_parent"
 NEEDS_SPLIT = "needs_split"
-TOO_SMALL = "too_small"
-STATES = (UNIT, COVERED, SPLIT_PARENT, NEEDS_SPLIT, TOO_SMALL)
+SHORT_UNIT = "short_unit"
+ACT_PAGE = "act_page"
+STATES = (UNIT, COVERED, SPLIT_PARENT, NEEDS_SPLIT, SHORT_UNIT, ACT_PAGE)
+
+# The rule for ``act_page``: an amending instruction and no operative rule.
+AMENDING = re.compile(
+    r"\b(?:is|are)\s+(?:hereby\s+)?(?:further\s+)?"
+    r"(?:amended\s+(?:by|to\s+read|as\s+follows)|repealed|redesignated|"
+    r"stricken)\b",
+    re.IGNORECASE,
+)
+OPERATIVE = re.compile(
+    r"\b(?:shall|must|may|will|entitled|eligible|equals?|exceeds?|"
+    r"multipl\w+|percent(?:age)?|per\s?cent(?:um)?|dollars?|"
+    r"(?:days?|weeks?|months?|years?))\b|[$%£€]|\d[\d,]*\.\d|"
+    r"[\"'\u2018\u201c][^\"'\u2019\u201d]*\d",  # a number in quoted text
+    re.IGNORECASE,
+)
+
+
+def is_act_page(body: str) -> bool:
+    """Whether ``body`` is amending instructions with no operative rule."""
+    return bool(AMENDING.search(body)) and not OPERATIVE.search(body)
+
+
+def _squeezed(body: str) -> str:
+    return "".join(body.split())
+
 
 STATUTE = "statute"
 REGULATION = "regulation"
@@ -117,6 +159,7 @@ class EncodeUnits:
     held: dict[str, str] = field(default_factory=dict)  # cited path -> its unit
     not_carried: dict[str, str] = field(default_factory=dict)  # -> long holder
     missing: list[str] = field(default_factory=list)
+    short_covered: dict[str, str] = field(default_factory=dict)  # row -> unit
 
     def of(self, state: str) -> set[str]:
         return {path for path, value in self.states.items() if value == state}
@@ -130,26 +173,40 @@ class EncodeUnits:
         return self.of(NEEDS_SPLIT)
 
     @property
-    def too_small(self) -> set[str]:
-        return self.of(TOO_SMALL)
+    def short_units(self) -> set[str]:
+        return self.of(SHORT_UNIT)
+
+    @property
+    def act_pages(self) -> set[str]:
+        return self.of(ACT_PAGE)
 
     @property
     def owed(self) -> set[str]:
-        """The total of a program: its units and the rows that need a split."""
-        return self.units | self.needs_split
+        """The total of a program: units, long rows and short rows on their own."""
+        return self.units | self.needs_split | self.short_units
 
     def counts(self) -> dict[str, int]:
+        """Rows by state, and ``short_covered`` (a part of ``covered``)."""
         found = Counter(self.states.values())
-        return {state: found.get(state, 0) for state in STATES}
+        out = {state: found.get(state, 0) for state in STATES}
+        out["short_covered"] = len(self.short_covered)
+        return out
 
 
 def encode_units(
     corpus: CorpusUnits,
     paths: Iterable[str],
     limits: SizeLimits = DEFAULT_LIMITS,
+    text: Mapping[str, str] | None = None,
 ) -> EncodeUnits:
-    """Judge the corpus rows at or under ``paths`` against ``limits``."""
+    """Judge the corpus rows at or under ``paths`` against ``limits``.
+
+    ``text`` gives the body text of rows by citation path. It is needed to
+    show that a unit holds a short row and to find an ``act_page``. A row
+    with no text there is judged as if nothing can be shown.
+    """
     result = EncodeUnits()
+    bodies = text or {}
 
     def sized(row: str) -> bool:
         return limits.floor <= corpus.chars[row] <= limits.limit_of(row)
@@ -178,19 +235,41 @@ def encode_units(
             result.not_carried[path] = holder
 
     ordered = sorted(rows)
-    in_band = {row for row in ordered if sized(row)}
+    acts = {
+        row
+        for row in ordered
+        if isinstance(bodies.get(row), str) and is_act_page(bodies[row])
+    }
+    in_band = {row for row in ordered if sized(row)} - acts
     parents: set[str] = set()
     for row in ordered:
         parents.update(a for a in _ancestors(row) if a in rows)
     for row in ordered:
-        if any(a in in_band for a in _ancestors(row)):
+        if corpus.chars.get(row, 0) <= 0:
+            continue  # a row with no text is not in scope
+        # the unit above a row is its highest ancestor inside the limits
+        above = [a for a in _ancestors(row) if a in in_band]
+        if above and corpus.chars[row] >= limits.floor:
             result.states[row] = COVERED
+        elif above:
+            unit, mine, theirs = above[-1], bodies.get(row), bodies.get(above[-1])
+            held = (
+                isinstance(mine, str)
+                and isinstance(theirs, str)
+                and bool(_squeezed(mine))
+                and _squeezed(mine) in _squeezed(theirs)
+            )
+            if held:
+                result.states[row] = COVERED
+                result.short_covered[row] = unit
+            else:
+                result.states[row] = SHORT_UNIT
+        elif row in acts:
+            result.states[row] = ACT_PAGE
         elif row in in_band:
             result.states[row] = UNIT
-        elif corpus.chars.get(row, 0) <= 0:
-            continue  # a row with no text is not in scope
         elif corpus.chars[row] < limits.floor:
-            result.states[row] = TOO_SMALL
+            result.states[row] = SHORT_UNIT
         elif row in parents:
             result.states[row] = SPLIT_PARENT
         else:
