@@ -53,6 +53,7 @@ from axiom_encode.try_records import (
     untyped_messages_document,
 )
 from tests import test_cli
+from tests.environment_assertions import environment_variable, hides_environment
 from tests.test_encode_review_finding_apply import (
     BASE_CASES,
     BASE_RULESPEC,
@@ -632,7 +633,9 @@ class Encode(NamedTuple):
         return kept_bytes(self.args.output, record)
 
 
-def encode(tmp_path, capsys, tries, *, args=None, env=None, **overrides) -> Encode:
+def encode(
+    tmp_path, capsys, tries, *, args=None, variables=None, **overrides
+) -> Encode:
     """Run the real encode loop over scripted tries."""
     harness = Harness()
     if args is None:
@@ -672,10 +675,12 @@ def encode(tmp_path, capsys, tries, *, args=None, env=None, **overrides) -> Enco
             result.metrics = ci_metrics(step.issues)
         return [result]
 
+    @hides_environment
     def validate(result, **_kwargs):
         issues = list(remaining[len(prompts) - 1].issues)
         return not issues, issues, {}
 
+    @hides_environment
     def apply(result, **_kwargs):
         module = Path(result.output_file)
         applied.append(
@@ -698,7 +703,7 @@ def encode(tmp_path, capsys, tries, *, args=None, env=None, **overrides) -> Enco
             {
                 **test_cli.TEST_APPLY_SIGNING_ENV,
                 "AXIOM_ENCODE_RUN_LOG_DIR": str(tmp_path / "run-logs"),
-                **(env or {}),
+                **(variables or {}),
             },
             clear=True,
         ),
@@ -790,7 +795,7 @@ def test_an_encode_on_actions_prints_no_more_untyped_text(tmp_path, capsys):
     add none of the others to a log that anyone can read."""
     tries = [Try(module("first"), b"[]\n", ("plain", MARKER)), Try(module("ok"))]
 
-    public = encode(tmp_path, capsys, tries, env={"GITHUB_ACTIONS": "true"})
+    public = encode(tmp_path, capsys, tries, variables={"GITHUB_ACTIONS": "true"})
 
     assert untyped_text(public.run.iterations[0]) == ["plain", MARKER]
     assert "  validation_messages try=1 total=2 shown=2 not_shown=0" in public.log
@@ -801,7 +806,7 @@ def test_an_encode_on_actions_prints_no_more_untyped_text(tmp_path, capsys):
 def test_an_encode_on_actions_prints_the_typed_text_that_it_syncs(tmp_path, capsys):
     tries = [Try(module("first"), b"[]\n", ("plain", typed_issue())), Try(module("ok"))]
 
-    public = encode(tmp_path, capsys, tries, env={"GITHUB_ACTIONS": "true"})
+    public = encode(tmp_path, capsys, tries, variables={"GITHUB_ACTIONS": "true"})
 
     (line,) = [
         line
@@ -1172,7 +1177,7 @@ def test_the_public_failure_bundle_leaves_the_kept_files_out(tmp_path):
         ["bash", "-c", command.replace("/usr/bin/python3", sys.executable)],
         cwd=tmp_path,
         env={
-            "PATH": os.environ["PATH"],
+            "PATH": environment_variable("PATH"),
             "COPYFILE_DISABLE": "1",
             "RUNNER_TEMP": str(tmp_path),
             "CITATION": "ca/policy/example",
@@ -1292,6 +1297,7 @@ def test_apply_and_its_signed_manifest_ignore_the_kept_try(
     """A real signed apply after a rejected first try."""
     monkeypatch.setenv("AXIOM_ENCODE_RUN_LOG_DIR", str(tmp_path / "run-logs"))
 
+    @hides_environment
     def validate(*_args, **_kwargs):
         # Refuse the first try, however often the overlay repairs and rechecks it.
         passed = (tmp_path / "out" / REJECTED_TRIES_DIRECTORY).exists()

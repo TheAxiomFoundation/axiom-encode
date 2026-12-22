@@ -214,17 +214,24 @@ Untyped messages can quote source text that is not public. `untyped_messages`,
 folder: the Supabase payload, the run log and the live-run row do not carry
 them, and the failure bundle of `targeted-signed-reencode.yml` copies no
 `.rejected` file. In a GitHub Actions log, a `validation_message` line shows
-the text of a typed message that the try's synced record holds as well. Every
-other message shows its length and SHA-256 there.
+the text of a typed message that belongs to the try's typed document. Every
+other message shows its length and SHA-256 there. The line can show a typed
+message that no synced record holds: one that the document's own 128 KiB limit
+cut, or one from a run that never synced.
 
 Older fields and lines still carry parts of the same messages, untyped ones
 included:
 
 - **Actions log:** `apply=blocked_validation:` prints the first message of a
-  try that the apply checks refused, and `compile_issue=` prints up to five
-  standalone compile messages.
+  try that the apply checks refused, `compile_issue=` prints up to five
+  standalone compile messages, and `generalist_review=error` prints the start
+  of a reviewer's message.
 - **Failure bundle:** `issues.json` of the final rejected candidate holds the
-  messages of the selected try.
+  messages of the selected try. The trace of a retry holds its whole prompt,
+  with the feedback from the try before it, and a module's `.repair.json` holds
+  up to five compile messages.
+- **Session events:** the outcome event repeats the first message and the
+  outcome record.
 - **Supabase row:** a try's error message, which is its first message under
   `--apply`; the first 240 characters of up to 40 messages of the last try, in
   `outcome.validation_failures`; up to 2,000 characters of joined messages in
