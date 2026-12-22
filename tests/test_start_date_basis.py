@@ -2384,6 +2384,11 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
         "Effective under 7 U.S.C. 2011 et seq. The Food and Nutrition Act of 2008 "
         "sets the limit.",
         "The limit is effective; the Food and Nutrition Act of 2008 sets it.",
+        "The limit is effective; The Food and Nutrition Act of 2008 sets it.",
+        "The limit is effective: The Food and Nutrition Act of 2008 sets it.",
+        "The limit is effective. the Food and Nutrition Act of 2008 sets it.",
+        # The dating word stands after the Act.
+        "The Food and Nutrition Act of 2008 became law and set the limit.",
         "Effective as in 1 Stat. The Food and Nutrition Act of 2008 sets the limit.",
         "Effective as in supp. The Food and Nutrition Act of 2008 sets the limit.",
         *(
