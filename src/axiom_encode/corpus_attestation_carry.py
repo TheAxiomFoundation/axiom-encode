@@ -2274,7 +2274,7 @@ def guard_carry_switch_on(raw: bytes | None) -> bool:
     return guard_carry_switch_state(raw) == "on"
 
 
-def _embeds_attestation(holder: object) -> bool:
+def embeds_attestation(holder: object) -> bool:
     """Whether a manifest nests another signed manifest with an attestation.
 
     Iterative and bounded: a manifest nested deeper than the bound counts as
@@ -2728,7 +2728,7 @@ def guard_carry_accepts(
     if carry is None:
         return False
     try:
-        if _embeds_attestation(holder):
+        if embeds_attestation(holder):
             # A retirement or replacement nests a signed manifest whose own
             # identity checks the guard runs elsewhere; no carry for either.
             carry.report["refused"][manifest_label] = EMBEDDED_ATTESTATION

@@ -27459,11 +27459,14 @@ def _rulespec_migration_git_environment() -> dict[str, str]:
     return environment
 
 
-def _rulespec_migration_git_bytes(repo_path: Path, *arguments: str) -> bytes:
+def _rulespec_migration_git_bytes(
+    repo_path: Path, *arguments: str, stdin: bytes | None = None
+) -> bytes:
     """Run one read-only Git query with repository-routing authority removed."""
 
     completed = subprocess.run(
         ["git", "-C", str(repo_path), *arguments],
+        **({} if stdin is None else {"input": stdin}),
         capture_output=True,
         env=_rulespec_migration_git_environment(),
         check=False,
@@ -28117,12 +28120,17 @@ def _retired_source_metadata_prior_owners(
             )
     if landed_context is not None:
         # The caller's waiver set and corpus release are the live ones. The
-        # loader takes both identities from the landed tree instead.
+        # change that landed the receipt was admitted with the ledger identity
+        # of its protected base and the corpus pin of its own tree.
         verification_context = {
             **verification_context,
-            "expected_waiver_set_sha256": _remember_validation_waiver_ledger(
-                landed_context.ledger_raw
-            ),
+            "expected_waiver_set_sha256": hashlib.sha256(
+                _rulespec_migration_base_blob(
+                    repo_path,
+                    migration.plan.base_commit,
+                    Path(_validation_waivers.DEFAULT_WAIVER_PATH),
+                )
+            ).hexdigest(),
             "local_corpus_release": None,
             "landed_context": landed_context,
         }
@@ -28501,6 +28509,38 @@ def retired_source_metadata_change_set(
     }
 
 
+def _require_current_prior_owner_attestation(
+    repo_path: Path,
+    payload: dict[str, object],
+    landed_context: _RetiredSourceMetadataLandedContext,
+) -> None:
+    """Refuse a landed migration whose attested source text may have changed.
+
+    A generator owner attests the source text of one corpus release. After a
+    re-pin its landing tree cannot show that the new release holds that text,
+    and the attestation carry does not decide on a nested manifest, so the
+    module needs a new encoding. An owner without an attestation made no such
+    statement, and a waiver landing keeps the release.
+    """
+
+    def release(toolchain) -> tuple[str, str]:
+        return toolchain.corpus_release, toolchain.corpus_release_content_sha256
+
+    landed = parse_rulespec_toolchain_bytes(
+        landed_context.toolchain_raw, root=Path(repo_path).resolve()
+    )
+    live = load_rulespec_toolchain(repo_path)
+    if release(live) != release(landed) and _attestation_carry.embeds_attestation(
+        payload
+    ):
+        raise RetiredSourceMetadataError(
+            f"its prior owner attests corpus release {landed.corpus_release}"
+            f"@{landed.corpus_release_content_sha256[:12]}, and the pin is now "
+            f"{live.corpus_release}@{live.corpus_release_content_sha256[:12]}; "
+            "encode the module again on the new release"
+        )
+
+
 def _retired_source_metadata_manifest_issues(
     payload: Mapping[str, object],
     *,
@@ -28525,7 +28565,8 @@ def _retired_source_metadata_manifest_issues(
         return [
             f"{manifest_label} has no exact retired source metadata receipt binding"
         ]
-    if base_commit is None and landed_context is None:
+    settled = base_commit is None and landed_context is None
+    if settled:
         landed_context = (_SETTLED_MIGRATION_CONTEXTS.get() or {}).get(
             (
                 str(Path(repo_path).resolve()),
@@ -28569,6 +28610,8 @@ def _retired_source_metadata_manifest_issues(
             raise RetiredSourceMetadataError(
                 "manifest prior owner differs from verified base blob"
             )
+        if settled and landed_context is not None:
+            _require_current_prior_owner_attestation(repo_path, payload, landed_context)
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
         return [
             _retired_source_metadata_refusal_issue(
@@ -28637,6 +28680,63 @@ def _settled_migration_contexts() -> Iterator[None]:
         _SETTLED_MIGRATION_CONTEXTS.reset(token)
 
 
+def _first_parent_commits_changing_path(
+    repo_path: Path, tip: str, relative: Path
+) -> list[str]:
+    """First-parent commits of ``tip`` whose tree entry at ``relative`` differs
+    from the one before, newest first.
+
+    Like ``git rev-list --first-parent <tip> -- <path>``, with the two queries
+    that the protected verification runtime's Git broker admits. One batch
+    reads only the directory's tree object in each commit.
+    """
+
+    history = _rulespec_migration_git(
+        repo_path, "rev-list", "--first-parent", tip
+    ).split()
+    directory = relative.parent.as_posix()
+    output = _rulespec_migration_git_bytes(
+        repo_path,
+        "cat-file",
+        "--batch",
+        stdin="".join(f"{commit}:{directory}\n" for commit in history).encode(),
+    )
+    name = os.fsencode(relative.name)
+    entries: list[tuple[bytes, bytes] | None] = []
+    offset = 0
+    for commit in history:
+        header, separator, _ = output[offset : offset + 4096].partition(b"\n")
+        if not separator:
+            raise RuntimeError("git cat-file --batch returned a truncated header")
+        offset += len(header) + 1
+        if header == f"{commit}:{directory} missing".encode():
+            entries.append(None)
+            continue
+        fields = header.split(b" ")
+        if len(fields) != 3 or fields[1] != b"tree" or not fields[2].isdigit():
+            raise RuntimeError(f"{directory} is not a directory in {commit}")
+        end = offset + int(fields[2])
+        tree, offset = output[offset:end], end + 1
+        found = None
+        while tree:
+            # Each record is b"<mode> <name>\0" and the 20-byte object id.
+            metadata, _, rest = tree.partition(b"\0")
+            mode, _, entry_name = metadata.partition(b" ")
+            if entry_name == name:
+                found = (mode, rest[:20])
+            tree = rest[20:]
+        entries.append(found)
+    if offset != len(output):
+        raise RuntimeError("git cat-file --batch returned unexpected output")
+    return [
+        commit
+        for commit, entry, earlier in zip(
+            history, entries, [*entries[1:], None], strict=True
+        )
+        if entry != earlier
+    ]
+
+
 def _retired_source_metadata_landed_context(
     repo_path: Path, receipt_relative: Path, *, base_ref: str
 ) -> _RetiredSourceMetadataLandedContext:
@@ -28651,9 +28751,7 @@ def _retired_source_metadata_landed_context(
     base = _rulespec_migration_git(
         repo_path, "rev-parse", "--verify", "--end-of-options", f"{base_ref}^{{commit}}"
     ).strip()
-    touching = _rulespec_migration_git(
-        repo_path, "rev-list", "--first-parent", base, "--", receipt_relative.as_posix()
-    ).split()
+    touching = _first_parent_commits_changing_path(repo_path, base, receipt_relative)
     if len(touching) != 1:
         raise RetiredSourceMetadataError(
             "the protected base's first-parent history does not add the receipt "
@@ -28729,21 +28827,15 @@ def _retired_source_metadata_settle_receipt(
             f"the receipt landed in {context.commit}, whose first parent is not "
             "the receipt's base_commit"
         )
-    landed = {
-        path.decode("utf-8")
-        for path in _rulespec_migration_git_bytes(
-            repo_path,
-            "diff-tree",
-            "-r",
-            "-z",
-            "--no-renames",
-            "--name-only",
-            "--no-commit-id",
-            parents[0],
-            context.commit,
-        ).split(b"\0")
-        if path
-    }
+    before, after = (
+        set(
+            _rulespec_migration_git_bytes(
+                repo_path, "ls-tree", "-r", "-l", "-z", "--full-tree", commit
+            ).split(b"\0")
+        )
+        for commit in (parents[0], context.commit)
+    )
+    landed = {os.fsdecode(entry.split(b"\t", 1)[1]) for entry in before ^ after}
     expected = {
         receipt_relative.as_posix(),
         *rewritten,
@@ -28785,7 +28877,13 @@ def _retired_source_metadata_settle_receipt(
         path.as_posix()
         for path in superseded
         if _rulespec_migration_git_bytes(
-            repo_path, "ls-tree", "--full-tree", context.commit, "--", path.as_posix()
+            repo_path,
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            context.commit,
+            "--",
+            path.as_posix(),
         )
     ]
     if kept:

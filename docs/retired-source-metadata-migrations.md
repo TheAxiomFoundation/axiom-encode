@@ -524,7 +524,16 @@ unless all of these hold:
 A new receipt, a receipt in a change that touches the migration's own files, and
 every use outside `guard-generated` keep the comparison with the live files. The
 checkout needs the history back to the landing commit; a shallow clone is
-refused.
+refused. The migration must land as one first-parent commit (a merge commit or a
+squash): a landing spread over several commits never settles after a later pin or
+ledger change.
+
+A re-pin does not show that the new corpus release holds the text that a
+generator owner attested. The guard therefore refuses each migration manifest
+whose prior owner carries a source attestation once the pinned release is no
+longer the one of the landing tree, and the attestation carry does not decide on
+it. Encode the module again on the new release. An owner without an attestation
+(a legacy, old-layout or absent one) made no such statement and is not affected.
 
 This rests on the `--base-ref` contract above. The guard settles every receipt
 already in the base the caller names, so the base must be the protected
