@@ -536,11 +536,18 @@ WHOLE_RELEASED = [
         id="fragment-with-commas",
     ),
     pytest.param(
-        "The rest of the rules apply to those with a longer period, who should: 1. "
+        "The rest of the rules apply to those with a longer period, who for one month should: 1. "
         "Receive a form. 2. Be told of the proof. 3. Be told of the deadline.",
         3,
         [],
         id="lead-in-that-ends-in-should",
+    ),
+    pytest.param(
+        "Applicants with periods of more than one month will: 1. Receive a form. 2. "
+        "Be told of the proof. 3. Be told of the deadline.",
+        3,
+        [],
+        id="lead-in-that-ends-in-will",
     ),
 ]
 
@@ -809,6 +816,21 @@ WHOLE_KEPT = [
     pytest.param(
         "Set the household size to: 1. Ann lives alone. 2. Ann and Bob buy food. 3. The couple has a child.",
         id="lead-in-that-sets-a-size",
+    ),
+    # Review round 2.
+    pytest.param(
+        "Work Sanctions 1. No benefits for a month. 2. A longer loss. 3. Permanent "
+        "loss.",
+        id="heading-that-names-sanctions",
+    ),
+    pytest.param(
+        "Office Rules 1. The worker signs. 2. The worker files form No.\n3. The unit "
+        "closes it.",
+        id="form-number-on-a-wrapped-line",
+    ),
+    pytest.param(
+        "Household size, May: 1. Base pay. 2. Double pay. 3. Triple pay.",
+        id="lead-in-that-ends-in-a-month",
     ),
     pytest.param(
         "Reporting Requirements 1. all applicants report. 2. the office records it. "

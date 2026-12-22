@@ -44,8 +44,8 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     word (``one month shall: 1. Receive ...``). The rule reads every ``N.`` token
     of the unit and proves a run as a whole or not at all. The tokens are exactly
     ``1..k`` with k >= 3, each within ``INLINE_RUN_WINDOW`` of the one before.
-    Any other ``N.`` token in reach voids the run, except a ``1.`` after its last
-    label, which can only start another run. Label 1 follows a lead-in colon, or a
+    Any other ``N.`` token inside the run, or in reach after it, voids the run,
+    except a ``1.`` after its last label, which can only start another run. Label 1 follows a lead-in colon, or a
     title case phrase that opens its line or follows the end of a sentence. Every
     item starts with a capital letter, and the numbers do not count or key the
     items. At least one later label follows the end of a sentence, an item
@@ -1596,12 +1596,12 @@ HEADING_WORDS = 10
 # card, PIN number and: 1.`) or a verb that takes the item (`one month shall: 1.`).
 # A quantity word before it is no name of the number.
 _LEAD_WITHOUT_QUANTITY = re.compile(
-    r"[^\W\d_],?[ \t]+(?i:and|or|must|shall|should|will|may)[ \t]*:[ \t]*\Z"
+    r"[^\W\d_],?[ \t]+(?i:and|or|must|shall|should|will)[ \t]*:[ \t]*\Z"
 )
 _LIST_CONJUNCTION_BEFORE = re.compile(
     r"(?P<before>[^\W\d_]{2,}|[)\]\"”’]),?[ \t]+(?:and|or)[ \t]+\Z"
 )
-_ETC_BEFORE = re.compile(r"[,;)\w][ \t]+etc\.[)\]\"”’]?[ \t]+\Z")
+_ETC_BEFORE = re.compile(r"[,;)\w][ \t]+etc\.[)\]\"”’]?\s+\Z")
 # Refusal only: a word that takes the number after it (`households of 2.`, `Under
 # Age 1.`, `See Section 3.`).
 _TAKES_A_NUMBER = re.compile(
@@ -1618,7 +1618,7 @@ _TAKES_A_NUMBER = re.compile(
 # benefits for a month.`, `Income Tiers 1. Full benefit.`).
 _NAMES_A_SCHEDULE_KEY = re.compile(
     r"(?<![A-Za-z])(?i:(?:class|offens|phas|penalt|categor)(?:e|es|y|ies)?|"
-    r"(?:violation|occurrence|tier|step|group|region|zone|grade|stage)s?)(?![A-Za-z])"
+    r"(?:violation|occurrence|sanction|tier|step|group|region|zone|grade|stage)s?)(?![A-Za-z])"
 )
 # Refusal only: an item with an auxiliary verb is a clause, no fragment.
 _AUXILIARY = re.compile(
@@ -1766,10 +1766,12 @@ def _run_tokens(text: str) -> list[_RunToken]:
     for match in _LIST_FORMS["dot"].finditer(text):
         line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
         position = _inline_position(line)
+        # The text before the label, also on the lines before.
+        before = text[max(0, match.start() - 200) : match.start()]
         # `etc.` ends a series of things, it takes no number.
         abbreviation = (
-            _US_MANUAL_ABBREVIATION_BEFORE.search(line[-12:].rstrip(" \t")) is not None
-            and _ETC_BEFORE.search(line) is None
+            _US_MANUAL_ABBREVIATION_BEFORE.search(before[-12:].rstrip()) is not None
+            and _ETC_BEFORE.search(before) is None
         )
         after = text[match.end() : match.end() + 80]
         tokens.append(
@@ -1781,10 +1783,7 @@ def _run_tokens(text: str) -> list[_RunToken]:
                     position in {"semicolon", "stop"}
                     or (
                         position == "line"
-                        and _ENDS_BEFORE_LINE.search(
-                            text[max(0, match.start() - 200) : match.start()]
-                        )
-                        is not None
+                        and _ENDS_BEFORE_LINE.search(before) is not None
                     )
                 ),
                 _MORE_VALUE_AFTER.match(after) is not None,
