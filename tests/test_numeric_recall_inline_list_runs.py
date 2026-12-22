@@ -912,6 +912,21 @@ WHOLE_KEPT = [
         "Program Strikes 1. Warning letter. 2. A suspension. 3. Termination.",
         id="heading-that-names-strikes",
     ),
+    # Review round 5.
+    pytest.param(
+        "Office Rules 1. Thirty days. 2. Sixty days. 3. Permanent.",
+        id="number-words-above-twelve",
+    ),
+    pytest.param(
+        "Office Rules 1. The worker asks for proof. 2. The interview is completed on "
+        "Feb. 3. The office acts.",
+        id="date-with-an-abbreviated-month",
+    ),
+    pytest.param(
+        "The worker does this: 1. Read the form. 2. Complete lines 2 (if it applies) "
+        "and 3. Enter the amount.",
+        id="line-number-before-a-bracket-and-a-conjunction",
+    ),
     pytest.param(
         "Reporting Requirements 1. all applicants report. 2. the office records it. "
         "3. the unit files it.",

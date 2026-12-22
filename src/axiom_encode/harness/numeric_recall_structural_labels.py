@@ -54,11 +54,13 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     label is allowed only after a lead-in colon and only when its item ends in
     the list conjunction, in closed parentheses or curly quotes, or, before
     the last label of the first kind, as a short phrase of plain words with no
-    auxiliary verb. The word lists of the rule only refuse (a heading that
-    names a quantity or a key, an item that opens with a number word, a word
-    that takes a number before the label). They are no proof that every
-    quantity is caught: a schedule with an unlisted key as its heading
-    (``Priority 1. ...``) reads as a list.
+    auxiliary verb. Three closed lists admit: the conjunctions and modal verbs
+    that end a lead-in, the small words of a heading, and ``etc.`` before a
+    label. The other word lists only refuse (a heading that names a quantity
+    or a key, an item that opens with a number word, a word that takes a
+    number before the label). They are no proof that every quantity is caught:
+    a schedule with an unlisted key as its heading (``Priority 1. ...``) reads
+    as a list.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -1589,7 +1591,8 @@ def sentence_enumeration_discharges(
 # proves a run as a whole or not at all. Its proof is the series: a label that
 # follows the end of a sentence is no quantity, and the numbers before it that
 # complete its series 1..k with no other `N.` token between them are its labels.
-# After the last such label, only a conjunction or a closed bracket ends an item.
+# After the last such label, only a conjunction, closed parentheses or closed curly
+# quotes end an item.
 
 #: The fewest labels of a run that this rule proves.
 WHOLE_RUN_MINIMUM = 3
@@ -1607,14 +1610,16 @@ _LIST_CONJUNCTION_BEFORE = re.compile(
     r"(?P<before>[^\W\d_]{2,}|[)\]\"”’]),?[ \t]+(?:and|or)[ \t]+\Z"
 )
 # Refusal only: the end of an item that a number can continue (`the steps in (b) and`,
-# `section 273.9 (d)`, `children between birth and`).
+# `section 273.9 (d)`, `lines 2 (if it applies) and`, `children between birth and`).
 _NUMBER_CONTINUES_ITEM = re.compile(
     r"\((?:[0-9]{1,3}|[A-Za-z]|[ivx]{1,4})\)(?:,?[ \t]+(?:and|or))?[ \t]*\Z|"
+    r"[0-9][ \t]*\([^()]*\),?[ \t]+(?:and|or)[ \t]*\Z|"
     r"(?i:(?<![A-Za-z])between(?![A-Za-z])[^,;.]*[ \t]and[ \t]*\Z)"
 )
 # Refusal only: an abbreviation that takes a number, more than the shared list holds.
 _REFERENCE_ABBREVIATION = re.compile(
-    r"(?<![A-Za-z])(?i:app|art|attach|exh?|fig|pt|reg|sch|sect|stat|subpt|tab|vol)\.\Z"
+    r"(?<![A-Za-z])(?i:app|art|attach|chap|exh?|fig|pt|pub|reg|sch|sect|stat|"
+    r"subpt|tab|vol|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.\Z"
 )
 _ETC_BEFORE = re.compile(r"[,;)\w][ \t]+etc\.[)\]\"”’]?\s+\Z")
 # Refusal only: a word that takes the number after it (`households of 2.`, `Under
@@ -1650,7 +1655,10 @@ _AUXILIARY = re.compile(
 _NUMBER_OPENS_ITEM = re.compile(
     r"[ \t]+[\"“‘'(]?(?:(?i:an?|the|for|on|upon|after|at|in|to|any|each)[ \t]+){0,3}"
     r"(?:(?i:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|ten|"
-    r"eleven|twelve)(?![A-Za-z])|" + _NUMBER_WORD + ")"
+    r"eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|"
+    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred)(?![A-Za-z])|"
+    + _NUMBER_WORD
+    + ")"
 )
 _PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['’/\-][^\W\d_]+)*")
 _HEADING_SMALL_WORDS = frozenset(
