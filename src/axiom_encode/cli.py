@@ -28509,9 +28509,40 @@ def retired_source_metadata_change_set(
     }
 
 
+def _migration_lineage_corpus_rows(
+    repo_path: Path, payload: Mapping[str, object]
+) -> Iterator[Mapping[str, str]]:
+    """Yield the corpus rows bound for this manifest's files, newest first.
+
+    A later migration that only rewrites a module binds no row for it. Its
+    manifest nests the one of the earlier migration, whose receipt does.
+    ``payload`` is verified, and each binding names its receipt by digest.
+    """
+
+    covered = {entry["path"] for entry in payload["applied_files"]}
+    manifest: object = payload
+    while (
+        isinstance(manifest, Mapping)
+        and manifest.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+    ):
+        binding = manifest["retired_source_metadata"]
+        raw = read_bounded_regular_file(
+            repo_path,
+            repo_path / binding["receipt_path"],
+            label="migration receipt",
+            max_bytes=16 * 1024 * 1024,
+        )
+        if hashlib.sha256(raw).hexdigest() != binding["receipt_sha256"]:
+            raise RetiredSourceMetadataError(
+                f"receipt digest does not match its manifest: {binding['receipt_path']}"
+            )
+        rows = (json.loads(raw).get("corpus_binding") or {}).get("primaries", ())
+        yield from (row for row in rows if row["path"] in covered)
+        manifest = (manifest.get("prior_manifest") or {}).get("manifest")
+
+
 def _require_current_migration_source(
     repo_path: Path,
-    migration,
     payload: Mapping[str, object],
     landed_context: _RetiredSourceMetadataLandedContext,
     local_corpus_release: LocalCorpusRelease | None,
@@ -28521,8 +28552,9 @@ def _require_current_migration_source(
     The landing tree says nothing about a release that the pin names later, so
     each statement about source text needs an answer from the new one:
 
-    * The receipt binds the corpus row of each primary that it promoted from a
-      plural list. The new release must hold that exact row with that body.
+    * A receipt binds the corpus row of each primary that it promoted from a
+      plural list. The new release must hold that exact row with that body,
+      also when a later migration rewrote the module.
     * A generator owner attests the text it was encoded from. The attestation
       carry decides that question, but not for a nested manifest, so the
       module needs an encoding of its own.
@@ -28550,10 +28582,7 @@ def _require_current_migration_source(
             f"its prior owner attests the source text of an earlier release: {moved}; "
             "encode the module again before the re-pin"
         )
-    covered = {entry["path"] for entry in payload["applied_files"]}
-    for record in (migration.receipt.get("corpus_binding") or {}).get("primaries", ()):
-        if record["path"] not in covered:
-            continue
+    for record in _migration_lineage_corpus_rows(repo_path, payload):
         citation = record["corpus_citation_path"]
         if (
             local_corpus_release is None
@@ -28650,7 +28679,6 @@ def _retired_source_metadata_manifest_issues(
         if settled and landed_context is not None:
             _require_current_migration_source(
                 repo_path,
-                migration,
                 payload,
                 landed_context,
                 verification_context.get("local_corpus_release"),
@@ -28832,8 +28860,10 @@ def _retired_source_metadata_settle_receipt(
     not a later change outside it, so it keeps the live check.
 
     A refusal names the live digests. The pin ratchet of repository CI compares
-    issue texts between two trees, and the guard stops at this one: an equal
-    text would hide every other issue of the later tree.
+    issue texts between two trees, and the guard stops at this one: with an
+    equal text, a further move of either file would hide every other issue of
+    the later tree. A pin change that moves neither file is still compared
+    against the same text.
     """
 
     try:

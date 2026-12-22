@@ -42,8 +42,11 @@ from tests.test_retired_source_metadata_cli import (  # noqa: F401
 )
 from tests.test_retired_source_metadata_legacy_owner import (
     HISTORICAL_ROOT_OWNER,
+    PLAN_SCHEMA_V3,
+    SECOND_PRIMARY,
     build_checkout,
     plural_checkout,
+    write_owner,
 )
 from tests.test_retired_source_metadata_waiver_transition import (
     BASE_FP,
@@ -290,7 +293,7 @@ def test_a_new_encoding_before_the_re_pin_answers_the_refusal(
     assert any(first in i and "source_attestation.corpus_release" in i for i in added)
 
 
-@pytest.mark.parametrize("row", ["same", "body", "gone"])
+@pytest.mark.parametrize("row", ["same", "body", "gone", "parent"])
 def test_a_bound_corpus_row_must_be_in_the_new_release(
     tmp_path, monkeypatch, capsys, row
 ):
@@ -311,6 +314,7 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
         "same": {"body": text, "metadata": {"note": "a later release"}},
         "body": {"body": "the statute says something else\n"},
         "gone": {"citation_path": "us/statute/26/2", "body": text},
+        "parent": {"citation_path": "us/statute/26", "body": text},
     }[row]
     later = _bind_test_corpus_release(other, tmp_path / "other-corpus", **kwargs)
     assert later.content_sha256 != release.content_sha256
@@ -322,6 +326,7 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
         "same": None,
         "body": "has another text in the new release",
         "gone": "is not in the new release",
+        "parent": "is not in the new release",
     }[row]
     owner = cli._applied_encoding_manifest_path(Path(PRIMARY)).as_posix()
     assert owner in report["manifest_paths"]
@@ -339,6 +344,79 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
             manifest_label=owner,
         )
     assert any("cannot read the bound corpus row" in issue for issue in issues), issues
+
+
+def _plan(built, module: str) -> None:
+    built.base = git(built.repo, "rev-parse", "HEAD")
+    built.args.plan.write_text(
+        json.dumps(
+            {
+                "schema_version": PLAN_SCHEMA_V3,
+                "base_commit": built.base,
+                "modules": [module],
+            }
+        )
+    )
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    cli._RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE.clear()
+
+
+@pytest.mark.parametrize("importer_owner", ["absent", "legacy"])
+@pytest.mark.parametrize("body", ["same", "changed"])
+def test_a_later_migration_keeps_the_bound_corpus_row(
+    tmp_path, monkeypatch, capsys, importer_owner, body
+):
+    """The second receipt rewrites the module and binds no row for it."""
+
+    citation = "us/statute/26/1"
+    built = build_checkout(
+        tmp_path, monkeypatch, second_primary=True, importer_owner="absent"
+    )
+    git(built.repo, "branch", "-M", "main")
+    importer = built.repo / IMPORTER
+    text = re.sub(
+        r"    corpus_citation_path: .*\n    source_sha256: .*\n",
+        f"    corpus_citation_paths:\n      - {citation}\n      - us/statute/26/2\n",
+        importer.read_text(),
+        count=1,
+    ).replace(
+        "        atoms:\n",
+        "        atoms:\n          - source:\n"
+        f"              corpus_citation_path: {citation}\n",
+        1,
+    )
+    importer.write_text(text)
+    if importer_owner == "legacy":
+        write_owner(built.repo, IMPORTER, [IMPORTER], "legacy", None)
+    commit(built.repo, "an importer with a plural citation")
+    bound = []
+    for number, module in enumerate((IMPORTER, SECOND_PRIMARY)):
+        _plan(built, module)
+        git(built.repo, "checkout", "-b", f"migration-{number}")
+        report = migrate(built, capsys)
+        commit(built.repo, "migrate")
+        built.landing = merge(built.repo, f"migration-{number}")
+        assert IMPORTER in {item["path"] for item in report["files"]}
+        receipt = json.loads((built.repo / report["receipt_path"]).read_bytes())
+        bound.append([row["path"] for row in receipt["corpus_binding"]["primaries"]])
+    assert bound == [[IMPORTER], []]
+    release = cli.load_rulespec_local_corpus_release(built.repo, None)
+    row = cli.resolve_local_corpus_source(citation, release, _exact_only=True)
+    before = set(guard(built, built.landing))
+    other = tmp_path / "other" / "rulespec-us"
+    other.mkdir(parents=True)
+    later = _bind_test_corpus_release(
+        other,
+        tmp_path / "other-corpus",
+        body=row.body if body == "same" else "the statute says something else\n",
+        metadata={"note": "a later release"},
+    )
+    (built.repo / TOOLCHAIN).write_bytes((other / TOOLCHAIN).read_bytes())
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: later)
+    commit(built.repo, "re-pin")
+    added = set(guard(built, built.landing)) - before
+    assert len(added) == (0 if body == "same" else 1), added
+    assert all("has another text in the new release" in issue for issue in added)
 
 
 def test_a_receipt_that_cannot_settle_does_not_hide_a_pin_change(migrated, capsys):

@@ -502,7 +502,9 @@ A later tree can therefore pass `--all` with any protected base at or after the
 landing commit. Editing or removing a historical receipt is still refused, and
 so is a changed replacement manifest that does not introduce a new receipt. A
 second migration planned on a landed one is admitted as its own exact
-transaction against its own pre-migration base.
+transaction against its own pre-migration base. It cannot rewrite a module that
+the first one owns once the pin or the waiver ledger has moved: the lane then
+cannot verify that owner.
 
 A receipt binds the toolchain and the waiver ledger of its own transaction, and
 a later change may move either file: a corpus re-pin, or a waiver landing. The
@@ -531,8 +533,9 @@ ledger change.
 The landing tree says nothing about a corpus release that the pin names later. So
 after a re-pin the guard also asks the new release, for each migration manifest:
 
-- The receipt binds the corpus row of each primary that it promoted from a plural
-  list. The new release must hold that exact row with the same body.
+- A receipt binds the corpus row of each primary that it promoted from a plural
+  list. The new release must hold that exact row with the same body. This also
+  holds for a module that a later migration rewrote.
 - A prior generator owner attests the text that it was encoded from. The
   attestation carry does not decide on a nested manifest, so the guard refuses the
   re-pin. Encode the module again on the present release and land that before the
