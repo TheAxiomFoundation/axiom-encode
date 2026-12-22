@@ -463,9 +463,17 @@ def test_roman_sections_and_serial_lists_keep_their_counts(source, numbers):
         ("section MC 6(1), MD 7(2)(a) and II 8", (6, 7, 8)),
         ("sections MC 6, MC 7(1) and II 8", (6, 7, 8)),
         ("section MC 6 (Users), and II 8", (6, 8)),
+        # A letter in the subsection, a line break, a heading and a phrase.
+        ("section MC 6, MD 7(1B), and II 8", (6, 7, 8)),
+        ("sections MC 6, MD 7(1), MX 9(2A) and II 8", (6, 7, 9, 8)),
+        ("section MC 6, MD 7,\nand II 8", (6, 7, 8)),
+        ("section MC 6, MD 7 (Users), and II 8", (6, 7, 8)),
+        ("section MC 6; MD 7; and II 8", (6, 7, 8)),
+        ("section MC 6 or, if the user asks, II 8", (6, 8)),
+        ("section MC 6, MD 7, etc. and II 8", (6, 7, 8)),
     ],
 )
-def test_a_roman_section_anywhere_in_a_list_keeps_every_number(reference, numbers):
+def test_a_roman_section_anywhere_in_a_sentence_keeps_every_number(reference, numbers):
     # The inventory tokenizer skips a capital pair's number inside a list, so
     # read every digit to test the source evidence on its own.
     _demands(f"The user files under {reference}.", *numbers, extractor=_digits)
@@ -494,11 +502,45 @@ def test_the_first_number_of_a_list_with_a_roman_section_is_demanded(reference):
         ("Under section MC 6, the grant of $90, and 25% of the excess, is paid.", 6),
         ("Under section MC 6, 25 applicants qualify, and 90 days apply.", 6),
         ("The notice is issued under Income Test 3, and 90 days apply.", 3),
+        # A Roman-numbered section outside the sentence, or with its own "section".
+        ("The notice falls under section MC 3. II 8 weeks later it ends.", 3),
+        ("The notice falls under section MC 3;\n\nII 8 weeks", 3),
+        ("The notice falls under section MC 3 and section II 8.", 3),
+        ("The notice falls under section MC 3 of the Act (LI 2014/209).", 3),
     ],
 )
 def test_genuine_references_beside_counts_stay_discharged(source, number):
     assert number not in _missing(source)
     assert _positions(source, number) == []
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(
+        st.sampled_from(
+            [
+                *("section MC 6", "sections MC 6 and MD 7", "Section II 1", "II 8"),
+                *("MC 9(1B)", "(Users of II 3)", "(Users)", "60", "of the Act"),
+                *(",", ", and", " or", ";", ".", "\n", "\n\n", "days", "applies"),
+            ]
+        ),
+        min_size=1,
+        max_size=12,
+    )
+)
+def test_reading_roman_sections_only_adds_demands(pieces):
+    source = " ".join(pieces)
+
+    def discharged():
+        return set(
+            sc._nz_numeric_recall_discharge_spans(source, corpus_citation_path=NZ)
+        )
+
+    strict = discharged()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sc, "_NZ_RECALL_ROMAN_SECTION_NUMERALS", frozenset())
+        patch.setattr(sc, "_NZ_RECALL_ROMAN_SECTION_ITEM", re.compile(r"(?!)"))
+        assert strict <= discharged()
 
 
 @pytest.mark.parametrize("joiner", ["", ","], ids=["no-serial-comma", "serial-comma"])
@@ -573,21 +615,28 @@ def test_a_code_reference_alone_is_discharged(code, number, keyword):
         lambda n: "See section MC 30, 60, and 90 days on. " * n,
         lambda n: "See section II 1" + " or MC 2 or IV 3" * n + " weeks.",
         lambda n: "See section MC 1" + ", MC 2(1)(a)" * n + " and II 3.",
+        lambda n: "See " + "section MC 6, " * n + "and II 3.",
+        lambda n: "See " + "section MC 6 (II 3), " * n + "and II 3.",
+        lambda n: "See section MC 1 and II 3" + " ." * (10 * n),
+        lambda n: "See " + "section MC 6, " * n + "clause 1 (II 3), " * n,
         lambda n: "See section MC 30" + ", 60" * n + ", and 90 days on.",
         lambda n: "See section MC 30, 60," + " " * (20 * n) + "days on.",
         lambda n: "See section MC 30, 60" + " " * (20 * n) + ",x days on.",
     ],
     ids=[
         *("roman", "serial", "roman-list", "comma-list"),
+        *("repeated-lead", "repeated-heading", "sentence-ends", "other-headings"),
         *("long-serial", "space-after", "space-before"),
     ],
 )
 def test_roman_and_serial_scans_grow_linearly(build):
-    def check(spans):
-        assert len(spans) <= 1
-
     def work(links):
         source = build(links)
+        most = 2 * links if "clause" in source else 1
+
+        def check(spans):
+            assert len(spans) <= most
+
         return lowest_work(
             lambda: sc._nz_numeric_recall_discharge_spans(
                 source, corpus_citation_path=NZ

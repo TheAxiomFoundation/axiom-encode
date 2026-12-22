@@ -4036,6 +4036,14 @@ _NZ_RECALL_ITA_SECTION_ITEM = (
     rf"(?P<letter>(?-i:[A-Z])?)"
     rf"(?u:(?![\w/]|[.,]\d))"
 )
+# A Roman-numbered section wherever it stands in a sentence. One with its own
+# `section` ("section MC 6 and section II 8") is a separate citation.
+_NZ_RECALL_ROMAN_SECTION_ITEM = re.compile(
+    rf"(?<!\w)(?P<own>[Ss]ections?\s+)?"
+    rf"(?:{'|'.join(sorted(_NZ_RECALL_ROMAN_SECTION_NUMERALS))})\s+"
+    rf"{_NZ_RECALL_ORDINAL}[A-Z]?(?![\w/]|[.,]\d)"
+)
+_NZ_RECALL_SENTENCE_END = re.compile(r"[.?!](?=\s++(?![a-z])|\Z)|\n[^\S\n]*+\n")
 _NZ_RECALL_ITA_SECTION_LEAD = re.compile(
     rf"(?<!-)(?u:\b)(?-i:[Ss]ection(?P<plural>s)?){_SAME_LINE_SPACE}+"
     + _NZ_RECALL_ITA_SECTION_ITEM,
@@ -23569,23 +23577,26 @@ def _nz_recall_part_of_schedule_spans(
 
 
 def _nz_recall_roman_section_follows(
-    text: str, position: int, heading_positions: set[int]
+    roman_starts: Sequence[int],
+    sentence_ends: Sequence[int],
+    position: int,
+    heading_positions: set[int],
 ) -> bool:
-    """Whether the rest of a section list names a Roman-numbered section.
+    """Whether the rest of the sentence names a Roman-numbered section.
 
-    The item loops stop early: a singular lead takes no comma ("section MC 6,
-    MD 7, and II 1"), and no loop reads past a subsection ("MC 6, MC 7(1) and
-    II 1"). The items read here are never discharged. They only show that the
-    list numbers its sections with Roman numerals.
+    The whole sentence counts, not the list items that the loops can read: a
+    list can go on past a comma, a subsection, a heading, a line break or a
+    phrase ("section MC 6, MD 7(1B), and, if requested, II 1").
     """
 
-    while cont := _NZ_RECALL_ITA_SECTION_CONTINUATION.match(text, position):
-        if cont.start() in heading_positions:
+    end = bisect.bisect_left(sentence_ends, position)
+    limit = sentence_ends[end] if end < len(sentence_ends) else None
+    for index in range(bisect.bisect_left(roman_starts, position), len(roman_starts)):
+        start = roman_starts[index]
+        if limit is not None and start > limit:
             return False
-        if cont["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS:
+        if start not in heading_positions:
             return True
-        suffix = _NZ_RECALL_ITA_SUBSECTION_SUFFIX.match(text, cont.end())
-        position = suffix.end() if suffix else cont.end()
     return False
 
 
@@ -23595,6 +23606,16 @@ def _nz_recall_ita_section_spans(
     """Yield digit spans in NZ Income Tax Act alphanumeric section references."""
 
     raw_text = text if source_text is None else source_text
+    roman_starts = [
+        item.start()
+        for item in _NZ_RECALL_ROMAN_SECTION_ITEM.finditer(text)
+        if item["own"] is None and item.start() not in heading_positions
+    ]
+    sentence_ends = (
+        [stop.start() for stop in _NZ_RECALL_SENTENCE_END.finditer(text)]
+        if roman_starts
+        else []
+    )
     end = 0
     for lead in _NZ_RECALL_ITA_SECTION_LEAD.finditer(text):
         if (
@@ -23615,7 +23636,6 @@ def _nz_recall_ita_section_spans(
             two_words in {"pursuant to", "subject to", "overridden by", "modified by"}
         )
         is_ambiguous = lead["prefix"] in _NZ_RECALL_ITA_AMBIGUOUS_CODES
-        has_roman_numeral = lead["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS
         if not _is_em_dash_list_intro(raw_text, lead.end()) and (
             _NZ_RECALL_OPERAND_FOLLOWER.match(text, lead.end())
         ):
@@ -23636,8 +23656,6 @@ def _nz_recall_ita_section_spans(
                     break
                 if cont["prefix"] in _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES:
                     is_ambiguous = True
-                if cont["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS:
-                    has_roman_numeral = True
                 items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
                 cursor = cont.end()
             if (
@@ -23661,8 +23679,6 @@ def _nz_recall_ita_section_spans(
                     break
                 if cont["prefix"] in _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES:
                     is_ambiguous = True
-                if cont["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS:
-                    has_roman_numeral = True
                 items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
                 cursor = cont.end()
             if broken_singular or (
@@ -23728,8 +23744,10 @@ def _nz_recall_ita_section_spans(
             assert heading is not None
             heading_positions.update(range(*heading.span()))
         end = closer_pos
-        if has_roman_numeral or _nz_recall_roman_section_follows(
-            text, closer_pos, heading_positions
+        if lead["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS or (
+            _nz_recall_roman_section_follows(
+                roman_starts, sentence_ends, lead.end(), heading_positions
+            )
         ):
             # The digits may be counts, so none is discharged. Reject only here:
             # the heading above must still shield the numbers inside it.
