@@ -184,7 +184,11 @@ of the typed document (200 messages, 2,000 characters each, 128 KiB).
 `message_truncated` and `message_sha256`, as in a typed record. The typed
 document keeps its shape: in a try that has both kinds, it still lists the
 untyped messages of the issues it was built from, with `check: null`, and
-`untyped_messages` repeats them. Typed messages are not repeated.
+`untyped_messages` repeats them. Typed messages are not repeated. When the
+apply overlay refused the try, its messages come first, so the bounds cut the
+standalone gates' messages before those. The overlay writes `<file>:
+<validator>: ` before a message, so a finding that a standalone gate reported
+too is kept, and counted, once in each form.
 
 `rejected_files` (`axiom-encode/try-rejected-files/v1`) describes the exact
 bytes of the try's module and companion test, as the files stood when the try
@@ -208,9 +212,23 @@ line, then one `validation_message` line each, within the same bounds.
 Untyped messages can quote source text that is not public. `untyped_messages`,
 `rejected_files` and the kept files stay in the local database and the output
 folder: the Supabase payload, the run log and the live-run row do not carry
-them, the failure bundle of `targeted-signed-reencode.yml` copies no
-`.rejected` file, and in a GitHub Actions log the untyped messages print only
-their length and SHA-256.
+them, and the failure bundle of `targeted-signed-reencode.yml` copies no
+`.rejected` file. In a GitHub Actions log, a `validation_message` line shows
+the text of a typed message that the try's synced record holds as well. Every
+other message shows its length and SHA-256 there.
+
+Older fields and lines still carry parts of the same messages, untyped ones
+included:
+
+- **Actions log:** `apply=blocked_validation:` prints the first message of a
+  try that the apply checks refused, and `compile_issue=` prints up to five
+  standalone compile messages.
+- **Failure bundle:** `issues.json` of the final rejected candidate holds the
+  messages of the selected try.
+- **Supabase row:** a try's error message, which is its first message under
+  `--apply`; the first 240 characters of up to 40 messages of the last try, in
+  `outcome.validation_failures`; up to 2,000 characters of joined messages in
+  `note`; and the typed document of a try that has a typed message.
 
 ### Step checks and the dispatch record
 

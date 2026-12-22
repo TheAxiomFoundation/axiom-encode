@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,6 +131,47 @@ def test_an_untyped_copy_of_a_typed_message_is_still_kept():
     document = untyped_messages_document([("ci", [typed]), ("overlay", [str(typed)])])
 
     assert [m["message"] for m in document["messages"]] == [str(typed)]
+
+
+def test_the_messages_that_refused_a_try_are_the_last_to_be_cut(monkeypatch):
+    """The overlay repeats a gate's finding behind its file and its name."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    findings = [f"finding {number}" for number in range(MAX_RECORDED_ISSUES - 50)]
+    result = SimpleNamespace(metrics=ci_metrics(ci=findings))
+    prefix = f"{RELATIVE}: ci: "
+    overlay = [*(prefix + finding for finding in findings), prefix + MARKER]
+
+    groups = cli._failed_try_issue_groups(result, overlay)
+    document = untyped_messages_document(groups)
+
+    kept = [m["message"] for m in document["messages"]]
+    assert kept[: len(overlay)] == overlay
+    assert kept[len(overlay) :] == findings[:49]
+    assert document["total"] == 2 * len(findings) + 1
+    assert document["truncated"] == document["total"] - MAX_RECORDED_ISSUES
+    assert prefix + MARKER in "\n".join(printed(groups, attempt=1))
+
+
+def test_a_try_refused_by_its_gates_alone_keeps_their_names():
+    findings = ["a plain finding", MARKER]
+    result = SimpleNamespace(metrics=ci_metrics(ci=findings))
+
+    groups = cli._failed_try_issue_groups(result, findings)
+
+    assert [m["gate"] for m in untyped_messages_document(groups)["messages"]] == [
+        "ci",
+        "ci",
+    ]
+
+
+@pytest.mark.parametrize("message", [None, 7, {"rule": "larkspur_fee"}, b"heron"])
+def test_a_message_that_is_not_a_string_is_kept_and_printed(message):
+    groups = [("ci", [message, MARKER])]
+
+    document = untyped_messages_document(groups)
+
+    assert [m["message"] for m in document["messages"]] == [str(message), MARKER]
+    assert len(printed(groups, attempt=1)) == 3
 
 
 def test_a_try_without_untyped_messages_says_so():
@@ -419,6 +461,34 @@ def test_the_log_says_what_it_leaves_out(monkeypatch):
     assert lines[1].endswith("y (+41 characters not shown)")
 
 
+def test_the_printed_messages_stay_under_the_byte_limit(monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    messages = [f"{number:03d} " + "漢" * 1900 for number in range(150)]
+
+    lines = printed([("ci", messages)], attempt=1)
+
+    size = sum(len(line.encode()) + 1 for line in lines[1:])
+    assert MAX_RECORDED_ISSUES_JSON_BYTES - 6000 < size
+    assert size <= MAX_RECORDED_ISSUES_JSON_BYTES
+    shown = len(lines) - 1
+    assert lines[0] == (
+        f"  validation_messages try=1 total=150 shown={shown} not_shown={150 - shown}"
+    )
+
+
+def test_a_flood_of_long_messages_is_handled_quickly():
+    groups = [("ci", [f"{number} " + "heron " * 1600 for number in range(20_000)])]
+    started = time.monotonic()
+
+    document = untyped_messages_document(groups)
+    lines = printed(groups, attempt=1)
+
+    # Well under a second on a laptop; the limit only catches a blow-up.
+    assert time.monotonic() - started < 20
+    assert document["total"] == 20_000
+    assert lines[0].startswith("  validation_messages try=1 total=20000 ")
+
+
 def load_script(path: Path):
     name = f"try_records_{path.stem}"
     spec = importlib.util.spec_from_file_location(name, path)
@@ -467,18 +537,27 @@ def test_a_printed_message_cannot_forge_a_line_for_an_outer_runner(
     assert not any("##[" in line for line in lines)
 
 
-def test_a_public_actions_log_gets_no_untyped_text(monkeypatch):
+def test_a_public_actions_log_gets_only_text_that_is_already_public(monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    lines = printed([("ci", [MARKER, typed_issue()])], attempt=1)
+    fixed = typed_issue("larkspur_rebate")
+    groups = [("ci", [MARKER, typed_issue(), fixed])]
+    lines = printed(groups, attempt=1, sent_messages=[MARKER, typed_issue()])
 
     assert MARKER not in "\n".join(lines)
     assert "heron" not in "\n".join(lines) and "quibbling" not in "\n".join(lines)
     assert lines[1] == (
-        "  validation_message try=1 1/2 [ci] untyped text withheld from this public "
+        "  validation_message try=1 1/3 [ci] untyped text withheld from this public "
         f"log: {len(MARKER)} characters, sha256={message_digest(MARKER)}"
     )
-    # A typed issue already goes to the public run telemetry.
+    # The try's synced record holds this typed message, and not the next one.
     assert "`larkspur_fee` is never asserted." in lines[2]
+    assert lines[3] == (
+        "  validation_message try=1 3/3 "
+        "[ci complete-source-unit:tests/output-unasserted] typed text withheld from "
+        f"this public log: {len(fixed)} characters, sha256={message_digest(fixed)}"
+    )
+    # A caller that doesn't say what is sent gets no text at all.
+    assert "never asserted" not in "\n".join(printed(groups, attempt=1))
 
 
 def test_the_signing_supervisor_tells_the_encode_that_its_log_is_public():
@@ -719,6 +798,21 @@ def test_an_encode_on_actions_prints_no_more_untyped_text(tmp_path, capsys):
     assert MARKER not in public.log
 
 
+def test_an_encode_on_actions_prints_the_typed_text_that_it_syncs(tmp_path, capsys):
+    tries = [Try(module("first"), b"[]\n", ("plain", typed_issue())), Try(module("ok"))]
+
+    public = encode(tmp_path, capsys, tries, env={"GITHUB_ACTIONS": "true"})
+
+    (line,) = [
+        line
+        for line in public.log.splitlines()
+        if line.startswith("  validation_message try=1 2/2 ")
+    ]
+    assert "`larkspur_fee` is never asserted." in line
+    document = public.run.iterations[0].errors[0].issue_document
+    assert "`larkspur_fee` is never asserted." in json.dumps(document)
+
+
 def test_the_first_trys_files_survive_the_second_try(tmp_path, capsys):
     """Both tries use one model, so the second writes to the first one's path."""
     tries = [
@@ -909,7 +1003,7 @@ def test_a_failed_late_write_is_printed_and_does_not_stop_the_encode(tmp_path, c
 
 def test_the_standalone_messages_survive_an_overlay_rejection(tmp_path, capsys):
     """The overlay's issues replace the gates' in the typed document; the
-    untyped record keeps both, each with its gate."""
+    untyped record keeps both, each with its gate, the refusing ones first."""
     result = Harness()._make_eval_result(True)
     result.metrics = ci_metrics(ci=["a standalone finding"])
     run = cli._log_eval_result(
@@ -923,8 +1017,8 @@ def test_the_standalone_messages_survive_an_overlay_rejection(tmp_path, capsys):
 
     (stored,) = EncodingDB(tmp_path / "encodings.db").get_run(run.id).iterations
     assert [(m["gate"], m["message"]) for m in stored.untyped_messages["messages"]] == [
-        ("ci", "a standalone finding"),
         ("overlay", MARKER),
+        ("ci", "a standalone finding"),
     ]
 
 

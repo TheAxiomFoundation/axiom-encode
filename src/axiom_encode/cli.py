@@ -46926,6 +46926,8 @@ def _run_encode_attempts_with_retries(
                 labeled_issues=_failed_try_issue_groups(
                     execution.result, execution.validation_issues
                 ),
+                # The try's typed document, which is synced, is built from these.
+                sent_messages=execution.validation_issues,
             )
         if validator_rejected:
             next_model = _next_encode_attempt_model(
@@ -79112,15 +79114,21 @@ def _eval_metric_issue_groups(metrics: Any) -> list[tuple[str, Sequence[str]]]:
 def _failed_try_issue_groups(
     result: Any, validation_issues: Sequence[str]
 ) -> list[tuple[str, Sequence[str]]]:
-    """Every message a failed try got: its gates' first, then the overlay's.
+    """Every message a failed try got, the ones that refused it first.
 
     ``validation_issues`` repeats the standalone compile and CI messages when
-    no overlay ran; the readers keep the first copy of a message.
+    no overlay ran; the readers keep the first copy of a message. When they
+    hold a message no gate reported, the overlay refused the try. Its messages
+    then come first, so the readers' limits cut the gates' messages and not
+    those. The overlay puts the file and the validator before a message, so a
+    finding that a gate reported too is there twice.
     """
-    return [
-        *_eval_metric_issue_groups(getattr(result, "metrics", None)),
-        ("overlay", validation_issues),
-    ]
+    gates = _eval_metric_issue_groups(getattr(result, "metrics", None))
+    reported = {str(issue) for _gate, issues in gates for issue in issues}
+    overlay = ("overlay", validation_issues)
+    if any(str(issue) not in reported for issue in validation_issues):
+        return [overlay, *gates]
+    return [*gates, overlay]
 
 
 def _replace_overlay_validation_failures(outcome: dict, issues: Sequence[str]) -> None:

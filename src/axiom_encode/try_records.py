@@ -1,9 +1,8 @@
 """What a failed encode try said and wrote, kept on this machine.
 
 ``encode`` can run several tries. A later try writes to the path of the
-earlier one, and a try that only untyped validator messages rejected was
-stored as "Generated RuleSpec failed CI validation" and nothing more. For each
-failed try this module
+earlier one, and an earlier try that only untyped validator messages rejected
+kept at most the first of them. For each failed try this module
 
 - builds ``untyped_messages``: the validator messages that carry no check id,
   bounded like the typed document (:mod:`axiom_encode.checks`), with counts of
@@ -20,8 +19,10 @@ record (``status: failed``) and the encode goes on.
 Both records stay on this machine, in the local run database and in the output
 folder. A validator message can quote source text that is not public, so the
 Supabase row (``supabase_sync.encoding_run_payload``), the run log and the
-live-run row do not carry them, and :func:`print_try_messages` prints no
-untyped text into a GitHub Actions log, which anyone can read.
+live-run row do not carry them. Anyone can read a GitHub Actions log, so
+:func:`print_try_messages` prints text there only for a typed message that the
+try's public row carries as well. Older fields and lines can still carry parts
+of the same messages: ``docs/validator-checks.md`` lists them.
 
 A kept file is named ``<original name>.rejected``. No walker that looks for
 modules, companion tests or manifests (``*.yaml``, ``*.test.yaml``,
@@ -183,10 +184,18 @@ def _one_line(message: str) -> str:
     return f"{text} (+{cut} characters not shown)" if cut else text
 
 
-def print_try_messages(labeled_issues: IssueGroups, *, attempt: int) -> None:
-    """Print a failed try's messages, typed and untyped, within the same bounds."""
+def print_try_messages(
+    labeled_issues: IssueGroups, *, attempt: int, sent_messages: Iterable[Any] = ()
+) -> None:
+    """Print a failed try's messages, typed and untyped, within the same bounds.
+
+    ``sent_messages`` are those whose typed records go to the public run row.
+    A public log shows the text of no other message.
+    """
     try:
-        for line in _message_lines(labeled_issues, attempt=attempt):
+        for line in _message_lines(
+            labeled_issues, attempt=attempt, sent_messages=sent_messages
+        ):
             _print_line(line)
         sys.stdout.flush()
     except Exception as exc:  # noqa: BLE001 - a log line never fails an encode
@@ -195,7 +204,9 @@ def print_try_messages(labeled_issues: IssueGroups, *, attempt: int) -> None:
         )
 
 
-def _message_lines(labeled_issues: IssueGroups, *, attempt: int) -> list[str]:
+def _message_lines(
+    labeled_issues: IssueGroups, *, attempt: int, sent_messages: Iterable[Any]
+) -> list[str]:
     distinct: dict[str, tuple[str | None, Any]] = {}
     for gate, issues in labeled_issues:
         for issue in issues or ():
@@ -207,6 +218,7 @@ def _message_lines(labeled_issues: IssueGroups, *, attempt: int) -> list[str]:
             ):
                 distinct[message] = (gate, issue)
     public = _log_is_public()
+    sent = {str(message) for message in sent_messages or ()} if public else set()
     shown: list[str] = []
     size = 0
     for message, (gate, issue) in list(distinct.items())[:MAX_RECORDED_ISSUES]:
@@ -216,9 +228,9 @@ def _message_lines(labeled_issues: IssueGroups, *, attempt: int) -> list[str]:
             for part in (gate, issue.check if typed else None)
             if part
         )
-        if public and not typed:
+        if public and not (typed and message in sent):
             text = (
-                "untyped text withheld from this public log: "
+                f"{'typed' if typed else 'untyped'} text withheld from this public log: "
                 f"{len(message)} characters, sha256={_digest(message)}"
             )
         else:
@@ -254,14 +266,19 @@ class RejectedTryKeeper:
         self._run_key: str | None = None
 
     def keep(
-        self, result: Any, *, attempt: int, labeled_issues: IssueGroups
+        self,
+        result: Any,
+        *,
+        attempt: int,
+        labeled_issues: IssueGroups,
+        sent_messages: Iterable[Any] = (),
     ) -> dict[str, Any]:
         """Print the try's messages and keep its files; never raises.
 
         Call it before anything can replace the try's files. Returns the
         try's ``rejected_files`` record.
         """
-        print_try_messages(labeled_issues, attempt=attempt)
+        print_try_messages(labeled_issues, attempt=attempt, sent_messages=sent_messages)
         record = self.keep_files(result, attempt=attempt)
         directory = record["directory"]
         _print_quietly(
