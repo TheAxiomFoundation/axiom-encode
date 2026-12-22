@@ -906,17 +906,23 @@ def test_admission_refuses_a_changed_ancestor_file(tmp_path):
         {**record, "file": "../" + file.name},
         {**record, "file": None},
         {**record, "file": 1},
-        {"sha256": record["sha256"]},
-        {"ancestors": [{"corpus_citation_path": "us/statute/1", "own_text": ["x"]}]},
-        {"page_blocks": []},
-        "text",
-        [],
         # The workspace has a file that the manifest does not name.
         None,
         {"not_proven": []},
     ):
         with pytest.raises(admission._FrozenContextError, match="must name"):
             admission._surrounding_context_artifact(tmp_path, bad)
+
+    # A record of given text without a file is no "nothing was given".
+    for bad in (
+        {"sha256": record["sha256"]},
+        {"ancestors": [{"corpus_citation_path": "us/statute/1", "own_text": ["x"]}]},
+        {"page_blocks": []},
+        "text",
+        [],
+    ):
+        with pytest.raises(admission._FrozenContextError, match="must name"):
+            admission._surrounding_context_artifact(empty, bad)
 
     file.write_text("two\n")
     with pytest.raises(admission._FrozenContextError, match="sha256 mismatch"):
