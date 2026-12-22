@@ -2253,6 +2253,15 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "Effective (March 2026)",
         "Effective on March 2026.",
         "The beginning month of March 2026.",
+        # "As of" and "for the month of" date a fact or a month, not a start.
+        "As of March 2026, the limit is $50.",
+        "The limit is $50 as of March 2026.",
+        "For the month of March 2026, the limit is $50.",
+        "The limit for the month of March 2026 is $50.",
+        # "Benefit month of" must open its clause too.
+        "The limit applies through the benefit month of 03/2026.",
+        "The claim ends in the benefit month of 03/2026.",
+        "Income is added for the benefit month of 03/2026.",
         # Another label is no start and no version date.
         "Expiration Date: March 2026",
         "Due Date: 03/2026",
@@ -2288,8 +2297,8 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
         "The limit is $50.\n\nEffective March 2026",
         "Limits of the allowance\n\nEffective March 2026",
         "Page 15 Rev. 3/2026 Q.",
-        "The limit for the month of March 2026 is $50.",
-        "The benefit month of 03/2026.",
+        "For the benefit month of 03/2026 and ongoing",
+        "Benefit month of 03/2026.",
     ],
 )
 def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
@@ -2332,10 +2341,6 @@ _MONTH_LEVEL_CASES = {
     "commencing": (
         "The limit is $50, commencing in March 2026.",
         "The limit is not commencing in March 2026.",
-    ),
-    r"as\s+of": (
-        "As of March 2026, the limit is $50.",
-        "The limit ended as of March 2026.",
     ),
 }
 
@@ -2427,7 +2432,7 @@ def test_an_excerpt_cut_between_the_day_and_the_month_prints_nothing(excerpt):
 
 
 def test_an_excerpt_that_starts_with_a_month_of_may_prints_nothing():
-    excerpt = "in the benefit month of May, 2026 the household applies."
+    excerpt = "for the benefit month of May, 2026 the household applies."
     assert sde.text_prints_date(excerpt, date(2026, 5, 1))
     assert not sde.excerpt_prints_date(excerpt, date(2026, 5, 1))
 
