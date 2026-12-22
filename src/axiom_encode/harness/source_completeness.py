@@ -3838,13 +3838,16 @@ def complete_source_numeric_recall_occurrences(
         if not removed(occurrence.start, occurrence.end)
     )
     added = []
+    applied: list[StructuralLabelDischarge] = []
     for occurrence in demanded:
         span = source_map.source_span(occurrence.start, occurrence.end)
-        if (
-            span in nz_discharges
-            or discharge_covering(label_discharges, span) is not None
-            or _structural_locator_occurrence(source_text, span, structural)
+        if span in nz_discharges or _structural_locator_occurrence(
+            source_text, span, structural
         ):
+            continue
+        discharge = discharge_covering(label_discharges, span)
+        if discharge is not None:
+            applied.append(discharge)
             continue
         if span is not None and (
             all(position in exempt for position in range(*span))
@@ -3857,7 +3860,6 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
-    applied: list[StructuralLabelDischarge] = []
     if nz_discharges or label_discharges:
         # Use the original kept inventory above when deciding whether an
         # overlapping recall occurrence would have been added.
@@ -3873,7 +3875,8 @@ def complete_source_numeric_recall_occurrences(
         kept = tuple(undischarged)
     if discharge_records is not None:
         discharge_records.extend(
-            item.record(source_text) for item in dict.fromkeys(applied)
+            item.record(source_text)
+            for item in sorted(dict.fromkeys(applied), key=lambda item: item.span)
         )
         discharge_records.extend(
             digit_joiner_records(source_text, (item.span for item in kept))
