@@ -196,6 +196,20 @@ def test_a_marker_in_the_other_case_never_hides_the_first_child(tmp_path):
     assert _given(context) == {parent: ("The State must—",)}
 
 
+def test_a_reference_that_ends_the_lead_in_is_no_marker(tmp_path):
+    lead = "(c) Costs. A cost is not deductible under paragraph (d)(1)(i)."
+    child = "(i) The cost of care."
+    context = _context(
+        tmp_path,
+        [
+            {"citation_path": f"{SECTION}/c", "body": f"{lead}\n\n{child}"},
+            {"citation_path": f"{SECTION}/c/i", "body": child},
+        ],
+        path=f"{SECTION}/c/i",
+    )
+    assert _given(context) == {f"{SECTION}/c": (lead,)}
+
+
 def test_the_end_of_a_word_is_no_marker(tmp_path):
     # "service." ends in "e.", the printed form of a marker for segment `e`.
     body = f"{LEAD}\n\n(d) Pay for a service.\n\nRent is excluded."

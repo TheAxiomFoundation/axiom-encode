@@ -162,13 +162,19 @@ class _Squashed:
         """How much of a printed marker stands before ``opening``.
 
         ``0`` when the text at ``start`` opens with its marker itself, and
-        ``None`` when no marker is printed. The exact form decides first; a
-        marker printed in the other case ("(L)" for a path segment ``l``)
-        counts only when the exact form is absent, because "(i)" can hold a
-        first child "(I)".
+        ``None`` when no marker is printed. The text's own opening decides
+        first: the text before it can end with a reference to this very marker
+        ("under paragraph (i)."). The exact form decides before the other case
+        ("(L)" for a path segment ``l``), because "(i)" can hold a first child
+        "(I)".
         """
 
         for same in (str, str.casefold):
+            if any(
+                same(self.text[start : start + len(marker)]) == same(marker)
+                for marker in markers
+            ):
+                return 0
             for marker in markers:
                 at = opening - len(marker)
                 if at < 0 or same(self.text[at:opening]) != same(marker):
@@ -176,11 +182,6 @@ class _Squashed:
                 source_at = self.offsets[at]
                 if not self._source[max(0, source_at - 1) : source_at].isalnum():
                     return len(marker)
-            if any(
-                same(self.text[start : start + len(marker)]) == same(marker)
-                for marker in markers
-            ):
-                return 0
         return None
 
 
