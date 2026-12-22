@@ -108,13 +108,23 @@ _CLOSERS: Final = r"[\"\u201d\u2019')]*"
 _SENTENCE_END: Final = re.compile(
     rf"(?:[a-z\u201d\u2019)]|\b[A-Z]{{3,}}|\b(?:19|20)\d\d)(?<!\b[a-z])[.!?]{_CLOSERS}\Z"
 )
-_ABBREVIATION: Final = re.compile(
-    r"\b(?:no|nos|sec|secs|dept|div|mr|mrs|ms|dr|st|pt|pts|art|vol|ch|par|para|fig"
-    r"|app|reg|regs|subch|subsec|approx|inc|co|corp|etc|vs|cf|ex|incl)\.\Z",
+# A short word that a name or a number can follow, or the mark of a list item.
+_NO_END: Final = re.compile(
+    r"(?:\b(?:no|nos|sec|secs|dept|div|mr|mrs|ms|dr|st|pt|pts|art|vol|ch|par|para|fig"
+    r"|app|reg|regs|subch|subsec|approx|inc|co|corp|etc|vs|cf|ex|incl|supp|supv|admin"
+    r"|attach|exh|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)"
+    r"|(?:\A|\s)(?:[ivx]{1,5}|\((?:[ivx]{1,5}|\d{1,3}|[a-z]{1,2})\)))\.\Z",
     re.IGNORECASE,
 )
-# A heading ends without a mark, in a word with a capital, a number or a bracket.
+# A heading is short, ends without a mark in a word with a capital, a number or
+# a bracket, and does not lead into what follows it.
 _HEADING_END: Final = re.compile(r"(?:\A|\s)\(?[A-Z0-9][^\s:;,]*\Z")
+_MAX_HEADING_WORDS: Final = 10
+_LEADS_IN: Final = re.compile(
+    r"\b(?:if|unless|when|until|where|while|except|provided|following|these|those"
+    r"|after|before|because|must|shall|may|is|are)\b",
+    re.IGNORECASE,
+)
 _REASON_KEYS: Final = frozenset(
     {"issue", "verdict", "source_quotes", "duty_quote", "why"}
 )
@@ -331,23 +341,34 @@ def _spans(text: str, quote: str) -> list[tuple[int, int]]:
 
 
 def _ends_a_sentence(text: str) -> bool:
-    return bool(_SENTENCE_END.search(text)) and not _ABBREVIATION.search(text)
+    text = text[-80:]
+    return bool(_SENTENCE_END.search(text)) and not _NO_END.search(text)
+
+
+def _is_heading(paragraph: str) -> bool:
+    return (
+        len(paragraph.split()) <= _MAX_HEADING_WORDS
+        and bool(_HEADING_END.search(paragraph))
+        and not _LEADS_IN.search(paragraph)
+    )
 
 
 def _states_a_sentence(source: str, quote: str) -> bool:
     """Whether the quote is a whole sentence of the source, as its marks show.
 
     Four words of a duty prove nothing about the rest of its sentence, which
-    can state a consequence. ``source`` keeps its line breaks here. An item of
-    a list is not a sentence: what it means can stand in the words before it.
+    can state a consequence. ``source`` keeps its line breaks here. An item
+    that is marked as one of a list is refused, because what it means can stand
+    in the words before the list. An item that lost its mark, after another
+    whole sentence, looks like a sentence of its own.
     """
 
     text = "\n".join(_plain(part) for part in _PARAGRAPH_BREAK.split(source.strip()))
     for start, end in _spans(text, quote):
         # The quote may leave out the mark that ends its sentence.
-        mark = re.match(rf"[.!?]{_CLOSERS}", text[end:])
+        mark = re.match(rf"[.!?]{_CLOSERS}", text[end : end + 9])
         end += mark.end() if mark else 0
-        before, rest = text[:start].rstrip(" "), text[end:]
+        before, rest = text[:start].rstrip(" "), text[end : end + 9]
         paragraph = before.endswith("\n")
         before = before.rstrip("\n")
         if (
@@ -355,10 +376,10 @@ def _states_a_sentence(source: str, quote: str) -> bool:
             and (
                 not before
                 or _ends_a_sentence(before)
-                or (paragraph and _HEADING_END.search(before.split("\n")[-1]))
+                or (paragraph and _is_heading(before[before.rfind("\n") + 1 :]))
             )
-            and _ends_a_sentence(text[:end])
-            and not re.match(r"\S|\s*[a-z]", rest.replace("\n", " ", 1))
+            and _ends_a_sentence(text[start:end])
+            and not re.match(r"\S| ?[a-z0-9\u00a7]|\n[a-z]", rest)
         ):
             return True
     return False
@@ -399,8 +420,10 @@ def _read_stays(
         stays.append("quote_not_in_source")
     if verdict == STAFF_DUTY:
         duty = entry["duty_quote"] or ""
-        if not _states_a_sentence(raw_source, duty):
+        if not _spans(source, duty):
             stays.append("duty_not_in_source")
+        elif not _states_a_sentence(raw_source, duty):
+            stays.append("duty_not_a_whole_sentence")
         elif not any(_spans(text, duty) for text in kept):
             stays.append("duty_not_in_module")
     return stays

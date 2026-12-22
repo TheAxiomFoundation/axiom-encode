@@ -195,8 +195,8 @@ def test_a_quote_is_found_across_a_line_break_of_the_source():
         ("", "duty_not_in_source"),
         ("The worker must record the income in the case file.", "duty_not_in_source"),
         # A piece of the sentence says nothing about the rest of it.
-        ("The worker must record the deduction", "duty_not_in_source"),
-        ("must record the deduction in the case file.", "duty_not_in_source"),
+        ("The worker must record the deduction", "duty_not_a_whole_sentence"),
+        ("must record the deduction in the case file.", "duty_not_a_whole_sentence"),
         # A sentence of the source that the module does not keep.
         ("No other person takes this deduction.", "duty_not_in_module"),
     ],
@@ -271,6 +271,35 @@ def test_a_duty_must_be_in_the_source_and_in_the_module(duty, code):
             "The worker must act under Section 273",
         ),
         (
+            "The worker must send the notice by Dec. 31 or the case closes.",
+            "The worker must send the notice by Dec.",
+        ),
+        (
+            "The worker must send the notice under Transm. 35 or the case closes.",
+            "The worker must send the notice under Transm.",
+        ),
+        (
+            "Ineligible unless:\n\ni. The household signs.\n\nii. The worker sends it.",
+            "The worker sends it.",
+        ),
+        (
+            "Ineligible unless:\n\n(1). The worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        (
+            "The case closes unless all are met (see Section 5)\n\nThe worker sends it.",
+            "The worker sends it.",
+        ),
+        (
+            "Loss of Benefits Unless\n\nThe worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        (
+            "The Household Loses One Month of Benefits in Each Case Listed in Section 5"
+            "\n\nThe worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        (
             "The case closes unless Ms. Smith the worker sends the notice.",
             "Smith the worker sends the notice.",
         ),
@@ -297,6 +326,10 @@ def test_a_piece_of_a_sentence_is_no_duty(source, duty):
             "2. Notices (7 CFR 273.13)\n\nThe worker must send it in EBT.\n\nThen",
             "The worker must send it in EBT.",
         ),
+        (
+            "It is so.\n\nThe worker must send it.\n\n3. Then",
+            "The worker must send it.",
+        ),
         ("It began in 2024.\n\nThe worker must send it.", "The worker must send it."),
         (
             "He said \u201cno.\u201d The worker must send it.",
@@ -306,6 +339,13 @@ def test_a_piece_of_a_sentence_is_no_duty(source, duty):
 )
 def test_a_whole_sentence_is_a_duty(source, duty):
     assert second._states_a_sentence(source, duty) is True
+
+
+def test_an_item_that_lost_its_mark_looks_like_a_sentence():
+    """The limit of the marks: the reads and the third read must see the list."""
+
+    source = "Ineligible unless:\n\nThe household signs.\n\nThe worker sends it."
+    assert second._states_a_sentence(source, "The worker sends it.") is True
 
 
 def test_a_duty_without_its_last_mark_is_a_whole_sentence():
