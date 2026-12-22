@@ -420,10 +420,11 @@ def test_household_size_range_row_is_proven_by_the_whole_unit_only():
 def test_an_imperative_is_read_again_when_the_next_unit_proves_no_label():
     clause = (
         "Divide income by the total of the following amounts (1) Household Size "
-        f"Guam 1 – 2 $25{DISCLAIMER}"
+        "Guam 1 – 2 $25"
     )
+    page = clause + DISCLAIMER
     readings = []
-    for source_text in (clause, f"{clause} Pay 1 – 2."):
+    for source_text in (page, f"{page} Pay 1 – 2."):
         with sc._proven_household_size_row_scope(source_text):
             readings.append(sc._formula_operation_kinds(clause))
     assert readings == [set(), {"divide", "subtract"}]

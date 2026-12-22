@@ -153,6 +153,17 @@ def test_exception_language_in_another_sentence(tail):
     assert BOUNDARY not in checks(source=PAGE + tail)
 
 
+def test_page_number_before_the_table():
+    """The boundary is found in a copy of the text without the page number."""
+
+    source = f"Page 7 of 7 {PAGE}"
+    assert BOUNDARY not in checks(source=source)
+    first = FIRST.replace("with ", "without ", 1)
+    assert BOUNDARY in checks(
+        source=source.replace(FIRST, first), excerpts=(first, OTHER)
+    )
+
+
 @pytest.mark.parametrize(
     "change",
     [

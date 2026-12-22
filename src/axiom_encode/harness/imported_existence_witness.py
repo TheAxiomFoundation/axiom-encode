@@ -198,7 +198,6 @@ def witnesses(
     unique,
     *,
     text,
-    position,
     covering,
     rules,
     inputs,
@@ -207,7 +206,15 @@ def witnesses(
     citation,
 ):
     providers = scoped_imported_judgment_providers()
-    if not providers or not eligible(value, interval, polarity, unique, text, position):
+    if not providers or value != 1:
+        return False
+    # The boundary's own offsets count in a copy of the text without its page
+    # numbers. The extractor's count in the text itself.
+    ones = [n.start for n in extract(text) if n.value == 1]
+    if len(ones) != 1:
+        return False
+    position = ones[0]
+    if not eligible(value, interval, polarity, unique, text, position):
         return False
     printed = _printed_amounts(text, position, extract)
     for name in covering:

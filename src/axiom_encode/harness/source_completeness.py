@@ -32198,7 +32198,6 @@ def _companion_test_issues(
                 *count_source,
                 unique,
                 text=branch.text,
-                position=boundary.start,
                 covering=covering,
                 rules=local_rules or {},
                 inputs=declared_input_names,
