@@ -20667,7 +20667,7 @@ def _link_codex_login(source_home: Path, codex_home: Path) -> None:
     Never a copy: a token refreshed inside a copy is deleted with the temporary
     folder, and the original may no longer work. The lock may not exist yet.
     Codex opens it with create, which makes the real file through the link, so
-    nothing is created here. Without ``auth.json`` there is no login to protect,
+    nothing is created here, but its folder must be there and writable. Without ``auth.json`` there is no login to protect,
     and a run on an API key goes ahead. With an API key saved in ``auth.json``,
     a lock that can't be used is left out: nothing would be saved under it.
     """
@@ -20696,10 +20696,14 @@ def _link_codex_login(source_home: Path, codex_home: Path) -> None:
                     if name == "auth.lock":
                         # Codex opens the lock after the provider has replaced the
                         # token, so a lock it can't open would lose the new one.
-                        fault = "can't be opened for writing"
+                        fault = "can't be opened or created for writing"
                         note = "Codex needs it to save the login after a refresh."
-                        with contextlib.suppress(FileNotFoundError):
+                        try:
                             os.close(os.open(source, os.O_RDWR))
+                        except FileNotFoundError:
+                            folder = Path(os.path.realpath(source)).parent
+                            if not os.access(folder, os.W_OK | os.X_OK):
+                                raise
                         fault, note = not_linked
                     target.symlink_to(source)
                 except OSError:

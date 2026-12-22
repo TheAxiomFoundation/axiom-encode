@@ -891,7 +891,7 @@ the redaction, so treat Codex output as sensitive wherever it is kept.
 
 Generation runs Codex in a temporary home whose `auth.json` and `auth.lock` are
 symlinks to the encoder's own. The login is never copied: if either file cannot
-be linked, or an existing lock cannot be opened for writing, the run stops
+be linked, or the lock cannot be opened or created for writing, the run stops
 before Codex starts, with an error that names the source home. A login with no
 refresh token, such as a saved API key, is never refreshed, so a run on one
 goes ahead without a lock it cannot use. A token refresh that writes through

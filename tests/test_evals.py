@@ -25442,6 +25442,25 @@ class TestCodexEvalHomeLogin:
         assert "made-up" not in message
         assert not re.search(self.REFUSED, message)
 
+    @pytest.mark.parametrize("fault", ["missing folder", "read-only folder"])
+    def test_source_lock_codex_cannot_create_stops_the_run(
+        self, tmp_path, source_home, request, fault
+    ):
+        """No lock yet is fine only where Codex can make one."""
+        if fault == "missing folder":
+            (source_home / "auth.lock").symlink_to(tmp_path / "gone" / "auth.lock")
+        else:
+            if os.geteuid() == 0:
+                pytest.skip("root can write to a read-only folder")
+            source_home.chmod(0o500)
+            request.addfinalizer(lambda: source_home.chmod(0o700))
+
+        message = str(self._run_and_expect_stop(tmp_path))
+
+        assert f"auth.lock in {source_home.resolve()} can't be opened" in message
+        assert "made-up" not in message
+        assert not (source_home / "auth.lock").exists()
+
     @pytest.mark.parametrize(
         "login",
         [
@@ -25450,7 +25469,9 @@ class TestCodexEvalHomeLogin:
             {"tokens": {"access_token": "made-up", "refresh_token": ""}},
         ],
     )
-    @pytest.mark.parametrize("fault", ["cannot be opened", "cannot be linked"])
+    @pytest.mark.parametrize(
+        "fault", ["cannot be opened", "cannot be created", "cannot be linked"]
+    )
     def test_login_codex_never_refreshes_runs_without_the_lock(
         self, tmp_path, source_home, monkeypatch, login, fault
     ):
@@ -25458,6 +25479,8 @@ class TestCodexEvalHomeLogin:
         (source_home / "auth.json").write_text(json.dumps(login))
         if fault == "cannot be opened":
             (source_home / "auth.lock").mkdir()
+        elif fault == "cannot be created":
+            (source_home / "auth.lock").symlink_to(tmp_path / "gone" / "auth.lock")
         else:
             (source_home / "auth.lock").touch()
             self._refuse_links(monkeypatch, "auth.lock")
