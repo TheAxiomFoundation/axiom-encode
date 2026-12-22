@@ -2122,6 +2122,12 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "Effective 15-March 2026.",
         "Effective 15. March 2026.",
         "Effective the fifteenth (March 2026).",
+        "Effective the fifteenth (03/2026).",
+        "Effective the 15th day (03/2026).",
+        "The limit expired (03/2026).",
+        "The limit applies through (03/2026).",
+        "The change of the limit (March 2026)",
+        "Effective the 15 (March 2026)",
         "Effective at the end of 03/2026.",
         "Within 10 days from March 2026 the household applies.",
         # The end of a period, and a month that dates no start.
@@ -2151,7 +2157,8 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
         "Amended March 2026.",
         "Page 15 Rev. 3/2026 Q.",
         "Page 258 (03/2026)",
-        "Acting on reported changes (March 2026)",
+        "Acting on reported changes (03/2026)",
+        "Effective (March 2026)",
         "The limit for the month of March 2026 is $50.",
         "The benefit month of 03/2026.",
     ],
@@ -2169,6 +2176,7 @@ def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
         "the month of March, 2026, by notice.",
         "for the month of March, 2026, by notice.",
         "(March, 2026), by notice.",
+        "from March, 2026 the household applies.",
         "1 day of March, 2026, by notice.",
     ],
 )
@@ -2374,10 +2382,98 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
         "The limit is effective; the Food and Nutrition Act of 2008 sets it.",
         "Effective as in 1 Stat. The Food and Nutrition Act of 2008 sets the limit.",
         "Effective as in supp. The Food and Nutrition Act of 2008 sets the limit.",
+        *(
+            f"Effective as in {word}. The Food and Nutrition Act of 2008 sets it."
+            for word in (
+                "subd",
+                "subch",
+                "para",
+                "sect",
+                "subsec",
+                "chap",
+                "appx",
+                "secs",
+                "regs",
+                "arts",
+                "stat",
+                "amend",
+                "dept",
+                "approx",
+            )
+        ),
     ],
 )
 def test_an_act_year_in_a_sentence_that_can_date_something_bars(text):
     _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "takes effect with",
+        "is effective with",
+        "eff",
+        "was enacted by",
+        "came with the enactment of",
+        "came with the passage of",
+        "came with the law passed as",
+        "came when Congress passes",
+        "came by passing",
+        "became law with",
+        "becomes law with",
+        "is becoming law with",
+        "was signed with",
+        "was adopted with",
+        "was approved with",
+        "applies since",
+        "applies after",
+        "applied afterwards by",
+        "applied before",
+        "applied prior to",
+        "applied previously under",
+        "applied earlier than",
+        "applied later than",
+        "applied until",
+        "applied till",
+        "applied through",
+        "applied thru",
+        "applies upon",
+        "applies as of",
+        "applies at the time of",
+        "begins with",
+        "began with",
+        "commences with",
+        "starts with",
+        "expired with",
+        "sunsets with",
+        "terminated with",
+        "was implemented with",
+        "applies on the date of",
+        "is dated by",
+        "applies from",
+        "applies following",
+    ],
+)
+def test_each_dating_word_keeps_the_act_year(phrase):
+    text = f"The limit {phrase} the Food and Nutrition Act of 2008."
+    assert sde._DATING_WORD.search(text)
+    _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "word",
+    "A An The This That These Those Such Said Each Any Every All No Some Our "
+    "Their Its Your My His Her Which What And Or But Nor As By Per Under In Of On "
+    "At To Into From With Within Without For Since After Before Until Till Upon "
+    "Through During Via See Also If When While Where Amended Amending Amends "
+    "Revised Enacted Enacting Effective Added Passed Original New Prior Former "
+    "Current Same Other Another State Federal Public Private Local Session Law "
+    "Laws Congress Section Title Chapter Part".split(),
+)
+def test_a_word_that_is_no_name_before_act_of_keeps_the_year(word):
+    for form in (word, word.upper()):
+        text = f"{form} Act of 2008 sets the limit."
+        assert sde._without_citation_years(text) == text
 
 
 @pytest.mark.parametrize(

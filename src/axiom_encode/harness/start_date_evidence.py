@@ -748,7 +748,8 @@ _DATING_WORD = re.compile(
 # may continue the sentence.
 _CERTAIN_SENTENCE_END = re.compile(
     r"(?<=[a-z]{4})(?<!\bsupp)(?<!\bstat)(?<!\bsubd)(?<!\bsubch)(?<!\bpara)"
-    r"(?<!\bsect)(?<!\bsubsec)(?<!\bchap)(?<!\bappx)\.[\"\u201d)]?\s+(?=[A-Z])"
+    r"(?<!\bsect)(?<!\bsubsec)(?<!\bchap)(?<!\bappx)"
+    r"(?<!\bsecs)(?<!\bregs)(?<!\barts)(?<!\bamend)(?<!\bdept)(?<!\bapprox)\.[\"\u201d)]?\s+(?=[A-Z])"
 )
 
 
@@ -860,8 +861,9 @@ def _month_alternatives(month: int) -> str:
 
 # What must stand directly in front of a month-level date (``March 2026``,
 # ``03/2026``) for it to print the first of that month: a word that dates a
-# start or an edition, "for the month of" or "benefit month of", or an open
-# parenthesis ("(07/2026)", a page's edition stamp). Any other text in front
+# start or an edition, "for the month of" or "benefit month of", or, for the
+# numeric form, an open parenthesis ("(07/2026)", a page's edition stamp). Any
+# other text in front
 # may name a part of the month ("the fifteenth day of", "the end of", "mid-",
 # "15-") or its end ("through"), so the date is not read.
 _MONTH_LEVEL_LEAD = re.compile(
@@ -871,23 +873,27 @@ _MONTH_LEVEL_LEAD = re.compile(
     r"|\b(?:for\s+the|benefit)\s+month\s+of\s+$",
     re.IGNORECASE,
 )
-_MONTH_LEVEL_PAREN = re.compile(r"\(\s*$")
-# In front of the parenthesis: an ordinal ("the 15th (March 2026)") or a word
-# that names a part of the month.
-_MONTH_PART_BEFORE_PAREN = re.compile(
-    r"(?:(?:st|nd|rd|th)|\b(?:days?|of|in|end|middle|mid|late|early))\)?\s*$",
+# In front of the parenthesis of a numeric month: an ordinal ("the 15th
+# (03/2026)"), a word that names a part of the month, or a word that ends a
+# period ("through (03/2026)").
+_NO_EDITION_STAMP_AFTER = re.compile(
+    r"(?:(?:st|nd|rd|th)|\b(?:days?|of|in|end\w*|middle|mid|late|early|through|"
+    r"thru|until|till|to|by|before|prior|after|expir\w*|terminat\w*|sunset\w*))"
+    r"[):,]*\s*$",
     re.IGNORECASE,
 )
 
 
-def _month_level_lead(before: str) -> bool:
+def _month_level_lead(before: str, *, numeric: bool) -> bool:
     """Whether a month-level date after ``before`` prints the first of the month."""
 
     if _MONTH_LEVEL_LEAD.search(before):
         return True
-    paren = _MONTH_LEVEL_PAREN.search(before)
-    return paren is not None and not _MONTH_PART_BEFORE_PAREN.search(
-        before[: paren.start()]
+    front = before.rstrip()
+    return (
+        numeric
+        and front.endswith("(")
+        and not _NO_EDITION_STAMP_AFTER.search(front[:-1])
     )
 
 
@@ -919,12 +925,15 @@ def text_prints_date(text: str, value: date) -> bool:
     if day != 1:
         return False
     month_level = (
-        rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])",
-        rf"\b{name},?\s+{year:04d}(?!\d)",
+        (rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", True),
+        (rf"\b{name},?\s+{year:04d}(?!\d)", False),
     )
     return any(
-        _month_level_lead(text[max(0, match.start() - _LABEL_WINDOW) : match.start()])
-        for pattern in month_level
+        _month_level_lead(
+            text[max(0, match.start() - _LABEL_WINDOW) : match.start()],
+            numeric=numeric,
+        )
+        for pattern, numeric in month_level
         for match in re.finditer(pattern, text)
     )
 
@@ -1743,7 +1752,7 @@ def start_date_proof_texts(
 # (``1 March 2026`` cut from ``21 March 2026``). The words that join a day to
 # its month may stand in front (``day of March, 2026``, ``month of March 2026``).
 _EXCERPT_LEADING_TAIL = re.compile(
-    r"[^\w]*(?:(?:days?|of|in|on|for|the|benefit|month)\s+)*(?:"
+    r"[^\w]*(?:(?:days?|of|in|on|for|from|with|the|benefit|month)\s+)*(?:"
     rf"(?:{_MONTH_WORD}|may\.?),?\s+\d{{4}}(?!\d)"
     r"|\d{1,2}[/-]\d{4}(?![\d/-])"
     rf"|\d{{1,2}}{_ORDINAL}(?:{_DAY_OF})?\s+(?:{_MONTH_WORD}|may\.?),?\s+\d{{2,4}}(?!\d)"
