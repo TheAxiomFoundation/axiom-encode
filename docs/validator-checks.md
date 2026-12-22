@@ -158,14 +158,84 @@ An advisory finding is not sent back to the encoder in retry feedback.
 | | `validation_failures[]` | typed entries add `check` and `fingerprint` |
 | | `validation_issues` | `validation-issue/v2` document (below) |
 | Per try (`encoding_runs.iterations[].errors[]`, Supabase `iterations`) | `issue_document` | `validation-issue/v2` document of that try |
+| Per failed try (`encoding_runs.iterations_json`, local database only) | `untyped_messages`, `rejected_files` | the messages without a check id, and where the try's files are kept (below) |
 | Failure bundle (`issues.json`) | `typed_issues` (optional) | `validation-issue/v2` document |
 | Run log v1 (`gate.compile`, `gate.ci` findings) | `Finding.code` | the check id; `locator` and `evidence` from the issue |
 | Workflow refusals (`scripts/infra_issue.py record infra:<step>`) | `$RUNNER_TEMP/axiom-infra-issues.jsonl`, step summary, error annotation | one `validation-issue/v2` record per refusal, with `fix`; the annotation text starts with `[infra:<step>]` |
 | Any other failed pre-model or publish step of `targeted-signed-reencode.yml` | the failed step's name (jobs API, or `failed_steps` in the failure bundle) | the registry check whose `site` is `.github/workflows/targeted-signed-reencode.yml:<step name>` |
 | Every dispatch of `targeted-signed-reencode.yml` (`scripts/dispatch_record.py`) | artifact `dispatch-record-<run id>-<attempt>` (`dispatch-record.json`), and the name of the step `Upload dispatch record: ...` in job `Record dispatch` | `axiom-encode/dispatch-record/v1` (below) |
 
-Each field is absent when no issue is typed, so untyped records keep their old
-bytes.
+Each typed field is absent when no issue is typed, so untyped records keep
+their old bytes.
+
+### What a failed try leaves on this machine
+
+`encode` can run several tries, and a later try writes to the path of the
+earlier one. For each failed try, `axiom_encode.try_records` keeps two records
+in the local database, on the iteration and next to the typed document in its
+errors. A run from before this record, and a try that passed, have neither.
+
+`untyped_messages` (`axiom-encode/try-untyped-messages/v1`) holds each distinct
+validator message without a check id once, under the first gate that reported
+it: `{schema, status, total, truncated, messages: [{gate, kind, message}]}`. A
+message that opens with a `[tag]` also has a `category`. The bounds are those
+of the typed document (200 messages, 2,000 characters each, 128 KiB).
+`truncated` counts the messages left out whole. A cut message has
+`message_truncated` and `message_sha256`, as in a typed record. The typed
+document keeps its shape: in a try that has both kinds, it still lists the
+untyped messages of the issues it was built from, with `check: null`, and
+`untyped_messages` repeats them. Typed messages are not repeated. When the
+apply overlay refused the try, its messages come first, so the bounds cut the
+standalone gates' messages before those. The overlay writes `<file>:
+<validator>: ` before a message, so a finding that a standalone gate reported
+too is kept, and counted, once in each form.
+
+`rejected_files` (`axiom-encode/try-rejected-files/v1`) describes the exact
+bytes of the try's module and companion test, as the files stood when the try
+was refused. That is after the encoder's own repairs, so it can differ from
+the model's raw answer:
+`{schema, status, directory, files: [{role, source, kept_as, sha256, size}]}`.
+`directory` is `_rejected_tries/<UTC time>-<random key>/try-<n>` inside the
+output folder of the run, and `source` is where the encoder wrote the file.
+Each kept file is named `<original name>.rejected`, so no reader of `*.yaml`
+or `*.json` files takes it for a module, a companion test or a manifest. A file
+that the try did not write has `missing: true`.
+
+`status` is `kept`, `no_files` (the try wrote neither file) or `failed`, with
+an `error` on the record or on the file. A failure to keep never changes the
+encode.
+
+The encode log prints each failed try's messages, typed and untyped, before the
+next try starts: one `validation_messages try=<n> total= shown= not_shown=`
+line, then one `validation_message` line each, within the same bounds.
+
+Untyped messages can quote source text that is not public. `untyped_messages`,
+`rejected_files` and the kept files stay in the local database and the output
+folder: the Supabase payload, the run log and the live-run row do not carry
+them, and the failure bundle of `targeted-signed-reencode.yml` copies no
+`.rejected` file. In a GitHub Actions log, a `validation_message` line shows
+the text of a typed message that belongs to the try's typed document. Every
+other message shows its length and SHA-256 there. The line can show a typed
+message that no synced record holds: one that the document's own 128 KiB limit
+cut, or one from a run that never synced.
+
+Older fields and lines still carry parts of the same messages, untyped ones
+included:
+
+- **Actions log:** `apply=blocked_validation:` prints the first message of a
+  try that the apply checks refused, `compile_issue=` prints up to five
+  standalone compile messages, and `generalist_review=error` prints the start
+  of a reviewer's message.
+- **Failure bundle:** `issues.json` of the final rejected candidate holds the
+  messages of the selected try. The trace of a retry holds its whole prompt,
+  with the feedback from the try before it, and a module's `.repair.json` holds
+  up to five compile messages.
+- **Session events:** the outcome event repeats the first message and the
+  outcome record.
+- **Supabase row:** a try's error message, which is its first message under
+  `--apply`; the first 240 characters of up to 40 messages of the last try, in
+  `outcome.validation_failures`; up to 2,000 characters of joined messages in
+  `note`; and the typed document of a try that has a typed message.
 
 ### Step checks and the dispatch record
 
