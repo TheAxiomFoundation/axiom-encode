@@ -515,6 +515,33 @@ WHOLE_RELEASED = [
         [],
         id="lead-in-that-ends-in-a-modal-verb",
     ),
+    pytest.param(
+        "Reporting Requirements 1. The office asks; 2. The applicant answers; and 3. "
+        "The worker records it.",
+        3,
+        [],
+        id="heading-run-with-semicolons",
+    ),
+    pytest.param(
+        "May the office ask? Reporting Requirements 1. The office asks. 2. The "
+        "applicant answers. 3. The worker records it.",
+        3,
+        [],
+        id="heading-after-a-question",
+    ),
+    pytest.param(
+        "The office reviews: 1. Shares, notes, bonds 2. Cash. 3. Savings.",
+        3,
+        [],
+        id="fragment-with-commas",
+    ),
+    pytest.param(
+        "The rest of the rules apply to those with a longer period, who should: 1. "
+        "Receive a form. 2. Be told of the proof. 3. Be told of the deadline.",
+        3,
+        [],
+        id="lead-in-that-ends-in-should",
+    ),
 ]
 
 
@@ -567,7 +594,7 @@ WHOLE_KEPT = [
         id="fragment-run-with-no-ended-member",
     ),
     pytest.param(
-        "Income Standards 1. 5 percent of income. 2. Shares count. 3. Bonds count.",
+        "Office Rules 1. 5 percent of income. 2. Shares count. 3. Bonds count.",
         id="item-that-starts-with-an-amount",
     ),
     pytest.param(
@@ -581,27 +608,30 @@ WHOLE_KEPT = [
         id="section-numbers",
     ),
     pytest.param(
-        "Penalties 1. First violation ends it for a year. 2. Second violation ends it "
+        "Office Rules 1. First violation ends it for a year. 2. Second violation ends it "
         "for longer. 3. Third violation ends it for good.",
         id="penalty-steps-by-ordinal",
     ),
     pytest.param(
-        "Penalties 1. One year without benefits. 2. Two years without benefits. "
+        "Office Rules 1. One year without benefits. 2. Two years without benefits. "
         "3. Permanent loss.",
         id="penalty-steps-by-number-word",
     ),
     pytest.param(
-        "Penalties 1. Disqualify for a year. 2. Disqualify for a longer time. "
+        "Office Rules 1. Disqualify for a year. 2. Disqualify for a longer time. "
         "3. Disqualify for good and close the case.",
         id="penalty-steps-by-one-word",
     ),
     pytest.param(
-        "Monthly Allotment 1. Receives the base. 2. Days are counted. 3. The unit "
-        "files it.",
+        "Office Rules 1. The fee is $5. 2. The fee is $7. 3. The fee is $9.",
+        id="schedule-of-one-sentence",
+    ),
+    pytest.param(
+        "Office Rules 1. Receives the base. 2. Days are counted. 3. The unit files it.",
         id="unit-word-after-a-member",
     ),
     pytest.param(
-        "Violations of Law 1. Violation ends it. 2. Violations end it for longer. "
+        "Office Rules 1. Violation ends it. 2. Violations end it for longer. "
         "3. Violations end it for good.",
         id="number-agrees-with-the-first-noun",
     ),
@@ -731,6 +761,55 @@ WHOLE_KEPT = [
         "The office reviews: 1. Cash\non hand 2. Shares. 3. Bonds.",
         id="fragment-over-two-lines",
     ),
+    # Review round 1: each witness was released by the first version of the rule.
+    pytest.param(
+        "Office Rules 1. The first violation ends it for a year. 2. The second violation ends it for longer. 3. The third violation ends it for good.",
+        id="penalty-steps-after-an-article",
+    ),
+    pytest.param(
+        "Disqualification Rules 1. Upon the first violation, the unit warns. 2. After the second violation, it suspends. 3. On the third violation, it closes the case.",
+        id="penalty-steps-after-a-preposition",
+    ),
+    pytest.param(
+        "Number of Children 1. Full fee. 2. Half fee. 3. No fee.",
+        id="heading-that-counts-children",
+    ),
+    pytest.param(
+        "Age of Child 1. Infant formula. 2. Whole milk. 3. Reduced fat milk.",
+        id="heading-that-names-an-age-first",
+    ),
+    pytest.param(
+        "Year of Receipt 1. Full disregard. 2. Half of the disregard. 3. No disregard.",
+        id="heading-that-names-a-year",
+    ),
+    pytest.param(
+        "Prior Violations 1. Loss of benefits. 2. A longer loss. 3. Permanent loss.",
+        id="heading-that-names-violations",
+    ),
+    pytest.param(
+        "Income Tiers 1. Full benefit. 2. Half benefit. 3. No benefit.",
+        id="heading-that-names-tiers",
+    ),
+    pytest.param(
+        "Offense: 1. Warning letter 2. Suspension of benefits. 3. Permanent loss.",
+        id="lead-in-that-names-an-offense",
+    ),
+    pytest.param(
+        "Payment Standard 1. Child receives $100. 2. Children receive $180. 3. The rest receive $240.",
+        id="irregular-plural",
+    ),
+    pytest.param(
+        "Child Care Rules 1. The parent works. 2. The parent studies. A child qualifies until the age of\n3. The office reviews the case.",
+        id="age-that-opens-a-wrapped-line",
+    ),
+    pytest.param(
+        "Examples: 1. Cash counts. 2. Shares count. The unit has a mother, a father and 3. The table applies.",
+        id="count-after-a-conjunction-in-a-new-sentence",
+    ),
+    pytest.param(
+        "Set the household size to: 1. Ann lives alone. 2. Ann and Bob buy food. 3. The couple has a child.",
+        id="lead-in-that-sets-a-size",
+    ),
     pytest.param(
         "Reporting Requirements 1. all applicants report. 2. the office records it. "
         "3. the unit files it.",
@@ -759,6 +838,25 @@ def test_a_whole_run_member_beyond_the_window_voids_the_run():
         f"{filler}3. The unit files it."
     )
     assert _inline_labels(source, BLOCK) == []
+
+
+def test_members_after_a_blank_line():
+    source = (
+        "Reporting Requirements 1. The office asks $\n\n2. The applicant answers "
+        "$\n\n3. The worker records it."
+    )
+    assert _inline_labels(source, BLOCK, (WHOLE,)) == ["1", "2", "3"]
+
+
+def test_a_number_out_of_reach_does_not_void_a_whole_run():
+    filler = "The office keeps the record. " * 45
+    source = (
+        "Reporting Requirements 1. All applicants report. 2. The office records it. "
+        f"3. The unit files it. {filler}The child is under the age of 6. The unit "
+        "closes it."
+    )
+    assert _inline_labels(source, BLOCK, (WHOLE,)) == ["1", "2", "3"]
+    assert 6.0 in _view(source, BLOCK)
 
 
 def test_a_new_list_directly_after_a_whole_run():

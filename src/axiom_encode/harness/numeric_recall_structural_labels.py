@@ -43,17 +43,19 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     ...``), or the lead-in ends in a conjunction or a modal verb after a quantity
     word (``one month shall: 1. Receive ...``). The rule reads every ``N.`` token
     of the unit and proves a run as a whole or not at all. The tokens are exactly
-    ``1..k`` with k >= 3, each within ``INLINE_RUN_WINDOW`` of the one before; a
-    gap, a repeat or any other ``N.`` token in reach voids the run. Label 1
-    follows a lead-in colon or a title case phrase that follows the end of a
-    sentence, every item starts with a capital letter, and the numbers do not
-    count or key the items. At least one later label follows the end of a sentence
-    or an item separator. Any other later label is allowed only after a lead-in
-    colon and only when its item ends as a fragment: a short phrase of plain words
-    with no auxiliary verb, a closed bracket or quote, or the list conjunction.
-    The word lists of the rule only refuse (a word that takes a number before the
-    label: ``size``, ``of``, ``Section``); no release rests on them, and they are
-    no proof that every quantity is caught.
+    ``1..k`` with k >= 3, each within ``INLINE_RUN_WINDOW`` of the one before.
+    Any other ``N.`` token in reach voids the run, except a ``1.`` after its last
+    label, which can only start another run. Label 1 follows a lead-in colon, or a
+    title case phrase that opens its line or follows the end of a sentence. Every
+    item starts with a capital letter, and the numbers do not count or key the
+    items. At least one later label follows the end of a sentence, an item
+    separator or a blank line. Any other later label is allowed only after a
+    lead-in colon and only when its item ends as a fragment: a short phrase of
+    plain words with no auxiliary verb, a closed bracket or quote, or the list
+    conjunction. The word lists of the rule only refuse (a heading that names a
+    quantity or a key, an item that opens with a number word, a word that takes a
+    number before the label); no release rests on them, and they are no proof that
+    every quantity is caught.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -1594,7 +1596,7 @@ HEADING_WORDS = 10
 # card, PIN number and: 1.`) or a verb that takes the item (`one month shall: 1.`).
 # A quantity word before it is no name of the number.
 _LEAD_WITHOUT_QUANTITY = re.compile(
-    r"[^\W\d_],?[ \t]+(?i:and|or|must|shall|should|will|may|to)[ \t]*:[ \t]*\Z"
+    r"[^\W\d_],?[ \t]+(?i:and|or|must|shall|should|will|may)[ \t]*:[ \t]*\Z"
 )
 _LIST_CONJUNCTION_BEFORE = re.compile(
     r"(?P<before>[^\W\d_]{2,}|[)\]\"”’]),?[ \t]+(?:and|or)[ \t]+\Z"
@@ -1612,22 +1614,37 @@ _TAKES_A_NUMBER = re.compile(
     r"title|to|total|type|under|unit|until|up|value|volume|was|week|were|when|with|"
     r"within|year|zone)"
 )
+# Refusal only: a word that names the key of a schedule (`Prior Violations 1. Loss of
+# benefits for a month.`, `Income Tiers 1. Full benefit.`).
+_NAMES_A_SCHEDULE_KEY = re.compile(
+    r"(?<![A-Za-z])(?i:(?:class|offens|phas|penalt|categor)(?:e|es|y|ies)?|"
+    r"(?:violation|occurrence|tier|step|group|region|zone|grade|stage)s?)(?![A-Za-z])"
+)
 # Refusal only: an item with an auxiliary verb is a clause, no fragment.
 _AUXILIARY = re.compile(
     r"(?<![A-Za-z])(?i:is|are|was|were|be|been|has|have|had|do|does|did|may|might|"
     r"must|shall|should|will|would|can|could|cannot)(?![A-Za-z])"
 )
-# Refusal only: an item that opens with a number word (`1. First violation`, `2.
-# Two months`) is keyed by the number or states a value.
+# Refusal only: an item that opens with a number word, after up to three small words
+# (`1. First violation`, `2. Two months`, `3. Upon the third violation`), is keyed by
+# the number or states a value.
 _NUMBER_OPENS_ITEM = re.compile(
-    r"[ \t]+[\"“‘'(]?(?i:first|second|third|fourth|fifth|sixth|seventh|"
-    r"eighth|ninth|tenth|ten|eleven|twelve)(?![A-Za-z])|[ \t]+[\"“‘'(]?" + _NUMBER_WORD
+    r"[ \t]+[\"“‘'(]?(?:(?i:an?|the|for|on|upon|after|at|in|to|any|each)[ \t]+){0,3}"
+    r"(?:(?i:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|ten|"
+    r"eleven|twelve)(?![A-Za-z])|" + _NUMBER_WORD + ")"
 )
 _PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['’/\-][^\W\d_]+)*")
 _HEADING_SMALL_WORDS = frozenset(
     {"a", "an", "and", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
 )
 _SENTENCE_END = re.compile(r"[.!?][)\]\"”’]?(?=[ \t]|\Z)")
+
+
+# The end of the text before a label that opens a line: a blank line, or the end of a
+# sentence or an item separator on the line before.
+_ENDS_BEFORE_LINE = re.compile(
+    r"(?:\A|\n[ \t]*\n\s*|[.!?;][)\]\"”’]?\s*?\n[ \t]*)(?:(?i:and|or)[ \t]+)?\Z"
+)
 
 
 def _word_takes_a_number(word: str) -> bool:
@@ -1645,12 +1662,13 @@ def _word_takes_a_number(word: str) -> bool:
 
 
 def _lead_opens_run(line: str) -> bool:
-    """The colon of a lead-in clause that names no quantity ends `line`."""
+    """The colon of a lead-in clause that names no quantity or key ends `line`."""
 
     if re.search(r":[ \t]*\Z", line) is None:
         return False
     return _LEAD_WITHOUT_QUANTITY.search(line) is not None or not (
         _lead_names_quantity(line)
+        or _NAMES_A_SCHEDULE_KEY.search(" ".join(line.split()[-4:]))
     )
 
 
@@ -1659,9 +1677,12 @@ def _heading_opens_run(line: str) -> bool:
 
     Every word is alphabetic and starts with a capital letter, except the small
     words of a title inside it. The phrase starts the line or follows the end of a
-    sentence. So `Ann lives alone 1. Bob` opens no run. The last word is no word that
-    takes a number, which every small word is.
+    sentence. So `Ann lives alone 1. Bob` opens no run. No word of it names a quantity
+    or a key (`Number of Children 1.`), and the last word takes no number, which
+    every small word does.
     """
+
+    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
 
     ends = [match.end() for match in _SENTENCE_END.finditer(line)]
     words = line[ends[-1] if ends else 0 :].split()
@@ -1674,6 +1695,14 @@ def _heading_opens_run(line: str) -> bool:
         )
         and words[0][0].isupper()
         and not _word_takes_a_number(words[-1])
+        and not any(
+            pattern.search(" ".join(words))
+            for pattern in (
+                _US_LOCATOR_QUANTITY_WORD,
+                _INLINE_LEAD_NAMES_QUANTITY,
+                _NAMES_A_SCHEDULE_KEY,
+            )
+        )
     )
 
 
@@ -1689,7 +1718,10 @@ def _fragment_ends_item(item: str) -> bool:
     if "\n" in item:
         return False
     if joined := _LIST_CONJUNCTION_BEFORE.search(item):
-        return not _word_takes_a_number(joined["before"])
+        # A sentence inside the item can end in a count (`a mother and 3.`).
+        return _SENTENCE_END.search(item) is None and not _word_takes_a_number(
+            joined["before"]
+        )
     words = item.split()
     if not words:
         return False
@@ -1712,8 +1744,9 @@ class _RunToken:
     label: _InlineLabel
     #: The text before the label on its line.
     line: str
-    #: The label opens a line or follows an item separator or the end of a
-    #: sentence. The full stop of an abbreviation (`pp. 4.`) ends no sentence.
+    #: The label follows an item separator or the end of a sentence, on its own line
+    #: or the line before, or a blank line. The full stop of an abbreviation (`pp.
+    #: 4.`) ends no sentence.
     ended: bool
     #: The item starts with a word that a number counts (`2. Children`).
     counted: bool
@@ -1743,7 +1776,17 @@ def _run_tokens(text: str) -> list[_RunToken]:
             _RunToken(
                 _inline_label(text, match, position or "other"),
                 line,
-                not abbreviation and position in {"line", "semicolon", "stop"},
+                not abbreviation
+                and (
+                    position in {"semicolon", "stop"}
+                    or (
+                        position == "line"
+                        and _ENDS_BEFORE_LINE.search(
+                            text[max(0, match.start() - 200) : match.start()]
+                        )
+                        is not None
+                    )
+                ),
                 _MORE_VALUE_AFTER.match(after) is not None,
                 _NUMBER_OPENS_ITEM.match(after) is not None,
             )
@@ -1764,6 +1807,7 @@ def _whole_run_is_proven(text: str, run: Sequence[_RunToken]) -> bool:
         len(run) < WHOLE_RUN_MINIMUM
         or any(token.numbered or not token.label.item for token in run)
         or _inline_run_counts_its_items([token.label for token in run])
+        or _words_agree_in_number([token.label.word for token in run])
         or _items_share_their_first_word([token.label.word for token in run])
     ):
         return False
