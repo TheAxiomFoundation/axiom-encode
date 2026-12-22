@@ -3955,6 +3955,35 @@ _NZ_RECALL_ITA_AMBIGUOUS_CODES = frozenset(
 _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES = frozenset(
     {"AS", "AT", "BY", "IF", "IN", "IS", "OF", "ON", "OR", "TO"}
 )
+# Two-letter Roman numerals that number a section ("Section II 1 of the forms"),
+# so the digits after them can be a count. The other two-letter Roman numerals
+# (CC, CD, CV, CX, DC, DI, DV, DX, MC, MD, ML, MX) are section codes of the
+# Income Tax Act 2007; MI is one of the 2004 Act, which the 2007 Act still cites.
+# IV is both: the 2007 Act has one section IV 1, with no text left. It is here
+# because "Section IV" is an ordinary heading, and a demanded citation is the
+# safe error.
+_NZ_RECALL_ROMAN_SECTION_NUMERALS = frozenset(
+    {
+        "CI",
+        "CL",
+        "CM",
+        "DL",
+        "II",
+        "IV",
+        "IX",
+        "LI",
+        "LV",
+        "LX",
+        "MM",
+        "MV",
+        "VI",
+        "XC",
+        "XI",
+        "XL",
+        "XV",
+        "XX",
+    }
+)
 _NZ_RECALL_ITA_STRONG_INTRO_WORDS = frozenset(
     {
         "under",
@@ -4034,8 +4063,9 @@ _NZ_RECALL_COUNT_VALUE = (
 # or compound sentences ("... in section ME 3, and 25% of the excess is abated.").
 _NZ_RECALL_ITA_BROKEN_CONTINUATION = re.compile(
     r"(?:"
-    # Serial comma list of counts: ", 4 or 5", ", 4, 5", ", 4 and 5"
-    r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+)?\s++(?i:and|or|to|through)\s++\d|"
+    # List of counts, with or without a serial comma: ", 4 or 5", ", 4, 5, and 6"
+    r"\s*+,\s*+\d+(?:\s*+,\s*+\d+)*+(?:\s*+,\s*+|\s++)"
+    r"(?i:and|or|to|through)\s++\d|"
     # Explicit coordinator with post-coordinator interjection after comma (", or, if requested, 4")
     # or without comma ("or, if requested, 4", "or at least 4", "or four"):
     r"(?:\s*+,\s*+(?i:and|or)[ \t]*+,[^.,;:\r\n]{1,40},[ \t]*+|"
@@ -23343,6 +23373,7 @@ def _nz_recall_ita_section_spans(
             two_words in {"pursuant to", "subject to", "overridden by", "modified by"}
         )
         is_ambiguous = lead["prefix"] in _NZ_RECALL_ITA_AMBIGUOUS_CODES
+        has_roman_numeral = lead["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS
         if not _is_em_dash_list_intro(raw_text, lead.end()) and (
             _NZ_RECALL_OPERAND_FOLLOWER.match(text, lead.end())
         ):
@@ -23363,6 +23394,8 @@ def _nz_recall_ita_section_spans(
                     break
                 if cont["prefix"] in _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES:
                     is_ambiguous = True
+                if cont["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS:
+                    has_roman_numeral = True
                 items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
                 cursor = cont.end()
             if (
@@ -23386,6 +23419,8 @@ def _nz_recall_ita_section_spans(
                     break
                 if cont["prefix"] in _NZ_RECALL_ITA_CLAUSE_AMBIGUOUS_CODES:
                     is_ambiguous = True
+                if cont["prefix"] in _NZ_RECALL_ROMAN_SECTION_NUMERALS:
+                    has_roman_numeral = True
                 items.append((cont.span("ordinal"), not cont["letter"], cont.end()))
                 cursor = cont.end()
             if broken_singular or (
@@ -23451,6 +23486,10 @@ def _nz_recall_ita_section_spans(
             assert heading is not None
             heading_positions.update(range(*heading.span()))
         end = closer_pos
+        if has_roman_numeral:
+            # The digits may be counts, so none is discharged. Reject only here:
+            # the heading above must still shield the numbers inside it.
+            continue
         for span, is_plain_ordinal, _item_end in items:
             if is_plain_ordinal and span[0] not in heading_positions:
                 yield span
