@@ -1,3 +1,7 @@
+## 0.2.2506
+
+- Refuse generated YAML that a review can't be tied to (#2810)
+
 ## 0.2.2505
 
 - Tell the encoder how to declare a currency the engine doesn't know (#2822)
