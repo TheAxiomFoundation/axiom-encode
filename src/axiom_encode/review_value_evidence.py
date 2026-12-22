@@ -616,13 +616,14 @@ def _may_name(text: str, name: str) -> bool:
 
     if _names_exactly(text, name):
         return True
+    text = re.sub(r"(?<=\w)['\u2019]s\b", "", text)
     words = [
         (_forms(word), token.start() if "_" in token[0] else None)
         for token in re.finditer(r"\w+", text)
         for word in token[0].split("_")
         if word
     ]
-    wanted = [_forms(word) for word in name.split("_") if word]
+    wanted = [_forms(word) for word in re.findall(r"[^\W_]+", name)]
     for start in range(len(words) - len(wanted) + 1):
         found = words[start : start + len(wanted)]
         if all(forms & want for (forms, _), want in zip(found, wanted, strict=True)):
