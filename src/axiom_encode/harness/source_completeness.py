@@ -9374,7 +9374,10 @@ def _without_manual_typography_operators(source_text: str) -> str:
             masked[match.start() : match.end()] = _TYPOGRAPHY_MASK * (
                 match.end() - match.start()
             )
-    for start, end in _worksheet_referral_typography_spans(source_text):
+    for start, end in (
+        *_worksheet_referral_typography_spans(source_text),
+        *_household_size_range_row_dash_spans(source_text),
+    ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
     has_list_bullet = False
@@ -9449,6 +9452,40 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
     r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
     r"Virgin[ \t]+Islands\b)|(?:Alaska|Hawaii|Guam|Virgin[ \t]+Islands)\b)"
 )
+# The rows of a USDA household-size table whose columns are jurisdictions:
+# `Household Size 48 States and D.C. Guam ... Hawaii 1 – 2 $25 $36 ...`. Only
+# column labels of the closed jurisdiction set follow the capitalized caption,
+# then only rows, each a size label with its own `$` cells, up to the end of the
+# text or a capitalized word that is not an operation (no sign, number or
+# lower-case word: `$25 3 × $30` may be a computation). Then the spaced dash of a
+# label that rises (`1 – 2`, not `4 – 1`) is a range of sizes, not subtraction.
+# The minus sign stays subtraction.
+_HOUSEHOLD_SIZE_RANGE_ROWS = re.compile(
+    r"(?<![\w$])Household[ \t]+Size"
+    rf"(?:\s+(?:{_JURISDICTION_SET_LABEL.pattern}|Alaska|Hawaii|Guam|"
+    r"(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands|"
+    r"\(?(?:Urban|Rural[ \t]+[12])\b\)?))+"
+    r"(?P<rows>(?:\s+[1-9]\d?(?:\+|\s*[-–—]\s*[1-9]\d?)?"
+    r"(?:\s+\$[ \t]*\d+(?:,\d{3})*(?:\.\d\d)?(?:[ \t]+per additional person)?)+)++)"
+    r"(?!\S|\s+(?:[^\sA-Z]|(?i:add|subtract|deduct|reduce|multiply|divide|plus|"
+    r"minus|less|times|x)\b))"
+)
+_HOUSEHOLD_SIZE_SPACED_RANGE_LABEL = re.compile(
+    r"(?<!\S)(?P<low>[1-9]\d?)[ \t]+(?P<dash>[-–])[ \t]+(?P<high>[1-9]\d?)(?!\S)"
+)
+
+
+def _household_size_range_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the spaced dash in proven household-size row labels."""
+
+    return [
+        label.span("dash")
+        for table in _HOUSEHOLD_SIZE_RANGE_ROWS.finditer(source_text)
+        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(
+            source_text, *table.span("rows")
+        )
+        if int(label["low"]) < int(label["high"])
+    ]
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
@@ -33512,6 +33549,12 @@ def _source_formula_branches(
         for a, b in printed_rows.typography_spans:
             glyphs[a:b] = _TYPOGRAPHY_MASK * (b - a)
         heading_text = "".join(glyphs)
+    # A clause can end inside the table's column labels (`U.S. Virgin Islands`),
+    # so the whole unit proves its row labels, not the clause.
+    glyphs = list(heading_text)
+    for a, b in _household_size_range_row_dash_spans(source_text):
+        glyphs[a:b] = _TYPOGRAPHY_MASK * (b - a)
+    heading_text = "".join(glyphs)
     classification_text = _without_precomputed_income_table_percentage_captions(
         mask_form_display(heading_text),
         corpus_citation_path=corpus_citation_path,

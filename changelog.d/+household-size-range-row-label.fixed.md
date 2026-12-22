@@ -1,0 +1,1 @@
+The arithmetic reader no longer takes the spaced dash of a household-size row label (`1 – 2 $25 $36 ...`) for subtraction in a table with the caption `Household Size`, jurisdiction columns and only rows of `$` cells. The minus sign, a label that does not rise, prose and every other spaced dash stay a computation, and numeric recall demands the same numbers as for `1-2`.
