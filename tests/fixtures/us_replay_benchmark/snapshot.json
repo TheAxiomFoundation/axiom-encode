@@ -2,21 +2,21 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 74,
+  "cases": 75,
   "clean": 22,
-  "issues": 2755,
+  "issues": 2754,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
-   "complete-source-unit:deferral": 186,
+   "complete-source-unit:deferral": 188,
    "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
-   "complete-source-unit:numeric-recall": 417,
+   "complete-source-unit:numeric-recall": 413,
    "complete-source-unit:schedule-n-evidence": 19,
    "complete-source-unit:structure": 1189,
    "complete-source-unit:t1170-evidence": 28,
-   "complete-source-unit:tests": 122
+   "complete-source-unit:tests": 123
   },
-  "advisory": 14
+  "advisory": 15
  },
  "allowed_regressions": {},
  "cases": {
@@ -2955,11 +2955,10 @@
   "local-219g-proof-parenthetical-20261113": {
    "citation": "us/statute/26/219/g",
    "control": false,
-   "issues": 30,
+   "issues": 26,
    "rules": {
     "complete-source-unit:deferral": 6,
     "complete-source-unit:formula-output": 6,
-    "complete-source-unit:numeric-recall": 4,
     "complete-source-unit:structure": 10,
     "complete-source-unit:tests": 4
    },
@@ -2977,10 +2976,6 @@
     "[complete-source-unit:formula-output] Source-stated control (7) in provision (7) of us/statute/26/219/g has no principal derived/relation output (`derived` or `derived_relation`) and is not precisely deferred; parameter-only representation is invalid. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(7)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:formula-output] Source-stated control (B) in provision (2)(i)(B) of us/statute/26/219/g has no principal derived/relation output (`derived` or `derived_relation`) and is not precisely deferred; parameter-only representation is invalid. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(2)(i)(b)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:formula-output] Source-stated control (i) in provision (6)(B)(i) of us/statute/26/219/g has no principal derived/relation output (`derived` or `derived_relation`) and is not precisely deferred; parameter-only representation is invalid. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(6)(b)(i)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 135 has no named scalar representation. `module.summary` is not consulted. All 4 values of this source without a named scalar, grouped by source branch, with character (code point) offsets in source.txt. Displayed text is only a bounded locator. Not located above (4): 135, 137, 221, 911.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 137 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 221 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 911 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:structure] Source branch (2) at provision (2) of us/statute/26/219/g is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(2)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:structure] Source branch (3) at provision (3) of us/statute/26/219/g is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(3)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:structure] Source branch (6) at provision (6) of us/statute/26/219/g is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(6)`; `corpus_citation_path` stays `us/statute/26/219/g`. Descendant `source:` citations and proof excerpts cover only the descendants, not this substantive parent. Exact parent chapeau (characters 3120:3392): `(6) Certain individuals not treated as active participants For purposes of this subsection, any individual described in any of the following subparagraphs shall not be treated as an active participant for any taxable year solely because of any participation so described:`. Attach a separate exact contiguous parent-chapeau excerpt to the source-faithful rule that implements or scopes it (use a `versions[N].formula` proof atom on the affected principal formula when applicable), or precisely defer the parent; do not invent a dummy output.",
@@ -3460,6 +3455,24 @@
    "rules": {},
    "error": null,
    "findings": []
+  },
+  "local-usc-26-642-b-footnote-marks-20261222": {
+   "citation": "us/statute/26/642/b",
+   "control": false,
+   "issues": 3,
+   "rules": {
+    "complete-source-unit:deferral": 2,
+    "complete-source-unit:tests": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies source branch (2) (`2/c`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.\nFor this rejected current-source branch, the literal citation required in `reason` is `26 U.S.C. 642(b)(2)(c)`.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[1]` identifies source branch (2) (`2/c/iii`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.\nFor this rejected current-source branch, the literal citation required in `reason` is `26 U.S.C. 642(b)(2)(c)(iii)`.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: provision (2)(C)(iii) of us/statute/26/642/b [zero]: `(iii) Years when personal exemption amount is zero (I) In general In the case of any taxable year in which the exemption amount under section 1 ... y substituting “$4,150” for “the exemption amount under section 151(d)”.`. The evaluator recognized 18 directional formula-toggle witnesses from 9 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
+   ],
+   "advisory_findings": [
+    "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `qualified_disability_trust` versions[0] (`all_year_end_beneficiaries_determined_disabled_for_some_part_of_year`, `disability_trust_described_in_section_1917_c_2_B_iv` for 2 source gates) [source clause \"(ii) Qualified disability trust For purposes of clause (i), the term “qualified disability trust” means any trust if— (I) such tru ... urity Act, 42 U.S.C. 1382c(a)(3) ) for some portion of such year.\" states 2 facts by their source words: fact 1 (act, described, disability, iv, section, security, social, subsection); fact 2 (act, beneficiarie, commissioner, determined, disabled, ii, meaning, portion). The least-supported formula path gives 2 of 2 facts its own input; the facts are matched, but the clause that owns them is ambiguous or its reviewed fact contract is not met]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions."
+   ]
   },
   "local-usc-42-1396a-xx-outline-67eb657c": {
    "citation": "us/statute/42/1396a/xx",

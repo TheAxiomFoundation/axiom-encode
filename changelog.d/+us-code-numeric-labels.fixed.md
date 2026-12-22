@@ -1,0 +1,1 @@
+In U.S. Code units, complete-source numeric recall no longer demands a named value for the marks of the editors' printed footnotes ("$4,150 2 2 So in original.") or for the members of a section list that closes with its own "and" or "or" ("sections 642(b), 651, and 661,"). A last number that can be a quantity ("sections 642(b) and 3 dependents") is still demanded.

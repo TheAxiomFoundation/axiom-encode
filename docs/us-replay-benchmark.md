@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 67 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 75 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -132,6 +132,12 @@ origins and body-export method. The separate
 excerpt while retaining an unrelated ellipsis refusal. Completeness replay
 does not run that proof check.
 
+The section 642(b) fixture retains a refused, unsigned local candidate with
+its companion, source and the two modules it imports. Numeric recall demanded
+the marks of the printed footnotes, as in "the $4,150 2 2 So in original.
+amount". Its `issues.json` records the five findings of the analyzer at
+`encoder_commit`; the snapshot keeps three, without values 1 and 2.
+
 The T2036 country-case-selection fixture retains an unsigned local repair
 candidate and its complete 45-case companion. Its country-condition cases
 exercise evidence selection alongside unrelated table cases. Offline replay
@@ -237,14 +243,14 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 52 distinct citations, including federal
+The fixture inventory covers 60 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 67 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 75 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 19 clean fixtures and 48 refused fixtures, with 2,747
-blocking findings, 14 advisory findings, no replay errors and no regression
+The snapshot pins 22 clean fixtures and 53 refused fixtures, with 2,754
+blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
 At merge `0ec934377`, all 62 snapshot rows from
@@ -259,8 +265,10 @@ principal-output details. Clamp findings required a reached negative witness
 and explained how to remove an unreachable clamp.
 
 The date-silent merge and proof-alias fixtures remain clean. The child-credit
-and retirement-transfer diagnostics retain six and 19 findings, and the
-section 219(g) diagnostic has 30. Compare individual findings as well as totals.
+and retirement-transfer diagnostics retain six and 19 findings. The section
+219(g) diagnostic has 26: it lost its four numeric-recall findings (135, 137,
+221 and 911) when recall learned U.S. Code section lists. Compare individual
+findings as well as totals.
 
 `tests/test_us_replay_benchmark.py` checks these named fixture allowances
 separately:
@@ -273,11 +281,16 @@ separately:
 | `local-date-proof-alias-41648809989` | 38,278 | 65,536 |
 | `local-435-554-flat-roman-20261127` | 161,766 | 196,608 |
 | `local-usc-42-1396a-xx-outline-67eb657c` | 105,372 | 131,072 |
+| `local-273-4-a-5-leaf-roman-20261214` | 20,222 | 65,536 |
+| `local-poms-si-00520-011-b10-counterfactual-if-20261215` | 11,761 | 65,536 |
+| `local-us-ar-snap-manual-page-412-section-entry-20261217` | 13,450 | 65,536 |
+| `local-usda-snap-fy2026-income-standards-year-label-20261217` | 32,571 | 65,536 |
+| `local-usc-26-642-b-footnote-marks-20261222` | 61,233 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
-blocks. All other fixture directories total 5,209,785 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,575,823 bytes
-under 6,750,208. The test checks each named fixture and the shared subtotal;
+blocks. All other fixture directories total 5,239,271 bytes under their
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,744,546 bytes
+under 7,077,888. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
