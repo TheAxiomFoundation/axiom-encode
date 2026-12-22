@@ -714,6 +714,22 @@ _METADATA_DATE = re.compile(
 )
 
 
+# A day of a month without a year that the shared forms miss: "(October 1)" and
+# "1 October", "15th day of March". Month names with their capital ("May", not
+# "may" or "MAY"). Only the unit text and a metadata note are read for it.
+_MONTH_NAME = (
+    r"(?:Jan(?:uary|\.)?|Feb(?:ruary|\.)?|Mar(?:ch|\.)?|Apr(?:il|\.)?|May|June?"
+    r"|July?|Aug(?:ust|\.)?|Sept?(?:ember|\.)?|Oct(?:ober|\.)?|Nov(?:ember|\.)?"
+    r"|Dec(?:ember|\.)?|JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|JUNE?"
+    r"|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)"
+)
+_MONTH_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|ST|ND|RD|TH)?"
+_DAY_WITHOUT_YEAR = re.compile(
+    rf"\b{_MONTH_NAME}\s+{_MONTH_DAY}(?!\w|[-/.]\d)"
+    rf"|(?<![\w.$/-]){_MONTH_DAY}\s+(?:day\s+)?(?:of\s+)?{_MONTH_NAME}(?!\w)"
+)
+
+
 def text_prints_any_date(text: str) -> bool:
     """Whether ``text`` prints anything that reads as a calendar date or year.
 
@@ -721,11 +737,16 @@ def text_prints_any_date(text: str) -> bool:
     (:func:`metadata_text_prints_date`: one shared pattern set), and also a
     bare year and a numeric date with a two-digit year (``07-17-26``), which
     in metadata are identifiers. Such a unit text is not date-silent: it bars
-    the snapshot. The year of an Act's name or of a public law citation is a
+    the snapshot. So does a day of a month without a year (``(October 1)``,
+    ``1 October``). The year of an Act's name or of a public law citation is a
     year like any other.
     """
 
-    return _legacy_text_prints_any_date(text) or metadata_text_prints_date(text)
+    return (
+        _legacy_text_prints_any_date(text)
+        or metadata_text_prints_date(text)
+        or bool(_DAY_WITHOUT_YEAR.search(text))
+    )
 
 
 def _legacy_text_prints_any_date(text: str) -> bool:

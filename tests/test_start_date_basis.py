@@ -2508,3 +2508,43 @@ def test_a_date_or_citation_year_in_a_metadata_note_dates_the_text(note):
     ev = evidence(stated_metadata=stated)
     assert found(module("2025-03-01"), ev) == [(WITHOUT, "2025-03-01")]
     assert [check for check, _ in found(module("2026-08-01"), ev)] == [SNAPSHOT_CHECK]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The adjustment (October 1) applies.",
+        "The adjustment (Oct. 1) applies.",
+        "The adjustment (May 1) applies.",
+        "The adjustment (OCTOBER 1) applies.",
+        "The adjustment (October 1st) applies.",
+        "The adjustment on 1 October applies.",
+        "The adjustment on 1 May applies.",
+        "The adjustment on the 1st of October applies.",
+        "The adjustment on the 15th day of March applies.",
+        "The adjustment on 31 Dec. applies.",
+    ],
+)
+def test_a_day_of_a_month_without_a_year_bars_the_snapshot(text):
+    assert "the unit text prints a date" in evidence().snapshot_barriers(text)
+    assert found(module("2026-08-01"), evidence(), text=text) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+    # The earlier reader of `validate` stays as it was.
+    assert not sde._legacy_text_prints_any_date(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A household may 1 time ask for a review.",
+        "The household (may 1 member) applies.",
+        "FORM MAY 1 is used.",
+        "The limit is $1 May apply.",
+        "The Marchand 1 form is used.",
+        "The list 2.1 May be used.",
+        "The 40 October forms are used.",
+    ],
+)
+def test_text_that_is_no_day_of_a_month_does_not_bar(text):
+    assert not sde.text_prints_any_date(text)

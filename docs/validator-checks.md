@@ -489,6 +489,9 @@ Known limits of the rule:
   "through" (`2-15 through 2-70`, `3.6.17 through 3.6.20`), a list number
   after "calendar year" (`calendar year 11.`), and a fraction, an hour range
   or an age range at a line end or after a temporal word (`1/12`, `6-12`).
+- A day of a month without a year (`(October 1)`, `1 October`, `the 15th day of
+  April of each year`) bars the snapshot, also when it only names a yearly
+  deadline. A list number before a month name reads the same (`Example 3 Jan`).
 - The capitals `MAY 1, 2026` print no date: `MAY` can be the verb.
 - The snapshot basis has two values, `source_as_of` and the evidence floor.
   When a metadata field restates `source_as_of` exactly, both values stay a
