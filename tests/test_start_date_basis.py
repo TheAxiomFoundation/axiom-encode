@@ -2178,7 +2178,13 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "The limit was last revised March 2026.",
         "The limit ends as of March 2026.",
         # The window that the reader looks back does not open a clause.
-        "The limit no longer" + " " * 45 + "effective March 2026.",
+        "The limit no longer" + " " * 80 + "effective March 2026.",
+        # A word that names no start opens its clause and still dates nothing.
+        "From March 2026 the limit is $50.",
+        "Since March 2026 the limit is $50.",
+        "On or after March 2026 the limit is $50.",
+        "Through March 2026 the limit is $50.",
+        "Until March 2026 the limit is $50.",
         # A plain parenthesis is no dating text.
         "The limit is repealed (03/2026).",
         "The report is due (03/2026).",
@@ -2196,6 +2202,10 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "Revision Date 15-March 2026",
         "Effective Date: the fifteenth day of March, 2026",
         "Effective Date: 15/03/2026",
+        # Another label is no start and no version date.
+        "Expiration Date: March 2026",
+        "Due Date: 03/2026",
+        "Signature Date March 2026",
         # The end of a period, and a month that dates no start.
         "The limit applies through March 2026.",
         "The limit applies until March 2026.",
@@ -2227,6 +2237,7 @@ def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
         "The limit is effective March 2026.",
         "The limit is $50, effective March 2026.",
         "The limit is $50.\n\nEffective March 2026",
+        "Limits of the allowance\n\nEffective March 2026",
         "Page 15 Rev. 3/2026 Q.",
         "Effective (March 2026)",
         "The limit for the month of March 2026 is $50.",
@@ -2252,6 +2263,7 @@ def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
         # Whatever stands in front of the label.
         "COMBINED MANUAL\n\nISSUE DATE",
         "Section 5 Last Revision Date:",
+        "Section 5 Last Effective Date:",
     ],
 )
 @pytest.mark.parametrize(
@@ -2281,6 +2293,7 @@ def test_a_month_after_a_date_label_is_read_in_any_case():
         "(March, 2026), by notice.",
         "from March, 2026 the household applies.",
         "(03/2026), by notice.",
+        "(1 March 2026), by notice.",
         "1 day of March, 2026, by notice.",
     ],
 )
