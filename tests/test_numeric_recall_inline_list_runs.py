@@ -832,6 +832,47 @@ WHOLE_KEPT = [
         "Household size, May: 1. Base pay. 2. Double pay. 3. Triple pay.",
         id="lead-in-that-ends-in-a-month",
     ),
+    # Review round 3.
+    pytest.param(
+        "The program serves the following: 1. Pregnant women. 2. Children ages birth "
+        "through 3. The office refers other families to the school.",
+        id="age-after-the-last-ended-label",
+    ),
+    pytest.param(
+        "The program serves the following: 1. Pregnant women. 2. Children turning "
+        "3. The office refers other families to the school.",
+        id="age-after-a-verb-after-the-last-ended-label",
+    ),
+    pytest.param(
+        "Failure to Comply and Disqualification 1. Ineligible for a year. 2. "
+        "Ineligible for longer. 3. Permanently ineligible.",
+        id="heading-that-names-a-disqualification",
+    ),
+    pytest.param(
+        "Prior O\N{LATIN SMALL LIGATURE FF}enses 1. Loss of benefits. 2. A longer "
+        "loss. 3. Permanent loss.",
+        id="heading-with-a-ligature",
+    ),
+    pytest.param(
+        "Prior O\N{LATIN SMALL LIGATURE FF}enses: 1. Warning letter 2. A longer loss. "
+        "3. Permanent loss.",
+        id="lead-in-with-a-ligature",
+    ),
+    pytest.param(
+        "Office Rules 1. The \N{LATIN SMALL LIGATURE FI}rst violation ends it for a "
+        "year. 2. The next violation ends it for longer. 3. A later violation ends it.",
+        id="ordinal-with-a-ligature",
+    ),
+    pytest.param(
+        "Examples: 1. Forms by of\N{LATIN SMALL LIGATURE FI}ce \N{LATIN SMALL LIGATURE FI}"
+        "gure 2. The base applies. 3. A table applies.",
+        id="fragment-with-a-ligature",
+    ),
+    pytest.param(
+        "Office Rules 1. The worker signs. 2. The worker files form No.\n            3. "
+        "The unit closes it.",
+        id="form-number-on-an-indented-line",
+    ),
     pytest.param(
         "Reporting Requirements 1. all applicants report. 2. the office records it. "
         "3. the unit files it.",

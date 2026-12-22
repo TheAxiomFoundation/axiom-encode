@@ -45,17 +45,19 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     of the unit and proves a run as a whole or not at all. The tokens are exactly
     ``1..k`` with k >= 3, each within ``INLINE_RUN_WINDOW`` of the one before.
     Any other ``N.`` token inside the run, or in reach after it, voids the run,
-    except a ``1.`` after its last label, which can only start another run. Label 1 follows a lead-in colon, or a
-    title case phrase that opens its line or follows the end of a sentence. Every
-    item starts with a capital letter, and the numbers do not count or key the
-    items. At least one later label follows the end of a sentence, an item
-    separator or a blank line. Any other later label is allowed only after a
-    lead-in colon and only when its item ends as a fragment: a short phrase of
-    plain words with no auxiliary verb, a closed bracket or quote, or the list
-    conjunction. The word lists of the rule only refuse (a heading that names a
-    quantity or a key, an item that opens with a number word, a word that takes a
-    number before the label); no release rests on them, and they are no proof that
-    every quantity is caught.
+    except a ``1.`` after its last label, which can only start another run. Label
+    1 follows a lead-in colon, or a title case phrase that opens its line or
+    follows the end of a sentence. Every item starts with a capital letter, and
+    the numbers do not count or key the items. At least one later label follows
+    the end of a sentence, an item separator or a blank line. Any other later
+    label is allowed only after a lead-in colon and only when its item ends in
+    the list conjunction, in closed parentheses or curly quotes, or, before the
+    last label of the first kind, as a short phrase of plain words with no
+    auxiliary verb. The word lists of the rule only refuse (a heading that names
+    a quantity or a key, an item that opens with a number word, a word that takes
+    a number before the label). They are no proof that every quantity is caught:
+    a schedule with an unlisted key as its heading (``Priority 1. ...``) reads as
+    a list.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -177,6 +179,7 @@ whole label, and a number that the grammar does not cover keeps its demand.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -1585,6 +1588,7 @@ def sentence_enumeration_discharges(
 # proves a run as a whole or not at all. Its proof is the series: a label that
 # follows the end of a sentence is no quantity, and the numbers before it that
 # complete its series 1..k with no other `N.` token between them are its labels.
+# After the last such label, only a conjunction or a closed bracket ends an item.
 
 #: The fewest labels of a run that this rule proves.
 WHOLE_RUN_MINIMUM = 3
@@ -1618,8 +1622,11 @@ _TAKES_A_NUMBER = re.compile(
 # benefits for a month.`, `Income Tiers 1. Full benefit.`).
 _NAMES_A_SCHEDULE_KEY = re.compile(
     r"(?<![A-Za-z])(?i:(?:class|offens|phas|penalt|categor)(?:e|es|y|ies)?|"
-    r"(?:violation|occurrence|sanction|tier|step|group|region|zone|grade|stage)s?)(?![A-Za-z])"
+    r"(?:violation|occurrence|sanction|tier|step|group|region|zone|grade|stage|area|"
+    r"district|bracket|bedroom)s?)(?![A-Za-z])"
 )
+# Refusal only, in a heading: `Length of Disqualification 1. Ineligible for a year.`
+_NAMES_A_DISQUALIFICATION = re.compile(r"(?i:disqualif)")
 # Refusal only: an item with an auxiliary verb is a clause, no fragment.
 _AUXILIARY = re.compile(
     r"(?<![A-Za-z])(?i:is|are|was|were|be|been|has|have|had|do|does|did|may|might|"
@@ -1647,6 +1654,12 @@ _ENDS_BEFORE_LINE = re.compile(
 )
 
 
+def _plain_text(text: str) -> str:
+    """`text` with its ligatures written out (`oﬀense`), for the word tests."""
+
+    return unicodedata.normalize("NFKC", text)
+
+
 def _word_takes_a_number(word: str) -> bool:
     from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
 
@@ -1664,6 +1677,7 @@ def _word_takes_a_number(word: str) -> bool:
 def _lead_opens_run(line: str) -> bool:
     """The colon of a lead-in clause that names no quantity or key ends `line`."""
 
+    line = _plain_text(line)
     if re.search(r":[ \t]*\Z", line) is None:
         return False
     return _LEAD_WITHOUT_QUANTITY.search(line) is not None or not (
@@ -1684,6 +1698,7 @@ def _heading_opens_run(line: str) -> bool:
 
     from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
 
+    line = _plain_text(line)
     ends = [match.end() for match in _SENTENCE_END.finditer(line)]
     words = line[ends[-1] if ends else 0 :].split()
     return (
@@ -1701,20 +1716,22 @@ def _heading_opens_run(line: str) -> bool:
                 _US_LOCATOR_QUANTITY_WORD,
                 _INLINE_LEAD_NAMES_QUANTITY,
                 _NAMES_A_SCHEDULE_KEY,
+                _NAMES_A_DISQUALIFICATION,
             )
         )
     )
 
 
-def _fragment_ends_item(item: str) -> bool:
+def _fragment_ends_item(item: str, *, phrase: bool) -> bool:
     """`item`, the text between two labels, ends with no full stop.
 
-    It is one short phrase of plain words with no auxiliary verb (`Stocks`), or its
-    last words stand in brackets or quotes that open inside it (`Program Violation
-    (IPV)`), or it ends in the list conjunction (`... remaining members and`). No
-    word directly before the label takes a number.
+    It ends in the list conjunction (`... remaining members and`), or its last words
+    stand in parentheses or curly quotes that open inside it (`Program Violation
+    (IPV)`), or, with `phrase`, it is one short phrase of plain words with no
+    auxiliary verb (`Stocks`). No word directly before the label takes a number.
     """
 
+    item = _plain_text(item)
     if "\n" in item:
         return False
     if joined := _LIST_CONJUNCTION_BEFORE.search(item):
@@ -1732,7 +1749,8 @@ def _fragment_ends_item(item: str) -> bool:
             if part.split()
         )
     return (
-        len(words) <= FRAGMENT_ITEM_WORDS
+        phrase
+        and len(words) <= FRAGMENT_ITEM_WORDS
         and all(_PLAIN_WORD.fullmatch(word.rstrip(",")) for word in words)
         and _AUXILIARY.search(item) is None
         and not _word_takes_a_number(words[-1])
@@ -1770,10 +1788,10 @@ def _run_tokens(text: str) -> list[_RunToken]:
         before = text[max(0, match.start() - 200) : match.start()]
         # `etc.` ends a series of things, it takes no number.
         abbreviation = (
-            _US_MANUAL_ABBREVIATION_BEFORE.search(before[-12:].rstrip()) is not None
+            _US_MANUAL_ABBREVIATION_BEFORE.search(before.rstrip()[-12:]) is not None
             and _ETC_BEFORE.search(before) is None
         )
-        after = text[match.end() : match.end() + 80]
+        after = _plain_text(text[match.end() : match.end() + 80])
         tokens.append(
             _RunToken(
                 _inline_label(text, match, position or "other"),
@@ -1813,19 +1831,26 @@ def _whole_run_is_proven(text: str, run: Sequence[_RunToken]) -> bool:
     lead = _lead_opens_run(run[0].line)
     if not lead and not _heading_opens_run(run[0].line):
         return False
+    # The series needs a label that is no quantity by its own position. It proves the
+    # labels before it: a quantity among them would repeat or skip a number. After
+    # it, a phrase can end in the next number (`2. Children ages birth through 3.`).
+    last_ended = max((token.label.value for token in run[1:] if token.ended), default=0)
+    if not last_ended:
+        return False
     bare_ends = []
     for before, token in zip(run, run[1:], strict=False):
         if token.ended:
             continue
         item = text[before.label.label[1] : token.label.label[0]]
-        if not lead or token.counted or not _fragment_ends_item(item):
+        if (
+            not lead
+            or token.counted
+            or not _fragment_ends_item(item, phrase=token.label.value < last_ended)
+        ):
             return False
         bare_ends.append(item.split()[-1].lower())
-    # The series needs a label that is no quantity by its own position, and items
-    # that end in one word (`sleeps 2. ... sleeps 3. ...`) state its values.
-    return any(token.ended for token in run[1:]) and (
-        len(set(bare_ends)) == len(bare_ends)
-    )
+    # Items that end in one word (`sleeps 2. ... sleeps 3. ...`) state its values.
+    return len(set(bare_ends)) == len(bare_ends)
 
 
 def whole_run_ordinal_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
