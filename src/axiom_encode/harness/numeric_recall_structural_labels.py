@@ -54,12 +54,14 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     label is allowed only after a lead-in colon and only when its item ends in
     the list conjunction, in closed parentheses or curly quotes, or, before
     the last label of the first kind, as a short phrase of plain words with no
-    auxiliary verb. Three closed lists admit: the conjunctions and modal verbs
-    that end a lead-in, the small words of a heading, and ``etc.`` before a
-    label. The other word lists only refuse (a heading that names a quantity
-    or a key, an item that opens with a number word, a word that takes a
-    number before the label). They are no proof that every quantity is caught:
-    a schedule with an unlisted key as its heading (``Priority 1. ...``) reads
+    auxiliary verb. Some closed word lists take part in the proof: the
+    conjunctions and modal verbs that end a lead-in, the conjunctions that end
+    an item, the small words of a heading, ``etc.`` before a label, and the
+    articles and demonstratives that may open every item. The quantity, key
+    and number word lists only refuse (a heading that names a quantity or a
+    key, an item that opens with a number word, a word that takes a number
+    before the label). They are no proof that every quantity is caught: a
+    schedule with an unlisted key as its heading (``Priority 1. ...``) reads
     as a list.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
