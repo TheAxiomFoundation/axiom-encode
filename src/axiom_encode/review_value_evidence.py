@@ -23,13 +23,14 @@ source requires (Y). The executor says what the module does give:
     The module gives X in both cases, and X differs from Y in at least one.
     This proves what the module does. It does not prove that Y is right.
 ``refuted``
-    The output is the very rule the issue calls wrong. The module gives Y in
-    both cases, the two Y differ from each other, and X differs from Y in at
-    least one. This proves that the issue describes the module wrongly at these
-    two points, and that the module reacts there as the issue itself requires.
-    It proves nothing about other points. An issue that makes a further claim
-    is never ``refuted``, and neither is a claim about a rule seen through
-    another output: a later step can hide a wrong value, or never read it.
+    The output is the one rule that the text of the issue names. The module
+    gives Y in both cases, the two Y differ from each other, and X differs from
+    Y in at least one. This proves that the claim, as the second call restated
+    it, describes the module wrongly at these two points. It proves nothing
+    about other points, and it cannot show that the restatement is faithful:
+    a wrong X or Y in it looks the same. An issue that makes a further claim is
+    never ``refuted``, and neither is a claim about a rule seen through another
+    output: a later step can hide a wrong value, or never read it.
 ``unverifiable``
     Everything else, with the reason. Doubt always ends here.
 
@@ -51,9 +52,10 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -190,8 +192,10 @@ def build_evidence_prompt(
 ) -> str:
     """The prompt of the evidence call. It shows every text whole."""
 
+    # One line for each issue: a list inside an issue must not add a number.
     numbered = "\n".join(
-        f"{number}. {issue}" for number, issue in enumerate(blocking_issues, 1)
+        f"{number}. {' '.join(issue.split())}"
+        for number, issue in enumerate(blocking_issues, 1)
     )
     test_section = (
         ""
@@ -265,8 +269,6 @@ def _check_claim_shape(claim: Mapping[str, Any]) -> None:
     for case in cases:
         require(type(case) is dict and set(case) == _CASE_KEYS, "cases")
         require(all(_scalar(value) for value in case.values()), "cases")
-    if cases[0]["condition_value"] == cases[1]["condition_value"]:
-        raise _Unverifiable("cases_do_not_differ")
 
 
 def _quote_offset(source_text: str, quote: str) -> int:
@@ -566,9 +568,35 @@ def _local_rule_kinds(rulespec_content: str) -> dict[str, str]:
     }
 
 
+def _names(text: str, name: str, *, prose_counts: bool) -> bool:
+    """Whether ``text`` names a rule.
+
+    A name of one plain word, such as ``result``, is also a word of prose. It
+    counts as the name of another rule, but it names the disputed rule only in
+    backticks: each doubt stands in the way of a refutation.
+    """
+
+    if f"`{name}`" in text:
+        return True
+    if "_" not in name and not prose_counts:
+        return False
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+
+
+def _check_issue_names_only(issue: str, rule: str, others: Iterable[str]) -> None:
+    """The reviewer's own words, not the restatement, say which rule is wrong."""
+
+    if not _names(issue, rule, prose_counts=False):
+        raise _Unverifiable("issue_does_not_name_the_rule", rule)
+    for other in sorted(set(others) - {rule}):
+        if _names(issue, other, prose_counts=True):
+            raise _Unverifiable("issue_names_another_rule", other)
+
+
 def verify_claim(
     claim: Mapping[str, Any],
     *,
+    issue: str,
     pipeline: ValidatorPipeline,
     rules_file: Path,
     rulespec_content: str,
@@ -616,6 +644,13 @@ def verify_claim(
 
         judgment = item.get("semantics") == "judgment"
         cases = claim["cases"]
+        if pipeline._rulespec_scalar_values_equal(
+            *(
+                pipeline._rulespec_scalar_value(case["condition_value"])
+                for case in cases
+            )
+        ):
+            raise _Unverifiable("cases_do_not_differ")
         claimed = [(case["module_gives"], case["source_requires"]) for case in cases]
         if judgment != all(
             isinstance(value, str) and value in _JUDGMENT_VALUES
@@ -677,6 +712,7 @@ def verify_claim(
             raise _Unverifiable("pair_does_not_discriminate")
         if output != rule:
             raise _Unverifiable("rule_is_not_the_output")
+        _check_issue_names_only(issue, rule, kinds.keys() | reads.rules)
         if claim["other_claims"]:
             raise _Unverifiable("issue_makes_another_claim")
         record["result"] = REFUTED
@@ -729,6 +765,7 @@ def verify_claims(
             else:
                 record = verify_claim(
                     claim,
+                    issue=issue,
                     pipeline=pipeline,
                     rules_file=rules_file,
                     rulespec_content=rulespec_content,

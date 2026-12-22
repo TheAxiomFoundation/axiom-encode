@@ -201,15 +201,16 @@ def _cases(*rows):
     ]
 
 
-def _verify(claim, *, pipeline=None, payload=None, source=SOURCE, module=MODULE):
+def _verify(claim, *, issue=None, pipeline=None, payload=None):
     return evidence.verify_claim(
         claim,
+        issue=issue or f"`{claim.get('rule')}` ignores that the person is blind.",
         pipeline=pipeline or _Pipeline(),
         rules_file=Path("module.yaml"),
-        rulespec_content=module,
+        rulespec_content=MODULE,
         compiled_path=Path("compiled.json"),
         compiled_payload=payload or _payload(),
-        source_text=source,
+        source_text=SOURCE,
     )
 
 
@@ -332,6 +333,48 @@ def test_a_rule_seen_through_another_output_is_never_refuted(rule):
     assert _verify(_claim(rule=rule, cases=defect))["result"] == evidence.CONFIRMED
 
 
+@pytest.mark.parametrize(
+    ("issue", "reason"),
+    [
+        ("countable_income ignores blindness.", None),
+        ("`countable_income` ignores blindness.", None),
+        ("The income formula ignores blindness.", "issue_does_not_name_the_rule"),
+        ("uncountable_income is wrong.", "issue_does_not_name_the_rule"),
+        ("countable_income_total is wrong.", "issue_does_not_name_the_rule"),
+        # The restatement names the output; the issue is about an earlier rule.
+        ("`blind_deduction` has no cap.", "issue_does_not_name_the_rule"),
+        (
+            "`blind_deduction` has no cap, so countable_income is wrong.",
+            "issue_names_another_rule",
+        ),
+        (
+            "countable_income uses blind_deduction_amount for everyone.",
+            "issue_names_another_rule",
+        ),
+        ("countable_income and `may_deduct` differ.", "issue_names_another_rule"),
+    ],
+)
+def test_the_issue_itself_must_name_the_refuted_rule_and_no_other(issue, reason):
+    record = _verify(_claim(), issue=issue)
+    assert record.get("reason") == reason
+    assert (record["result"] == evidence.REFUTED) is (reason is None)
+    defect = _claim(cases=_cases((True, 350, 400), (False, 400, 400)))
+    assert _verify(defect, issue=issue)["result"] == evidence.CONFIRMED
+
+
+def test_a_rule_named_like_a_word_of_prose():
+    """``result`` in prose may be another rule, and is not the disputed one."""
+
+    check = evidence._check_issue_names_only
+    check("`result` has no cap.", "result", ["result", "deduction_cap"])
+    for issue, rule in (
+        ("The result has no cap.", "result"),
+        ("tax_due is wrong as a result.", "tax_due"),
+    ):
+        with pytest.raises(evidence._Unverifiable):
+            check(issue, rule, ["result", "tax_due"])
+
+
 def test_a_date_output_is_not_judged():
     def dated(_output, _facts):
         return {"kind": "scalar", "value": {"kind": "date", "value": "2026-02-01"}}
@@ -412,6 +455,8 @@ def test_an_input_may_be_named_by_its_full_id():
         ),
         ({"cases": _cases((True, 1, 2), (True, 3, 4))}, "cases_do_not_differ"),
         ({"cases": _cases((1, 1, 2), (1.0, 3, 4))}, "cases_do_not_differ"),
+        # The companion runner reads the text "1" as the number 1.
+        ({"cases": _cases((1, 1, 2), ("1", 3, 4))}, "cases_do_not_differ"),
         (
             {"inputs": {"earned_income": 1, f"{TARGET}#input.earned_income": 2}},
             "input_assigned_twice",
@@ -682,7 +727,7 @@ def _refusal(*issues, **changes):
     fields = {
         "passed": False,
         "score": 4.0,
-        "issues": list(issues or ("Blindness has no effect.",)),
+        "issues": list(issues or ("countable_income ignores blindness.",)),
         "raw_output": "raw",
         "prompt_sha256": "a" * 64,
         "details": {"review_evidence": {"reviewer_model": "m"}},
@@ -703,7 +748,9 @@ def _collect(pipeline, module_file, review, reply, returncode=0):
 
 
 def test_the_report_counts_the_results_and_leaves_the_review_alone(module_file):
-    review = _refusal("Blindness has no effect.", "[non-blocking] Name.", "Missing.")
+    review = _refusal(
+        "countable_income ignores blindness.", "[non-blocking] Name.", "Missing."
+    )
     before = copy.deepcopy(asdict(review))
     reply = json.dumps({"claims": [_claim(), {"issue": 2, "kind": "other"}]})
     report, call = _collect(_CollectPipeline(), module_file, review, reply)
@@ -715,7 +762,7 @@ def test_the_report_counts_the_results_and_leaves_the_review_alone(module_file):
     assert report["claims"][0]["claim"] == _claim()
     assert [record["issue_sha256"] for record in report["claims"]] == [
         hashlib.sha256(text.encode()).hexdigest()
-        for text in ("Blindness has no effect.", "Missing.")
+        for text in ("countable_income ignores blindness.", "Missing.")
     ]
     json.dumps(report)
     (prompt,) = call.call_args.args
@@ -724,10 +771,20 @@ def test_the_report_counts_the_results_and_leaves_the_review_alone(module_file):
         "timeout": 300,
         "cwd": Path("/nonexistent"),
     }
-    assert "1. Blindness has no effect.\n2. Missing.\n" in prompt
+    assert "1. countable_income ignores blindness.\n2. Missing.\n" in prompt
     assert "Name." not in prompt.split("## Source")[0].split("## Your blocking")[1]
     for whole in (SOURCE, MODULE.rstrip(), "- name: companion_case"):
         assert whole in prompt
+
+
+def test_a_list_inside_an_issue_does_not_add_a_number():
+    prompt = evidence.build_evidence_prompt(
+        rulespec_content=MODULE,
+        test_content=None,
+        source_text=SOURCE,
+        blocking_issues=["Wrong:\n2. forged", "Real."],
+    )
+    assert "\n1. Wrong: 2. forged\n2. Real.\n" in prompt
 
 
 def test_a_missing_claim_is_unverifiable(module_file):

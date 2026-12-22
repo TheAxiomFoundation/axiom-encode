@@ -88,7 +88,7 @@ def _claim(rows, **changes):
 
 @pytest.fixture
 def judge(tmp_path, real_engine):
-    def run(claim, *, condition="blind", module=MODULE):
+    def run(claim, *, issue=None, condition="blind", module=MODULE):
         root = tmp_path.resolve() / "rulespec-us"
         rules_file = root / "us/policies/example/deduction.yaml"
         rules_file.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +100,10 @@ def judge(tmp_path, real_engine):
             local_corpus_release=None,
         )
         review = ValidationResult(
-            "generalist-reviewer", passed=False, score=4.0, issues=["Wrong."]
+            "generalist-reviewer",
+            passed=False,
+            score=4.0,
+            issues=[issue or f"`{claim['rule']}` is wrong."],
         )
         with (
             patch.object(
@@ -194,6 +197,24 @@ def test_a_defect_that_a_later_rule_hides_is_never_refuted(
         module=DOWNSTREAM.replace("FORMULA", formula),
     )
     assert record["reason"] == "rule_is_not_the_output", record
+
+
+def test_a_restatement_that_names_the_later_rule_is_not_refuted(judge):
+    """The defect is in ``deduction``: it is not capped at the earned income.
+    The second call names the later rule, whose value is right."""
+
+    record = judge(
+        _claim(
+            [(30, -20, 0), (400, 350, 350)],
+            rule="result",
+            output="result",
+            inputs={"blind": True},
+            condition_input="earned_income",
+        ),
+        issue="`deduction` gives $50 to a person who earns $30.",
+        module=DOWNSTREAM.replace("FORMULA", "max(earned_income - deduction, 0)"),
+    )
+    assert record["reason"] == "issue_does_not_name_the_rule", record
 
 
 MISREAD = [(True, 400.5, 350.5), (False, 400.5, 400.5)]
