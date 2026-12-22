@@ -1,3 +1,7 @@
+## 0.2.2497
+
+- Numeric recall: release the labels of whole flattened list runs (#2783)
+
 ## 0.2.2496
 
 - Make the contributor dry run read the queue without claiming (#2780)
