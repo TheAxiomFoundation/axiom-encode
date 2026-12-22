@@ -576,19 +576,20 @@ def _compose_review_content(raw: bytes) -> yaml.Node | _DigestProblem | None:
 
 
 def _mapping_key_problem(
-    node: yaml.Node, key: str, first: dict[object, yaml.Node]
+    node: yaml.Node, key: str, first: dict[object, yaml.Node], mark: yaml.Mark
 ) -> _DigestProblem | None:
     """Why readers may load one mapping key differently, if they may.
 
-    ``first`` holds the first key node of each name in the same mapping.
+    ``first`` holds the first key node of each name in the same mapping, and
+    ``mark`` is the place of this key.
     """
 
     if node.tag == _MERGE_TAG:
-        return _DigestProblem.in_content("YAML merge key", node.start_mark)
+        return _DigestProblem.in_content("YAML merge key", mark)
     if not isinstance(node, yaml.ScalarNode):
         # `yaml.safe_load` cannot build a mapping with a sequence or
         # a mapping as a key, so no reader's value is known for it.
-        return _DigestProblem.in_content("unreadable YAML key", node.start_mark)
+        return _DigestProblem.in_content("unreadable YAML key", mark)
     # Keys with different text can still be one key for a reader
     # (`0x10` and `16`): the loaded value then depends on the key
     # order, which this digest ignores. Refuse them like a repeated
@@ -598,7 +599,7 @@ def _mapping_key_problem(
     except ValueError:
         identities = set()
     if not identities:
-        return _DigestProblem.in_content("unreadable YAML key", node.start_mark)
+        return _DigestProblem.in_content("unreadable YAML key", mark)
     names = (key, *identities)
     same = [first[name] for name in names if name in first]
     for name in names:
@@ -608,7 +609,7 @@ def _mapping_key_problem(
     other = min((item.start_mark for item in same), key=lambda mark: mark.index)
     return _DigestProblem.in_content(
         "repeated YAML key",
-        node.start_mark,
+        mark,
         note=f" (the same key as line {other.line + 1}, column {other.column + 1})",
     )
 
@@ -716,11 +717,15 @@ def _canonical_node(
         items = []
         first: dict[object, yaml.Node] = {}
         for key_node, value_node in node.value:
+            # An alias of a list or mapping is the anchored node itself, whose
+            # own mark is the place of the anchor.
+            aliased = id(key_node) in seen
+            mark = key_node._review_alias_marks[0] if aliased else key_node.start_mark
             key = json.dumps(
                 _canonical_node(key_node, drop=drop, seen=seen, problems=problems),
                 sort_keys=True,
             )
-            problem = _mapping_key_problem(key_node, key, first)
+            problem = _mapping_key_problem(key_node, key, first, mark)
             if problem is not None:
                 problems.append(problem)
             # A left-out value is still walked, so an alias of it is refused.

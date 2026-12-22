@@ -78,8 +78,14 @@ anchors and aliases of a single value are allowed.
 Each affected file gets one finding per cause. It names the path with its
 jurisdiction, the one-based line and column of up to 20 places, how many more
 there are, and what to write instead. A repeated key also names the place of
-the first one. These findings come first, the other findings of the try stay,
-and no reviewer runs.
+the first one. These findings come first, and the other findings of the try
+stay. No reviewer runs, so the file has no review result (`null`). A run that
+asked for no reviewers keeps its placeholder, a pass without a score.
+
+When `encode` ranks its tries, such a finding counts like any other one. A try
+that also didn't compile ranks behind the compiled tries. The next try gets the
+findings of the best-ranked try, up to the limit on feedback items, these ones
+before its others.
 
 The check runs:
 

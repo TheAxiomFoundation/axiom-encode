@@ -10532,6 +10532,10 @@ def evaluate_artifact(
     if digest_issues:
         metrics.ci_pass = False
         metrics.ci_issues[:0] = digest_issues
+        if not skip_reviewers:
+            # No reviewer read this file, so it has no review result. A run that
+            # asked for no reviewers keeps its placeholder, a pass with no score.
+            metrics.generalist_review_pass = None
     _record_deferred_only_outcome(metrics, rulespec_file=rulespec_file)
     if require_complete_source_unit:
         _record_non_computational_outcome(

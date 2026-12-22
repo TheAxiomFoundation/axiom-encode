@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from axiom_encode import cli
 from axiom_encode.generalist_review_record import (
@@ -33,7 +34,10 @@ TELL_APART = (
 
 @pytest.fixture
 def other_checks(monkeypatch):
-    """One stand-in for every check but the digest check; it has one finding."""
+    """One stand-in for every check but the digest check; it has one finding.
+
+    Like those checks, it records a passed review also when no reviewer ran.
+    """
 
     calls = []
 
@@ -48,6 +52,7 @@ def other_checks(monkeypatch):
             grounded_numeric_count=0,
             ungrounded_numeric_count=0,
             grounding=[],
+            generalist_review_pass=True,
         )
 
     monkeypatch.setattr(evals, "_evaluate_artifact_in_scope", evaluate)
@@ -65,7 +70,7 @@ def write_pair(tmp_path, rulespec, companion):
     return path
 
 
-def evaluate_generated(path, jurisdiction="us"):
+def evaluate_generated(path, jurisdiction="us", **options):
     return evals._evaluate_generated_artifact_with_repairs(
         path,
         Path("/checkout/rulespec-us", jurisdiction),
@@ -73,6 +78,21 @@ def evaluate_generated(path, jurisdiction="us"):
         "example",
         object(),
         allow_artifact_repairs=False,
+        **options,
+    )
+
+
+def failed_try(
+    issues, *, error="Generated RuleSpec failed CI validation", metrics=None
+):
+    """One refused try, with its lists built like the encode loop builds them."""
+
+    return cli._FailedEncodeAttempt(
+        result=SimpleNamespace(metrics=metrics),
+        error=error,
+        validation_issues=cli._finite_validation_retry_issue_snapshot(issues),
+        validation_issue_count=len(issues),
+        full_validation_issues=tuple(issues),
     )
 
 
@@ -93,6 +113,7 @@ def test_generated_pair_refused(tmp_path, other_checks, raw, cause, column, fix)
 
     assert metrics.compile_pass and not metrics.ci_pass
     assert other_checks[0]["skip_reviewers"] is True
+    assert metrics.generalist_review_pass is None
     *issues, other = metrics.ci_issues
     assert other == "other finding"
     assert cli._review_preflight_issues(metrics.ci_issues) == tuple(issues)
@@ -120,7 +141,31 @@ def test_syntax_errors_stay_with_the_other_checks(tmp_path, other_checks):
     for raw in (b"excerpt: Example: x\n", b"a: [1", b"a:\n\tb: 1", b"a: \xff"):
         metrics = evaluate_generated(write_pair(tmp_path, raw, raw))
         assert metrics.ci_issues == ["other finding"]
+        assert metrics.generalist_review_pass is True
         assert other_checks.pop()["skip_reviewers"] is False
+
+
+def test_a_run_without_reviewers_keeps_its_placeholder(tmp_path, other_checks):
+    path = write_pair(tmp_path, ALIAS, b"[]\n")
+    metrics = evaluate_generated(path, skip_reviewers=True)
+    assert not metrics.ci_pass
+    assert metrics.generalist_review_pass is True
+
+
+def test_an_alias_as_a_key_is_named_at_its_own_place():
+    raw = b"a: &v [1]\n*v : x\nb: {*v : *v}\n"
+    alias, key = review_content_issues(MODULE, raw, None)
+    if "YAML alias" not in alias:
+        alias, key = key, alias
+    path = "[review-content] us/statutes/1/1.yaml"
+    assert alias == (
+        f"{path} line 2, column 1: YAML alias; also at line 3, column 5; "
+        f"line 3, column 10. {SPELL_OUT}"
+    )
+    assert key == (
+        f"{path} line 2, column 1: unreadable YAML key; also at line 3, column 5. "
+        "Use a plain text key."
+    )
 
 
 def test_each_cause_and_place_is_named(tmp_path, other_checks):
@@ -200,20 +245,47 @@ def test_a_refused_row_passes_its_recheck(tmp_path, monkeypatch, other_checks, r
         recheck()
 
 
-def test_a_file_without_a_digest_never_outranks_a_compiled_try():
-    def attempt(issues):
-        return cli._FailedEncodeAttempt(
-            result=SimpleNamespace(),
-            error="Generated RuleSpec failed CI validation",
-            validation_issues=tuple(issues),
-            validation_issue_count=len(issues),
-            full_validation_issues=tuple(issues),
-        )
+def test_a_compiled_try_without_a_digest_competes_on_its_findings():
+    digest = review_content_issues(MODULE, ALIAS, None)
+    nine = failed_try([f"[check-{number}] finding" for number in range(9)])
+    alias = failed_try(digest)
 
-    compiled = attempt(["first finding", "second finding"])
-    broken = attempt(review_content_issues(MODULE, ALIAS, None))
-    assert len(broken.validation_issues) == 1
-    assert cli._best_validation_retry_attempt([compiled, broken]) is compiled
+    assert cli._best_validation_retry_attempt([nine, alias]) is alias
+    assert cli._encode_validation_retry_feedback([nine, alias])[1:] == tuple(digest)
+    # The digest finding counts like any other one.
+    ten = failed_try([*digest, *nine.full_validation_issues])
+    assert cli._best_validation_retry_attempt([nine, ten]) is nine
+    not_compiled = failed_try(
+        ["one finding"], error="Generated RuleSpec failed compile validation"
+    )
+    assert cli._best_validation_retry_attempt([not_compiled, ten]) is ten
+
+
+def test_a_try_without_a_digest_that_did_not_compile_stays_behind():
+    digest = review_content_issues(MODULE, ALIAS, None)
+    compiled = failed_try([f"[check-{number}] finding" for number in range(9)])
+    metrics = SimpleNamespace(compile_pass=False, compile_issues=["engine message"])
+
+    # Under --apply the digest finding is also the error text of the try.
+    early = failed_try([*digest, "engine message"], error=digest[0], metrics=metrics)
+    assert cli._best_validation_retry_attempt([compiled, early]) is compiled
+    # The overlay compiled this file after the repairs, so only the digest
+    # finding is left.
+    late = failed_try(digest, error=digest[0], metrics=metrics)
+    assert cli._best_validation_retry_attempt([compiled, late]) is late
+
+
+@pytest.mark.parametrize("others", [1, 20, 300])
+def test_the_item_limit_never_drops_a_digest_finding(others):
+    raw = b"a: &v {x: 1}\nb: *v\nc: {<<: {}, y: 2, y: 3}\n"
+    digest = review_content_issues(MODULE, raw, raw)
+    assert len(digest) == 6
+    rest = [f"[check-{number}] finding" for number in range(others)]
+
+    for issues in ([*digest, *rest], [*rest, *digest]):
+        feedback = cli._encode_validation_retry_feedback([failed_try(issues)])
+        assert len(feedback) == min(12, 7 + others)
+        assert feedback[1:8] == (*digest, rest[0])
 
 
 def test_apply_refuses_an_alias_before_the_overlay(
@@ -288,6 +360,105 @@ def test_extracted_parameter_does_not_share_its_source(excerpt):
     assert copied["source"] == source
     dumped = safe_dump_yaml({"rules": [rule, copied]}, sort_keys=False)
     assert not review_content_issues(MODULE, dumped.encode(), None)
+
+
+def test_negated_predicate_helper_does_not_share_its_source(tmp_path):
+    source = {"excerpt": "made up", "table": {"header": "h", "row": "r"}}
+    atom = {"path": "versions[0].formula", "kind": "formula", "source": source}
+    formula = "sum_where(member_of_group, amount, not left_out)"
+    rules = [
+        {
+            "name": "left_out",
+            "kind": "derived",
+            "entity": "Person",
+            "dtype": "Judgment",
+            "period": "Year",
+            "metadata": {"proof": {"atoms": [atom]}},
+            "versions": [{"effective_from": "2020-01-01", "formula": "asked"}],
+        },
+        {
+            "name": "total",
+            "kind": "derived",
+            "entity": "Group",
+            "dtype": "Money",
+            "period": "Year",
+            "versions": [{"effective_from": "2020-01-01", "formula": formula}],
+        },
+    ]
+    path = tmp_path / "1.yaml"
+    path.write_text(safe_dump_yaml({"rules": rules}, sort_keys=False))
+
+    assert cli._rewrite_negated_sum_where_predicates(path) == ["total"]
+
+    first, helper, _ = yaml.safe_load(path.read_bytes())["rules"]
+    for rule in (first, helper):
+        assert rule["metadata"]["proof"]["atoms"][0]["source"] == source
+    assert not review_content_issues(MODULE, path.read_bytes(), None)
+
+
+@pytest.mark.parametrize(
+    "repair",
+    [
+        cli._repair_future_effective_output_tests,
+        cli._repair_mixed_derived_entity_output_tests,
+    ],
+)
+def test_split_cases_do_not_share_their_tables(tmp_path, repair):
+    root = tmp_path / "rulespec-us/us"
+    path = root / "statutes/1/1.yaml"
+    path.parent.mkdir(parents=True)
+    rules = [
+        {
+            "name": name,
+            "kind": "derived",
+            "entity": entity,
+            "dtype": "Money",
+            "period": "Year",
+            "versions": [{"effective_from": effective_from, "formula": "amount"}],
+        }
+        for name, entity, effective_from in (
+            ("person_amount", "Person", "2020-01-01"),
+            ("group_amount", "Group", "2025-01-01"),
+        )
+    ]
+    path.write_text(safe_dump_yaml({"rules": rules}, sort_keys=False))
+    tables = {"Person": [{"us:statutes/1/1#input.amount": 5}]}
+    case = {
+        "name": "both",
+        "period": "2024",
+        "tables": tables,
+        "output": {
+            "us:statutes/1/1#person_amount": 5,
+            "us:statutes/1/1#group_amount": 5,
+        },
+    }
+    companion = path.with_suffix(".test.yaml")
+    companion.write_text(safe_dump_yaml([case], sort_keys=False))
+
+    repaired = repair(
+        rules_file=path,
+        test_file=companion,
+        repo_path=root,
+        relative_output=Path("statutes/1/1.yaml"),
+    )
+
+    assert repaired == ["both"]
+    first, second = yaml.safe_load(companion.read_bytes())
+    assert first["tables"] == second["tables"] == tables
+    assert [list(item["output"].values()) for item in (first, second)] == [[5], [5]]
+    assert not review_content_issues(MODULE, None, companion.read_bytes())
+
+
+def test_added_relation_does_not_share_its_rows():
+    relation = "us:statutes/7/2012/j#relation.member_of_household"
+    rows = [{"us:statutes/7/2012/j#input.snap_member_is_elderly_or_disabled": False}]
+    repaired = cli._repair_new_york_snap_benefit_relation_tests(
+        safe_dump_yaml([{"name": "made_up", "input": {relation: rows}}])
+    )
+
+    (case,) = yaml.safe_load(repaired)
+    assert list(case["input"].values()).count(rows) == 2
+    assert not review_content_issues(MODULE, None, repaired.encode())
 
 
 def test_harmless_twins():

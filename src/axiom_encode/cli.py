@@ -20457,7 +20457,8 @@ def _repair_new_york_snap_benefit_relation_tests(content: str) -> str:
         us_rows = inputs.get(us_relation)
         if isinstance(us_rows, list):
             if policy_relation not in inputs:
-                inputs[policy_relation] = us_rows
+                # Two relations with one list would be dumped as a YAML alias.
+                inputs[policy_relation] = copy.deepcopy(us_rows)
                 changed = True
             if categorical_relation not in inputs:
                 categorical_rows = []
@@ -43734,6 +43735,8 @@ def _best_validation_retry_attempt(
         indexed: tuple[int, _FailedEncodeAttempt],
     ) -> tuple[int, int, int, int]:
         index, attempt = indexed
+        issues = (*attempt.validation_issues, *attempt.full_validation_issues)
+        metrics = getattr(attempt.result, "metrics", None)
         unsafe_candidate = (
             any(
                 "[generated-yaml:" in issue
@@ -43744,16 +43747,19 @@ def _best_validation_retry_attempt(
                     issue,
                 )
                 is not None
-                for issue in (
-                    *attempt.validation_issues,
-                    *attempt.full_validation_issues,
-                )
+                for issue in issues
                 if isinstance(issue, str)
             )
             or "compile validation" in attempt.error.casefold()
-            or bool(
-                _review_preflight_issues(
-                    (*attempt.validation_issues, *attempt.full_validation_issues)
+            # Under --apply a digest finding takes the place of that error
+            # text. The try's own list then still holds the compile findings.
+            # A file that the overlay compiled has none of them in its list,
+            # also when it had failed the compile check before the repairs.
+            or (
+                bool(_review_preflight_issues(issues))
+                and any(
+                    issue in issues
+                    for issue in getattr(metrics, "compile_issues", None) or ()
                 )
             )
         )
@@ -43764,8 +43770,7 @@ def _best_validation_retry_attempt(
         )
         if residual_obligation_count == 0:
             residual_obligation_count = attempt.validation_issue_count
-        # Parser/compile failures and files without a review content digest
-        # cannot outrank a source-complete candidate.
+        # Parser/compile failures cannot outrank a source-complete candidate.
         # Complete-source diagnostics intentionally group many residual source
         # obligations into one message. Rank those obligations before the raw
         # message count so a candidate that closes six of nine missing branches
@@ -43913,13 +43918,18 @@ def _finite_validation_retry_issue_snapshot(
 def _category_diverse_validation_retry_issues(
     candidates: Sequence[str],
 ) -> tuple[str, ...]:
-    """Keep the first failure while retaining paired and diverse diagnostics."""
+    """Keep the first failure while retaining paired and diverse diagnostics.
+
+    The findings for a missing review content digest come before it: no try can
+    pass while one of them is open. There are few, one per file and cause.
+    """
 
     if not candidates:
         return ()
     limit = VALIDATION_RETRY_FEEDBACK_MAX_ITEMS
-    selected: list[str] = [candidates[0]]
-    selected_set = {candidates[0]}
+    selected: list[str] = list(_review_preflight_issues(candidates))
+    selected += [issue for issue in candidates if issue not in selected][:1]
+    selected_set = set(selected)
 
     structure_issue = next(
         (
@@ -43975,7 +43985,7 @@ def _category_diverse_validation_retry_issues(
             continue
         selected.append(issue)
         selected_set.add(issue)
-    return tuple(selected)
+    return tuple(selected[:limit])
 
 
 def _validation_retry_issue_category(issue: str) -> str | None:
@@ -48566,8 +48576,10 @@ def _run_encode_attempt(
         else:
             report_phase(PHASE_APPLY)
             # Overlay validation can supersede ordinary compile/CI failures,
-            # but not a missing review content digest. The next try gets every
-            # finding of this one, the digest findings first.
+            # but not a missing review content digest. Every finding of this
+            # try counts when the tries are ranked. If the next one starts from
+            # this file, its feedback has the digest findings first, then as
+            # many of the others as fit.
             problems = _review_preflight_issues(full_validation_issues)
             if problems:
                 full_validation_issues = (
@@ -55494,10 +55506,11 @@ def _source_atom_for_negated_sum_where_predicate(
                 continue
             source = atom.get("source")
             if isinstance(source, dict):
+                # A shared nested mapping would be dumped as a YAML alias.
                 return {
                     "path": "versions[0].formula",
                     "kind": "formula",
-                    "source": dict(source),
+                    "source": copy.deepcopy(source),
                 }
     return {
         "path": "versions[0].formula",
@@ -76552,10 +76565,11 @@ def _repair_future_effective_output_tests(
                 existing_names,
             )
             existing_names.add(future_case_name)
-            future_case = dict(case)
+            # Shared `tables` would be dumped as a YAML alias.
+            future_case = copy.deepcopy(case)
             future_case["name"] = future_case_name
             future_case["period"] = effective_period
-            future_case["input"] = copy.deepcopy(case.get("input", {}))
+            future_case.setdefault("input", {})
             future_case["output"] = future_items
             repaired_cases.append(future_case)
         else:
@@ -76860,10 +76874,11 @@ def _repair_mixed_derived_entity_output_tests(
                 existing_names,
             )
             existing_names.add(derived_case_name)
-            derived_case = dict(case)
+            # Shared `tables` would be dumped as a YAML alias.
+            derived_case = copy.deepcopy(case)
             derived_case["name"] = derived_case_name
-            derived_case["period"] = copy.deepcopy(case.get("period"))
-            derived_case["input"] = copy.deepcopy(case.get("input", {}))
+            derived_case.setdefault("period", None)
+            derived_case.setdefault("input", {})
             derived_case["output"] = entity_output
             repaired_cases.append(derived_case)
         repaired_names.append(case_name)
