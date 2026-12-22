@@ -118,7 +118,7 @@ _NO_END: Final = re.compile(
 )
 # A heading is short, ends without a mark in a word with a capital, a number or
 # a bracket, and does not lead into what follows it.
-_HEADING_END: Final = re.compile(r"(?:\A|\s)\(?[A-Z0-9][^\s:;,]*\Z")
+_HEADING_END: Final = re.compile(r"(?:\A|\s)\(?[A-Z0-9][^\s:;,]*(?<![.!?])\Z")
 _MAX_HEADING_WORDS: Final = 10
 _LEADS_IN: Final = re.compile(
     r"\b(?:if|unless|when|until|where|while|except|provided|following|these|those"

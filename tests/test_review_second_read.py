@@ -299,6 +299,14 @@ def test_a_duty_must_be_in_the_source_and_in_the_module(duty, code):
             "The case closes unless all are met (see Section 5)\n\nThe worker sends it.",
             "The worker sends it.",
         ),
+        ("Notices of action\n\nThe worker sends it.", "The worker sends it."),
+        ("Ineligible in Case 35.\n\nThe worker sends it.", "The worker sends it."),
+        ("Go by part b. The worker sends it today.", "The worker sends it today."),
+        ("It is so. the worker sends it today.", "the worker sends it today."),
+        (
+            "The worker must send the notice today.\n\nor the case closes.",
+            "The worker must send the notice today.",
+        ),
         (
             "Loss of Benefits Unless\n\nThe worker sends the notice.",
             "The worker sends the notice.",
@@ -355,6 +363,11 @@ def test_an_item_that_lost_its_mark_looks_like_a_sentence():
 
     source = "Ineligible unless:\n\nThe household signs.\n\nThe worker sends it."
     assert second._states_a_sentence(source, "The worker sends it.") is True
+
+
+def test_a_dotted_leader_is_no_passage():
+    assert second._spans("Total . . . . 50", ". . . .") == []
+    assert second._spans("Total of the four 50", "Total of the four") == [(0, 17)]
 
 
 def test_a_duty_without_its_last_mark_is_a_whole_sentence():
@@ -456,6 +469,7 @@ def test_the_entries_are_read_in_the_order_of_the_reasons():
         json.dumps({"reasons": {}}),
         _reply(_good_read()[:1]),
         _reply([_entry(1), _entry(1)]),
+        _reply([_entry(1), _entry(2, second.RIGHT), _entry(2)]),
         _reply([_entry(1), _entry(3)]),
         _reply([_entry(0), _entry(2)]),
         _reply([_entry(True), _entry(2)]),
@@ -702,11 +716,15 @@ def test_three_separate_calls_go_to_claude_only(module_file):
         assert "Because the source says so." not in prompt
         # A note is no reason: only the read that looks for faults gets it.
         assert ("A name is long." in prompt) is (prompt == calls[2][0])
+    assert calls[2][0].endswith("## Notes of the reviewer\n\n- A name is long.\n")
     assert report["status"] == "collected"
     assert report["would_release"] is True
     assert report["blocking_issue_count"] == 2
     assert (report["model"], report["effort"]) == ("opus", "high")
     assert report["prompts_sha256"] == second.PROMPTS_SHA256
+    logged = second.run_log_attrs(report)["second_read"]
+    for name in ("model", "effort", "prompts_sha256"):
+        assert logged[name] == report[name]
     assert report["prompt_sha256"] == {
         name: hashlib.sha256(prompt.encode()).hexdigest()
         for name, (prompt, _options) in zip(
