@@ -412,6 +412,13 @@ def test_a_module_that_failed_only_its_companion_test_can_gain_a_finding(tmp_pat
         hold.added_findings(SECOND, case.before[1]["outcome"], case.after[1]["outcome"])
 
 
+def test_the_manifests_are_judged_against_the_protected_base_ledger(case, monkeypatch):
+    remembered = []
+    monkeypatch.setattr(cli, "_remember_validation_waiver_ledger", remembered.append)
+    assert case.guard()[1] == []
+    assert remembered == [case.base_ledger]
+
+
 def test_a_module_that_passes_at_the_new_hold_is_no_restate(case):
     _swap_head(case, _row(MODULE, []), [])
     case.assert_refused("no longer reports a finding")
@@ -481,9 +488,26 @@ def test_a_record_has_one_spelling(case):
             hold.parse_record(other)
 
 
+def _strict(case: Case) -> None:
+    """The ordinary ledger rule judges the change and refuses it."""
+    _sha, issues = case.guard()
+    assert issues and "post-apply waiver retirement is invalid" in issues[0], issues
+
+
 def test_a_hold_move_with_a_ledger_change_and_no_record_is_refused(case):
     (case.root / hold.RECORD_PATH).unlink()
-    case.assert_refused(f"needs {hold.RECORD_PATH}")
+    _strict(case)
+    (issue,) = case.audit_issues()
+    assert f"needs {hold.RECORD_PATH}" in issue
+
+
+def test_a_deleted_record_is_refused(case):
+    # A plain revert of a hold restate.
+    case.base = case.commit()
+    case.set_ledger(case.base_ledger)
+    case.write(hold.WORKFLOW_TOOLCHAIN_PATH, _workflow(OLD))
+    (case.root / hold.RECORD_PATH).unlink()
+    case.assert_refused(f"needs {hold.RECORD_PATH}", by_audit=False)
 
 
 def test_a_record_of_an_earlier_hold_move_does_not_admit_a_ledger_change(case):
@@ -493,7 +517,7 @@ def test_a_record_of_an_earlier_hold_move_does_not_admit_a_ledger_change(case):
     raw = case.read(hold.DEFAULT_WAIVER_PATH)
     other = case.before[1]["fingerprint"].encode()
     case.set_ledger(raw.replace(other, b"sha256:" + b"9" * 64))
-    case.assert_refused("names other verifier commits", by_audit=False)
+    _strict(case)
     (issue,) = case.audit_issues(verifier_commit="3" * 40)
     assert "names other verifier commits" in issue
 
@@ -569,28 +593,34 @@ def test_the_guard_applies_the_rule_in_both_modes(case):
     for all_files in (False, True):
         (issue,) = _guard_entry(case, all_files=all_files)
         assert "is not JSON" in issue
-    (case.root / hold.RECORD_PATH).unlink()
-    for all_files in (False, True):
-        (issue,) = _guard_entry(case, all_files=all_files)
-        assert f"needs {hold.RECORD_PATH}" in issue
 
 
-def test_the_guard_leaves_a_ledger_change_without_a_hold_move_to_the_other_rules(
-    tmp_path,
-):
+def test_the_guard_leaves_a_change_without_a_record_to_the_other_rules(tmp_path):
+    # A plain hold move beside an exact retirement of a repaired module.
     case = Case(tmp_path)
-    case.set_ledger(_ledger(case.after))
-    assert _guard_entry(case, all_files=False) == []
     case.write(hold.WORKFLOW_TOOLCHAIN_PATH, _workflow(NEW))
-    (issue,) = _guard_entry(case, all_files=False)
-    assert f"needs {hold.RECORD_PATH}" in issue
+    case.set_ledger(_ledger(case.before[:1]))
+    case.write(SECOND, b"format: rulespec/v1\n# repaired\n")
+    case.commit()
+    changed = _git(case.root, "diff", "--name-only", case.base, "HEAD").split()
+    sha, issues = cli._guard_manifest_waiver_set_identity(
+        case.root,
+        base_ref=case.base,
+        head_ref="HEAD",
+        changed=changed,
+        protected=[SECOND],
+        roots=("us-az",),
+        current_waiver_set_sha256=hashlib.sha256(
+            case.read(hold.DEFAULT_WAIVER_PATH)
+        ).hexdigest(),
+    )
+    assert (sha, issues) == (hashlib.sha256(case.base_ledger).hexdigest(), [])
 
 
 def test_an_unreadable_hold_is_a_refusal_in_diff_mode(case, monkeypatch):
     def unreadable(*_args):
         raise RuntimeError("refused query")
 
-    (case.root / hold.RECORD_PATH).unlink()
     monkeypatch.setattr(cli, "_guard_commit_file_bytes", unreadable)
     (issue,) = _guard_entry(case, all_files=False)
     assert "cannot read the kind of ledger change: refused query" in issue
@@ -689,6 +719,20 @@ def test_the_command_refuses_other_differences(tmp_path):
         folder = tmp_path / str(index)
         folder.mkdir()
         _refused(Case(folder, before, rows), message)
+
+
+def test_the_command_refuses_a_pending_only_module_that_fails(tmp_path, monkeypatch):
+    case = Case(tmp_path)
+    raw = case.read(hold.DEFAULT_WAIVER_PATH)
+    at = raw.index(f'"{SECOND}"'.encode())
+    raw = raw[:at] + raw[at:].replace(b"    active:", b"    pending:")
+    case.write(hold.DEFAULT_WAIVER_PATH, raw)
+    _refused(case, "a module with no active waiver fails")
+    passes = [case.after[0], _row(SECOND, [])]
+    monkeypatch.setattr(hold, "RECORD_BYTES_LIMIT", 1500)
+    _refused(
+        case, "exceeds 1500 bytes", head_measurements=case.reports("passes", passes)
+    )
 
 
 def test_the_command_refuses_a_base_measurement_of_another_ledger(tmp_path):

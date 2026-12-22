@@ -20,8 +20,8 @@ moves the hold may therefore restate those fingerprints, and only those.
 | `.axiom/verifier-hold-restate.json` | The record. It stays in the repository, and the next restate replaces it. |
 | `.github/workflows/repository-checks.yml` (or `.yaml`) | Meant for the workflow pin. The guard does not judge the content of this file. |
 
-No other file may change. A retirement, a repaired module, a corpus re-pin or a
-migration goes in its own change.
+No other file may change beside the record. A retirement, a repaired module, a corpus
+re-pin or a migration goes in its own change.
 
 ## The record
 
@@ -29,8 +29,8 @@ For each restated module the record names the path, the digest of the module and
 of its companion test, the held verifier commit on each side, the fingerprint and
 the full canonical outcome on each side, and the added findings.
 
-The guard (`guard-generated`, with and without `--all`) refuses the change unless
-all of this is true:
+The guard (`guard-generated`, with and without `--all`) refuses a change of the record
+unless all of this is true:
 
 - The verifier commits are the holds of the protected base and of the change.
 - The module and its companion test have the recorded bytes on both sides.
@@ -53,16 +53,26 @@ difference.
 The approval of the added findings stays with the owner of the waivers. The record
 shows the exact text of each one.
 
-A waived module that passes at the new hold needs its waiver retired. That is not
-part of this change, and the command refuses it.
+A waived module that fails at the present hold and passes at the new one is not
+part of this change, and the command refuses it. Repair the module first, so that it
+passes at the present hold, and retire its waiver in that ordinary change.
 
-## Going back
+A change that does not touch the record keeps the rules that it had before: for
+example a plain move of the hold, or a retirement beside one.
 
-A restated hold move is forward only. The reverse move loses the added findings,
-so the guard refuses its record, and a plain revert has no record. If the new
-verifier is wrong, move the hold forward to a repaired commit. If that cannot wait,
-switch to `encoder_verifier = "pinned"`: a mode switch may restate the ledger under
-its own rule.
+## Before you move the hold: there is no direct way back
+
+A restated hold move is forward only. Look at each added finding before the first
+restate, because a wrong finding cannot simply be taken back:
+
+- The reverse move loses the added findings, so its record is refused. A plain
+  revert deletes the record and is refused too.
+- A later commit that repairs the wrong check also loses the finding. That hold
+  move cannot restate the module, and without a restate the audit refuses the
+  ledger.
+- A switch to `encoder_verifier = "pinned"` may restate the ledger under the rule
+  of a mode switch. It works only when the producer floor (`axiom_encode_ref`),
+  which stays unchanged and becomes the verifier, is at or after axiom-encode#2101.
 
 ## Write the change
 

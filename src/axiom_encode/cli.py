@@ -30851,9 +30851,7 @@ def _guard_generated_change_issues(
         path for path in changed if _is_auxiliary_provenance_receipt_path(Path(path))
     ]
     if not protected and not changed_manifest_paths and not auxiliary_receipt_paths:
-        if _guard_change_needs_hold_restate(
-            repo_path, base_ref=base_ref, head_ref=head_ref, changed=changed
-        ):
+        if _hold_restate.RECORD_PATH in changed:
             _identity, hold_restate_issues = _guard_manifest_waiver_set_identity(
                 repo_path,
                 base_ref=base_ref,
@@ -34729,34 +34727,6 @@ def _guard_hold_restate_readers(
     return lambda path: _guard_commit_file_bytes(repo_path, base_ref, path), at_head
 
 
-def _guard_change_needs_hold_restate(
-    repo_path: Path,
-    *,
-    base_ref: str | None,
-    head_ref: str | None,
-    changed: Sequence[str],
-) -> bool:
-    """Return whether a change without RuleSpec files still needs the ledger rule.
-
-    That is a change of the restate record, or of the ledger together with a
-    move of the held main verifier.
-    """
-
-    if _hold_restate.RECORD_PATH in changed:
-        return True
-    if _validation_waivers.DEFAULT_WAIVER_PATH not in changed or base_ref is None:
-        return False
-    try:
-        return _hold_restate.moves_hold(
-            *_guard_hold_restate_readers(
-                repo_path, base_ref=base_ref, head_ref=head_ref
-            )
-        )
-    except RuntimeError:
-        # The ledger rule reads the same files again and reports the refusal.
-        return True
-
-
 def _guard_migration_waiver_transition_issues(
     repo_path: Path,
     *,
@@ -34894,24 +34864,22 @@ def _guard_manifest_waiver_set_identity(
         return current_waiver_set_sha256, []
 
     try:
-        at_base, at_head = _guard_hold_restate_readers(
-            repo_path, base_ref=base_ref, head_ref=head_ref
-        )
-        hold_issues = _hold_restate.guard_hold_restate_issues(
-            at_base=at_base,
-            at_head=at_head,
-            changed=changed_set,
-            checkout_ledger_sha256=current_waiver_set_sha256,
-        )
-        if hold_issues is not None:
+        if record_changed:
+            at_base, at_head = _guard_hold_restate_readers(
+                repo_path, base_ref=base_ref, head_ref=head_ref
+            )
+            hold_issues = _hold_restate.guard_hold_restate_issues(
+                at_base=at_base,
+                at_head=at_head,
+                changed=changed_set,
+                checkout_ledger_sha256=current_waiver_set_sha256,
+            )
             if hold_issues:
                 return current_waiver_set_sha256, hold_issues
             # As for a verifier mode switch: manifests keep the protected-base
             # ledger identity, and the audit verifies the observed failures.
             _remember_validation_waiver_ledger(base_bytes)
             return base_sha256, []
-        if record_changed:
-            return current_waiver_set_sha256, [_hold_restate.record_without_restate()]
         verifier_restate = _guard_change_switches_encoder_verifier(
             repo_path, base_ref=base_ref, head_ref=head_ref
         )

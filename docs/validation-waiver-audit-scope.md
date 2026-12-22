@@ -715,7 +715,8 @@ does not pass `--scope incremental` yet. These later changes turn it on.
    `pull_request`, the verifier's `validation-waivers audit --help` lists
    `--scope` and both partition flags, the changed-path file is not empty, the
    comparison base equals the event base, and the run is not a verifier
-   restate (`--verifier-restate` requires the full scope). Keep the present command,
+   restate (`--verifier-restate` and `--verifier-hold-restate` require the full
+   scope). Keep the present command,
    which is the full audit, for `push`, `schedule`, `workflow_dispatch` and
    `merge_group`, and for a verifier without the flag. The audit already
    receives the changed paths and the protected base ledger; nothing else
@@ -789,7 +790,7 @@ shows as a difference in the record, not as a second run. The record (schema
 | `agree` | Every waiver the full audit flags is selected | false |
 | `incremental_missed` | The full audit flags a waiver that the incremental audit would not: the incremental gate would pass what the full gate fails. `missed` lists them | true |
 | `incremental_extra` | The incremental audit flags a waiver that the full audit does not (only possible with a separate incremental report) | false |
-| `inconclusive` | No comparison: the selection raised, the full audit did not finish or failed before its results (ledger transition, systemic discrepancy), the run used `--scope incremental` or `--verifier-restate`, or an input was malformed | true |
+| `inconclusive` | No comparison: the selection raised, the full audit did not finish or failed before its results (ledger transition, systemic discrepancy), the run used `--scope incremental`, `--verifier-restate` or `--verifier-hold-restate`, or an input was malformed | true |
 
 The record also holds the full audit's checked and flagged counts, and the
 selection's scope, size, fallback reason and time in seconds. Every record,

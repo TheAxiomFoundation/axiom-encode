@@ -25,7 +25,8 @@ the new verifier adds. The record proves itself against protected data:
 The audit compares every active record with what the new verifier observes, so
 a module that the record omits is refused there, and so is one that the new
 verifier does not refuse differently. A module that passes under the new
-verifier needs its waiver retired and is not part of this transition.
+verifier is not part of this transition: it must first pass under the present
+one, where an ordinary change can repair it and retire its waiver.
 """
 
 from __future__ import annotations
@@ -349,28 +350,20 @@ def hold_restate_issues(
     return []
 
 
-def _moved_holds(at_base: Reader, at_head: Reader) -> tuple[str, str] | None:
-    return verifier_hold_move(
-        at_base(WORKFLOW_TOOLCHAIN_PATH), at_head(WORKFLOW_TOOLCHAIN_PATH)
-    )
-
-
-def moves_hold(at_base: Reader, at_head: Reader) -> bool:
-    return _moved_holds(at_base, at_head) is not None
-
-
 def guard_hold_restate_issues(
     *,
     at_base: Reader,
     at_head: Reader,
     changed: Iterable[str],
     checkout_ledger_sha256: str,
-) -> list[ValidationIssue] | None:
-    """Judge a guarded ledger change; None when it does not move the hold."""
+) -> list[ValidationIssue]:
+    """Judge a guarded change of the ledger and the record."""
 
-    holds = _moved_holds(at_base, at_head)
+    holds = verifier_hold_move(
+        at_base(WORKFLOW_TOOLCHAIN_PATH), at_head(WORKFLOW_TOOLCHAIN_PATH)
+    )
     if holds is None:
-        return None
+        return [record_without_restate()]
     ledgers = {
         "base_ledger": at_base(DEFAULT_WAIVER_PATH) or b"",
         "head_ledger": at_head(DEFAULT_WAIVER_PATH) or b"",
@@ -503,7 +496,10 @@ def build_hold_restate(
                 raise RestateRefused(f"{path}: a module with no active waiver fails")
             continue
         if measured["passed"]:
-            raise RestateRefused(f"{path}: passes at the new hold; retire its waiver")
+            raise RestateRefused(
+                f"{path}: passes at the new hold and fails at the "
+                "present one; repair the module and retire its waiver first"
+            )
         if measured["fingerprint"] == entry.active.fingerprint:
             continue
         if path not in before:
@@ -543,6 +539,8 @@ def build_hold_restate(
     if not modules:
         raise RestateRefused("no waived module fails differently at the new hold")
     record = record_bytes({"schema": RECORD_SCHEMA, "modules": modules})
+    if len(record) > RECORD_BYTES_LIMIT:
+        raise RestateRefused(f"{RECORD_PATH} exceeds {RECORD_BYTES_LIMIT} bytes")
     head_ledger = restated_ledger(
         ledger_raw,
         (
