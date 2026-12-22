@@ -167,8 +167,8 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "including the deferral form of the cross-reference rules. Use these "
         "forms instead:",
         "A branch that states only a duty of the agency or the worker is covered "
-        "by a proof excerpt that quotes it word for word, in the rule whose "
-        "condition it governs; when it governs no rule, quote it in "
+        "by an additional proof atom whose excerpt quotes it word for word, in "
+        "the rule whose condition it governs; when it governs no rule, quote it in "
         "`module.summary`",
         "a value or determination that the source text names but does not "
         "state, and takes from another section, page, or chart",
@@ -183,9 +183,9 @@ def test_manual_and_form_prompts_offer_no_deferral(tmp_path, citation):
         "a duty of the agency or the worker, such as to verify, document, "
         "contact, record, post, request, refer, notify, or monitor: it is not an "
         "entitlement rule",
-        "As for any administrative duty, do not make it an output. Quote its sentence word for word in a proof "
-        "excerpt of the rule whose condition it governs, or in "
-        "`module.summary`. When it governs no rule, use `module.summary`. A "
+        "As for any administrative duty, do not make it an output. Quote its sentence word for word in the "
+        "excerpt of an additional proof atom of the rule whose condition it "
+        "governs; when it governs no rule, quote it in `module.summary`. A "
         "`source:` locator alone does not state the duty",
         "A number that the duty states, such as a deadline in days, is still a "
         "`kind: parameter` rule with that value; no formula needs to read it",
@@ -506,8 +506,8 @@ def _module(inputs, rule):
     )
 
 
-# A substantive rule beside a staff duty: the duty is cited in the `source:`
-# of the rule whose condition it governs and is no output of its own.
+# A substantive rule beside a staff duty: the duty is no output of its own. The
+# validator accepts a `source:` citation; the prompt asks for a quote as well.
 ALLOWANCE_SENTENCE = (
     "The budgetary unit is eligible for the energy allowance when it receives "
     "energy assistance."
@@ -710,8 +710,8 @@ def test_the_manual_retry_guidance_says_a_duty_is_no_output():
     )
     assert (
         "A branch that states only a duty of the agency or the worker is "
-        "covered by a proof excerpt that quotes it word for word, in the rule "
-        "whose condition it governs; when it governs no rule, quote it in "
+        "covered by an additional proof atom whose excerpt quotes it word for "
+        "word, in the rule whose condition it governs; when it governs no rule, quote it in "
         "`module.summary`. Do not make the duty an output." in retry
     )
     assert "that a worker instruction states is still a rule to encode" in retry

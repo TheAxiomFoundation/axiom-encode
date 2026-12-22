@@ -14039,10 +14039,10 @@ def _manual_or_form_unit_deferral_note(corpus_citation_path: str | None) -> str:
   - a duty of the agency or the worker, such as to verify, document, contact,
     record, post, request, refer, notify, or monitor: it is not an
     entitlement rule. As for any administrative duty, do not make it an
-    output. Quote its sentence word for word in a proof excerpt of the rule
-    whose condition it governs, or in `module.summary`. When it governs no
-    rule, use `module.summary`. A `source:` locator alone does not state the
-    duty. A number that the duty
+    output. Quote its sentence word for word in the excerpt of an additional
+    proof atom of the rule whose condition it governs; when it governs no
+    rule, quote it in `module.summary`. A `source:` locator alone does not
+    state the duty. A number that the duty
     states, such as a deadline in days, is still a `kind: parameter` rule
     with that value; no formula needs to read it;
   - a rule about the entitlement, amount, or status of the household or a
@@ -14122,8 +14122,8 @@ _MANUAL_OR_FORM_UNIT_NO_CREDIT = "No deferral is credited in a manual or form un
 _MANUAL_OR_FORM_UNIT_DUTY_NOT_OUTPUT = (
     "A duty of the agency or the worker (verify, document, contact, record, "
     "notify, and similar) is not an output: quote its sentence word for word "
-    "in a proof excerpt of the rule whose condition it governs, or in "
-    "`module.summary`; a "
+    "in the excerpt of an additional proof atom of the rule whose condition "
+    "it governs, or, when it governs no rule, in `module.summary`; a "
     "number that the duty states is still a `kind: parameter` rule. A rule "
     "about the entitlement, amount, or status of the household or a person "
     "that the source states inside a worker instruction is still a rule, and "
@@ -14218,9 +14218,9 @@ def _format_branch_coverage_plan(
   takes from another provision, follow the manual or form unit rule below. A
   purpose, basis, or heading leaf is covered by citing it in the `source:` of
   the rule that consumes it. A branch that states only a duty of the agency
-  or the worker is covered by a proof excerpt that quotes it word for word, in
-  the rule whose condition it governs; when it governs no rule, quote it in
-  `module.summary` (see the manual or form unit rule below). Return only when
+  or the worker is covered by an additional proof atom whose excerpt quotes it
+  word for word, in the rule whose condition it governs; when it governs no
+  rule, quote it in `module.summary` (see the manual or form unit rule below). Return only when
   every listed branch is encoded, covered, or quoted that way.
 """
     return f"""- Branch coverage plan: before writing YAML, list every structural branch
@@ -14267,9 +14267,9 @@ def _format_completeness_repair_guidance(
   source-stated control or computation reported without a principal output,
   and every rejected deferral, encode the branch. Encoding is the only repair
   here; a new deferral, a moved deferral, or a reworded reason is not.
-- A branch that states only a duty of the agency or the worker is covered by a
-  proof excerpt that quotes it word for word, in the rule whose condition it
-  governs; when it governs no rule, quote it in `module.summary`. Do not
+- A branch that states only a duty of the agency or the worker is covered by an
+  additional proof atom whose excerpt quotes it word for word, in the rule
+  whose condition it governs; when it governs no rule, quote it in `module.summary`. Do not
   make the duty an output. A number that the duty states is still a
   `kind: parameter` rule. A rule about the entitlement, amount, or status of
   the household or a person that a worker instruction states is still a rule
