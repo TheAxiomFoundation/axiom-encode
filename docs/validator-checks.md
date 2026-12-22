@@ -479,6 +479,11 @@ Known limits of the rule:
   letter; a blank line, a semicolon or an abbreviation does not end it. Both
   word lists only narrow the rule. A phrase in another sentence ("on and
   after the effective date of this amendatory Act") is not read.
+- A section number that looks like a year is no year in the unit text in one
+  form (`_SECTION_NUMBER_YEAR`): `section`, the number, then a label without a
+  space in front (`section 2015(d)`), `of this title` or `of the <Name> Act`,
+  with no blank line between the parts. `section 2015` alone,
+  `section 2015 (as amended)` and `sections 2014 and 2015` stay years.
 - The unit text also reads these as dates, so they bar the snapshot: an
   Indiana public law number with a one- or two-digit law number
   (`P.L.9-2024`), a dotted section number that is a valid date

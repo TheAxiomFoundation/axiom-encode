@@ -766,6 +766,23 @@ def _sentence_around(text: str, start: int, end: int) -> str:
     return text[first:last]
 
 
+# A section number that looks like a year ("section 2015(d)", "section 2015 of
+# this title", "section 2024 of the Social Security Act"), in this form only:
+# "section", the number, then a subsection label without a space in front, or
+# "of this title", or "of the <Name> Act", with no blank line between the parts.
+# "section 2015" alone, "section 2015 (as amended)" and "in this section 2015"
+# stay a year.
+_SPACE = r"(?:(?!\n\s*\n)\s)+"
+_SECTION_NUMBER_YEAR = re.compile(
+    r"(?<![\w-])(?<!\b[Tt]his\s)(?<!\b[Tt]hat\s)(?<!\b[Ss]uch\s)(?<!\b[Ee]ach\s)"
+    rf"[Ss]ection{_SPACE}(?P<year>(?:19|20)\d{{2}})"
+    r"(?:\((?:[a-z]{1,2}|[A-Z]{1,2}|[ivx]+|\d{1,2})\)"
+    rf"|{_SPACE}of{_SPACE}this{_SPACE}title\b"
+    rf"|{_SPACE}of{_SPACE}the{_SPACE}[A-Z][\w'\u2019-]*,?{_SPACE}"
+    rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*),?{_SPACE}){{0,8}}?Act\b)"
+)
+
+
 def _without_citation_years(text: str) -> str:
     """``text`` with each year that only names an Act or a public law blanked.
 
@@ -779,6 +796,7 @@ def _without_citation_years(text: str) -> str:
         for match in pattern.finditer(text)
         if not _DATING_WORD.search(_sentence_around(text, match.start(), match.end()))
     }
+    spans |= {match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)}
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
     return text

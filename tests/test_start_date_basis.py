@@ -2441,3 +2441,60 @@ def test_a_citation_year_in_a_metadata_note_still_dates_the_text(note):
     ev = evidence(stated_metadata=stated)
     assert found(module("2025-03-01"), ev) == [(WITHOUT, "2025-03-01")]
     assert [check for check, _ in found(module("2026-08-01"), ev)] == [SNAPSHOT_CHECK]
+
+
+# --------------------------------------------------------------------------
+# A section number that looks like a year (approved in this form only)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A household disqualified under section 2015(d) is excluded.",
+        "A household disqualified under section\n2015(d)(1) of this title is excluded.",
+        "Section 2020(e)(6) does not apply.",
+        "The allotment under section 2017 of this title is excluded.",
+        "Aid under section 2024 of the Social Security Act is excluded.",
+        "Aid under section 2024 of the Food, Conservation, and Energy Act is excluded.",
+    ],
+)
+def test_a_section_number_is_no_stated_year(text):
+    assert not sde.text_prints_any_date(text)
+    assert found(module("2026-08-01"), evidence(), text=text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The limit applies in 2015, the first year.",
+        "The limit applies in fiscal year 2015.",
+        "The limit applies in fiscal year 2015(d).",
+        "The limit applies in 2015(d).",
+        "The limit of 2015 (as amended) applies.",
+        "The limit of October 2015 applies.",
+        "Under this section October 2015(d) aid is excluded.",
+        "Under section 2015 October aid is excluded.",
+        "The limit is in section 2015",
+        "The limit is in section 2015.",
+        "The limit is in section 2015, as amended.",
+        "The limit in section 2015 (as amended) applies.",
+        "The limit in section 2024 (COLA) applies.",
+        "The limit in section 2024(COLA) applies.",
+        "The limit in section 2026 (beginning in January) applies.",
+        "The limit in section 2015 (d) applies.",
+        "The limit in section 2015 of the plan applies.",
+        "The limit in section 2015 of the Act applies.",
+        "The limit in section 2015 of that title applies.",
+        "The limit in this section 2015(d) applies.",
+        "Under this section\n\n2015(d) The limit applies.",
+        "As stated in the section\n\n2015 of this title",
+        "As stated in section 2015\n\nof this title",
+        "The limits in sections 2014 and 2015 of this title apply.",
+        "The limit in subsection 2015(d) applies.",
+        "The limit in paragraph 2015(d) applies.",
+        "Aid under section 2015(d) paid in 2008 is excluded.",
+    ],
+)
+def test_a_year_that_is_no_tight_section_number_bars_the_snapshot(text):
+    _bars_the_snapshot(text)
