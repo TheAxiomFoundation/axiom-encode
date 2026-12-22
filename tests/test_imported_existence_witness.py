@@ -326,7 +326,7 @@ def later(formula, start="2027-10-01"):
     return dict(effective_from=start, formula=formula)
 
 
-def reader(formula, **fields):
+def reader(formula, /, **fields):
     """A second rule with a right import proof that no case asserts."""
 
     def amend(rules, cases):
