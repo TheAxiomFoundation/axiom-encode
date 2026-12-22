@@ -2135,6 +2135,9 @@ def test_numbers_in_metadata_stay_no_dates(text):
         "The limit applies until March 2026.",
         "The household applied in March 2026.",
         "March 2026",
+        # Month names are read with their capital.
+        "Effective march 2026 the limit is $50.",
+        "Effective may 2026 be the month",
     ],
 )
 def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
@@ -2177,6 +2180,7 @@ def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
         "for the month of March, 2026, by notice.",
         "(March, 2026), by notice.",
         "from March, 2026 the household applies.",
+        "(03/2026), by notice.",
         "1 day of March, 2026, by notice.",
     ],
 )
@@ -2500,6 +2504,7 @@ def test_a_word_that_is_no_name_before_act_of_keeps_the_year(word):
         "As Amended Act of 2008.",
         "Our Act of 2008 set the limit.",
         "State Act of 2008 set the limit.",
+        "An amendatory Act of 2008 set the limit.",
         "Social Security. Act of 2008",
         "Section 5, Act of 2008.",
         # A year that stands near an Act's name but is not its "Act of" year.
@@ -2527,9 +2532,11 @@ def test_a_year_that_is_not_an_act_name_year_bars_the_snapshot(text):
         "Effective upon enactment of the Agricultural Act of 2014.",
         "Public Law 110-246 (2008)",
         "Section 2015(d) of this title.",
+        # A form that only the metadata reader knows.
+        "Revised 10.05.2020.",
     ],
 )
-def test_a_citation_year_in_a_metadata_note_still_dates_the_text(note):
+def test_a_date_or_citation_year_in_a_metadata_note_dates_the_text(note):
     metadata = {"effective_date_note": note, "manual_revision_date": "2025-03-01"}
     stated = metadata_start_dates(metadata, source_as_of=date(2026, 7, 17))
     assert stated.unreadable_fields == ("effective_date_note",)
