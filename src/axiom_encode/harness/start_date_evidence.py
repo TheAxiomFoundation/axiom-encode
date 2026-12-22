@@ -288,7 +288,7 @@ def metadata_start_dates(
             dates.append((name, parsed))
     for name in STATED_DATE_NOTE_FIELDS:
         value = metadata.get(name)
-        if isinstance(value, str) and _note_prints_any_date(value):
+        if isinstance(value, str) and text_prints_any_date(value):
             unreadable.append(name)
         elif value is not None and not isinstance(value, str):
             unreadable.append(name)
@@ -703,107 +703,6 @@ _METADATA_DATE = re.compile(
 )
 
 
-# A year that is structurally part of an Act's name or of a public law
-# citation, not a stated date (#2212, review rounds 4 and 5). Exactly two forms:
-# - the year of an Act's name: a capitalized name word, "Act of" and the year
-#   ("the Railroad Retirement Act of 1974");
-# - the year of a public law citation: "Public Law 93-647 (1974)",
-#   "Pub. L. 93-647 (1974)".
-# Both word lists below only narrow the rule. ``_NO_ACT_NAME_WORD`` are words
-# that can stand capitalized before "Act of" and are no name ("Under Act of
-# 1996", "THE Act of 2008"). ``_DATING_WORD`` are words that can make the
-# citation date something ("effective on the date of enactment of the ... Act
-# of 2008", "After Act of 2008"): with one in the same sentence, the year stays
-# a stated date.
-_NO_ACT_NAME_WORD = (
-    r"(?i:an?|the|this|that|these|those|such|said|each|any|every|all|no|some|our|"
-    r"their|its|your|my|his|her|which|what|and|or|but|nor|as|by|per|under|in|of|"
-    r"on|at|to|into|from|with|within|without|for|during|via|see|also|if|when|"
-    r"while|where|amended|amending|amends|revised|added|original|new|former|"
-    r"current|same|other|another|state|federal|public|private|local|session|laws?|"
-    r"congress|section|title|chapter|part)"
-)
-_CITATION_YEARS = tuple(
-    re.compile(pattern)
-    for pattern in (
-        rf"\b(?!{_NO_ACT_NAME_WORD}\s)[A-Z][\w'\u2019-]+"
-        r"\s+Act\s+of\s+(?P<year>(?:19|20)\d{2})(?![\d\u2013/-])",
-        r"\b(?:Public\s+Law|Pub\.\s*L\.)\s+\d{1,3}-\d{1,4}\s*"
-        r"\((?P<year>(?:19|20)\d{2})\)",
-    )
-)
-_DATING_WORD = re.compile(
-    r"\b(?:effect(?:s|ive|ively)?|eff|enact\w*|pass(?:age|ed|es|ing)|became|"
-    r"becom(?:es?|ing)|signed|adopt\w*|approv\w*|since|after|afterwards?|before|"
-    r"prior|previous\w*|earlier|later|until|till|through|thru|upon|as\s+of|"
-    r"time\s+of|beg[aiu]n\w*|commenc\w*|start\w*|expir\w*|sunset\w*|"
-    r"terminat\w*|implement\w*|dates?|dated|in\s+force|operative|"
-    r"retroactiv\w*|wake\s+of|signature)\b"
-    # "From the Food and Nutrition Act of 2008 the limit is ..."
-    r"|\b(?:from|following|once|when)\s+the\s+(?:(?-i:[A-Z])[\w'\u2019-]*,?\s+(?:and\s+)?)+Act\b",
-    re.IGNORECASE,
-)
-# A sentence end that is certain: a full stop after a lower-case word of four
-# or more letters that is no abbreviation, then a capital letter. Anything
-# else (an abbreviation, a semicolon, a list item, a heading, a blank line)
-# may continue the sentence.
-_CERTAIN_SENTENCE_END = re.compile(
-    r"(?<=[a-z]{4})(?<!\bsupp)(?<!\bstat)(?<!\bsubd)(?<!\bsubch)(?<!\bpara)"
-    r"(?<!\bsect)(?<!\bsubsec)(?<!\bchap)(?<!\bappx)"
-    r"(?<!\bsecs)(?<!\bregs)(?<!\barts)(?<!\bamend)(?<!\bdept)(?<!\bapprox)\.[\"\u201d)]?\s+(?=[A-Z])"
-)
-
-
-def _sentence_around(text: str, start: int, end: int) -> str:
-    """The text around ``start``:``end`` up to the nearest certain sentence ends."""
-
-    first = 0
-    last = len(text)
-    for match in _CERTAIN_SENTENCE_END.finditer(text):
-        if match.end() <= start:
-            first = match.end()
-        elif match.start() >= end:
-            last = match.start()
-            break
-    return text[first:last]
-
-
-# A section number that looks like a year ("section 2015(d)", "section 2015 of
-# this title", "section 2024 of the Social Security Act"), in this form only:
-# "section", the number, then a subsection label without a space in front, or
-# "of this title", or "of the <Name> Act", with no blank line between the parts.
-# "section 2015" alone, "section 2015 (as amended)" and "in this section 2015"
-# stay a year.
-_SPACE = r"(?:(?!\n\s*\n)\s)+"
-_SECTION_NUMBER_YEAR = re.compile(
-    r"(?<![\w-])(?<!\b[Tt]his\s)(?<!\b[Tt]hat\s)(?<!\b[Ss]uch\s)(?<!\b[Ee]ach\s)"
-    rf"[Ss]ection{_SPACE}(?P<year>(?:19|20)\d{{2}})"
-    r"(?:\((?:[a-z]{1,2}|[A-Z]{1,2}|[ivx]+|\d{1,2})\)"
-    rf"|{_SPACE}of{_SPACE}this{_SPACE}title\b"
-    rf"|{_SPACE}of{_SPACE}the{_SPACE}[A-Z][\w'\u2019-]*,?{_SPACE}"
-    rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*),?{_SPACE}){{0,8}}?Act\b)"
-)
-
-
-def _without_citation_years(text: str) -> str:
-    """``text`` with each year that only names an Act or a public law blanked.
-
-    A year whose sentence can make the citation date something
-    (``_DATING_WORD``) is kept.
-    """
-
-    spans = {
-        match.span("year")
-        for pattern in _CITATION_YEARS
-        for match in pattern.finditer(text)
-        if not _DATING_WORD.search(_sentence_around(text, match.start(), match.end()))
-    }
-    spans |= {match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)}
-    for start, end in sorted(spans, reverse=True):
-        text = text[:start] + "#" * (end - start) + text[end:]
-    return text
-
-
 def text_prints_any_date(text: str) -> bool:
     """Whether ``text`` prints anything that reads as a calendar date or year.
 
@@ -811,21 +710,8 @@ def text_prints_any_date(text: str) -> bool:
     (:func:`metadata_text_prints_date`: one shared pattern set), and also a
     bare year and a numeric date with a two-digit year (``07-17-26``), which
     in metadata are identifiers. Such a unit text is not date-silent: it bars
-    the snapshot. A year that only names an Act or a public law (``Railroad
-    Retirement Act of 1974``, ``Public Law 93-647 (1974)``:
-    :func:`_without_citation_years`) is not read.
-    """
-
-    return _legacy_text_prints_any_date(
-        _without_citation_years(text)
-    ) or metadata_text_prints_date(text)
-
-
-def _note_prints_any_date(text: str) -> bool:
-    """:func:`text_prints_any_date` for a metadata note: every year counts.
-
-    A note such as ``Amended by the Food and Nutrition Act of 2008`` says
-    where the date of the text comes from, so its citation year bars too.
+    the snapshot. The year of an Act's name or of a public law citation is a
+    year like any other.
     """
 
     return _legacy_text_prints_any_date(text) or metadata_text_prints_date(text)

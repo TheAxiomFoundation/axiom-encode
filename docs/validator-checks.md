@@ -467,23 +467,12 @@ Known limits of the rule:
   strings a bare year is no date (`metadata_text_prints_date`), so a section
   number or an identifier does not bar the snapshot; in a metadata note every
   year counts.
-- A year that only names an Act or a public law is no year in the unit text
-  (`_without_citation_years`). Two forms count: a capitalized name word, then
-  `Act of` and the year ("the Railroad Retirement Act of 1974"), and
-  `Public Law 93-647 (1974)` or `Pub. L. 93-647 (1974)`. The year stays a
-  stated date when its sentence has a word that can date something
-  (`_DATING_WORD`: "effective on the date of enactment of the ... Act of
-  2008", 7 U.S.C. 2016(f)(3)), or when the word before `Act of` is no name
-  (`_NO_ACT_NAME_WORD`: "Under Act of 1996"). A sentence ends only at a full
-  stop after a lower-case word of four or more letters and before a capital
-  letter; a blank line, a semicolon or an abbreviation does not end it. Both
-  word lists only narrow the rule. A phrase in another sentence ("on and
-  after the effective date of this amendatory Act") is not read.
-- A section number that looks like a year is no year in the unit text in one
-  form (`_SECTION_NUMBER_YEAR`): `section`, the number, then a label without a
-  space in front (`section 2015(d)`), `of this title` or `of the <Name> Act`,
-  with no blank line between the parts. `section 2015` alone,
-  `section 2015 (as amended)` and `sections 2014 and 2015` stay years.
+- The year of an Act's name (`the Railroad Retirement Act of 1974`) or of a
+  public law citation is a stated year: it bars the snapshot of the unit text.
+  In one text the Act only names a program, in another its enactment is the
+  start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
+  2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
+  names such an Act therefore has no basis from the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
   Indiana public law number with a one- or two-digit law number
   (`P.L.9-2024`), a dotted section number that is a valid date

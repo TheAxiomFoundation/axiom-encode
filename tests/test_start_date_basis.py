@@ -2325,36 +2325,14 @@ def text_prints_date_in(text: str, value: str) -> bool:
 
 
 # --------------------------------------------------------------------------
-# A year that only names an Act or a public law (review rounds 4 and 5)
+# The year of an Act's name or a public law is a stated year (review round 6)
 # --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
-        "Payments under the Trade Act of 1974\n(f27) are exempt by federal law.",
-        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
-        "Benefits under Public Law 93-647 (1974) are excluded.",
-        "Benefits under Pub. L. 93-647 (1974) are excluded.",
-        # A dating word in another sentence, after a certain sentence end.
-        "Aid under the Housing Act of 1959 is excluded. Report a change before "
-        "the household moves.",
-        "The effective case action stays. Aid under the Housing Act of 1959 is "
-        "excluded.",
-    ],
-)
-def test_a_year_that_only_names_an_act_is_no_stated_date(text):
-    assert not sde.text_prints_any_date(text)
-    ev = evidence()
-    assert ev.snapshot_barriers(text) == ()
-    assert found(module("2026-08-01"), ev, text=text) == []
 
 
 def _bars_the_snapshot(text: str) -> None:
     assert sde.text_prints_any_date(text)
     # The bare-year reader sees it without the help of the metadata reader.
-    assert sde._legacy_text_prints_any_date(sde._without_citation_years(text))
+    assert sde._legacy_text_prints_any_date(text)
     ev = evidence()
     assert "the unit text prints a date" in ev.snapshot_barriers(text)
     assert found(module("2026-08-01"), ev, text=text) == [
@@ -2373,177 +2351,41 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
 @pytest.mark.parametrize(
     "text",
     [
-        "Effective upon enactment of the Agricultural Act of 2014, aid is excluded.",
-        "This section takes effect with the Agricultural Act of 2014.",
-        "The limit applies after the Agricultural Act of 2014 became law.",
-        "Since the Food and Nutrition Act of 2008, the limit is 130 percent.",
-        "From the Food and Nutrition Act of 2008 the limit is 130 percent.",
-        "Following the Food and Nutrition Act of 2008 the limit is 130 percent.",
-        "The limit was 130 percent until the Food and Nutrition Act of 2008.",
-        "The limit begins with the Food and Nutrition Act of 2008.",
-        "The limit applies as of the Food and Nutrition Act of 2008.",
-        "The limit was adopted in the Food and Nutrition Act of 2008.",
-        "At the time of the Food and Nutrition Act of 2008 the limit was $50.",
-        "Effective Public Law 110-246 (2008), the limit is 130 percent.",
-        "Since Public Law 110-246 (2008) the limit is 130 percent.",
-        # A doubtful sentence end counts as the same sentence.
+        # Also where the year only names the Act: no form tells the two apart.
+        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
+        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
+        "Benefits under Public Law 93-647 (1974) are excluded.",
+        "Benefits under Pub. L. 93-647 (1974) are excluded.",
+        # The Act dates the provision.
+        "This section takes effect under Subch. B of the Food and Nutrition Act of "
+        "2008.",
+        "This section takes effect under subch. B of the Food and Nutrition Act of "
+        "2008.",
+        "This rule entered into force with the Food and Nutrition Act of 2008.",
+        "By the Food and Nutrition Act of 2008, the limit is now 130 percent.",
+        "The limit applies for the first time under the Agricultural Act of 2014.",
+        "The amendments made by section 201(a) of the Tax Reform Act of 1986 apply.",
+        "From Public Law 110-246 (2008), the limit is 130 percent.",
+        "From the Agricultural Act of 2014, the limit is 130 percent.",
+        "Effective date. The amendments made by the Food and Nutrition Act of 2008 "
+        "apply.",
+        "Effective date.\u2014The amendments made by the Food and Nutrition Act of "
+        "2008 apply.",
         "Effective Date\n\nThe Food and Nutrition Act of 2008",
-        "Effective on enactment of:\n\n(A) the Agricultural Act of 2014; or",
-        "Effective under 7 U.S.C. 2011 et seq. The Food and Nutrition Act of 2008 "
-        "sets the limit.",
-        "The limit is effective; the Food and Nutrition Act of 2008 sets it.",
-        "The limit is effective; The Food and Nutrition Act of 2008 sets it.",
-        "The limit is effective: The Food and Nutrition Act of 2008 sets it.",
-        "The limit is effective. the Food and Nutrition Act of 2008 sets it.",
-        # The dating word stands after the Act.
-        "The Food and Nutrition Act of 2008 became law and set the limit.",
-        "The Food and Nutrition Act of 2008 became effective. The household applies.",
-        "Effective as in 1 Stat. The Food and Nutrition Act of 2008 sets the limit.",
-        "Effective as in supp. The Food and Nutrition Act of 2008 sets the limit.",
-        *(
-            f"Effective as in {word}. The Food and Nutrition Act of 2008 sets it."
-            for word in (
-                "subd",
-                "subch",
-                "para",
-                "sect",
-                "subsec",
-                "chap",
-                "appx",
-                "secs",
-                "regs",
-                "arts",
-                "stat",
-                "amend",
-                "dept",
-                "approx",
-            )
-        ),
-    ],
-)
-def test_an_act_year_in_a_sentence_that_can_date_something_bars(text):
-    _bars_the_snapshot(text)
-
-
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "takes effect with",
-        "is effective with",
-        "eff",
-        "was enacted by",
-        "came with the enactment of",
-        "came with the passage of",
-        "came with the law passed as",
-        "came when Congress passes",
-        "came by passing",
-        "became law with",
-        "becomes law with",
-        "is becoming law with",
-        "was signed with",
-        "was adopted with",
-        "was approved with",
-        "applies since",
-        "applies after",
-        "applied afterwards by",
-        "applied before",
-        "applied prior to",
-        "applied previously under",
-        "applied earlier than",
-        "applied later than",
-        "applied until",
-        "applied till",
-        "applied through",
-        "applied thru",
-        "applies upon",
-        "applies as of",
-        "applies at the time of",
-        "begins with",
-        "began with",
-        "commences with",
-        "starts with",
-        "expired with",
-        "sunsets with",
-        "terminated with",
-        "was implemented with",
-        "applies on the date of",
-        "is dated by",
-        "applies from",
-        "applies following",
-        "applies once",
-        "applies when",
-        "is in force with",
-        "is operative with",
-        "is retroactive to",
-        "changed in the wake of",
-        "came with the signature of",
-    ],
-)
-def test_each_dating_word_keeps_the_act_year(phrase):
-    text = f"The limit {phrase} the Food and Nutrition Act of 2008."
-    assert sde._DATING_WORD.search(text)
-    _bars_the_snapshot(text)
-
-
-@pytest.mark.parametrize(
-    "word",
-    "A An The This That These Those Such Said Each Any Every All No Some Our "
-    "Their Its Your My His Her Which What And Or But Nor As By Per Under In Of On "
-    "At To Into From With Within Without For Since After Before Until Till Upon "
-    "Through During Via See Also If When While Where Amended Amending Amends "
-    "Revised Enacted Enacting Effective Added Passed Original New Prior Former "
-    "Current Same Other Another State Federal Public Private Local Session Law "
-    "Laws Congress Section Title Chapter Part".split(),
-)
-def test_a_word_that_is_no_name_before_act_of_keeps_the_year(word):
-    for form in (word, word.upper()):
-        text = f"{form} Act of 2008 sets the limit."
-        assert sde._without_citation_years(text) == text
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "The exclusion is effective 1974.",
-        "Beginning in fiscal year 2008, the exclusion applies.",
-        "The Railroad Retirement Act of 1974 was amended in 2008 to add the exclusion.",
-        "Aid under the Railroad Retirement Act of 1974 paid in October 2008 counts.",
-        "This applies to aid under the Social Security Act paid in 2008.",
-        "In 2008 aid under the Railroad Retirement Act of 1974 was excluded.",
-        "Payments made in 2015 under this section are excluded.",
-        "Under Public Law 110-246, signed in 2008, the exclusion applies.",
-        "Under Public Law 110-246, of 2008, the exclusion applies.",
-        # No name word in front of "Act of".
+        "It applies upon enactment! The Food and Nutrition Act of 2008 sets it.",
+        "It applies upon enactment? The Food and Nutrition Act of 2008 sets it.",
+        # No Act name.
+        "Following Act of 1996, the limit is $50.",
+        "October Act of 2008 sets the limit.",
         "As amended by an act of 2008, the exclusion applies.",
-        "As Amended By An Act of 2008, the exclusion applies.",
-        "The Act of 2008 added the exclusion.",
-        "THE Act of 2008 added the exclusion.",
-        "AN Act of 2008 added the exclusion.",
-        "Under Act of 1996 the limit is $50.",
-        "By Act of 1996, the limit is $50.",
-        "Per Act of 1996 the limit is $50.",
-        "As Amended Act of 2008.",
-        "Our Act of 2008 set the limit.",
-        "State Act of 2008 set the limit.",
-        "An amendatory Act of 2008 set the limit.",
-        "Social Security. Act of 2008",
-        "Section 5, Act of 2008.",
-        # A year that stands near an Act's name but is not its "Act of" year.
-        "The 2008 Food Act sets the limit.",
-        "The Fiscal Year 2008 Appropriations Act sets the limit.",
-        "The Food Act Amendments of 2008 set the limit.",
-        "The limits in sections 1014 and 2015 of this title apply.",
-        "The Food Act, 2008 sets the limit.",
-        "The Food Act (2008) sets the limit.",
-        "Aid under the Retirement Act of 1974 and 1980 is excluded.",
-        "Aid under the Retirement Act of 1974, 1980 is excluded.",
-        "The Standards of 2008 set the limit.",
-        "The limit (2008) is $50.",
-        "The limit (in 2008) is $50.",
-        "The limit in 2008 (as revised) is $50.",
+        # Another year, or a range, beside the Act's name.
+        "The Budget Act of 2024\u20132025 amounts apply.",
+        "The Budget Act of 2024 (October 1) sets the limit.",
+        "The Budget Act of 2024, 1 October, sets the limit.",
+        "The Railroad Retirement Act of 1974 was amended in 2008 to add the exclusion.",
     ],
 )
-def test_a_year_that_is_not_an_act_name_year_bars_the_snapshot(text):
+def test_an_act_or_public_law_year_bars_the_snapshot(text):
     _bars_the_snapshot(text)
 
 
@@ -2566,60 +2408,3 @@ def test_a_date_or_citation_year_in_a_metadata_note_dates_the_text(note):
     ev = evidence(stated_metadata=stated)
     assert found(module("2025-03-01"), ev) == [(WITHOUT, "2025-03-01")]
     assert [check for check, _ in found(module("2026-08-01"), ev)] == [SNAPSHOT_CHECK]
-
-
-# --------------------------------------------------------------------------
-# A section number that looks like a year (approved in this form only)
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "A household disqualified under section 2015(d) is excluded.",
-        "A household disqualified under section\n2015(d)(1) of this title is excluded.",
-        "Section 2020(e)(6) does not apply.",
-        "The allotment under section 2017 of this title is excluded.",
-        "Aid under section 2024 of the Social Security Act is excluded.",
-        "Aid under section 2024 of the Food, Conservation, and Energy Act is excluded.",
-    ],
-)
-def test_a_section_number_is_no_stated_year(text):
-    assert not sde.text_prints_any_date(text)
-    assert found(module("2026-08-01"), evidence(), text=text) == []
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "The limit applies in 2015, the first year.",
-        "The limit applies in fiscal year 2015.",
-        "The limit applies in fiscal year 2015(d).",
-        "The limit applies in 2015(d).",
-        "The limit of 2015 (as amended) applies.",
-        "The limit of October 2015 applies.",
-        "Under this section October 2015(d) aid is excluded.",
-        "Under section 2015 October aid is excluded.",
-        "The limit is in section 2015",
-        "The limit is in section 2015.",
-        "The limit is in section 2015, as amended.",
-        "The limit in section 2015 (as amended) applies.",
-        "The limit in section 2024 (COLA) applies.",
-        "The limit in section 2024(COLA) applies.",
-        "The limit in section 2026 (beginning in January) applies.",
-        "The limit in section 2015 (d) applies.",
-        "The limit in section 2015 of the plan applies.",
-        "The limit in section 2015 of the Act applies.",
-        "The limit in section 2015 of that title applies.",
-        "The limit in this section 2015(d) applies.",
-        "Under this section\n\n2015(d) The limit applies.",
-        "As stated in the section\n\n2015 of this title",
-        "As stated in section 2015\n\nof this title",
-        "The limits in sections 2014 and 2015 of this title apply.",
-        "The limit in subsection 2015(d) applies.",
-        "The limit in paragraph 2015(d) applies.",
-        "Aid under section 2015(d) paid in 2008 is excluded.",
-    ],
-)
-def test_a_year_that_is_no_tight_section_number_bars_the_snapshot(text):
-    _bars_the_snapshot(text)
