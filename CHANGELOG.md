@@ -1,3 +1,7 @@
+## 0.2.2496
+
+- Make the contributor dry run read the queue without claiming (#2780)
+
 ## 0.2.2495
 
 - Release form codes, clock ranges, worksheet references and letterheads from numeric recall by structure (#2775)
