@@ -2272,6 +2272,9 @@ _MECHANICAL_METADATA_KEYS = {
     "content_type",
     "download_url",
     "file_size",
+    # Offsets into the stored body, for the completeness check only.
+    "publisher_spans",
+    "publisher_spans_refused",
     "sha256",
 }
 

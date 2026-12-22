@@ -156,12 +156,14 @@ def test_other_jurisdictions_ignore_publisher_spans(tmp_path):
     assert _views(BODY, path, marks) == _views(BODY, path)
 
 
+@pytest.mark.parametrize("parent_marked", [True, False])
 @pytest.mark.parametrize("reason", ["slice", "composed"])
-def test_refuse_uncertain_origins(tmp_path, caplog, reason):
+def test_refuse_uncertain_origins(tmp_path, caplog, reason, parent_marked):
+    # The refusal is logged even when the selected row itself has no list.
     child = "(a) Keep 73 tokens."
     start = len("Sample ") if reason == "slice" else 0
     metadata = {"publisher_spans": [[start, start + len(child), "citation"]]}
-    parent = {"citation_path": NZ, "metadata": metadata}
+    parent = {"citation_path": NZ, "metadata": metadata if parent_marked else {}}
     if reason == "slice":
         # The resolver selects the second copy, while a text search finds the first.
         parent["body"] = f"Sample {child}\n{child}"
@@ -170,7 +172,7 @@ def test_refuse_uncertain_origins(tmp_path, caplog, reason):
     else:
         rows = [
             parent,
-            {"citation_path": NZ + "/a", "body": child},
+            {"citation_path": NZ + "/a", "body": child, "metadata": metadata},
             {"citation_path": NZ + "/b", "body": "Keep 84 tokens."},
         ]
         path = NZ
