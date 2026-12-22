@@ -20,13 +20,17 @@ hold, and in every other case it stays:
   the source;
 - for a ``staff_duty``, code also finds the sentence of the duty in the module,
   in its summary or in one proof excerpt, so that the duty is kept. The quote
-  must be a whole sentence of one paragraph, so that it cannot leave out a
-  consequence that the same sentence states;
+  must be a whole sentence as far as its marks show, because the rest of a
+  sentence can state a consequence;
 - the third read finds no case, neither for a reason nor for anything else in
   the module, in which the module gives a wrong value.
 
 Two readings of the source, a doubt, a missing entry, an unreadable reply and a
 failed call all leave the refusal as it is.
+
+The reviewer's non-blocking notes are no reasons for the refusal, so the two
+reads do not judge them; the third read gets them as places to look. What the
+reviewer wrote only in its ``reasoning`` reaches no read.
 
 :data:`REVIEW_SECOND_READ` is the one switch. ``off`` makes no call. ``report``
 makes the calls and records the outcome beside the verdict; no verdict, gate or
@@ -55,6 +59,8 @@ from typing import TYPE_CHECKING, Any, Final
 
 import yaml
 
+from .candidate_review_record import SEVERITY_NON_BLOCKING, parse_issue_text
+from .encode_timing import PHASE_REVIEW_MODEL_CALL, timed_phase
 from .generalist_review_chunks import MAX_PROMPT_BYTES
 from .generalist_review_record import review_saw_every_text
 from .review_value_evidence import SCORE_ISSUE_PREFIX, blocking_issue_texts
@@ -95,13 +101,20 @@ _VERDICTS: Final = frozenset({WRONG, STAFF_DUTY, RIGHT, TWO_READINGS, UNCLEAR})
 _RESULTS: Final = frozenset({CASE, TWO_READINGS, NONE})
 _MIN_QUOTE_WORDS: Final = 4
 _PARAGRAPH_BREAK: Final = re.compile(r"\n[^\S\n]*\n\s*")
-# What can stand before a sentence: the start of its paragraph with or without
-# a list mark, a bullet, or the end of another sentence. The mark after a
-# single letter is an abbreviation, not an end.
-_BEFORE_SENTENCE: Final = re.compile(
-    r"(?:(?:^|\n)(?:\(?\w{1,4}[.)])?|\u2022|(?<!\b[A-Za-z])[.!?][\"\u201d\u2019')]*) ?\Z"
+_CLOSERS: Final = r"[\"\u201d\u2019')]*"
+# The end of a sentence: a mark after a word in small letters, a word of three
+# or more capitals, a bracket or a year. A mark after a short word that a name
+# or a number can follow, a single letter or another digit may stand inside it.
+_SENTENCE_END: Final = re.compile(
+    rf"(?:[a-z\u201d\u2019)]|\b[A-Z]{{3,}}|\b(?:19|20)\d\d)(?<!\b[a-z])[.!?]{_CLOSERS}\Z"
 )
-_SENTENCE_END: Final = re.compile(r"(?<!\b[A-Za-z])[.!?][\"\u201d\u2019')]*\Z")
+_ABBREVIATION: Final = re.compile(
+    r"\b(?:no|nos|sec|secs|dept|div|mr|mrs|ms|dr|st|pt|pts|art|vol|ch|par|para|fig"
+    r"|app|reg|regs|subch|subsec|approx|inc|co|corp|etc|vs|cf|ex|incl)\.\Z",
+    re.IGNORECASE,
+)
+# A heading ends without a mark, in a word with a capital, a number or a bracket.
+_HEADING_END: Final = re.compile(r"(?:\A|\s)\(?[A-Z0-9][^\s:;,]*\Z")
 _REASON_KEYS: Final = frozenset(
     {"issue", "verdict", "source_quotes", "duty_quote", "why"}
 )
@@ -119,9 +132,9 @@ Give each reason one `verdict`:
 - "staff_duty": the reason says only that an act of the agency or of a worker is not computed, such as to verify, document, notify, refer or send a form, and no amount, eligibility, status or other result of a person or household changes when the act is done or left out. If the source gives the act, or its absence, a consequence for a person or household, the verdict is "right".
 - "wrong": the reviewer misread the source or the module, or asks for something that the source does not state.
 - "two_readings": the source can fairly be read as the reviewer reads it and also as the module reads it.
-- "unclear": you cannot tell, or it depends on a module or a text that is not shown.
+- "unclear": you cannot tell, or it depends on a module, a text or a convention of RuleSpec that is not shown.
 
-When you doubt between "wrong" and another verdict, do not say "wrong". Trace the formula before you judge a reason about it.
+When you doubt between "wrong" or "staff_duty" and another verdict, give the other one. To compute, prorate, choose or change an amount, to approve, deny, open or close a case, and to count or leave out income, a resource or a person is never a "staff_duty". Trace the formula before you judge a reason about it.
 
 - `source_quotes`: one or more passages of the source that decide the verdict, each copied exactly and without an ellipsis, at least four words long. When the reason asks for something that the source does not state, quote the passage it is about.
 - `duty_quote`: for "staff_duty" the sentence of the source that states the act, copied exactly; else null.
@@ -139,9 +152,9 @@ Work in this order. First read the source and note, for yourself, each condition
 - "two_readings" if the wording of the source leaves open whether the statement or the module is correct.
 - "staff_duty" if the only thing that is missing is work of the office or its staff, and the source ties no change of a benefit, an eligibility, a status, a deadline for the household or any other result to that work being done, late or left out.
 - "wrong" if the source and the module, read exactly, do not support the statement.
-- "unclear" if what is shown does not settle it.
+- "unclear" if what is shown does not settle it, also when it rests on a convention for writing such modules and not on the source.
 
-"wrong" needs the most certainty of the five. An input is enough for a fact that this source takes as given. When this source itself states how the fact is worked out, and the module only takes the result as an input, a rule of the source is missing and the statement that says so is "right". A fact that no input and no rule carries is missing.
+"wrong" and "staff_duty" need the most certainty; use one of the others when you hesitate. Work that decides or changes an amount, an eligibility, who counts or what counts is not "staff_duty". An input is enough for a fact that this source takes as given. When this source itself states how the fact is worked out, and the module only takes the result as an input, a rule of the source is missing and the statement that says so is "right". A fact that no input and no rule carries is missing.
 
 `source_quotes` lists the passages of the source on which you rest the verdict: exact copies of at least four words each, never shortened with an ellipsis, and never empty. `duty_quote` is the exact source sentence with the work of the staff when the verdict is "staff_duty", and null otherwise. `why` is one or two sentences.
 
@@ -157,7 +170,7 @@ For each reason look for the strongest concrete case: a realistic person, househ
 
 When this source states how a fact is worked out and the module only takes the result as an input, that is a case: say which rule of the source nobody applies. Otherwise a case that needs an input set falsely, or a combination of inputs that the source makes impossible, is no case. An act of the agency or its staff that the module does not compute is no case, unless the source ties a result of a person or household to it.
 
-Then read every formula of the module against the source once more, and answer the same question in `other` for a fault that no reason names. For `other` only, a period in which the module gives no value because all its rules start later is no case, unless the source text itself states an earlier start.
+Then look for a fault that no reason names, and answer the same question for it in `other`. Go through the source sentence by sentence. For each condition, exception, number, comparison, date and consequence, and for each single item of every list, find the place in a formula that carries it, and check its direction and its bound. A word that stands in the source beside a similar one is an item of its own. The reviewer's notes, when there are any, are places to look; they are not reasons. For `other` only, a period in which the module gives no value because all its rules start later is no case, unless the source text itself states an earlier start.
 
 `case` describes the case in one to four sentences, with the value of the module, the value of the source and the source words that require it. It is null when, and only when, the result is "none".
 
@@ -168,28 +181,53 @@ Your whole reply must be exactly one JSON object of this form, with one entry fo
 """
 
 
+# Which wording a record comes from; the digest of a whole prompt names a unit.
+PROMPTS_SHA256: Final = hashlib.sha256(
+    "\0".join(
+        (READ_REASONS_PROMPT, READ_SOURCE_PROMPT, _REPLY_SHAPE, ADVERSARY_PROMPT)
+    ).encode("utf-8")
+).hexdigest()
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _sections(
-    *, module: str, test: str | None, source: str, reasons: Sequence[str]
+    *,
+    module: str,
+    test: str | None,
+    source: str,
+    reasons: Sequence[str],
+    notes: Sequence[str],
 ) -> dict[str, str]:
     # One line for each reason: a list inside a reason must not add a number.
     numbered = "\n".join(
-        f"{number}. {' '.join(reason.split())}"
-        for number, reason in enumerate(reasons, 1)
+        f"{number}. {_plain(reason)}" for number, reason in enumerate(reasons, 1)
     )
+    noted = "\n".join(f"- {_plain(note)}" for note in notes)
     return {
         "reasons": f"## Numbered reasons\n\n{numbered}\n",
         "source": f"## Source\n\n{source.strip()}\n",
         "module": f"## Module\n\n{module.rstrip()}\n",
         "test": "" if test is None else f"## Companion tests\n\n{test.rstrip()}\n",
+        "notes": f"## Notes of the reviewer\n\n{noted}\n" if noted else "",
     }
 
 
 def build_prompts(
-    *, module: str, test: str | None, source: str, reasons: Sequence[str]
+    *,
+    module: str,
+    test: str | None,
+    source: str,
+    reasons: Sequence[str],
+    notes: Sequence[str] = (),
 ) -> dict[str, str]:
     """The prompt of each read. Every prompt shows every text whole."""
 
-    part = _sections(module=module, test=test, source=source, reasons=reasons)
+    part = _sections(
+        module=module, test=test, source=source, reasons=reasons, notes=notes
+    )
 
     def joined(*names: str) -> str:
         return "\n".join(part[name] for name in names if part[name])
@@ -204,7 +242,8 @@ def build_prompts(
             f"{joined('source', 'module', 'test', 'reasons')}"
         ),
         READ_ADVERSARY: (
-            f"{ADVERSARY_PROMPT}---\n\n{joined('source', 'module', 'test', 'reasons')}"
+            f"{ADVERSARY_PROMPT}---\n\n"
+            f"{joined('source', 'module', 'test', 'reasons', 'notes')}"
         ),
     }
 
@@ -276,10 +315,6 @@ def read_adversary(
     return entries, other
 
 
-def _plain(text: str) -> str:
-    return " ".join(text.split())
-
-
 def _spans(text: str, quote: str) -> list[tuple[int, int]]:
     """Where the text has these words, in one piece and as whole words.
 
@@ -295,24 +330,36 @@ def _spans(text: str, quote: str) -> list[tuple[int, int]]:
     ]
 
 
+def _ends_a_sentence(text: str) -> bool:
+    return bool(_SENTENCE_END.search(text)) and not _ABBREVIATION.search(text)
+
+
 def _states_a_sentence(source: str, quote: str) -> bool:
-    """Whether the quote is a whole sentence, or paragraph, of the source.
+    """Whether the quote is a whole sentence of the source, as its marks show.
 
     Four words of a duty prove nothing about the rest of its sentence, which
-    can state a consequence. ``source`` keeps its line breaks here.
+    can state a consequence. ``source`` keeps its line breaks here. An item of
+    a list is not a sentence: what it means can stand in the words before it.
     """
 
-    text = "\n".join(_plain(part) for part in _PARAGRAPH_BREAK.split(source))
+    text = "\n".join(_plain(part) for part in _PARAGRAPH_BREAK.split(source.strip()))
     for start, end in _spans(text, quote):
-        if not _BEFORE_SENTENCE.search(text[:start]):
-            continue
         # The quote may leave out the mark that ends its sentence.
-        mark = re.match(r"[.!?][\"\u201d\u2019')]*", text[end:])
+        mark = re.match(rf"[.!?]{_CLOSERS}", text[end:])
         end += mark.end() if mark else 0
-        rest = text[end:]
-        if re.match(r"\s*[a-z]", rest) or text[end - 1] == ":":
-            continue
-        if rest[:1] in ("", "\n") or _SENTENCE_END.search(text[:end]):
+        before, rest = text[:start].rstrip(" "), text[end:]
+        paragraph = before.endswith("\n")
+        before = before.rstrip("\n")
+        if (
+            text[start].isupper()
+            and (
+                not before
+                or _ends_a_sentence(before)
+                or (paragraph and _HEADING_END.search(before.split("\n")[-1]))
+            )
+            and _ends_a_sentence(text[:end])
+            and not re.match(r"\S|\s*[a-z]", rest.replace("\n", " ", 1))
+        ):
             return True
     return False
 
@@ -449,17 +496,24 @@ def _call(prompt: str, *, cwd: Path) -> tuple[str, int]:
     )
 
 
+@timed_phase(PHASE_REVIEW_MODEL_CALL)
 def _collect(
     reasons: list[str],
     *,
     module: str,
     test: str | None,
     source: str,
+    notes: Sequence[str],
     review_stays: Sequence[str],
     cwd: Path,
 ) -> dict[str, Any]:
-    prompts = build_prompts(module=module, test=test, source=source, reasons=reasons)
+    prompts = build_prompts(
+        module=module, test=test, source=source, reasons=reasons, notes=notes
+    )
     call: dict[str, Any] = {
+        "model": MODEL,
+        "effort": EFFORT,
+        "prompts_sha256": PROMPTS_SHA256,
         "blocking_issue_count": len(reasons),
         "prompt_sha256": {
             name: hashlib.sha256(prompt.encode("utf-8")).hexdigest()
@@ -539,6 +593,11 @@ def collect_review_second_read(
             module=rules_file.read_text(encoding="utf-8"),
             test=test_file.read_text(encoding="utf-8") if test_file.exists() else None,
             source=source_text,
+            notes=[
+                text
+                for _call_mark, severity, text in map(parse_issue_text, review.issues)
+                if severity == SEVERITY_NON_BLOCKING
+            ],
             review_stays=_review_stays(review, other_evidence=other_evidence),
             cwd=pipeline.policy_repo_path,
         )
@@ -573,6 +632,9 @@ def run_log_attrs(report: object) -> dict[str, Any]:
         "would_release",
         "stays",
         "adversary_other",
+        "model",
+        "effort",
+        "prompts_sha256",
         "prompt_sha256",
         "reasons",
     )

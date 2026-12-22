@@ -25,11 +25,13 @@ from axiom_encode.generalist_review_record import (
     review_requirement_refusal,
     review_saw_every_text,
 )
-from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness import evals, validator_pipeline
 from axiom_encode.harness.evals import GENERALIST_REVIEW_EVIDENCE_ATTR
+from axiom_encode.harness.policyengine_runtime import PolicyEngineRuntime
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log_export import _gate_events_from_metrics
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.test_evals import _test_policyengine_runtime
 from tests.test_generalist_review_record import (
     APPLIED,
     PROMPT_SHA,
@@ -42,7 +44,9 @@ from tests.test_review_value_evidence import _evaluate
 SOURCE = """1. Deduction. A blind person deducts $50 from
 earned income. No other person takes this deduction.
 
-2. The worker must record the deduction in the case file. If the worker does
+RECORDS
+
+The worker must record the deduction in the case file. If the worker does
 not send the notice, the household keeps its benefit.
 """
 DUTY = "The worker must record the deduction in the case file."
@@ -232,6 +236,48 @@ def test_a_duty_must_be_in_the_source_and_in_the_module(duty, code):
             "The worker must send to the household:",
         ),
         ("See Part A. Office staff send the notice.", "Office staff send the notice."),
+        # What an item of a list means can stand in the words before it.
+        (
+            "The household is ineligible unless:\n\n(a) the worker sends the notice.",
+            "the worker sends the notice.",
+        ),
+        (
+            "The household is ineligible unless: 1. The worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        (
+            "The household is ineligible unless:\n\nThe worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        (
+            "The household is ineligible unless\n\nThe worker sends the notice.",
+            "The worker sends the notice.",
+        ),
+        ("Send the notice today;\n\n(b) Wait for it.", "Send the notice today;"),
+        (
+            "The worker must send the notice within\n\n10 days or the case closes.",
+            "The worker must send the notice within",
+        ),
+        (
+            "The worker must verify income under Sec. 273.2 or the case is closed.",
+            "The worker must verify income under Sec.",
+        ),
+        (
+            "The worker must send Form No. 12 or the household loses its benefit.",
+            "The worker must send Form No.",
+        ),
+        (
+            "The worker must act under Section 273.2 or the household is ineligible.",
+            "The worker must act under Section 273",
+        ),
+        (
+            "The case closes unless Ms. Smith the worker sends the notice.",
+            "Smith the worker sends the notice.",
+        ),
+        (
+            "The case closes unless\n\nthe worker sends the notice today.",
+            "the worker sends the notice today.",
+        ),
     ],
 )
 def test_a_piece_of_a_sentence_is_no_duty(source, duty):
@@ -248,16 +294,17 @@ def test_a_piece_of_a_sentence_is_no_duty(source, duty):
         ("It is so. The worker must send it. Then", "The worker must send it."),
         ("It is so. The worker must send it. Then", "The worker must send it"),
         (
-            "Do this:\n\n(a) Send the notice today;\n\n(b) Wait",
-            "Send the notice today;",
+            "2. Notices (7 CFR 273.13)\n\nThe worker must send it in EBT.\n\nThen",
+            "The worker must send it in EBT.",
         ),
+        ("It began in 2024.\n\nThe worker must send it.", "The worker must send it."),
         (
             "He said \u201cno.\u201d The worker must send it.",
             "The worker must send it.",
         ),
     ],
 )
-def test_a_whole_sentence_or_item_is_a_duty(source, duty):
+def test_a_whole_sentence_is_a_duty(source, duty):
     assert second._states_a_sentence(source, duty) is True
 
 
@@ -418,6 +465,12 @@ def test_each_read_has_its_own_prompt_and_sees_every_text_whole():
             assert text in prompt
         # A list inside a reason must not add a number.
         assert "1. one 2. two\n2. three\n" in prompt
+    assert "## Notes of the reviewer" not in "".join(prompts.values())
+    noted = second.build_prompts(
+        module="m", test=None, source="s", reasons=["r"], notes=["one\n- two"]
+    )
+    assert noted["adversary"].endswith("## Notes of the reviewer\n\n- one - two\n")
+    assert "Notes" not in noted["read_reasons"] + noted["read_source"]
     openings = {prompt.split("---")[0] for prompt in prompts.values()}
     assert len(openings) == 3
     without = second.build_prompts(module="m", test=None, source="s", reasons=["r"])
@@ -598,10 +651,13 @@ def test_three_separate_calls_go_to_claude_only(module_file):
         assert options["effort"] == "high"
         # No reply of one read is in the prompt of another.
         assert "Because the source says so." not in prompt
-        assert "A name is long." not in prompt
+        # A note is no reason: only the read that looks for faults gets it.
+        assert ("A name is long." in prompt) is (prompt == calls[2][0])
     assert report["status"] == "collected"
     assert report["would_release"] is True
     assert report["blocking_issue_count"] == 2
+    assert (report["model"], report["effort"]) == ("opus", "high")
+    assert report["prompts_sha256"] == second.PROMPTS_SHA256
     assert report["prompt_sha256"] == {
         name: hashlib.sha256(prompt.encode()).hexdigest()
         for name, (prompt, _options) in zip(
@@ -827,6 +883,35 @@ def test_a_report_changes_no_verdict_and_no_persisted_shape(
     assert "words of a reply" not in str(event)
 
 
+@pytest.mark.parametrize("evidence", ["advisory", "oracle"])
+def test_the_collection_is_told_of_evidence_beside_the_texts(
+    tmp_path, monkeypatch, evidence
+):
+    monkeypatch.setattr(second, "REVIEW_SECOND_READ", second.MODE_REPORT)
+    seen = []
+
+    def collect(*_args, other_evidence, **_options):
+        seen.append(other_evidence)
+
+    monkeypatch.setattr(second, "collect_review_second_read", collect)
+    if evidence == "advisory":
+        monkeypatch.setattr(evals, "advisory_review_context", lambda *_a, **_k: "Text.")
+        _evaluate(tmp_path, _refusal())
+    else:
+        oracle = ValidationResult("policyengine", passed=False, score=0.2)
+        with (
+            patch.object(ValidatorPipeline, "_run_policyengine", return_value=oracle),
+            patch.object(PolicyEngineRuntime, "assert_matches_rulespec_root"),
+        ):
+            _evaluate(
+                tmp_path,
+                _refusal(),
+                oracle="policyengine",
+                policyengine_runtime=_test_policyengine_runtime(),
+            )
+    assert seen == [True]
+
+
 @pytest.mark.parametrize(
     ("report", "released"),
     [
@@ -893,5 +978,5 @@ def test_the_signed_review_record_keeps_a_released_refusal(
     assert status() == ("failed", False)
     # In the other positions the record reads the metric, as before.
     monkeypatch.setattr(second, "REVIEW_SECOND_READ", second.MODE_REPORT)
-    if explicit and score > 7:
-        assert status() == ("passed", True)
+    passes = explicit and score > 7
+    assert status() == (("passed", True) if passes else ("unavailable", False))
