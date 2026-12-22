@@ -1,3 +1,7 @@
+## 0.2.2500
+
+- Admit a proven waiver restate when the held main verifier moves (#2794)
+
 ## 0.2.2499
 
 - Verify a landed migration receipt in the tree in which it landed (#2784)
