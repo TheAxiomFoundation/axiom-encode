@@ -138,8 +138,19 @@ def test_page():
 @pytest.mark.parametrize(
     "expression", [COUNT + " >= 1", "0 < " + COUNT, "1 <= " + COUNT]
 )
-def test_judgment(expression):
-    assert BOUNDARY not in checks(formula=EXPORT, expression=expression)
+def test_count_spelling(expression):
+    assert BOUNDARY not in checks(expression=expression)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " Guidance has no force of law, unless a statute expressly says so.",
+        " No other amount applies. The U.S. rule stands, except as noted.",
+    ],
+)
+def test_exception_language_in_another_sentence(tail):
+    assert BOUNDARY not in checks(source=PAGE + tail)
 
 
 @pytest.mark.parametrize(
@@ -167,10 +178,11 @@ def test_judgment(expression):
         dict(start="2027-01-01"),
         dict(predicate="member_receives_cash_aid >= 1", yes=(2,), no=(0,)),
         dict(formula=f"not {EXPORT}"),
+        dict(formula=EXPORT),
         dict(formula=f"if {EXPORT}: 4750 else: low"),
         dict(formula=f"if {EXPORT} and true: high else: low"),
     ],
-    ids="swap excerpts both-high both-low proof hash imports gt ge eq len joined input period two empty direct same override future predicate negated literal conjunction".split(),
+    ids="swap excerpts both-high both-low proof hash imports gt ge eq len joined input period two empty direct same override future predicate negated judgment literal conjunction".split(),
 )
 def test_refused(change):
     assert BOUNDARY in checks(**change)
@@ -183,13 +195,62 @@ def test_refused(change):
         "at least two",
         "no more than one",
         "unless at least one",
+        "without at least one",
+        "at least one month and a",
+        "at least one vehicle and a",
         "at least one member and one",
     ],
 )
 def test_source(phrase):
     first = FIRST.replace("at least one", phrase)
+    assert first != FIRST
     assert BOUNDARY in checks(
-        source=PAGE.replace(FIRST, first), formula=EXPORT, excerpts=(first, OTHER)
+        source=PAGE.replace(FIRST, first), excerpts=(first, OTHER)
+    )
+
+
+@pytest.mark.parametrize(
+    "lead", ["Except as noted, ", "This does not apply in the U.S. Virgin Islands; "]
+)
+def test_exception_language_in_the_same_sentence(lead):
+    assert BOUNDARY in checks(source=lead + PAGE)
+
+
+LABEL = FIRST.removesuffix(" $4,750")
+PROSE = f"The limit is $4,750 for {LABEL}, and $3,000 for all others."
+AMOUNT_FIRST = (
+    f"Maximum Amount Household Type $4,750 {LABEL} $3,000 All other households"
+)
+OTHER_FIRST = f"Household Type Maximum Amount {OTHER} {FIRST}"
+
+
+@pytest.mark.parametrize(
+    "source, high, low",
+    [
+        (PROSE, "The limit is $4,750", f"{LABEL}, and $3,000"),
+        (AMOUNT_FIRST, "Household Type $4,750", f"{LABEL} $3,000"),
+        (OTHER_FIRST, "$4,750", f"$3,000 {LABEL}"),
+    ],
+    ids=["prose", "amount before label", "other row first"],
+)
+def test_swapped_amounts(source, high, low):
+    """The excerpts look like rows, but the text gives the two the other way."""
+
+    assert high in source and low in source and LABEL != FIRST
+    assert BOUNDARY in checks(
+        source=source,
+        excerpts=(high, low),
+        formula=f"if {EXPORT}: low else: high",
+        reverse=True,
+    )
+
+
+def test_a_later_amount_is_not_the_other_row():
+    source = f"{PAGE} The reporting threshold is $150."
+    assert BOUNDARY not in checks(source=source)
+    assert BOUNDARY in checks(
+        source=source.replace(OTHER, "All other households $2,500 Homes $3,000"),
+        excerpts=(FIRST, "Homes $3,000"),
     )
 
 
@@ -205,7 +266,7 @@ def test_bare_one_has_no_interval():
     interval, polarity = sc._source_interval_and_polarity_for_boundary(
         branch, next(iter(extract(text))), extract_numeric_occurrences=extract
     )
-    assert not eligible(1, interval, polarity, True, text)
+    assert not eligible(1, interval, polarity, True, text, 0)
 
 
 def test_member_predicate():

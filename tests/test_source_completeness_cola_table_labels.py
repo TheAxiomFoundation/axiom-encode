@@ -339,11 +339,63 @@ def test_household_size_range_row_does_not_exempt_the_next_row():
     assert _formula_branches(source_text)
 
 
-@pytest.mark.parametrize("other", ("Income 1 – 2 $25", "Income 1 – 2 $25 – $5"))
+@pytest.mark.parametrize(
+    "other",
+    (
+        "Income 1 – 2 $25",
+        "Income 1 – 2 $25 – $5",
+        # A clause can start or end next to the label, whatever stands there.
+        "Income;1 – 2 $25",
+        "Income (1 – 2 $25)",
+        "Income:1 – 2 $25 + 3",
+        "Income 1\n– 2 $25",
+        "Income 1 – 2 $25 $36",
+        "Income 1 – 2",
+        # A stated conversion between the two numbers is blanked before the
+        # arithmetic is read, so the rest would stand there as the label.
+        "Pay equals 1 – converted rate is 30 2 $25 per month",
+        "Pay equals 1 – 5 plus 2 $25",
+    ),
+)
 def test_household_size_range_row_outside_a_table_proves_nothing(other):
-    source_text = f"Household Size Guam 1 – 2 $25{DISCLAIMER} {other}"
-    assert _label_dashes(source_text) == []
-    assert _formula_branches(source_text)
+    for dash in "–-":
+        table = f"Household Size Guam 1 {dash} 2 $25{DISCLAIMER}"
+        assert _label_dashes(table)
+        beside = other.replace("–", dash)
+        for source_text in (f"{table} {beside}", f"{beside}. {table}"):
+            assert _label_dashes(source_text) == []
+            assert _formula_branches(source_text)
+
+
+@pytest.mark.parametrize(
+    ("beside", "proven"),
+    (
+        ("Line 1 – total", False),
+        ("Line 1 –total", False),
+        ("Total – 2 cards", False),
+        ("Total –\n2 cards", False),
+        # Another number stands beside the dash.
+        ("Fiscal years 2021 – 2027", True),
+        ("Line 3 – total – 25 cards", True),
+        ("Sizes 1-2", True),
+        # The 2024 memo prints this header under the table of minimum allotments.
+        ("Standard Deductions Area Household Size 1 -2 3 4 5 6+", True),
+        ("Line 1 -25 cards", False),
+        # Only a dash with space on both sides can become the label.
+        ("Line 1– total –2", True),
+    ),
+)
+def test_a_label_number_beside_another_spaced_dash_proves_nothing(beside, proven):
+    source_text = f"{beside}. Household Size Guam 1 – 2 $25"
+    assert bool(_label_dashes(source_text)) is proven
+
+
+def test_household_size_range_label_is_masked_as_whole_numbers_only():
+    with sc._proven_household_size_row_scope("Household Size Guam 1 – 2 $25"):
+        for text in ("1 – 2 $25", "1 – 2", "1 – 2 $25.50"):
+            assert sc._proven_household_size_row_dash_spans(text) == [(2, 3)]
+        for text in ("$1 – 2 $25", "3.1 – 2 $25", "(1 – 2 $25", "1 – 25", "1 – 3 $25"):
+            assert sc._proven_household_size_row_dash_spans(text) == []
 
 
 def test_household_size_range_row_is_proven_by_the_whole_unit_only():
@@ -352,15 +404,29 @@ def test_household_size_range_row_is_proven_by_the_whole_unit_only():
     with sc._proven_household_size_row_scope(MINIMUM_ALLOTMENT_TABLE + DISCLAIMER):
         assert not sc._has_substantive_arithmetic_expression(clause)
         assert not sc._has_substantive_arithmetic_expression(MINIMUM_ALLOTMENT_TABLE)
-        # Part of the row is not the proven row.
-        assert sc._has_substantive_arithmetic_expression("Hawaii 1 – 2 $25 $36")
+        # A proof excerpt can quote part of the row, or the label alone.
+        for excerpt in ("Hawaii 1 – 2 $25 $36", "(Rural 2) Hawaii 1 – 2", "1 – 2 $25"):
+            assert not sc._has_substantive_arithmetic_expression(excerpt)
+        assert sc._has_substantive_arithmetic_expression("Hawaii 2 – 1 $25")
     # A clause that ends like a table proves nothing for a unit that goes on.
     whole = "Household Size Guam 1 – 2 $25 Reduced by $5"
     with sc._proven_household_size_row_scope(whole):
         assert sc._has_substantive_arithmetic_expression(
             "Household Size Guam 1 – 2 $25"
         )
-    assert sc._PROVEN_HOUSEHOLD_SIZE_ROWS.get() == frozenset()
+    assert sc._PROVEN_HOUSEHOLD_SIZE_LABELS.get() == frozenset()
+
+
+def test_an_imperative_is_read_again_when_the_next_unit_proves_no_label():
+    clause = (
+        "Divide income by the total of the following amounts (1) Household Size "
+        f"Guam 1 – 2 $25{DISCLAIMER}"
+    )
+    readings = []
+    for source_text in (clause, f"{clause} Pay 1 – 2."):
+        with sc._proven_household_size_row_scope(source_text):
+            readings.append(sc._formula_operation_kinds(clause))
+    assert readings == [set(), {"divide", "subtract"}]
 
 
 @pytest.mark.parametrize(
@@ -374,7 +440,8 @@ def test_household_size_range_row_is_proven_by_the_whole_unit_only():
     ),
 )
 def test_household_size_range_row_adds_no_operation(next_text, operations):
-    for label in ("1 – 2", "1-2"):
+    # Extracted pages also print the label with no-break spaces or wrapped.
+    for label in ("1 – 2", "1-2", "1\u00a0–\u00a02", "1\n– 2", "1 –\n2"):
         source_text = MINIMUM_ALLOTMENT_TABLE.replace("1 – 2", label) + next_text
         with sc._proven_household_size_row_scope(source_text):
             branches = _formula_branches(source_text)
@@ -388,6 +455,32 @@ def test_coverage_index_reads_the_household_size_range_row_as_a_label():
     assert "formula_coordinates=0;" in index
     index = format_coverage_index(MINIMUM_ALLOTMENT_TABLE + " Rows", ROW_PAGE)
     assert "formula_coordinates=1;" in index
+
+
+@pytest.mark.parametrize(
+    "analyze",
+    (
+        lambda text: _typed_unnamed(_scalar_module(ROW_PAGE, 25), text, ROW_PAGE),
+        lambda text: sc.manual_outcome_exception_advice(
+            text, corpus_citation_path="us/manual/fns/snap-quality-control"
+        ),
+    ),
+    ids=("complete-source-unit", "manual-advice"),
+)
+def test_each_analysis_proves_the_household_size_rows_first(monkeypatch, analyze):
+    readings = []
+    find_branches = sc._source_formula_branches
+
+    def reading(source_text, **arguments):
+        readings.append(sc._has_substantive_arithmetic_expression(source_text))
+        return find_branches(source_text, **arguments)
+
+    monkeypatch.setattr(sc, "_source_formula_branches", reading)
+    analyze(MINIMUM_ALLOTMENT_TABLE + DISCLAIMER)
+    assert readings and not any(readings)
+    readings.clear()
+    analyze(MINIMUM_ALLOTMENT_TABLE + " Rows")
+    assert readings and all(readings)
 
 
 def test_household_size_range_row_keeps_every_number_demanded():

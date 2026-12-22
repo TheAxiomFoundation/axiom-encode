@@ -1,4 +1,24 @@
-"""Prove a lower bound of one through a scoped imported Judgment."""
+"""Prove a lower bound of one through a scoped imported Judgment.
+
+"Households with at least one member who ... $4,750 All other households $3,000"
+states the limit 1. A module that imports the statute's own count,
+``count_where(R, P) > 0``, answers it with ``if J: X else: Y`` and two cases that
+differ only in the member list. All of these must hold:
+
+* The text states an included lower bound of one, once. Its sentence has no
+  exception language, and no negative word stands before the number.
+* The noun after the number names what is counted: one of the next three words,
+  before any function word, is part of the name of ``R`` or ``P``.
+* ``X`` is the first amount printed after the number and ``Y`` the next one, and
+  each parameter's proof quotes its own row.
+* ``J`` is bound by its import proof, and its formula is only that count.
+* Two cases of one period differ only in the rows of ``R``. One holds exactly
+  one qualifying member, the other at least one member and none that qualifies.
+  They assert ``X`` and ``Y``.
+
+Whether the imported rule tests the condition that the text states is not
+checked here, as it is not for a count in the module's own rules.
+"""
 
 import ast
 import re
@@ -13,10 +33,38 @@ from .imported_judgment_resolution import (
 
 _NAME = r"([A-Za-z_]\w*)"
 _SELECTOR = re.compile(rf"if\s+{_NAME}\s*:\s*{_NAME}\s+else\s*:\s*{_NAME}")
+_NEGATIVE = re.compile(
+    r"\b(?:no|not|none|nor|neither|never|without|cannot|lacks?|lacking|"
+    r"exclud\w+|other\s+than|\w+n['\u2019]t)\b",
+    re.IGNORECASE,
+)
+_FUNCTION_WORDS = frozenset(
+    "a an and are as at by for from has have in is of on or such that the to "
+    "which who whom whose with".split()
+)
+_CURRENCY = "$\u20ac\u00a3"
 
 
-def eligible(value, interval, polarity, unique, text):
+def _sentence(text, position):
+    """The start and end of the sentence around ``position``.
+
+    A mark that may belong to an abbreviation ends none, and neither does a
+    line break or a semicolon, so an "unless" before a list still counts.
+    """
+
+    ends = [
+        match.start()
+        for match in re.finditer(r"[.!?]", text)
+        if sc._excepted_item_sentence_ends_at(text, match.start())
+    ]
     return (
+        max((end + 1 for end in ends if end < position), default=0),
+        min((end for end in ends if end >= position), default=len(text)),
+    )
+
+
+def eligible(value, interval, polarity, unique, text, position):
+    if not (
         value == 1
         and unique
         and polarity >= 0
@@ -25,7 +73,12 @@ def eligible(value, interval, polarity, unique, text):
         and interval.lower.value == 1
         and interval.lower_inclusive
         and interval.upper is None
-        and not sc._EXCEPTION_LANGUAGE.search(text)
+    ):
+        return False
+    start, end = _sentence(text, position)
+    return not (
+        sc._EXCEPTION_LANGUAGE.search(text, start, end)
+        or _NEGATIVE.search(text, start, position)
     )
 
 
@@ -66,14 +119,45 @@ def _count(provider, case):
         for node in ast.walk(body)
     ):
         return None
-    relation = call.args[0].id
+    relation, predicate = (argument.id for argument in call.args)
     key = f"{next(iter(provider.module_keys))}#relation.{relation}"
     if not case["input"].get(key):
         return None
-    return key, counts[call]
+    counted = {*relation.lower().split("_"), *predicate.lower().split("_")}
+    return key, counts[call], counted
 
 
-def _amounts(names, rules, case, text, extract, citation):
+def _names_the_count(text, position, counted):
+    """Whether the noun phrase after the number shares a word with the count."""
+
+    for word in re.findall(r"[^\W_]+", text[position : position + 120])[1:4]:
+        if word.lower() in _FUNCTION_WORDS:
+            return False
+        if word.lower() in counted:
+            return True
+    return False
+
+
+def _printed_amounts(text, position, extract):
+    """The two amounts printed next after the number, as decimals.
+
+    When a currency mark follows the number at all, only marked amounts count,
+    so an age in the condition is no amount.
+    """
+
+    after = sorted(
+        (n for n in extract(text) if n.start > position), key=lambda n: n.start
+    )
+    marked = [
+        n
+        for n in after
+        if text[n.start] in _CURRENCY
+        or text[: n.start].rstrip(" ")[-1:] in tuple(_CURRENCY)
+    ]
+    return [Decimal(str(n.value)) for n in (marked or after)[:2]]
+
+
+def _amounts(names, rules, case, text, extract, citation, printed):
     values, evidence = [], []
     for name in names:
         rule = rules.get(name)
@@ -95,7 +179,8 @@ def _amounts(names, rules, case, text, extract, citation):
     x, y = values
     first, other = evidence
     if (
-        any(
+        [x, y] == printed
+        and any(
             in_text and nums.count(1) == 1 and x in nums and y not in nums
             for in_text, nums in first
         )
@@ -113,6 +198,7 @@ def witnesses(
     unique,
     *,
     text,
+    position,
     covering,
     rules,
     inputs,
@@ -121,8 +207,9 @@ def witnesses(
     citation,
 ):
     providers = scoped_imported_judgment_providers()
-    if not providers or not eligible(value, interval, polarity, unique, text):
+    if not providers or not eligible(value, interval, polarity, unique, text, position):
         return False
+    printed = _printed_amounts(text, position, extract)
     for name in covering:
         rule = rules.get(name, {})
         formulas = _version_texts(rule)
@@ -134,7 +221,9 @@ def witnesses(
         ):
             continue
         match = _SELECTOR.fullmatch(formulas[0])
-        judgment, *names = match.groups() if match else (formulas[0],)
+        if not match:
+            continue
+        judgment, *names = match.groups()
         provider = providers.get(judgment)
         if not provider or judgment in rules or judgment in inputs:
             continue
@@ -157,21 +246,21 @@ def witnesses(
             result = _count(provider, case)
             if result is None:
                 continue
-            key, count = result
+            key, count, counted = result
             rest = {k: v for k, v in case["input"].items() if k != key}
-            if count not in (0, 1) or any(
-                judgment in sc._input_key_names(k) for k in rest
+            if (
+                count not in (0, 1)
+                or any(judgment in sc._input_key_names(k) for k in rest)
+                or not _names_the_count(text, position, counted)
             ):
                 continue
-            expected = (
-                _amounts(names, rules, case, text, extract, citation)
-                if names
-                else ("not_holds", "holds")
-            )
+            expected = _amounts(names, rules, case, text, extract, citation, printed)
             found, actual = _output_value(case, name)
-            if names:
-                actual = sc._rulespec_runtime_decimal(actual)
-            if not expected or not found or actual != expected[count]:
+            if (
+                not expected
+                or not found
+                or sc._rulespec_runtime_decimal(actual) != expected[count]
+            ):
                 continue
             # Python equality alone equates a Boolean input with 0 or 1.
             context = (case["period"], key, {k: repr(v) for k, v in rest.items()})
@@ -194,7 +283,7 @@ def repair_hint(missing, paths, rules, local_names):
             continue
         for name in sorted(sc._rules_covering_branch(branch, paths)):
             for formula in _version_texts(rules[name]) or ():
-                match = _SELECTOR.fullmatch(formula) or re.fullmatch(_NAME, formula)
+                match = _SELECTOR.fullmatch(formula)
                 if not match or match[1] in local_names:
                     continue
                 return (
