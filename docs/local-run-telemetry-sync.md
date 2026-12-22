@@ -55,6 +55,7 @@ The row is the same payload the encode command syncs for a hosted run
 | `rulespec_content` | Not sent. The candidate is unreviewed, and the public site can show the content of a row whose `file_path` matches a provision. |
 | `session_id` | Not sent. The session and its events (`telemetry.sdk_sessions`, `telemetry.sdk_session_events`) are not uploaded: they hold the working directory and file paths. |
 | `outcome.local_batch` | `{schema, run_name, encoder_run_id, attempt, worker, runner_outcome, encoder_commit, engine_ref, corpus_ref, policy_repo_head}`: which batch and attempt the row came from. |
+| `iterations[].untyped_messages`, `iterations[].rejected_files` | Not sent, here or for a hosted run. They hold a failed try's messages and file paths for the local machine only. |
 | `github_run_id`, `github_run_attempt`, `github_run_url` | Never set: there is no Actions run. |
 
 Sent as for a hosted run: `citation`, `complexity`, `iterations` (attempt,

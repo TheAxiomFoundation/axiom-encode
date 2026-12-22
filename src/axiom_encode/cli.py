@@ -735,6 +735,11 @@ from .toolchain import (
     protected_process_signal_active,
     verify_rulespec_validation_waiver_set,
 )
+from .try_records import (
+    RejectedTryKeeper,
+    attach_rejected_try,
+    untyped_messages_document,
+)
 from .validation_waiver_existence_trace import (
     build_existence_trace,
     running_verifier_commit,
@@ -42647,6 +42652,7 @@ class _FailedEncodeAttempt(NamedTuple):
     validation_issues: Sequence[str] = ()
     validation_issue_count: int | None = None
     full_validation_issues: Sequence[str] = ()
+    rejected_files: dict[str, Any] | None = None
 
 
 _FAILED_ENCODE_CANDIDATE_SCHEMA = "axiom-encode/failed-encode-candidate/v1"
@@ -46887,6 +46893,7 @@ def _run_encode_attempts_with_retries(
                 live_run=live_run,
             )
 
+    try_keeper = RejectedTryKeeper(args.output)
     while True:
         # A try runs until the next one starts or the loop stops judging it.
         loop_timer.start_try(len(failed_attempts) + 1)
@@ -46903,10 +46910,24 @@ def _run_encode_attempts_with_retries(
         )
         loop_timer.mark(PHASE_RETRY_HANDOFF)
         next_model = None
-        if _encode_attempt_was_validator_rejected(
+        validator_rejected = _encode_attempt_was_validator_rejected(
             execution.result,
             execution.outcome,
+        )
+        rejected_files = None
+        if (
+            validator_rejected
+            or not _encode_iteration_verdict(execution.result, execution.outcome)[0]
         ):
+            # Before the clean-up below lets the next try write to this path.
+            rejected_files = try_keeper.keep(
+                execution.result,
+                attempt=len(failed_attempts) + 1,
+                labeled_issues=_failed_try_issue_groups(
+                    execution.result, execution.validation_issues
+                ),
+            )
+        if validator_rejected:
             next_model = _next_encode_attempt_model(
                 config,
                 current_model=current_model,
@@ -46935,6 +46956,7 @@ def _run_encode_attempts_with_retries(
                     validation_issues=execution.validation_retry_issues,
                     validation_issue_count=len(execution.validation_issues),
                     full_validation_issues=execution.validation_issues,
+                    rejected_files=rejected_files,
                 )
         if next_model is not None:
             action = "retrying" if next_model == current_model else "escalating"
@@ -47036,8 +47058,18 @@ def _run_encode_attempts_with_retries(
                 final_attempt_success=final_attempt_success,
                 final_attempt_error=final_attempt_error,
                 final_attempt_issues=execution.validation_issues,
+                final_attempt_rejected_files=rejected_files,
             )
             print(f"  run_id={logged_run.id}")
+        elif rejected_files is not None:
+            attach_rejected_try(
+                logged_run,
+                db_path=db_path,
+                labeled_issues=_failed_try_issue_groups(
+                    execution.result, execution.validation_issues
+                ),
+                rejected_files=rejected_files,
+            )
         _stamp_encode_loop_timing(
             logged_run,
             outcome,
@@ -78608,6 +78640,7 @@ def _log_eval_result(
     final_attempt_success: bool | None = None,
     final_attempt_error: str | None = None,
     final_attempt_issues: Sequence[str] = (),
+    final_attempt_rejected_files: dict[str, Any] | None = None,
 ) -> EncodingRun:
     """Persist an eval-backed encode run in the local run history DB.
 
@@ -78615,6 +78648,8 @@ def _log_eval_result(
     when the caller has them. When they hold issues the eval metrics miss (an
     overlay rejection), they replace the metrics' issues in the final try, as
     in the outcome telemetry; otherwise the metrics keep their gate labels.
+    Every failed try also records its untyped messages and where its files
+    were kept (:mod:`axiom_encode.try_records`).
     """
     rulespec_content = _read_optional_text(getattr(result, "output_file", ""))
     source_text = _read_eval_source_text(getattr(result, "context_manifest_file", ""))
@@ -78634,6 +78669,12 @@ def _log_eval_result(
                     )
                 ],
                 success=False,
+                untyped_messages=untyped_messages_document(
+                    _failed_try_issue_groups(
+                        failed_attempt.result, failed_attempt.full_validation_issues
+                    )
+                ),
+                rejected_files=failed_attempt.rejected_files,
                 **_iteration_usage_fields(failed_attempt.result),
             )
         )
@@ -78673,6 +78714,14 @@ def _log_eval_result(
             duration_ms=int(getattr(result, "duration_ms", 0) or 0),
             errors=final_errors,
             success=resolved_final_success,
+            untyped_messages=(
+                None
+                if resolved_final_success
+                else untyped_messages_document(
+                    _failed_try_issue_groups(result, final_attempt_issues)
+                )
+            ),
+            rejected_files=final_attempt_rejected_files,
             **_iteration_usage_fields(result),
         )
     )
@@ -79057,6 +79106,20 @@ def _eval_metric_issue_groups(metrics: Any) -> list[tuple[str, Sequence[str]]]:
             ("taxsim", "taxsim_issues"),
         )
         if (issues := getattr(metrics, attribute, None))
+    ]
+
+
+def _failed_try_issue_groups(
+    result: Any, validation_issues: Sequence[str]
+) -> list[tuple[str, Sequence[str]]]:
+    """Every message a failed try got: its gates' first, then the overlay's.
+
+    ``validation_issues`` repeats the standalone compile and CI messages when
+    no overlay ran; the readers keep the first copy of a message.
+    """
+    return [
+        *_eval_metric_issue_groups(getattr(result, "metrics", None)),
+        ("overlay", validation_issues),
     ]
 
 
