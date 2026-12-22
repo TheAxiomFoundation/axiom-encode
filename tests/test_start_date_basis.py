@@ -2368,6 +2368,14 @@ def test_a_text_with_a_month_level_word_needs_that_word(word):
     assert not sde.text_prints_date(pattern.sub("the", good), date(2026, 3, 1))
 
 
+@pytest.mark.parametrize(
+    "front", ["is", "are", "was", "were", "shall be", "become", "becomes", "became"]
+)
+def test_each_form_of_be_or_become_may_stand_before_the_word(front):
+    text = f"The limits of the allowance {front} effective March 2026."
+    assert sde.text_prints_date(text, date(2026, 3, 1))
+
+
 @pytest.mark.parametrize("front", ["been", "being", "last", "has"])
 def test_only_a_form_of_be_or_become_may_stand_before_the_word(front):
     text = f"The limit {front} revised March 2026."
