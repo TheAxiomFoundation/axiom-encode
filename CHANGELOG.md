@@ -1,3 +1,8 @@
+## 0.2.2503
+
+- delivery: one definition of an encode unit (largest row inside the size limits) (#2759)
+- Use the publisher's marks to decide which New Zealand numbers count (#2789)
+
 ## 0.2.2502
 
 - Keep counts after NZ Roman sections and in serial-comma lists (#2798)
