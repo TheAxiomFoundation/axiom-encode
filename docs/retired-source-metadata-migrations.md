@@ -535,7 +535,10 @@ after a re-pin the guard also asks the new release, for each migration manifest:
 
 - A receipt binds the corpus row of each primary that it promoted from a plural
   list. The new release must hold that exact row with the same body. This also
-  holds for a module that a later migration rewrote.
+  holds for a module that a later migration rewrote. If the text changed, the
+  module needs a new encoding before the re-pin. A module whose first owner state
+  is `legacy` is locked (see "What may change a migrated module"), so it blocks
+  the re-pin until a lane that replaces a v1 owner can take it.
 - A prior generator owner attests the text that it was encoded from. The
   attestation carry does not decide on a nested manifest, so the guard refuses the
   re-pin. Encode the module again on the present release and land that before the

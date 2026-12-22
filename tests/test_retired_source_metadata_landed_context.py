@@ -293,7 +293,7 @@ def test_a_new_encoding_before_the_re_pin_answers_the_refusal(
     assert any(first in i and "source_attestation.corpus_release" in i for i in added)
 
 
-@pytest.mark.parametrize("row", ["same", "body", "gone", "parent"])
+@pytest.mark.parametrize("row", ["same", "body", "gone"])
 def test_a_bound_corpus_row_must_be_in_the_new_release(
     tmp_path, monkeypatch, capsys, row
 ):
@@ -314,7 +314,6 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
         "same": {"body": text, "metadata": {"note": "a later release"}},
         "body": {"body": "the statute says something else\n"},
         "gone": {"citation_path": "us/statute/26/2", "body": text},
-        "parent": {"citation_path": "us/statute/26", "body": text},
     }[row]
     later = _bind_test_corpus_release(other, tmp_path / "other-corpus", **kwargs)
     assert later.content_sha256 != release.content_sha256
@@ -326,7 +325,6 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
         "same": None,
         "body": "has another text in the new release",
         "gone": "is not in the new release",
-        "parent": "is not in the new release",
     }[row]
     owner = cli._applied_encoding_manifest_path(Path(PRIMARY)).as_posix()
     assert owner in report["manifest_paths"]
@@ -346,6 +344,44 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
     assert any("cannot read the bound corpus row" in issue for issue in issues), issues
 
 
+def test_a_parent_row_does_not_answer_for_a_bound_unit(checkout, tmp_path, monkeypatch):
+    """A lookup that is not exact finds the unit's text in its parent row."""
+
+    unit = "us/statute/26/1/a"
+    text = "(a) the text of unit a\n"
+    landed = cli._RetiredSourceMetadataLandedContext(
+        commit=checkout.base,
+        toolchain_raw=(checkout.repo / TOOLCHAIN).read_bytes(),
+        ledger_raw=(checkout.repo / LEDGER).read_bytes(),
+    )
+    releases = {}
+    for citation in (unit, "us/statute/26/1"):
+        root = tmp_path / citation.replace("/", "-") / "rulespec-us"
+        root.mkdir(parents=True)
+        release = _bind_test_corpus_release(
+            root, root.parent / "corpus", citation_path=citation, body=text
+        )
+        releases[citation] = (release, (root / TOOLCHAIN).read_bytes())
+    own = cli.resolve_local_corpus_source(unit, releases[unit][0], _exact_only=True)
+    inexact = cli.resolve_local_corpus_source(unit, releases["us/statute/26/1"][0])
+    assert inexact.stored_body_sha256 == own.stored_body_sha256
+    row = {
+        "path": PRIMARY,
+        "corpus_citation_path": unit,
+        "source_sha256": own.stored_body_sha256,
+    }
+    monkeypatch.setattr(cli, "_migration_lineage_corpus_rows", lambda *_: [row])
+
+    def require(citation):
+        release, toolchain = releases[citation]
+        (checkout.repo / TOOLCHAIN).write_bytes(toolchain)
+        cli._require_current_migration_source(checkout.repo, {}, landed, release)
+
+    require(unit)
+    with pytest.raises(cli.RetiredSourceMetadataError, match="is not in the new"):
+        require("us/statute/26/1")
+
+
 def _plan(built, module: str) -> None:
     built.base = git(built.repo, "rev-parse", "HEAD")
     built.args.plan.write_text(
@@ -361,7 +397,7 @@ def _plan(built, module: str) -> None:
     cli._RETIRED_SOURCE_METADATA_BASE_BLOB_CACHE.clear()
 
 
-@pytest.mark.parametrize("importer_owner", ["absent", "legacy"])
+@pytest.mark.parametrize("importer_owner", ["absent", "legacy", "legacy_tool_name"])
 @pytest.mark.parametrize("body", ["same", "changed"])
 def test_a_later_migration_keeps_the_bound_corpus_row(
     tmp_path, monkeypatch, capsys, importer_owner, body
@@ -386,8 +422,14 @@ def test_a_later_migration_keeps_the_bound_corpus_row(
         1,
     )
     importer.write_text(text)
-    if importer_owner == "legacy":
+    if importer_owner != "absent":
         write_owner(built.repo, IMPORTER, [IMPORTER], "legacy", None)
+    if importer_owner == "legacy_tool_name":
+        # A v1 record with the migration's tool name is still a v1 record.
+        owner = built.repo / cli._applied_encoding_manifest_path(Path(IMPORTER))
+        payload = json.loads(owner.read_bytes())
+        payload["tool"] = cli.RETIRED_SOURCE_METADATA_TOOL
+        owner.write_text(json.dumps(payload) + "\n")
     commit(built.repo, "an importer with a plural citation")
     bound = []
     for number, module in enumerate((IMPORTER, SECOND_PRIMARY)):

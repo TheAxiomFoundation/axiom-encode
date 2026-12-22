@@ -28524,6 +28524,8 @@ def _migration_lineage_corpus_rows(
     while (
         isinstance(manifest, Mapping)
         and manifest.get("tool") == RETIRED_SOURCE_METADATA_TOOL
+        # A v1 owner may carry any tool name; nothing verified that field.
+        and manifest.get("schema_version") == APPLIED_ENCODING_MANIFEST_SCHEMA
     ):
         binding = manifest["retired_source_metadata"]
         raw = read_bounded_regular_file(
@@ -28580,7 +28582,7 @@ def _require_current_migration_source(
     if _attestation_carry.embeds_attestation(payload):
         raise RetiredSourceMetadataError(
             f"its prior owner attests the source text of an earlier release: {moved}; "
-            "encode the module again before the re-pin"
+            "the module needs a new encoding before the re-pin"
         )
     for record in _migration_lineage_corpus_rows(repo_path, payload):
         citation = record["corpus_citation_path"]
@@ -28603,7 +28605,7 @@ def _require_current_migration_source(
         if body != record["source_sha256"]:
             raise RetiredSourceMetadataError(
                 f"the bound corpus row {citation} has another text in the new "
-                f"release: {moved}; encode the module again"
+                f"release: {moved}; the module needs a new encoding before the re-pin"
             )
 
 
