@@ -43,6 +43,7 @@ from tests.test_retired_source_metadata_cli import (  # noqa: F401
 from tests.test_retired_source_metadata_legacy_owner import (
     HISTORICAL_ROOT_OWNER,
     build_checkout,
+    plural_checkout,
 )
 from tests.test_retired_source_metadata_waiver_transition import (
     BASE_FP,
@@ -58,7 +59,7 @@ from tests.test_retired_source_metadata_waiver_transition import (
 
 CONTEXT = "prior owner verification context differs from base"
 REPLAY = "retired source metadata replay failed"
-ATTESTED = "its prior owner attests corpus release"
+ATTESTED = "its prior owner attests the source text of an earlier release"
 
 
 @pytest.fixture(params=["generator_owner", "waiver_transition"])
@@ -260,14 +261,14 @@ def test_a_pin_only_change_adds_no_receipt_issue(migrated, capsys):
     assert attested_issues(guard(migrated, second)) == attested
 
 
-def test_a_new_encoding_answers_the_attestation_refusal(checkout, capsys, monkeypatch):
+def test_a_new_encoding_before_the_re_pin_answers_the_refusal(
+    checkout, capsys, monkeypatch
+):
     """The module's manifest is then no migration manifest any more."""
 
     built = attested_checkout(checkout, monkeypatch)
     git(built.repo, "branch", "-M", "main")
     report = land(built, capsys)
-    move_pin(built.repo)
-    second = commit(built.repo, "re-pin")
     first, *others = report["manifest_paths"]
     path = built.repo / first
     payload = json.loads(path.read_bytes())
@@ -277,11 +278,80 @@ def test_a_new_encoding_answers_the_attestation_refusal(checkout, capsys, monkey
     }
     cli._sign_applied_encoding_manifest(encoded, BROKER)
     path.write_text(json.dumps(encoded) + "\n")
-    third = commit(built.repo, "encode the module again")
-    assert third != second
-    issues = guard(built, third)
-    assert migration_issues(built, issues) == []
-    assert attested_issues(issues) == set(others)
+    base = commit(built.repo, "encode the module again on the present release")
+    before = set(guard(built, built.landing))
+    assert migration_issues(built, before) == []
+    move_pin(built.repo)
+    commit(built.repo, "re-pin")
+    added = set(guard(built, base)) - before
+    assert migration_issues(built, added) == []
+    assert attested_issues(added) == set(others)
+    # What remains for the module is the ordinary attestation question.
+    assert any(first in i and "source_attestation.corpus_release" in i for i in added)
+
+
+@pytest.mark.parametrize("row", ["same", "body", "gone"])
+def test_a_bound_corpus_row_must_be_in_the_new_release(
+    tmp_path, monkeypatch, capsys, row
+):
+    """The receipt of a plural promotion states the text of its primary."""
+
+    citation = "us/statute/26/1"
+    built = plural_checkout(tmp_path, monkeypatch, citation, primary_owner="legacy")
+    git(built.repo, "branch", "-M", "main")
+    report = land(built, capsys)
+    bound = json.loads((built.repo / built.receipt).read_bytes())["corpus_binding"]
+    assert [record["path"] for record in bound["primaries"]] == [PRIMARY]
+    release = cli.load_rulespec_local_corpus_release(built.repo, None)
+    text = cli.resolve_local_corpus_source(citation, release, _exact_only=True).body
+    before = set(guard(built, built.landing))
+    other = tmp_path / "other" / "rulespec-us"
+    other.mkdir(parents=True)
+    kwargs = {
+        "same": {"body": text, "metadata": {"note": "a later release"}},
+        "body": {"body": "the statute says something else\n"},
+        "gone": {"citation_path": "us/statute/26/2", "body": text},
+    }[row]
+    later = _bind_test_corpus_release(other, tmp_path / "other-corpus", **kwargs)
+    assert later.content_sha256 != release.content_sha256
+    (built.repo / TOOLCHAIN).write_bytes((other / TOOLCHAIN).read_bytes())
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: later)
+    commit(built.repo, "re-pin")
+    added = set(guard(built, built.landing)) - before
+    message = {
+        "same": None,
+        "body": "has another text in the new release",
+        "gone": "is not in the new release",
+    }[row]
+    owner = cli._applied_encoding_manifest_path(Path(PRIMARY)).as_posix()
+    assert owner in report["manifest_paths"]
+    assert [i for i in added if "bound corpus row" in i] == list(added)
+    assert len(added) == (0 if message is None else 1), added
+    assert all(i.startswith(owner) and message in i for i in added)
+    # A caller that brings no release cannot answer the question.
+    with cli._settled_migration_contexts():
+        assert not cli._retired_source_metadata_change_set_issues(
+            built.repo, [TOOLCHAIN], base_ref=built.landing, all_files=True
+        )
+        issues = cli._retired_source_metadata_manifest_issues(
+            json.loads((built.repo / owner).read_bytes()),
+            repo_path=built.repo,
+            manifest_label=owner,
+        )
+    assert any("cannot read the bound corpus row" in issue for issue in issues), issues
+
+
+def test_a_receipt_that_cannot_settle_does_not_hide_a_pin_change(migrated, capsys):
+    """CI compares issue texts; the guard stops at this one."""
+
+    land(migrated, capsys, extra=_unrelated)
+    move_ledger(migrated.repo)
+    second = commit(migrated.repo, "a later waiver landing")
+    before = set(guard(migrated, second, head_ref=second))
+    assert any("did not land with its exact change set" in i for i in before)
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    assert set(guard(migrated, second)) - before
 
 
 def test_a_ledger_change_needs_no_new_encoding(migrated, capsys):
@@ -714,23 +784,45 @@ def test_a_receipt_that_was_removed_and_added_again_is_refused(migrated, capsys)
     ), issues
 
 
-def test_an_unknown_landing_history_is_refused(migrated, capsys, tmp_path):
+@pytest.mark.parametrize(
+    ("base_commit", "message"),
+    [
+        (False, "Cannot inspect RuleSpec Git identity (rev-parse"),
+        (True, "first parent is not"),
+    ],
+    ids=["no_base_commit", "cut_history"],
+)
+def test_an_unknown_landing_history_is_refused(
+    migrated, capsys, tmp_path, base_commit, message
+):
     """A shallow clone cannot prove the landing, so it does not settle one."""
 
     land(migrated, capsys)
     move_pin(migrated.repo)
     second = commit(migrated.repo, "re-pin")
+    git(migrated.repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    origin = migrated.repo.as_uri()
     shallow = tmp_path / "shallow" / "rulespec-us"
-    git(
-        tmp_path,
-        "clone",
-        "--depth",
-        "1",
-        "--branch",
-        "main",
-        migrated.repo.as_uri(),
-        str(shallow),
-    )
+    # Two commits: the re-pin and the landing, without the landing's parents.
+    git(tmp_path, "clone", "--depth", "2", "--branch", "main", origin, str(shallow))
+    if base_commit:
+        git(shallow, "fetch", "--depth", "1", "origin", migrated.base)
     migrated.repo = shallow
     issues = guard(migrated, second)
-    assert any(migrated.receipt in issue for issue in issues), issues
+    assert any(migrated.receipt in i and message in i for i in issues), issues
+
+
+def test_a_superseded_owner_that_comes_back_with_the_pin_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    built = build_checkout(tmp_path, monkeypatch, old_layout=("historical-root",))
+    git(built.repo, "branch", "-M", "main")
+    land(built, capsys)
+    move_pin(built.repo)
+    git(built.repo, "checkout", built.base, "--", HISTORICAL_ROOT_OWNER)
+    commit(built.repo, "re-pin and restore the old record")
+    issues = guard(built, built.landing)
+    assert any(
+        built.receipt in issue and "also touches files of the landed" in issue
+        for issue in issues
+    ), issues

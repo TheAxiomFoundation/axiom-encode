@@ -28509,36 +28509,73 @@ def retired_source_metadata_change_set(
     }
 
 
-def _require_current_prior_owner_attestation(
+def _require_current_migration_source(
     repo_path: Path,
-    payload: dict[str, object],
+    migration,
+    payload: Mapping[str, object],
     landed_context: _RetiredSourceMetadataLandedContext,
+    local_corpus_release: LocalCorpusRelease | None,
 ) -> None:
-    """Refuse a landed migration whose attested source text may have changed.
+    """Refuse a landed migration whose source text a re-pin may have changed.
 
-    A generator owner attests the source text of one corpus release. After a
-    re-pin its landing tree cannot show that the new release holds that text,
-    and the attestation carry does not decide on a nested manifest, so the
-    module needs a new encoding. An owner without an attestation made no such
-    statement, and a waiver landing keeps the release.
+    The landing tree says nothing about a release that the pin names later, so
+    each statement about source text needs an answer from the new one:
+
+    * The receipt binds the corpus row of each primary that it promoted from a
+      plural list. The new release must hold that exact row with that body.
+    * A generator owner attests the text it was encoded from. The attestation
+      carry decides that question, but not for a nested manifest, so the
+      module needs an encoding of its own.
+
+    An owner without an attestation made no statement, and a waiver landing
+    keeps the release.
     """
 
-    def release(toolchain) -> tuple[str, str]:
-        return toolchain.corpus_release, toolchain.corpus_release_content_sha256
-
-    landed = parse_rulespec_toolchain_bytes(
-        landed_context.toolchain_raw, root=Path(repo_path).resolve()
-    )
-    live = load_rulespec_toolchain(repo_path)
-    if release(live) != release(landed) and _attestation_carry.embeds_attestation(
-        payload
-    ):
-        raise RetiredSourceMetadataError(
-            f"its prior owner attests corpus release {landed.corpus_release}"
-            f"@{landed.corpus_release_content_sha256[:12]}, and the pin is now "
-            f"{live.corpus_release}@{live.corpus_release_content_sha256[:12]}; "
-            "encode the module again on the new release"
+    landed, live = (
+        (toolchain.corpus_release, toolchain.corpus_release_content_sha256)
+        for toolchain in (
+            parse_rulespec_toolchain_bytes(
+                landed_context.toolchain_raw, root=Path(repo_path).resolve()
+            ),
+            load_rulespec_toolchain(repo_path),
         )
+    )
+    if live == landed:
+        return
+    moved = (
+        f"the pin moved from {landed[0]}@{landed[1][:12]} to {live[0]}@{live[1][:12]}"
+    )
+    if _attestation_carry.embeds_attestation(payload):
+        raise RetiredSourceMetadataError(
+            f"its prior owner attests the source text of an earlier release: {moved}; "
+            "encode the module again before the re-pin"
+        )
+    covered = {entry["path"] for entry in payload["applied_files"]}
+    for record in (migration.receipt.get("corpus_binding") or {}).get("primaries", ()):
+        if record["path"] not in covered:
+            continue
+        citation = record["corpus_citation_path"]
+        if (
+            local_corpus_release is None
+            or (local_corpus_release.name, local_corpus_release.content_sha256) != live
+        ):
+            raise RetiredSourceMetadataError(
+                f"cannot read the bound corpus row {citation} in the new release: {moved}"
+            )
+        try:
+            body = resolve_local_corpus_source(
+                citation, local_corpus_release, _exact_only=True
+            ).stored_body_sha256
+        except (OSError, ValueError, RuntimeError, LookupError) as exc:
+            raise RetiredSourceMetadataError(
+                f"the bound corpus row {citation} is not in the new release: {moved}: "
+                f"{exc}"
+            ) from exc
+        if body != record["source_sha256"]:
+            raise RetiredSourceMetadataError(
+                f"the bound corpus row {citation} has another text in the new "
+                f"release: {moved}; encode the module again"
+            )
 
 
 def _retired_source_metadata_manifest_issues(
@@ -28611,7 +28648,13 @@ def _retired_source_metadata_manifest_issues(
                 "manifest prior owner differs from verified base blob"
             )
         if settled and landed_context is not None:
-            _require_current_prior_owner_attestation(repo_path, payload, landed_context)
+            _require_current_migration_source(
+                repo_path,
+                migration,
+                payload,
+                landed_context,
+                verification_context.get("local_corpus_release"),
+            )
     except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
         return [
             _retired_source_metadata_refusal_issue(
@@ -28787,6 +28830,10 @@ def _retired_source_metadata_settle_receipt(
 
     A change that also touches a file, manifest or owner of the migration is
     not a later change outside it, so it keeps the live check.
+
+    A refusal names the live digests. The pin ratchet of repository CI compares
+    issue texts between two trees, and the guard stops at this one: an equal
+    text would hide every other issue of the later tree.
     """
 
     try:
@@ -28794,6 +28841,31 @@ def _retired_source_metadata_settle_receipt(
         return None
     except _RetiredSourceMetadataContextMoved as exc:
         moved = exc
+    try:
+        return _retired_source_metadata_prove_landing(
+            repo_path, receipt_relative, base_ref=base_ref, changed=changed, moved=moved
+        )
+    except (OSError, ValueError, RuntimeError, UnsafeCorpusPathError) as exc:
+        live = ", ".join(
+            f"{relative} sha256 "
+            + hashlib.sha256(
+                _retired_source_metadata_context_raw(repo_path, relative, None)
+            ).hexdigest()
+            for relative in RETIRED_SOURCE_METADATA_CONTEXT_PATHS
+        )
+        raise RetiredSourceMetadataError(f"{exc} (live {live})") from exc
+
+
+def _retired_source_metadata_prove_landing(
+    repo_path: Path,
+    receipt_relative: Path,
+    *,
+    base_ref: str,
+    changed: set[str],
+    moved: _RetiredSourceMetadataContextMoved,
+) -> tuple[str, _RetiredSourceMetadataLandedContext]:
+    """Prove the landing tree of a settled receipt; see the caller."""
+
     context = _retired_source_metadata_landed_context(
         repo_path, receipt_relative, base_ref=base_ref
     )

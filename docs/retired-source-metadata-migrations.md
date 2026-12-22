@@ -528,12 +528,19 @@ refused. The migration must land as one first-parent commit (a merge commit or a
 squash): a landing spread over several commits never settles after a later pin or
 ledger change.
 
-A re-pin does not show that the new corpus release holds the text that a
-generator owner attested. The guard therefore refuses each migration manifest
-whose prior owner carries a source attestation once the pinned release is no
-longer the one of the landing tree, and the attestation carry does not decide on
-it. Encode the module again on the new release. An owner without an attestation
-(a legacy, old-layout or absent one) made no such statement and is not affected.
+The landing tree says nothing about a corpus release that the pin names later. So
+after a re-pin the guard also asks the new release, for each migration manifest:
+
+- The receipt binds the corpus row of each primary that it promoted from a plural
+  list. The new release must hold that exact row with the same body.
+- A prior generator owner attests the text that it was encoded from. The
+  attestation carry does not decide on a nested manifest, so the guard refuses the
+  re-pin. Encode the module again on the present release and land that before the
+  re-pin: the module then has an ordinary attestation, which the carry can decide
+  on. A re-pin that also changes the module is refused.
+
+An owner without an attestation (a legacy, old-layout or absent one) made no such
+statement.
 
 This rests on the `--base-ref` contract above. The guard settles every receipt
 already in the base the caller names, so the base must be the protected
