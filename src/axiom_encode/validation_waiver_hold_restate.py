@@ -98,8 +98,8 @@ HOLD_RESTATE_INVALID = declare_check(
     "validation-waivers:verifier-restate/hold-record-invalid",
     title="A verifier-hold restate is not proven by its record",
     requires=(
-        "A ledger change that rides with a move of the encoder-main verifier hold "
-        "restates exactly the modules of its record; each has unchanged bytes and "
+        "A change of the verifier-hold restate record moves only the hold and "
+        "restates exactly the modules of that record; each has unchanged bytes and "
         "fails at the new hold with the approved findings and at least one more."
     ),
     why=(
@@ -296,7 +296,8 @@ def hold_restate_issues(
     if record_raw is None:
         return [
             _refusal(
-                f"a ledger change with a move of the verifier hold needs {RECORD_PATH}"
+                f"this ledger change needs {RECORD_PATH}, which is absent or "
+                "deleted (a restated hold move cannot be reverted)"
             )
         ]
     try:

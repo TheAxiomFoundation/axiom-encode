@@ -2360,7 +2360,7 @@
       "fix": "Measure the waived modules with both held verifiers and write the ledger, the hold and the record with `axiom-encode validation-waivers hold-restate`. Submit any other ledger change in its own pull request.",
       "gate": "ci",
       "id": "validation-waivers:verifier-restate/hold-record-invalid",
-      "requires": "A ledger change that rides with a move of the encoder-main verifier hold restates exactly the modules of its record; each has unchanged bytes and fails at the new hold with the approved findings and at least one more.",
+      "requires": "A change of the verifier-hold restate record moves only the hold and restates exactly the modules of that record; each has unchanged bytes and fails at the new hold with the approved findings and at least one more.",
       "severity": "important",
       "site": "axiom_encode/validation_waiver_hold_restate.py:hold_restate_issues",
       "title": "A verifier-hold restate is not proven by its record",

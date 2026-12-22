@@ -55,10 +55,14 @@ shows the exact text of each one.
 
 A waived module that fails at the present hold and passes at the new one is not
 part of this change, and the command refuses it. Repair the module first, so that it
-passes at the present hold, and retire its waiver in that ordinary change.
+passes at the present hold, and retire its waiver in that ordinary change. If the
+finding of the present hold is wrong and the module needs no repair, neither this
+change nor a plain hold move can carry it.
 
 A change that does not touch the record keeps the rules that it had before: for
-example a plain move of the hold, or a retirement beside one.
+example a plain move of the hold. The guard also accepts a retirement beside one in a
+pushed range, but the hosted dependency check of a pull request refuses the ledger
+there.
 
 ## Before you move the hold: there is no direct way back
 
@@ -66,7 +70,8 @@ A restated hold move is forward only. Look at each added finding before the firs
 restate, because a wrong finding cannot simply be taken back:
 
 - The reverse move loses the added findings, so its record is refused. A plain
-  revert deletes the record and is refused too.
+  revert deletes the record, or restores an older one that names other holds, and is
+  refused too.
 - A later commit that repairs the wrong check also loses the finding. That hold
   move cannot restate the module, and without a restate the audit refuses the
   ledger.
