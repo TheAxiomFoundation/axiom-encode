@@ -2532,6 +2532,9 @@ def test_a_day_of_a_month_without_a_year_bars_the_snapshot(text):
     ]
     # The earlier reader of `validate` stays as it was.
     assert not sde._legacy_text_prints_any_date(text)
+    # In a metadata note it dates the text too.
+    stated = metadata_start_dates({"effective_date_note": text}, source_as_of=SNAPSHOT)
+    assert stated.unreadable_fields == ("effective_date_note",)
 
 
 @pytest.mark.parametrize(
