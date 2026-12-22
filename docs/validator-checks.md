@@ -331,7 +331,12 @@ versions), in this order (`start_basis`):
   support. Month names are read with their capital (capitalized or in
   capitals; May only as `May`, because "may" is a verb), and a day-first
   date reads with `of` (`the 15th day of March, 2026` prints the 15th, not
-  the first of March). A date derived from a printed one (the day after
+  the first of March). A month with a year (`March 2026`, `03/2026`) prints
+  the first of that month only directly after a text that dates a start or an
+  edition (`effective March 2026`, `Rev. 3/2026`, `(03/2026)`, `for the month
+  of March 2026`). After any other text it prints nothing (`the end of March
+  2026`, `mid-March 2026`, `the fifteenth day of March, 2026`, `through March
+  2026`, `in March 2026`). A date derived from a printed one (the day after
   it, also the day after the end of a printed period, or the first day of a
   printed year or fiscal year) is not printed.
 - `heading`: the unit's witnessed publisher heading states it in the

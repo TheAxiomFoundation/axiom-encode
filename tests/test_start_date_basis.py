@@ -2108,6 +2108,78 @@ def test_numbers_in_metadata_stay_no_dates(text):
     assert not sde.metadata_text_prints_date(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Amended the fifteenth day of March, 2026.",
+        "Effective the fifteenth (15th) day of March, 2026.",
+        "Effective the last day of March, 2026.",
+        "The limit applies from the end of March 2026.",
+        "Effective mid-March 2026.",
+        "Effective the 15th day of the month of March, 2026.",
+        "Effective on the 15th day in March 2026.",
+        "Effective the 15th, March 2026.",
+        "Effective 15-March 2026.",
+        "Effective 15. March 2026.",
+        "Effective the fifteenth (March 2026).",
+        "Effective at the end of 03/2026.",
+        "Within 10 days from March 2026 the household applies.",
+        # The end of a period, and a month that dates no start.
+        "The limit applies through March 2026.",
+        "The limit applies until March 2026.",
+        "The household applied in March 2026.",
+        "March 2026",
+    ],
+)
+def test_a_month_level_date_needs_a_text_that_dates_a_start(text):
+    assert not sde.text_prints_date(text, date(2026, 3, 1))
+    assert not sde.excerpt_prints_date(text, date(2026, 3, 1))
+    assert found(module("2026-03-01"), evidence(), text=text) == [
+        (WITHOUT, "2026-03-01")
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Effective March 2026 the limit is $50.",
+        "EFFECTIVE DATE: MARCH 2026",
+        "Effective in March 2026 the limit is $50.",
+        "Effective for the month of March 2026.",
+        "Beginning with March 2026 the limit is $50.",
+        "The limit applies from March 2026.",
+        "Amended March 2026.",
+        "Page 15 Rev. 3/2026 Q.",
+        "Page 258 (03/2026)",
+        "Acting on reported changes (March 2026)",
+        "The limit for the month of March 2026 is $50.",
+        "The benefit month of 03/2026.",
+    ],
+)
+def test_a_month_level_date_after_a_dating_text_prints_the_first(text):
+    assert sde.text_prints_date(text, date(2026, 3, 1))
+    assert not sde.text_prints_date(text, date(2026, 3, 2))
+
+
+@pytest.mark.parametrize(
+    "excerpt",
+    [
+        "day of March, 2026, by notice.",
+        "of March, 2026, by notice.",
+        "the month of March, 2026, by notice.",
+        "for the month of March, 2026, by notice.",
+        "(March, 2026), by notice.",
+        "1 day of March, 2026, by notice.",
+    ],
+)
+def test_an_excerpt_cut_between_the_day_and_the_month_prints_nothing(excerpt):
+    assert not sde.excerpt_prints_date(excerpt, date(2026, 3, 1))
+    payload = module("2026-03-01", excerpt=excerpt)
+    assert found(payload, evidence(), text="The household receives it.") == [
+        (WITHOUT, "2026-03-01")
+    ]
+
+
 # The day after the printed end of a period is a derived date. It has no basis,
 # also when the rule's version before it starts at the period's first date: the
 # code cannot show that the period is this provision's (review round 5, B1).
@@ -2210,8 +2282,11 @@ def test_the_day_after_a_printed_period_has_no_basis(text, starts, derived):
 def test_a_fragment_cut_inside_a_token_gives_no_printed_basis(
     fragment, source, fragment_date
 ):
-    # Read alone, the fragment prints a date that the source does not.
-    assert sde.excerpt_prints_date(fragment, date.fromisoformat(fragment_date))
+    # Read alone, a day-level fragment prints a date that the source does not (a
+    # month-level fragment needs a text in front that dates a start).
+    assert sde.excerpt_prints_date(
+        fragment, date.fromisoformat(fragment_date)
+    ) is not fragment.startswith("th March")
     assert not text_prints_date_in(source, fragment_date)
     payload = module(fragment_date, excerpt=fragment)
     # Proof validation refuses the atom: its excerpt is not a bounded span of

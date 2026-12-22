@@ -787,15 +787,50 @@ def _month_alternatives(month: int) -> str:
     return "(?:" + "|".join(names) + ")"
 
 
+# What must stand directly in front of a month-level date (``March 2026``,
+# ``03/2026``) for it to print the first of that month: a word that dates a
+# start or an edition, "for the month of" or "benefit month of", or an open
+# parenthesis ("(07/2026)", a page's edition stamp). Any other text in front
+# may name a part of the month ("the fifteenth day of", "the end of", "mid-",
+# "15-") or its end ("through"), so the date is not read.
+_MONTH_LEVEL_LEAD = re.compile(
+    r"\b(?:effective(?:\s+dates?)?|eff|revised|revision|rev|updated|amended|issued|"
+    r"dated|beginning|starting|commencing|as\s+of|(?<!day\s)(?<!days\s)from)\b\.?"
+    r"\s*:?\s*\(?\s*(?:(?:in|on|with|for)\s+)?(?:(?:the\s+)?month\s+of\s+)?$"
+    r"|\b(?:for\s+the|benefit)\s+month\s+of\s+$",
+    re.IGNORECASE,
+)
+_MONTH_LEVEL_PAREN = re.compile(r"\(\s*$")
+# In front of the parenthesis: an ordinal ("the 15th (March 2026)") or a word
+# that names a part of the month.
+_MONTH_PART_BEFORE_PAREN = re.compile(
+    r"(?:(?:st|nd|rd|th)|\b(?:days?|of|in|end|middle|mid|late|early))\)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _month_level_lead(before: str) -> bool:
+    """Whether a month-level date after ``before`` prints the first of the month."""
+
+    if _MONTH_LEVEL_LEAD.search(before):
+        return True
+    paren = _MONTH_LEVEL_PAREN.search(before)
+    return paren is not None and not _MONTH_PART_BEFORE_PAREN.search(
+        before[: paren.start()]
+    )
+
+
 def text_prints_date(text: str, value: date) -> bool:
     """Whether ``text`` prints exactly the calendar date ``value``.
 
     Day-level forms: ``2026-03-01``, ``3/1/2026``, ``03-01-26``,
     ``March 1, 2026``, ``1 Mar 2026``, ``1st of March, 2026``, ``the 1st day
     of March, 2026``. For the first day of a month, the month-level forms
-    ``March 2026`` and ``03/2026`` also count, unless a day number stands in
-    front of them (``15 March 2026``, ``15th of March, 2026``, ``the 15th
-    day of March, 2026``, ``10/03/2026``).
+    ``March 2026`` and ``03/2026`` also count, but only directly after a text
+    that dates a start or an edition (``effective March 2026``, ``Rev.
+    3/2026``, ``(03/2026)``: :func:`_month_level_lead`). Any other text in
+    front may name a part of the month (``15 March 2026``, ``the fifteenth
+    day of March, 2026``, ``the end of March 2026``).
     """
 
     year, month, day = value.year, value.month, value.day
@@ -812,16 +847,15 @@ def text_prints_date(text: str, value: date) -> bool:
         return True
     if day != 1:
         return False
-    if re.search(rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])", text):
-        return True
-    for match in re.finditer(rf"\b{name},?\s+{year:04d}(?!\d)", text):
-        if not re.search(
-            rf"\d{{1,2}}{ordinal}(?:{_DAY_OF})?\s+$",
-            text[: match.start()],
-            re.IGNORECASE,
-        ):
-            return True
-    return False
+    month_level = (
+        rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])",
+        rf"\b{name},?\s+{year:04d}(?!\d)",
+    )
+    return any(
+        _month_level_lead(text[max(0, match.start() - _LABEL_WINDOW) : match.start()])
+        for pattern in month_level
+        for match in re.finditer(pattern, text)
+    )
 
 
 _MONTH_NAMES = (
@@ -1635,9 +1669,10 @@ def start_date_proof_texts(
 # A date form at the very start of an excerpt that may be the tail of a longer
 # date whose day number the cut removed: a month with a year (``March 2026``,
 # ``03/2026``, cut from ``15 March 2026``, ``15/03/2026``) or a day-first date
-# (``1 March 2026`` cut from ``21 March 2026``).
+# (``1 March 2026`` cut from ``21 March 2026``). The words that join a day to
+# its month may stand in front (``day of March, 2026``, ``month of March 2026``).
 _EXCERPT_LEADING_TAIL = re.compile(
-    r"\s*(?:"
+    r"[^\w]*(?:(?:days?|of|in|on|for|the|benefit|month)\s+)*(?:"
     rf"(?:{_MONTH_WORD}|may\.?),?\s+\d{{4}}(?!\d)"
     r"|\d{1,2}[/-]\d{4}(?![\d/-])"
     rf"|\d{{1,2}}{_ORDINAL}(?:{_DAY_OF})?\s+(?:{_MONTH_WORD}|may\.?),?\s+\d{{2,4}}(?!\d)"

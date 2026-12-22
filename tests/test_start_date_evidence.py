@@ -726,7 +726,9 @@ def test_text_without_a_date_is_date_silent(text):
         ("benefit month of 03/2026", date(2026, 3, 1), True),
         ("benefit month of 03/2026", date(2026, 3, 2), False),
         ("revised 10/03/2026", date(2026, 3, 1), False),
-        ("in March 2026", date(2026, 3, 1), True),
+        # A month-level date needs a text in front that dates a start.
+        ("in March 2026", date(2026, 3, 1), False),
+        ("effective in March 2026", date(2026, 3, 1), True),
         ("on 15 March 2026", date(2026, 3, 1), False),
         ("on 15 March 2026", date(2026, 3, 15), True),
         ("Rev. 11 Aug 25", date(2025, 8, 11), True),
