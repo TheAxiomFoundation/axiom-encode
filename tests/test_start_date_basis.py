@@ -2085,6 +2085,8 @@ def test_a_day_first_date_with_of_prints_that_day_not_the_month(text):
         ("Paid on the 15th of April, 57.", date(1957, 4, 15)),
         ("Paid on the 15th day of April 57.", date(1957, 4, 15)),
         ("Paid on the 15 day of Apr. 57.", date(1957, 4, 15)),
+        # A longer number is no year.
+        ("Paid on the 15th of April, 19571.", date(1957, 4, 15)),
     ],
 )
 def test_a_day_first_date_with_of_needs_a_four_digit_year(text, value):
