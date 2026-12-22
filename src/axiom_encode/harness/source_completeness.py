@@ -781,6 +781,14 @@ _US_ADMINISTRATIVE_WORD_PROSE: contextvars.ContextVar[bool] = contextvars.Contex
 _PROVEN_RUNNING_HEADER_ITEMS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = (
     contextvars.ContextVar("_PROVEN_RUNNING_HEADER_ITEMS", default=())
 )
+# The rows of the unit under analysis whose spaced label (`1 – 2 $25 $36`) a
+# complete household-size table proves to be a range of sizes, not subtraction.
+# `_proven_household_size_row_scope` proves them on the whole unit and keeps each
+# as its printed tokens; the arithmetic masker then blanks the dash wherever such
+# a whole row stands, so a clause, a proof excerpt and the whole unit read alike.
+_PROVEN_HOUSEHOLD_SIZE_ROWS: contextvars.ContextVar[frozenset[tuple[str, ...]]] = (
+    contextvars.ContextVar("_PROVEN_HOUSEHOLD_SIZE_ROWS", default=frozenset())
+)
 # Whether a word states a condition can depend on the corpus: "falls" means "if"
 # in German and is a verb in English. `_condition_cue_scope` names the citation
 # path of the text the condition-cue reader sees. An empty path names no corpus.
@@ -9376,7 +9384,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
             )
     for start, end in (
         *_worksheet_referral_typography_spans(source_text),
-        *_household_size_range_row_dash_spans(source_text),
+        *_proven_household_size_row_dash_spans(source_text),
     ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
@@ -9452,40 +9460,83 @@ _HOUSEHOLD_SIZE_RANGE_HEADER_NEXT_CELL = re.compile(
     r"(?:District[ \t]+of[ \t]+Columbia\b|D\.[ \t]?C\.|DC\b|Guam\b|"
     r"Virgin[ \t]+Islands\b)|(?:Alaska|Hawaii|Guam|Virgin[ \t]+Islands)\b)"
 )
-# The rows of a USDA household-size table whose columns are jurisdictions:
-# `Household Size 48 States and D.C. Guam ... Hawaii 1 – 2 $25 $36 ...`. Only
-# column labels of the closed jurisdiction set follow the capitalized caption,
-# then only rows, each a size label with its own `$` cells, up to the end of the
-# text or a capitalized word that is not an operation (no sign, number or
-# lower-case word: `$25 3 × $30` may be a computation). Then the spaced dash of a
-# label that rises (`1 – 2`, not `4 – 1`) is a range of sizes, not subtraction.
-# The minus sign stays subtraction.
-_HOUSEHOLD_SIZE_RANGE_ROWS = re.compile(
+# A USDA household-size table whose columns are jurisdictions: `Household Size
+# 48 States and D.C. Guam ... Alaska (Urban) ... Hawaii 1 – 2 $25 $36 ...`. The
+# capitalized caption, then only columns of the closed jurisdiction set (with
+# their area in parentheses, or the areas on a second header line), then only
+# rows, each a size label with its own `$` cells. The table is complete only when
+# the text ends there or continues with one of the two texts that USDA's memos
+# print next; any other continuation may be a computation on the last row.
+_HOUSEHOLD_SIZE_ROW_CELLS = (
+    r"(?:\s+\$[ \t]*\d+(?:,\d{3})*(?:\.\d\d)?(?:[ \t]+per additional person)?)+"
+)
+_HOUSEHOLD_SIZE_JURISDICTION_TABLE = re.compile(
     r"(?<![\w$])Household[ \t]+Size"
     rf"(?:\s+(?:{_JURISDICTION_SET_LABEL.pattern}|Alaska|Hawaii|Guam|"
-    r"(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands|"
-    r"\(?(?:Urban|Rural[ \t]+[12])\b\)?))+"
+    r"(?:U\.[ \t]?S\.[ \t]+)?Virgin[ \t]+Islands)"
+    r"(?:\s+\((?:Urban|Rural[ \t]+[12])\))?)+"
+    r"(?:\s+(?:Urban|Rural[ \t]+[12]))*"
     r"(?P<rows>(?:\s+[1-9]\d?(?:\+|\s*[-–—]\s*[1-9]\d?)?"
-    r"(?:\s+\$[ \t]*\d+(?:,\d{3})*(?:\.\d\d)?(?:[ \t]+per additional person)?)+)++)"
-    r"(?!\S|\s+(?:[^\sA-Z]|(?i:add|subtract|deduct|reduce|multiply|divide|plus|"
-    r"minus|less|times|x)\b))"
+    rf"{_HOUSEHOLD_SIZE_ROW_CELLS})++)"
+    r"(?=\s*\Z|\s+(?:Guidance documents lack the force and effect of law|"
+    r"SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS)\b)"
 )
-_HOUSEHOLD_SIZE_SPACED_RANGE_LABEL = re.compile(
-    r"(?<!\S)(?P<low>[1-9]\d?)[ \t]+(?P<dash>[-–])[ \t]+(?P<high>[1-9]\d?)(?!\S)"
+_HOUSEHOLD_SIZE_SPACED_RANGE_ROW = re.compile(
+    r"(?<!\S)(?P<low>[1-9]\d?)[ \t]+(?P<dash>[-–])[ \t]+(?P<high>[1-9]\d?)"
+    rf"{_HOUSEHOLD_SIZE_ROW_CELLS}"
 )
 
 
-def _household_size_range_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
-    """Spans of the spaced dash in proven household-size row labels."""
+def _proven_household_size_rows(unit_source_text: str) -> frozenset[tuple[str, ...]]:
+    """The spaced-range rows that the unit's complete tables prove, as tokens.
 
-    return [
-        label.span("dash")
-        for table in _HOUSEHOLD_SIZE_RANGE_ROWS.finditer(source_text)
-        for label in _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL.finditer(
-            source_text, *table.span("rows")
+    The label must rise (`1 – 2`, not `4 – 1`); a minus sign stays subtraction. A
+    row that also stands outside a complete table proves nothing.
+    """
+
+    in_tables = Counter(
+        tuple(row.group().split())
+        for table in _HOUSEHOLD_SIZE_JURISDICTION_TABLE.finditer(unit_source_text)
+        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(
+            unit_source_text, *table.span("rows")
         )
-        if int(label["low"]) < int(label["high"])
+        if int(row["low"]) < int(row["high"])
+    )
+    if not in_tables:
+        return frozenset()
+    everywhere = Counter(
+        tuple(row.group().split())
+        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(unit_source_text)
+    )
+    return frozenset(
+        row for row, count in in_tables.items() if everywhere[row] == count
+    )
+
+
+def _proven_household_size_row_dash_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the label dash in each proven household-size row of the text."""
+
+    proven = _PROVEN_HOUSEHOLD_SIZE_ROWS.get()
+    if not proven:
+        return []
+    return [
+        row.span("dash")
+        for row in _HOUSEHOLD_SIZE_SPACED_RANGE_ROW.finditer(source_text)
+        if tuple(row.group().split()) in proven
     ]
+
+
+@contextlib.contextmanager
+def _proven_household_size_row_scope(unit_source_text: str) -> Iterator[None]:
+    """Read the unit's proven household-size range labels as labels."""
+
+    token = _PROVEN_HOUSEHOLD_SIZE_ROWS.set(
+        _proven_household_size_rows(unit_source_text)
+    )
+    try:
+        yield
+    finally:
+        _PROVEN_HOUSEHOLD_SIZE_ROWS.reset(token)
 
 
 def _proven_running_header_line_spans(source_text: str) -> list[tuple[int, int]]:
@@ -9871,6 +9922,7 @@ def analyze_complete_source_unit(
             corpus_citation_path, unit_source_text=authoritative_source_text
         ),
         _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
+        _proven_household_size_row_scope(authoritative_source_text),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
@@ -20887,6 +20939,7 @@ def manual_outcome_exception_advice(
     with (
         _us_manual_prose_scope(corpus_citation_path),
         _proven_running_header_scope(corpus_citation_path, body),
+        _proven_household_size_row_scope(body),
     ):
         branches = recognize_source_structure(
             body, corpus_citation_path=corpus_citation_path
@@ -33549,12 +33602,6 @@ def _source_formula_branches(
         for a, b in printed_rows.typography_spans:
             glyphs[a:b] = _TYPOGRAPHY_MASK * (b - a)
         heading_text = "".join(glyphs)
-    # A clause can end inside the table's column labels (`U.S. Virgin Islands`),
-    # so the whole unit proves its row labels, not the clause.
-    glyphs = list(heading_text)
-    for a, b in _household_size_range_row_dash_spans(source_text):
-        glyphs[a:b] = _TYPOGRAPHY_MASK * (b - a)
-    heading_text = "".join(glyphs)
     classification_text = _without_precomputed_income_table_percentage_captions(
         mask_form_display(heading_text),
         corpus_citation_path=corpus_citation_path,
