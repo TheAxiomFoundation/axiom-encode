@@ -307,7 +307,6 @@ from axiom_encode.cli import (
     cmd_stage_signed_backfill,
     cmd_stats,
     cmd_sync_agent_sessions,
-    cmd_sync_transcripts,
     cmd_test,
     cmd_transcript_stats,
     cmd_validate,
@@ -4652,11 +4651,18 @@ class TestMain:
                 main()
                 mock_cmd.assert_called_once()
 
-    def test_sync_transcripts_dispatches(self):
-        with patch("sys.argv", ["axiom_encode", "sync-transcripts"]):
-            with patch("axiom_encode.cli.cmd_sync_transcripts") as mock_cmd:
-                main()
-                mock_cmd.assert_called_once()
+    @pytest.mark.parametrize(
+        "argv", [["sync-transcripts"], ["sync-agent-sessions", "--all"]]
+    )
+    def test_removed_sync_transcripts_and_sync_agent_sessions_all(self, argv):
+        with (
+            patch("sys.argv", ["axiom-encode", *argv]),
+            patch("axiom_encode.cli.cmd_sync_transcripts", create=True),
+            patch("axiom_encode.cli.cmd_sync_agent_sessions"),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main()
+        assert exc_info.value.code == 2
 
     def test_transcript_stats_dispatches(self):
         with patch("sys.argv", ["axiom_encode", "transcript-stats"]):
@@ -19276,12 +19282,12 @@ rules:
                 {
                     "AXIOM_ENCODE_SUPABASE_URL": "https://example.supabase.co",
                     "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "secret",
-                    # Deliberate opt-in past in-test suppression: both sync
-                    # transports below are mocked.
+                    # Both sync transports and the live client are mocked.
                     "AXIOM_ENCODE_TELEMETRY": "on",
                 },
                 clear=True,
             ),
+            patch("axiom_encode.supabase_sync.get_supabase_client"),
             patch(
                 "axiom_encode.supabase_sync.sync_run_to_supabase",
                 return_value=True,
@@ -19304,6 +19310,41 @@ rules:
             session_id=synced_run.session_id,
             db_path=args.db,
         )
+
+    def test_encode_sync_refused_session_keeps_run(self, tmp_path, capsys):
+        args = self._make_args(tmp_path, backend="codex")
+        result = self._make_eval_result(True)
+        # A trace path appears in the session result event.
+        result.trace_file = "sk" + "-" + "a" * 24
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch.dict(
+                os.environ,
+                {
+                    "AXIOM_ENCODE_SUPABASE_URL": "https://example.invalid",
+                    "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "fake",
+                    "AXIOM_ENCODE_TELEMETRY": "on",
+                },
+                clear=True,
+            ),
+            patch("axiom_encode.supabase_sync.get_supabase_client") as get_client,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            table = get_client.return_value.schema.return_value.table
+            table.return_value.upsert.return_value.execute.return_value.data = [
+                {"id": "ok"}
+            ]
+            cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert table.return_value.upsert.call_count == 1
+        assert table.return_value.upsert.call_args.args[0]["id"] == run.id
+        captured = capsys.readouterr()
+        assert "supabase_sync=run" in captured.out.split()
+        assert "WARNING" in captured.err and run.session_id in captured.err
+        assert "auth_material:api_key" in captured.err
+        assert result.trace_file not in captured.err
 
     def test_encode_sync_records_the_github_actions_run(self, tmp_path):
         args = self._make_args(tmp_path, backend="codex")
@@ -56219,42 +56260,6 @@ class TestSessionCommands:
 
 
 class TestTranscriptSyncCommands:
-    def test_sync_transcripts_success(self, capsys):
-        args = MagicMock()
-        args.session = None
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            return_value={"total": 5, "synced": 5, "failed": 0},
-        ):
-            cmd_sync_transcripts(args)
-        captured = capsys.readouterr()
-        assert "5 synced" in captured.out
-
-    def test_sync_transcripts_with_session(self, capsys):
-        args = MagicMock()
-        args.session = "test-session"
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            return_value={"total": 1, "synced": 1, "failed": 0},
-        ):
-            cmd_sync_transcripts(args)
-        captured = capsys.readouterr()
-        assert "test-session" in captured.out
-
-    def test_sync_transcripts_error(self, capsys):
-        args = MagicMock()
-        args.session = None
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            side_effect=ValueError("Missing credentials"),
-        ):
-            with pytest.raises(SystemExit) as exc_info:
-                cmd_sync_transcripts(args)
-            assert exc_info.value.code == 1
-
     def test_transcript_stats_exists(self, capsys):
         args = MagicMock()
         with patch(
@@ -56297,26 +56302,25 @@ class TestTranscriptSyncCommands:
     def test_sync_agent_sessions_success(self, capsys):
         args = MagicMock()
         args.session = None
-        args.all = False
 
         with patch(
             "axiom_encode.supabase_sync.sync_agent_sessions_to_supabase",
             return_value={"total": 2, "synced": 2, "failed": 0},
         ) as mock_sync:
             cmd_sync_agent_sessions(args)
-        mock_sync.assert_called_once_with(session_id=None, include_all=False)
+        mock_sync.assert_called_once_with(session_id=None)
         captured = capsys.readouterr()
         assert "2 synced" in captured.out
 
-    def test_sync_agent_sessions_include_all(self, capsys):
-        args = SimpleNamespace(session=None, all=True)
+    def test_sync_agent_sessions_with_session(self, capsys):
+        args = SimpleNamespace(session="encode-123")
 
         with patch(
             "axiom_encode.supabase_sync.sync_agent_sessions_to_supabase",
             return_value={"total": 3, "synced": 3, "failed": 0},
         ) as mock_sync:
             cmd_sync_agent_sessions(args)
-        mock_sync.assert_called_once_with(session_id=None, include_all=True)
+        mock_sync.assert_called_once_with(session_id="encode-123")
         captured = capsys.readouterr()
         assert "3 synced" in captured.out
 
