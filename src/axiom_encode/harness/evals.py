@@ -45,6 +45,7 @@ from axiom_encode.codex_cli import (
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     codex_auth_secrets,
+    codex_reports_refused_login,
     redact_codex_auth_secrets,
     resolve_codex_cli,
     stop_codex_process,
@@ -1499,6 +1500,8 @@ class EvalPromptResponse:
     timeout_seconds: float | None = None
     timeout_attempts: int = 0
     codex_fallback_kill: bool = False
+    # Codex's own events say the provider refused its login.
+    codex_login_refused: bool = False
     workspace_artifacts: Mapping[str, str | None] | None = field(
         default=None, repr=False
     )
@@ -1576,9 +1579,13 @@ class EvalResult:
     # (possibly empty) for a recorded invocation; `None` for a result built
     # before the record existed, which keeps the bytes that were bound then.
     pipeline_repairs: list[dict[str, object]] | None = None
+    # Codex's own events say the provider refused its login. `encode` reads it
+    # in process to choose its exit status; `to_dict` leaves it out.
+    codex_login_refused: bool = False
 
     def to_dict(self) -> dict:
         data = asdict(self)
+        data.pop("codex_login_refused")
         if self.pipeline_repairs is None:
             data.pop("pipeline_repairs", None)
         if self.amendment_request is None:
@@ -3412,6 +3419,7 @@ def _combine_retry_response(
         timeout_seconds=latest_timeout[3],
         timeout_attempts=timeout_attempts,
         codex_fallback_kill=initial.codex_fallback_kill or retry.codex_fallback_kill,
+        codex_login_refused=retry.codex_login_refused,
         workspace_artifacts=retry.workspace_artifacts,
     )
 
@@ -3453,6 +3461,8 @@ def _prompt_response_timeout_evidence(
 
 def _response_allows_empty_artifact_retry(response: EvalPromptResponse) -> bool:
     """Return true when a missing artifact should get one forced retry."""
+    if response.codex_login_refused:
+        return False
     if response.error is None:
         return True
     return not response.text.strip() and "timed out" in response.error.lower()
@@ -4036,6 +4046,9 @@ def _run_eval_suite_with_signer(
                                 raise ValueError(
                                     f"Unsupported eval suite case kind '{case.kind}'"
                                 )
+                        except CodexLoginLinkError:
+                            # Every Codex case would stop here: score none of them.
+                            raise
                         except Exception as exc:
                             runner_case_results = _suite_case_failure_results(
                                 case,
@@ -10464,6 +10477,19 @@ def evaluate_artifact(
             )
         policyengine_runtime.assert_matches_rulespec_root(policy_repo_root)
 
+    # Checked here, not by one caller, so that a stored verdict and each later
+    # re-check of the same files agree. A file that does not parse keeps the
+    # diagnostics of the checks below.
+    module_path = _relative_rulespec_source_path(rulespec_file) or rulespec_file.name
+    digest_issues = review_content_issues(
+        PurePosixPath(Path(policy_repo_root).name, module_path),
+        *(
+            path.read_bytes() if path.is_file() else None
+            for path in (rulespec_file, _rulespec_test_path(rulespec_file))
+        ),
+        parsed_only=True,
+    )
+
     with (
         _authoritative_corpus_scope(local_corpus_release),
         _authoritative_rulespec_dependency_scope(rulespec_dependency_roots),
@@ -10482,7 +10508,8 @@ def evaluate_artifact(
             oracle=oracle,
             policyengine_runtime=policyengine_runtime,
             policyengine_rule_hint=policyengine_rule_hint,
-            skip_reviewers=skip_reviewers,
+            # No review can bind to content without a digest.
+            skip_reviewers=skip_reviewers or bool(digest_issues),
             reviewers_require_deterministic_pass=reviewers_require_deterministic_pass,
             source_metadata=source_metadata,
             local_corpus_release=local_corpus_release,
@@ -10498,6 +10525,9 @@ def evaluate_artifact(
                 else {}
             ),
         )
+    if digest_issues:
+        metrics.ci_pass = False
+        metrics.ci_issues[:0] = digest_issues
     _record_deferred_only_outcome(metrics, rulespec_file=rulespec_file)
     if require_complete_source_unit:
         _record_non_computational_outcome(
@@ -11815,25 +11845,6 @@ def _evaluate_generated_artifact_with_repairs(
             path.read_bytes() if path.exists() else None
             for path in (rulespec_file, test_file)
         )
-        relative = _relative_rulespec_source_path(rulespec_file) or Path(
-            rulespec_file.name
-        )
-        problems = review_content_issues(relative, *artifact_state)
-        # Keep the existing parse diagnostic that triggers source quoting.
-        if problems and not (
-            problems[0].subject.module == relative.as_posix()
-            and problems[0].found == "mapping values are not allowed here"
-        ):
-            return EvalArtifactMetrics(
-                compile_pass=False,
-                compile_issues=[],
-                ci_pass=False,
-                ci_issues=list(problems),
-                embedded_source_present=False,
-                grounded_numeric_count=0,
-                ungrounded_numeric_count=0,
-                grounding=[],
-            )
         metrics = evaluate_artifact(
             rulespec_file=rulespec_file,
             policy_repo_root=policy_repo_root,
@@ -11848,7 +11859,7 @@ def _evaluate_generated_artifact_with_repairs(
             oracle=oracle,
             policyengine_runtime=policyengine_runtime,
             policyengine_rule_hint=policyengine_rule_hint,
-            skip_reviewers=skip_reviewers or bool(problems),
+            skip_reviewers=skip_reviewers,
             reviewers_require_deterministic_pass=reviewers_require_deterministic_pass,
             source_metadata=source_metadata,
             local_corpus_release=local_corpus_release,
@@ -11861,9 +11872,6 @@ def _evaluate_generated_artifact_with_repairs(
         )
         if metrics is None:
             return None
-        if problems:
-            metrics.ci_pass = False
-            metrics.ci_issues[:0] = problems
         if source_binding_refusal is not None:
             metrics.ci_pass = False
             metrics.ci_issues.append(_source_binding_issue(source_binding_refusal))
@@ -13441,6 +13449,7 @@ def _run_single_eval_once(
         require_complete_source_unit=require_complete_source_unit,
         auto_repaired_unquoted_source_scalars=quoted_source_scalars,
         generated_output_repaired_by_encoder=bool(quoted_source_scalars),
+        codex_login_refused=response.codex_login_refused,
     )
     emit_eval_result(result, response.trace)
     return result
@@ -13770,6 +13779,7 @@ def _run_single_source_eval(
         require_complete_source_unit=require_complete_source_unit,
         auto_repaired_unquoted_source_scalars=quoted_source_scalars,
         generated_output_repaired_by_encoder=bool(quoted_source_scalars),
+        codex_login_refused=response.codex_login_refused,
     )
     emit_eval_result(result, response.trace)
     return result
@@ -20591,6 +20601,7 @@ def _run_codex_prompt_eval(
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
         codex_fallback_kill=codex_fallback_kill,
+        codex_login_refused=codex_reports_refused_login(stdout_text),
         workspace_artifacts=wait_result.workspace_artifacts,
     )
 
@@ -20641,21 +20652,106 @@ def _codex_timeout_error(
     )
 
 
+class CodexLoginLinkError(RuntimeError):
+    """The Codex login could not be linked, so no Codex process was started.
+
+    The machine is at fault, not the module: this ends the run and must never
+    become a scored or retried result.
+    """
+
+
 def _prepare_codex_eval_home(codex_home: Path) -> Path:
     """Create a minimal CODEX_HOME for eval subprocesses without user skills."""
     codex_home.mkdir(parents=True, exist_ok=True)
     (codex_home / "skills").mkdir(exist_ok=True)
-    source_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    for filename in ("auth.json", "installation_id"):
-        source = source_home / filename
-        target = codex_home / filename
-        if target.exists() or target.is_symlink() or not source.exists():
-            continue
+    # Codex runs in another folder, so links need absolute targets. Resolving a
+    # CODEX_HOME that is itself a link keeps the whole call on one source home.
+    source_home = Path(
+        os.path.realpath(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    )
+    _link_codex_login(source_home, codex_home)
+    source = source_home / "installation_id"
+    target = codex_home / "installation_id"
+    if not target.exists() and not target.is_symlink() and source.exists():
         try:
             target.symlink_to(source)
         except OSError:
             shutil.copy2(source, target)
     return codex_home
+
+
+def _codex_may_refresh_login(auth_file: Path) -> bool:
+    """Whether Codex could replace the token in ``auth_file``; yes if unknown.
+
+    Only a login with a refresh token is ever replaced. A saved API key has none.
+    """
+    try:
+        login = json.loads(auth_file.read_bytes())
+        return bool((login.get("tokens") or {}).get("refresh_token"))
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return True
+
+
+def _link_codex_login(source_home: Path, codex_home: Path) -> None:
+    """Link ``auth.json`` and ``auth.lock`` into ``codex_home``, or raise.
+
+    Never a copy: a token refreshed inside a copy is deleted with the temporary
+    folder, and the original may no longer work. The lock may not exist yet.
+    Codex opens it with create, which makes the real file through the link, so
+    nothing is created here, but its folder must be there and writable. Without ``auth.json`` there is no login to protect,
+    and a run on an API key goes ahead. With an API key saved in ``auth.json``,
+    a lock that can't be used is left out: nothing would be saved under it.
+    """
+    linked: list[Path] = []
+    not_linked = (
+        "could not be linked into the run's temporary Codex home",
+        "axiom-encode never copies a Codex login.",
+    )
+    fault, note = not_linked
+    name = "auth.json"
+    try:
+        try:
+            (source_home / name).stat()
+            has_login = True
+        except (FileNotFoundError, NotADirectoryError):
+            has_login = False
+        for name in ("auth.json", "auth.lock"):
+            source = source_home / name
+            target = codex_home / name
+            if not (target.is_symlink() and os.readlink(target) == str(source)):
+                if os.path.lexists(target):
+                    raise FileExistsError(f"it already holds another {name}")
+                if not has_login:
+                    continue
+                try:
+                    if name == "auth.lock":
+                        # Codex opens the lock after the provider has replaced the
+                        # token, so a lock it can't open would lose the new one.
+                        fault = "can't be opened or created for writing"
+                        note = "Codex needs it to save the login after a refresh."
+                        try:
+                            os.close(os.open(source, os.O_RDWR))
+                        except FileNotFoundError:
+                            folder = Path(os.path.realpath(source)).parent
+                            if not os.access(folder, os.W_OK | os.X_OK):
+                                raise
+                        fault, note = not_linked
+                    target.symlink_to(source)
+                except OSError:
+                    if name == "auth.lock" and not _codex_may_refresh_login(
+                        source_home / "auth.json"
+                    ):
+                        continue
+                    raise
+            linked.append(target)
+    except OSError as exc:
+        # Only links to the source go; a file found here is not ours to delete.
+        for target in linked:
+            target.unlink(missing_ok=True)
+        raise CodexLoginLinkError(
+            f"Codex was not started: {name} in {source_home} {fault} "
+            f"({exc.strerror or exc}). {note}"
+        ) from exc
 
 
 def _codex_prompt_timeouts(workspace: EvalWorkspace) -> tuple[int, int]:

@@ -142,6 +142,8 @@ from .checks import (
     typed_issue_document,
 )
 from .codex_cli import (
+    CODEX_LOGIN_REFUSED_EXIT_CODE,
+    CODEX_LOGIN_REFUSED_NOTICE,
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     validate_codex_reasoning_effort,
@@ -215,7 +217,6 @@ from .encoder_cli import (
     cmd_sessions,
     cmd_sync_agent_sessions,
     cmd_sync_applied_runs,
-    cmd_sync_transcripts,
     cmd_transcript_stats,
 )
 from .engine_binding import (
@@ -273,6 +274,7 @@ from .harness.evals import (
     _EVAL_RESULT_ARTIFACT_SPECS,
     GENERALIST_REVIEW_EVIDENCE_ATTR,
     VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+    CodexLoginLinkError,
     ValidationRetryCandidate,
     _amendment_documents_visible_in_context_manifest,
     _bind_eval_result_payload,
@@ -5005,16 +5007,8 @@ def main():
     session_stats_parser.add_argument("--db", type=Path, default=DEFAULT_DB)
 
     # =========================================================================
-    # Transcript sync commands
+    # Local transcript stats and encoder session sync
     # =========================================================================
-
-    # sync-transcripts command
-    sync_transcripts_parser = subparsers.add_parser(
-        "sync-transcripts", help="Sync local transcripts to Supabase"
-    )
-    sync_transcripts_parser.add_argument(
-        "--session", default=None, help="Only sync specific session"
-    )
 
     # transcript-stats command
     subparsers.add_parser(
@@ -5023,15 +5017,11 @@ def main():
 
     # sync-agent-sessions command
     sync_agent_parser = subparsers.add_parser(
-        "sync-agent-sessions", help="Sync agent sessions to Supabase"
+        "sync-agent-sessions",
+        help="Sync checked sessions with an encoder run ID to Supabase",
     )
     sync_agent_parser.add_argument(
         "--session", default=None, help="Only sync specific session"
-    )
-    sync_agent_parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Sync every local session, including broad agent history",
     )
 
     sync_applied_parser = subparsers.add_parser(
@@ -5208,7 +5198,10 @@ def main():
     elif args.command == "manifest-census":
         cmd_manifest_census(args)
     elif args.command == "encode":
-        cmd_encode(args)
+        try:
+            cmd_encode(args)
+        except CodexLoginLinkError as exc:
+            sys.exit(str(exc))
     elif args.command == "eval":
         cmd_eval(args)
     elif args.command == "eval-source":
@@ -5239,8 +5232,6 @@ def main():
         cmd_session_show(args)
     elif args.command == "session-stats":
         cmd_session_stats(args)
-    elif args.command == "sync-transcripts":
-        cmd_sync_transcripts(args)
     elif args.command == "transcript-stats":
         cmd_transcript_stats(args)
     elif args.command == "sync-agent-sessions":
@@ -16521,13 +16512,15 @@ def _review_record_encoder_commit() -> str | None:
 
 
 def _create_review_record(args) -> int:
-    """Review one digestible candidate unit and leave a record; 0 only for a pass.
+    """Review one candidate unit and leave a record; 0 only for a pass.
 
-    Once both files have review content digests, every outcome writes the record
-    file: a passed review, a review that did not pass, and an attempt that
-    gave no usable record (status ``error``, with the reason). The raw
-    reviewer output is written beside it as ``<record file>.raw.txt``.
-    Exit status 1 for every record that is not ``passed``.
+    A file without a review content digest and a refused replacement stop
+    here with ``ValueError`` (exit status 2): no reviewer runs and there is
+    no record. From then on every outcome writes the record file: a passed
+    review, a review that did not pass, and an attempt that gave no usable
+    record (status ``error``, with the reason). The raw reviewer output is
+    written beside it as ``<record file>.raw.txt``. Exit status 1 for every
+    record that is not ``passed``.
     """
 
     from .candidate_review_record import (
@@ -43713,6 +43706,16 @@ def _validate_tests_only_repair_contract(
         candidate_module_parts = ()
     if candidate_module_parts != replacement_parts[1:]:
         raise ValueError("tests-only repair replacement path mismatch")
+    # Such a repair cannot change the module, so no try could clear these.
+    problems = review_content_issues(
+        Path(normalized_replacement_path),
+        candidate.rulespec.encode("utf-8"),
+        None,
+    )
+    if problems:
+        raise ValueError(
+            "tests-only repair cannot correct the module: " + "\n".join(problems)
+        )
 
 
 def _best_validation_retry_attempt(
@@ -43748,6 +43751,11 @@ def _best_validation_retry_attempt(
                 if isinstance(issue, str)
             )
             or "compile validation" in attempt.error.casefold()
+            or bool(
+                _review_preflight_issues(
+                    (*attempt.validation_issues, *attempt.full_validation_issues)
+                )
+            )
         )
         assert attempt.validation_issue_count is not None
         residual_issues = attempt.full_validation_issues or attempt.validation_issues
@@ -43756,7 +43764,8 @@ def _best_validation_retry_attempt(
         )
         if residual_obligation_count == 0:
             residual_obligation_count = attempt.validation_issue_count
-        # Parser/compile failures cannot outrank a source-complete candidate.
+        # Parser/compile failures and files without a review content digest
+        # cannot outrank a source-complete candidate.
         # Complete-source diagnostics intentionally group many residual source
         # obligations into one message. Rank those obligations before the raw
         # message count so a candidate that closes six of nine missing branches
@@ -47501,8 +47510,10 @@ def _run_encode_attempts_with_retries(
             prepared_source=None if failed_attempts else prepared_source,
         )
         loop_timer.mark(PHASE_RETRY_HANDOFF)
+        login_refused = getattr(execution.result, "codex_login_refused", False) is True
         next_model = None
-        if _encode_attempt_was_validator_rejected(
+        # Another try would only spend the refused login again.
+        if not login_refused and _encode_attempt_was_validator_rejected(
             execution.result,
             execution.outcome,
         ):
@@ -47683,6 +47694,9 @@ def _run_encode_attempts_with_retries(
                 else first_typed_check_id(logged_run)
             ),
         )
+        if login_refused and not encode_succeeded:
+            print(CODEX_LOGIN_REFUSED_NOTICE)
+            sys.exit(CODEX_LOGIN_REFUSED_EXIT_CODE)
         if apply_requested:
             sys.exit(0 if execution.apply_passed else 1)
         sys.exit(0 if execution.result.success else 1)
@@ -48551,10 +48565,19 @@ def _run_encode_attempt(
             print(f"  apply=blocked_generation:{detail}")
         else:
             report_phase(PHASE_APPLY)
-            # Overlay validation can supersede ordinary compile/CI failures.
-            # Keep digest refusals blocking and retryable before apply repairs.
+            # Overlay validation can supersede ordinary compile/CI failures,
+            # but not a missing review content digest. The next try gets every
+            # finding of this one, the digest findings first.
             problems = _review_preflight_issues(full_validation_issues)
-            if not problems:
+            if problems:
+                full_validation_issues = (
+                    *problems,
+                    *(item for item in full_validation_issues if item not in problems),
+                )
+                retry_validation_issues = _finite_validation_retry_issue_snapshot(
+                    full_validation_issues
+                )
+            else:
                 issue = _generated_rulespec_yaml_nonparser_issue(
                     result,
                     Path(str(getattr(result, "output_file", "") or "")),
@@ -48562,8 +48585,8 @@ def _run_encode_attempt(
                 )
                 if issue is not None:
                     problems = (issue,)
+                    full_validation_issues = retry_validation_issues = problems
             if problems:
-                full_validation_issues = retry_validation_issues = problems
                 yaml_preflight_issue = "\n".join(problems)
                 outcome["status"] = "apply_blocked_validation"
                 outcome["overlay_validation_success"] = False
@@ -51207,10 +51230,29 @@ def _run_encode_attempt(
                     if unread_input_record is not None:
                         names, unread_issue = unread_input_record
                         outcome["unread_inputs"] = names
+                    # The repairs above can rewrite the files after the first
+                    # digest check. These are the bytes to review and sign.
+                    planned_bytes, planned_module = _planned_generalist_review_bytes(
+                        result,
+                        output_root=args.output,
+                        supplemental_files=supplemental_files,
+                    )
+                    digest_issues = (
+                        []
+                        if planned_module is None
+                        else review_content_issues(
+                            Path(policy_repo_path.name, planned_module),
+                            planned_bytes[planned_module],
+                            planned_bytes.get(_rulespec_test_path(planned_module)),
+                        )
+                    )
                     final_issues = [
-                        issue
-                        for issue in (review_issue, unread_issue)
-                        if issue is not None
+                        *digest_issues,
+                        *(
+                            issue
+                            for issue in (review_issue, unread_issue)
+                            if issue is not None
+                        ),
                     ]
                     if final_issues:
                         can_apply = False
@@ -53347,13 +53389,14 @@ def _source_atom_for_embedded_scalar_parameter(
             if not isinstance(source, dict):
                 continue
             if fallback_source is None:
-                fallback_source = dict(source)
+                # A shared nested mapping would be dumped as a YAML alias.
+                fallback_source = copy.deepcopy(source)
             excerpt = source.get("excerpt")
             if isinstance(excerpt, str) and literal in excerpt:
                 return {
                     "path": "versions[0].formula",
                     "kind": "parameter",
-                    "source": dict(source),
+                    "source": copy.deepcopy(source),
                 }
     if fallback_source is not None:
         return {

@@ -71,13 +71,29 @@ tries and runs. Two subjects need to differ wherever two problems differ:
 ## Generated YAML and review records
 
 `review-content/no-digest` blocks a generated module or companion test that
-cannot bind a review verdict. Each affected file gets one CI finding with
-the cause and, when available, the one-based line and column. Spell the
-value out at each place instead of reusing collections or merging mappings.
-Use unique scalar keys. Unused anchors and scalar aliases are allowed.
+cannot bind a review verdict: one with an alias of a list or mapping, a merge
+key, or a key that is repeated or that YAML readers can't compare. Unused
+anchors and aliases of a single value are allowed.
 
-`review-record create` checks both files before starting a reviewer or
-writing a record. Standalone `validate` keeps its existing checks.
+Each affected file gets one finding per cause. It names the path with its
+jurisdiction, the one-based line and column of up to 20 places, how many more
+there are, and what to write instead. A repeated key also names the place of
+the first one. These findings come first, the other findings of the try stay,
+and no reviewer runs.
+
+The check runs:
+
+- in `encode`, `eval`, `eval-source` and `eval-suite`, and when a suite checks
+  a stored result again. A file that doesn't parse keeps the findings of the
+  parser and compile checks there.
+- under `encode --apply`, again on the planned module and its companion test
+  after the repairs, before the review record and the signature. Repaired
+  dependents aren't checked.
+- in `review-record create`, before a reviewer starts. A file that doesn't
+  parse is refused there too, and no record is written.
+- on the module of a tests-only repair, before the first model call.
+
+`validate` doesn't run it.
 
 ## Enforcement: blocking and advisory
 

@@ -2105,7 +2105,7 @@
     {
       "category": "review-content",
       "cause": "encoder_output",
-      "fix": "Use UTF-8 YAML with unique scalar keys. Spell the value out at each place.",
+      "fix": "Write every value out where it is used, without YAML aliases or merge keys, and give each mapping plain keys that differ from each other.",
       "gate": "ci",
       "id": "review-content/no-digest",
       "requires": "Both the module and its companion test have review content digests.",

@@ -291,8 +291,10 @@ class _ReviewContentLoader(yaml.SafeLoader):
                 alias = copy.copy(node)
                 alias.start_mark = event.start_mark
                 self.anchors[event.anchor] = alias
-            elif not hasattr(node, "_review_alias_mark"):
-                node._review_alias_mark = event.start_mark
+            else:
+                vars(node).setdefault("_review_alias_marks", []).append(
+                    event.start_mark
+                )
         return event
 
     def compose_scalar_node(self, anchor):
@@ -485,30 +487,130 @@ def _mapping_item(node: yaml.Node | None, key: str) -> yaml.Node | None:
     return None
 
 
-class _DigestProblem(ValueError):
-    def __init__(self, cause: str, mark=None):
-        super().__init__(cause)
-        self.line = mark.line + 1 if mark else None
-        self.column = mark.column + 1 if mark else None
+@dataclass(frozen=True)
+class _DigestProblem:
+    """One reason why a file has no review content digest, and its place."""
+
+    cause: str
+    line: int | None = None
+    column: int | None = None
+    fix: str = "Correct the YAML syntax at this place."
+    note: str = ""
+    #: False when the file does not parse, so no YAML reader loads it.
+    parsed: bool = False
 
     @classmethod
-    def after(cls, cause: str, prefix: str) -> _DigestProblem:
-        error = cls(cause)
+    def at(cls, cause: str, mark, **fields) -> _DigestProblem:
+        if mark is None:
+            return cls(cause, **fields)
+        return cls(cause, mark.line + 1, mark.column + 1, **fields)
+
+    @classmethod
+    def after(cls, cause: str, prefix: str, **fields) -> _DigestProblem:
         lines = re.split(r"\r\n|[\r\n\x85\u2028\u2029]", prefix)
-        error.line = len(lines)
-        error.column = len(lines[-1]) + 1
-        return error
+        return cls(cause, len(lines), len(lines[-1]) + 1, **fields)
+
+    @classmethod
+    def in_content(cls, cause: str, mark, note: str = "") -> _DigestProblem:
+        return cls.at(cause, mark, fix=_CONTENT_FIXES[cause], note=note, parsed=True)
+
+    def place(self) -> str:
+        return f"line {self.line}, column {self.column}"
 
 
-def _compose_review_content(text: str) -> yaml.Node | None:
+#: What to do about each cause in a file that parses.
+_CONTENT_FIXES = {
+    "YAML alias": (
+        "Write the whole value out at each place instead of using an alias."
+    ),
+    "YAML merge key": (
+        "Write each key of the merged mapping out in the mapping itself and "
+        "remove the `<<` line."
+    ),
+    "repeated YAML key": (
+        "Keep one of the two keys, or rename one so that every YAML reader "
+        "tells them apart."
+    ),
+    "unreadable YAML key": "Use a plain text key.",
+    "YAML nested too deeply": "Nest the values less deeply.",
+    "unsupported YAML content": "Use only plain mappings, lists and scalars.",
+}
+#: At most this many places of one cause are named in one finding.
+_MAX_NAMED_PLACES = 20
+
+
+def _compose_review_content(raw: bytes) -> yaml.Node | _DigestProblem | None:
+    """The node tree of one file, or the reason why it does not parse."""
+
+    try:
+        text = raw.decode("utf-8")
+        loader = _ReviewContentLoader(text)
+    except UnicodeDecodeError as exc:
+        prefix = raw[: exc.start].decode("utf-8")
+        return _DigestProblem.after(
+            "invalid UTF-8", prefix, fix="Save the file as UTF-8."
+        )
+    except yaml.reader.ReaderError as exc:
+        return _DigestProblem.after(
+            exc.reason, text[: exc.position], fix="Remove the character."
+        )
     # As in yaml.compose, but keep the reader position on stack exhaustion.
-    loader = _ReviewContentLoader(text)
     try:
         return loader.get_single_node()
-    except RecursionError as exc:
-        raise _DigestProblem("YAML nested too deeply", loader.get_mark()) from exc
+    except RecursionError:
+        return _DigestProblem.at(
+            "YAML nested too deeply",
+            loader.get_mark(),
+            fix=_CONTENT_FIXES["YAML nested too deeply"],
+        )
+    except yaml.YAMLError as exc:
+        # The context names what the problem alone does not: "found duplicate
+        # anchor" for "second occurrence", for example.
+        parts = (getattr(exc, "context", None), getattr(exc, "problem", None))
+        cause = ", ".join(part for part in parts if part) or "invalid YAML"
+        return _DigestProblem.at(cause, getattr(exc, "problem_mark", None))
+    except ValueError:
+        return _DigestProblem("invalid YAML")
     finally:
         loader.dispose()
+
+
+def _mapping_key_problem(
+    node: yaml.Node, key: str, first: dict[object, yaml.Node]
+) -> _DigestProblem | None:
+    """Why readers may load one mapping key differently, if they may.
+
+    ``first`` holds the first key node of each name in the same mapping.
+    """
+
+    if node.tag == _MERGE_TAG:
+        return _DigestProblem.in_content("YAML merge key", node.start_mark)
+    if not isinstance(node, yaml.ScalarNode):
+        # `yaml.safe_load` cannot build a mapping with a sequence or
+        # a mapping as a key, so no reader's value is known for it.
+        return _DigestProblem.in_content("unreadable YAML key", node.start_mark)
+    # Keys with different text can still be one key for a reader
+    # (`0x10` and `16`): the loaded value then depends on the key
+    # order, which this digest ignores. Refuse them like a repeated
+    # key. Every scalar key has at least one identity.
+    try:
+        identities = _scalar_key_identities(node)
+    except ValueError:
+        identities = set()
+    if not identities:
+        return _DigestProblem.in_content("unreadable YAML key", node.start_mark)
+    names = (key, *identities)
+    same = [first[name] for name in names if name in first]
+    for name in names:
+        first.setdefault(name, node)
+    if not same:
+        return None
+    other = min((item.start_mark for item in same), key=lambda mark: mark.index)
+    return _DigestProblem.in_content(
+        "repeated YAML key",
+        node.start_mark,
+        note=f" (the same key as line {other.line + 1}, column {other.column + 1})",
+    )
 
 
 def _canonical_node(
@@ -516,19 +618,21 @@ def _canonical_node(
     *,
     drop: Mapping[int, frozenset[str]],
     seen: set[int],
+    problems: list[_DigestProblem],
 ) -> object:
     """Return a JSON value that differs whenever the YAML node differs.
 
     A scalar keeps its resolved type tag and its exact text, so ``'1'`` and
     ``1`` differ, and so do ``yes`` and ``true``. ``drop`` names, per mapping
     node, the keys to leave out. A collection reached twice (an alias), a
-    merge key and a repeated key raise ``ValueError``: a reader may resolve
+    merge key and a repeated key are added to ``problems``: a reader may resolve
     them in more than one way, so the document has no digest. Two scalar keys
     are also a repeated key when PyYAML (YAML 1.1), a YAML 1.2 core reader,
     or a reader that mixes their typed forms gives them equal values,
     whatever their text (``0x10`` and ``16``, ``0o20`` and ``0b10000``). A
     key that is not a scalar, or that one of the two dialects cannot
-    construct, also raises.
+    construct, is also a problem. The walk goes on after a problem, so that
+    one call finds all of them; the returned value then means nothing.
     """
 
     if node is None:
@@ -592,45 +696,35 @@ def _canonical_node(
         # one (`! "yes"` loads as True) and the tag above calls a string.
         return ["scalar", tag, value, implicit_yaml12_non_string, pyyaml_tag]
     if id(node) in seen:
-        raise _DigestProblem("YAML alias", node._review_alias_mark)
+        # The walk meets the aliases of one node in the order of the text.
+        problems.append(
+            _DigestProblem.in_content("YAML alias", node._review_alias_marks.pop(0))
+        )
+        return None
     seen.add(id(node))
     if isinstance(node, yaml.SequenceNode):
         return [
             "sequence",
             node.tag,
-            [_canonical_node(item, drop=drop, seen=seen) for item in node.value],
+            [
+                _canonical_node(item, drop=drop, seen=seen, problems=problems)
+                for item in node.value
+            ],
         ]
     if isinstance(node, yaml.MappingNode):
         dropped = drop.get(id(node), frozenset())
         items = []
-        keys = set()
-        key_values: set[tuple[object, ...]] = set()
+        first: dict[object, yaml.Node] = {}
         for key_node, value_node in node.value:
-            if key_node.tag == _MERGE_TAG:
-                raise _DigestProblem("YAML merge key", key_node.start_mark)
             key = json.dumps(
-                _canonical_node(key_node, drop=drop, seen=seen), sort_keys=True
+                _canonical_node(key_node, drop=drop, seen=seen, problems=problems),
+                sort_keys=True,
             )
-            if key in keys:
-                raise _DigestProblem("repeated YAML key", key_node.start_mark)
-            keys.add(key)
-            if not isinstance(key_node, yaml.ScalarNode):
-                # `yaml.safe_load` cannot build a mapping with a sequence or
-                # a mapping as a key, so no reader's value is known for it.
-                raise _DigestProblem("unreadable YAML key", key_node.start_mark)
-            # Keys with different text can still be one key for a reader
-            # (`0x10` and `16`): the loaded value then depends on the key
-            # order, which this digest ignores. Refuse them like a repeated
-            # key. Every scalar key has at least one identity.
-            try:
-                identities = _scalar_key_identities(key_node)
-            except ValueError as exc:
-                raise _DigestProblem(str(exc), key_node.start_mark) from exc
-            if not identities or identities & key_values:
-                raise _DigestProblem("repeated YAML key", key_node.start_mark)
-            key_values |= identities
+            problem = _mapping_key_problem(key_node, key, first)
+            if problem is not None:
+                problems.append(problem)
             # A left-out value is still walked, so an alias of it is refused.
-            item = _canonical_node(value_node, drop=drop, seen=seen)
+            item = _canonical_node(value_node, drop=drop, seen=seen, problems=problems)
             if (
                 isinstance(key_node, yaml.ScalarNode)
                 and key_node.tag == _STR_TAG
@@ -638,7 +732,7 @@ def _canonical_node(
             ):
                 continue
             items.append([key, item])
-        return ["mapping", node.tag, sorted(items)]
+        return ["mapping", node.tag, sorted(items, key=lambda item: item[0])]
     raise TypeError(f"unsupported YAML node {type(node).__name__}")
 
 
@@ -666,32 +760,13 @@ def review_content_sha256(
     ``[]``) has one digest: the apply stamp can add an empty ``module``.
     """
 
-    def refuse(problem: _DigestProblem) -> None:
-        if _problems is not None:
-            _problems.append(problem)
-
+    problems = [] if _problems is None else _problems
     if raw is None and not rulespec:
         return _ABSENT_TEST_CONTENT_SHA256
-    if raw is None:
-        root: yaml.Node | None = None
-    else:
-        try:
-            text = raw.decode("utf-8")
-            root = _compose_review_content(text)
-        except _DigestProblem as exc:
-            return refuse(exc)
-        except UnicodeDecodeError as exc:
-            prefix = raw[: exc.start].decode("utf-8")
-            return refuse(_DigestProblem.after("invalid UTF-8", prefix))
-        except yaml.reader.ReaderError as exc:
-            return refuse(_DigestProblem.after(exc.reason, text[: exc.position]))
-        except yaml.YAMLError as exc:
-            problem = getattr(exc, "problem", None) or "invalid YAML"
-            return refuse(_DigestProblem(problem, getattr(exc, "problem_mark", None)))
-        except RecursionError:
-            return refuse(_DigestProblem("YAML nested too deeply"))
-        except ValueError:
-            return refuse(_DigestProblem("invalid YAML"))
+    root = None if raw is None else _compose_review_content(raw)
+    if isinstance(root, _DigestProblem):
+        problems.append(root)
+        return None
     drop: dict[int, frozenset[str]] = {}
     if rulespec and isinstance(root, yaml.MappingNode):
         module = _mapping_item(root, "module")
@@ -711,7 +786,9 @@ def review_content_sha256(
         elif module is not None and _is_empty(module):
             drop[id(root)] = frozenset({"module"})
     try:
-        canonical_value = _canonical_node(root, drop=drop, seen=set())
+        canonical_value = _canonical_node(
+            root, drop=drop, seen=set(), problems=problems
+        )
         if rulespec:
             if _is_empty(root) or canonical_value == ["mapping", _MAP_TAG, []]:
                 canonical_value = None
@@ -725,12 +802,14 @@ def review_content_sha256(
             ensure_ascii=True,
             allow_nan=False,
         )
-    except _DigestProblem as exc:
-        return refuse(exc)
     except RecursionError:
-        return refuse(_DigestProblem("YAML nested too deeply", root.start_mark))
+        problems.append(
+            _DigestProblem.in_content("YAML nested too deeply", root.start_mark)
+        )
     except (TypeError, ValueError):
-        return refuse(_DigestProblem("unsupported YAML content"))
+        problems.append(_DigestProblem.in_content("unsupported YAML content", None))
+    if problems:
+        return None
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
@@ -739,7 +818,10 @@ CHECK_REVIEW_CONTENT = declare_check(
     title="Generated YAML has no review content digest",
     requires="Both the module and its companion test have review content digests.",
     why="A review cannot pass unless its verdict binds to both files.",
-    fix="Use UTF-8 YAML with unique scalar keys. Spell the value out at each place.",
+    fix=(
+        "Write every value out where it is used, without YAML aliases or merge "
+        "keys, and give each mapping plain keys that differ from each other."
+    ),
     cause="encoder_output",
     gate="ci",
     site="axiom_encode/generalist_review_record.py:review_content_issues",
@@ -747,24 +829,42 @@ CHECK_REVIEW_CONTENT = declare_check(
 
 
 def review_content_issues(
-    module: PurePosixPath, rulespec: bytes | None, companion: bytes | None
+    module: PurePosixPath,
+    rulespec: bytes | None,
+    companion: bytes | None,
+    *,
+    parsed_only: bool = False,
 ) -> list[ValidationIssue]:
+    """One finding per file and cause for content without a review digest.
+
+    ``parsed_only`` leaves out a file that does not parse, for a caller whose
+    other checks report that file.
+    """
+
     issues = []
     test = PurePosixPath(companion_test_manifest_path(module.as_posix()))
     for path, raw, is_module in ((module, rulespec, True), (test, companion, False)):
         problems: list[_DigestProblem] = []
         review_content_sha256(raw, rulespec=is_module, _problems=problems)
-        for result in problems:
-            location = path.as_posix()
-            if result.line is not None:
-                location += f" line {result.line}, column {result.column}"
+        causes: dict[str, list[_DigestProblem]] = {}
+        for problem in problems:
+            if problem.parsed or not parsed_only:
+                causes.setdefault(problem.cause, []).append(problem)
+        for cause, (first, *others) in causes.items():
+            place = "" if first.line is None else f" {first.place()}"
+            named = others[: _MAX_NAMED_PLACES - 1]
+            also = [f"{item.place()}{item.note}" for item in named]
+            if len(others) > len(named):
+                also.append(f"and {len(others) - len(named)} more")
             issues.append(
                 ValidationIssue(
-                    f"[review-content] {location}: {result}. "
-                    f"{CHECK_REVIEW_CONTENT.fix}",
+                    f"[review-content] {path.as_posix()}{place}: {cause}{first.note}"
+                    + (f"; also at {'; '.join(also)}" if also else "")
+                    + f". {first.fix}",
                     check=CHECK_REVIEW_CONTENT,
-                    subject=IssueSubject(module=path.as_posix(), line=result.line),
-                    found=str(result),
+                    subject=IssueSubject(module=path.as_posix(), line=first.line),
+                    expected=f"no {cause}" if first.parsed else "valid YAML",
+                    found=cause,
                 )
             )
     return issues

@@ -410,13 +410,20 @@ def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
         )
 
 
+@pytest.mark.parametrize(
+    "raw,problem",
+    [
+        (b"a: &v []\nb: *v", "line 2, column 4: YAML alias"),
+        (b"a: 1\nb: [", "line 2, column 5: while parsing a flow node"),
+    ],
+)
 @pytest.mark.parametrize("bad", ["demo.yaml", "demo.test.yaml", "both"])
-def test_create_requires_digests_before_review(tmp_path, capsys, bad):
+def test_create_requires_digests_before_review(tmp_path, capsys, bad, raw, problem):
     repo = tmp_path / "repo"
     repo.mkdir()
     out = tmp_path / "record.json"
     names = ("demo.yaml", "demo.test.yaml")
-    files = [b"a: &v []\nb: *v" if bad in (name, "both") else b"{}" for name in names]
+    files = [raw if bad in (name, "both") else b"{}" for name in names]
     unit = CITATION, Path(names[0]), *files, "a" * 40
     with (
         patch.object(cli, "_review_record_unit_bytes", return_value=unit),
@@ -427,8 +434,7 @@ def test_create_requires_digests_before_review(tmp_path, capsys, bad):
         assert create(tmp_path, repo, out) == 2
     printed = capsys.readouterr().out
     for name in names:
-        if bad in (name, "both"):
-            assert f"{name} line 2, column 4: YAML alias" in printed
+        assert (f"{name} {problem}" in printed) == (bad in (name, "both"))
     assert not out.exists()
     assert not out.with_suffix(".json.raw.txt").exists()
 
