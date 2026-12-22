@@ -986,7 +986,8 @@ def test_the_local_batch_sync_sends_nothing_of_the_new_record(tmp_path):
     stored = EncodingDB(run_dir / "workers/w1/encodings.db").get_run("745d8f2a")
     assert untyped_text(stored.iterations[0]) == [MARKER]
 
-    plan = plan_sync([run_dir])
+    # A hosted runner's user is named `runner`, a word every row holds.
+    plan = plan_sync([run_dir], sensitive_tokens=())
 
     assert plan.rows
     assert_local_only(plan.rows)
