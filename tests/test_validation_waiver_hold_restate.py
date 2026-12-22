@@ -662,6 +662,14 @@ def test_the_audit_refuses_a_restate_without_its_record_and_flag(case, capsys):
     assert "added_findings is not the measured difference" in capsys.readouterr().out
 
 
+def test_the_shadow_selection_does_not_judge_a_hold_restate(case, capsys):
+    shadow = case.tmp / "shadow.json"
+    assert _audit(case, case.after, incremental_shadow_report=shadow) == 0
+    record = json.loads(shadow.read_text())
+    assert record["verdict"] == "inconclusive"
+    assert "a verifier restate requires the full audit" in json.dumps(record)
+
+
 def test_the_audit_flag_needs_the_full_scope_and_the_files(case):
     with pytest.raises(ValueError, match="requires --scope full"):
         _audit(case, case.after, scope="incremental")

@@ -7174,7 +7174,7 @@ def _cmd_validation_waivers_audit_traced(args) -> int:
     # printed, so it cannot change the audit's results, report or exit code.
     if requested_scope != "full":
         shadow_unavailable = "the shadow compares a --scope full audit"
-    elif verifier_restate:
+    elif verifier_restate or hold_restate:
         shadow_unavailable = "a verifier restate requires the full audit"
     else:
         shadow_unavailable = None
