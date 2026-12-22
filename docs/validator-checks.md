@@ -330,20 +330,22 @@ versions), in this order (`start_basis`):
   that cites another unit, the stored parent of a slice, or no unit, is no
   support. Month names are read with their capital (capitalized or in
   capitals; May only as `May`, because "may" is a verb), and a day-first
-  date reads with `of` (`the 15th day of March, 2026` prints the 15th, not
-  the first of March). A month with a year (`March 2026`, `03/2026`) prints
-  the first of that month only directly after an explicit date label (`ISSUE
-  DATE`, `Effective Date`, `Revision Date`, in any case, with or without a
-  colon), or after a text that dates a start or an edition (`effective March
-  2026`, `Rev. 3/2026`, `for the month of March 2026`). A dating word must open
-  its clause: directly in front of it stands the start of the text, a blank
-  line, a character that is no letter, or a form of `be` or `become`. After any
-  other text the month prints nothing (`the end of March 2026`, `mid-March
-  2026`, `the fifteenth day of March, 2026`, `through March 2026`, `in March
-  2026`, `no longer effective March 2026`, `from March 2026`, `(03/2026)`). A
-  date derived from a printed one (the day after it, also the day after the end
-  of a printed period, or the first day of a printed year or fiscal year) is
-  not printed.
+  date reads with `of` and a four-digit year (`the 15th day of March, 2026`
+  prints the 15th, not the first of March). A month with a year (`March 2026`,
+  `03/2026`) prints the first of that month only directly after an explicit
+  date label (`ISSUE DATE`, `Effective Date`, `Revision Date`, in any case,
+  with or without a colon), or after a text that dates a start or an edition:
+  one of `effective`, `revised`, `rev`, `updated`, `issued`, `dated`,
+  `beginning`, `starting` or `commencing` (`effective March 2026`, `Rev.
+  3/2026`), or `(for the) benefit month of`. The dating text must open its
+  clause: directly in front of it stands the start of the text, a blank line, a
+  character that is no letter, or a form of `be` or `become`. After any other
+  text the month prints nothing (`the end of March 2026`, `mid-March 2026`,
+  `the fifteenth day of March, 2026`, `through March 2026`, `in March 2026`,
+  `no longer effective March 2026`, `from March 2026`, `as of March 2026`, `for
+  the month of March 2026`, `(03/2026)`). A date derived from a printed one
+  (the day after it, also the day after the end of a printed period, or the
+  first day of a printed year or fiscal year) is not printed.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
@@ -515,24 +517,75 @@ Known limits of the rule:
   rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
   shows that its rules began on the issue date. 2,781 corpus rows carry the
   stamp.
-- A printed date is accepted without a check of its role. Two known wrong
-  passes: the date of an example person
+- A printed date is accepted without a check of its role. The EncodeBench
+  window has two known wrong passes: the date of an example person
   (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
-  as its start (`us/manual/ssa/poms/si/01130.680/block-3`). A date with a day
-  counts after any text (`no longer effective March 1, 2026`), and so does a
-  month after `for the month of` or `benefit month of` (`through the benefit
-  month of March 2026`).
+  as its start (`us/manual/ssa/poms/si/01130.680/block-3`). The class is
+  larger. In the corpus, at least 15 months after `beginning` date an example
+  person, and 5 of the 11 after `starting` stand in sample letters. A date with
+  a day counts after any text (`no longer effective March 1, 2026`).
+- The month rule sees one word in front of the dating word, not the sentence.
+  `no longer effective March 2026` prints nothing only in that exact form.
+  These still print: `will no longer be effective March 2026`, `shall not be
+  effective`, `shall cease to be effective`, `repealed, effective`, `[Rescinded]
+  Effective`, `The benefit ends, effective`, and `non–effective` with an en
+  dash. A date label has no condition on the text in front, so these print too:
+  `no longer the effective date March 2026`, `Expired issue date 03/2026`,
+  `Proposed effective date: March 2026`, `Non-effective date March 2026`, and
+  the date of the first column under a table header `Expiration Date Effective
+  Date`. In the published corpus none of the 1,045 months after a dating word
+  and none of the 2,885 after a label is negated or ended.
+- A day-first date without `of` also reads a number that belongs to the text in
+  front: `Volume 1 March 2009` prints 1 March 2009, and `Payment 2 June 15,
+  2026` prints 2 June 2015, because a two-digit year counts. In the corpus, 287
+  such dates (204 rows) stand in front of a date with its own four-digit year,
+  and about 40 of the 43 with a four-digit year are a page, volume, version or
+  section number. The Nevada manual stamps some pages with the year first (`13
+  Nov 01` is 1 November 2013 and prints 13 November 2001). With `of`, a number
+  in front reads the same (`Section 16 of October 2029`); no corpus row has
+  that.
 - The month rule also refuses right dates. Compared with the reader without it,
-  6,680 month dates on 3,387 corpus rows no longer print a first of the month.
-  1,321 of them are Oregon edition stamps (`(07/2026)`); those rows state the
-  same date in their metadata, which is a basis. Many others name a period, an
-  end or a law citation. Some are starts: `on or after
-  October 1996` (2 rows), `since` (61 rows; `effective since` 1 row), a dating
-  word after another word (`amounts effective January 2026`, 69 rows;
-  `beginning`, 58; `Waiver Revised: March 2022`, 18), and `from` (113). `takes
-  effect March 2026` does not occur in the corpus. The generator prompt does
-  not state the month rule, so a model can offer a start that the check
-  refuses.
+  5,113 month dates on 3,369 corpus rows no longer print a first of the month
+  (a date that a row prints more than once counts once). 1,319 of these rows
+  have an Oregon edition stamp (`(07/2026)`) and state the same date in their
+  metadata, which is a basis. A blind reader classed a random 40 of the 5,057
+  dates that an earlier form of the rule refused: 4 are the start of a rule, 11
+  are a version date, and 25 are no start. So about 1 in 10 of the lost dates is
+  a real start, and none of the 4 is the row's `expression_date`. 8 of the 11
+  version dates are, and keep a `metadata` basis; the other 3 are Massachusetts
+  page footers.
+- By the text in front, the lost dates stand after (rows; one row can count
+  twice) a parenthesis 1,431, `in` 687, `for` 218, `through` 192, `after` 125,
+  `prior to` 112, `from` 109, `since` 59 and `on or after` 2, and after a dating
+  word that does not open its clause (`amounts effective January 2026`):
+  `beginning` 79, `effective` 66, `revised` 48, `starting` 18, `issued` 10,
+  `dated` 6, `updated` 2. `as of` (67) and `for the month of` (18) are no
+  dating text, because most of their dates are no start. About 10 of the 56
+  dates lost with these forms are one, such as `As of June 2023`
+  (`us-ny/policy/otda/tanf-state-plan-2024-2026/page-12`) and `$70.00 as of
+  July 2023` (`us-wa/regulation/388/388-478/388-478-0055`).
+- 254 units have no basis at all because of the month rule (49 of the 3,369
+  rows did not resolve and are not counted). 58 are rows of 42 U.S.C. 61 are
+  Massachusetts pages (106 CMR): 60 have only the footer stamp `3/2018`, and one
+  has `3/2018` and `11/2018`. The fix for them is in the corpus, which should
+  store the stamp as `manual_revision_date`
+  ([axiom-corpus#1106](https://github.com/TheAxiomFoundation/axiom-corpus/issues/1106)).
+  Some of the units are current tables with a start:
+  `us-il/manual/dhs/csmm/134674/block-6` (an allowance table with an `Effective
+  Date` column) and
+  `us-fl/manual/dcf/ess-program-policy-manual/appendix-a-10-federal-benefit-rates/page-1`.
+- Six landed modules have a start that only a month form in the unit text
+  states and that the month rule no longer prints:
+  `us/statutes/42/415/b.yaml` (1979-01-01),
+  `us/policies/ssa/cola/2026.yaml` (2026-01-01),
+  `us/policies/ssa/poms/si/02005.001/block-28.yaml` (five example months), and
+  the modules of `us-de/regulation/title-16/4000-financial-responsibility/4007.2`
+  (2002-10-01), `us-fl/manual/dcf/ess-program-policy-manual/`
+  `appendix-a-12-state-funded-programs-eligibility-standards/page-1`
+  (2025-01-01) and `us-wa/regulation/388/388-478/388-478-0055` (2023-07-01).
+  `validate` does not change for them; a new encode loses the printed basis.
+- The generator prompt does not state the month rule, so a model can offer a
+  start that the check refuses.
 - An Illinois manual memo number in the unit text (`WAG 06-20-00`, `PM
   03-02-00`) reads as a date, in both directions: it bars the snapshot (on
   2,909 of 7,700 Illinois manual rows it is the only date form;
@@ -543,7 +596,8 @@ Known limits of the rule:
 - A range of years joined by a hyphen or a slash (`2026-27`, `2006-2008`,
   `2024/2025`) is no date for the unit text reader unless a label such as `FY`
   stands in front, so it does not bar the snapshot. In 59 corpus rows it is the
-  only date form.
+  only date form. Tracked in
+  [#2790](https://github.com/TheAxiomFoundation/axiom-encode/issues/2790).
 
 One form of a year in the unit text is not read (`_SECTION_NUMBER_YEAR`): a
 section number, which is `section`, the number, then a letter label without a
