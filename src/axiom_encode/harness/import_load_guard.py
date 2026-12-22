@@ -741,10 +741,11 @@ def format_excluded_import_note(exclusions: Mapping[str, tuple[str, list[str]]])
         "names it. When this source needs, but does not state, exactly the "
         "quantity that one of them names, declare it as an input whose name "
         "equals that name, so that the module that states it fills it by name. "
-        "A name that also covers a result that this source states is not that "
-        "quantity. Use such a name also where another rule of this prompt "
-        "builds an input name from a paragraph, subsection or section pointer; "
-        "build one only for a quantity that no listed name states.",
+        "Use that name also where another rule of this prompt builds an input "
+        "name from a paragraph, subsection or section pointer; build one only "
+        "for a quantity that no listed name states. A listed name that also "
+        "covers a result that this source states does not name that quantity "
+        "exactly: do not use it.",
         "",
     ]
     for base, (reason, names) in sorted(exclusions.items()):
