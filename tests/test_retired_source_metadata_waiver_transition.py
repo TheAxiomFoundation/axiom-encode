@@ -10,7 +10,9 @@ known-bad case below must stay refused.
 
 from __future__ import annotations
 
+import concurrent.futures
 import copy
+import dataclasses
 import hashlib
 import json
 from datetime import date, timedelta
@@ -1273,6 +1275,9 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
         lambda path, **_: identities.append(Path(path)) or engine_at(ENGINE_PIN)(path),
     )
     migrate(checkout, capsys)
+    # One worker is the audit's one-process path: a shared setup, with a
+    # start line, a heartbeat and an end line for every module.
+    assert isinstance(seen.pop("progress"), cli._waiver_partition.WaiverAuditProgress)
     assert seen == {
         "root": checkout.repo,
         "corpus_path": Path(checkout.args.corpus_path),
@@ -1280,6 +1285,7 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
         "axiom_compose_path": composer.resolve(),
         "rulespec_dependency_roots": tuple(roots),
         "report_crashed_validators": True,
+        "log_timings": True,
     }
     # The pin is compared for the engine that measures, and for no other path.
     assert set(identities) == {Path(checkout.args.axiom_rules_path)}
@@ -1310,6 +1316,84 @@ def test_the_lane_measurement_takes_the_inputs_of_the_audit(
     (args,) = parsed
     assert args.axiom_compose_path == composer
     assert cli._rulespec_dependency_roots_from_args(args) == (roots[0],)
+    assert args.waiver_measurement_workers == 1
+
+
+@pytest.mark.parametrize(
+    "raw", ["0", "5", "-1", "two", "1.5", "", "+3", " 3", "3 ", "\uff13", "04"]
+)
+def test_the_measurement_worker_count_is_one_to_four(raw, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "axiom-encode",
+            "migrate-retired-source-metadata",
+            "--plan",
+            "plan.json",
+            "--policy-repo-path",
+            "repo",
+            "--corpus-path",
+            "corpus",
+            "--waiver-measurement-workers",
+            raw,
+        ],
+    )
+    monkeypatch.setattr(cli, "cmd_migrate_retired_source_metadata", pytest.fail)
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2
+    assert "--waiver-measurement-workers" in capsys.readouterr().err
+
+
+class _InProcessPool(concurrent.futures.ThreadPoolExecutor):
+    """The worker pool, run in threads so the stand-ins measure each task.
+
+    Each task still enters through the worker entrypoint
+    (``_fingerprint_waiver_task``) with the arguments a process would get.
+    """
+
+    sizes: list[int] = []
+
+    def __init__(self, max_workers, **_):
+        type(self).sizes.append(max_workers)
+        super().__init__(max_workers=max_workers)
+
+
+def _measured_in_workers(monkeypatch, checkout, workers):
+    """Measure with ``--waiver-measurement-workers`` in the in-process pool."""
+    _InProcessPool.sizes = []
+    monkeypatch.setattr(cli.concurrent.futures, "ProcessPoolExecutor", _InProcessPool)
+    checkout.args.waiver_measurement_workers = workers
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_a_crashed_validator_in_a_worker_still_refuses_the_reduce(
+    tmp_path, monkeypatch, workers
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={PRIMARY: ["ci"]})
+    _measured_in_workers(monkeypatch, checkout, workers)
+    refused(checkout, "validator\\(s\\) `ci` crashed after the migration")
+    # Two modules are measured, so the pool never has more workers than that.
+    assert _InProcessPool.sizes == [min(workers, 2)]
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_workers_admit_the_same_reduce_with_the_same_report(
+    tmp_path, monkeypatch, capsys, workers
+):
+    (tmp_path / "one").mkdir()
+    (tmp_path / "many").mkdir()
+    one = _crash_reduce_checkout(tmp_path / "one", monkeypatch, crashed={})
+    serial = migrate(one, capsys)
+    many = _crash_reduce_checkout(tmp_path / "many", monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, many, workers)
+    parallel = migrate(many, capsys)
+    assert _InProcessPool.sizes == [min(workers, 2)]
+    # The two checkouts are separate commits, so compare what the measurement
+    # decides: the ledger operations and the files they write.
+    assert parallel["waiver_operations"] == serial["waiver_operations"]
+    assert parallel["waiver_paths"] == serial["waiver_paths"]
+    assert (many.repo / LEDGER).read_bytes() == (one.repo / LEDGER).read_bytes()
 
 
 def test_earlier_plan_schemas_cannot_carry_a_transition(tmp_path, monkeypatch):
@@ -1678,17 +1762,278 @@ def test_an_unnamed_importer_that_keeps_its_outcome_needs_no_operation(
     assert after[READER] == entries_of(checkout.base_ledger)[READER]
 
 
-def test_an_importer_may_not_consume_a_pending_record(tmp_path, monkeypatch):
+HIDDEN = "Zero branch test coverage missing: `example_rate` can be zero"
+NEW_BREAK = "Test case `example` input invalid: conflicting relation aliases"
+# What the load failure hid: the importer now runs and shows one more finding.
+HIDDEN_OUTCOME = outcome([KEPT, ALSO_KEPT, HIDDEN])
+HIDDEN_FP = transition_rules.outcome_fingerprint(HIDDEN_OUTCOME)
+# The same, plus a finding that the owner did not approve.
+BROKEN_OUTCOME = outcome([KEPT, ALSO_KEPT, HIDDEN, NEW_BREAK])
+BROKEN_FP = transition_rules.outcome_fingerprint(BROKEN_OUTCOME)
+
+
+def importer_consume(**changes) -> dict:
+    """READER consumes its pending record for the findings the load failure hid."""
+
+    operation = {
+        "path": READER,
+        "operation": "consume",
+        "base_fingerprint": BASE_FP,
+        "post_fingerprint": HIDDEN_FP,
+        "base_outcome": copy.deepcopy(BASE_OUTCOME),
+        "post_outcome": copy.deepcopy(HIDDEN_OUTCOME),
+        "removed_findings": [{"validator": "ci", "finding": LOAD_FAILURE}],
+    }
+    operation.update(changes)
+    return operation
+
+
+def with_pending(fingerprint: str, **kwargs) -> str:
+    return record("active", BASE_FP) + record("pending", fingerprint, **kwargs)
+
+
+def test_an_importer_consumes_its_exact_pending_record(tmp_path, monkeypatch, capsys):
+    """Findings that a load failure hid: the owner staged the exact outcome."""
+
     checkout = reader_checkout(
         tmp_path,
         monkeypatch,
-        reader_operation=plain_operation(READER, "consume", BASE_FP, PENDING_FP),
-        observed=PENDING_FP,
-        entries=reader_entries(
-            **{READER: record("active", BASE_FP) + record("pending", PENDING_FP)}
-        ),
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP, owner="@Approver")}),
     )
-    refused(checkout, "may only be retired or reduced, never consume")
+    report = migrate(checkout, capsys)
+    entries = entries_of((checkout.repo / LEDGER).read_bytes())
+    assert entries[READER].active.fingerprint == HIDDEN_FP
+    assert entries[READER].active.owner == "@Approver"
+    assert entries[READER].pending is None
+    assert (checkout.repo / READER).read_text() == READER_TEXT
+    assert READER not in changed(report)
+    receipt = json.loads((checkout.repo / report["receipt_path"]).read_text())
+    bound = receipt["plan"]["waiver_transition"]
+    assert bound["importers"] == [READER]
+    [operation] = [item for item in bound["operations"] if item["path"] == READER]
+    assert operation["post_outcome"] == HIDDEN_OUTCOME
+    assert guard(checkout, changed(report)) == []
+    assert audit(checkout, tmp_path, changed(report)) == []
+
+
+@pytest.mark.parametrize(
+    ("reader_block", "observed", "match"),
+    [
+        pytest.param(
+            record("active", BASE_FP),
+            HIDDEN_FP,
+            "consume needs a pending record",
+            id="no-pending-record",
+        ),
+        pytest.param(
+            with_pending(OTHER_FP),
+            HIDDEN_FP,
+            "post fingerprint differs from the protected base's pending record",
+            id="owner-approved-another-outcome",
+        ),
+        pytest.param(
+            # The migration breaks the importer in a new way while a pending
+            # record exists for the hidden finding only.
+            with_pending(HIDDEN_FP),
+            BROKEN_FP,
+            "a waived importer.*differs from the computed ledger",
+            id="new-break-beside-the-approved-finding",
+        ),
+        pytest.param(
+            with_pending(HIDDEN_FP, expires=date.today().isoformat()),
+            HIDDEN_FP,
+            "pending approval expired",
+            id="stale-pending-record",
+        ),
+        pytest.param(
+            # A record that a first plan consumed is active now; a second plan
+            # stated against the old base finds no pending record to reuse.
+            record("active", HIDDEN_FP),
+            HIDDEN_FP,
+            "consume needs a pending record",
+            id="record-already-consumed",
+        ),
+    ],
+)
+def test_an_importer_consume_needs_its_exact_live_pending_record(
+    tmp_path, monkeypatch, reader_block, observed, match
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=observed,
+        entries=reader_entries(**{READER: reader_block}),
+    )
+    refused(checkout, match)
+
+
+def test_a_pending_record_of_another_module_is_not_consumed(tmp_path, monkeypatch):
+    entries = reader_entries()
+    entries[OTHER] = record("active", OTHER_FP) + record("pending", HIDDEN_FP)
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=entries,
+    )
+    refused(checkout, "consume needs a pending record")
+
+
+def test_an_importer_consume_against_a_moved_base_ledger_is_refused(
+    tmp_path, monkeypatch
+):
+    """A plan stated for another protected base binds another ledger digest."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    plan = json.loads(checkout.args.plan.read_text())
+    plan["waiver_transition"]["base_ledger_sha256"] = "f" * 64
+    checkout.args.plan.write_text(json.dumps(plan))
+    refused(checkout, "base_ledger_sha256 differs from the protected-base")
+
+
+@pytest.mark.parametrize(
+    ("changes", "pending", "match"),
+    [
+        pytest.param(
+            {"base_outcome": None, "post_outcome": None, "removed_findings": []},
+            HIDDEN_FP,
+            "an importer consume needs the base outcome and the post outcome",
+            id="unbound-outcomes",
+        ),
+        pytest.param(
+            {"post_outcome": copy.deepcopy(BROKEN_OUTCOME)},
+            HIDDEN_FP,
+            "bound post outcome does not hash to the post fingerprint",
+            id="post-outcome-hides-a-finding",
+        ),
+        pytest.param(
+            {"base_outcome": copy.deepcopy(POST_OUTCOME)},
+            HIDDEN_FP,
+            "bound base outcome does not hash to the base fingerprint",
+            id="base-outcome-is-not-the-active-record",
+        ),
+        pytest.param(
+            {
+                "post_fingerprint": POST_FP,
+                "post_outcome": copy.deepcopy(POST_OUTCOME),
+            },
+            POST_FP,
+            "adds no finding; an outcome that only loses findings is a reduce",
+            id="consume-without-an-added-finding",
+        ),
+        pytest.param(
+            {"removed_findings": []},
+            HIDDEN_FP,
+            "removed_findings does not equal the difference",
+            id="removal-not-declared",
+        ),
+        pytest.param(
+            {
+                "removed_findings": [
+                    {"validator": "ci", "finding": KEPT},
+                    {"validator": "ci", "finding": LOAD_FAILURE},
+                ]
+            },
+            HIDDEN_FP,
+            "removed_findings does not equal the difference",
+            id="removal-overstated",
+        ),
+    ],
+)
+def test_an_importer_consume_binds_its_exact_outcomes(
+    tmp_path, monkeypatch, changes, pending, match
+):
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(**changes),
+        observed=pending,
+        entries=reader_entries(**{READER: with_pending(pending)}),
+    )
+    refused(checkout, match)
+
+
+def test_a_changed_file_consume_still_binds_no_outcomes(tmp_path, monkeypatch):
+    """The outcome-bound consume form is for importers only."""
+
+    entries = default_entries()
+    entries[PRIMARY] = record("active", BASE_FP) + record("pending", POST_FP)
+    checkout = waiver_checkout(
+        tmp_path,
+        monkeypatch,
+        entries=entries,
+        operations=[
+            plain_operation(IMPORTER, "retire", IMPORTER_FP),
+            reduce_operation(operation="consume"),
+        ],
+        measurements={PRIMARY: POST_FP, IMPORTER: None},
+    )
+    refused(checkout, "only reduce and an importer consume bind outcomes")
+
+
+def test_a_matching_pending_record_is_never_consumed_implicitly(tmp_path, monkeypatch):
+    """An importer that the plan does not name keeps its active record."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=None,
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    refused(checkout, "a waived importer.*differs from the computed ledger")
+
+
+def test_a_head_ledger_that_keeps_the_consumed_pending_record_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    """The replays admit only the ledger that the bound operations compute."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    report = migrate(checkout, capsys)
+    ledger = checkout.repo / LEDGER
+    computed = ledger.read_text()
+    block = record("active", HIDDEN_FP)
+    assert block in computed
+    ledger.write_text(computed.replace(block, block + record("pending", HIDDEN_FP), 1))
+    found = guard(checkout, changed(report))
+    assert any(
+        f"prior owner verification context differs from base: {LEDGER}" in str(issue)
+        for issue in found
+    ), found
+    issues = audit(checkout, tmp_path, changed(report))
+    assert any(
+        f"{LEDGER} differs from the ledger that the receipt's operations compute"
+        in str(issue)
+        for issue in issues or []
+    ), issues
+
+
+def test_an_importer_without_a_pending_record_that_gains_a_finding_still_refuses(
+    tmp_path, monkeypatch
+):
+    """The intent of the importer rule stays: no record, no added finding."""
+
+    checkout = reader_checkout(
+        tmp_path, monkeypatch, reader_operation=None, observed=HIDDEN_FP
+    )
+    refused(checkout, "a waived importer.*differs from the computed ledger")
 
 
 def test_an_importer_outside_the_import_closure_is_refused(tmp_path, monkeypatch):
@@ -1963,7 +2308,7 @@ def test_an_unreadable_waived_module_that_keeps_its_outcome_refuses_nothing(
     assert LEDGER in report["waiver_paths"]
 
 
-def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
+def test_the_plan_builder_classifies_importers_and_consumes_an_exact_pending_record():
     entries = reader_entries(
         **{READER: record("active", BASE_FP) + record("pending", POST_FP)}
     )
@@ -1981,10 +2326,30 @@ def test_the_plan_builder_classifies_importers_and_never_consumes_for_them():
         raw, base_results=base_results, post_results=post, importers=[READER]
     )
     assert section["importers"] == [READER]
-    # The pending record has the post fingerprint: a changed file would consume
-    # it, an importer is reduced and keeps the pending record.
+    # The pending record has the post fingerprint, but the importer only loses
+    # findings: a reduce, and the pending record stays.
     by_path = {item["path"]: item["operation"] for item in section["operations"]}
     assert by_path == {IMPORTER: "retire", PRIMARY: "reduce", READER: "reduce"}
+    # The load failure hid a finding, and the owner staged that exact outcome:
+    # the importer consumes it and binds both outcomes.
+    hidden = ledger_text(reader_entries(**{READER: with_pending(HIDDEN_FP)})).encode()
+    revealed = {
+        **post,
+        READER: {"passed": False, "fingerprint": HIDDEN_FP, "outcome": HIDDEN_OUTCOME},
+    }
+    section = transition_rules.build_waiver_transition(
+        hidden, base_results=base_results, post_results=revealed, importers=[READER]
+    )
+    [operation] = [item for item in section["operations"] if item["path"] == READER]
+    assert operation == importer_consume()
+    # Without the record, the same revealed finding refuses the plan.
+    with pytest.raises(WaiverTransitionError, match="does not cover"):
+        transition_rules.build_waiver_transition(
+            ledger_text(reader_entries()).encode(),
+            base_results=base_results,
+            post_results=revealed,
+            importers=[READER],
+        )
     post[READER] = {
         "passed": False,
         "fingerprint": transition_rules.outcome_fingerprint(RENAMED),
@@ -2165,6 +2530,41 @@ def test_an_importer_reduce_with_a_crashed_validator_is_refused(
     assert typed(found, transition_rules.IMPORTER_OUTCOME_CHECK)
 
 
+def test_an_importer_consume_with_a_crashed_validator_is_refused(
+    tmp_path, monkeypatch, capsys
+):
+    """A crash text is no measured finding, even when the owner staged it."""
+
+    checkout = reader_checkout(
+        tmp_path,
+        monkeypatch,
+        reader_operation=importer_consume(),
+        observed=HIDDEN_FP,
+        entries=reader_entries(**{READER: with_pending(HIDDEN_FP)}),
+    )
+    report = migrate(checkout, capsys)
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    migration, _ = cli._retired_source_metadata_replay(
+        checkout.repo, Path(report["receipt_path"])
+    )
+    monkeypatch.setattr(
+        cli,
+        "_fingerprint_validation_waiver_modules",
+        measured(
+            {PRIMARY: POST_FP, IMPORTER: None, READER: HIDDEN_FP},
+            crashed={READER: ["ci"]},
+        ),
+    )
+    found = cli._retired_source_metadata_waiver_measurement_issues(
+        checkout.repo,
+        migration,
+        corpus_path=checkout.args.corpus_path,
+        axiom_rules_path=checkout.args.axiom_rules_path,
+    )
+    assert len(found) == 1 and READER in found[0] and "`ci` crashed" in found[0]
+    assert "importer consume is refused" in found[0]
+
+
 def _amendment_timing_outcome(issues: list[str]) -> dict:
     """The shape the pipeline gives ``amendment_timing``: every issue, joined."""
 
@@ -2206,3 +2606,100 @@ def test_amendment_timing_with_two_issues_on_the_post_side_is_refused_today():
         )
         == ()
     )
+
+
+@pytest.mark.parametrize("workers", [1, 2, 4])
+def test_only_workers_start_the_modules_longest_first(
+    tmp_path, monkeypatch, capsys, workers
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, checkout, workers)
+    seen = []
+    parallel = cli._fingerprint_validation_waiver_modules_parallel
+
+    def recorded(modules, **kwargs):
+        seen.append(kwargs["costs"])
+        return parallel(modules, **kwargs)
+
+    monkeypatch.setattr(
+        cli, "_fingerprint_validation_waiver_modules_parallel", recorded
+    )
+    migrate(checkout, capsys)
+    (costs,) = seen
+    if workers == 1:
+        assert costs is None
+    else:
+        assert costs.proxy
+        assert costs.source == "distinct modules each companion test references"
+        assert set(costs.module_milliseconds) == {PRIMARY, IMPORTER}
+
+
+def test_the_start_order_changes_no_result(tmp_path, monkeypatch, capsys):
+    """Either start order gives the same rows and the same ledger operations."""
+
+    reports = []
+    for name, reverse in (("forward", False), ("reverse", True)):
+        (tmp_path / name).mkdir()
+        checkout = _crash_reduce_checkout(tmp_path / name, monkeypatch, crashed={})
+        _measured_in_workers(monkeypatch, checkout, 2)
+        ranks = {PRIMARY: 2, IMPORTER: 1} if reverse else {PRIMARY: 1, IMPORTER: 2}
+        original = cli._waiver_partition.companion_reference_costs
+
+        def ranked(root, paths, ranks=ranks, original=original):
+            costs = original(root, paths)
+            return dataclasses.replace(costs, module_milliseconds=ranks)
+
+        monkeypatch.setattr(cli._waiver_partition, "companion_reference_costs", ranked)
+        starts = []
+        write = cli._waiver_partition.write_audit_line
+        monkeypatch.setattr(
+            cli._waiver_partition,
+            "write_audit_line",
+            lambda line, write=write: starts.append(line) or write(line),
+        )
+        report = migrate(checkout, capsys)
+        started = [line.rsplit(" ", 1)[-1] for line in starts if " start: " in line]
+        assert started == sorted(ranks, key=lambda path: -ranks[path])
+        reports.append((report, (checkout.repo / LEDGER).read_bytes()))
+        monkeypatch.setattr(
+            cli._waiver_partition, "companion_reference_costs", original
+        )
+        monkeypatch.setattr(cli._waiver_partition, "write_audit_line", write)
+    (forward, forward_ledger), (reverse, reverse_ledger) = reports
+    assert forward["waiver_operations"] == reverse["waiver_operations"]
+    assert forward["waiver_paths"] == reverse["waiver_paths"]
+    assert forward_ledger == reverse_ledger
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_a_worker_that_raises_refuses_the_plan(tmp_path, monkeypatch, workers):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, checkout, workers)
+    measured = cli._fingerprint_validation_waiver_modules
+
+    def failing(modules, **kwargs):
+        if any(Path(module).as_posix() == IMPORTER for module in modules):
+            raise RuntimeError("worker failed on purpose")
+        return measured(modules, **kwargs)
+
+    monkeypatch.setattr(cli, "_fingerprint_validation_waiver_modules", failing)
+    refused(checkout, "worker failed on purpose")
+
+
+def test_the_worker_count_is_capped_by_the_available_cpus(
+    tmp_path, monkeypatch, capsys
+):
+    checkout = _crash_reduce_checkout(tmp_path, monkeypatch, crashed={})
+    _measured_in_workers(monkeypatch, checkout, 4)
+    monkeypatch.setattr(cli, "_available_cpu_count", lambda: 1)
+    read = []
+    monkeypatch.setattr(
+        cli._waiver_partition,
+        "companion_reference_costs",
+        lambda *args: read.append(args),
+    )
+    migrate(checkout, capsys)
+    # No proxy is read for a run that has one process.
+    assert read == []
+    # One CPU: the one-process path, with no pool at all.
+    assert _InProcessPool.sizes == []

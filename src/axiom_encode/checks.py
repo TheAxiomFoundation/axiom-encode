@@ -96,6 +96,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.importer_interface",
     "axiom_encode.harness.import_load_guard",
     "axiom_encode.harness.engine_read_keys",
+    "axiom_encode.harness.list_lead_in_join",
     "axiom_encode.harness.non_computational",
     "axiom_encode.harness.source_statement_checks",
     "axiom_encode.harness.validator_pipeline",
@@ -106,6 +107,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.owner_checks",
     "axiom_encode.producer_review_guidance",
     "axiom_encode.program_entity_reads",
+    "axiom_encode.program_slots",
     "axiom_encode.repair_companion",
     "axiom_encode.reviewed_repair_patch",
     "axiom_encode.reviewed_replacement_pin_cascade",
@@ -115,6 +117,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.reviewed_replacement_split_value",
     "axiom_encode.source_verification_binding",
     "axiom_encode.validation_waiver_migration",
+    "axiom_encode.validation_waiver_hold_restate",
     "axiom_encode.validation_waivers",
 )
 

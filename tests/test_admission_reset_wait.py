@@ -77,7 +77,7 @@ def _workflow_text():
     return (root / ".github/workflows/targeted-signed-reencode.yml").read_text()
 
 
-def test_one_signing_job_sleeps_at_most_140_of_its_240_minutes():
+def test_one_signing_job_sleeps_at_most_140_of_its_360_minutes():
     """Only the preflight waits for the reset; every reading process may
     also sleep its short-retry budget."""
     assert admission.SIGNING_JOB_READING_PROCESSES == 5
@@ -87,10 +87,15 @@ def test_one_signing_job_sleeps_at_most_140_of_its_240_minutes():
         * admission._RETRY_MAX_PROCESS_WAIT_SECONDS
     )
     assert worst == 8400.0 == 140 * 60
+    # The preflight's re-reads of a run object that is not yet complete sleep
+    # inside the same 900 seconds of that process (``_short_sleep_seconds``).
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(admission._reset_waits, "run_rereads", 3)
+        assert admission._short_sleep_seconds() == admission._reset_waits.waited + 17.0
     workflow = _workflow_text()
     encode = workflow.split("\n  encode:\n", 1)[1]
     (limit_minutes,) = re.findall(r"(?m)^    timeout-minutes: (\d+)$", encode)
-    assert int(limit_minutes) == 240 and worst <= 240 * 60 - 6000
+    assert int(limit_minutes) == 360 and worst <= 360 * 60 - 6000
     # No step of the job has a limit of its own that a wait could cross.
     assert not re.search(r"(?m)^ {6,}timeout-minutes:", encode)
     # After the preflight no process sleeps longer than its short retries.
@@ -289,6 +294,7 @@ def test_every_copy_shares_one_lock(monkeypatch):
     assert copy._reset_waits.lock is admission._reset_waits.lock
     assert sorted(vars(admission._reset_waits)) == [
         "lock",
+        "run_rereads",
         "started",
         "thread",
         "waited",
@@ -317,6 +323,7 @@ def test_each_holder_field_has_its_own_default(monkeypatch, older):
     assert holder.started == older.get("started", 0)
     assert holder.thread is older.get("thread")
     assert holder.waited == older.get("waited", 0.0)
+    assert holder.run_rereads == older.get("run_rereads", 0)
     assert hasattr(holder.lock, "acquire") and hasattr(holder.lock, "release")
     if "later_field" in older:
         assert holder.later_field == "kept"

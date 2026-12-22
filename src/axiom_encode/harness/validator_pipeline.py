@@ -167,6 +167,10 @@ from axiom_encode.harness.coverage_exemptions import (
     has_reviewed_repeal,
 )
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.running_header_witness import (
+    corpus_document_pages,
+    document_pages_scope,
+)
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
@@ -602,6 +606,10 @@ class _RuleSpecResolutionCache:
     program_owners: dict[tuple[Path, Path, tuple[Path, ...]], _CachedProgramOwners] = (
         field(default_factory=dict)
     )
+    # (fact function, sha256 of file text) -> immutable facts parsed from it.
+    ownership_text_facts: dict[tuple[Callable[[Any], Any], str], Any] = field(
+        default_factory=dict
+    )
 
 
 _RULESPEC_RESOLUTION_CACHE: ContextVar[_RuleSpecResolutionCache | None] = ContextVar(
@@ -631,13 +639,18 @@ def _rulespec_resolution_cache_scope() -> Iterator[_RuleSpecResolutionCache]:
 def _authoritative_corpus_scope(
     release: LocalCorpusRelease,
 ) -> Iterator[LocalCorpusRelease]:
-    """Restrict corpus lookups to one named local release for the whole scope."""
+    """Restrict corpus lookups to one named local release for the whole scope.
+
+    The same release supplies the other pages of a page unit's document to the
+    running header witness (`running_header_witness`).
+    """
 
     if not isinstance(release, LocalCorpusRelease):
         raise TypeError("release must be a validated LocalCorpusRelease")
     token = _AUTHORITATIVE_CORPUS_RELEASE.set(release)
     try:
-        yield release
+        with document_pages_scope(corpus_document_pages(release)):
+            yield release
     finally:
         _AUTHORITATIVE_CORPUS_RELEASE.reset(token)
 
@@ -25314,6 +25327,152 @@ _ANY_UNIT_NOUN_PATTERN = re.compile(
     r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A sentence whose grammatical subject is a person noun phrase and whose unit
+# noun sits only in the object of the person-level effect: "Disqualified
+# participants are not included when determining the budgetary unit size or
+# when assigning a benefit level." The unit there is what the person is left
+# out of, not the subject of a unit-level test. The parts:
+# - the subject opens the sentence: an optional determiner, at most two
+#   participle or eligibility modifiers ("disqualified", "ineligible") and a
+#   person head noun, directly before the verb (no relative clause);
+# - the verb is a copula with an inclusion effect: "are (not) included",
+#   "is excluded", "shall not be counted", "are disregarded";
+# - the object is one or more frames ("when determining", "in computing",
+#   "from", "in") joined by "and"/"or", each followed by a plain noun phrase
+#   that holds no clause word, up to the end of the sentence.
+# The subject is checked in code: plural, or singular after a determiner, and
+# without a unit noun. The object must hold a unit noun.
+_PERSON_SUBJECT_DETERMINER = (
+    r"(?:all|each|every|no|any|the|such|certain|those|these|a|an)"
+)
+_PERSON_SUBJECT_HEAD = (
+    r"(?:individuals?|persons?|people|members?|participants?|recipients?|"
+    r"applicants?|claimants?|clients?|child|children|aliens?|noncitizens?)"
+)
+_PERSON_SUBJECT_MODIFIER = (
+    r"(?:[a-z]+ed|ineligible|eligible|qualifying|resident|nonresident)"
+)
+# Atomic: "in determining x" has one reading (frame "in determining"), so a
+# failing search never retries it as frame "in" plus the words "determining x".
+_PERSON_EFFECT_OBJECT_FRAME = (
+    r"(?>(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
+    r"(?:determining|computing|calculating|assigning|counting|establishing)"
+    r"|in|from|toward|towards)"
+)
+# A word of the object's noun phrase. These exclusions only narrow the match:
+# a word that opens a clause ("if the household income exceeds ..."), a
+# conjunction (it may only join two frames, so "... and the household is
+# ineligible" never sits in the object, and each split point is unique), and
+# a copula, auxiliary or modal verb (a finite clause is no noun phrase).
+_PERSON_EFFECT_OBJECT_WORD = (
+    r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
+    r"except|because|while|whether|until|but|so|as|after|before|once|"
+    r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
+    r"must|shall|should|may|might|will|would|can|could|"
+    r"whereas|yet|thus|hence|therefore|then|however|although|though|since|"
+    r"otherwise|plus)\b)"
+    r"[A-Za-z0-9$][\w’'$-]*"
+)
+_PERSON_EFFECT_OBJECT_PHRASE = (
+    rf"{_PERSON_EFFECT_OBJECT_FRAME}(?:[ \t]+{_PERSON_EFFECT_OBJECT_WORD}){{1,10}}"
+)
+_PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN = re.compile(
+    # The sentence opens the text, follows sentence punctuation or a blank
+    # line; a wrapped line is no sentence start.
+    r"(?:\A\s*|(?<=[.;!?])\s+|\n[ \t]*\n\s*)"
+    rf"(?P<subject>(?:(?P<determiner>{_PERSON_SUBJECT_DETERMINER})[ \t]+)?"
+    rf"(?:{_PERSON_SUBJECT_MODIFIER}[ \t]+){{0,2}}"
+    rf"(?P<head>{_PERSON_SUBJECT_HEAD}))"
+    r"[ \t]+(?:are|is|(?:shall|must|may|will)[ \t]+(?:not[ \t]+)?be)[ \t]+"
+    r"(?:not[ \t]+)?(?:included|excluded|counted|disregarded)"
+    rf"(?P<object>[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE}"
+    rf"(?:,?[ \t]+(?:or|and)[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE})*)"
+    # The sentence ends at sentence punctuation, a blank line or the end of
+    # the text, never at a wrapped line.
+    r"[ \t]*(?:[.;!?](?=\s|\Z)|(?=[ \t]*\n[ \t]*\n)|(?=\s*\Z))",
+    flags=re.IGNORECASE,
+)
+
+
+# The object's phrases: a conjunction is never a word of a phrase, so each
+# one joins two frames.
+_OBJECT_PHRASE_JOINER = re.compile(r",?[ \t]+(?:or|and)[ \t]+", flags=re.IGNORECASE)
+
+
+def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of sentences whose person subject is left out of a unit object."""
+    spans: list[tuple[int, int]] = []
+    for match in _PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN.finditer(text):
+        head = match.group("head").lower()
+        plural = head in {"people", "children"} or head.endswith("s")
+        if not plural and match.group("determiner") is None:
+            continue
+        if _ANY_UNIT_NOUN_PATTERN.search(match.group("subject")):
+            continue
+        if not _ANY_UNIT_NOUN_PATTERN.search(match.group("object")):
+            continue
+        # Each frame's noun phrase names at most one unit: a second unit noun
+        # in one phrase ("the household size ... household income determines
+        # eligibility") is a second clause, not what the person is left out of.
+        if any(
+            len(_ANY_UNIT_NOUN_PATTERN.findall(phrase)) > 1
+            for phrase in _OBJECT_PHRASE_JOINER.split(match.group("object"))
+        ):
+            continue
+        spans.append(match.span("subject")[:1] + match.span()[1:])
+    return spans
+
+
+def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
+    """Whether every unit-scope reading of the text comes from such a sentence.
+
+    Each sentence of `_person_subject_unit_object_sentence_spans` is blanked
+    (distances unchanged); the text keeps its unit reading when another
+    sentence still supplies one.
+    """
+    spans = _person_subject_unit_object_sentence_spans(text)
+    if not spans:
+        return False
+    characters = list(text)
+    for start, end in spans:
+        characters[start:end] = " " * (end - start)
+    masked = "".join(characters)
+    return (
+        _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is None
+        and _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is None
+    )
+
+
+def _person_rule_unit_scope_rests_on_person_subject_sentences(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
+
+    The texts are the ones `_rule_source_scope` classifies. Only the unit
+    reading of a `Person` rule is released here, so no other entity's check
+    and no combination of several texts changes.
+    """
+    source_texts = _rule_proof_source_excerpts(rule) or (
+        [fallback_source_text] if fallback_source_text else []
+    )
+    unit_texts = [
+        text
+        for text in source_texts
+        if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_texts) and all(
+        _unit_reading_rests_on_person_subject_sentences(
+            _mask_person_resource_type_description(
+                _mask_family_expense_table_instruction(
+                    _mask_household_filing_statuses(text)
+                )
+            )
+        )
+        for text in unit_texts
+    )
+
+
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25875,6 +26034,12 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _person_rule_unit_scope_rests_on_person_subject_sentences(
+                rule, source_text
+            ):
+                # The only unit reading is the object that a person subject
+                # is left out of: a person-level effect on a unit count.
                 continue
             if source_unit_entity is not None:
                 issues.append(
@@ -33768,6 +33933,17 @@ def _normalize_rule_name_suffix_token(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
 
 
+def find_program_slot_fill_issues(
+    content: str, rules_file: Path, policy_repo_path: Path | None
+) -> list[ValidationIssue]:
+    """A state rule that takes a federal slot's name uses its entity and period."""
+    from axiom_encode.program_slots import (
+        find_program_slot_fill_issues as _find_program_slot_fill_issues,
+    )
+
+    return _find_program_slot_fill_issues(content, rules_file, policy_repo_path)
+
+
 def find_sibling_rule_name_collision_issues(
     content: str, rules_file: Path
 ) -> list[str]:
@@ -37676,6 +37852,57 @@ def _symlink_audit_memo_scope() -> Iterator[None]:
         _SYMLINK_AUDIT_MEMO.reset(token)
 
 
+_DEFERRED_SYMLINK_AUDIT_RECHECKS: ContextVar[
+    tuple[_RuleSpecResolutionCache, set[Path]] | None
+] = ContextVar(
+    "axiom_rulespec_deferred_symlink_audit_rechecks",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def _deferred_symlink_audit_recheck_scope(
+    cache: _RuleSpecResolutionCache,
+) -> Iterator[None]:
+    """Re-stamp each audited checkout once, not once per call, in one discovery.
+
+    A cached checkout audit is served again only after every directory it
+    walked is lstat-ed again: one stat per directory (several thousand for a
+    country checkout) on every resolve. ProgramSpec ownership discovery
+    resolves about a thousand targets per composition module, so those
+    re-stamps were most of the composition time. Inside this scope the first
+    check of each checkout still runs in full (re-stamp, or a new walk) and
+    later checks of the same checkout return at once.
+
+    The scope is for a caller that ends with its own full re-check and
+    discards its result if that fails: ``_owning_program_specs_snapshot``
+    keeps the first stamp seen for every audited directory and, after this
+    scope ends, re-audits every checkout with no deferral and compares every
+    directory stamp again. Any entry added, removed or renamed in an audited
+    directory during discovery (a symlink swapped in included) changes that
+    directory's stamp, so the final re-check still raises
+    ``UnsafeRulespecContextPath``; only the point where it raises moves to the
+    end. An entry added and removed again during discovery (a symlink that
+    came and went included) is refused as "changed during discovery". The
+    deferral is bound to ``cache``, the resolution cache whose audits the
+    owner re-checks: a check made through any other cache is never deferred.
+    Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
+    """
+
+    if _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is not None:
+        # An inner owner's final re-check would run while the outer scope
+        # still defers, so it would not re-stamp anything.
+        raise RuntimeError("symlink audit deferral scopes must not be nested")
+    if not scan_cache_enabled():
+        yield
+        return
+    token = _DEFERRED_SYMLINK_AUDIT_RECHECKS.set((cache, set()))
+    try:
+        yield
+    finally:
+        _DEFERRED_SYMLINK_AUDIT_RECHECKS.reset(token)
+
+
 def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
     """Reject every symlink beneath a checkout exposed to the RuleSpec engine."""
 
@@ -37685,12 +37912,24 @@ def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
         return
     cache_key = Path(checkout).resolve()
     cached = cache.symlink_audits.get(cache_key) if cache is not None else None
+    deferral = _DEFERRED_SYMLINK_AUDIT_RECHECKS.get()
+    deferred = (
+        deferral[1]
+        if deferral is not None and cache is not None and deferral[0] is cache
+        else None
+    )
     if cached is not None:
+        if deferred is not None and cache_key in deferred:
+            # Checked in full earlier in this deferral scope; the scope's
+            # owner re-checks every directory stamp after the scope ends.
+            return
         current_stamps = tuple(
             (directory, _path_mutation_stamp(directory))
             for directory, _stamp in cached.directory_stamps
         )
         if current_stamps == cached.directory_stamps:
+            if deferred is not None:
+                deferred.add(cache_key)
             return
         cache.symlink_audits.pop(cache_key, None)
 
@@ -37721,6 +37960,8 @@ def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
         cache.symlink_audits[cache_key] = _CachedSymlinkAudit(
             directory_stamps=stable_stamps,
         )
+        if deferred is not None:
+            deferred.add(cache_key)
 
 
 def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -> None:
@@ -37749,6 +37990,17 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     # ``onerror``. Such a directory was not audited and has no stamp here, so
     # a symlink added to it later would not change any recorded stamp.
     walk_errors: list[OSError] = []
+    # ``os.walk`` lists a directory before the loop body can stamp it, so an
+    # entry added between that listing and the stamp would be in the stamp
+    # but never checked. Stamp each directory before it is listed too (the
+    # top before the walk; a child in its parent's body, because a top-down
+    # walk lists a child only after the parent's body runs), and keep the
+    # audit only when that stamp equals the ones taken after the listing.
+    # This decides only whether the audit is kept; what it raises is the
+    # uncached audit's.
+    listed_stamps: dict[Path, _PathMutationStamp | None] = {
+        Path(checkout): _path_mutation_stamp(Path(checkout))
+    }
     for current, directory_names, file_names in os.walk(
         checkout,
         followlinks=False,
@@ -37761,6 +38013,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
                 f"{label} changed during symlink audit: {current_path}"
             )
         directory_stamps.append((current_path, current_stamp))
+        for name in directory_names:
+            listed_stamps[current_path / name] = _path_mutation_stamp(
+                current_path / name
+            )
         for name in (*directory_names, *file_names):
             candidate = current_path / name
             if candidate.is_symlink():
@@ -37774,6 +38030,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     if (
         not walk_errors
         and stable_stamps == tuple(directory_stamps)
+        and all(
+            listed_stamps.get(directory) == stamp
+            for directory, stamp in directory_stamps
+        )
         and Path(checkout).resolve() == memo_key
     ):
         memo[memo_key] = _CachedSymlinkAudit(directory_stamps=stable_stamps)
@@ -37847,6 +38107,77 @@ def _effective_rulespec_dependency_roots(
     if roots is None:
         return _AUTHORITATIVE_RULESPEC_DEPENDENCY_ROOTS.get()
     return _normalize_rulespec_dependency_roots(roots)
+
+
+_OWNERSHIP_TEXT_UNPARSEABLE = object()
+
+
+def _program_spec_ownership_scoped_targets(payload: Any) -> frozenset[str] | None:
+    """Return the module targets a ProgramSpec payload names in its scope.
+
+    ``None`` marks a payload that is not a ProgramSpec (no string ``program``
+    or no mapping ``scope``). A pure function of the payload, so ownership
+    discovery memoizes it by file text; the frozen result cannot be changed
+    by a caller.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    program = payload.get("program")
+    scope = payload.get("scope")
+    if not isinstance(program, str) or not isinstance(scope, dict):
+        return None
+    jurisdiction = program.strip().split("/", 1)[0]
+    country = jurisdiction.split("-", 1)[0]
+    scoped_targets: set[str] = set()
+    for scope_name, entries in scope.items():
+        if scope_name in {"exclude", "include", "jurisdictions"}:
+            continue
+        if not isinstance(scope_name, str) or not isinstance(entries, list):
+            continue
+        prefix = (
+            country
+            if scope_name == "federal"
+            else jurisdiction
+            if scope_name == "state"
+            else scope_name
+        )
+        for entry in entries:
+            if not isinstance(entry, str):
+                continue
+            raw_target = entry.strip()
+            target_ref = _parse_rulespec_target(
+                raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+            )
+            if target_ref is not None:
+                scoped_targets.add(
+                    f"{target_ref.prefix}:"
+                    f"{target_ref.relative_path.with_suffix('').as_posix()}"
+                )
+    return frozenset(scoped_targets)
+
+
+def _rulespec_ownership_import_edges(payload: Any) -> tuple[str, ...]:
+    """Return the module targets a RuleSpec payload imports, in order.
+
+    A payload without an ``imports`` list has no edges. A pure function of
+    the payload, memoized by file text in ownership discovery.
+    """
+
+    imports = payload.get("imports") if isinstance(payload, dict) else None
+    if not isinstance(imports, list):
+        return ()
+    edges: list[str] = []
+    for imported in imports:
+        if not isinstance(imported, str):
+            continue
+        imported_ref = _parse_rulespec_target(imported)
+        if imported_ref is not None:
+            edges.append(
+                f"{imported_ref.prefix}:"
+                f"{imported_ref.relative_path.with_suffix('').as_posix()}"
+            )
+    return tuple(edges)
 
 
 def _resolve_rulespec_target_file(
@@ -40198,18 +40529,29 @@ class ValidatorPipeline:
         directory_stamps: dict[Path, _PathMutationStamp] = {}
         file_stamps: dict[Path, _PathMutationStamp] = {}
         admitted_roots: set[Path] = set()
+        captured_audits: dict[Path, _CachedSymlinkAudit] = {}
+        # Parsed facts are memoized by file text, so a stale entry cannot be
+        # served: a file whose bytes changed has a different key. Every read
+        # below still checks the file's stamp before and after reading.
+        facts_memo = cache.ownership_text_facts if scan_cache_enabled() else None
 
         def capture_audits() -> None:
             for checkout, audit in cache.symlink_audits.items():
                 admitted_roots.add(checkout)
+                # Cached audits are immutable and replaced, never changed, so
+                # the audit object captured last time holds the same stamps;
+                # capturing it again would only compare equal entries.
+                if captured_audits.get(checkout) is audit:
+                    continue
                 for directory, stamp in audit.directory_stamps:
                     previous = directory_stamps.setdefault(directory, stamp)
                     if previous != stamp:
                         raise UnsafeRulespecContextPath(
                             "Program ownership checkout changed during discovery"
                         )
+                captured_audits[checkout] = audit
 
-        def read_payload(path: Path) -> Any:
+        def read_text(path: Path) -> str:
             before = _path_mutation_stamp(path)
             if before is None or path.is_symlink():
                 raise UnsafeRulespecContextPath(
@@ -40220,131 +40562,122 @@ class ValidatorPipeline:
                     "Program ownership file changed during discovery"
                 )
             try:
-                text = path.read_text()
+                return path.read_text()
             finally:
                 if before != _path_mutation_stamp(path):
                     raise UnsafeRulespecContextPath(
                         "Program ownership file changed during discovery"
                     )
-            return _safe_load_unique_keys(text)
 
-        capture_audits()
-        requested_stamp = _path_mutation_stamp(rules_file)
-        if requested_stamp is None or rules_file.is_symlink():
-            raise UnsafeRulespecContextPath(
-                "Program ownership requested file is unsafe"
-            )
-        file_stamps[rules_file] = requested_stamp
-        resolved_imports: dict[str, tuple[str, ...]] = {}
-        module_relative = rules_file.resolve().relative_to(root)
-        module_target = (
-            f"{module_relative.parts[0]}:"
-            f"{Path(*module_relative.parts[1:]).with_suffix('').as_posix()}"
-        )
-        owners: list[Path] = []
-        # ProgramSpecs live only under this checkout's top-level programs/
-        # root. CI checks dependency repositories out inside the rules
-        # checkout (for example _axiom/rulespec-us); a whole-checkout scan
-        # read their ProgramSpecs as second owners of every composition.
-        programs_root = root / RULESPEC_COMPOSITION_SPEC_ROOT
-        candidates = (
-            sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
-        )
-        for candidate in candidates:
-            if candidate.is_symlink() or not candidate.is_file():
-                continue
+        def ownership_facts(path: Path, derive: Callable[[Any], Any]) -> Any:
+            """Read ``path`` and return ``derive`` of its parsed payload.
+
+            Returns ``_OWNERSHIP_TEXT_UNPARSEABLE`` for an unreadable or
+            unparseable file, which discovery skips, exactly as before the
+            memo: only the read and the YAML parse are guarded. An error
+            raised by ``derive`` propagates and refuses the discovery.
+            """
+
             try:
-                payload = read_payload(candidate)
+                text = read_text(path)
             except UnsafeRulespecContextPath:
                 raise
             except (OSError, ValueError, yaml.YAMLError):
-                continue
-            if not isinstance(payload, dict):
-                continue
-            program = payload.get("program")
-            scope = payload.get("scope")
-            if not isinstance(program, str) or not isinstance(scope, dict):
-                continue
-            jurisdiction = program.strip().split("/", 1)[0]
-            country = jurisdiction.split("-", 1)[0]
-            scoped_targets: set[str] = set()
-            for scope_name, entries in scope.items():
-                if scope_name in {"exclude", "include", "jurisdictions"}:
-                    continue
-                if not isinstance(scope_name, str) or not isinstance(entries, list):
-                    continue
-                prefix = (
-                    country
-                    if scope_name == "federal"
-                    else jurisdiction
-                    if scope_name == "state"
-                    else scope_name
+                # A read error belongs to this read, not to the text: never
+                # memoized.
+                return _OWNERSHIP_TEXT_UNPARSEABLE
+            key = None
+            if facts_memo is not None:
+                key = (
+                    derive,
+                    hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
                 )
-                for entry in entries:
-                    if not isinstance(entry, str):
+                if key in facts_memo:
+                    return facts_memo[key]
+            try:
+                payload = _safe_load_unique_keys(text)
+            except UnsafeRulespecContextPath:
+                raise
+            except (OSError, ValueError, yaml.YAMLError):
+                facts = _OWNERSHIP_TEXT_UNPARSEABLE
+            else:
+                # Outside every guard: an error in the derivation must not
+                # read as an unparseable file and drop an owner.
+                facts = derive(payload)
+            if key is not None:
+                facts_memo[key] = facts
+            return facts
+
+        # Within discovery each audited checkout is re-stamped once, not on
+        # every resolve; the full re-checks after this block still compare
+        # every directory and file stamp first seen here.
+        with _deferred_symlink_audit_recheck_scope(cache):
+            capture_audits()
+            requested_stamp = _path_mutation_stamp(rules_file)
+            if requested_stamp is None or rules_file.is_symlink():
+                raise UnsafeRulespecContextPath(
+                    "Program ownership requested file is unsafe"
+                )
+            file_stamps[rules_file] = requested_stamp
+            resolved_imports: dict[str, tuple[str, ...]] = {}
+            module_relative = rules_file.resolve().relative_to(root)
+            module_target = (
+                f"{module_relative.parts[0]}:"
+                f"{Path(*module_relative.parts[1:]).with_suffix('').as_posix()}"
+            )
+            owners: list[Path] = []
+            # ProgramSpecs live only under this checkout's top-level programs/
+            # root. CI checks dependency repositories out inside the rules
+            # checkout (for example _axiom/rulespec-us); a whole-checkout scan
+            # read their ProgramSpecs as second owners of every composition.
+            programs_root = root / RULESPEC_COMPOSITION_SPEC_ROOT
+            candidates = (
+                sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+            )
+            for candidate in candidates:
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                scoped_targets = ownership_facts(
+                    candidate, _program_spec_ownership_scoped_targets
+                )
+                if scoped_targets is None or scoped_targets is (
+                    _OWNERSHIP_TEXT_UNPARSEABLE
+                ):
+                    continue
+                pending = sorted(scoped_targets - {module_target})
+                if module_target in scoped_targets:
+                    pending.append(module_target)
+                reachable: set[str] = set()
+                while pending:
+                    target = pending.pop()
+                    if target in reachable:
                         continue
-                    raw_target = entry.strip()
-                    target_ref = _parse_rulespec_target(
-                        raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+                    reachable.add(target)
+                    if target == module_target:
+                        break
+                    if target in resolved_imports:
+                        pending.extend(resolved_imports[target])
+                        continue
+                    target_ref = _parse_rulespec_target(target)
+                    if target_ref is None:
+                        continue
+                    target_file = _resolve_rulespec_target_file(
+                        target_ref,
+                        self.policy_repo_path,
+                        rulespec_dependency_roots=self.rulespec_dependency_roots,
                     )
-                    if target_ref is not None:
-                        scoped_targets.add(
-                            f"{target_ref.prefix}:"
-                            f"{target_ref.relative_path.with_suffix('').as_posix()}"
-                        )
-            pending = sorted(scoped_targets - {module_target})
-            if module_target in scoped_targets:
-                pending.append(module_target)
-            reachable: set[str] = set()
-            while pending:
-                target = pending.pop()
-                if target in reachable:
-                    continue
-                reachable.add(target)
-                if target == module_target:
-                    break
-                if target in resolved_imports:
-                    pending.extend(resolved_imports[target])
-                    continue
-                target_ref = _parse_rulespec_target(target)
-                if target_ref is None:
-                    continue
-                target_file = _resolve_rulespec_target_file(
-                    target_ref,
-                    self.policy_repo_path,
-                    rulespec_dependency_roots=self.rulespec_dependency_roots,
-                )
-                capture_audits()
-                if target_file is None:
-                    continue
-                try:
-                    target_payload = read_payload(target_file)
-                except UnsafeRulespecContextPath:
-                    raise
-                except (OSError, ValueError, yaml.YAMLError):
-                    continue
-                imports = (
-                    target_payload.get("imports")
-                    if isinstance(target_payload, dict)
-                    else None
-                )
-                if not isinstance(imports, list):
-                    resolved_imports[target] = ()
-                    continue
-                edges: list[str] = []
-                for imported in imports:
-                    if not isinstance(imported, str):
+                    capture_audits()
+                    if target_file is None:
                         continue
-                    imported_ref = _parse_rulespec_target(imported)
-                    if imported_ref is not None:
-                        edges.append(
-                            f"{imported_ref.prefix}:"
-                            f"{imported_ref.relative_path.with_suffix('').as_posix()}"
-                        )
-                resolved_imports[target] = tuple(edges)
-                pending.extend(edges)
-            if module_target in reachable:
-                owners.append(candidate)
+                    edges = ownership_facts(
+                        target_file, _rulespec_ownership_import_edges
+                    )
+                    if edges is _OWNERSHIP_TEXT_UNPARSEABLE:
+                        continue
+                    resolved_imports[target] = edges
+                    pending.extend(edges)
+                if module_target in reachable:
+                    owners.append(candidate)
         if _rulespec_checkout_root_for_active_path(self.policy_repo_path) != root:
             raise UnsafeRulespecContextPath(
                 "Program ownership root changed during discovery"
@@ -42390,6 +42723,11 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_sibling_rule_name_collision_issues(content, rules_file))
+        issues.extend(
+            find_program_slot_fill_issues(
+                content, rules_file, policy_repo_path=self.policy_repo_path
+            )
+        )
         issues.extend(find_synthetic_source_authorized_input_issues(content))
         issues.extend(
             find_child_fragment_reencoding_issues(

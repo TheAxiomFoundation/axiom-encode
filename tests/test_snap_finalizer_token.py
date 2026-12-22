@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.test_signing_app_token import switched_token
+
 ROOT = Path(__file__).parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -36,8 +38,14 @@ def test_snap_finalizer_uses_repo_token_only_to_create_pr() -> None:
         if step.get("id") == "publish_lane_pull_request"
     )
 
-    assert publish["env"]["GH_TOKEN"] == precedent["env"]["GH_TOKEN"]
-    assert publish["env"]["GH_TOKEN"] == "${{ secrets.AXIOM_REPO_TOKEN }}"
+    # Both publish with the same switched token: AXIOM_REPO_TOKEN until the
+    # signing App variable is set, then only the App's minted token.
+    assert precedent["env"]["GH_TOKEN"] == switched_token(
+        "${{ secrets.AXIOM_REPO_TOKEN }}", "app_token_publish_lane"
+    )
+    assert publish["env"]["GH_TOKEN"] == switched_token(
+        "${{ secrets.AXIOM_REPO_TOKEN }}", "app_token_activation_pull_request"
+    )
     assert 'test -n "$GH_TOKEN"' in publish["run"]
     assert 'gh api --method POST "repos/$GITHUB_REPOSITORY/pulls"' in publish["run"]
     assert "GH_TOKEN" not in workflow.get("env", {})

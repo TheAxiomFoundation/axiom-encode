@@ -241,6 +241,18 @@
       "why": "A parameter-only module cannot compute what the source states."
     },
     {
+      "category": "complete-source-unit:list",
+      "cause": "encoder_output",
+      "fix": "Encode one rule that applies the lead-in to its items: it reads the item rules, or the item rules read it, and its proof cites the lead-in. Do not leave the lead-in gate unread, and do not split a conjunctive list into rules that nothing combines.",
+      "gate": "ci",
+      "id": "complete-source-unit:list/lead-in-unjoined",
+      "requires": "When the source introduces a run of marked items with a lead-in that ends with a colon, each item rule is joined to the lead-in: it cites the lead-in, it has a read path to or from a rule that cites the lead-in, or a rule reads every condition item together. Refused shapes: a lead-in that says all, each or both of the following, whose condition items are split over two or more Judgment rules that nothing joins; and an unread derived Judgment that cites a lead-in while an item rule has no read path to or from any rule that cites the lead-in.",
+      "severity": "important",
+      "site": "axiom_encode/harness/list_lead_in_join.py:list_lead_in_join_issues",
+      "title": "A source list's lead-in is not joined to its items",
+      "why": "A lead-in governs its items. When the items are encoded as separate rules and nothing combines them, or the lead-in is a gate that no rule reads, the module computes each item but never the requirement the list states, and every test of a single item still passes."
+    },
+    {
       "category": "complete-source-unit:non-computational",
       "cause": "encoder_output",
       "fix": "Encode every rule the unit states, or list each operative branch that cannot be encoded in `module.deferred_outputs` with a reason that names the exact missing dependency. Do not invent a rule the source does not state.",
@@ -794,6 +806,174 @@
       "why": "The step publishes verified changes. The encode itself finished; a failure here means no pull request or no signed artifact for this run."
     },
     {
+      "category": "infra:create-app-token-for-check-retired-source-metadata-publication-token",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-check-retired-source-metadata-publication-token",
+      "requires": "The signing App is installed on `rulespec-<country>` and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for check retired source metadata publication token",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-checkout-axiom-corpus",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-checkout-axiom-corpus",
+      "requires": "The signing App is installed on axiom-corpus and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for checkout axiom-corpus",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-checkout-axiom-rules-engine",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-checkout-axiom-rules-engine",
+      "requires": "The signing App is installed on axiom-rules-engine and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for checkout axiom-rules-engine",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-checkout-canonical-rulespec-country",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-checkout-canonical-rulespec-country",
+      "requires": "The signing App is installed on `rulespec-<country>` and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for checkout canonical RuleSpec country",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-checkout-rulespec-pinned-axiom-compose",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-checkout-rulespec-pinned-axiom-compose",
+      "requires": "The signing App is installed on axiom-compose and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for checkout RuleSpec-pinned axiom-compose",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-download-authenticated-corpus-export-archive",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-download-authenticated-corpus-export-archive",
+      "requires": "The signing App is installed on axiom-corpus and grants actions read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for download authenticated corpus export archive",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-download-authenticated-provision-export-archives",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-download-authenticated-provision-export-archives",
+      "requires": "The signing App is installed on axiom-corpus and grants actions read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for download authenticated provision export archives",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-download-authenticated-provision-export-metadata",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-download-authenticated-provision-export-metadata",
+      "requires": "The signing App is installed on axiom-corpus and grants actions read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for download authenticated provision export metadata",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-download-corpus-export-metadata",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-download-corpus-export-metadata",
+      "requires": "The signing App is installed on axiom-corpus and grants actions read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for download corpus export metadata",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-fetch-rulespec-pinned-program-engine",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-fetch-rulespec-pinned-program-engine",
+      "requires": "The signing App is installed on axiom-rules-engine and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for fetch RuleSpec-pinned program engine",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-push-lane-branch-and-open-draft-pull-request",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-push-lane-branch-and-open-draft-pull-request",
+      "requires": "The signing App is installed on `rulespec-<country>` and grants contents write and pull-requests write.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for push lane branch and open draft pull request",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-push-retired-source-metadata-migration-branch-and-open-draft-pull-request",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-push-retired-source-metadata-migration-branch-and-open-draft-pull-request",
+      "requires": "The signing App is installed on `rulespec-<country>` and grants contents write and pull-requests write.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for push retired source metadata migration branch and open draft pull request",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-verify-retired-source-metadata-pull-request-base",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-verify-retired-source-metadata-pull-request-base",
+      "requires": "The signing App is installed on `rulespec-<country>` and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for verify retired source metadata pull request base",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
+      "category": "infra:create-app-token-for-verify-reviewed-lane-pull-request-base",
+      "cause": "infra",
+      "fix": "Check that the signing App is installed on that repository with that permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then dispatch again.",
+      "gate": "workflow",
+      "id": "infra:create-app-token-for-verify-reviewed-lane-pull-request-base",
+      "requires": "The signing App is installed on `rulespec-<country>` and grants contents read.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Create App token for verify reviewed lane pull request base",
+      "title": "The signing App token for this step could not be created",
+      "why": "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. It mints the short-lived signing App token of the next repository step, which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+    },
+    {
       "category": "infra:decide-the-review-record-switch",
       "cause": "infra",
       "fix": "Read the step's message. A failure here is a runtime or input transport fault, not a refused review record: check that the preflight runtime installed, and dispatch again.",
@@ -876,6 +1056,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Enforce failed-attempt budget",
       "title": "The failed-attempt budget refused this dispatch",
       "why": "The budget stops repeated dispatches of a citation that keeps failing, before an approval or a model call is spent."
+    },
+    {
+      "category": "infra:expand-source-bundle-input",
+      "cause": "infra",
+      "fix": "Build the compact form with `python3 -I scripts/expand_source_bundle_input.py compact <plan.json>` and dispatch that text unchanged, or send a plain input under 65 KB.",
+      "gate": "workflow",
+      "id": "infra:expand-source-bundle-input",
+      "requires": "`source_bundle_json` is either a plain input, written byte for byte, or one compact object (gzip+base64 of a retired source metadata migration plan) whose key set, sha256 of the expanded bytes, single gzip member and 8 MiB limit all hold.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Expand source bundle input",
+      "title": "The source bundle input could not be read",
+      "why": "The workflow refuses a dispatch whose inputs it cannot bind to one exact, authenticated transaction. Nothing was encoded, so the encoder output is not at fault and a retry with the same inputs fails the same way."
     },
     {
       "category": "infra:fetch-pinned-corpus-provision-objects",
@@ -1056,6 +1248,18 @@
       "site": ".github/workflows/targeted-signed-reencode.yml:Preflight live reviewed PR promotion",
       "title": "The source bundle or the reviewed PR promotion request was refused",
       "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
+    },
+    {
+      "category": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "cause": "infra",
+      "fix": "Read the step's log; this is a runner fault, so dispatch again.",
+      "gate": "workflow",
+      "id": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "requires": "The runner temp directory takes the NUL-separated engine checkout path, the verified composer path when one is provisioned, and the measurement worker count.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Prepare retired source metadata measurement arguments",
+      "title": "The migration measurement arguments could not be written",
+      "why": "This step only writes the arguments that the migration step reads. No model ran, so the encoder output is not at fault."
     },
     {
       "category": "infra:prepare-retired-source-metadata-pull-request-branch",
@@ -1744,14 +1948,14 @@
     {
       "category": "migrate:waiver-transition",
       "cause": "encoder_output",
-      "fix": "Name the importer in the plan with retire or reduce when its outcome only loses findings. When its findings change text or it gains a finding, take the cause out of the plan or land the change that removes it first; the plan cannot carry that importer.",
+      "fix": "Name the importer in the plan with retire or reduce when its outcome only loses findings. When its findings change text or it gains a finding, take the cause out of the plan, land the change that removes it first, or have the owner stage the observed outcome as a pending record in a waiver-only change; the plan then consumes it.",
       "gate": "manifest",
       "id": "migrate:waiver-transition/importer-outcome",
-      "requires": "On the installed tree, every waived module that the migration does not change and that reaches a changed file through its imports either fails with exactly the fingerprint of its record in the computed ledger, or passes and has no record there. The plan may change such a record only by retire or by reduce to a sub-multiset of the waived findings.",
+      "requires": "On the installed tree, every waived module that the migration does not change and that reaches a changed file through its imports either fails with exactly the fingerprint of its record in the computed ledger, or passes and has no record there. The plan may change such a record only by retire, by reduce to a sub-multiset of the waived findings, or by consume of the exact pending record on the protected base.",
       "severity": "important",
       "site": "axiom_encode/cli.py:_retired_source_metadata_waiver_measurement_issues",
       "title": "A waived importer of a migrated file keeps, reduces or ends its waiver",
-      "why": "A migrated import can change what an unchanged importer reports. A finding with another text, or a finding that the load failure hid, is a failure that the waiver's owner did not approve; a transition may never add or widen a waiver."
+      "why": "A migrated import can change what an unchanged importer reports. A finding with another text, or a finding that the load failure hid, is a failure that the waiver's owner did not approve; a transition may never add or widen a waiver unless the owner staged that exact outcome as a pending record on the protected base."
     },
     {
       "category": "migrate:waiver-transition",
@@ -1801,6 +2005,18 @@
       "site": "axiom_encode/program_entity_reads.py:cross_entity_read_issues",
       "title": "A program rule reads a rule of another entity without a relation",
       "why": "The engine evaluates a directly read rule on the reader's record, not on the record of the entity that the rule is declared on. The result is a missing-input error, or a value from the wrong record with no error."
+    },
+    {
+      "category": "program:slot",
+      "cause": "encoder_output",
+      "fix": "If the source text states the slot's value for the whole entity and period, declare the rule on them. If it states a part of the slot or a value per person, per payment or per day, give the rule a name that is not a slot name.",
+      "gate": "ci",
+      "id": "program:slot/fill-mismatch",
+      "requires": "A derived rule of a state module in a directory that a program file scopes, whose name is a federal slot of that program (a name that a federal rule on the program's output path reads and no federal rule defines), is declared on the slot's entity and period.",
+      "severity": "important",
+      "site": "axiom_encode/program_slots.py:find_program_slot_fill_issues",
+      "title": "A state rule takes a federal slot's name on another entity or period",
+      "why": "The state fills a federal slot by name. A rule with the slot's name on another entity or period does not fill it: the federal reader gets no value, or a value from the wrong record."
     },
     {
       "category": "proof:operator-support",
@@ -2137,6 +2353,18 @@
       "site": "axiom_encode/validation_waivers.py:verifier_restate_transition_issues",
       "title": "A verifier restate activates an expired pending approval",
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
+    },
+    {
+      "category": "validation-waivers:verifier-restate",
+      "cause": "encoder_output",
+      "fix": "Measure the waived modules with both held verifiers and write the ledger, the hold and the record with `axiom-encode validation-waivers hold-restate`. Submit any other ledger change in its own pull request.",
+      "gate": "ci",
+      "id": "validation-waivers:verifier-restate/hold-record-invalid",
+      "requires": "A change of the verifier-hold restate record moves only the hold and restates exactly the modules of that record; each has unchanged bytes and fails at the new hold with the approved findings and at least one more.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waiver_hold_restate.py:hold_restate_issues",
+      "title": "A verifier-hold restate is not proven by its record",
+      "why": "A new check can add a finding to a module that a waiver already covers. Any other ledger change would hide a changed module, a lost finding or an unmeasured record behind the verifier move."
     },
     {
       "category": "validation-waivers:verifier-restate",

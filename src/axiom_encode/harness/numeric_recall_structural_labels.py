@@ -36,6 +36,33 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     (quantity words after a label or at the end of a lead-in, abbreviations
     before a number) only tighten; no release rests on them, and they are no
     proof that every quantity is caught.
+``list-ordinal/whole-run``
+    The flattened ``N.`` lists that ``list-ordinal/inline-run`` does not read:
+    an item has no full stop (``5. Stocks 6. Bonds 7. Savings bonds.``), the
+    list opens the body of a heading (``Reporting Requirements 1. All
+    households ...``), or the lead-in ends in a conjunction or a modal verb
+    after a quantity word (``one month shall: 1. Receive ...``). The rule
+    reads every ``N.`` token that text follows on its line, and proves a run
+    as a whole or not at all. The tokens are exactly ``1..k`` with k >= 3,
+    each within ``INLINE_RUN_WINDOW`` of the one before. Any other ``N.``
+    token inside the run, or in reach after it, voids the run, except a ``1.``
+    after its last label, which can only start another run. Label 1 follows a
+    lead-in colon, or a title case phrase that opens its line or follows the
+    end of a sentence. Every item starts with a capital letter, and the
+    numbers do not count or key the items. At least one later label follows
+    the end of a sentence, an item separator or a blank line. Any other later
+    label is allowed only after a lead-in colon and only when its item ends in
+    the list conjunction, in closed parentheses or curly quotes, or, before
+    the last label of the first kind, as a short phrase of plain words with no
+    auxiliary verb. Some closed word lists take part in the proof: the
+    conjunctions and modal verbs that end a lead-in, the conjunctions that end
+    an item, the small words of a heading, ``etc.`` before a label, and the
+    articles and demonstratives that may open every item. The quantity, key
+    and number word lists only refuse (a heading that names a quantity or a
+    key, an item that opens with a number word, a word that takes a number
+    before the label). They are no proof that every quantity is caught: a
+    schedule with an unlisted key as its heading (``Priority 1. ...``) reads
+    as a list.
 ``register-history/state-register-note``
     A state register history note, as one whole citation: volume, the
     jurisdiction's own register reporter (a closed list per State), page, and a
@@ -70,7 +97,85 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     whole line at the top of the page (at most two lines of text before it),
     and the unit must hold exactly one such line. A header inside
     a sentence, a second header line and ``10/24`` in body text keep their
-    demand.
+    demand. The same proof keeps the line out of the complete-source
+    arithmetic reading (`source_completeness._proven_running_header_scope`),
+    so its ``MM/YY`` is not read as a division.
+``running-header/sibling-page-counter``
+    A running header or footer of any document, proven against the other
+    pages of the same document in the bound corpus release
+    (`running_header_witness`): an item at the top or the bottom edge of the
+    page whose text is the same on at least four other pages except one page
+    counter that advances with the page and reads as a page counter (a page
+    word before it, ``of N`` after it, or the document's own number as a
+    designator prefix). Only the counter, the page total, the designator
+    prefix and a document-path number after its path word are released;
+    dates and other numbers of the item keep their demand. It covers the
+    ``N of N`` counter of the last page. The recorded grammar above stays; when both prove a
+    different line at the top edge, neither is proven.
+``footnote/table-cell-marker`` and ``footnote/definition-label``
+    One narrow layout, the one of the stored flattened tables: the rows of a
+    table on one physical line, each a capitalized row key and its amounts, a
+    bare one-digit cell between two two-decimal amounts with one space on each
+    side (``B All 540.10 1 0.00 540.10``), and footnote paragraphs that open
+    with ``N``, whitespace and a capital letter (``1 Not the base; ...``). The
+    paragraph labels in text order must be exactly ``1..k``. All or nothing
+    for the unit: every bare integer between two amounts within one line must
+    be one of ``1..k`` and stand before the first footnote, and every footnote
+    must have a marker; one other such integer (a household-size column,
+    ``24.00 1 310.00 9 2,050.00``) voids the release. Each row with a marker
+    needs an unmarked data row with the same number of amounts in its table
+    block (markers are sparse, so a marker is an extra cell and not a column).
+    A data row opens after a row key that starts with a capital letter, has no
+    digit and is no total word (``Total``, ``Subtotal``, ``Sum``, ``Grand``,
+    also with ``:``, ``.`` or ``,``); a row with a marker needs such a key too.
+    Two rows share a block when the text between them stays on the line and
+    holds at most ``TABLE_ROW_GAP_WORDS`` words, each starting with a capital
+    letter or ``or``,
+    and no sentence end; a run of bare integers with no amount is no row and
+    bridges no gap. A blank cell shortens its row, so a table whose unmarked
+    rows all have a blank cell keeps its demand. Refusals only: a marker n >= 2
+    that times one amount of its row gives another amount of the row (within
+    0.01 per unit, ``45.00 2 90.00``, ``90.00 2 10.00 45.00``), a marker 1
+    between two equal amounts, a footnote that opens with a number word (``1
+    One visit.``), two footnotes whose first words agree in number (``1
+    Dependent ...``, ``2 Dependents ...``; also ``-ies``, ``-es``, ``-ves`` and
+    irregular plurals), two footnotes that open with the same word that is no
+    article, demonstrative or ``Not`` (``1 Bedroom unit ...``, ``2 Bedroom
+    unit ...``) and a footnote whose first three words hold a count or unit
+    word (``1 Person households ...``, ``1 Additional person adds ...``).
+    Known limits: a summary row whose key is no total word (``Average``,
+    ``Mean``) counts as a data row, and number words above nine (``Ten``) are
+    not read as count words.
+    Only the markers and the paragraph labels are discharged; other numbers of
+    the footnote text keep their demand.
+``list-ordinal/sentence-enumeration``
+    A run of ``N)`` or ``(N)`` labels (never ``N.``), ``1..k`` with k >= 2,
+    whose label 1 follows a lead-in colon or opens a line and whose every later
+    label follows the full stop that ends the item before it (``Apply these
+    steps: 1) The worker asks for a copy. 2) The office checks it.``). A full
+    stop after digits ends a sentence only when the digits are a discharged
+    section label (``... under Section 4085. 3) Close ...``). The run
+    is read from every token of its form and proven as a whole: a member in no
+    list position (``household size is 2. 3) Bob``), a gap, a repeat, a lower
+    case item, a lead-in that names a quantity or items that count or key the
+    labels (a count noun, unit word or number word as the first word of an
+    item, ``1) Child ...``, ``1) One child ...``; two items whose first words
+    agree in number, ``1) Adult ... 2) Adults``, also with ``-ies``, ``-es``,
+    ``-ves`` and irregular plurals; one masked template) void it. A label that ``list-ordinal/consecutive-run`` discharges
+    already is recorded under that rule only.
+``caption/chart-table-label``
+    A paragraph whose whole text is ``Chart``, ``Table`` or ``Exhibit`` (or the
+    upper case word) and a number with an optional capital suffix, when one of
+    the next two paragraphs holds a pipe-table row (two ``|`` or more on a
+    line). A reference in a sentence (``shown in Chart 6.``), a caption with any
+    other word and a caption with no table after it keep their demand.
+``form-code/split-token``
+    A form code whose extraction left one space after its dash: ``Form`` or
+    ``Forms``, an optional parenthesized acronym of two to five capitals, a
+    prefix of one to three capitals, ``-``, exactly one space and one to six
+    digits (``Form (ABC) Q- 512``), not followed by a decimal point, a comma
+    group, ``%`` or a unit word. The unsplit code is read in
+    ``source_completeness``.
 
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
@@ -79,25 +184,47 @@ whole label, and a number that the grammar does not cover keeps its demand.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness.running_header_witness import (
+    EDGE_BOTTOM,
+    EDGE_TOP,
+    running_header_items,
+)
+
 RULE_LIST_ORDINAL = "list-ordinal/consecutive-run"
 RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
+RULE_WHOLE_LIST_ORDINAL = "list-ordinal/whole-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
+RULE_SIBLING_PAGE_HEADER = "running-header/sibling-page-counter"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
+#: A number in a module-named requirement reference ("the five-year residency
+#: requirement"); the grammar and the module test are in
+#: `numeric_recall_requirement_references`.
+RULE_REQUIREMENT_REFERENCE = "requirement-reference/module-named-compound"
+RULE_FOOTNOTE_MARKER = "footnote/table-cell-marker"
+RULE_FOOTNOTE_DEFINITION = "footnote/definition-label"
+RULE_SENTENCE_ENUMERATION = "list-ordinal/sentence-enumeration"
+RULE_CAPTION_LABEL = "caption/chart-table-label"
+RULE_FORM_SPLIT_TOKEN = "form-code/split-token"
 
 #: The registered rules and what each proves.
 STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_LIST_ORDINAL: "a label of a proven consecutive list run 1..k",
     RULE_INLINE_LIST_ORDINAL: (
         "a label of a proven list run that is flattened into running text"
+    ),
+    RULE_WHOLE_LIST_ORDINAL: (
+        "a label of a whole flattened run 1..k, k >= 3, that a lead-in colon or a "
+        "heading opens"
     ),
     RULE_REGISTER_HISTORY: "a whole state register history note citation",
     RULE_HISTORY_BLOCK: (
@@ -107,7 +234,24 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_RUNNING_HEADER: (
         "the one whole line that prints the document's recorded page header"
     ),
+    RULE_SIBLING_PAGE_HEADER: (
+        "a page edge item that the document's other pages print with the page counter"
+    ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
+    RULE_REQUIREMENT_REFERENCE: (
+        "the number of a definite requirement phrase that the module names"
+    ),
+    RULE_FOOTNOTE_MARKER: (
+        "a one-digit table cell between two amounts that a footnote 1..k defines"
+    ),
+    RULE_FOOTNOTE_DEFINITION: (
+        "the label of a footnote paragraph 1..k whose every label marks a cell"
+    ),
+    RULE_SENTENCE_ENUMERATION: (
+        "a label N) or (N) of a whole run 1..k after a lead-in, one per sentence"
+    ),
+    RULE_CAPTION_LABEL: "the number of a caption paragraph above a pipe table",
+    RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
 }
 
 
@@ -395,50 +539,61 @@ class _InlineLabel:
     template: str
 
 
+def _inline_position(line: str) -> str | None:
+    return next(
+        (name for name, pattern in _INLINE_POSITIONS if pattern.search(line)), None
+    )
+
+
+def _lead_names_quantity(line: str) -> bool:
+    """The last words of a lead-in clause name a quantity (refusal only)."""
+
+    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
+
+    final_words = " ".join(
+        re.split(r"[.!?;][ \t]+", line.rstrip(" \t:"))[-1].split()[-4:]
+    )
+    return bool(
+        _US_LOCATOR_QUANTITY_WORD.search(final_words)
+        or _INLINE_LEAD_NAMES_QUANTITY.search(final_words)
+    )
+
+
+def _inline_label(text: str, match: re.Match[str], position: str) -> _InlineLabel:
+    from axiom_encode.harness.source_completeness import _US_MANUAL_QUANTITY_WORD
+
+    item = _ITEM_LETTER.match(text, match.end())
+    word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
+    sentence = re.match(r"[^\n]*?[.!?;:](?=[ \t\n]|\Z)|[^\n]*", text[match.end() :])
+    return _InlineLabel(
+        int(match["n"]),
+        match.span("n"),
+        match.span(),
+        position,
+        item is not None
+        and item["first"].isupper()
+        and re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :]) is None,
+        word.group(1).lower() if word else "",
+        re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
+    )
+
+
 def _inline_labels(text: str) -> list[_InlineLabel]:
     from axiom_encode.harness.source_completeness import (
-        _US_LOCATOR_QUANTITY_WORD,
         _US_MANUAL_ABBREVIATION_BEFORE,
-        _US_MANUAL_QUANTITY_WORD,
     )
 
     found = []
     for match in _LIST_FORMS["dot"].finditer(text):
-        item = _ITEM_LETTER.match(text, match.end())
-        if item is None:
+        if _ITEM_LETTER.match(text, match.end()) is None:
             continue  # an item that starts with a number or an amount
         line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
         if _US_MANUAL_ABBREVIATION_BEFORE.search(line[-12:].rstrip(" \t")):
             continue  # `pp. 4.`, `e.g. 1.`: a number after an abbreviation
-        position = next(
-            (name for name, pattern in _INLINE_POSITIONS if pattern.search(line)),
-            None,
-        )
-        if position is None:
+        position = _inline_position(line)
+        if position is None or (position == "lead" and _lead_names_quantity(line)):
             continue
-        if position == "lead":
-            final_words = " ".join(
-                re.split(r"[.!?;][ \t]+", line.rstrip(" \t:"))[-1].split()[-4:]
-            )
-            if _US_LOCATOR_QUANTITY_WORD.search(
-                final_words
-            ) or _INLINE_LEAD_NAMES_QUANTITY.search(final_words):
-                continue
-        word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
-        sentence = re.match(r"[^\n]*?[.!?;:](?=[ \t\n]|\Z)|[^\n]*", text[match.end() :])
-        found.append(
-            _InlineLabel(
-                int(match["n"]),
-                match.span("n"),
-                match.span(),
-                position,
-                item["first"].isupper()
-                and re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
-                is None,
-                word.group(1).lower() if word else "",
-                re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
-            )
-        )
+        found.append(_inline_label(text, match, position))
     return found
 
 
@@ -899,7 +1054,7 @@ _RUNNING_HEADERS = {
 }
 
 
-def running_header_discharges(
+def _recorded_header_discharge(
     text: str, *, corpus_citation_path: str
 ) -> tuple[StructuralLabelDischarge, ...]:
     """The one whole header line of a page unit of a recorded document."""
@@ -919,6 +1074,925 @@ def running_header_discharges(
             return ()
         return (StructuralLabelDischarge(RULE_RUNNING_HEADER, span, span),)
     return ()
+
+
+def running_header_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The proven running header and footer items of a page unit.
+
+    The recorded grammar (`RUNNING_HEADER_DOCUMENTS`) proves a top line and
+    discharges the whole line. The sibling-page witness
+    (`running_header_witness`) proves at most one item per page edge and
+    discharges only its page counter, the page total, the designator prefix
+    and a document-path number after its path word; `matched` is the whole
+    item. A top line that the
+    grammar proves and a different top item that the witness proves
+    contradict each other: neither is proven. Units outside the US have none,
+    as for every structural label rule.
+    """
+
+    if not _is_us(corpus_citation_path):
+        return ()
+    recorded = _recorded_header_discharge(
+        text, corpus_citation_path=corpus_citation_path
+    )
+    by_edge: dict[str, tuple[StructuralLabelDischarge, ...]] = {}
+    for item in running_header_items(text, corpus_citation_path=corpus_citation_path):
+        by_edge[item.edge] = tuple(
+            StructuralLabelDischarge(RULE_SIBLING_PAGE_HEADER, run, item.span)
+            for run in item.released
+        )
+    if recorded:
+        top = by_edge.pop(EDGE_TOP, None)
+        if top is None or all(found.matched == recorded[0].span for found in top):
+            by_edge[EDGE_TOP] = recorded
+    return tuple(
+        sorted(
+            (
+                discharge
+                for edge in (EDGE_TOP, EDGE_BOTTOM)
+                for discharge in by_edge.get(edge, ())
+            ),
+            key=lambda item: item.span,
+        )
+    )
+
+
+# -- R6: footnote markers of a flattened table -------------------------------------
+#
+# A table flattened into running text keeps the footnote reference of a cell as
+# a bare one-digit token between two amounts (`540.10 1 0.00 540.10`), and the
+# footnotes follow as paragraphs (`1 Not the base; ...`). Only the position
+# proves a marker: a bare integer in a table of amounts can be a household size
+# or another key column (`24.00 1 310.00 9 2,050.00 2 520.00`). The rule reads
+# one narrow layout, the one of the stored flattened tables: the rows of one
+# table stand on one physical line, each row is a capitalized row key and its
+# amounts (`B All 540.10 1 0.00 540.10 C Blind 45.00 ...`), and the footnotes
+# follow as paragraphs. The release is all or nothing for the unit: the
+# footnote paragraphs are exactly 1..k, every bare integer between two amounts
+# is one of 1..k, stands before the first footnote with one space on each side,
+# every footnote is referenced, and each marked row has an unmarked data row of
+# the same width in its own table block. A marker that reads as a count (it
+# times one amount of its row is another), or footnotes that open with a count
+# or number word, agree in number, or share a first word other than an article,
+# a demonstrative or "not", void it. A marked row needs a capitalized row key.
+
+# A two-decimal amount, with an optional dollar sign and thousands commas.
+_FOOTNOTE_AMOUNT = re.compile(r"\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}")
+# A paragraph (after a blank line, or the text start) that opens with a number,
+# whitespace and a capital letter: a footnote, if the numbers prove it.
+_FOOTNOTE_PARAGRAPH = re.compile(
+    r"(?:\A|\n[ \t]*\n\s*?)(?<![^\n])[ \t]*(?P<n>[0-9]+)[ \t]+[A-Z][^\n]*"
+)
+
+
+@dataclass(frozen=True)
+class _TableToken:
+    text: str
+    span: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class _TableRow:
+    """A run of amounts and bare integers on one line, with one amount or more."""
+
+    span: tuple[int, int]
+    cells: tuple[_TableToken, ...]
+    key: _TableToken | None
+
+    @property
+    def amounts(self) -> tuple[_TableToken, ...]:
+        return tuple(
+            cell for cell in self.cells if _FOOTNOTE_AMOUNT.fullmatch(cell.text)
+        )
+
+    @property
+    def unmarked_data_row(self) -> bool:
+        return len(self.amounts) == len(self.cells) and _is_data_row_key(self.key)
+
+
+def _line_tokens(text: str) -> Iterable[list[_TableToken]]:
+    for line in re.finditer(r"[^\n]+", text):
+        yield [
+            _TableToken(
+                token.group(0),
+                (line.start() + token.start(), line.start() + token.end()),
+            )
+            for token in re.finditer(r"[^ \t]+", line.group(0))
+        ]
+
+
+_TOTAL_ROW_KEY = re.compile(r"(?i:(?:sub)?totals?|sums?|grand)[:.,]?")
+
+
+def _is_data_row_key(token: _TableToken | None) -> bool:
+    """The key of a data row: a capitalized word with no digit, no total word."""
+
+    return (
+        token is not None
+        and token.text[:1].isupper()
+        and re.search(r"[0-9]", token.text) is None
+        and _TOTAL_ROW_KEY.fullmatch(token.text) is None
+    )
+
+
+def _amount_value(token: _TableToken) -> float:
+    return float(token.text.lstrip("$").replace(",", ""))
+
+
+#: First words that footnotes may share (`1 Not the base; ...`, `2 Not the
+#: base; ...`): articles, demonstratives and the negation. Any other first word
+#: that two footnotes share keys them, it voids the release.
+_FOOTNOTE_FUNCTION_WORDS = frozenset(
+    {"a", "an", "the", "this", "that", "these", "those", "not"}
+)
+#: A number word as a whole word (refusal only).
+_NUMBER_WORD = r"(?i:one|two|three|four|five|six|seven|eight|nine)(?![A-Za-z])"
+#: Rows of one table block: the text between two rows stays on the line and
+#: holds at most this many words, each a capitalized row key or cell word
+#: (`D A or B`, `Children Private Insurance`) or `or`.
+TABLE_ROW_GAP_WORDS = 4
+_TABLE_GAP_WORD = re.compile(r"[A-Z]\S*|or")
+
+
+def _same_table_block(gap: str) -> bool:
+    words = gap.split()
+    return (
+        "\n" not in gap
+        and len(words) <= TABLE_ROW_GAP_WORDS
+        and all(_TABLE_GAP_WORD.fullmatch(word) for word in words)
+        and re.search(r"[.!?;:](?=\s)", gap) is None
+    )
+
+
+def _table_rows(text: str, end: int) -> list[_TableRow]:
+    """The rows before `end`, in text order."""
+
+    rows = []
+    for tokens in _line_tokens(text):
+        cells: list[_TableToken] = []
+        key: _TableToken | None = None
+        previous: _TableToken | None = None
+        for token in [*tokens, None]:
+            if (
+                token is not None
+                and token.span[0] < end
+                and (
+                    _FOOTNOTE_AMOUNT.fullmatch(token.text)
+                    or re.fullmatch(r"[0-9]+", token.text)
+                )
+            ):
+                if not cells:
+                    key = previous
+                cells.append(token)
+                previous = token
+                continue
+            # A run of bare integers alone is no row: its tokens are gap words.
+            if any(_FOOTNOTE_AMOUNT.fullmatch(cell.text) for cell in cells):
+                rows.append(
+                    _TableRow((cells[0].span[0], cells[-1].span[1]), tuple(cells), key)
+                )
+            cells = []
+            previous = token
+    return rows
+
+
+def _marker_counts(
+    middle: _TableToken, left: _TableToken, right: _TableToken, row: _TableRow
+) -> bool:
+    """The marker reads as a count of its row (refusal only).
+
+    For n >= 2: n times one amount of the row is another amount of it, in
+    either order (`45.00 2 90.00`, `90.00 2 10.00 45.00`), within 0.01 per unit.
+    For 1 every repeated amount would match, so only the two cells around the
+    marker are compared (`45.00 1 45.00`).
+    """
+
+    n = int(middle.text)
+    if n == 1:
+        return abs(_amount_value(left) - _amount_value(right)) < 0.005
+    values = [_amount_value(amount) for amount in row.amounts]
+    return any(
+        index != other and abs(value * n - values[other]) <= 0.01 * n
+        for index, value in enumerate(values)
+        for other in range(len(values))
+    )
+
+
+def footnote_marker_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
+    """The cell markers and footnote labels of a fully proven flattened table."""
+
+    from axiom_encode.harness.source_completeness import (
+        _MORE_VALUE_AFTER,
+        _US_MANUAL_QUANTITY_WORD,
+    )
+
+    definitions = list(_FOOTNOTE_PARAGRAPH.finditer(text))
+    labels = [int(match["n"]) for match in definitions]
+    # Labels above 9 need a marker of two digits, which voids the release
+    # below, so no cap on k is needed here.
+    if not labels or labels != list(range(1, len(labels) + 1)):
+        return ()
+    # Refusal only: a paragraph whose first three words hold a count or unit
+    # word (`1 Person households ...`, `1 Additional person adds ...`) counts,
+    # it is no footnote.
+    for match in definitions:
+        # A number word as the first word (`1 One visit.`, `2 Two or more
+        # visits.`) counts too.
+        if re.match(r"[ \t]+" + _NUMBER_WORD, text[match.end("n") :]):
+            return ()
+        for word in list(
+            re.finditer(r"[ \t]+\S+", text[: match.end()][match.end("n") :])
+        )[:3]:
+            start = match.end("n") + word.start()
+            if _MORE_VALUE_AFTER.match(text, start) or re.match(
+                r"[ \t]+[\"“‘'(]?" + _US_MANUAL_QUANTITY_WORD, text[start:]
+            ):
+                return ()
+    # Refusal only: two first words agree in number (`1 Dependent ...`, `2
+    # Dependents ...`), or are one word that is no function word (`1 Bedroom
+    # unit ...`, `2 Bedroom unit ...`), so the labels count or key them.
+    first_words = [
+        word.group(1).lower() if word else ""
+        for word in (
+            re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end("n") :])
+            for match in definitions
+        )
+    ]
+    repeated = {word for word in first_words if word and first_words.count(word) > 1}
+    if _words_agree_in_number(first_words) or repeated - _FOOTNOTE_FUNCTION_WORDS:
+        return ()
+    first_definition = definitions[0].start("n")
+    # A row with a marker needs an unmarked data row of the same width (number
+    # of amounts) in its own table block: the table has unmarked rows of that
+    # shape, so the integer is an extra cell, not a column. A row whose key is
+    # a total word (total, subtotal, sum, grand), a shorter row, a row with a
+    # lower case or numeric key and a row of another line, table or sentence
+    # prove nothing. A summary row with another key (Average) still counts: a
+    # documented limit. A blank cell
+    # shortens its row, so a table whose unmarked rows all have a blank cell
+    # keeps its demand.
+    rows = _table_rows(text, first_definition)
+    row_of = {cell.span: row for row in rows for cell in row.cells}
+    block_of: dict[tuple[int, int], int] = {}
+    block = 0
+    for index, row in enumerate(rows):
+        if index and not _same_table_block(text[rows[index - 1].span[1] : row.span[0]]):
+            block += 1
+        block_of[row.span] = block
+    unmarked = {
+        (block_of[row.span], len(row.amounts)) for row in rows if row.unmarked_data_row
+    }
+    markers: list[tuple[_TableToken, _TableToken, _TableToken]] = []
+    for tokens in _line_tokens(text):
+        for left, middle, right in zip(tokens, tokens[1:], tokens[2:]):
+            if not (
+                re.fullmatch(r"[0-9]+", middle.text)
+                and _FOOTNOTE_AMOUNT.fullmatch(left.text)
+                and _FOOTNOTE_AMOUNT.fullmatch(right.text)
+            ):
+                continue
+            # A bare integer between two amounts is a marker only in the proven
+            # shape; any other one voids the whole release. A value above k
+            # voids it below (every marker value must be a label).
+            row = row_of.get(middle.span)
+            if (
+                row is None  # after the first footnote
+                or re.fullmatch(r"[1-9]", middle.text) is None
+                or text[left.span[1] : middle.span[0]] != " "
+                or text[middle.span[1] : right.span[0]] != " "
+                or not _is_data_row_key(row.key)
+                or (block_of[row.span], len(row.amounts)) not in unmarked
+                or _marker_counts(middle, left, right, row)
+            ):
+                return ()
+            markers.append((left, middle, right))
+    if {int(middle.text) for _, middle, _ in markers} != set(labels):
+        return ()
+    found = [
+        StructuralLabelDischarge(
+            RULE_FOOTNOTE_MARKER, middle.span, (left.span[0], right.span[1])
+        )
+        for left, middle, right in markers
+    ]
+    found.extend(
+        StructuralLabelDischarge(
+            RULE_FOOTNOTE_DEFINITION,
+            match.span("n"),
+            (match.start("n"), match.end()),
+        )
+        for match in definitions
+    )
+    return tuple(found)
+
+
+# -- R7: enumerations whose items are sentences -------------------------------------
+#
+# `Apply these steps: 1) The worker asks for a copy. 2) The office checks
+# it.`: a run of `N)` or `(N)` labels whose first
+# label follows a lead-in colon or opens a line, and whose later labels each
+# follow the full stop that ends the item before. The `N.` form is never read
+# here: after a full stop, `2.` is as often the end of a sentence that states a
+# quantity. A full stop directly after digits ends a sentence only when those
+# digits are a proven section label (`... under Section 4085. 3) Close ...`);
+# `household size is 2. 3) Bob ...` stands in no list position.
+#
+# The run is read from every token of its form, in a list position or not, and
+# is proven as a whole or not at all: it starts at 1, no token in it stands in
+# another position, and the next token of the form within the window is not a
+# gap, a repeat or a member in no list position.
+
+_SECTION_LABEL_STOP = re.compile(r"[0-9]\.[ \t]+\Z")
+
+
+@dataclass(frozen=True)
+class _EnumerationToken:
+    value: int
+    digits: tuple[int, int]
+    label: tuple[int, int]
+    position: str
+    capital: bool
+    word: str
+    count_word: bool
+    template: str
+
+
+def _enumeration_tokens(
+    text: str, form: re.Pattern[str], section_label_ends: frozenset[int]
+) -> list[_EnumerationToken]:
+    from axiom_encode.harness.source_completeness import (
+        _MORE_VALUE_AFTER,
+        _US_LOCATOR_QUANTITY_WORD,
+        _US_MANUAL_ABBREVIATION_BEFORE,
+        _US_MANUAL_QUANTITY_WORD,
+    )
+
+    tokens = []
+    for match in form.finditer(text):
+        line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        position = _label_position(text, match.start())
+        stop = _SECTION_LABEL_STOP.search(line)
+        if (
+            position == "other"
+            and stop is not None
+            and match.start() - len(line) + stop.start() + 1 in section_label_ends
+        ):
+            # The full stop after a proven section label ends a sentence.
+            position = "sentence"
+        if _US_MANUAL_ABBREVIATION_BEFORE.search(line[-12:].rstrip(" \t")):
+            position = "other"  # `pp. 4)`: a number after an abbreviation
+        if position == "lead":
+            final_words = " ".join(
+                re.split(r"[.!?;][ \t]+", line.rstrip(" \t:"))[-1].split()[-4:]
+            )
+            if _US_LOCATOR_QUANTITY_WORD.search(
+                final_words
+            ) or _INLINE_LEAD_NAMES_QUANTITY.search(final_words):
+                position = "other"  # `Household size: 1)` states a value
+        item = _ITEM_LETTER.match(text, match.end())
+        word = re.match(r"[ \t]+[\"“‘'(]?([^\W\d_]+)", text[match.end() :])
+        sentence = re.match(r"[^\n]*?[.!?;:](?=[ \t\n]|\Z)|[^\n]*", text[match.end() :])
+        tokens.append(
+            _EnumerationToken(
+                int(match["n"]),
+                match.span("n"),
+                match.span(),
+                position,
+                item is not None and item["first"].isupper(),
+                word.group(1) if word else "",
+                bool(
+                    re.match(r"[ \t]+" + _US_MANUAL_QUANTITY_WORD, text[match.end() :])
+                    # A count noun as the first word: `1) Child gets $10`.
+                    or _MORE_VALUE_AFTER.match(text, match.end())
+                    # A number word as the first word: `1) One child gets $10`.
+                    or re.match(r"[ \t]+[\"“‘'(]?" + _NUMBER_WORD, text[match.end() :])
+                ),
+                re.sub(r"\d+(?:[.,]\d+)*", "0", " ".join(sentence.group(0).split())),
+            )
+        )
+    return tokens
+
+
+#: Irregular plurals, for the number agreement test (refusal only).
+_IRREGULAR_PLURALS: Mapping[str, str] = {
+    "children": "child",
+    "people": "person",
+    "women": "woman",
+    "men": "man",
+}
+
+
+def _enumeration_counts_its_items(run: Sequence[_EnumerationToken]) -> bool:
+    """The numbers of the run count or key its items (refusal only).
+
+    Number agreement of two items (`1) Adult ... 2) Adults`: a stem in common), one
+    template (the first sentences of all items are the same text when digits
+    are masked) or a count or unit word after a label.
+    """
+
+    if any(token.count_word for token in run):
+        return True
+    if len(run) >= 2 and len({token.template for token in run}) == 1:
+        return True
+    return _words_agree_in_number([token.word.lower() for token in run])
+
+
+def _number_stems(word: str) -> set[str]:
+    """The word and every singular it may be the plural of."""
+
+    stems = {word}
+    if word in _IRREGULAR_PLURALS:
+        stems.add(_IRREGULAR_PLURALS[word])
+    if word.endswith("ies"):
+        stems.add(word[:-3] + "y")
+    if word.endswith("ves"):
+        stems.update({word[:-3] + "f", word[:-3] + "fe"})
+    if word.endswith("es"):
+        stems.add(word[:-2])
+    if word.endswith("s"):
+        stems.add(word[:-1])
+    return stems
+
+
+def _words_agree_in_number(words: Sequence[str]) -> bool:
+    """Two different words that are forms of one stem (`adult`, `adults`).
+
+    Refusal only, so a stem in common is enough: `babies` and `baby`, `classes`
+    and `class`, `wives` and `wife`, `children` and `child`.
+    """
+
+    present = sorted({word for word in words if word})
+    return any(
+        _number_stems(first) & _number_stems(second)
+        for index, first in enumerate(present)
+        for second in present[index + 1 :]
+    )
+
+
+def sentence_enumeration_discharges(
+    text: str, *, section_labels: Sequence[StructuralLabelDischarge]
+) -> tuple[StructuralLabelDischarge, ...]:
+    """The labels of whole `N)` / `(N)` runs: lead-in, then one per sentence."""
+
+    section_label_ends = frozenset(
+        discharge.span[1]
+        for discharge in section_labels
+        if discharge.rule == RULE_SECTION_LABEL
+    )
+    found: list[StructuralLabelDischarge] = []
+    # A label that a line grammar discharges already keeps that rule's record.
+    covered = {item.span for item in list_ordinal_discharges(text)}
+    for form in (_LIST_FORMS["close"], _LIST_FORMS["paren"]):
+        tokens = _enumeration_tokens(text, form, section_label_ends)
+        index = 0
+        while index < len(tokens):
+            if tokens[index].value != 1:
+                index += 1
+                continue
+            end = index + 1
+            while (
+                end < len(tokens)
+                and tokens[end].value == tokens[end - 1].value + 1
+                and tokens[end].label[0] - tokens[end - 1].label[0] <= LIST_RUN_WINDOW
+            ):
+                end += 1
+            run = tokens[index:end]
+            follower = tokens[end] if end < len(tokens) else None
+            if (
+                len(run) >= 2
+                # The next token of the form is a new run, or out of reach.
+                and (
+                    follower is None
+                    or follower.value == 1
+                    or follower.label[0] - run[-1].label[0] > LIST_RUN_WINDOW
+                )
+                and run[0].position in {"line", "lead"}
+                and all(token.position == "sentence" for token in run[1:])
+                and all(token.capital for token in run)
+                and not _enumeration_counts_its_items(run)
+            ):
+                found.extend(
+                    StructuralLabelDischarge(
+                        RULE_SENTENCE_ENUMERATION, token.digits, token.label
+                    )
+                    for token in run
+                    if token.digits not in covered
+                )
+            index = end
+    return tuple(found)
+
+
+# -- R1c: whole list runs flattened into running text --------------------------------
+#
+# R1b reads a flattened list only when every later label follows the end of a
+# sentence, and label 1 follows a colon, a stamp or a sentence. The stored manuals
+# also print items without a full stop (`5. Stocks 6. Bonds 7. ...`) and lists that
+# open the body of a section (`Reporting Requirements 1. All households ...`).
+# This rule reads every `N.` token of the unit, in a list position or not, and
+# proves a run as a whole or not at all. Its proof is the series: a label that
+# follows the end of a sentence is no quantity, and the numbers before it that
+# complete its series 1..k with no other `N.` token between them are its labels.
+# After the last such label, only a conjunction, closed parentheses or closed curly
+# quotes end an item.
+
+#: The fewest labels of a run that this rule proves.
+WHOLE_RUN_MINIMUM = 3
+#: The most words of an item without a full stop, and of a heading.
+FRAGMENT_ITEM_WORDS = 6
+HEADING_WORDS = 10
+
+# The end of a lead-in clause that a noun phrase cannot be: a conjunction (`the
+# card, PIN number and: 1.`) or a verb that takes the item (`one month shall: 1.`).
+# A quantity word before it is no name of the number.
+_LEAD_WITHOUT_QUANTITY = re.compile(
+    r"[^\W\d_],?[ \t]+(?i:and|or|must|shall|should|will)[ \t]*:[ \t]*\Z"
+)
+_LIST_CONJUNCTION_BEFORE = re.compile(
+    r"(?P<before>[^\W\d_]{2,}|[)\]\"”’]),?[ \t]+(?:and|or)[ \t]+\Z"
+)
+# Refusal only: the end of an item that a number can continue (`the steps in (b) and`,
+# `section 273.9 (d)`, `lines 2 (if it applies) and`, `children between birth and`).
+_NUMBER_CONTINUES_ITEM = re.compile(
+    r"\((?:[0-9]{1,3}|[A-Za-z]|[ivx]{1,4})\)(?:,?[ \t]+(?:and|or))?[ \t]*\Z|"
+    r"[0-9][ \t]*\([^()]*\),?[ \t]+(?:and|or)[ \t]*\Z|"
+    r"(?i:(?<![A-Za-z])between(?![A-Za-z])[^,;.]*[ \t]and[ \t]*\Z)"
+)
+# Refusal only: an abbreviation that takes a number, more than the shared list holds.
+_REFERENCE_ABBREVIATION = re.compile(
+    r"(?<![A-Za-z])(?i:app|art|attach|chap|exh?|fig|pt|pub|reg|sch|sect|stat|"
+    r"subpt|tab|vol|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.\Z"
+)
+_ETC_BEFORE = re.compile(r"[,;)\w][ \t]+etc\.[)\]\"”’]?\s+\Z")
+# Refusal only: a word that takes the number after it (`households of 2.`, `Under
+# Age 1.`, `See Section 3.`).
+_TAKES_A_NUMBER = re.compile(
+    r"(?i:about|above|after|age|aged|ages|an?|and|any|appendix|are|article|as|at|"
+    r"attachment|be|before|below|between|by|category|chapter|class|count|during|"
+    r"each|equals?|every|exceeds?|exhibit|figure|for|form|from|gets?|grade|group|"
+    r"has|have|in|is|item|last|less|level|line|month|more|next|no|note|numbers?|of|"
+    r"on|only|or|over|page|paragraph|part|per|phase|plus|quarter|receives?|rule|"
+    r"schedule|section|series|size|step|subpart|table|than|that|the|tier|times|"
+    r"title|to|total|type|under|unit|until|up|value|volume|was|week|were|when|with|"
+    r"within|year|zone)"
+)
+# Refusal only: a word that names the key of a schedule (`Prior Violations 1. Loss of
+# benefits for a month.`, `Income Tiers 1. Full benefit.`).
+_NAMES_A_SCHEDULE_KEY = re.compile(
+    r"(?<![A-Za-z])(?i:(?:class|offens|phas|penalt|categor)(?:e|es|y|ies)?|"
+    r"(?:violation|occurrence|sanction|tier|step|group|region|zone|grade|stage|area|"
+    r"district|bracket|bedroom|strike|infraction|rank|score|scoring|rating|point|"
+    r"code)s?)(?![A-Za-z])"
+)
+# Refusal only, in a heading: `Length of Disqualification 1. Ineligible for a year.`
+_NAMES_A_DISQUALIFICATION = re.compile(r"(?i:disqualif)")
+# Refusal only: an item with an auxiliary verb is a clause, no fragment.
+_AUXILIARY = re.compile(
+    r"(?<![A-Za-z])(?i:is|are|was|were|be|been|has|have|had|do|does|did|may|might|"
+    r"must|shall|should|will|would|can|could|cannot)(?![A-Za-z])"
+)
+# Refusal only: an item that opens with a number word, after up to three small words
+# (`1. First violation`, `2. Two months`, `3. Upon the third violation`), is keyed by
+# the number or states a value.
+_NUMBER_OPENS_ITEM = re.compile(
+    r"[ \t]+[\"“‘'(]?(?:(?i:an?|the|for|on|upon|after|at|in|to|any|each)[ \t]+){0,3}"
+    r"(?:(?i:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|ten|"
+    r"eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|"
+    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred)(?![A-Za-z])|"
+    + _NUMBER_WORD
+    + ")"
+)
+_PLAIN_WORD = re.compile(r"[^\W\d_]+(?:['’/\-][^\W\d_]+)*")
+_HEADING_SMALL_WORDS = frozenset(
+    {"a", "an", "and", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"}
+)
+_SENTENCE_END = re.compile(r"[.!?][)\]\"”’]?(?=[ \t]|\Z)")
+
+
+# The end of the text before a label that opens a line: a blank line, or the end of a
+# sentence or an item separator on the line before.
+_ENDS_BEFORE_LINE = re.compile(
+    r"(?:\A|\n[ \t]*\n\s*|[.!?;][)\]\"”’]?\s*?\n[ \t]*)(?:(?i:and|or)[ \t]+)?\Z"
+)
+
+
+def _plain_text(text: str) -> str:
+    """`text` with its ligatures written out (`oﬀense`), for the word tests."""
+
+    return unicodedata.normalize("NFKC", text)
+
+
+def _word_takes_a_number(word: str) -> bool:
+    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
+
+    return any(
+        pattern.fullmatch(word)
+        for pattern in (
+            _TAKES_A_NUMBER,
+            _US_LOCATOR_QUANTITY_WORD,
+            _INLINE_LEAD_NAMES_QUANTITY,
+            re.compile(_NUMBER_WORD),
+        )
+    )
+
+
+def _lead_opens_run(line: str) -> bool:
+    """The colon of a lead-in clause that names no quantity or key ends `line`."""
+
+    line = _plain_text(line)
+    if re.search(r":[ \t]*\Z", line) is None:
+        return False
+    return _LEAD_WITHOUT_QUANTITY.search(line) is not None or not (
+        _lead_names_quantity(line)
+        or _NAMES_A_SCHEDULE_KEY.search(" ".join(line.split()[-4:]))
+    )
+
+
+def _heading_opens_run(line: str) -> bool:
+    """`line` ends in a heading: a title case phrase after the end of a sentence.
+
+    Every word is alphabetic and starts with a capital letter, except the small
+    words of a title inside it. The phrase starts the line or follows the end of a
+    sentence. So `Ann lives alone 1. Bob` opens no run. No word of it names a quantity
+    or a key (`Number of Children 1.`), and the last word takes no number, which
+    every small word does.
+    """
+
+    from axiom_encode.harness.source_completeness import _US_LOCATOR_QUANTITY_WORD
+
+    line = _plain_text(line)
+    ends = [match.end() for match in _SENTENCE_END.finditer(line)]
+    words = line[ends[-1] if ends else 0 :].split()
+    return (
+        1 <= len(words) <= HEADING_WORDS
+        and all(
+            _PLAIN_WORD.fullmatch(word)
+            and (word[0].isupper() or word in _HEADING_SMALL_WORDS)
+            for word in words
+        )
+        and words[0][0].isupper()
+        and not _word_takes_a_number(words[-1])
+        and not any(
+            pattern.search(" ".join(words))
+            for pattern in (
+                _US_LOCATOR_QUANTITY_WORD,
+                _INLINE_LEAD_NAMES_QUANTITY,
+                _NAMES_A_SCHEDULE_KEY,
+                _NAMES_A_DISQUALIFICATION,
+            )
+        )
+    )
+
+
+def _fragment_ends_item(item: str, *, phrase: bool) -> bool:
+    """`item`, the text between two labels, ends with no full stop.
+
+    It ends in the list conjunction (`... remaining members and`), or its last words
+    stand in parentheses or curly quotes that open inside it (`Program Violation
+    (IPV)`), or, with `phrase`, it is one short phrase of plain words with no
+    auxiliary verb (`Stocks`). No word directly before the label takes a number.
+    """
+
+    item = _plain_text(item)
+    if "\n" in item or _NUMBER_CONTINUES_ITEM.search(item):
+        return False
+    if joined := _LIST_CONJUNCTION_BEFORE.search(item):
+        # A sentence inside the item can end in a count (`a mother and 3.`).
+        return _SENTENCE_END.search(item) is None and not _word_takes_a_number(
+            joined["before"]
+        )
+    words = item.split()
+    if not words:
+        return False
+    if closed := re.search(r"([^\s(“]+)[ \t]+[(“]([^()“”]+)[)”][ \t]+\Z", item):
+        return not any(
+            _word_takes_a_number(part.split()[-1])
+            for part in closed.groups()
+            if part.split()
+        )
+    return (
+        phrase
+        and len(words) <= FRAGMENT_ITEM_WORDS
+        and all(_PLAIN_WORD.fullmatch(word.rstrip(",")) for word in words)
+        and _AUXILIARY.search(item) is None
+        and not _word_takes_a_number(words[-1])
+    )
+
+
+@dataclass(frozen=True)
+class _RunToken:
+    label: _InlineLabel
+    #: The text before the label on its line.
+    line: str
+    #: The label follows an item separator or the end of a sentence, on its own line
+    #: or the line before, or a blank line. The full stop of a listed abbreviation
+    #: (`pp. 4.`) ends no sentence.
+    ended: bool
+    #: The item starts with a word that a number counts (`2. Children`).
+    counted: bool
+    #: The item starts with a number word.
+    numbered: bool
+
+
+def _run_tokens(text: str) -> list[_RunToken]:
+    """Every `N.` token of the unit, in a list position or not."""
+
+    from axiom_encode.harness.source_completeness import (
+        _MORE_VALUE_AFTER,
+        _US_MANUAL_ABBREVIATION_BEFORE,
+    )
+
+    tokens = []
+    for match in _LIST_FORMS["dot"].finditer(text):
+        line = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        position = _inline_position(line)
+        # The text before the label, also on the lines before.
+        before = text[max(0, match.start() - 200) : match.start()]
+        # `etc.` ends a series of things, it takes no number.
+        abbreviation = (
+            _US_MANUAL_ABBREVIATION_BEFORE.search(before.rstrip()[-12:]) is not None
+            and _ETC_BEFORE.search(before) is None
+        ) or _REFERENCE_ABBREVIATION.search(before.rstrip()[-12:]) is not None
+        after = _plain_text(text[match.end() : match.end() + 80])
+        tokens.append(
+            _RunToken(
+                _inline_label(text, match, position or "other"),
+                line,
+                not abbreviation
+                and (
+                    position in {"semicolon", "stop"}
+                    or (
+                        position == "line"
+                        and _ENDS_BEFORE_LINE.search(before) is not None
+                    )
+                ),
+                _MORE_VALUE_AFTER.match(after) is not None,
+                _NUMBER_OPENS_ITEM.match(after) is not None,
+            )
+        )
+    return tokens
+
+
+def _items_share_their_first_word(words: Sequence[str]) -> bool:
+    """Refusal only: one content word opens every item (`1. Disqualify for one
+    month. 2. Disqualify for three months. 3. Disqualify for good.`), so the numbers
+    can key the steps of one schedule."""
+
+    return len(set(words)) == 1 and words[0] not in _FOOTNOTE_FUNCTION_WORDS
+
+
+def _whole_run_is_proven(text: str, run: Sequence[_RunToken]) -> bool:
+    if (
+        len(run) < WHOLE_RUN_MINIMUM
+        or any(token.numbered or not token.label.item for token in run)
+        or _inline_run_counts_its_items([token.label for token in run])
+        or _words_agree_in_number([token.label.word for token in run])
+        or _items_share_their_first_word([token.label.word for token in run])
+    ):
+        return False
+    lead = _lead_opens_run(run[0].line)
+    if not lead and not _heading_opens_run(run[0].line):
+        return False
+    # The series needs a label that is no quantity by its own position. It proves the
+    # labels before it: a quantity among them would repeat or skip a number. After
+    # it, a phrase can end in the next number (`2. Children ages birth through 3.`).
+    last_ended = max((token.label.value for token in run[1:] if token.ended), default=0)
+    if not last_ended:
+        return False
+    bare_ends = []
+    for before, token in zip(run, run[1:], strict=False):
+        if token.ended:
+            continue
+        item = text[before.label.label[1] : token.label.label[0]]
+        if (
+            not lead
+            or token.counted
+            or not _fragment_ends_item(item, phrase=token.label.value < last_ended)
+        ):
+            return False
+        bare_ends.append(item.split()[-1].lower())
+    # Items that end in one word (`sleeps 2. ... sleeps 3. ...`) state its values.
+    return len(set(bare_ends)) == len(bare_ends)
+
+
+def whole_run_ordinal_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
+    """The labels of the whole flattened runs `1..k` (`N.`) of the unit."""
+
+    tokens = _run_tokens(text)
+    found: list[StructuralLabelDischarge] = []
+    index = 0
+    while index < len(tokens):
+        end = index + 1
+        while (
+            end < len(tokens)
+            and tokens[end].label.value == tokens[end - 1].label.value + 1
+            and _in_reach(tokens[end - 1], tokens[end])
+        ):
+            end += 1
+        run = tokens[index:end]
+        # A token in reach that neither continues the run nor starts a new one (a
+        # gap, a repeat, a sentence that ends in a number) voids the run.
+        closed = (
+            end == len(tokens)
+            or tokens[end].label.value == 1
+            or not _in_reach(run[-1], tokens[end])
+        )
+        if closed and run[0].label.value == 1 and _whole_run_is_proven(text, run):
+            found.extend(
+                StructuralLabelDischarge(
+                    RULE_WHOLE_LIST_ORDINAL, token.label.digits, token.label.label
+                )
+                for token in run
+            )
+        index = end
+    return tuple(found)
+
+
+def _in_reach(before: _RunToken, after: _RunToken) -> bool:
+    return after.label.label[0] - before.label.label[0] <= INLINE_RUN_WINDOW
+
+
+# -- R8: chart and table captions -----------------------------------------------------
+#
+# `Chart 7` as a paragraph of its own, with a pipe table in one of the next two
+# paragraphs (after an optional title paragraph), numbers the table, it states
+# no value. A caption with any other word, a reference inside a sentence
+# (`shown in Chart 6.`) and a caption with no table under it keep their demand.
+
+_CAPTION_PARAGRAPH = re.compile(
+    r"(?:Chart|CHART|Table|TABLE|Exhibit|EXHIBIT) (?P<n>[1-9][0-9]{0,2})[A-Z]?"
+)
+
+
+def _paragraph_spans(text: str) -> list[tuple[int, int]]:
+    spans = []
+    start = 0
+    for separator in re.finditer(r"\n[ \t]*\n\s*", text):
+        spans.append((start, separator.start()))
+        start = separator.end()
+    spans.append((start, len(text)))
+    return [
+        (start + len(text[start:end]) - len(text[start:end].lstrip()), end)
+        for start, end in spans
+        if text[start:end].strip()
+    ]
+
+
+def caption_label_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
+    paragraphs = _paragraph_spans(text)
+    found = []
+    for index, (start, end) in enumerate(paragraphs):
+        body = text[start:end].rstrip()
+        caption = _CAPTION_PARAGRAPH.fullmatch(body)
+        if caption is None:
+            continue
+        if not any(
+            line.count("|") >= 2
+            for next_start, next_end in paragraphs[index + 1 : index + 3]
+            for line in text[next_start:next_end].splitlines()
+        ):
+            continue
+        found.append(
+            StructuralLabelDischarge(
+                RULE_CAPTION_LABEL,
+                (start + caption.start("n"), start + caption.end("n")),
+                (start, start + len(body)),
+            )
+        )
+    return tuple(found)
+
+
+# -- R9: form codes split after their dash -------------------------------------------
+#
+# `Form (ABC) Q- 512` and `Form K- 377`: a form code whose extraction put one
+# space after the dash. The code needs the cue `Form` or `Forms`, an optional
+# parenthesized issuer acronym, a prefix of one to three capitals, the dash and
+# exactly one space. Digits that a decimal point, a comma group, `%` or a unit
+# word follows are no code. The unsplit code (`Form K-377`) is read by
+# `source_completeness` already.
+
+
+def _form_split_token_pattern() -> re.Pattern[str]:
+    from axiom_encode.harness.source_completeness import (
+        _RECALL_UNIT_WORD,
+        _US_MANUAL_QUANTITY_WORD,
+    )
+
+    return re.compile(
+        r"(?<![A-Za-z])Forms?[ \t]+(?:\([A-Z]{2,5}\)[ \t]+)?"
+        r"[A-Z]{1,3}- (?P<number>[0-9]{1,6})"
+        r"(?![0-9]|[.,][0-9]|[ \t]*%"
+        rf"|[ \t]+(?:{_RECALL_UNIT_WORD}|{_US_MANUAL_QUANTITY_WORD})(?![A-Za-z]))"
+    )
+
+
+def form_split_token_discharges(text: str) -> tuple[StructuralLabelDischarge, ...]:
+    return tuple(
+        StructuralLabelDischarge(
+            RULE_FORM_SPLIT_TOKEN, match.span("number"), match.span()
+        )
+        for match in _form_split_token_pattern().finditer(text)
+    )
 
 
 # -- digit joiner records --------------------------------------------------------
@@ -978,20 +2052,34 @@ def structural_label_discharges(
 
     if not _is_us(corpus_citation_path):
         return ()
-    found = [
+    section_labels = section_label_discharges(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    ordinals = [
         *list_ordinal_discharges(source_text),
         *inline_list_ordinal_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
+        *sentence_enumeration_discharges(source_text, section_labels=section_labels),
+    ]
+    # A label that one of these rules discharges keeps that rule's record.
+    covered = {item.span for item in ordinals}
+    for item in whole_run_ordinal_discharges(source_text):
+        if item.span not in covered:
+            covered.add(item.span)
+            ordinals.append(item)
+    found = [
+        *ordinals,
         *register_history_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *history_block_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
-        *section_label_discharges(
-            source_text, corpus_citation_path=corpus_citation_path
-        ),
+        *section_labels,
+        *footnote_marker_discharges(source_text),
+        *caption_label_discharges(source_text),
+        *form_split_token_discharges(source_text),
         *running_header_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),

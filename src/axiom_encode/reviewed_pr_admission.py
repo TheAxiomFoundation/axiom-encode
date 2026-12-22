@@ -3,6 +3,25 @@
 Selectors and cached JSON are never authority. The trusted provisioner and the
 protected promotion command each fetch GitHub directly. Public repositories
 need no credential, so no repository token enters the signing runtime.
+
+Which reads send a credential (``docs/reviewed-pr-promotion.md``, "Which
+reads send a credential"):
+
+- The preflight admission and the review-record reader of a signing job may
+  read with the job's own read-only workflow token. Their callers take it
+  from one step variable and pass it here explicitly (``read_token``,
+  ``token``); this module never reads the environment. Both steps run before
+  the signing supervisor is provisioned and before the signing key enters the
+  job, and their result is a selector or a record that later steps check
+  again, never a cached authority. The token gives these reads the workflow
+  token's own budget instead of the anonymous budget of the runner address,
+  which other users of that address spend too. With no token they read
+  anonymously, as before.
+- The root provisioner, the revalidations of the promotion command and the
+  publication recheck never send a credential: they read through the
+  default ``github_json``, which sends an ``Authorization`` header only when
+  a caller passes a token. The provisioner builds the root attestation; the
+  other two run in or after the signing steps.
 """
 
 from __future__ import annotations
@@ -96,6 +115,17 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # preflight waits for the reset when its last read left fewer than the reads
 # of the rest of the job (``reads_after_preflight``): 23 + 2k, or 24 + 2k
 # when the run reads its review records.
+# The preflight may also read a run object that is not yet complete up to
+# ``_RUN_REREAD_MAX_READS`` more times (below). Those reads come from the
+# preflight's own budget; the reserve is decided after them.
+# When the preflight and the review-record reader read with the job's token
+# (``read_token``, see the module docstring), the anonymous reads of a run
+# are one budget read of the preflight, the root provisioner's 11 + 2k and
+# the revalidations' 12: 24 + 2k (26 for one unit, 36 for six); the
+# preflight's re-reads of the run object then use the token too. The reserve
+# then still counts the review-record read (24 + 2k): one read too many,
+# which only makes the preflight wait sooner. The limit of 6 units stays the
+# bound of a run without the token.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
@@ -138,7 +168,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 #
 # Bounds: ``_RETRY_MAX_ATTEMPTS`` attempts and ``_RETRY_MAX_TOTAL_WAIT_SECONDS``
 # of sleep for one read, and ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` of sleep for
-# all reads of one process (far below the 240-minute job limit). A wait that
+# all reads of one process (far below the 360-minute job limit). A wait that
 # does not fit a bound is not started. These bounds do NOT wait out the
 # anonymous hourly limit: its reset is waited for only once, and only inside
 # a decision that can start over (see "One wait for the stated reset" below).
@@ -176,8 +206,10 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 
 # --- One wait for the stated reset of the primary limit -----------------------
 #
-# The reads send no credential, so they use the anonymous budget of the runner
-# address: 60 requests an hour, shared with every other user of that address.
+# Reads without a token (all reads except those of the preflight and the
+# review-record reader when their step passes the job's token, see the module
+# docstring) use the anonymous budget of the runner address: 60 requests an
+# hour, shared with every other user of that address.
 # When the budget is used up the answer states its reset, at most one hour
 # away. Inside a decision that can start over (``_read_at_one_moment``) AND
 # that its caller opened with ``may_wait_for_reset`` such an answer is waited
@@ -235,8 +267,10 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # reaches that. One signing job has five reading processes (preflight,
 # review-record reader, root provisioner, promotion command, publication
 # recheck): it sleeps at most 3900 + 5 x 900 = 8400 seconds (140 minutes) of
-# its 240-minute limit, and at most 900 seconds of that in any one later
+# its 360-minute limit, and at most 900 seconds of that in any one later
 # process. ``tests/test_admission_reset_wait.py`` pins the arithmetic.
+# The preflight's re-reads of a run object that is not yet complete (below)
+# sleep inside the same 900 seconds of that process.
 _RESET_WAIT_MAX_SECONDS: Final = 3900.0
 _RESET_WAIT_MARGIN_SECONDS: Final = 10.0
 _RESET_WAIT_MAX_CLOCK_SKEW_SECONDS: Final = 300.0
@@ -245,10 +279,51 @@ SIGNING_JOB_READING_PROCESSES: Final = 5
 # The most passes of one decision: the first, one after a wait for the reset,
 # and (a revalidation only) one after a pass whose short retries waited.
 _ONE_MOMENT_MAX_PASSES: Final = 3
+
+# --- A run object that is not yet complete -----------------------------------
+#
+# The first read of an admission is the live signing run. It binds the
+# admission to that run: id, event, workflow path, branch ``main``, status
+# ``in_progress``, a 40-hex head commit and the triggering actor. A refusal
+# names every condition that failed, with the expected and the observed value
+# (the fields of a workflow run object are public).
+#
+# An anonymous read can answer with an object that is behind the run: a status
+# from before ``in_progress`` (``_RUN_STATUSES_BEFORE_IN_PROGRESS``) or a field
+# that is absent or null. Only in the preflight of a signing job (the decision
+# opened with ``may_wait_for_reset``), and only when EVERY failed condition is
+# of that kind, the run object is read again, at most
+# ``_RUN_REREAD_MAX_READS`` more times in one process, after
+# ``_RETRY_BASE_BACKOFF_SECONDS`` x 2^n plus the jitter (2, 4 and 8 seconds,
+# at most 17 seconds in all). These sleeps share the process's
+# ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` with the short retries
+# (``_short_sleep_seconds``), so the job bound above is unchanged. A present
+# value that differs (id, event, path,
+# branch, a head commit that is not 40 hex, the actor, a ``completed`` or an
+# unknown status, an actor that is not an object) refuses at once, as before.
+# After the last re-read the refusal is the same per-field refusal.
+#
+# Only the run object is read again, before any other read of the pass, and
+# only the newest answer is kept: no read from before the wait is held. The
+# re-reads are not short retries of ``_read_bounded`` and do not count in
+# ``waited``. Each costs one request (anonymous, or with the job's token when
+# the preflight reads with one); the preflight's reserve
+# (``reads_after_preflight``) is decided after them, from the budget its last
+# read left. The root provisioner and the revalidations do not read again: the
+# budget of the rest of the job does not hold extra reads.
+_RUN_STATUSES_BEFORE_IN_PROGRESS: Final = frozenset(
+    {"requested", "queued", "pending", "waiting"}
+)
+_RUN_REREAD_MAX_READS: Final = 3
+_RUN_EXPECTED_PATH: Final = ".github/workflows/targeted-signed-reencode.yml"
+_RUN_OBSERVED_TEXT_CHARS: Final = 80
+
 # ``started``: waits for the reset this process has started. ``thread``: the
 # thread of the decision that is reading and can start over, else None.
-# ``waited``: seconds of short retries this process has slept. ``lock``
-# guards all three. They are kept in one place for the whole process: this
+# ``waited``: seconds of short retries this process has slept.
+# ``run_rereads``: re-reads of a run object that is not yet complete this
+# process has started. ``lock`` guards all four. They are kept in one place
+# for the whole process: this
 # file can be loaded more than once (as the package module and by path), and
 # every copy must see the same counts and the same open decision.
 #
@@ -266,6 +341,7 @@ _reset_waits = sys.__dict__.setdefault(
 _reset_waits.__dict__.setdefault("started", 0)
 _reset_waits.__dict__.setdefault("thread", None)
 _reset_waits.__dict__.setdefault("waited", 0.0)
+_reset_waits.__dict__.setdefault("run_rereads", 0)
 _reset_waits.__dict__.setdefault("lock", threading.RLock())
 # True only while a decision of THIS loaded copy that may wait for the reset
 # is reading: only the copy that will catch ``_ReadsRestart`` may wait.
@@ -279,8 +355,10 @@ _decision_open = False
 # ``X-RateLimit-Reset`` text of its answer for its own thread (sanitized as in
 # the retry log line; nothing when the answer has neither header). An
 # admission and a revalidation each write it to stderr after their first read
-# and after their last read, so a run log shows the anonymous budget the run
-# started with and what its last decision left. It is a log line only: no
+# and after their last read, so a run log shows the budget the run started
+# with and what its last decision left (for a preflight that reads with the
+# job's token: the token's budget, then the anonymous budget of its extra
+# read). It is a log line only: no
 # check reads it. A ``fetch`` that does not go through this copy's
 # ``github_json`` keeps nothing, and nothing is written. ``last`` keeps the
 # same two headers of the newest read as numbers, with the ``Date`` of that
@@ -358,6 +436,22 @@ class _ReadsRestart(BaseException):
 
 def _jitter_seconds() -> float:
     return random.uniform(0.0, _RETRY_MAX_JITTER_SECONDS)
+
+
+def _short_sleep_seconds() -> float:
+    """Seconds of short sleeps this process may have taken, counted high.
+
+    The short retries (``waited``) plus, for each started re-read of a run
+    object, the most that re-read can have slept (its backoff and the whole
+    jitter). Both share ``_RETRY_MAX_PROCESS_WAIT_SECONDS``.
+    """
+    used = _reset_waits.run_rereads
+    if type(used) is not int or used < 0:
+        return math.inf
+    return _reset_waits.waited + sum(
+        _RETRY_BASE_BACKOFF_SECONDS * 2**n + _RETRY_MAX_JITTER_SECONDS
+        for n in range(used)
+    )
 
 
 def _header_text(error: urllib.error.HTTPError, name: str) -> str | None:
@@ -542,8 +636,26 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         return raw
 
 
-def github_json(path: str) -> object:
-    """Read a bounded response only from the fixed GitHub API origin."""
+def _read_token_header(token: object) -> dict[str, str]:
+    """The ``Authorization`` header for a caller's read token, or none.
+
+    ``None`` or an empty string means an anonymous read. Anything else must
+    look like a GitHub token; the refusal does not repeat the value.
+    """
+    if token is None or token == "":
+        return {}
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", token):
+        raise AdmissionError("the admission read token is not a GitHub token")
+    return {"Authorization": f"Bearer {token}"}
+
+
+def github_json(path: str, *, token: str | None = None) -> object:
+    """Read a bounded response only from the fixed GitHub API origin.
+
+    Anonymous unless the caller passes ``token`` (the preflight and the
+    review-record reader only). Redirects are refused, so the header is
+    sent to ``api.github.com`` alone.
+    """
     if not path.startswith("/repos/TheAxiomFoundation/") or "#" in path:
         raise AdmissionError("invalid admission API path")
     request = urllib.request.Request(
@@ -552,6 +664,7 @@ def github_json(path: str) -> object:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "axiom-encode-reviewed-pr-admission",
+            **_read_token_header(token),
         },
     )
     # Ignore environment proxies: the API origin, TLS trust and redirects are
@@ -570,7 +683,7 @@ def github_json(path: str) -> object:
             primary = wait is not None and _is_primary_limit(error, body)
             fits = wait is not None and (
                 waited + wait <= _RETRY_MAX_TOTAL_WAIT_SECONDS
-                and _reset_waits.waited + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
+                and _short_sleep_seconds() + wait <= _RETRY_MAX_PROCESS_WAIT_SECONDS
             )
             # A wait for the reset restarts the decision; it is not another
             # attempt of this read, so it does not need one.
@@ -1446,15 +1559,20 @@ def reads_after_preflight(units: int, *, review_records: bool) -> int:
     return (1 if review_records else 0) + (11 + 2 * units) + 3 * 4
 
 
-def github_json_single_read(path: str) -> object:
+def github_json_single_read(path: str, *, token: str | None = None) -> object:
     """One read that is a whole decision.
 
     Only for a caller whose decision is exactly this one read. A caller that
     combines several reads must not use it: each call is its own moment. It
     does not wait for the stated reset of the rate limit: in a signing job
-    only the preflight does.
+    only the preflight does. ``token`` is for the review-record reader only
+    (see the module docstring); without it the read is anonymous.
     """
-    return _read_at_one_moment(lambda: github_json(path), "single read")
+    if token is None or token == "":
+        # Exactly the read of a caller without a token.
+        return _read_at_one_moment(lambda: github_json(path), "single read")
+    _read_token_header(token)
+    return _read_at_one_moment(lambda: github_json(path, token=token), "single read")
 
 
 def _revalidate_admission_once(
@@ -1688,6 +1806,7 @@ def verify_reviewed_pr(
     fetch: Callable[[str], object] = github_json,
     may_wait_for_reset: bool = False,
     reserve_reads: int = 0,
+    read_token: str | None = None,
 ) -> dict:
     """Derive a module-bound admission from live GitHub state.
 
@@ -1719,9 +1838,54 @@ def verify_reviewed_pr(
     be exactly the primaries and companions of the named units, and the
     admission carries one record per unit, each equal to the record of a
     single-unit admission of that unit.
+
+    ``read_token`` (the preflight only; see the module docstring) makes every
+    read of the admission send the job's read-only token, with the default
+    ``fetch`` only. Its answers state the token's budget, not the anonymous
+    budget that the rest of the job reads from. So when ``reserve_reads`` is
+    set, a passed admission takes one more read, anonymous, of the run object:
+    its answer decides nothing, and only its budget headers decide whether
+    the preflight waits for the reset (``_reserve_wait_seconds``). When that
+    read meets a used-up budget, the preflight waits for the reset as for any
+    other read, and the whole admission is read again. A short retry of that
+    read discards the pass as for any read of an admission (and a second one
+    refuses it): it fails closed, never open. Without a token nothing
+    changes.
     """
+    reread_stale_run = may_wait_for_reset is True
+    if read_token is None or read_token == "":
+
+        def read_all() -> dict:
+            return _verify_reviewed_pr_once(
+                selector, fetch, reread_stale_run=reread_stale_run
+            )
+
+    else:
+        _read_token_header(read_token)
+        if fetch is not github_json:
+            raise AdmissionError("a read token needs the default GitHub reader")
+
+        def read_all() -> dict:
+            admission = _verify_reviewed_pr_once(
+                selector,
+                lambda path: github_json(path, token=read_token),
+                reread_stale_run=reread_stale_run,
+            )
+            if (
+                may_wait_for_reset is True
+                and type(reserve_reads) is int
+                and reserve_reads > 0
+            ):
+                _forget_read_budget()
+                github_json(
+                    "/repos/TheAxiomFoundation/axiom-encode/actions/runs/"
+                    + selector.run_id
+                )
+                _log_read_budget("admission", "anonymous budget")
+            return admission
+
     return _read_at_one_moment(
-        lambda: _verify_reviewed_pr_once(selector, fetch),
+        read_all,
         "decision",
         rerun_after_retries=True,
         restart_wait_seconds=0.0,
@@ -1730,33 +1894,163 @@ def verify_reviewed_pr(
     )
 
 
+def _observed_text(value: object) -> str:
+    """A log-safe, short text of one public run field, or ``missing``."""
+    if value is None:
+        return "missing"
+    text = re.sub(r"[^ -~]", "?", repr(value))
+    if len(text) > _RUN_OBSERVED_TEXT_CHARS:
+        text = text[: _RUN_OBSERVED_TEXT_CHARS - 3] + "..."
+    return text
+
+
+def _run_binding_issues(
+    run: dict, selector: PromotionSelector | BatchPromotionSelector
+) -> list[tuple[str, bool]]:
+    """Each failed condition of the run binding, and whether a stale read explains it.
+
+    A condition is explained by a stale read only when its field is absent or
+    null, or when the status is one from before ``in_progress``. Every other
+    failure is a present value that differs, and refuses at once.
+    """
+    failures: list[tuple[str, bool]] = []
+
+    def check(name: str, expected: str, observed: object, matches: bool) -> None:
+        if observed is None:
+            failures.append((f"{name} expected {expected}, observed missing", True))
+        elif not matches:
+            failures.append(
+                (
+                    f"{name} expected {expected}, observed {_observed_text(observed)}",
+                    False,
+                )
+            )
+
+    run_id = run.get("id")
+    check("id", repr(selector.run_id), run_id, str(run_id) == selector.run_id)
+    for name, expected in (
+        ("event", "workflow_dispatch"),
+        ("path", _RUN_EXPECTED_PATH),
+        ("head_branch", "main"),
+    ):
+        observed = run.get(name)
+        check(name, repr(expected), observed, observed == expected)
+    status = run.get("status")
+    if isinstance(status, str) and status in _RUN_STATUSES_BEFORE_IN_PROGRESS:
+        failures.append(
+            (f"status expected 'in_progress', observed {_observed_text(status)}", True)
+        )
+    else:
+        check("status", "'in_progress'", status, status == "in_progress")
+    head_sha = run.get("head_sha")
+    check(
+        "head_sha",
+        "40 lowercase hex characters",
+        head_sha,
+        isinstance(head_sha, str)
+        and re.fullmatch(r"[0-9a-f]{40}", head_sha) is not None,
+    )
+    actor = run.get("triggering_actor")
+    if actor is None or isinstance(actor, dict):
+        login = actor.get("login") if isinstance(actor, dict) else None
+        check(
+            "triggering_actor.login",
+            repr(selector.actor),
+            login,
+            login == selector.actor,
+        )
+    else:
+        failures.append(
+            (
+                "triggering_actor expected an object, observed "
+                + _observed_text(actor),
+                False,
+            )
+        )
+    return failures
+
+
+def _run_reread_wait_seconds() -> float | None:
+    """Seconds before the next read of a run object that is not yet complete.
+
+    None when this process has used its ``_RUN_REREAD_MAX_READS`` re-reads, or
+    when the wait does not fit the process's short-sleep bound.
+    """
+    used = _reset_waits.run_rereads
+    if type(used) is not int or not 0 <= used < _RUN_REREAD_MAX_READS:
+        return None
+    wait = _RETRY_BASE_BACKOFF_SECONDS * 2**used + _jitter_seconds()
+    if _short_sleep_seconds() + wait > _RETRY_MAX_PROCESS_WAIT_SECONDS:
+        return None
+    return wait
+
+
+def _live_signing_run(
+    selector: PromotionSelector | BatchPromotionSelector,
+    fetch: Callable[[str], object],
+    *,
+    reread_stale_run: bool,
+) -> dict:
+    """The live signing run, bound to the selector, or refuse naming each field.
+
+    With ``reread_stale_run`` (the preflight only) a run object whose every
+    failed condition a stale read explains is read again, within the bound of
+    the process; only the newest answer is kept.
+    """
+    reads = 0
+    while True:
+        _forget_read_budget()
+        run = _object(
+            fetch(
+                f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"
+            ),
+            "protected run",
+        )
+        reads += 1
+        _log_read_budget("admission", "first")
+        failures = _run_binding_issues(run, selector)
+        if not failures:
+            return run
+        details = "; ".join(text for text, _stale in failures)
+        wait = (
+            _run_reread_wait_seconds()
+            if reread_stale_run is True and all(stale for _text, stale in failures)
+            else None
+        )
+        if wait is None:
+            raise AdmissionError(
+                "admission is not bound to the live central main signing run: "
+                f"{details} (run object read {reads} time{'s' if reads != 1 else ''}"
+                + (
+                    f" in this pass; re-reads used in this process: "
+                    f"{_reset_waits.run_rereads} of {_RUN_REREAD_MAX_READS})"
+                    if reread_stale_run is True
+                    else ")"
+                )
+            )
+        print(
+            "GitHub admission: the run object is not complete or not yet in "
+            f"progress ({details}); reading it again in {wait:.0f}s",
+            file=sys.stderr,
+        )
+        # Counted before the sleep: an interrupted wait is used up.
+        with _reset_waits.lock:
+            _reset_waits.run_rereads += 1
+        time.sleep(wait)
+
+
 def _verify_reviewed_pr_once(
     selector: PromotionSelector | BatchPromotionSelector,
     fetch: Callable[[str], object],
+    *,
+    reread_stale_run: bool = False,
 ) -> dict:
     batch = isinstance(selector, BatchPromotionSelector)
     if batch:
         _require_batch_in_force(selector)
     units = selector.unit_selectors() if batch else (selector,)
-    _forget_read_budget()
-    run = _object(
-        fetch(f"/repos/TheAxiomFoundation/axiom-encode/actions/runs/{selector.run_id}"),
-        "protected run",
-    )
-    _log_read_budget("admission", "first")
-    if (
-        str(run.get("id")) != selector.run_id
-        or run.get("event") != "workflow_dispatch"
-        or run.get("path") != ".github/workflows/targeted-signed-reencode.yml"
-        or run.get("head_branch") != "main"
-        or run.get("status") != "in_progress"
-        or not re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha", "")))
-        or _object(run.get("triggering_actor"), "triggering actor").get("login")
-        != selector.actor
-    ):
-        raise AdmissionError(
-            "admission is not bound to the live central main signing run"
-        )
+    # The first read of the pass: nothing read before a re-read is kept.
+    run = _live_signing_run(selector, fetch, reread_stale_run=reread_stale_run)
     basis = _admission_basis()
     dispatcher = (
         _enrolled_dispatcher(run, selector) if basis == BASIS_OWNER_DISPATCH else None
