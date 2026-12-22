@@ -236,6 +236,9 @@ def encoding_run_payload(
             "estimated_variables": run.complexity.estimated_variables,
             "estimated_parameters": run.complexity.estimated_parameters,
         },
+        # Named field by field on purpose: anyone can read this table, and a
+        # failed try also records text and file names that must stay on this
+        # machine (``encoding_db.ITERATION_LOCAL_ONLY_FIELDS``).
         "iterations": [
             {
                 "attempt": it.attempt,
