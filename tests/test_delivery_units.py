@@ -225,6 +225,9 @@ def test_known_bad_a_long_row_with_text_of_its_own_stays_owed():
     # the text left outside the rows under it is the measure: the floor
     assert state_with("x" * 149) == SPLIT_PARENT
     assert state_with("x" * 150) == NEEDS_SPLIT
+    # known bad: a one-line rate outside the rows under it left the total
+    assert state_with("The rate is 20 percent.") == NEEDS_SPLIT
+    assert state_with("The rate is twenty percent.") == SPLIT_PARENT
     # paragraph marks are not text
     assert state_with("(A) (B) (C) " * 60 + "x" * 149) == SPLIT_PARENT
     # text that is not the full text of the long row shows nothing

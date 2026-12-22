@@ -25,7 +25,8 @@ also while no unit can carry it (decided 2026-12-21). A long row gives its
 place to the rows under it only with proof: ``text`` gives its full text, and
 after the texts of the rows directly under it are taken out of it (each at one
 place of its own), fewer letters and digits than the floor are left, paragraph
-marks such as "(a)" not counted. Else it stays ``needs_split`` and the rows
+marks such as "(a)" not counted, and no digit is left: a short text with a
+number can be a computed rule (decided 2026-12-22). Else it stays ``needs_split`` and the rows
 under it are judged too. An ``act_page`` under it holds none of it. Without
 ``text`` nothing can be shown: every long row is ``needs_split``.
 
@@ -181,8 +182,8 @@ def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | 
     return None
 
 
-def _left_over(parent: str, children: list[str]) -> int:
-    """Letters and digits of ``parent`` that no child text holds.
+def _left_over(parent: str, children: list[str]) -> str:
+    """The letters and digits of ``parent`` that no child text holds.
 
     Each child text is taken out at one place of its own, the longest first.
     Paragraph marks are not counted.
@@ -201,7 +202,9 @@ def _left_over(parent: str, children: list[str]) -> int:
         rest.append(parent[last:start])
         last = stop
     rest.append(parent[last:])
-    return sum(char.isalnum() for part in rest for char in re.sub(_MARK, " ", part))
+    return "".join(
+        char for part in rest for char in re.sub(_MARK, " ", part) if char.isalnum()
+    )
 
 
 STATUTE = "statute"
@@ -371,7 +374,8 @@ def encode_units(
         if body is None or not parts:
             return False
         left = _left_over(_spaced(body), [_spaced(part) for part in parts if part])
-        return left < limits.floor
+        # a short text with a number can be a computed rule: it stays owed
+        return len(left) < limits.floor and not any(c.isdigit() for c in left)
 
     taken: dict[str, list[Span]] = {}  # places of a unit text in use
     for row in ordered:
