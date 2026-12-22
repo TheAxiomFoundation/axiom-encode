@@ -9492,8 +9492,11 @@ _HOUSEHOLD_SIZE_JURISDICTION_TABLE = re.compile(
     r"(?=\s*\Z|\s+(?:Guidance documents lack the force and effect of law|"
     r"SUPPLEMENTAL NUTRITION ASSISTANCE PROGRAM DEDUCTIONS)\b)"
 )
+# One white-space character (or line break) on each side of the dash, as printed.
+# A reader that blanks a phrase leaves a longer gap, which is never the label.
 _HOUSEHOLD_SIZE_SPACED_RANGE_LABEL = re.compile(
-    r"(?<!\S)(?P<low>[1-9]\d?)\s+(?P<dash>[-–])\s+(?P<high>[1-9]\d?)(?!\S)"
+    r"(?<!\S)(?P<low>[1-9]\d?)(?:\r\n|\s)(?P<dash>[-–])(?:\r\n|\s)"
+    r"(?P<high>[1-9]\d?)(?!\S)"
 )
 
 
