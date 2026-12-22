@@ -11,10 +11,10 @@ the rows with text at or under the cited paths. Each row gets one state:
 
 ``unit``          inside the limits, no ancestor row in scope inside the limits
 ``covered``       an ancestor row in scope is a unit; this row is part of it
-``split_parent``  over the limit, and the rows under it in scope hold at least
-                  half of its text: they are judged in its place
-``needs_split``   over the limit, and no row in scope under it holds its
-                  text: no unit can carry it
+``split_parent``  over the limit, and its text is shown to be in the rows under
+                  it in scope: they are judged in its place
+``needs_split``   over the limit, and its text is not shown to be in the rows
+                  under it: no unit can carry it
 ``short_unit``    under the floor, and no unit is shown to hold its text: it
                   is owed as a unit of its own
 ``act_page``      amending instructions only (see below); not owed
@@ -22,26 +22,32 @@ the rows with text at or under the cited paths. Each row gets one state:
 The total of a program (``owed``) is its units, its ``needs_split`` rows and
 its ``short_unit`` rows. A rule in a long row is law that the program owes,
 also while no unit can carry it (decided 2026-12-21). A long row gives its
-place to the rows under it only when their sizes show that they hold at least
-half of its text (``PARENT_HELD_SHARE``); else it stays ``needs_split`` and
-the rows under it are judged too. An ``act_page`` under it holds none of it.
+place to the rows under it only with proof: ``text`` gives its full text, and
+after the texts of the rows directly under it are taken out of it (each at one
+place of its own), fewer letters and digits than the floor are left, paragraph
+marks such as "(a)" not counted. Else it stays ``needs_split`` and the rows
+under it are judged too. An ``act_page`` under it holds none of it. Without
+``text`` nothing can be shown: every long row is ``needs_split``.
 
 A short row never leaves the total without proof (decided 2026-12-22): it is
-``covered`` only when the unit above it is in scope and the text of that unit
-contains the text of the short row as a whole clause (white space runs count
-as one space; the match starts the text or follows a clause end or a mark, its
-end does not touch a letter or a digit, and no "." or "," joins it to more of
-a number). One place in the unit text covers one short row:
-of two short rows with the same text, the second needs a second place. A short
-row with no letter and no digit is never shown as held. ``short_covered``
-lists the covered short rows with their unit. Without ``text`` nothing can be
-shown, so every short row is a ``short_unit``. ``counts()`` reports both
-groups.
+``covered`` only when ``text`` gives its full text, the unit above it is in
+scope and the text of that unit contains the text of the short row as a whole
+clause (white space runs count as one space). The match starts the unit text
+or follows ".", ";", ":" or a long dash, with paragraph marks such as "(1)"
+allowed between. It ends with one of those marks, or at the end of the unit
+text, or right before a paragraph mark. No "." joins it to more of a number.
+One place in the unit text covers one short row: a second row needs a place of
+its own, unless one of the two rows is above the other. A short row with no
+letter and no digit is never shown as held. ``short_covered`` lists the
+covered short rows with their unit. Without ``text`` every short row is a
+``short_unit``. ``counts()`` reports both groups.
 
 "Largest row" takes the body of a parent row to hold the text of the rows
-under it. That holds for statutes. For a row at or over the floor this is not
-tested: where a parent row is shorter than a row under it, the row under it
-is still ``covered``.
+under it. That holds for statutes. For a row at or over the floor this is NOT
+tested: where a unit does not hold the text of such a row under it, the row
+is still ``covered``. ``counts()`` gives the number of these rows
+(``covered_not_tested``) and ``covered_not_tested_by_jurisdiction()`` gives it
+by jurisdiction, so that a caller can see the size of this limit.
 
 An ``act_page`` is a row that only tells how to change other text. The state
 is given by the row text alone, never by its document or path, and only when
@@ -50,7 +56,7 @@ repeals or strikes a named section or paragraph, or gives it a new
 designation. A sentence that inserts or adds text, gives text "to read", has
 quoted text, a date or any other clause makes the row a normal row: it stays
 owed. A row is judged only when ``text`` gives its full text (its length
-agrees with the size on record) and only when no unit is above it: under a
+is the size on record) and only when no unit is above it: under a
 unit it is part of that unit like any other row. With no text no row is an
 ``act_page``. An ``act_page`` is not a unit and covers no row: the rows under
 it are judged on their own.
@@ -98,19 +104,21 @@ SHORT_UNIT = "short_unit"
 ACT_PAGE = "act_page"
 STATES = (UNIT, COVERED, SPLIT_PARENT, NEEDS_SPLIT, SHORT_UNIT, ACT_PAGE)
 
-# The share of a long row's text that the rows under it must hold (by size)
-# before the long row gives its place to them.
-PARENT_HELD_SHARE = 0.5
-
 # The rule for ``act_page``: every sentence is one of these structural
 # instructions on a named part, and nothing else is in the row.
 _PART = (
     r"(?:sub)?(?:sections?|paragraphs?|parts?|chapters?|clauses?|articles?|"
     r"titles?|divisions?|subdivisions?|items?)"
 )
-_NAME = r"[0-9A-Za-z][0-9A-Za-z.\-]*(?:\([0-9A-Za-z]+\))*|(?:\([0-9A-Za-z]+\))+"
+_MARK = r"\([0-9A-Za-z]+\)"  # a paragraph mark: "(a)", "(2)", "(iv)"
+# the name of a part is a number, one letter, a roman numeral or marks: no word
+_NAME = (
+    rf"(?:\d+[A-Za-z]?(?:[.\-]\d+[A-Za-z]?)*|[A-Za-z]|[IVXLC]+)(?:{_MARK})*"
+    rf"|(?:{_MARK})+"
+)
+_JOIN = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|through|to)\s+)"
 _OF = r"(?:\s+of\s+(?:this|the|that|such)\s+(?:act|code|" + _PART + r"))*"
-_REF = rf"{_PART}\s+(?:{_NAME})(?:\s*(?:,|and|or|through|to)\s*(?:{_NAME}))*{_OF}"
+_REF = rf"{_PART}\s+(?:{_NAME})(?:{_JOIN}(?:{_NAME}))*{_OF}"
 ACT_SENTENCE = re.compile(
     rf"(?:{_REF})\s+(?:is|are)\s+(?:hereby\s+)?(?:further\s+)?"
     rf"(?:repealed|stricken|redesignated\s+as\s+(?:{_REF})|"
@@ -130,37 +138,70 @@ def _spaced(body: str) -> str:
     return " ".join(body.split())
 
 
-_CLAUSE_END = ".;:,)]\u2014\u2013-\"'\u201d\u2019"
+_END_MARKS = ".;:\u2014"  # the end of a clause; a long dash ends a heading
+# what stands before a whole clause: the start of the text or a clause end,
+# then paragraph marks; or ", or" / "; and" with at least one paragraph mark
+_OPENS = re.compile(
+    rf"(?:(?:^|[.;:\u2014])\s*(?:{_MARK}\s*)*"
+    rf"|[,;]\s*(?:and|or)\s*(?:{_MARK}\s*)+)$"
+)
+_MARK_NEXT = re.compile(rf"\s*{_MARK}")
+Span = tuple[int, int, str]  # start, end and the row that uses the place
 
 
-def _places(needle: str, hay: str) -> int:
-    """Places where ``needle`` stands in ``hay`` as whole words (no overlap)."""
+def _related(one: str, other: str) -> bool:
+    return one.startswith(other + "/") or other.startswith(one + "/")
+
+
+def _free(at: int, end: int, row: str, taken: list[Span]) -> bool:
+    """No other row uses this place, except a row above or under ``row``."""
+    return all(
+        end <= start or stop <= at or _related(row, user) for start, stop, user in taken
+    )
+
+
+def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | None:
+    """The first free place where ``needle`` stands in ``hay`` as a whole clause."""
     if not re.search(r"[0-9A-Za-z]", needle):
-        return 0
-    found, start = 0, 0
-    while True:
-        at = hay.find(needle, start)
-        if at < 0:
-            return found
+        return None
+    at = hay.find(needle)
+    while at >= 0:
         end = at + len(needle)
-        after, then = hay[end : end + 1], hay[end + 1 : end + 2]
-        lead = hay[:at].rstrip()
-        # the match starts the text or follows the end of a clause or a mark
-        opens = not lead or lead[-1] in _CLAUSE_END
-        number_goes_on = (
-            lead[-1:] in ".," and lead[-2:-1].isdigit() and needle[0].isdigit()
+        lead, tail = hay[:at].rstrip(), hay[end:]
+        opens = bool(_OPENS.search(lead)) and not (
+            lead[-1:] == "." and lead[-2:-1].isdigit() and needle[0].isdigit()
         )
-        joined = (
-            not opens
-            or number_goes_on
-            or after.isalnum()
-            or (after in ".," and then.isdigit())
-        )
-        if not joined:
-            found += 1
-            start = end
+        if needle[-1] in _END_MARKS:
+            closes = not (needle[-1] == "." and tail[:1].isdigit())
         else:
-            start = at + 1
+            closes = not tail.strip() or bool(_MARK_NEXT.match(tail))
+        if opens and closes and _free(at, end, row, taken):
+            return (at, end, row)
+        at = hay.find(needle, at + 1)
+    return None
+
+
+def _left_over(parent: str, children: list[str]) -> int:
+    """Letters and digits of ``parent`` that no child text holds.
+
+    Each child text is taken out at one place of its own, the longest first.
+    Paragraph marks are not counted.
+    """
+    taken: list[tuple[int, int]] = []
+    for child in sorted(children, key=len, reverse=True):
+        at = parent.find(child) if child else -1
+        while at >= 0:
+            end = at + len(child)
+            if all(end <= start or stop <= at for start, stop in taken):
+                taken.append((at, end))
+                break
+            at = parent.find(child, at + 1)
+    rest, last = [], 0
+    for start, stop in sorted(taken):
+        rest.append(parent[last:start])
+        last = stop
+    rest.append(parent[last:])
+    return sum(char.isalnum() for part in rest for char in re.sub(_MARK, " ", part))
 
 
 STATUTE = "statute"
@@ -240,11 +281,22 @@ class EncodeUnits:
         return self.units | self.needs_split | self.short_units
 
     def counts(self) -> dict[str, int]:
-        """Rows by state, and ``short_covered`` (a part of ``covered``)."""
+        """Rows by state, and the two parts of ``covered``.
+
+        ``short_covered``: short rows that a unit is shown to hold.
+        ``covered_not_tested``: rows at or over the floor under a unit; no
+        text test is made for them.
+        """
         found = Counter(self.states.values())
         out = {state: found.get(state, 0) for state in STATES}
         out["short_covered"] = len(self.short_covered)
+        out["covered_not_tested"] = out[COVERED] - len(self.short_covered)
         return out
+
+    def covered_not_tested_by_jurisdiction(self) -> dict[str, int]:
+        """``covered_not_tested`` by the first segment of the citation path."""
+        rows = self.of(COVERED) - set(self.short_covered)
+        return dict(sorted(Counter(row.split("/")[0] for row in rows).items()))
 
 
 def encode_units(
@@ -268,14 +320,20 @@ def encode_units(
     def has_text(row: str) -> bool:
         return corpus.chars.get(row, 0) > 0
 
-    def act(row: str) -> bool:
+    def full(row: str) -> str | None:
+        """The text of the row, only when it is the full text on record."""
         body = bodies.get(row)
+        if isinstance(body, str) and corpus.chars[row] in (
+            len(body),
+            len(body.strip()),
+        ):
+            return body
+        return None
+
+    def act(row: str) -> bool:
         # only the full text of the row can show that nothing else is in it
-        return (
-            isinstance(body, str)
-            and len(body.strip()) >= 0.9 * corpus.chars[row]
-            and is_act_page(body)
-        )
+        body = full(row)
+        return body is not None and is_act_page(body)
 
     rows: set[str] = set()
     cited = {p.strip().strip("/") for p in paths if isinstance(p, str)}
@@ -299,28 +357,36 @@ def encode_units(
     ordered = sorted(rows)
     acts = {row for row in ordered if act(row)}
     in_band = {row for row in ordered if sized(row)} - acts
-    # the size of the text that the rows directly under a row hold
-    under: Counter[str] = Counter()
+    # the rows directly under a row (the nearest row above them in scope)
+    under: dict[str, list[str]] = {}
     for row in ordered:
-        if row in acts:
-            continue
         nearest = next((a for a in _ancestors(row) if a in rows), None)
-        if nearest is not None:
-            under[nearest] += corpus.chars[row]
-    used: Counter[tuple[str, str]] = Counter()  # places of a unit text in use
+        if nearest is not None and row not in acts:
+            under.setdefault(nearest, []).append(row)
+
+    def held_by_rows_under(row: str) -> bool:
+        """The full text of a long row is shown to be in the rows under it."""
+        body = full(row)
+        parts = [full(child) for child in under.get(row, [])]
+        if body is None or not parts:
+            return False
+        left = _left_over(_spaced(body), [_spaced(part) for part in parts if part])
+        return left < limits.floor
+
+    taken: dict[str, list[Span]] = {}  # places of a unit text in use
     for row in ordered:
         # the unit above a row is its highest ancestor inside the limits
         above = [a for a in _ancestors(row) if a in in_band]
         if above and corpus.chars[row] >= limits.floor:
             result.states[row] = COVERED
         elif above:
-            unit, mine, theirs = above[-1], bodies.get(row), bodies.get(above[-1])
-            held = False
-            if isinstance(mine, str) and isinstance(theirs, str):
-                mine = _spaced(mine)
-                held = _places(mine, _spaced(theirs)) > used[unit, mine]
-            if held:
-                used[unit, mine] += 1
+            unit, mine, theirs = above[-1], full(row), bodies.get(above[-1])
+            place = None
+            if mine is not None and isinstance(theirs, str):
+                used = taken.setdefault(unit, [])
+                place = _clause_place(_spaced(mine), _spaced(theirs), row, used)
+            if place is not None:
+                used.append(place)
                 result.states[row] = COVERED
                 result.short_covered[row] = unit
             else:
@@ -331,7 +397,7 @@ def encode_units(
             result.states[row] = UNIT
         elif corpus.chars[row] < limits.floor:
             result.states[row] = SHORT_UNIT
-        elif under[row] >= PARENT_HELD_SHARE * corpus.chars[row]:
+        elif held_by_rows_under(row):
             result.states[row] = SPLIT_PARENT
         else:
             result.states[row] = NEEDS_SPLIT
