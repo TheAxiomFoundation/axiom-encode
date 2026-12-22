@@ -504,6 +504,28 @@ so is a changed replacement manifest that does not introduce a new receipt. A
 second migration planned on a landed one is admitted as its own exact
 transaction against its own pre-migration base.
 
+A receipt binds the toolchain and the waiver ledger of its own transaction, and
+a later change may move either file: a corpus re-pin, or a waiver landing. The
+guard then verifies the settled receipt in the tree in which it landed, instead
+of against the live files. It finds that tree itself, and refuses the receipt
+unless all of these hold:
+
+- The first-parent history of the protected base changes the receipt path in
+  exactly one commit, and that commit holds the receipt's present bytes. The
+  receipt and the change under review do not name the commit.
+- The first parent of that commit is the receipt's `base_commit`, and its diff
+  is exactly the transaction's change set.
+- The migrated files, `.axiom/toolchain.toml` and `known-validation-gaps.yaml`
+  in that commit are the replayed bytes: the plan's postimage, or the base bytes
+  when the plan has no waiver transition.
+- The change under review touches no file, companion, manifest or deleted owner
+  record of the migration.
+
+A new receipt, a receipt in a change that touches the migration's own files, and
+every use outside `guard-generated` keep the comparison with the live files. The
+checkout needs the history back to the landing commit; a shallow clone is
+refused.
+
 This rests on the `--base-ref` contract above. The guard settles every receipt
 already in the base the caller names, so the base must be the protected
 commit CI takes from its trusted review or dispatch context, never a ref the

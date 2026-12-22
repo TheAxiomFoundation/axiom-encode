@@ -1,0 +1,423 @@
+# ruff: noqa: F811  (the imported `checkout` fixture is a test parameter)
+"""A landed migration receipt survives later pin and waiver ledger changes.
+
+A receipt binds the toolchain and the waiver ledger of its own transaction.
+``guard-generated --all`` compared the live files with them, so the first
+later change of either file refused every tree. A receipt that the protected
+base already holds, unchanged, is now verified in the tree in which it landed,
+which the guard reads from the protected base's first-parent history. Every
+other receipt keeps the live check. Each known-bad case below must stay
+refused.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import axiom_encode.cli as cli
+from axiom_encode import validation_waiver_migration as transition_rules
+from tests.test_retired_source_metadata_cli import (  # noqa: F401
+    BROKER,
+    COMPANION,
+    IMPORTER,
+    PRIMARY,
+    checkout,
+    git,
+    migrate,
+)
+from tests.test_retired_source_metadata_legacy_owner import (
+    HISTORICAL_ROOT_OWNER,
+    build_checkout,
+)
+from tests.test_retired_source_metadata_waiver_transition import (
+    LEDGER,
+    OTHER,
+    TOOLCHAIN,
+    default_entries,
+    ledger_text,
+    waiver_checkout,
+)
+
+CONTEXT = "prior owner verification context differs from base"
+REPLAY = "retired source metadata replay failed"
+
+
+@pytest.fixture(params=["generator_owner", "waiver_transition"])
+def migrated(request, tmp_path, monkeypatch):
+    """A checkout before its migration, with and without a ledger transition."""
+
+    if request.param == "generator_owner":
+        built = request.getfixturevalue("checkout")
+    else:
+        built = waiver_checkout(tmp_path, monkeypatch)
+    git(built.repo, "branch", "-M", "main")
+    return built
+
+
+def commit(repo: Path, message: str) -> str:
+    git(repo, "add", "--all")
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def merge(repo: Path, branch: str) -> str:
+    """Merge a pull request branch: main moves only by the merge commit."""
+
+    git(repo, "checkout", "main")
+    git(repo, "merge", "--no-ff", "-m", f"Merge {branch}", branch)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def land(built, capsys, *, extra=None) -> dict:
+    git(built.repo, "checkout", "-b", "migration")
+    report = migrate(built, capsys)
+    if extra is not None:
+        extra(built.repo, report)
+    built.side = commit(built.repo, "migrate")
+    built.landing = merge(built.repo, "migration")
+    built.receipt = report["receipt_path"]
+    return report
+
+
+def move_pin(repo: Path) -> None:
+    toolchain = repo / TOOLCHAIN
+    before = toolchain.read_text()
+    lines = [
+        'axiom_corpus_release_content_sha256 = "' + "9" * 64 + '"'
+        if line.startswith("axiom_corpus_release_content_sha256")
+        else line
+        for line in before.splitlines()
+    ]
+    toolchain.write_text("\n".join(lines) + "\n")
+    assert toolchain.read_text() != before
+
+
+def move_ledger(repo: Path) -> None:
+    """A later waiver landing: one entry outside the migration retires."""
+
+    ledger = repo / LEDGER
+    raw = ledger.read_bytes()
+    entries = default_entries()
+    after = raw.replace(
+        ledger_text({OTHER: entries[OTHER]}).split("\n", 1)[1].encode(), b""
+    )
+    after = after if after != raw else raw + b"# later ledger change\n"
+    ledger.write_bytes(after)
+    toolchain = repo / TOOLCHAIN
+    toolchain.write_bytes(
+        transition_rules.toolchain_postimage(toolchain.read_bytes(), after)
+    )
+
+
+def guard(built, base: str, **kwargs) -> list[str]:
+    cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE.clear()
+    kwargs.setdefault("all_files", True)
+    return cli.guard_generated_change_issues(
+        built.repo, corpus_path=built.args.corpus_path, base_ref=base, **kwargs
+    )
+
+
+def migration_issues(built, issues) -> list[str]:
+    """Issues about the receipt or its replay.
+
+    A manifest with a whole-ledger digest is stale after any ledger change.
+    That is a standing issue of the ordinary rules, not of the receipt.
+    """
+
+    return [
+        str(issue)
+        for issue in issues
+        if built.receipt in str(issue) or REPLAY in str(issue) or CONTEXT in str(issue)
+    ]
+
+
+MOVES = {
+    "pin": (move_pin,),
+    "ledger": (move_ledger,),
+    "both": (move_pin, move_ledger),
+}
+
+
+@pytest.mark.parametrize("moves", MOVES)
+def test_a_later_context_change_keeps_the_landed_receipt(migrated, capsys, moves):
+    """The change itself, and each tree after it, replay in the landing tree."""
+
+    land(migrated, capsys)
+    for move in MOVES[moves]:
+        move(migrated.repo)
+    second = commit(migrated.repo, "later context change")
+    assert migration_issues(migrated, guard(migrated, migrated.landing)) == []
+
+    move_pin_again = migrated.repo / TOOLCHAIN
+    move_pin_again.write_text(
+        move_pin_again.read_text().replace("9" * 64, "8" * 64) + "\n"
+    )
+    commit(migrated.repo, "the next change on top")
+    assert migration_issues(migrated, guard(migrated, second)) == []
+    # The base audit of a pin change runs with the base as its own head.
+    git(migrated.repo, "checkout", "--detach", second)
+    assert migration_issues(migrated, guard(migrated, second, head_ref=second)) == []
+
+
+def test_a_pin_only_change_adds_no_issue(migrated, capsys):
+    """The pin ratchet of repository CI: no issue the base does not have."""
+
+    land(migrated, capsys)
+    before = set(guard(migrated, migrated.landing))
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    assert set(guard(migrated, migrated.landing)) - before == set()
+
+
+def test_the_landed_context_ends_with_the_guard_call(migrated, capsys):
+    """Outside a guard call no lane may use a landed context."""
+
+    report = land(migrated, capsys)
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    assert migration_issues(migrated, guard(migrated, migrated.landing)) == []
+    assert cli._SETTLED_MIGRATION_CONTEXTS.get() is None
+    manifest = report["manifest_paths"][0]
+    issues = cli._retired_source_metadata_manifest_issues(
+        json.loads((migrated.repo / manifest).read_bytes()),
+        repo_path=migrated.repo,
+        manifest_label=manifest,
+    )
+    assert any(CONTEXT in issue for issue in issues), issues
+
+
+# --- known-bad cases ------------------------------------------------------
+
+
+@pytest.mark.parametrize("operation", ["modify", "delete"])
+def test_a_changed_or_deleted_receipt_is_refused(migrated, capsys, operation):
+    land(migrated, capsys)
+    move_pin(migrated.repo)
+    receipt = migrated.repo / migrated.receipt
+    if operation == "modify":
+        receipt.write_bytes(receipt.read_bytes() + b"\n")
+    else:
+        receipt.unlink()
+    commit(migrated.repo, "touch the receipt")
+    issues = guard(migrated, migrated.landing)
+    assert any(
+        migrated.receipt in issue and "cannot be edited or removed" in issue
+        for issue in issues
+    ), issues
+
+
+@pytest.mark.parametrize("move", [move_pin, move_ledger])
+@pytest.mark.parametrize("all_files", [True, False], ids=["all", "diff"])
+def test_a_receipt_added_in_the_change_keeps_the_live_check(
+    migrated, capsys, move, all_files
+):
+    """A new receipt whose tree holds another pin or ledger is not history."""
+
+    report = migrate(migrated, capsys)
+    migrated.receipt = report["receipt_path"]
+    move(migrated.repo)
+    commit(migrated.repo, "migrate and move the context")
+    issues = guard(migrated, migrated.base, all_files=all_files)
+    assert any(migrated.receipt in issue and CONTEXT in issue for issue in issues), (
+        issues
+    )
+
+
+@pytest.mark.parametrize("move", [move_pin, move_ledger])
+def test_a_landing_tree_with_another_context_is_refused(migrated, capsys, move):
+    """The receipt reached the base beside a pin or ledger it does not bind."""
+
+    land(migrated, capsys, extra=lambda repo, _report: move(repo))
+    issues = guard(migrated, migrated.landing)
+    assert any(migrated.receipt in issue and CONTEXT in issue for issue in issues), (
+        issues
+    )
+
+
+def _unrelated(repo, _report):
+    (repo / "README.md").write_text("beside the migration\n")
+
+
+def _missing_manifest(repo, report):
+    (repo / report["manifest_paths"][0]).unlink()
+
+
+def _foreign_manifest(repo, report):
+    manifest = repo / report["manifest_paths"][0]
+    payload = json.loads(manifest.read_bytes())
+    payload["retired_source_metadata"]["receipt_sha256"] = "0" * 64
+    manifest.write_text(json.dumps(payload) + "\n")
+
+
+def _other_module_bytes(repo, _report):
+    module = repo / PRIMARY
+    module.write_text(module.read_text() + "# not the replayed bytes\n")
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (_unrelated, "did not land with its exact change set"),
+        # An absent owner manifest is missing from the diff; a deleted generator
+        # manifest is in the diff but not in the tree.
+        (
+            _missing_manifest,
+            r"(did not land with its exact change set|does not contain exactly one)",
+        ),
+        (_foreign_manifest, "landing tree of the receipt differs from its replay"),
+        (_other_module_bytes, "landing tree of the receipt differs from its replay"),
+    ],
+)
+def test_a_landing_that_is_not_the_whole_transaction_is_refused(
+    migrated, capsys, extra, message
+):
+    land(migrated, capsys, extra=extra)
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    issues = guard(migrated, migrated.landing)
+    assert any(
+        migrated.receipt in issue and re.search(message, issue) for issue in issues
+    ), issues
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["deleted", "rewritten"])
+def test_a_superseded_owner_must_be_gone_from_the_landing_tree(
+    tmp_path, monkeypatch, capsys, kept
+):
+    """A rewritten record is in the landing diff but still claims the module."""
+
+    def rewrite(repo, _report):
+        assert not (repo / HISTORICAL_ROOT_OWNER).exists()
+        if kept:
+            (repo / HISTORICAL_ROOT_OWNER).write_text("{}\n")
+
+    built = build_checkout(tmp_path, monkeypatch, old_layout=("historical-root",))
+    git(built.repo, "branch", "-M", "main")
+    land(built, capsys, extra=rewrite)
+    move_pin(built.repo)
+    commit(built.repo, "re-pin")
+    found = migration_issues(built, guard(built, built.landing))
+    if kept:
+        assert any("keeps a superseded owner" in issue for issue in found), found
+    else:
+        assert found == []
+
+
+def test_a_receipt_that_landed_on_another_base_is_refused(migrated, capsys):
+    """The landing commit's first parent must be the receipt's base commit."""
+
+    git(migrated.repo, "checkout", "-b", "migration")
+    migrated.receipt = migrate(migrated, capsys)["receipt_path"]
+    commit(migrated.repo, "migrate")
+    git(migrated.repo, "checkout", "main")
+    (migrated.repo / "README.md").write_text("main moved first\n")
+    commit(migrated.repo, "main moved")
+    landing = merge(migrated.repo, "migration")
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    issues = guard(migrated, landing)
+    assert any(
+        migrated.receipt in issue and "first parent is not" in issue for issue in issues
+    ), issues
+
+
+@pytest.mark.parametrize("path", [PRIMARY, COMPANION, IMPORTER, "manifest"])
+def test_a_change_of_a_migrated_file_with_the_pin_is_refused(migrated, capsys, path):
+    report = land(migrated, capsys)
+    move_pin(migrated.repo)
+    if path == "manifest":
+        # Another signed owner: the migration's manifest is gone from the head.
+        target = migrated.repo / report["manifest_paths"][0]
+        payload = json.loads(target.read_bytes())
+        payload["tool"] = "another tool"
+        payload.pop("retired_source_metadata")
+        cli._sign_applied_encoding_manifest(payload, BROKER)
+        target.write_text(json.dumps(payload) + "\n")
+    else:
+        target = migrated.repo / path
+        target.write_text(target.read_text() + "# changed with the pin\n")
+    commit(migrated.repo, "re-pin and change a migrated file")
+    issues = guard(migrated, migrated.landing)
+    assert any(
+        migrated.receipt in issue
+        and CONTEXT in issue
+        and "also touches files of the landed migration" in issue
+        for issue in issues
+    ), issues
+
+
+def test_a_landing_commit_outside_the_protected_history_is_not_used(migrated, capsys):
+    """Only the protected base's first-parent history names the landing commit.
+
+    The receipt first reached the base in a commit that is not its
+    transaction. The change under review holds a commit that is: a branch from
+    the receipt's own base with the exact change set, merged into the head.
+    """
+
+    git(migrated.repo, "checkout", "-b", "genuine")
+    migrated.receipt = migrate(migrated, capsys)["receipt_path"]
+    genuine = commit(migrated.repo, "the exact transaction")
+    git(migrated.repo, "checkout", "main")
+    git(migrated.repo, "checkout", genuine, "--", ".")
+    (migrated.repo / "README.md").write_text("landed with something else\n")
+    for path in git(
+        migrated.repo, "diff", "--name-only", "--diff-filter=D", migrated.base, genuine
+    ).splitlines():
+        (migrated.repo / path).unlink(missing_ok=True)
+    base = commit(migrated.repo, "a landing that is not the transaction")
+    git(migrated.repo, "checkout", "-b", "change")
+    git(migrated.repo, "merge", "--no-ff", "-m", "bring the genuine commit", "genuine")
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+
+    issues = guard(migrated, base)
+
+    assert any(
+        migrated.receipt in issue and "did not land with its exact change set" in issue
+        for issue in issues
+    ), issues
+
+
+def test_a_receipt_that_was_removed_and_added_again_is_refused(migrated, capsys):
+    """One path with two landings has no single landing tree."""
+
+    land(migrated, capsys)
+    receipt = migrated.repo / migrated.receipt
+    raw = receipt.read_bytes()
+    receipt.unlink()
+    commit(migrated.repo, "receipt removed")
+    receipt.write_bytes(raw)
+    base = commit(migrated.repo, "receipt added again")
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    issues = guard(migrated, base)
+    assert any(
+        migrated.receipt in issue and "in exactly one commit (found 3)" in issue
+        for issue in issues
+    ), issues
+
+
+def test_an_unknown_landing_history_is_refused(migrated, capsys, tmp_path):
+    """A shallow clone cannot prove the landing, so it does not settle one."""
+
+    land(migrated, capsys)
+    move_pin(migrated.repo)
+    second = commit(migrated.repo, "re-pin")
+    shallow = tmp_path / "shallow" / "rulespec-us"
+    git(
+        tmp_path,
+        "clone",
+        "--depth",
+        "1",
+        "--branch",
+        "main",
+        migrated.repo.as_uri(),
+        str(shallow),
+    )
+    migrated.repo = shallow
+    issues = guard(migrated, second)
+    assert any(migrated.receipt in issue for issue in issues), issues
