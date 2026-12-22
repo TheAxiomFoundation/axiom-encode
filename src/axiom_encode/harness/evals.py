@@ -11286,6 +11286,7 @@ def _evaluate_artifact_in_scope(
                     validation_file,
                     generalist_review_result,
                     source_text=review_source.text,
+                    other_evidence=bool(oracle_context or advisory_context),
                 )
                 # Never in ``report``: the owner decides on ``release``.
                 if review_second_read.releases_refusal(second_read):

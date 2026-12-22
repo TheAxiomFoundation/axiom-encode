@@ -1083,6 +1083,31 @@ def _source_seen_whole(
     return _text_seen_whole(coverage, "source", source_sha256)
 
 
+def review_saw_every_text(evidence: object) -> bool:
+    """Whether the calls of one review showed module, test and source whole.
+
+    It reads what was shown, not the verdict: the ``*_complete`` flags of a
+    chunked review also say that it passed. The review must have had a source
+    excerpt. A review that stopped before its last planned call is ``False``.
+    """
+
+    if not isinstance(evidence, Mapping):
+        return False
+    coverage = review_coverage(evidence.get("coverage"))
+    test_sha256 = evidence.get("reviewed_test_sha256")
+    source_sha256 = evidence.get("reviewed_" + _SOURCE_FIELD)
+    return (
+        _text_seen_whole(coverage, "rulespec", evidence.get("reviewed_rulespec_sha256"))
+        and (
+            (coverage is not None and coverage["test"] is None)
+            if test_sha256 is None
+            else _text_seen_whole(coverage, "test", test_sha256)
+        )
+        and source_sha256 is not None
+        and _source_seen_whole(coverage, source_sha256)
+    )
+
+
 def _unscored_record(
     status: str,
     reason: str,

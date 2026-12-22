@@ -11,24 +11,37 @@ import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from axiom_encode import cli
 from axiom_encode import review_second_read as second
+from axiom_encode.generalist_review_chunks import ReviewSource
 from axiom_encode.generalist_review_record import (
     EVIDENCE_EXPLICIT_PASSED,
+    review_evidence_digests,
     review_requirement_refusal,
+    review_saw_every_text,
 )
 from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness.evals import GENERALIST_REVIEW_EVIDENCE_ATTR
 from axiom_encode.harness.validator_pipeline import ValidationResult, ValidatorPipeline
 from axiom_encode.run_log_export import _gate_events_from_metrics
-from tests.test_generalist_review_record import _build as _build_record
+from tests.generalist_review_fixtures import whole_review_coverage
+from tests.test_generalist_review_record import (
+    APPLIED,
+    PROMPT_SHA,
+    build_generalist_review_record,
+)
 from tests.test_generalist_review_record import _evidence as _record_evidence
+from tests.test_generalist_review_record import _pipeline as _review_pipeline
 from tests.test_review_value_evidence import _evaluate
 
 SOURCE = """1. Deduction. A blind person deducts $50 from
 earned income. No other person takes this deduction.
+
 2. The worker must record the deduction in the case file. If the worker does
 not send the notice, the household keeps its benefit.
 """
@@ -85,7 +98,6 @@ def _judge(first=None, other=None, adversary=None, **changes):
         "reasons": REASONS,
         "source": SOURCE,
         "module": MODULE,
-        "review_complete": True,
         **changes,
     }
     reads = {
@@ -150,6 +162,7 @@ def test_any_other_verdict_of_either_read_keeps_the_refusal(read, index, verdict
         (["a blind person deducts $50"], "quote_not_in_source"),
         # Too short to point at one passage, and a cut word.
         (["earned income. No"], "quote_not_in_source"),
+        ([". . . ."], "quote_not_in_source"),
         (["lind person deducts $50 from"], "quote_not_in_source"),
         (["person deducts $50 from earned incom"], "quote_not_in_source"),
         ([""], "quote_not_in_source"),
@@ -189,6 +202,63 @@ def test_a_duty_must_be_in_the_source_and_in_the_module(duty, code):
     result = _judge(other=entries)
     assert result["would_release"] is False
     assert result["reasons"][1]["stays"] == [code]
+
+
+@pytest.mark.parametrize(
+    ("source", "duty"),
+    [
+        (
+            "The household loses its benefit unless the Department sends the notice.",
+            "Department sends the notice.",
+        ),
+        (
+            "The worker must send the notice; otherwise the household loses it.",
+            "The worker must send the notice;",
+        ),
+        (
+            "The worker must notify the U.S. Office or the household is ineligible.",
+            "The worker must notify the U.S.",
+        ),
+        (
+            "The worker sends a pre-hearing notice to the household.",
+            "hearing notice to the household.",
+        ),
+        (
+            "The worker must send the notice\n\nor the household loses its benefit.",
+            "The worker must send the notice",
+        ),
+        (
+            "The worker must send to the household:\n\nA notice.",
+            "The worker must send to the household:",
+        ),
+        ("See Part A. Office staff send the notice.", "Office staff send the notice."),
+    ],
+)
+def test_a_piece_of_a_sentence_is_no_duty(source, duty):
+    assert second._states_a_sentence(source, duty) is False
+
+
+@pytest.mark.parametrize(
+    ("source", "duty"),
+    [
+        (
+            "NOTICES\n\nThe worker must send\nit today.",
+            "The worker must send it today.",
+        ),
+        ("It is so. The worker must send it. Then", "The worker must send it."),
+        ("It is so. The worker must send it. Then", "The worker must send it"),
+        (
+            "Do this:\n\n(a) Send the notice today;\n\n(b) Wait",
+            "Send the notice today;",
+        ),
+        (
+            "He said \u201cno.\u201d The worker must send it.",
+            "The worker must send it.",
+        ),
+    ],
+)
+def test_a_whole_sentence_or_item_is_a_duty(source, duty):
+    assert second._states_a_sentence(source, duty) is True
 
 
 def test_a_duty_without_its_last_mark_is_a_whole_sentence():
@@ -245,7 +315,7 @@ def test_a_fault_that_no_reason_names_keeps_the_refusal(result):
 
 
 def test_a_review_that_stopped_early_keeps_the_refusal():
-    result = _judge(review_complete=False)
+    result = _judge(review_stays=["review_not_complete"])
     assert result["would_release"] is False
     assert result["stays"] == ["review_not_complete"]
 
@@ -258,7 +328,6 @@ def test_no_reason_is_no_release():
         reasons=[],
         source=SOURCE,
         module=MODULE,
-        review_complete=True,
     )
     assert result["would_release"] is False
 
@@ -369,13 +438,22 @@ def test_no_prompt_tells_of_another_read_or_of_a_release():
 # The collection.
 
 
-COVERAGE = {"calls_planned": 1, "calls_made": 1}
-EVIDENCE = {
-    "coverage": COVERAGE,
-    "rulespec_complete": True,
-    "test_complete": True,
-    "source_complete": True,
-}
+def _shown(module=MODULE, test="- name: a_case\n", source=SOURCE, **changes):
+    """The evidence of a review that showed the three texts whole."""
+
+    texts = [None if text is None else text.encode() for text in (module, test, source)]
+    evidence = {
+        **review_evidence_digests(*texts[:2]),
+        "reviewed_source_sha256": (
+            None if source is None else hashlib.sha256(texts[2]).hexdigest()
+        ),
+        "coverage": whole_review_coverage(*texts, calls=1),
+        # A refused chunked review says False here although it showed all.
+        "rulespec_complete": False,
+        "test_complete": False,
+        "source_complete": False,
+    }
+    return {**evidence, **changes}
 
 
 def _refusal(**changes):
@@ -383,41 +461,87 @@ def _refusal(**changes):
         "passed": False,
         "score": 4.0,
         "issues": [*REASONS, "[non-blocking] A name is long."],
-        "details": {"review_evidence": copy.deepcopy(EVIDENCE)},
+        "details": {"review_evidence": _shown()},
     }
     return ValidationResult("generalist-reviewer", **{**fields, **changes})
 
 
+def _coverage_with(**changes):
+    return {"coverage": {**_shown()["coverage"], **changes}}
+
+
 @pytest.mark.parametrize(
-    ("changes", "complete"),
+    ("evidence", "complete"),
     [
-        ({}, True),
-        ({"rulespec_complete": False}, False),
-        ({"test_complete": False}, False),
-        ({"source_complete": None}, False),
-        ({"coverage": None}, False),
-        ({"coverage": {}}, False),
-        ({"coverage": {"calls_planned": 0, "calls_made": 0}}, False),
-        ({"coverage": {"calls_planned": 3, "calls_made": 2}}, False),
-        # The last call refused: every call before it had passed.
-        (
-            {
-                "coverage": {"calls_planned": 3, "calls_made": 3},
-                "rulespec_complete": False,
-                "test_complete": False,
-                "source_complete": False,
-            },
-            True,
-        ),
+        (_shown(), True),
+        (_shown(test=None), True),
+        (_shown(source=None), False),
+        (_shown(coverage=None), False),
+        (_shown(reviewed_rulespec_sha256="0" * 64), False),
+        (_shown(reviewed_test_sha256="0" * 64), False),
+        (_shown(reviewed_test_sha256=None), False),
+        (_shown(reviewed_source_sha256="0" * 64), False),
+        (_shown(**_coverage_with(calls_made=0)), False),
+        (_shown(**_coverage_with(calls_planned=2)), False),
+        (_shown(**_coverage_with(calls_planned=2, calls_made=2)), False),
+        (None, False),
     ],
 )
-def test_the_review_must_have_read_the_whole_candidate(changes, complete):
-    review = _refusal(details={"review_evidence": {**EVIDENCE, **changes}})
-    assert second.review_read_everything(review) is complete
+def test_the_review_must_have_shown_every_text_whole(evidence, complete):
+    assert review_saw_every_text(evidence) is complete
 
 
-def test_a_review_without_evidence_is_not_complete():
-    assert second.review_read_everything(_refusal(details={})) is False
+def _review(tmp_path, monkeypatch, rules, *, refused_call):
+    """The real review of a module of ``rules`` rules, and its number of calls."""
+
+    rule = tmp_path / "rule.yaml"
+    rule.write_text(
+        MODULE
+        + "".join(
+            f"- name: rule_{number}\n  kind: derived\n  note: {'x' * 200}\n"
+            for number in range(rules)
+        )
+    )
+    (tmp_path / "rule.test.yaml").write_text("- name: a_case\n")
+    made = []
+
+    def call(*_args, **_options):
+        made.append(1)
+        refused = len(made) == refused_call
+        reply = {
+            "score": 4.0 if refused else 9.0,
+            "passed": not refused,
+            "blocking_issues": REASONS if refused else [],
+            "non_blocking_issues": [],
+            "reasoning": "Read.",
+        }
+        return json.dumps(reply), 0
+
+    monkeypatch.setattr(validator_pipeline, "run_claude_code", call)
+    source = ReviewSource(text=SOURCE.strip())
+    review = _review_pipeline(tmp_path)._run_reviewer(
+        "generalist-reviewer",
+        rule,
+        None,
+        review_context=source.single_call_context(),
+        review_source=source,
+    )
+    return review, len(made)
+
+
+# One call, one call of the chunked path for a longer module, several calls.
+@pytest.mark.parametrize(("rules", "several"), [(1, False), (30, False), (150, True)])
+def test_the_real_review_says_whether_it_showed_the_whole_candidate(
+    tmp_path, monkeypatch, rules, several
+):
+    _passed, calls = _review(tmp_path, monkeypatch, rules, refused_call=None)
+    assert (calls > 1) is several
+    for refused_call in {1, calls}:
+        review, made = _review(tmp_path, monkeypatch, rules, refused_call=refused_call)
+        assert review.passed is False
+        assert made == refused_call
+        shown = review_saw_every_text(review.details["review_evidence"])
+        assert shown is (refused_call == calls)
 
 
 @pytest.fixture
@@ -429,7 +553,9 @@ def module_file(tmp_path):
     return path
 
 
-def _collect(module_file, replies, review=None, returncodes=(0, 0, 0)):
+def _collect(
+    module_file, replies, review=None, returncodes=(0, 0, 0), other_evidence=False
+):
     """Run the collection with one written reply for each call, in order."""
 
     calls = []
@@ -447,7 +573,11 @@ def _collect(module_file, replies, review=None, returncodes=(0, 0, 0)):
     )
     with patch.object(validator_pipeline, "run_claude_code", call):
         report = second.collect_review_second_read(
-            pipeline, module_file, review or _refusal(), source_text=SOURCE
+            pipeline,
+            module_file,
+            review or _refusal(),
+            source_text=SOURCE,
+            other_evidence=other_evidence,
         )
     return report, calls
 
@@ -490,7 +620,12 @@ def test_a_call_that_fails_keeps_the_refusal(module_file, failed):
     assert len(calls) == failed + 1
     assert report["status"] == "not_collected"
     assert report["reason"] == "read_failed"
-    assert report["read"] == ("read_reasons", "read_source", "adversary")[failed]
+    names = ("read_reasons", "read_source", "adversary")
+    assert report["read"] == names[failed]
+    # What the earlier reads said is kept, also in the run log.
+    verdicts = {name: ["wrong", "staff_duty"] for name in names[:failed]}
+    assert report["verdicts"] == verdicts
+    assert second.run_log_attrs(report)["second_read"]["verdicts"] == verdicts
     assert report["would_release"] is False
 
 
@@ -503,11 +638,31 @@ def test_a_reply_that_cannot_be_read_keeps_the_refusal(module_file, unreadable):
     assert report["would_release"] is False
 
 
-def test_an_incomplete_review_is_read_but_not_released(module_file):
-    review = _refusal(details={})
-    report, _calls = _collect(module_file, GOOD, review)
+@pytest.mark.parametrize(
+    ("changes", "other_evidence", "code"),
+    [
+        ({"details": {}}, False, "review_not_complete"),
+        ({}, True, "reviewer_had_other_evidence"),
+        (
+            {
+                "issues": [
+                    *REASONS,
+                    "reviewer_score_below_pass_threshold: a real fault",
+                ]
+            },
+            False,
+            "reason_not_read",
+        ),
+    ],
+)
+def test_the_review_itself_can_keep_the_refusal(
+    module_file, changes, other_evidence, code
+):
+    report, _calls = _collect(
+        module_file, GOOD, _refusal(**changes), other_evidence=other_evidence
+    )
     assert report["status"] == "collected"
-    assert report["stays"] == ["review_not_complete"]
+    assert report["stays"] == [code]
     assert report["would_release"] is False
 
 
@@ -643,9 +798,10 @@ def test_a_report_changes_no_verdict_and_no_persisted_shape(
     report = {**REPORT, "would_release": would_release}
     seen = []
 
-    def collect(pipeline, rules_file, review, *, source_text):
+    def collect(pipeline, rules_file, review, *, source_text, other_evidence):
         # The staged module that the engine can resolve, not the candidate.
         assert rules_file.is_relative_to(pipeline.policy_repo_path)
+        assert other_evidence is False
         seen.append((review.score, source_text))
         return report
 
@@ -707,11 +863,35 @@ def test_the_run_log_keeps_nothing_of_a_report_that_is_none():
     assert second.run_log_attrs(None) == {}
 
 
-@pytest.mark.parametrize("score", [4.0, 8.0])
-def test_a_released_refusal_is_no_pass_in_the_signed_review_record(score):
-    """The record wants the reviewer's own pass, so an apply still refuses."""
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("score", [4.0, 8.5])
+def test_the_signed_review_record_keeps_a_released_refusal(
+    monkeypatch, explicit, score
+):
+    """Also when the reviewer wrote ``passed: true`` beside blocking issues."""
 
-    evidence = _record_evidence(**{EVIDENCE_EXPLICIT_PASSED: False})
-    record = _build_record(metrics_pass=True, score=score, evidence=evidence)
-    assert record["status"] == "unavailable"
-    assert review_requirement_refusal(record) is not None
+    metrics = SimpleNamespace(
+        generalist_review_pass=True,
+        generalist_review_score=score,
+        generalist_review_issues=REASONS,
+        generalist_review_prompt_sha256=PROMPT_SHA,
+    )
+    evidence = _record_evidence(**{EVIDENCE_EXPLICIT_PASSED: explicit})
+    setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, evidence)
+    setattr(metrics, second.METRICS_ATTR, REPORT)
+
+    def status():
+        record = build_generalist_review_record(
+            cli._encode_generalist_review_state(
+                SimpleNamespace(metrics=metrics), skipped_by_flag=False, required=True
+            ),
+            APPLIED,
+        )
+        return record["status"], review_requirement_refusal(record) is None
+
+    monkeypatch.setattr(second, "REVIEW_SECOND_READ", second.MODE_RELEASE)
+    assert status() == ("failed", False)
+    # In the other positions the record reads the metric, as before.
+    monkeypatch.setattr(second, "REVIEW_SECOND_READ", second.MODE_REPORT)
+    if explicit and score > 7:
+        assert status() == ("passed", True)

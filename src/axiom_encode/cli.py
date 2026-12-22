@@ -121,6 +121,7 @@ from axiom_encode.yaml_serialization import (
 
 from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
+from . import review_second_read
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
 from . import validation_waiver_migration as _waiver_migration
@@ -42340,7 +42341,15 @@ def _encode_generalist_review_state(
     metrics = getattr(result, "metrics", None)
     issues = getattr(metrics, "generalist_review_issues", None)
     return GeneralistReviewState(
-        metrics_pass=getattr(metrics, "generalist_review_pass", None),
+        # The record is about the reviewer: a refusal that a second read
+        # released is still the reviewer's refusal.
+        metrics_pass=(
+            False
+            if review_second_read.releases_refusal(
+                getattr(metrics, review_second_read.METRICS_ATTR, None)
+            )
+            else getattr(metrics, "generalist_review_pass", None)
+        ),
         score=getattr(metrics, "generalist_review_score", None),
         issue_count=len(issues) if isinstance(issues, list) else 0,
         prompt_sha256=getattr(metrics, "generalist_review_prompt_sha256", None),

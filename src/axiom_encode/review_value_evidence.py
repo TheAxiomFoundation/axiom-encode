@@ -89,7 +89,7 @@ CONFIRMED: Final = "confirmed"
 REFUTED: Final = "refuted"
 UNVERIFIABLE: Final = "unverifiable"
 
-_SCORE_ISSUE_PREFIX: Final = "reviewer_score_below_pass_threshold: "
+SCORE_ISSUE_PREFIX: Final = "reviewer_score_below_pass_threshold: "
 _MIN_QUOTE_WORDS: Final = 4
 _INPUT_MARK: Final = "#input."
 _JUDGMENT_VALUES: Final = frozenset({"holds", "not_holds"})
@@ -180,7 +180,7 @@ def blocking_issue_texts(issues: Sequence[object]) -> list[str]:
         if not isinstance(issue, str):
             continue
         _call, severity, text = parse_issue_text(issue)
-        if severity == SEVERITY_BLOCKING and not text.startswith(_SCORE_ISSUE_PREFIX):
+        if severity == SEVERITY_BLOCKING and not text.startswith(SCORE_ISSUE_PREFIX):
             texts.append(text)
     return texts
 

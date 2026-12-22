@@ -10,14 +10,18 @@ The report then says whether the refusal *would* be released. The rule is
 strict in one direction only. A refusal would be released when all of these
 hold, and in every other case it stays:
 
-- the review had read the whole candidate when it refused;
+- the calls of the review had shown the whole candidate and its source, and the
+  reviewer had no evidence beside them that the reads do not see (an oracle
+  result, an advisory finding);
 - both reads call every reason ``wrong``, or a ``staff_duty``: an act of the
   agency or a worker that the module does not compute, and that changes no
   result of a household whether it is done or not;
 - each verdict carries a quote, and code finds every quote word for word in
   the source;
 - for a ``staff_duty``, code also finds the sentence of the duty in the module,
-  in its summary or in one proof excerpt, so that the duty is kept;
+  in its summary or in one proof excerpt, so that the duty is kept. The quote
+  must be a whole sentence of one paragraph, so that it cannot leave out a
+  consequence that the same sentence states;
 - the third read finds no case, neither for a reason nor for anything else in
   the module, in which the module gives a wrong value.
 
@@ -28,11 +32,15 @@ failed call all leave the refusal as it is.
 makes the calls and records the outcome beside the verdict; no verdict, gate or
 persisted row reads it. ``release`` also lets the outcome turn the refusal into
 a pass of the eval. That step is a decision of the owner, and it is not made.
-Even then the signed review record of an apply stays without a pass, because
-the reviewer itself did not write one.
+Even then the review record of an apply keeps the refusal of the reviewer. But
+the eval row then says ``pass`` beside the score and the reasons of a refusal,
+and every count that reads the row counts a pass; only the run log says that
+the pass was released. A mark in the row must come before ``release`` is used.
 
 The reads go to Claude only. A machine on which Claude cannot start collects
 nothing: there is no fallback to the CLI that may have written the refusal.
+The texts of the replies are in memory only, so nobody can audit an outcome from
+the run log alone.
 """
 
 from __future__ import annotations
@@ -48,7 +56,8 @@ from typing import TYPE_CHECKING, Any, Final
 import yaml
 
 from .generalist_review_chunks import MAX_PROMPT_BYTES
-from .review_value_evidence import blocking_issue_texts
+from .generalist_review_record import review_saw_every_text
+from .review_value_evidence import SCORE_ISSUE_PREFIX, blocking_issue_texts
 
 if TYPE_CHECKING:
     from .harness.validator_pipeline import ValidationResult, ValidatorPipeline
@@ -85,16 +94,21 @@ NONE: Final = "none"
 _VERDICTS: Final = frozenset({WRONG, STAFF_DUTY, RIGHT, TWO_READINGS, UNCLEAR})
 _RESULTS: Final = frozenset({CASE, TWO_READINGS, NONE})
 _MIN_QUOTE_WORDS: Final = 4
-# The empty text is the start or the end of the source.
-_END_MARKS: Final = ("", ".", ";", ":", "!", "?")
-_SENTENCE_MARKS: Final = (*_END_MARKS, ")", "\u2022", "-", "\u2013", "\u2014")
+_PARAGRAPH_BREAK: Final = re.compile(r"\n[^\S\n]*\n\s*")
+# What can stand before a sentence: the start of its paragraph with or without
+# a list mark, a bullet, or the end of another sentence. The mark after a
+# single letter is an abbreviation, not an end.
+_BEFORE_SENTENCE: Final = re.compile(
+    r"(?:(?:^|\n)(?:\(?\w{1,4}[.)])?|\u2022|(?<!\b[A-Za-z])[.!?][\"\u201d\u2019')]*) ?\Z"
+)
+_SENTENCE_END: Final = re.compile(r"(?<!\b[A-Za-z])[.!?][\"\u201d\u2019')]*\Z")
 _REASON_KEYS: Final = frozenset(
     {"issue", "verdict", "source_quotes", "duty_quote", "why"}
 )
 
 _REPLY_SHAPE: Final = """Your whole reply must be exactly one JSON object of this form, with one entry for each numbered reason, no text before or after it and no other key. One ```json code fence around the object is allowed.
 
-{"reasons": [{"issue": 1, "verdict": "wrong", "source_quotes": ["<exact words of the source>"], "duty_quote": null, "why": "<one or two sentences>"}]}
+{"reasons": [{"issue": 1, "verdict": "<one of the five>", "source_quotes": ["<exact words of the source>"], "duty_quote": "<exact sentence, or null>", "why": "<one or two sentences>"}]}
 """
 
 READ_REASONS_PROMPT: Final = """A reviewer refused the encoded policy module below for the numbered reasons. Judge each reason on its own merit. The source text is the authority. The module is RuleSpec YAML: inputs, rules with formulas, a summary, proof excerpts and companion tests.
@@ -127,7 +141,7 @@ Work in this order. First read the source and note, for yourself, each condition
 - "wrong" if the source and the module, read exactly, do not support the statement.
 - "unclear" if what is shown does not settle it.
 
-"wrong" needs the most certainty of the five. An input of the module that carries a fact is enough for that fact: the module does not have to derive it. A fact that no input and no rule carries is missing.
+"wrong" needs the most certainty of the five. An input is enough for a fact that this source takes as given. When this source itself states how the fact is worked out, and the module only takes the result as an input, a rule of the source is missing and the statement that says so is "right". A fact that no input and no rule carries is missing.
 
 `source_quotes` lists the passages of the source on which you rest the verdict: exact copies of at least four words each, never shortened with an ellipsis, and never empty. `duty_quote` is the exact source sentence with the work of the staff when the verdict is "staff_duty", and null otherwise. `why` is one or two sentences.
 
@@ -141,15 +155,15 @@ For each reason look for the strongest concrete case: a realistic person, househ
 - "two_readings": the source allows two readings, and under one of them there is such a case.
 - "none": there is no such case.
 
-A case that needs an input set falsely, or a combination of inputs that the source makes impossible, is no case. An act of the agency or its staff that the module does not compute is no case, unless the source ties a result of a person or household to it.
+When this source states how a fact is worked out and the module only takes the result as an input, that is a case: say which rule of the source nobody applies. Otherwise a case that needs an input set falsely, or a combination of inputs that the source makes impossible, is no case. An act of the agency or its staff that the module does not compute is no case, unless the source ties a result of a person or household to it.
 
-Then read every formula of the module against the source once more, and answer the same question in `other` for a fault that no reason names. For `other` only, a period before the first `effective_from` is no case: the module gives no value there.
+Then read every formula of the module against the source once more, and answer the same question in `other` for a fault that no reason names. For `other` only, a period in which the module gives no value because all its rules start later is no case, unless the source text itself states an earlier start.
 
 `case` describes the case in one to four sentences, with the value of the module, the value of the source and the source words that require it. It is null when, and only when, the result is "none".
 
 Your whole reply must be exactly one JSON object of this form, with one entry for each numbered reason, no text before or after it and no other key. One ```json code fence around the object is allowed.
 
-{"reasons": [{"issue": 1, "result": "none", "case": null}], "other": {"result": "none", "case": null}}
+{"reasons": [{"issue": 1, "result": "<one of the three>", "case": "<the case, or null>"}], "other": {"result": "<one of the three>", "case": "<the case, or null>"}}
 
 """
 
@@ -273,7 +287,8 @@ def _spans(text: str, quote: str) -> list[tuple[int, int]]:
     """
 
     words = _plain(quote)
-    if len(words.split()) < _MIN_QUOTE_WORDS:
+    # A dotted leader is not a passage: each word has a letter or a digit.
+    if len(re.findall(r"\S*\w\S*", words)) < _MIN_QUOTE_WORDS:
         return []
     return [
         match.span() for match in re.finditer(rf"(?<!\w){re.escape(words)}(?!\w)", text)
@@ -281,18 +296,25 @@ def _spans(text: str, quote: str) -> list[tuple[int, int]]:
 
 
 def _states_a_sentence(source: str, quote: str) -> bool:
-    """Whether the quote is a whole sentence or item of the source.
+    """Whether the quote is a whole sentence, or paragraph, of the source.
 
-    Four words of a duty prove nothing about the rest of it. The quote starts
-    with a capital or after a mark that ends the text before it, and it ends
-    with such a mark, before one, or with the source.
+    Four words of a duty prove nothing about the rest of its sentence, which
+    can state a consequence. ``source`` keeps its line breaks here.
     """
 
-    return any(
-        (source[start].isupper() or source[:start].rstrip()[-1:] in _SENTENCE_MARKS)
-        and (source[end - 1] in _END_MARKS or source[end : end + 1] in _END_MARKS)
-        for start, end in _spans(source, quote)
-    )
+    text = "\n".join(_plain(part) for part in _PARAGRAPH_BREAK.split(source))
+    for start, end in _spans(text, quote):
+        if not _BEFORE_SENTENCE.search(text[:start]):
+            continue
+        # The quote may leave out the mark that ends its sentence.
+        mark = re.match(r"[.!?][\"\u201d\u2019')]*", text[end:])
+        end += mark.end() if mark else 0
+        rest = text[end:]
+        if re.match(r"\s*[a-z]", rest) or text[end - 1] == ":":
+            continue
+        if rest[:1] in ("", "\n") or _SENTENCE_END.search(text[:end]):
+            return True
+    return False
 
 
 def duty_texts(module: str) -> list[str]:
@@ -315,7 +337,7 @@ def duty_texts(module: str) -> list[str]:
 
 
 def _read_stays(
-    entry: Mapping[str, Any], *, source: str, kept: Sequence[str]
+    entry: Mapping[str, Any], *, raw_source: str, kept: Sequence[str]
 ) -> list[str]:
     """Why this verdict of one read leaves the refusal as it is."""
 
@@ -323,14 +345,14 @@ def _read_stays(
     if verdict not in (WRONG, STAFF_DUTY):
         return [f"read_says_{verdict}"]
     stays: list[str] = []
-    quotes = entry["source_quotes"]
+    source, quotes = _plain(raw_source), entry["source_quotes"]
     if not quotes:
         stays.append("no_quote")
     elif not all(_spans(source, quote) for quote in quotes):
         stays.append("quote_not_in_source")
     if verdict == STAFF_DUTY:
         duty = entry["duty_quote"] or ""
-        if not _states_a_sentence(source, duty):
+        if not _states_a_sentence(raw_source, duty):
             stays.append("duty_not_in_source")
         elif not any(_spans(text, duty) for text in kept):
             stays.append("duty_not_in_module")
@@ -344,20 +366,23 @@ def judge(
     reasons: Sequence[str],
     source: str,
     module: str,
-    review_complete: bool,
+    review_stays: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Apply the rule of this module to three readable replies."""
+    """Apply the rule of this module to three readable replies.
 
-    source, kept = _plain(source), duty_texts(module)
+    ``review_stays`` says why the review itself lets no reading release it.
+    """
+
+    kept = duty_texts(module)
     cases, other = adversary
-    stays = [] if review_complete else ["review_not_complete"]
+    stays = list(review_stays)
     if other["result"] != NONE:
         stays.append(f"adversary_other_{other['result']}")
     records: list[dict[str, Any]] = []
     for index, reason in enumerate(reasons):
         found: list[str] = []
         for name in (READ_REASONS, READ_SOURCE):
-            found += _read_stays(reads[name][index], source=source, kept=kept)
+            found += _read_stays(reads[name][index], raw_source=source, kept=kept)
         if cases[index]["result"] != NONE:
             found.append(f"adversary_{cases[index]['result']}")
         records.append(
@@ -382,25 +407,23 @@ def judge(
     }
 
 
-def review_read_everything(review: ValidationResult) -> bool:
-    """Whether the refusal came from a review that had read the whole candidate.
+def _review_stays(review: ValidationResult, *, other_evidence: bool) -> list[str]:
+    """What about the review itself keeps its refusal, whatever the reads say.
 
-    A chunked review stops at the first call that refuses. The parts that the
-    later calls would have shown were never reviewed, so the reasons at hand
-    are not all the reasons there may be.
+    A chunked review stops at the first call that refuses. What the later calls
+    would have shown was never reviewed, so its reasons are not all there are.
+    The pipeline writes its score mark only for a call with no blocking reason;
+    beside a reason it is text of the reviewer that no read is asked about.
     """
 
-    evidence = review.details.get("review_evidence")
-    coverage = evidence.get("coverage") if isinstance(evidence, Mapping) else None
-    if not isinstance(coverage, Mapping):
-        return False
-    planned, made = coverage.get("calls_planned"), coverage.get("calls_made")
-    if type(planned) is not int or planned < 1 or made != planned:
-        return False
-    return planned > 1 or all(
-        evidence.get(name) is True
-        for name in ("rulespec_complete", "test_complete", "source_complete")
-    )
+    stays = []
+    if not review_saw_every_text(review.details.get("review_evidence")):
+        stays.append("review_not_complete")
+    if other_evidence:
+        stays.append("reviewer_had_other_evidence")
+    if any(SCORE_ISSUE_PREFIX in issue for issue in review.issues):
+        stays.append("reason_not_read")
+    return stays
 
 
 def _not_collected(reason: str, **fields: object) -> dict[str, Any]:
@@ -432,7 +455,7 @@ def _collect(
     module: str,
     test: str | None,
     source: str,
-    review_complete: bool,
+    review_stays: Sequence[str],
     cwd: Path,
 ) -> dict[str, Any]:
     prompts = build_prompts(module=module, test=test, source=source, reasons=reasons)
@@ -448,12 +471,19 @@ def _collect(
     ):
         return _not_collected("prompt_too_large", **call)
     replies: dict[str, Any] = {}
+
+    def stopped(reason: str, read: str, **fields: object) -> dict[str, Any]:
+        # The reads before this one are data too.
+        verdicts = {
+            name: [entry["verdict"] for entry in entries]
+            for name, entries in replies.items()
+        }
+        return _not_collected(reason, read=read, verdicts=verdicts, **fields, **call)
+
     for name, prompt in prompts.items():
         output, returncode = _call(prompt, cwd=cwd)
         if returncode != 0:
-            return _not_collected(
-                "read_failed", read=name, returncode=returncode, **call
-            )
+            return stopped("read_failed", name, returncode=returncode)
         try:
             replies[name] = (
                 read_adversary(output, len(reasons))
@@ -461,9 +491,7 @@ def _collect(
                 else read_verdicts(output, len(reasons))
             )
         except ValueError as exc:
-            return _not_collected(
-                "reply_not_readable", read=name, detail=str(exc)[:300], **call
-            )
+            return stopped("reply_not_readable", name, detail=str(exc)[:300])
     adversary = replies.pop(READ_ADVERSARY)
     return {
         "schema": SCHEMA,
@@ -475,7 +503,7 @@ def _collect(
             reasons=reasons,
             source=source,
             module=module,
-            review_complete=review_complete,
+            review_stays=review_stays,
         ),
         "replies": {
             **replies,
@@ -490,10 +518,13 @@ def collect_review_second_read(
     review: ValidationResult,
     *,
     source_text: str,
+    other_evidence: bool,
 ) -> dict[str, Any] | None:
     """Read a refusal again. ``None`` when there is no readable refusal.
 
     ``review`` is read only: this function never changes a verdict.
+    ``other_evidence`` says that the reviewer also had an oracle result or an
+    advisory finding, which the reads do not get.
     """
 
     try:
@@ -508,7 +539,7 @@ def collect_review_second_read(
             module=rules_file.read_text(encoding="utf-8"),
             test=test_file.read_text(encoding="utf-8") if test_file.exists() else None,
             source=source_text,
-            review_complete=review_read_everything(review),
+            review_stays=_review_stays(review, other_evidence=other_evidence),
             cwd=pipeline.policy_repo_path,
         )
         # A reply can hold what no JSON file can: infinity, or half a character.
@@ -538,6 +569,7 @@ def run_log_attrs(report: object) -> dict[str, Any]:
         "status",
         "reason",
         "read",
+        "verdicts",
         "would_release",
         "stays",
         "adversary_other",
