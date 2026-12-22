@@ -1,3 +1,7 @@
+## 0.2.2504
+
+- Release U.S. Code footnote marks and section lists from numeric recall (#2807)
+
 ## 0.2.2503
 
 - delivery: one definition of an encode unit (largest row inside the size limits) (#2759)
