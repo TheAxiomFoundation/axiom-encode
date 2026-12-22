@@ -1103,6 +1103,39 @@ def test_a_prompt_above_the_byte_cap_is_no_chunked_review(tmp_path, monkeypatch)
     assert _record(result, rule)["status"] == "partial"
 
 
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [(PASS, "partial"), (FAIL, "failed"), ("no verdict", "unavailable")],
+)
+def test_the_one_call_on_cut_files_never_admits_a_required_review(
+    tmp_path, monkeypatch, output, status
+):
+    """That call can show a formula beside a test that sets its input.
+
+    No call of a chunk plan does, but this one gives no record that a lane
+    which requires the review accepts.
+    """
+    module, _rules = _module([40] * 50)
+    formula = "        formula: |\n"
+    module = module.replace(formula, f"{formula}          household_size +\n", 1)
+    case = "- name: case\n"
+    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
+    tests += case * (MAX_CHUNKS_PER_FILE * CHUNK_TEST_CHARS // len(case) + 1)
+    source = _source(3)
+    assert plan_chunked_review(module, tests, source) is None
+
+    result, reviewer, rule = _review(
+        tmp_path, monkeypatch, [output], module=module, companion=tests, source=source
+    )
+
+    assert len(reviewer.prompts) == 1
+    assert "household_size +" in reviewer.prompts[0]
+    assert "us:x#input.household_size: 1" in reviewer.prompts[0]
+    record = _record(result, rule)
+    assert record["status"] == status
+    assert review_requirement_refusal(record) is not None
+
+
 # --- the unchanged single call ----------------------------------------------
 
 

@@ -309,20 +309,22 @@ The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
 calls for one unit. Above a cap, with one rule, test case or source line
 larger than a chunk, with a file the YAML parser cannot read, or with a prompt
 above 120,000 bytes, the reviewer makes the one call on the start of each
-file, as before. The record is then `partial` (`review_saw_truncated_file`, or
-`review_saw_truncated_source` when only the source excerpt was cut), and the
-flag refuses it.
+file, as before. A pass then makes the record `partial` at best
+(`review_saw_truncated_file`, or `review_saw_truncated_source` when only the
+source excerpt was cut). Any other verdict makes it `failed` or `unavailable`,
+as in every review. The flag refuses all three.
 
-Of the 65 replay-benchmark candidates in this repository, 62 get a full chunk
-plan under these caps (4 in the one unchanged call, 35 in one chunked call),
-with a median of 1 call, a mean of 2.4 and a maximum of 11. The other 3 have a
-companion test file above 180,000 characters. A full plan is not yet a record
-that can pass: with a reviewer that passes every call, 58 of the 65 get a
-`passed` record. One of the 3 above the caps is `partial`. Six are
-`unavailable` because a file has no canonical content digest (see below): five
-have a companion test file with anchors and aliases or merge keys (two of them
-are also above the caps), and one has a module with a merge key. That digest
-limit is the next one to lift (#2252).
+These counts are from November 2026, when this repository had 65
+replay-benchmark candidates. It has gained more since, and the counts were not
+taken again. Then 62 got a full chunk plan under these caps (4 in the one
+unchanged call, 35 in one chunked call), with a median of 1 call, a mean of 2.4
+and a maximum of 11. The other 3 had a companion test file above 180,000
+characters. A full plan is not yet a record that can pass: with a reviewer that
+passes every call, 58 of the 65 got a `passed` record. One of the 3 above the
+caps was `partial`. Six were `unavailable` because a file had no canonical
+content digest (see below): five had a companion test file with anchors and
+aliases or merge keys (two of them were also above the caps), and one had a
+module with a merge key. That digest limit is the next one to lift (#2252).
 
 Chunked review is on for every generalist review, also without the flag: a
 large candidate in an `encode` run costs up to 12 reviewer calls of up to 300
