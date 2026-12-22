@@ -300,7 +300,8 @@ events, issue events when the final workflow fails, token counts, model, cwd,
 and `axiom-encode` version so the public ops dashboard can show run health and
 session telemetry from the same encode path.
 
-When Supabase write credentials are configured, `encode` syncs both records:
+When Supabase write credentials are configured, `encode` syncs the run and
+checks the session for publication on the public dashboard.
 
 ```bash
 export AXIOM_ENCODE_SUPABASE_URL=...
@@ -316,7 +317,18 @@ The command prints `supabase_sync=run+session` when both records are uploaded.
 If the credentials are missing, a `WARNING: run ... was NOT synced` line goes to
 stderr — the run will not appear on the ops dashboard until reconciled. Use
 `axiom-encode sync-agent-sessions --session encode-<run_id>` to replay a
-single local session sync.
+single local session sync. Without `--session`, the command checks every
+session with a non-empty encoder `run_id`. A folder or version alone never
+qualifies a session.
+
+Both paths [check the complete session](docs/local-run-telemetry-sync.md#encoder-session-uploads)
+before uploading any part of it. They clear the working directory and replace
+local paths and email addresses. If a check fails, `encode` warns and prints
+`supabase_sync=run` when the run row succeeded. Its exit status is unchanged.
+The separate run row does not receive the session scrub.
+
+`sync-transcripts` and the `sync-agent-sessions --all` option have been removed.
+`transcript-stats` still reads the local transcript database.
 
 Because automation often runs in throwaway checkouts (where the local encoding
 DB is deleted with the workspace), the signed apply manifests committed under

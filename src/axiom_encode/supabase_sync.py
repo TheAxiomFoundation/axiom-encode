@@ -9,6 +9,8 @@ import json
 import math
 import os
 import re
+import sys
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -24,7 +26,14 @@ from .harness.encoding_db import (
     TOKEN_USAGE_FIELDS,
     TokenUsage,
 )
+from .live_run_telemetry import github_run_identity
 from .supabase_keys import protect_project_key, supabase_headers
+from .telemetry_privacy import (
+    auth_material_in,
+    machine_sensitive_tokens,
+    privacy_violations,
+    scrub,
+)
 
 ENCODINGS_SCHEMA = "encodings"
 TELEMETRY_SCHEMA = "telemetry"
@@ -683,152 +692,86 @@ def fetch_runs_from_supabase(
 
 
 # ============================================================================
-# Transcript Sync (from PostToolUse hook local DB to Supabase)
+# Local transcript stats and encoder session sync
 # ============================================================================
 
 TRANSCRIPT_DB = Path.home() / "TheAxiomFoundation" / "axiom-encode" / "transcripts.db"
-
-
-def sync_transcripts_to_supabase(
-    session_id: Optional[str] = None,
-    client: Optional[Client] = None,
-) -> dict:
-    """
-    Sync agent transcripts from local SQLite to Supabase.
-
-    Args:
-        session_id: Optional filter by session (syncs all unsynced if None)
-        client: Optional Supabase client
-
-    Returns:
-        Dict with sync stats
-    """
-    import sqlite3
-
-    if not TRANSCRIPT_DB.exists():
-        return {"total": 0, "synced": 0, "failed": 0, "error": "No local transcript DB"}
-
-    if client is None:
-        client = get_supabase_client()
-
-    conn = sqlite3.connect(str(TRANSCRIPT_DB))
-    conn.row_factory = sqlite3.Row
-
-    # Get unsynced transcripts
-    query = "SELECT * FROM agent_transcripts WHERE uploaded_at IS NULL"
-    params = []
-    if session_id:
-        query += " AND session_id = ?"
-        params.append(session_id)
-
-    rows = conn.execute(query, params).fetchall()
-
-    synced = 0
-    failed = 0
-
-    for row in rows:
-        try:
-            data = {
-                "session_id": row["session_id"],
-                "tool_use_id": row["tool_use_id"],
-                "subagent_type": row["subagent_type"],
-                "prompt": row["prompt"],
-                "description": row["description"],
-                "response_summary": row["response_summary"],
-                "transcript": json.loads(row["transcript"])
-                if row["transcript"]
-                else None,
-                "message_count": row["message_count"],
-                "created_at": row["created_at"],
-            }
-
-            result = (
-                client.schema(TELEMETRY_SCHEMA)
-                .table("agent_transcripts")
-                .upsert(data)
-                .execute()
-            )
-
-            if result.data:
-                # Mark as uploaded
-                conn.execute(
-                    "UPDATE agent_transcripts SET uploaded_at = ? WHERE id = ?",
-                    (datetime.now().isoformat(), row["id"]),
-                )
-                conn.commit()
-                synced += 1
-            else:
-                failed += 1
-        except Exception as e:
-            print(f"Error syncing transcript {row['tool_use_id']}: {type(e).__name__}")
-            failed += 1
-
-    conn.close()
-
-    return {
-        "total": len(rows),
-        "synced": synced,
-        "failed": failed,
-    }
-
-
 ENCODINGS_DB = Path.home() / "TheAxiomFoundation" / "axiom-encode" / "encodings.db"
+
+
+def _session_label(session_id: str, tokens: frozenset[str]) -> str:
+    if (
+        not isinstance(session_id, str)
+        or not session_id.isprintable()
+        or privacy_violations({"id": session_id}, tokens)
+    ):
+        return "<redacted>"
+    return session_id
+
+
+def _check_session_row(row: dict, tokens: frozenset[str], violations: set[str]) -> dict:
+    # Before the scrub: it can take half of a credential away.
+    violations.update(auth_material_in(row))
+    if "cwd" in row:
+        row["cwd"] = None  # Clear any path stored by an earlier upload.
+    cleaned = scrub(row, Counter())
+    # Refuse rather than rewriting a key or timestamp on replay.
+    for key in ("id", "session_id", "timestamp", "started_at", "ended_at"):
+        if cleaned.get(key) != row.get(key):
+            violations.add(
+                "private_identifier"
+                if key in ("id", "session_id")
+                else "private_timestamp"
+            )
+    # Before the cut: half of a JSON text can't be read decoded.
+    violations.update(privacy_violations(cleaned, tokens))
+    if cleaned.get("content"):
+        cleaned["content"] = cleaned["content"][:10_000]
+    return cleaned
 
 
 def sync_agent_sessions_to_supabase(
     session_id: Optional[str] = None,
     client: Optional[Client] = None,
-    include_all: bool = False,
     db_path: Optional[Path] = None,
 ) -> dict:
-    """
-    Sync agent sessions from encodings.db to Supabase.
-
-    Args:
-        session_id: Optional filter by session ID
-        client: Optional Supabase client
-        include_all: Sync every local session. By default only sessions that look
-            tied to Axiom Encode are synced, to avoid uploading unrelated global
-            agent transcript history.
-        db_path: Optional path to an encodings.db override.
-
-    Returns:
-        Dict with sync stats
-    """
+    """Upload checked encoder sessions. An explicit id only narrows the selection."""
     import sqlite3
 
     source_db = Path(db_path) if db_path is not None else ENCODINGS_DB
     if not source_db.exists():
         return {"total": 0, "synced": 0, "failed": 0, "error": "No encodings.db"}
 
-    if client is None:
-        client = get_supabase_client()
-
     conn = sqlite3.connect(str(source_db))
     conn.row_factory = sqlite3.Row
-
     session_columns = _sqlite_columns(conn, "sessions")
+    hosted = bool(github_run_identity())
+    # A hosted encode runs with the Python installation as its home folder, so
+    # that name, like the shared Actions account, is an ordinary word there.
+    tokens = machine_sensitive_tokens(include_home=not hosted)
+    if hosted:
+        tokens = tokens - {"runner"}
 
-    # Get sessions tied to Axiom Encode. Older hook databases may include broad
-    # global agent activity, so the default deliberately avoids syncing every row.
-    query = "SELECT * FROM sessions"
-    params = []
-    if session_id:
-        query = "SELECT * FROM sessions WHERE id = ?"
-        params.append(session_id)
-    elif not include_all:
-        filters = []
-        if "run_id" in session_columns:
-            filters.append("COALESCE(run_id, '') != ''")
-        if "axiom_encode_version" in session_columns:
-            filters.append("COALESCE(axiom_encode_version, '') != ''")
-        if "autorac_version" in session_columns:
-            filters.append("COALESCE(autorac_version, '') != ''")
-        if "cwd" in session_columns:
-            filters.append("cwd LIKE '%/axiom-encode%'")
-        query += f" WHERE {' OR '.join(filters) if filters else '0 = 1'}"
+    sessions = []
+    if "run_id" in session_columns:
+        query = "SELECT * FROM sessions WHERE run_id <> ''"
+        params = []
+        if session_id is not None:
+            query += " AND id = ?"
+            params.append(session_id)
+        sessions = [row for row in conn.execute(query, params) if row["run_id"].strip()]
 
-    sessions = conn.execute(query, params).fetchall()
+    if not sessions:
+        conn.close()
+        if session_id is not None:
+            label = _session_label(session_id, tokens)
+            print(
+                f"Skipping session {label}: no matching session with a non-empty run_id"
+            )
+        return {"total": 0, "synced": 0, "failed": 0}
+
+    if client is None:
+        client = get_supabase_client()
 
     synced = 0
     failed = 0
@@ -837,6 +780,7 @@ def sync_agent_sessions_to_supabase(
     missing_remote_columns: set[str] = set()
 
     for session in sessions:
+        label = _session_label(session["id"], tokens)
         try:
             # Get events for this session
             events = conn.execute(
@@ -854,7 +798,7 @@ def sync_agent_sessions_to_supabase(
                 "started_at": session["started_at"],
                 "ended_at": session["ended_at"],
                 "model": session["model"],
-                "cwd": session["cwd"],
+                "cwd": _row_value(session, "cwd"),
                 "event_count": session["event_count"],
                 "input_tokens": session["input_tokens"],
                 "output_tokens": session["output_tokens"],
@@ -886,15 +830,27 @@ def sync_agent_sessions_to_supabase(
                     "timestamp": e["timestamp"],
                     "event_type": e["event_type"],
                     "tool_name": e["tool_name"],
-                    "content": e["content"][:10000]
-                    if e["content"]
-                    else None,  # Truncate large content
+                    "content": e["content"] or None,
                     "metadata": json.loads(e["metadata_json"])
                     if e["metadata_json"]
                     else None,
                 }
                 for e in events
             ]
+
+            # Preflight the entire session before even the first upsert.
+            violations: set[str] = set()
+            session_data = _check_session_row(session_data, tokens, violations)
+            events_data = [
+                _check_session_row(event, tokens, violations) for event in events_data
+            ]
+            if violations:
+                failed += 1
+                print(
+                    f"WARNING: refused session {label}: {', '.join(sorted(violations))}",
+                    file=sys.stderr,
+                )
+                continue
 
             # Upsert session. Retry without the migration 007 token columns
             # only when Supabase reports an unknown column (a schema that
@@ -920,7 +876,7 @@ def sync_agent_sessions_to_supabase(
                 ).execute()
                 missing_remote_columns.update(stripped)
                 print(
-                    f"  Synced session {session['id']} without "
+                    f"  Synced session {label} without "
                     f"{'/'.join(stripped)} after Supabase rejected them: "
                     f"{type(session_error).__name__}"
                 )
@@ -933,10 +889,10 @@ def sync_agent_sessions_to_supabase(
                 ).execute()
 
             synced += 1
-            print(f"  Synced session {session['id']} ({len(events)} events)")
+            print(f"  Synced session {label} ({len(events)} events)")
 
         except Exception as e:
-            print(f"  Error syncing session {session['id']}: {type(e).__name__}")
+            print(f"  Error syncing session {label}: {type(e).__name__}")
             failed += 1
 
     conn.close()
@@ -1008,12 +964,10 @@ def get_local_transcript_stats() -> dict:
 if __name__ == "__main__":  # pragma: no cover
     # CLI usage: python -m axiom_encode.supabase_sync <db_path> <data_source>
     # data_source is REQUIRED to prevent syncing fake data
-    import sys
 
     if len(sys.argv) < 2:
         print("Usage:")
         print("  python -m axiom_encode.supabase_sync runs <db_path> <data_source>")
-        print("  python -m axiom_encode.supabase_sync transcripts [session_id]")
         print("  python -m axiom_encode.supabase_sync stats")
         print("")
         print("data_source for runs must be one of:")
@@ -1036,16 +990,6 @@ if __name__ == "__main__":  # pragma: no cover
         data_source = sys.argv[3]
         print(f"Syncing runs from {db_path} with data_source={data_source}...")
         stats = sync_all_runs(db_path, data_source)
-        print(
-            f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
-        )
-
-    elif cmd == "transcripts":
-        session_id = sys.argv[2] if len(sys.argv) > 2 else None
-        print(
-            f"Syncing transcripts{f' for session {session_id}' if session_id else ''}..."
-        )
-        stats = sync_transcripts_to_supabase(session_id)
         print(
             f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
         )
