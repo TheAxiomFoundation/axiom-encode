@@ -70,9 +70,12 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+
+if TYPE_CHECKING:
+    from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURE_ROOT = REPO_ROOT / "tests/fixtures/us_replay_benchmark"
@@ -412,6 +415,41 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
     return bindings, unresolved
 
 
+def import_export_bindings(case: ReplayCase) -> tuple[ResolvedImportedExport, ...]:
+    """Bind each directly imported export to its context module by identity.
+
+    Mirrors ``ValidatorPipeline._complete_source_unit_import_bindings``: the
+    rules that evaluate an imported Judgment read these, and they need the
+    module's own bytes, digest and canonical target.
+    """
+
+    from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+
+    items = tuple(_typed_import_items(case.candidate))
+    bindings = []
+    for item in items:
+        target, separator, symbol = item.rpartition("#")
+        if not separator or not symbol or any(char.isspace() for char in item):
+            continue
+        key = _context_key(target, case.policy_prefix)
+        content = case.context.get(key) if key is not None else None
+        if content is None:
+            continue
+        bindings.append(
+            ResolvedImportedExport(
+                import_uri=item,
+                canonical_target=f"{key}#{symbol}",
+                export_name=symbol,
+                resolved_path=f"{key}.yaml",
+                jurisdiction_root=None,
+                content_sha256=_sha256(content.encode()),
+                content=content,
+                consumer_imports=items,
+            )
+        )
+    return tuple(bindings)
+
+
 def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[str]]:
     """Mirror ``ValidatorPipeline._complete_source_unit_deferred_outputs``.
 
@@ -501,12 +539,14 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
 
     if use_context:
         bindings, unresolved_imports = import_symbol_contents(case)
+        export_bindings = import_export_bindings(case)
         deferral_outputs, unresolved_deferrals = resolved_deferral_outputs(case)
         aliases = _authenticated_same_act_aliases_from_metadata(
             dict(case.source_metadata) if case.source_metadata else None
         )
     else:
         bindings, unresolved_imports = [], []
+        export_bindings = ()
         deferral_outputs, unresolved_deferrals = (), []
         aliases = ()
     result: dict[str, Any] = {
@@ -546,6 +586,7 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
             artifact_numeric_values=tuple(value for _name, value in numeric_bindings),
             artifact_numeric_bindings=numeric_bindings,
             imported_symbol_contents=bindings,
+            imported_export_bindings=export_bindings,
             resolved_dependency_outputs=deferral_outputs,
             authenticated_same_act_aliases=aliases,
             # A fixture records no amendment documents, so the replay reads

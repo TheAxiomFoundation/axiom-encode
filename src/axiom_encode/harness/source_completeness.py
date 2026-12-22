@@ -32274,7 +32274,7 @@ def _companion_test_issues(
                     missing_boundaries,
                     principal_rule_paths,
                     principal_rules,
-                    floor_imported_exports,
+                    {*(local_rules or ()), *declared_input_names},
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),

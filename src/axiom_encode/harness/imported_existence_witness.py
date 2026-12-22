@@ -4,8 +4,6 @@ import ast
 import re
 from decimal import Decimal
 
-import yaml
-
 from . import source_completeness as sc
 from .count_where_witness import _count_comparisons, _output_value, _version_texts
 from .imported_judgment_resolution import (
@@ -183,33 +181,28 @@ def witnesses(
     return False
 
 
-def repair_hint(missing, paths, rules, exports):
+def repair_hint(missing, paths, rules, local_names):
+    """Say what this witness needs when a covering rule has the right shape.
+
+    A module import (``module`` without ``#name``) binds nothing, so the name
+    the rule reads looks like an undeclared input here. The sentence is
+    conditional for that reason.
+    """
+
     for branch, boundary in missing:
         if boundary.value != 1 or boundary.has_rate_context:
             continue
-        reads = {
-            read
-            for name in sc._rules_covering_branch(branch, paths)
-            for formula in _version_texts(rules[name]) or ()
-            for read in sc._formula_read_names(formula)
-        }
-        for binding in exports:
-            if binding.export_name not in reads:
-                continue
-            try:
-                module = yaml.load(binding.content, Loader=sc._ImportedEvidenceLoader)
-            except (yaml.YAMLError, TypeError, ValueError, RecursionError):
-                continue
-            declared = module.get("rules") if isinstance(module, dict) else None
-            if isinstance(declared, list) and any(
-                isinstance(rule, dict)
-                and rule.get("name") == binding.export_name
-                and rule.get("dtype") == "Judgment"
-                for rule in declared
-            ):
+        for name in sorted(sc._rules_covering_branch(branch, paths)):
+            for formula in _version_texts(rules[name]) or ():
+                match = _SELECTOR.fullmatch(formula) or re.fullmatch(_NAME, formula)
+                if not match or match[1] in local_names:
+                    continue
                 return (
-                    " Put the import proof on the rule that reads the Judgment, "
-                    "test one qualifying member and no qualifying members with "
-                    "nothing else changed, and quote only each amount's own row in its proof excerpt."
+                    f" If `{match[1]}` is an imported Judgment that counts members, "
+                    f"import it by name (`<module>#{match[1]}`), put its import proof "
+                    f"on `{name}`, and add two cases that differ only in the member "
+                    "list: one with exactly one qualifying member, one with members "
+                    "of whom none qualifies. Quote only each amount's own row in "
+                    "its proof excerpt."
                 )
     return ""

@@ -1,4 +1,10 @@
-"""Synthetic test-made modules, never encoder outputs, with a USDA page excerpt."""
+"""An imported "at least one" rule answers a source-stated lower bound of one.
+
+The modules built here are synthetic and test-made, never encoder outputs. Only
+``real_page`` reads an encoder candidate, from the replay benchmark.
+"""
+
+from pathlib import Path
 
 import pytest
 import yaml
@@ -232,19 +238,66 @@ def test_no_count_even_before_pairing(expression, inputs):
     assert _count(bound[EXPORT], dict(period="2026-10", input=inputs)) is None
 
 
-def test_missing_proof_hint(monkeypatch):
+REAL = Path(__file__).parent / "fixtures/us_replay_benchmark"
+REAL /= "local-usda-snap-fy2027-cola-asset-limit-existence-20261222"
+REAL_EXPORT = "snap_household_has_elderly_or_disabled_member"
+REAL_MODULE = "us:statutes/7/2012/j"
+
+
+def real_page(change=lambda text: text, bound=True):
+    """The encoder's own page 7 candidate, with the statute it imports."""
+    provider = (REAL / "providers/us/statutes/7/2012/j.yaml").read_text()
+    uri = f"{REAL_MODULE}#{REAL_EXPORT}"
+    binding = _binding(
+        provider,
+        import_uri=uri,
+        canonical_target=uri,
+        export_name=REAL_EXPORT,
+        consumer_imports=(uri,),
+    )
+    return _checks(
+        change((REAL / "candidate.yaml").read_text()),
+        yaml.safe_load((REAL / "candidate.test.yaml").read_text()),
+        source=(REAL / "source.txt").read_text(),
+        citation="us/guidance/usda/fns/snap-fy2027-cola/page-7",
+        bindings=(binding,) if bound else (),
+    )
+
+
+@pytest.fixture
+def messages(monkeypatch):
     from axiom_encode.harness import source_completeness as sc
 
     analyze = sc.analyze_complete_source_unit
-    findings = []
+    found = []
 
     def capture(*args, **kwargs):
         result = analyze(*args, **kwargs)
-        findings.extend(str(i) for i in result.issues if i.check == BOUNDARY)
+        found.extend(str(i) for i in result.issues if i.check == BOUNDARY)
         return result
 
     monkeypatch.setattr(sc, "analyze_complete_source_unit", capture)
+    return found
+
+
+def test_real_page():
+    assert not real_page()
+
+
+def test_real_page_with_a_whole_module_import(messages):
+    """A module import binds no export, so the finding stays and says what to write."""
+
+    def whole_module(text):
+        named = f"  - {REAL_MODULE}#{REAL_EXPORT}\n"
+        assert text.count(named) == 1
+        return text.replace(named, f"  - {REAL_MODULE}\n")
+
+    assert BOUNDARY in real_page(whole_module, bound=False)
+    assert f"import it by name (`<module>#{REAL_EXPORT}`)" in messages.pop()
+
+
+def test_missing_proof_hint(messages):
     checks(proof=False)
-    assert "import proof on the rule" in findings.pop()
+    assert "put its import proof on `result`" in messages.pop()
     checks(source=PAGE.replace("at least one", "at least two"))
-    assert "import proof on the rule" not in findings.pop()
+    assert "import proof" not in messages.pop()
