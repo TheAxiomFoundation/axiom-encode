@@ -1,3 +1,7 @@
+## 0.2.2495
+
+- Release form codes, clock ranges, worksheet references and letterheads from numeric recall by structure (#2775)
+
 ## 0.2.2494
 
 - Read independent table rows as exception pairs; read "at least an average of N" with a rate as a bound (#2768)
