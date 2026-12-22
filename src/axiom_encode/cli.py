@@ -28043,6 +28043,27 @@ class _RetiredSourceMetadataLandedContext:
         }[relative]
 
 
+# The toolchain first: a refusal names it when both files moved.
+RETIRED_SOURCE_METADATA_CONTEXT_PATHS = RETIRED_SOURCE_METADATA_WAIVER_PATHS[::-1]
+
+
+def _retired_source_metadata_context_raw(
+    repo_path: Path,
+    relative: Path,
+    landed_context: _RetiredSourceMetadataLandedContext | None,
+) -> bytes:
+    """Read one context file from the landing tree, or else from the checkout."""
+
+    if landed_context is not None:
+        return landed_context.raw(relative)
+    return read_bounded_regular_file(
+        repo_path,
+        repo_path / relative,
+        label="migration owner verification context",
+        max_bytes=16 * 1024 * 1024,
+    )
+
+
 def _retired_source_metadata_prior_owners(
     repo_path: Path,
     migration,
@@ -28083,19 +28104,12 @@ def _retired_source_metadata_prior_owners(
     waiver_postimages = _retired_source_metadata_waiver_postimages(
         repo_path, migration, check_expiry=False
     )
-    for relative in (Path(".axiom/toolchain.toml"), Path("known-validation-gaps.yaml")):
+    for relative in RETIRED_SOURCE_METADATA_CONTEXT_PATHS:
         base_raw = _rulespec_migration_base_blob(
             repo_path, migration.plan.base_commit, relative
         )
-        context_raw = (
-            landed_context.raw(relative)
-            if landed_context is not None
-            else read_bounded_regular_file(
-                repo_path,
-                repo_path / relative,
-                label="migration owner verification context",
-                max_bytes=16 * 1024 * 1024,
-            )
+        context_raw = _retired_source_metadata_context_raw(
+            repo_path, relative, landed_context
         )
         if context_raw != base_raw and context_raw != waiver_postimages.get(relative):
             raise _RetiredSourceMetadataContextMoved(
@@ -28257,8 +28271,7 @@ def _retired_source_metadata_owner_bindings(owners):
 
 
 _RETIRED_SOURCE_METADATA_REPLAY_CACHE: dict[
-    tuple[str, str, str, _RetiredSourceMetadataLandedContext | None],
-    tuple[object, dict[str, bytes]],
+    tuple[str, ...], tuple[object, dict[str, bytes]]
 ] = {}
 
 
@@ -28333,7 +28346,15 @@ def _retired_source_metadata_replay(
         str(repo_path.resolve()),
         receipt_relative.as_posix(),
         hashlib.sha256(raw).hexdigest(),
-        landed_context,
+        # A verdict holds only for the toolchain and ledger it was made with.
+        *(
+            hashlib.sha256(
+                _retired_source_metadata_context_raw(
+                    repo_path, relative, landed_context
+                )
+            ).hexdigest()
+            for relative in RETIRED_SOURCE_METADATA_CONTEXT_PATHS
+        ),
     )
     if cache_key in _RETIRED_SOURCE_METADATA_REPLAY_CACHE:
         return _RETIRED_SOURCE_METADATA_REPLAY_CACHE[cache_key]
@@ -28638,13 +28659,9 @@ def _retired_source_metadata_landed_context(
             "the protected base's first-parent history does not add the receipt "
             f"in exactly one commit (found {len(touching)})"
         )
+    # The protected base holds the receipt, so its only change is its addition,
+    # with the bytes that the base still holds.
     commit = touching[0]
-    if _rulespec_migration_base_blob(
-        repo_path, commit, receipt_relative
-    ) != _rulespec_migration_base_blob(repo_path, base, receipt_relative):
-        raise RetiredSourceMetadataError(
-            f"the receipt differs from the one that landed in {commit}"
-        )
     return _RetiredSourceMetadataLandedContext(
         commit=commit,
         toolchain_raw=_rulespec_migration_base_blob(
@@ -28737,13 +28754,15 @@ def _retired_source_metadata_settle_receipt(
             "the receipt did not land with its exact change set "
             f"(missing={sorted(expected - landed)}, extra={sorted(landed - expected)})"
         )
-    for relative, raw in {
-        **{item.path: item.after for item in migration.files},
-        **postimages,
-    }.items():
-        if _rulespec_migration_base_blob(repo_path, context.commit, relative) != raw:
+    # The replay above required each context file to be the base bytes or the
+    # postimage, and the exact diff excludes the base bytes of a changed one.
+    for item in migration.files:
+        if (
+            _rulespec_migration_base_blob(repo_path, context.commit, item.path)
+            != item.after
+        ):
             raise RetiredSourceMetadataError(
-                f"the landing tree of the receipt differs from its replay: {relative}"
+                f"the landing tree of the receipt differs from its replay: {item.path}"
             )
     binding = {
         "receipt_path": receipt_relative.as_posix(),

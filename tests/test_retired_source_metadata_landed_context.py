@@ -20,6 +20,7 @@ import pytest
 
 import axiom_encode.cli as cli
 from axiom_encode import validation_waiver_migration as transition_rules
+from tests.test_cli import _bind_test_corpus_release
 from tests.test_retired_source_metadata_cli import (  # noqa: F401
     BROKER,
     COMPANION,
@@ -190,6 +191,62 @@ def test_the_landed_context_ends_with_the_guard_call(migrated, capsys):
     assert any(CONTEXT in issue for issue in issues), issues
 
 
+def test_a_landed_replay_does_not_answer_a_live_replay(migrated, capsys):
+    """The replay cache keeps the landed and the live files apart."""
+
+    land(migrated, capsys)
+    move_pin(migrated.repo)
+    second = commit(migrated.repo, "re-pin")
+    receipt = Path(migrated.receipt)
+    landed = cli._retired_source_metadata_landed_context(
+        migrated.repo, receipt, base_ref=second
+    )
+    assert landed.commit == migrated.landing
+    # The lane that made the receipt left its own live verdict in the cache.
+    assert cli._RETIRED_SOURCE_METADATA_REPLAY_CACHE
+    cli._retired_source_metadata_replay(migrated.repo, receipt, landed_context=landed)
+    with pytest.raises(cli.RetiredSourceMetadataError, match=CONTEXT):
+        cli._retired_source_metadata_replay(migrated.repo, receipt)
+
+
+def test_a_manifest_read_at_a_base_commit_keeps_the_live_check(migrated, capsys):
+    """A guard proof covers the live manifests, not an owner of another plan."""
+
+    report = land(migrated, capsys)
+    move_pin(migrated.repo)
+    commit(migrated.repo, "re-pin")
+    manifest = report["manifest_paths"][0]
+    payload = json.loads((migrated.repo / manifest).read_bytes())
+    arguments = {"repo_path": migrated.repo, "manifest_label": manifest}
+    with cli._settled_migration_contexts():
+        assert not cli._retired_source_metadata_change_set_issues(
+            migrated.repo, [TOOLCHAIN], base_ref=migrated.landing, all_files=True
+        )
+        check = cli._retired_source_metadata_manifest_issues
+        assert check(payload, **arguments) == []
+        issues = check(payload, base_commit=migrated.landing, **arguments)
+    assert any(CONTEXT in issue for issue in issues), issues
+
+
+def test_a_prior_owner_is_not_checked_against_the_new_corpus_release(
+    checkout, capsys, tmp_path, monkeypatch
+):
+    """The signed prior owner attests the release of its own tree."""
+
+    git(checkout.repo, "branch", "-M", "main")
+    land(checkout, capsys)
+    before = set(guard(checkout, checkout.landing))
+    other = tmp_path / "other" / "rulespec-us"
+    other.mkdir(parents=True)
+    release = _bind_test_corpus_release(
+        other, tmp_path / "other-corpus", body="another release\n"
+    )
+    (checkout.repo / TOOLCHAIN).write_bytes((other / TOOLCHAIN).read_bytes())
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
+    commit(checkout.repo, "re-pin to another signed release")
+    assert set(guard(checkout, checkout.landing)) - before == set()
+
+
 # --- known-bad cases ------------------------------------------------------
 
 
@@ -354,8 +411,8 @@ def test_a_landing_commit_outside_the_protected_history_is_not_used(migrated, ca
     """Only the protected base's first-parent history names the landing commit.
 
     The receipt first reached the base in a commit that is not its
-    transaction. The change under review holds a commit that is: a branch from
-    the receipt's own base with the exact change set, merged into the head.
+    transaction. The head's first-parent history holds a commit that is: a
+    branch from the receipt's own base with the exact change set.
     """
 
     git(migrated.repo, "checkout", "-b", "genuine")
@@ -369,8 +426,9 @@ def test_a_landing_commit_outside_the_protected_history_is_not_used(migrated, ca
     ).splitlines():
         (migrated.repo / path).unlink(missing_ok=True)
     base = commit(migrated.repo, "a landing that is not the transaction")
-    git(migrated.repo, "checkout", "-b", "change")
-    git(migrated.repo, "merge", "--no-ff", "-m", "bring the genuine commit", "genuine")
+    # The head's own first-parent history adds the receipt in the genuine commit.
+    git(migrated.repo, "checkout", "-b", "change", genuine)
+    git(migrated.repo, "merge", "--no-ff", "-m", "bring main in", "main")
     move_pin(migrated.repo)
     commit(migrated.repo, "re-pin")
 
