@@ -538,6 +538,22 @@ def test_context_ancestor_exclusion_runs_without_the_probe_arm(tmp_path):
         (section / "2.yaml", "implementation_dependency"),
         (section / "3.yaml", "implementation_precedent"),
     ]
+    workspace = evals.prepare_eval_workspace(
+        citation="us/regulation/1/1/1/a",
+        runner=evals.parse_runner_spec("openai:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="the base amount applies.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={
+            "source_attestation": {
+                "requested_corpus_citation_path": "us/regulation/1/1/1/a"
+            }
+        },
+        extra_context_paths=[path for path, _kind in expanded],
+    )
+    manifest = json.loads(workspace.manifest_file.read_text())
+    assert list(manifest["excluded_import_modules"]) == ["us:regulations/1-cfr/1/1"]
     kept, excluded = evals._context_import_exclusions(
         expanded,
         root,
@@ -566,6 +582,41 @@ def test_context_exclusion_keeps_everything_for_a_non_descendant(tmp_path):
         source_citation_path="us/regulation/1/1/4/a",
     )
     assert kept == expanded and excluded == {}
+
+
+def test_context_exclusion_reads_the_file_that_the_gate_reads(tmp_path):
+    # An ancestor module of another checkout: the gate resolves its import in
+    # the active root. Without a source there the gate accepts the import, so
+    # the module stays; with the containing source there it is left out.
+    root = _tree(tmp_path)
+    other = _tree(tmp_path / "other") / "regulations/1-cfr/1/1.yaml"
+    own = root / "regulations/1-cfr/1/1.yaml"
+
+    def exclude():
+        return evals._context_import_exclusions(
+            [(other, "implementation_external")],
+            root,
+            Path("regulations/1-cfr/1/1/a.yaml"),
+            probe=None,
+            source_citation_path="us/regulation/1/1/1/a",
+        )
+
+    assert list(exclude()[1]) == ["us:regulations/1-cfr/1/1"]
+    own.write_text("format: rulespec/v1\nrules: []\n")
+    kept, excluded = exclude()
+    assert kept == [(other, "implementation_external")] and excluded == {}
+    own.unlink()
+    assert list(exclude()[1]) == ["us:regulations/1-cfr/1/1"]
+
+
+def test_excluded_import_note_lists_every_name_and_ranks_the_name_rules():
+    names = [f"amount_{index}" for index in range(30)]
+    note = guard.format_excluded_import_note({"us:x/y": ("contains it", names)})
+    assert all(f"`{name}`" in note for name in names) and "more" not in note
+    assert "A value that this source states, encode as a rule" in note
+    assert "from a paragraph pointer" in note
+    many = [f"amount_{index}" for index in range(guard.MAX_NOTE_NAMES + 3)]
+    assert "and 3 more" in guard.format_excluded_import_note({"us:x/y": ("r", many)})
 
 
 def test_context_exclusion_survives_a_rule_name_that_cannot_become_text(tmp_path):

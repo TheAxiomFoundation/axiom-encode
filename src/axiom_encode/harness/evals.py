@@ -1326,14 +1326,14 @@ class EvalWorkspace:
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
     # `excluded-import-modules.txt`: context modules left out as import
-    # targets (`import_load_guard.py`); None unless the default-off context
-    # import guard ran and left a module out.
+    # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
 
 
-#: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
-#: do not load out of the copied context, with a note naming them. It changes
-#: what the model reads, so it stays off until an EncodeBench run measures it.
+#: Default-off EncodeBench arm: also leave modules that do not load out of the
+#: copied context (modules whose source contains the unit are always left out).
+#: It changes what the model reads, so it stays off until an EncodeBench run
+#: measures it.
 CONTEXT_IMPORT_GUARD_ENV = "AXIOM_ENCODE_CONTEXT_IMPORT_GUARD"
 EXCLUDED_IMPORT_FILE_NAME = "excluded-import-modules.txt"
 
@@ -7380,8 +7380,9 @@ def prepare_eval_workspace(
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
 
-    ``context_import_probe`` turns on the context import guard (see
-    `_context_import_exclusions`); without it the workspace is unchanged.
+    ``context_import_probe`` also leaves out context modules that do not load
+    (see `_context_import_exclusions`, which always leaves out a module whose
+    source contains the unit).
     """
     if producer_review_guidance is not None:
         if review_findings_paths:
@@ -19806,6 +19807,24 @@ _CONTEXT_IMPORT_GUARD_KINDS = frozenset(
 )
 
 
+def _gate_resolved_context_module(
+    source_path: Path, base: str, policy_root: Path
+) -> Path:
+    """The file that the compile gate reads for an import of ``base``.
+
+    The gate resolves an import of the active jurisdiction in the active root.
+    For a context module of another checkout that is the active root's own file
+    at the same path, when it exists.
+    """
+
+    prefix, _, relative = base.partition(":")
+    if relative and prefix == jurisdiction_prefix(policy_root):
+        own = policy_root / f"{relative}.yaml"
+        if own.is_file():
+            return own
+    return source_path
+
+
 def _context_import_exclusions(
     expanded_context: list[tuple[Path, str]],
     policy_root: Path,
@@ -19837,7 +19856,11 @@ def _context_import_exclusions(
         if not base:
             continue
         try:
-            payload = _import_load_guard.parse_module(source_path.read_text())
+            payload = _import_load_guard.parse_module(
+                _gate_resolved_context_module(
+                    source_path, base, policy_root
+                ).read_text()
+            )
         except OSError:
             continue
         target_module = (
