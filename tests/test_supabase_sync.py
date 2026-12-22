@@ -686,6 +686,105 @@ class TestSessionPrivacy:
         )
         assert upsert.call_args.args[0][0]["content"] == "<email> " + "z" * 9992
 
+    # An encode stores its outcome as JSON text, and an error inside it can hold
+    # the JSON lines of a child process.
+    @pytest.mark.parametrize("levels", [1, 2])
+    def test_reads_stored_json_decoded(self, session_db, session_client, levels):
+        path = "/Users/otherperson/Private plan/x.yaml"
+        text = f'failed:\n{path}\nThe table is missing\n\t{path}\nsee "{path}" now'
+        for _ in range(levels):
+            text = json.dumps({"primary_error": text}, indent=2, sort_keys=True)
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(session.id, "encode_outcome", text)
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["synced"] == 1
+        table = session_client.schema(TELEMETRY_SCHEMA).table
+        sent = table("sdk_session_events").upsert.call_args.args[0][0]["content"]
+        for _ in range(levels):
+            sent = json.loads(sent)["primary_error"]
+        clean = "<local-path>"
+        assert sent == (
+            f'failed:\n{clean}\nThe table is missing\n\t{clean}\nsee "{clean}" now'
+        )
+
+    @pytest.mark.parametrize("levels", [1, 2, 3])
+    @pytest.mark.parametrize(
+        "auth",
+        [
+            "Bea" + "rer " + "a1b2" * 6,
+            "s" + "k-" + "a" * 24 + " used",
+            json.dumps({"api" + "_key": "fixture"}),
+            json.dumps({"pass" + "word": "fixture"}),
+        ],
+    )
+    def test_auth_in_stored_json(self, session_db, session_client, auth, levels):
+        text = f"request failed\n{auth}"
+        for _ in range(levels):
+            text = json.dumps({"primary_error": text}, indent=2)
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(session.id, "encode_outcome", text)
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["failed"] == 1
+        session_client.schema.assert_not_called()
+
+    @pytest.mark.parametrize("levels", [0, 1, 2])
+    @pytest.mark.parametrize(
+        "error",
+        [
+            "7 U.S.C. \u00a7\u00a7 2011-2036 and section \u00a7\u00a0273.9\u00a0applies",
+            "the term \u201cincome\u201d is undefined",
+            "bad file:\n\n---\nformat: rulespec/v1\n\nend",
+            r"pattern \d\d and \alpha\beta",
+            "Option A:\n\nthe first",
+            "\n@fixture.name",
+        ],
+    )
+    def test_keeps_ordinary_text(self, session_db, session_client, error, levels):
+        text = error
+        for _ in range(levels):
+            text = json.dumps({"primary_error": text}, indent=2, sort_keys=True)
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(session.id, "encode_outcome", text)
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["synced"] == 1
+        table = session_client.schema(TELEMETRY_SCHEMA).table
+        sent = table("sdk_session_events").upsert.call_args.args[0][0]["content"]
+        assert sent == text
+
+    def test_path_behind_an_address(self, session_db, session_client):
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(session.id, "encode_issue", "git@example.org/a/b/c failed")
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["synced"] == 1
+        table = session_client.schema(TELEMETRY_SCHEMA).table
+        sent = table("sdk_session_events").upsert.call_args.args[0][0]["content"]
+        assert sent == "<email><local-path> failed"
+
+    @pytest.mark.parametrize("account,synced", [("runner", 1), ("individual", 0)])
+    def test_hosted_home_is_the_python_folder(
+        self, session_db, session_client, monkeypatch, account, synced
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("GITHUB_RUN_ID", "12345")
+        monkeypatch.setenv("USER", account)
+        monkeypatch.setenv("HOME", "/opt/verification/python")
+        session = session_db.start_session(run_id="one")
+        session_db.log_event(
+            session.id, "encode_issue", f"Python error for the account {account}"
+        )
+        result = sync_agent_sessions_to_supabase(
+            client=session_client, db_path=session_db.db_path
+        )
+        assert result["synced"] == synced
+
     def test_last_event_blocks_all_batches(self, session_db, session_client):
         session = session_db.start_session(run_id="one")
         with sqlite3.connect(session_db.db_path) as conn:

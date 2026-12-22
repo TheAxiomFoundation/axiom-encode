@@ -73,6 +73,7 @@ from .telemetry_privacy import (  # noqa: F401
     EMAIL_PLACEHOLDER,
     PATH_PLACEHOLDER,
     _scrub_text,
+    auth_material_in,
     auth_material_kinds,
     machine_sensitive_tokens,
     privacy_violations,
@@ -429,9 +430,7 @@ def plan_sync(
                 continue
             # Before the scrub too: it can replace half of a credential (the
             # ``password@host`` of a connection URL reads as an address).
-            raw_auth = auth_material_kinds(
-                json.dumps(row, ensure_ascii=False, sort_keys=True)
-            )
+            raw_auth = auth_material_in(row)
             row = scrub(row, plan.scrubbed)
             violations = [*raw_auth, *privacy_violations(row, tokens)]
             if violations:

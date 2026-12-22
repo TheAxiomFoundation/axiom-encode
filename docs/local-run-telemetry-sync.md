@@ -69,7 +69,9 @@ a run in flight, and the sync runs after the batch.
 ## Privacy check
 
 Every string of a row, keys included, goes through two steps before the row
-counts as writable:
+counts as writable. A string that is itself a JSON object or list, such as the
+outcome an encode stores, is read decoded at every level, because an escaped line
+break or quote can hide what follows it:
 
 1. **Scrub.** A machine-local path becomes `<local-path>`: a path under a home
    root (`/Users/...`, `/home/...`, `~/...`, `$HOME/...`; taken to the end of
@@ -86,11 +88,13 @@ counts as writable:
    characters or more); or when, before or after the scrub, it holds text
    shaped like auth material (a JWT, a provider API key, a bearer or basic
    header whose token holds a digit or `=`, a token or password field with a
-   value, a URL with a password, a private key header). The summary lists the row id and the kind of finding, never the
-   matched text.
+   value, a URL with a password, a private key header). The summary lists the
+   row id and the kind of finding, never the matched text.
 
-The check is a pattern list, not a proof. Validator messages quote short
-fragments of the source and of the candidate, as they do in hosted rows.
+The check is a pattern list, not a proof. It can also refuse prose that is
+shaped like auth material, such as "password: a personal number". Validator
+messages quote short fragments of the source and of the candidate, as they do in
+hosted rows.
 
 ## Encoder session uploads
 
@@ -105,13 +109,18 @@ There is no longer an `--all` option or a `sync-transcripts` command.
 This command and the session upload at the end of `encode` check the session
 and all its events before the first session or event write. They send
 `cwd` as null, which also clears an old path on replay. They check the full
-original text for auth material, scrub strings including metadata keys, then
-limit each event's content to 10,000 characters and check the final rows.
+original text for auth material, scrub strings including metadata keys, check
+the scrubbed rows, then limit each event's content to 10,000 characters.
 A finding anywhere skips the entire session. The warning lists the finding
 kinds and the session ID, redacting the ID if it is itself private.
 On GitHub Actions (`GITHUB_ACTIONS=true` with a numeric run ID),
-only the shared account name `runner` is exempt from the machine identity check.
-Paths under its home directory still get scrubbed.
+the shared account name `runner` and the name of the home folder are exempt from
+the machine identity check, because a hosted encode runs with its Python
+installation as the home folder. Paths under the home folder still get scrubbed.
+
+A refused session sends nothing, so rows that an earlier version uploaded for it
+stay as they were. The database doesn't record `encode --no-sync`, so
+`sync-agent-sessions` also reads those sessions; pass `--session` to send one.
 
 A refused session leaves the separate `encoding_runs` upload and the exit
 status of `encode` unchanged. That run row does not go through this check.

@@ -29,7 +29,7 @@ from .harness.encoding_db import (
 from .live_run_telemetry import github_run_identity
 from .supabase_keys import protect_project_key, supabase_headers
 from .telemetry_privacy import (
-    auth_material_kinds,
+    auth_material_in,
     machine_sensitive_tokens,
     privacy_violations,
     scrub,
@@ -703,32 +703,15 @@ def _session_label(session_id: str, tokens: frozenset[str]) -> str:
     if (
         not isinstance(session_id, str)
         or not session_id.isprintable()
-        or auth_material_kinds(session_id)
         or privacy_violations({"id": session_id}, tokens)
     ):
         return "<redacted>"
     return session_id
 
 
-def _session_strings(value):
-    """Yield original strings, including keys, without JSON escaping."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            yield from _session_strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _session_strings(item)
-
-
 def _check_session_row(row: dict, tokens: frozenset[str], violations: set[str]) -> dict:
-    # Check both field assignments in JSON and the literal strings. Escaping
-    # a newline, scrubbing a path or cutting content can hide a credential.
-    violations.update(auth_material_kinds(json.dumps(row, ensure_ascii=False)))
-    for text in _session_strings(row):
-        violations.update(auth_material_kinds(text))
+    # Before the scrub: it can take half of a credential away.
+    violations.update(auth_material_in(row))
     if "cwd" in row:
         row["cwd"] = None  # Clear any path stored by an earlier upload.
     cleaned = scrub(row, Counter())
@@ -740,9 +723,10 @@ def _check_session_row(row: dict, tokens: frozenset[str], violations: set[str]) 
                 if key in ("id", "session_id")
                 else "private_timestamp"
             )
+    # Before the cut: half of a JSON text can't be read decoded.
+    violations.update(privacy_violations(cleaned, tokens))
     if cleaned.get("content"):
         cleaned["content"] = cleaned["content"][:10_000]
-    violations.update(privacy_violations(cleaned, tokens))
     return cleaned
 
 
@@ -761,9 +745,11 @@ def sync_agent_sessions_to_supabase(
     conn = sqlite3.connect(str(source_db))
     conn.row_factory = sqlite3.Row
     session_columns = _sqlite_columns(conn, "sessions")
-    tokens = machine_sensitive_tokens()
-    if github_run_identity():
-        # Only the shared Actions account is ordinary encoder vocabulary.
+    hosted = bool(github_run_identity())
+    # A hosted encode runs with the Python installation as its home folder, so
+    # that name, like the shared Actions account, is an ordinary word there.
+    tokens = machine_sensitive_tokens(include_home=not hosted)
+    if hosted:
         tokens = tokens - {"runner"}
 
     sessions = []
