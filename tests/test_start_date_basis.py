@@ -2422,6 +2422,20 @@ def test_a_two_digit_year_without_a_four_digit_year_after_it_prints(text, value)
     assert sde.text_prints_date(text, date.fromisoformat(value))
 
 
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # The first two digits of a four-digit year are no year.
+        ("Rev. 15 March 2026", "2020-03-15"),
+        ("Rev. 15 Mar 265 cases", "2026-03-15"),
+        # Nor are the first four digits of a longer number.
+        ("Rev. 15 March 20261 cases", "2026-03-15"),
+    ],
+)
+def test_the_first_digits_of_a_longer_number_are_no_year(text, value):
+    assert not sde.text_prints_date(text, date.fromisoformat(value))
+
+
 @pytest.mark.parametrize("front", ["been", "being", "last", "has"])
 def test_only_a_form_of_be_or_become_may_stand_before_the_word(front):
     text = f"The limit {front} revised March 2026."
@@ -2470,6 +2484,7 @@ def test_a_month_after_a_date_label_is_read_in_any_case():
         "the month of March, 2026, by notice.",
         "for the month of March, 2026, by notice.",
         "for the month of 03/2026, by notice.",
+        "for the benefit month of 03/2026, by notice.",
         "(March, 2026), by notice.",
         "from March, 2026 the household applies.",
         "(03/2026), by notice.",
