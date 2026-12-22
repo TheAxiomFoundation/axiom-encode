@@ -45,6 +45,7 @@ from axiom_encode.codex_cli import (
     DEFAULT_CODEX_REASONING_EFFORT,
     codex_auth_error,
     codex_auth_secrets,
+    codex_reports_refused_login,
     redact_codex_auth_secrets,
     resolve_codex_cli,
     stop_codex_process,
@@ -1498,6 +1499,8 @@ class EvalPromptResponse:
     timeout_seconds: float | None = None
     timeout_attempts: int = 0
     codex_fallback_kill: bool = False
+    # Codex's own events say the provider refused its login.
+    codex_login_refused: bool = False
     workspace_artifacts: Mapping[str, str | None] | None = field(
         default=None, repr=False
     )
@@ -1575,9 +1578,13 @@ class EvalResult:
     # (possibly empty) for a recorded invocation; `None` for a result built
     # before the record existed, which keeps the bytes that were bound then.
     pipeline_repairs: list[dict[str, object]] | None = None
+    # Codex's own events say the provider refused its login. `encode` reads it
+    # in process to choose its exit status; `to_dict` leaves it out.
+    codex_login_refused: bool = False
 
     def to_dict(self) -> dict:
         data = asdict(self)
+        data.pop("codex_login_refused")
         if self.pipeline_repairs is None:
             data.pop("pipeline_repairs", None)
         if self.amendment_request is None:
@@ -3411,6 +3418,7 @@ def _combine_retry_response(
         timeout_seconds=latest_timeout[3],
         timeout_attempts=timeout_attempts,
         codex_fallback_kill=initial.codex_fallback_kill or retry.codex_fallback_kill,
+        codex_login_refused=retry.codex_login_refused,
         workspace_artifacts=retry.workspace_artifacts,
     )
 
@@ -3452,6 +3460,8 @@ def _prompt_response_timeout_evidence(
 
 def _response_allows_empty_artifact_retry(response: EvalPromptResponse) -> bool:
     """Return true when a missing artifact should get one forced retry."""
+    if response.codex_login_refused:
+        return False
     if response.error is None:
         return True
     return not response.text.strip() and "timed out" in response.error.lower()
@@ -13418,6 +13428,7 @@ def _run_single_eval_once(
         require_complete_source_unit=require_complete_source_unit,
         auto_repaired_unquoted_source_scalars=quoted_source_scalars,
         generated_output_repaired_by_encoder=bool(quoted_source_scalars),
+        codex_login_refused=response.codex_login_refused,
     )
     emit_eval_result(result, response.trace)
     return result
@@ -13747,6 +13758,7 @@ def _run_single_source_eval(
         require_complete_source_unit=require_complete_source_unit,
         auto_repaired_unquoted_source_scalars=quoted_source_scalars,
         generated_output_repaired_by_encoder=bool(quoted_source_scalars),
+        codex_login_refused=response.codex_login_refused,
     )
     emit_eval_result(result, response.trace)
     return result
@@ -20568,6 +20580,7 @@ def _run_codex_prompt_eval(
         timeout_seconds=triggering_timeout_seconds if timed_out else None,
         timeout_attempts=1 if timed_out else 0,
         codex_fallback_kill=codex_fallback_kill,
+        codex_login_refused=codex_reports_refused_login(stdout_text),
         workspace_artifacts=wait_result.workspace_artifacts,
     )
 
