@@ -3,6 +3,8 @@
 import re
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.validator_pipeline import NumericOccurrence
@@ -379,3 +381,270 @@ def test_discharge_leaves_round_one_text_structure_and_other_checks_intact(monke
     assert [issue for issue in changed.issues if issue.check != RECALL] == [
         issue for issue in before.issues if issue.check != RECALL
     ]
+
+
+# Two-letter Roman numerals that no longer read as Income Tax Act codes, and
+# those that are such codes and stay references.
+ROMAN_SECTIONS = "CI CL CM DL II IV IX LI LV LX MM MV VI XC XI XL XV XX".split()
+ROMAN_LIKE_CODES = "CC CD CV CX DC DI DV DX MC MD MI ML MX".split()
+
+
+def _demands(source, *numbers, extractor=EN_NUMERIC_OCCURRENCE_EXTRACTOR):
+    """Assert that both entry points demand each number, at each of its places."""
+
+    missing = _missing(source, extractor=extractor)
+    for number in numbers:
+        assert number in missing, number
+        assert _positions(source, number, extractor=extractor) == [
+            match.start() for match in re.finditer(rf"(?<!\d){number}(?!\d)", source)
+        ]
+
+
+def test_roman_and_code_lists_cover_every_two_letter_roman_numeral():
+    def roman(number):
+        text = ""
+        for value, digits in (
+            (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"),
+            (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+            (5, "V"), (4, "IV"), (1, "I"),
+        ):  # fmt: skip
+            text += digits * (number // value)
+            number %= value
+        return text
+
+    numerals = {roman(number) for number in range(1, 4000)}
+    assert {numeral for numeral in numerals if len(numeral) == 2} == {
+        *ROMAN_SECTIONS,
+        *ROMAN_LIKE_CODES,
+    }
+    assert set(ROMAN_SECTIONS) == sc._NZ_RECALL_ROMAN_SECTION_NUMERALS
+
+
+@pytest.mark.parametrize(
+    ("source", "numbers"),
+    [
+        # The count after a Roman-numbered section.
+        ("Notify each user described in Section IV 1 of the prescribed forms.", (1,)),
+        ("Notify each user described in Section II 1 of the prescribed forms.", (1,)),
+        ("Notify each user described in section VI 7.", (7,)),
+        # The number opens a serial-comma list of counts.
+        (
+            "A review is required under Section II 30, 60, and 90 days after "
+            "the end of the period.",
+            (30, 60, 90),
+        ),
+        (
+            "A review is required under section MC 30, 60, and 90 days after "
+            "the end of the period.",
+            (30, 60, 90),
+        ),
+        ("A review falls under section MC 30, 60, 90, or 120 days on.", (30, 90, 120)),
+        ("A review falls under section MC 30, 60,and 90 days on.", (30, 60, 90)),
+        ("A review falls under section MC 30, 60,\nand 90 days on.", (30, 60, 90)),
+        ("A review falls under Income Test 3, 40, and 50 weeks on.", (3, 40, 50)),
+    ],
+)
+def test_roman_sections_and_serial_lists_keep_their_counts(source, numbers):
+    _demands(source, *numbers)
+
+
+@pytest.mark.parametrize(
+    ("reference", "numbers"),
+    [
+        ("sections II 6, MC 7 and MC 8", (6, 7, 8)),
+        ("sections MC 6, MC 7 and IV 8", (6, 7, 8)),
+        ("sections II 6 to II 8", (6, 8)),
+        ("sections MC 6\u2013XX 8", (6, 8)),
+        ("section MC 6 or IX 8", (6, 8)),
+        ("section XI 6 or MC 8", (6, 8)),
+        # A comma after a singular lead, and a subsection inside the list.
+        ("section MC 6, MD 7, and II 8", (6, 7, 8)),
+        ("section MC 6, II 8", (6, 8)),
+        ("section MC 6(1), MD 7(2)(a) and II 8", (6, 7, 8)),
+        ("sections MC 6, MC 7(1) and II 8", (6, 7, 8)),
+        ("section MC 6 (Users), and II 8", (6, 8)),
+        ("section MC 6 (Tax rate No. 2), and II 8", (6, 8)),
+        # A letter in the subsection, a line break, a heading and a phrase.
+        ("section MC 6, MD 7(1B), and II 8", (6, 7, 8)),
+        ("sections MC 6, MD 7(1), MX 9(2A) and II 8", (6, 7, 9, 8)),
+        ("section MC 6, MD 7,\nand II 8", (6, 7, 8)),
+        ("section MC 6, MD 7 (Users), and II 8", (6, 7, 8)),
+        ("section MC 6; MD 7; and II 8", (6, 7, 8)),
+        ("section MC 6 or, if the user asks, II 8", (6, 8)),
+        ("section MC 6, MD 7, etc. and II 8", (6, 7, 8)),
+    ],
+)
+def test_a_roman_section_anywhere_in_a_sentence_keeps_every_number(reference, numbers):
+    # The inventory tokenizer skips a capital pair's number inside a list, so
+    # read every digit to test the source evidence on its own.
+    _demands(f"The user files under {reference}.", *numbers, extractor=_digits)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "section MC 6 or IX 8",
+        "section MC 6, MD 7, and II 8",
+        "sections MC 6, MC 7(1) and II 8",
+    ],
+)
+def test_the_first_number_of_a_list_with_a_roman_section_is_demanded(reference):
+    # Read by the real inventory tokenizer, which skips the later numbers.
+    _demands(f"Under {reference} of the prescribed forms.", 6)
+
+
+@pytest.mark.parametrize(
+    ("source", "number"),
+    [
+        ("The notice is issued under section MC 3.", 3),
+        ("The notice is issued under section MC 3, MD 7, and MZ 1.", 3),
+        ("The notice is issued under section MC 3(1), and MD 7(2).", 3),
+        ("The notice is issued under section MC 3 of the Income Tax Act 2007.", 3),
+        ("Under section MC 6, the grant of $90, and 25% of the excess, is paid.", 6),
+        ("Under section MC 6, 25 applicants qualify, and 90 days apply.", 6),
+        ("The notice is issued under Income Test 3, and 90 days apply.", 3),
+        # A Roman-numbered section outside the sentence, or with its own "section".
+        ("The notice falls under section MC 3. II 8 weeks later it ends.", 3),
+        ("The notice falls under section MC 3;\n\nII 8 weeks", 3),
+        ("The notice falls under section MC 3 and section II 8.", 3),
+        ("The notice falls under section MC 3 of the Act (LI 2014/209).", 3),
+        # A section named inside the reference's own heading.
+        ("Under section MC 6 (Users of II 3), a user pays.", 6),
+    ],
+)
+def test_genuine_references_beside_counts_stay_discharged(source, number):
+    assert number not in _missing(source)
+    assert _positions(source, number) == []
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(
+        st.sampled_from(
+            [
+                *("section MC 6", "sections MC 6 and MD 7", "Section II 1", "II 8"),
+                *("MC 9(1B)", "(Users of II 3)", "(Users)", "60", "of the Act"),
+                *(",", ", and", " or", ";", ".", "\n", "\n\n", "days", "applies"),
+            ]
+        ),
+        min_size=1,
+        max_size=12,
+    )
+)
+def test_reading_roman_sections_only_adds_demands(pieces):
+    source = " ".join(pieces)
+
+    def discharged():
+        return set(
+            sc._nz_numeric_recall_discharge_spans(source, corpus_citation_path=NZ)
+        )
+
+    strict = discharged()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sc, "_NZ_RECALL_ROMAN_SECTION_NUMERALS", frozenset())
+        patch.setattr(sc, "_NZ_RECALL_ROMAN_SECTION_ITEM", re.compile(r"(?!)"))
+        assert strict <= discharged()
+
+
+@pytest.mark.parametrize("joiner", ["", ","], ids=["no-serial-comma", "serial-comma"])
+@pytest.mark.parametrize("section", ["Section II", "section MC"])
+def test_a_serial_comma_does_not_change_which_counts_are_demanded(section, joiner):
+    _demands(f"A review falls under {section} 30, 60{joiner} and 90 days on.", 30, 60)
+
+
+@pytest.mark.parametrize(
+    ("inner", "number"),
+    [
+        ("section MC 53 applies", 53),
+        ("users in Part 53 of Schedule 4, as applied", 53),
+        ("users under clause 53 of Schedule 4, as applied", 53),
+        ("a rate under Income Test 5", 5),
+        ("clause 53 of Part 2 of Schedule 9, as applied", 53),
+    ],
+)
+def test_a_roman_reference_still_shields_the_numbers_in_its_heading(inner, number):
+    # The heading's numbers were demanded while the outer reference counted as
+    # an Income Tax Act section. Rejecting that reference must not release them.
+    source = f"The notice is issued under section II 71 (Users and {inner})."
+    _demands(source, 71, number, extractor=_digits)
+
+
+REFERENCE_TAILS = [
+    *(".", ",", ";", ":", " applies.", " (Users) applies.", "(2)(a)."),
+    *(" of the prescribed forms.", " of the Act.", " of the Income Tax Act 2007."),
+]
+
+
+@pytest.mark.parametrize("roman", ROMAN_SECTIONS)
+@settings(max_examples=15, deadline=None)
+@given(
+    code=st.sampled_from(["RA", "DB", *ROMAN_LIKE_CODES]),
+    first=st.integers(min_value=11, max_value=499),
+    second=st.integers(min_value=501, max_value=999),
+    keyword=st.sampled_from(["section", "Section"]),
+    tail=st.sampled_from(REFERENCE_TAILS),
+)
+def test_numbers_after_roman_sections_are_demanded_in_every_form(
+    roman, code, first, second, keyword, tail
+):
+    _demands(f"See {keyword} {roman} {first} of the forms.", first)
+    _demands(f"See {keyword} {roman} {first}{tail}", first, extractor=_digits)
+    for one, other in ((roman, code), (code, roman)):
+        for reference in (
+            f"{keyword} {one} {first} or {other} {second}",
+            f"{keyword} {one} {first}, {code} 500, and {other} {second}",
+            f"{keyword} {one} {first}(1), {code} 500(2)(a) or {other} {second}",
+            f"{keyword}s {one} {first}, {code} 500 and {other} {second}",
+        ):
+            _demands(f"See {reference}{tail}", first, second, extractor=_digits)
+
+
+@pytest.mark.parametrize("code", ["RA", "DB", "GB", "LJ", *ROMAN_LIKE_CODES])
+@settings(max_examples=15, deadline=None)
+@given(
+    number=st.integers(min_value=1, max_value=999),
+    keyword=st.sampled_from(["section", "Section"]),
+)
+def test_a_code_reference_alone_is_discharged(code, number, keyword):
+    source = f"{keyword} {code} {number}"
+    assert _missing(source) == set()
+    assert _positions(source, number) == []
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda n: "See Section II 1 of the forms. " * n,
+        lambda n: "See section MC 30, 60, and 90 days on. " * n,
+        lambda n: "See section II 1" + " or MC 2 or IV 3" * n + " weeks.",
+        lambda n: "See section MC 1" + ", MC 2(1)(a)" * n + " and II 3.",
+        lambda n: "See " + "section MC 6, " * n + "and II 3.",
+        lambda n: "See " + "section MC 6 (II 3), " * n + "and II 3.",
+        lambda n: "See section MC 1 and II 3" + " ." * (10 * n),
+        lambda n: "See " + "section MC 6, " * n + "clause 1 (II 3), " * n,
+        lambda n: "See section MC 30" + ", 60" * n + ", and 90 days on.",
+        lambda n: "See section MC 30, 60," + " " * (20 * n) + "days on.",
+        lambda n: "See section MC 30, 60" + " " * (20 * n) + ",x days on.",
+    ],
+    ids=[
+        *("roman", "serial", "roman-list", "comma-list"),
+        *("repeated-lead", "repeated-heading", "sentence-ends", "other-headings"),
+        *("long-serial", "space-after", "space-before"),
+    ],
+)
+def test_roman_and_serial_scans_grow_linearly(build):
+    def work(links):
+        source = build(links)
+        most = 2 * links if "clause" in source else 1
+
+        def check(spans):
+            assert len(spans) <= most
+
+        return lowest_work(
+            lambda: sc._nz_numeric_recall_discharge_spans(
+                source, corpus_citation_path=NZ
+            ),
+            check,
+        )
+
+    assert_linear_growth(work(100), work(800), input_ratio=8.0)

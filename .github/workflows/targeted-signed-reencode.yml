@@ -2686,6 +2686,11 @@ jobs:
             printf '%s\0' --axiom-compose-path /opt/axiom-compose-verification/axiom-compose \
               >> "$arguments"
           fi
+          # Measure the migrated files and their waived importers in up to
+          # four worker processes, capped by the runner's CPUs; the
+          # fingerprints are the one-process ones, and every module logs
+          # start, heartbeat and end.
+          printf '%s\0' --waiver-measurement-workers 4 >> "$arguments"
 
       - name: Migrate retired source metadata
         id: retired_source_metadata_migration

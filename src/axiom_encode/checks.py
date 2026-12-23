@@ -92,6 +92,7 @@ ADVISORY_GATE = "ci"
 CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.source_completeness",
     "axiom_encode.harness.start_date_evidence",
+    "axiom_encode.harness.publisher_history_notes",
     "axiom_encode.harness.proof_validator",
     "axiom_encode.harness.importer_interface",
     "axiom_encode.harness.import_load_guard",
@@ -118,6 +119,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.source_verification_binding",
     "axiom_encode.start_basis_manifest",
     "axiom_encode.validation_waiver_migration",
+    "axiom_encode.validation_waiver_hold_restate",
     "axiom_encode.validation_waivers",
 )
 

@@ -27,6 +27,9 @@ from typing import Any, Final
 import yaml
 
 from axiom_encode.checks import declare_check
+from axiom_encode.harness.publisher_history_notes import (
+    corpus_publisher_history_notes,
+)
 from axiom_encode.harness.start_date_evidence import (
     START_BASES,
     StartDateEvidence,
@@ -135,12 +138,18 @@ def promotion_start_basis(
     """The ``start_basis`` entries of a promoted module, or ``None``.
 
     The evidence is the validator's (:func:`candidate_start_date_evidence`).
-    ``None`` for a unit with amendment context (out of the rule). Raises
+    ``None`` for a unit with amendment context or with the publisher's
+    amendment notes on its row (both out of the rule). Raises
     ``ValueError`` when a start has no basis: such a module is not signed
     with a label.
     """
 
     if amendment_context:
+        return None
+    if (
+        corpus_publisher_history_notes(corpus_citation_path, local_corpus_release)
+        is not None
+    ):
         return None
     evidence: StartDateEvidence = candidate_start_date_evidence(
         corpus_citation_path,
