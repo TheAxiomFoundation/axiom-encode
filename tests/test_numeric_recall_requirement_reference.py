@@ -408,10 +408,10 @@ def _long_source(blocks: int) -> str:
 def test_long_sources_scale_linearly():
     # Work, not seconds: instructions or CPU time of this process, the lowest
     # of several calls, with the collector off. A wait for a core does not
-    # count, so a slow or loaded runner cannot fail this. Every block adds
-    # 251 sentence ends and one reference, so a scan of the text for each
-    # period or for each reference grows 64-fold over these sizes, and linear
-    # work grows 8-fold; the bound is 24-fold.
+    # count, so a stalled runner does not fail this. Every block adds 251
+    # sentence ends and one reference, so a scan of the text for each period
+    # or for each reference grows 64-fold over 8-fold input, and linear work
+    # grows 8-fold; the bound is 24-fold.
     content = module(STATUS)
 
     def work(blocks: int):
@@ -427,4 +427,7 @@ def test_long_sources_scale_linearly():
             check,
         )
 
+    # The short step first, so a scan for each period fails within seconds;
+    # a scan for each reference needs the longer step to pass the bound.
+    assert_linear_growth(work(1), work(8), input_ratio=8)
     assert_linear_growth(work(4), work(32), input_ratio=8)
