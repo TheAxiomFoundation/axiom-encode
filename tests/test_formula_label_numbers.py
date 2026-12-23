@@ -244,7 +244,7 @@ def matches(
     cue="",
     selectors=(),
     choice=0,
-    environment=None,
+    inputs=None,
     clean=True,
 ):
     branch = sc.SourceStructureBranch(
@@ -259,7 +259,7 @@ def matches(
         rules_without_stray_numbers=frozenset({"levy"}) if clean else frozenset(),
     )
     trace = (sc._FormulaTraceStep("if", selectors, choice),) if selectors else ()
-    execution = sc._FormulaExecution(trace, formula, None, False, environment or {})
+    execution = sc._FormulaExecution(trace, formula, None, False, inputs or {})
     return any(
         sc._formula_execution_matches_source_branch(
             execution,
@@ -280,7 +280,7 @@ def matches(
             path=path,
             rule_name="levy",
             formula=formula,
-            environment=environment or {},
+            environment=inputs or {},
         )
     )
 
@@ -522,7 +522,7 @@ def test_quarter_requires_variable_and_single_cap():
         "min(income * 0.25, 260.72)",
         marks=marks,
         path=KITES,
-        environment={"income": 400},
+        inputs={"income": 400},
     )
 
 
