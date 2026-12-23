@@ -35317,6 +35317,7 @@ def _unwitnessed_formula_branches(
         shows,
         rules=principal_rules,
         environment=formula_environment,
+        extract_numeric_occurrences=extract_numeric_occurrences,
         citation_path=corpus_citation_path,
     ):
         del candidate_witnesses[branch]
