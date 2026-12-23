@@ -1,3 +1,7 @@
+## 0.2.2513
+
+- Read New Zealand formula clauses without the publisher's marked numbers (#2856)
+
 ## 0.2.2512
 
 - Read weeks and New Zealand's "family scheme income" as printed (#2852)
