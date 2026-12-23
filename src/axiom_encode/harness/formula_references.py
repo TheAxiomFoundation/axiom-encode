@@ -66,8 +66,8 @@ _TOKEN = re.compile(
 )
 _AROUND_A_FORMULA = re.compile(r"[\n—:;=]|[.,](?!\d)|\b(?:is|equals?(?:\s+to)?)\b")
 _FILLERS = frozenset("a an and for in of on or s the to".split())
-# A small and a large amount, to try a rule with.
-_SIZES = (10, 100_000)
+# Less and more than any amount in a case, to try a rule with.
+_SIZES = (1, 1_000_000_000)
 # How many cases, at most, to try them in.
 _ATTEMPTS = 8
 
@@ -445,7 +445,8 @@ def _gives_the_formula(
                 continue
             if not run.matches:
                 return False
-            runs.append(run)
+            if run.result > 0:
+                runs.append(run)
     showing = (run for run in runs if shows(run.case))
     return any(
         any(map(run.stays_right, run.matches))

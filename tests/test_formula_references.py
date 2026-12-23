@@ -319,6 +319,8 @@ WRONG = {
     "limited": "prescribed_amount - gifts - min(net_kite_income, top_income)",
     "the lesser of two": "prescribed_amount - gifts - min(net_kite_income, "
     "net_kite_income_of_partner)",
+    "the lesser of another and an amount": "prescribed_amount - net_kite_income - "
+    "min(gifts, top_income)",
     "added": "prescribed_amount + net_kite_income - gifts",
     "turned round": "net_kite_income - prescribed_amount - gifts",
     "used twice": "prescribed_amount - net_kite_income - gifts - net_kite_income",
@@ -372,6 +374,11 @@ def test_a_wrong_formula_stays_refused(rest):
             (20000, 9000),
         ),
         (
+            "if weekly_periods < weeks_in_year: (prescribed_amount - net_kite_income - "
+            "gifts) * weekly_periods / weeks_in_year else: 0",
+            (20000, 9000, 40000),
+        ),
+        (
             "if person_qualifies: ceil((prescribed_amount - net_kite_income - gifts) "
             "* weekly_periods / weeks_in_year) else: 0",
             (20000,),
@@ -381,7 +388,8 @@ def test_a_wrong_formula_stays_refused(rest):
         "no brackets",
         "only compared with zero",
         "only compared",
-        "zero too often",
+        "zero for a short time",
+        "zero for a full year",
         "rounded up",
     ],
 )
