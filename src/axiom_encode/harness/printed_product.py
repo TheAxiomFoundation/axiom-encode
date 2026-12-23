@@ -67,7 +67,7 @@ _UNDER = re.compile(
 )
 _WHOSE = re.compile(
     r" (?:for|of|in) (?:the|an?|this|that|each|any) (?:(?:tax|income) )?"
-    r"(?:year|period|season|person(?:['’]s family)?|family)\b",
+    r"(?:year|quarter|month|fortnight|week|day|period|season|child|person(?:['’]s family)?|family)\b",
     re.IGNORECASE,
 )
 _MUST = re.compile(r" (?:must|shall|will)$", re.IGNORECASE)
@@ -135,6 +135,7 @@ def _printed_product(clause: str) -> tuple[frozenset[str], _Product] | None:
             not divides
             and _PHRASE.fullmatch(factor)
             and not _MORE.search(factor)
+            and not _ROUNDS.search(factor)
             and not _operates(factor)
             and (words := _words(factor))
         ):

@@ -444,6 +444,14 @@ def test_a_count_of_picked_rows_is_eligible_for_a_record():
     assert row_count_rules(folded) == {"counted_days"}
     noted = module(count="count_where(day_of_person, day_counted)  # each day")
     assert row_count_rules(noted) == {"counted_days"}
+    noted = module(
+        count="# each day\n# in turn\ncount_where(day_of_person, day_counted)"
+    )
+    assert row_count_rules(noted) == {"counted_days"}
+    hidden = module(
+        count="# count_where(day_of_person, day_counted)\nlen(day_of_person)"
+    )
+    assert row_count_rules(hidden) == set()
 
 
 @pytest.mark.parametrize(
@@ -594,6 +602,8 @@ def test_the_whole_rule_must_be_the_printed_product():
         "The share for the year is",
         "The shares are",
         "The share must be",
+        "The share for the month is",
+        "The share for a child is",
         "The share equals",
         "The share is equal to",
         "The shares are equal to",
@@ -765,6 +775,8 @@ def test_a_product_in_signs_or_words_is_read(product, formula):
         ("income minus offset × days", "income_minus_offset * counted_days"),
         ("income without costs × days", "income_without_costs * counted_days"),
         ("income over limit × days", "income_over_limit * counted_days"),
+        # A rounding after the last factor can be meant for the result.
+        ("days × amount in whole dollars", "counted_days * amount_in_whole_dollars"),
         # No version of this rule is both of the printed numbers.
         ("days × 365 ÷ 366", "counted_days * days_in_this_year / 366"),
     ],
@@ -903,7 +915,7 @@ def test_the_engine_named_or_not_decides(ci, monkeypatch):
 def test_comments_in_the_formulas_pass(ci):
     payload = module(
         share="yearly_amount * counted_days / year_days  # as printed",
-        count="count_where(day_of_person, day_counted)  # each day",
+        count="# as defined\ncount_where(day_of_person, day_counted)  # each day",
     )
     assert ci(payload, cases()) == (set(), [])
 
@@ -915,15 +927,16 @@ def test_comments_in_the_formulas_pass(ci):
         ("share in a leap year", "yearly amount"),
         ("share as well as the bonus", "yearly amount"),
         ("share", "yearly amount less yearly offset"),
+        ("share", "yearly amount in whole dollars"),
     ],
 )
 def test_words_that_say_more_keep_the_clause_refused(ci, result, factor):
     clause = f"The {result} is {factor} × counted days ÷ 365."
     payload = module(clause=clause)
     test_cases = cases()
-    if "less" in factor:
+    if factor != "yearly amount":
         text = yaml.safe_dump([payload, test_cases], width=9999)
-        text = text.replace("yearly_amount", "yearly_amount_less_yearly_offset")
+        text = text.replace("yearly_amount", factor.replace(" ", "_"))
         payload, test_cases = yaml.safe_load(text)
     checks, failed = ci(payload, test_cases, f"{clause} {DEFINITION}")
     assert failed == []

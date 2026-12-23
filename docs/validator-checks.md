@@ -871,7 +871,7 @@ record of the same case. All of this must hold:
   amount × days ÷ 365." The signs can also be words, such as "multiplied by" and
   "divided by". A factor in words can't be a divisor. The words for the result and
   for a factor hold no condition and no operation, such as "only", "after" or
-  "less", and those for the result no rounding. A heading above the number of
+  "less", and no rounding. A heading above the number of
   a subsection, each on a line of its own, isn't part of the clause.
 - The rule for the amount is that product in every version, without `rounding`.
   Its name has the words for the result, apart from "amount", "for the year", "of a
@@ -893,6 +893,10 @@ What stays refused, even if it is right:
 - A clause with a condition, a limit, a rounding, a second amount, an explanation
   ("where A is ...") or any other words beside the product, such as a unit after
   the number. The letter x isn't read as a sign.
+- A factor whose words hold "from", "by", "to" or "with", as in "income from
+  employment". Such a word can also start an operation.
+- A result that is only called "the amount", and a name of the rule without the
+  words before the result, as in "a person's share" for `yearly_share`.
 - A file in which a test case has `tables`, or that uses YAML anchors. The engine's
   record of the whole file is then closed.
 
