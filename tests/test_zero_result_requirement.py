@@ -23,8 +23,8 @@ ONLY_IN_THE_CONDITION = [
     YEARS,
     "In the case of any month in which the net income is zero, the award is $500.",
     "If the base amount is zero, the award is $500.",
-    "If the tax is zero, then the award shall be $1,000.50;",
-    "(2) if the taxpayer’s adjusted gross income is zero, the monthly award is $0.50",
+    "If the tax is zero, then the award shall be $1,000.50.",
+    "(2) if the taxpayer’s adjusted gross income is zero, the monthly award is $0.50.",
 ]
 
 CAN_BE_THE_RESULT = [
@@ -48,18 +48,28 @@ CAN_BE_THE_RESULT = [
     "If the tax is zero, leave line 4 blank.",
     "If the tax is zero, this section shall not apply.",
     "In the case of any year in which the tax is zero, subsection (b) shall not apply.",
-    # Another part of the clause states the zero.
+    "If the tax is zero, the only award is $500.",
+    "If the tax is zero, the award denied is $500.",
+    "If the tax is zero, the trust gets none until income is $500.",
+    # Another part of the clause states the zero, or the clause goes on.
     "If the tax is zero, the award is $500, and the credit is zero.",
-    "If the tax is zero, the award is $500. The credit is zero for a trust.",
-    "If the tax is zero, the award is $500. A foreign trust gets no award.",
-    "A foreign trust gets no award. If the tax is zero, the award is $500.",
     "If the tax is zero, and the trust is a foreign trust, the award is $500.",
+    "If the tax is zero, the award is $500;",
+    "If the tax is zero, the award is $500,",
+    "If the tax is zero, the award is $500",
+    # A longer text. The check cuts most of them into sentences before it reads them.
+    "If the tax is zero, the award is $500. The credit is zero for a trust.",
+    "A foreign trust gets no award. If the tax is zero, the award is $500.",
+    "Years when award is zero In the case of any year in which the tax is zero, the"
+    " award is $500.",
     # No comma closes a condition, and its result can be the zero.
     "If the tax is zero the award is $500.",
     "If the trust files late the credit is zero, the award is $500.",
-    "If the trust files late credit is zero, the award is $500.",
-    "If the trusts file late credit is zero, the award is $500.",
-    "If the trust filed late credit is zero, the award is $500.",
+    "If the trust files credit is zero, the award is $500.",
+    "If the trusts file credit is zero, the award is $500.",
+    "If the trust filed credit is zero, the award is $500.",
+    "If the trust paid the fee late credit is zero, the award is $500.",
+    "If the trust paid too late credit is zero, the award is $500.",
     "If claimed late credit is zero, the award is $500.",
     "If paragraph (3) governs line 5 is zero, line 6 is $500.",
     "If the trust files late the credit is zero, subject to paragraph (2).",
@@ -70,60 +80,68 @@ CAN_BE_THE_RESULT = [
 
 @pytest.mark.parametrize("text", ONLY_IN_THE_CONDITION)
 def test_a_zero_in_the_condition_asks_for_a_changed_result(text):
-    assert sc._clause_effect_requirement(text) == "change"
+    assert sc._whole_clause_effect_requirement(text) == "change"
+    # A piece of a longer clause keeps its zero: the rest can hold another condition.
+    assert sc._source_exception_effect_requirement(text) == "zero"
 
 
 @pytest.mark.parametrize("text", CAN_BE_THE_RESULT)
 def test_any_other_zero_asks_for_a_zero(text):
-    assert sc._clause_effect_requirement(text) == "zero"
+    assert sc._whole_clause_effect_requirement(text) == "zero"
 
 
 @pytest.mark.parametrize(
     "word",
     "the any such this that a an its his her their your is are was were be been has"
     " have had do does did shall must may might can could will would should and or but"
-    " nor if when where unless except which who whom whose than as of for in under to"
-    " by from with without on at".split(),
+    " nor not no only if when where unless until except which who whom whose than as of"
+    " for in under to by from with without on at".split(),
 )
 def test_a_phrase_with_a_verb_or_a_joining_word_is_not_one_amount(word):
-    text = f"If the trust {word} late credit is zero, the award is $500."
-    assert sc._clause_effect_requirement(text) == "zero"
+    text = f"If the trust {word} credit is zero, the award is $500."
+    assert sc._whole_clause_effect_requirement(text) == "zero"
 
 
-def lacks_a_pair(text, formula, awards):
-    """Whether two cases, with a base amount of zero and without, leave a pair missing."""
+FACT = "base_amount_is_zero"
+AMOUNTS = dict(ordinary_award=100, special_award=500, extra=50, income_limit=50000)
+SPECIAL = f"if {FACT}: special_award else: ordinary_award"
+
+
+def lacks_a_pair(
+    text, formulas, cases, *, inputs=(FACT,), cite="us/statute/99/777/a", source=None
+):
+    """Whether the cases, each its facts and its results, leave a pair missing."""
 
     def rule(name, kind, formula, **more):
-        source = dict(corpus_citation_path="us/statute/99/777/a", excerpt=text)
-        atom = dict(path="versions[0].formula", kind="formula", source=source)
+        source_text = dict(corpus_citation_path=cite, excerpt=text)
+        atom = dict(path="versions[0].formula", kind="formula", source=source_text)
         return dict(
             name=name,
             kind=kind,
-            source="99 USC 777(a)",
+            source=source or "99 USC 777(a)",
             dtype="Money",
-            versions=[dict(formula=formula, effective_from="2020-01-01")],
+            versions=[dict(formula=str(formula), effective_from="2020-01-01")],
             metadata=dict(proof=dict(atoms=[atom])),
             **more,
         )
 
-    fact = "base_amount_is_zero"
     place = dict(entity="Person", period="Year")
     payload = {
         "format": "rulespec/v1",
-        "inputs": [dict(name=fact, dtype="Judgment", **place)],
-        "rules": [
-            rule("ordinary_award", "parameter", "100"),
-            rule("special_award", "parameter", "500"),
-            rule("award", "derived", formula, **place),
+        "inputs": [
+            dict(name=n, dtype="Judgment" if "_is_" in n else "Money", **place)
+            for n in inputs
         ],
+        "rules": [rule(n, "parameter", amount) for n, amount in AMOUNTS.items()]
+        + [rule(n, "derived", formula, **place) for n, formula in formulas.items()],
     }
     found = sc.analyze_complete_source_unit(
         json.dumps(payload),
         text,
-        corpus_citation_path="us/statute/99/777/a",
+        corpus_citation_path=cite,
         test_cases=[
-            dict(period="2021", input={fact: is_zero}, output=dict(award=award))
-            for is_zero, award in zip((True, False), awards)
+            dict(period="2021", input=dict(zip(inputs, facts)), output=results)
+            for facts, results in cases
         ],
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
@@ -135,7 +153,6 @@ def lacks_a_pair(text, formula, awards):
 
 AMOUNT = "The award is $100. If the base amount is zero, the award is $500."
 NO_AWARD = "The award is $100. If the base amount is zero, no award is allowed."
-SPECIAL = "if base_amount_is_zero: special_award else: ordinary_award"
 
 
 @pytest.mark.parametrize(
@@ -145,13 +162,8 @@ SPECIAL = "if base_amount_is_zero: special_award else: ordinary_award"
         # Wrong modules: the condition decides nothing.
         (AMOUNT, "ordinary_award", (100, 100), True),
         (AMOUNT, "special_award", (500, 500), True),
-        (
-            AMOUNT,
-            "if base_amount_is_zero: ordinary_award else: ordinary_award",
-            (100, 100),
-            True,
-        ),
-        (NO_AWARD, "if base_amount_is_zero: 0 else: ordinary_award", (0, 100), False),
+        (AMOUNT, f"if {FACT}: extra + extra else: ordinary_award", (100, 100), True),
+        (NO_AWARD, f"if {FACT}: 0 else: ordinary_award", (0, 100), False),
         # A wrong module: it pays an award where the law allows none.
         (NO_AWARD, SPECIAL, (500, 100), True),
     ],
@@ -159,4 +171,67 @@ SPECIAL = "if base_amount_is_zero: special_award else: ordinary_award"
 def test_the_pair_shows_the_result_that_the_clause_states(
     text, formula, awards, missing
 ):
-    assert lacks_a_pair(text, formula, awards) is missing
+    cases = [([fact], dict(award=x)) for fact, x in zip((True, False), awards)]
+    assert lacks_a_pair(text, dict(award=formula), cases) is missing
+
+
+@pytest.mark.parametrize("supplement,missing", [(0, False), (50, True)])
+def test_a_clause_that_goes_on_after_a_semicolon_keeps_its_zero(supplement, missing):
+    text = (
+        "The award is $100 and the supplement is $50. If the base amount is zero, the"
+        " award is $500; and the supplement is zero."
+    )
+    formulas = dict(award=SPECIAL, supplement="extra")
+    if not supplement:
+        formulas["supplement"] = f"if {FACT}: 0 else: extra"
+    cases = [
+        ([True], dict(award=500, supplement=supplement)),
+        ([False], dict(award=100, supplement=50)),
+    ]
+    assert lacks_a_pair(text, formulas, cases) is missing
+
+
+@pytest.mark.parametrize("above,missing", [(0, False), (500, True)])
+def test_a_condition_beside_the_form_keeps_its_zero(above, missing):
+    """The words that "unless" governs have the form. The whole clause doesn't."""
+    text = (
+        "If the tax liability is zero, the refund is $500 unless the household income"
+        " exceeds the income limit of $50,000."
+    )
+    low = "if tax_liability == 0: special_award else: 0"
+    formula = f"if household_income > income_limit: {above} else: {low}"
+    cases = [
+        ([0, 50001], dict(refund=above)),
+        ([0, 50000], dict(refund=500 if not above else 0)),
+        ([9, 50000], dict(refund=0)),
+    ]
+    if above:
+        formula = "if household_income > income_limit: special_award else: 0"
+    inputs = "tax_liability", "household_income"
+    assert lacks_a_pair(text, dict(refund=formula), cases, inputs=inputs) is missing
+
+
+def test_an_eased_clause_takes_no_pair_from_another():
+    """Two pairs serve three sentences. Only the second is excused without one."""
+    text = (
+        "The ordinary award is $100, but it is not payable if the income is nil. This"
+        " section is subject to clause 7 (Income) of Schedule 4. If the income is zero,"
+        " the award is $500."
+    )
+    fact = "income_is_zero"
+    formulas = dict(
+        ordinary=f"if {fact}: 0 else: ordinary_award",
+        award=f"if {fact}: special_award else: ordinary",
+    )
+    cases = [
+        ([True], dict(ordinary=0, award=500)),
+        ([False], dict(ordinary=100, award=100)),
+    ]
+    assert not lacks_a_pair(
+        text,
+        formulas,
+        cases,
+        inputs=[fact],
+        cite="nz/statute/act/public/2099/0999/section/17",
+        source="Example Act 2099, section 17",
+    )

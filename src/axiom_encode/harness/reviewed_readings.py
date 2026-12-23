@@ -25,7 +25,11 @@ EXTRA = {
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
 }
-PRINTED = r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+# A whole dollar amount: "$1.5 million" doesn't print $1.5.
+PRINTED = (
+    r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+    r"(?![\d,.]*\d|[\s-]*(?:hundred|thousand|million|billion|trillion)\b)"
+)
 
 
 def require(ok):
@@ -60,6 +64,24 @@ def result_span(row):
 
 def printed_amount(row):
     return Decimal(re.sub(r"[$,]", "", row["fixed_by"]["result"]))
+
+
+def names_only_the_fact(row):
+    """Whether each condition word of the phrase leads to the fact that a law fixes.
+
+    An entry sets aside every condition in its phrase. One such as "unless it is a
+    foreign trust" is for a pair of cases to show, so no phrase may hold it.
+    """
+    from . import source_completeness as sc
+
+    text = row["text"]
+    cues = sc._source_exception_or_applicability_matches(text)
+    ends = [cue.start() for cue in cues[1:]] + [len(text)]
+    for cue, end in zip(cues, ends):
+        said = re.split(r"[,;.:(—]", text[cue.end() : end])[0].lower().split()
+        if not any({w.lower() for w in g} <= set(said) for g in row["operand_words"]):
+            return False
+    return True
 
 
 def parse(raw):
@@ -141,6 +163,7 @@ def parse(raw):
                 )
             if result:
                 result_span(row)
+                require(names_only_the_fact(row))
     return tuple(entries.values())
 
 
@@ -308,6 +331,27 @@ def replacement(law, rules, cases):
     return True
 
 
+def places(row, text, cite, excerpt):
+    """Where a quote stands in the entry's source, whatever its spaces."""
+    pattern = r"\s+".join(map(re.escape, excerpt.split()))
+    if not pattern or cite.strip("/").lower() != row["citation_path"].lower():
+        return []
+    return [m.span() for m in re.finditer(pattern, text)]
+
+
+def quoting(row, text, rules):
+    """The rules that quote words of the phrase, alone or with other text."""
+    from . import source_completeness as sc
+
+    start, end = span(row)
+    return {
+        name
+        for name, rule in rules.items()
+        for quote in sc._rule_source_excerpts(rule)
+        if any(a < end and start < b for a, b in places(row, text, *quote))
+    }
+
+
 def stated_amounts(row, text, payload):
     """Parameters that hold, in every version, the amount that an entry points to.
 
@@ -317,10 +361,8 @@ def stated_amounts(row, text, payload):
     start, end = result_span(row)
 
     def prints(source):
-        excerpt = r"\s+".join(map(re.escape, source.get("excerpt", "").split()))
-        return source.get("corpus_citation_path") == row["citation_path"] and any(
-            m.start() <= start and end <= m.end() for m in re.finditer(excerpt, text)
-        )
+        quote = source.get("corpus_citation_path", ""), source.get("excerpt", "")
+        return any(a <= start and end <= b for a, b in places(row, text, *quote))
 
     return {
         rule["name"]: rule
@@ -337,18 +379,22 @@ def stated_amounts(row, text, payload):
     }
 
 
-def uses(name, rules):
-    """Every name in a rule's formulas, and in those of the rules it reads."""
-    todo, found = {name}, set()
+def reads_the_fact(row, owners, amounts, rules):
+    """Whether a covering rule reads the fixed fact, or the amount that it sets aside.
+
+    The rules here include parameters: one of them can pass such an amount on.
+    """
+    todo, seen = set(owners), set()
     while todo:
-        read = {
-            n
-            for v in rules[todo.pop()]["versions"]
-            for n in re.findall(r"[^\W\d]\w*", str(v.get("formula")))
-        }
-        todo |= (read & rules.keys()) - found
-        found |= read
-    return found
+        name = todo.pop()
+        seen.add(name)
+        for version in rules[name].get("versions") or ():
+            read = set(re.findall(r"[^\W\d]\w*", str(version.get("formula"))))
+            read -= amounts.keys() | owners.keys()
+            if any(fits(n, row["operand_words"]) for n in read):
+                return True
+            todo |= (read & rules.keys()) - seen
+    return False
 
 
 def rests_on(amounts, name, rules, evidence, env, held):
@@ -398,18 +444,8 @@ def witness(
     if law and not replacement(law, owners, cases):
         return False
     if amounts is not None:
-        # The law fixes the fact, so no covering rule reads it, nor the amount that
-        # another fact would give. Each one for an amount rests on the stated one.
-        kinds = {rule["dtype"] for rule in amounts.values()}
-        if any(
-            fits(n, row["operand_words"])
-            for name in owners
-            for n in uses(name, rules) - amounts.keys() - owners.keys()
-        ):
-            return False
-        owners = {n: rule for n, rule in owners.items() if rule["dtype"] in kinds}
-        if not owners:
-            return False
+        # Each covering rule for money rests on the stated amount.
+        owners = {n: r for n, r in owners.items() if r.get("dtype") == "Money"}
     for name in owners:
         evidence = []
         held = set(elsewhere)
@@ -588,8 +624,6 @@ def evaluate(
             totals = here & cites(siblings.__contains__)
             unplaced = paths.keys() - here
             if "fixed_by" in row:
-                # Its demands bind each rule of the clause. One that cites a part of
-                # the clause alone must not escape them.
                 owners = here
         elif not any(
             b.start <= span(row)[0] < b.end
@@ -598,16 +632,33 @@ def evaluate(
             # Words before the first child belong to the unit itself, as the
             # pair check reads them. A deferred child still has no owner here.
             owners = {n for n in paths if () in paths[n]}
+            if "fixed_by" in row:
+                owners = {n for n in paths if paths[n]}
+        quoted = quoting(row, text, rules) if "fixed_by" in row else set()
+        # The demands for a fixed fact bind each rule of the clause: one that cites
+        # only a part of it, and one that quotes it with other text, must not escape.
+        owners = set(owners) | quoted
         inputs = {
             i["name"]
             for i in payload.get("inputs", [])
             if isinstance(i, dict) and i.get("name")
         }
         try:
+            covering = {n: rules[n] for n in owners}
+            read = with_exports(sc, rules, bindings, inputs)
+            amounts = None
+            if "fixed_by" in row:
+                amounts = stated_amounts(row, text, payload)
+                named = {rule["name"]: rule for rule in payload["rules"]}
+                require(
+                    amounts
+                    and any(rules[n].get("dtype") == "Money" for n in quoted)
+                    and not reads_the_fact(row, covering, amounts, named | read)
+                )
             if witness(
                 row,
-                {n: rules[n] for n in owners},
-                with_exports(sc, rules, bindings, inputs),
+                covering,
+                read,
                 [c for c in cases or [] if isinstance(c, dict)],
                 inputs,
                 env,
@@ -615,7 +666,7 @@ def evaluate(
                 - set(owners),
                 totals,
                 unplaced,
-                stated_amounts(row, text, payload) if "fixed_by" in row else None,
+                amounts,
             ):
                 accepted.append(row)
                 continue

@@ -931,6 +931,11 @@ def total_of_a_covering_rule(payload, cases):
         case["output"].update(half_base_amount=2075, total=4150)
 
 
+def relation_of_the_clause(payload, cases):
+    add_rule("other > 0", name="members", kind="derived_relation")(payload, cases)
+    del payload["rules"][-1]["dtype"]
+
+
 def parameter_named_for_the_fact(payload, cases):
     payload["rules"][STATED]["name"] = "award_for_zero_base_amount"
     first_version(AWARD, formula="award_for_zero_base_amount + net_cost")(
@@ -993,6 +998,7 @@ def later_amount(payload, cases):
         # A second rule for the clause doesn't use the amount.
         (add_rule("net_cost", name="second_award"), False),
         (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), True),
+        (relation_of_the_clause, True),
         (total_of_a_covering_rule, True),
         (lambda p, c: p["rules"][AWARD].update(dtype="Decimal"), False),
         # The assertion disagrees with the module.
@@ -1069,47 +1075,74 @@ def one_case(**output):
     return [dict(period="2021", input=values, output=output)]
 
 
+ITEMS = ", computed\u2014\n\n(1) without the fee; and\n\n(2) before tax."
+NESTED = f"(a) An award is paid.\n\n(b) {FIXED}{ITEMS}"
+
+
 @pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
 @pytest.mark.parametrize(
-    "place,quotes",
-    # Item (1), a quote of it under the whole unit, and a label that the text lacks.
-    [("(b)(1)", ["without the fee"]), ("", ["without the fee"]), ("(b)(3)", [])],
+    "text,place,quote",
+    [
+        # Item (1), a quote of it under the whole unit, and a label the text lacks.
+        (NESTED, "(b)(1)", "without the fee"),
+        (NESTED, "", "without the fee"),
+        (NESTED, "(b)(3)", None),
+        # The clause with other text around it.
+        (NESTED, "", NESTED),
+        (NESTED, "(a)", f"An award is paid.\n\n(b) {FIXED}"),
+        # Here the clause is the unit's own first words.
+        (FIXED + ITEMS, "(1)", "without the fee"),
+        (FIXED + ITEMS, "(3)", None),
+    ],
 )
 def test_a_fixed_fact_binds_each_rule_of_the_clause(
-    monkeypatch, place, quotes, formula, passes
+    monkeypatch, text, place, quote, formula, passes
 ):
-    """A second rule cites only a part of the clause, and may ignore its amount."""
+    """A second rule cites a part of the clause, or more. It may ignore the amount."""
     _text, rule, payload = two_items("")
-    lead = FIXED + ", computed\u2014"
-    text = (
-        f"(a) An award is paid.\n\n(b) {lead}\n\n(1) without the fee; and\n\n"
-        "(2) before tax."
-    )
-    nested = sc.recognize_source_structure(text, corpus_citation_path=CITE)
-    assert ("b", "1") in [branch.path for branch in nested]
+    paths = [
+        b.path for b in sc.recognize_source_structure(text, corpus_citation_path=CITE)
+    ]
+    assert (("b", "1") if text == NESTED else ("1",)) in paths
+    home = "(b)" if text == NESTED else ""
     payload["rules"] = [
         under_the_law(
-            rule("stated_award", "4150", "(b)", lead) | {"kind": "parameter"}
+            rule("stated_award", "4150", home, FIXED) | {"kind": "parameter"}
         ),
-        under_the_law(rule("award", "stated_award", "(b)", lead)),
-        under_the_law(rule("final_award", formula, place, *quotes)),
+        under_the_law(rule("award", "stated_award", home, FIXED)),
+        under_the_law(rule("final_award", formula, place, quote)),
     ]
     cases = one_case(award=4150, final_award=4150 if passes else 7)
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
     assert asks_for_a_pair(found) is not passes
 
 
+@pytest.mark.parametrize("quote,passes", [(FIXED, True), ("(2) before tax.", False)])
+def test_a_fixed_fact_needs_a_rule_that_quotes_it(monkeypatch, quote, passes):
+    """A rule for item (2) uses the amount. No rule says what the clause itself gives."""
+    _text, rule, payload = two_items("")
+    payload["rules"] = [
+        under_the_law(
+            rule("stated_award", "4150", "(b)", FIXED) | {"kind": "parameter"}
+        ),
+        under_the_law(rule("award", "stated_award", "(b)(2)", quote)),
+    ]
+    found = findings(
+        monkeypatch, NESTED, payload, one_case(award=4150), entry(NESTED, FIXED)
+    )
+    assert asks_for_a_pair(found) is not passes
+
+
 @pytest.mark.parametrize("kind,passes", [("parameter", True), ("derived", False)])
 def test_a_fixed_fact_needs_a_parameter_for_its_amount(monkeypatch, kind, passes):
-    """Clause (a) prints the same amount. A derived rule for it isn't the parameter."""
-    _text, rule, payload = two_items("")
-    text = f"(a) In May the award is $4,150.\n\n(b) {FIXED}."
-    amount = rule("may_award", "4150", "(a)", "the award is $4,150")
+    """A derived rule isn't the parameter, whatever its dtype."""
+    text, rule, payload = two_items(FIXED)
+    amount = rule("stated_award", "4150", "(1)(A)", FIXED)
     payload["rules"] = [
-        under_the_law(amount | {"kind": kind}),
-        under_the_law(rule("award", "may_award", "(b)", FIXED)),
+        under_the_law(amount | {"kind": kind, "dtype": "Decimal"}),
+        under_the_law(rule("award", "stated_award", "(1)(A)", FIXED)),
     ]
-    cases = one_case(award=4150, may_award=4150)
+    cases = one_case(award=4150, stated_award=4150)
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
     assert asks_for_a_pair(found) is not passes
 
@@ -1142,6 +1175,20 @@ def test_a_helper_can_t_bring_in_the_ordinary_amount(monkeypatch):
     assert "Read no value matching base amount" in str(found)
 
 
+def test_a_parameter_can_t_pass_on_the_ordinary_amount(monkeypatch):
+    text, payload, cases = fixed_unit("stated_award + net_cost + extra", (6150, 6160))
+    for name, formula in (
+        ("ordinary_base_amount", "2000"),
+        ("extra", "ordinary_base_amount"),
+    ):
+        add_rule(formula, name=name, kind="parameter", source="Unrelated", metadata={})(
+            payload, cases
+        )
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found)
+    assert "Read no value matching base amount" in str(found)
+
+
 def test_a_fixed_fact_with_no_last_date(monkeypatch):
     text, payload, cases = fixed_unit()
     for rule in payload["rules"]:
@@ -1165,3 +1212,48 @@ def test_the_source_prints_the_result_once():
     row |= dict(text=zero, fixed_by=FIX | {"result": "$0"})
     with pytest.raises(ValueError):
         rr.parse(json.dumps(row))
+
+
+def fixed_row(text, **law):
+    row = entry(FIXED, FIXED)
+    return json.dumps(
+        row
+        | dict(text=text, source_text_sha256=rr.text_sha256(text))
+        | dict(fixed_by=FIX | law)
+    )
+
+
+def test_a_fixed_phrase_may_name_the_fact_twice():
+    text = "Years when base amount is zero " + FIXED
+    assert rr.parse(fixed_row(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "If the base amount is zero, a trust gets, unless it is foreign, $4,150",
+        "If the base amount is zero, a trust gets, except when foreign, $4,150",
+        "If the base amount is zero and if the trust is foreign, the award is $4,150",
+        "If the trust is foreign when the base amount is zero, the award is $4,150",
+        "If the trust is foreign, and the base amount is zero, the award is $4,150",
+    ],
+)
+def test_a_fixed_phrase_holds_no_other_condition(text):
+    """A pair of cases can show the other condition, so an entry can't drop it."""
+    with pytest.raises(ValueError):
+        rr.parse(fixed_row(text))
+
+
+@pytest.mark.parametrize(
+    "printed,result",
+    [
+        ("$1.5 million", "$1.5"),
+        ("$1.5-million", "$1.5"),
+        ("$1.5 million", "$1"),
+        ("$4,150,000", "$4,150"),
+        ("25 percent", "25"),
+    ],
+)
+def test_a_fixed_result_is_a_whole_dollar_amount(printed, result):
+    with pytest.raises(ValueError):
+        rr.parse(fixed_row(FIXED.replace("$4,150", printed), result=result))

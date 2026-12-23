@@ -50,30 +50,40 @@ rules that cite the unit. One covering rule is enough.
   the output should be without the facts: a module that only adds the fact, and
   never tests it, passes.
 * `fixed_by_law` replaces the condition pair where a law fixes the condition for
-  every year that a module covers, so that no such pair can exist. The phrase
-  must hold the condition, a heading above it that has a condition word, and the
-  printed result. Add `fixed_by` with `citation_path`, `excerpt`, `from` and `to`
-  as above, and `result`: an amount above zero, as the phrase prints it, such as
-  `$4,150`. Here `operand_words` name the fixed fact and the amount that the
-  clause sets aside. A rule that cites only a part of the clause covers the
-  phrase too. Three demands take the place of the pair:
-  * Every version of a rule that covers the phrase starts and ends inside the
-    dates and quotes the fixing law in a formula proof. The periods of its
-    assertions fit too. A version needs an end only if `to` has a date.
+  every year that a module covers, so that no such pair can exist. The phrase must
+  hold the condition, a heading above it that has a condition word, and the printed
+  result, all in one clause as the check splits the text. Each condition word in it
+  must lead to the fixed fact. Cases can show any other condition, such as "unless it
+  is a foreign trust", so an entry that holds one is refused. Add `fixed_by` with
+  `citation_path`, `excerpt`, `from` and `to` as above, and `result`: the whole
+  dollar amount that the phrase prints, above zero, such as `$4,150`. Here
+  `operand_words` name the fixed fact and the amount that the clause sets aside.
+  Three demands take the place of the pair. They bind each rule of the clause: a rule
+  that cites the clause or a part of it, or that quotes any words of the phrase.
+  * Every version of such a rule starts and ends inside the dates and quotes the
+    fixing law in a formula proof. The periods of its assertions start inside them
+    too. A version needs an end only if `to` has a date.
   * A parameter holds the printed amount in each of its versions. It quotes the
     words that print the amount, and the fixing law, and fits the dates.
-  * Each version of a covering rule with the parameter's `dtype` has a case whose
-    output moves one way when that amount is halved and the other way when it is
-    doubled. At least one rule covers the phrase with that `dtype`. No covering
-    rule reads a name that matches `operand_words`, directly or through local
-    rules, except that parameter and other covering rules.
+  * Each version of such a rule with the `dtype` `Money` has a case whose output moves
+    one way when that amount is halved and the other way when it is doubled. At least
+    one of these rules quotes words of the phrase. No rule of the clause reads a name
+    that matches `operand_words`, directly or through local rules and parameters,
+    except that parameter and other rules of the clause.
 
   It doesn't examine whether the law fixes the fact for everyone and every year
-  between the dates, whether the printed amount is still the law, whom a rule
-  gives it to, or what else a rule does with it, such as adding it where the
-  clause puts it in place of another amount. A rule that reads the fact under a
-  name that `operand_words` don't match can use the amount the wrong way round,
-  and passes.
+  between the dates, whether the printed amount is still the law, or whom and in which
+  years a rule gives it to. Nor does it examine what else a rule does with the amount,
+  such as adding it where the clause puts it in place of another, whether the rule that
+  pays reads the rule of the clause, or a rule for an amount with another `dtype`. A
+  rule that reads the fact under a name that `operand_words` don't match can use the
+  amount the wrong way round, and passes.
+
+  Some right modules keep the demand for a pair: one with a rule for an item of the
+  clause that has an amount of its own, or with a version of a rule of the clause from
+  before the dates. So does each module where the heading with the condition word ends
+  with a period, or stands on a line of its own above a numbered item, because the
+  check reads such a heading as a clause of its own.
 
 The operand must do its work in the clause that names it. In all five readings,
 a rule that cites another clause, and nothing in this one, keeps its value while

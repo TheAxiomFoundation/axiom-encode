@@ -789,16 +789,22 @@ yet.
 
 A pair asks for a result of zero, marked `[zero]`, where a clause says that something
 "is zero", "equals zero" or "becomes zero". One form of clause says so only in its
-condition, and asks for a changed result, as other conditions do: "in the case of any
-year in which the base amount is zero, the award is $500", or the same with "if the
-base amount is zero". The whole clause must have this form, and a heading such as
-"Years when base amount is zero" may stand above it. The words before "is zero" name
-one amount, a comma closes the condition, and the result is a printed dollar amount
-above zero, or the words "shall be applied by substituting" with such an amount. In
-every other clause the demand for a zero stays, because its result can be a zero in
-other words: "if the base amount is zero, no award is allowed". So the check still
-asks for a zero in some clauses whose result is none, such as "if the base amount is
-zero, the award is the normal cost".
+condition, and its pair asks for a changed result, in either direction: "If the base
+amount is zero, the award is $500." The condition may also read "In the case of any
+year in which the base amount is zero,". Then only the "when" of a heading in the same
+clause, such as "Years when base amount is zero", makes the check ask for a pair. The
+whole clause must have this form up to its full stop. Up to three words name each
+amount, a heading names the same amount as the condition, and the result is a printed
+dollar amount above zero, or a provision that "shall be applied by substituting" such
+an amount. In every other clause the demand for a zero stays, because its result can be
+a zero in other words: "if the base amount is zero, no award is allowed". So the check
+still asks for a zero in some clauses whose result is none, such as "if the base amount
+is zero, the award is the normal cost".
+
+The check reads that clause alone. It doesn't work out that a printed amount takes an
+award down to zero, and it asks nothing for a next sentence such as "In that case no
+supplement is allowed". The condition needs a yes-or-no input or rule: a formula that
+compares the amount itself with zero is still refused.
 
 Some conditions can't have a pair, because a law fixes them for every year that the
 module covers. The [`fixed_by_law`](reviewed-readings.md) reading is for those.
