@@ -962,21 +962,42 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
-**A clause that only names a tax form.** In the protection marking "Protected B
-when completed", "when" is about the paper. The clause at the top of such a form
-asks for no pair of cases and no output when all of it is the title, the marking
-and "Use this form to calculate the ... credit." (or "the amount"). The foot of
-the page before, such as "T2209 E (25) Page 2 of 5", may stand in the title's
-place. The sentence may add the year of the title or the foot and "you can deduct
-from" the federal or the income tax, and must end with a full stop. The check
-knows the words of such a clause from a short list, wherever the clause stands.
-Any other word keeps the demand: "for residents of Ontario", "if you were
-married", another year, a list after a colon. So does a marking with no such
-sentence, though it states no condition. A pair of cases that had been counted
-for the clause is free for a condition that it fits. What a reader loses: the
-demand also refused a module that leaves out a condition with no condition word.
-"Only residents of Ontario can claim it." in a sentence of its own asks for no
-pair, with or without a marking on the form.
+## The heading of a tax form
+
+In the marking "Protected B when completed" on a form of the Canada Revenue
+Agency, "when" is about the paper. A clause asks for no pair of cases
+(`complete-source-unit:tests/exception-pair-missing`) when all of it is:
+
+- the form's title, such as "CRA Form T2036 2025 Provincial or Territorial Foreign
+  Tax Credit", or the foot of the page before, such as "T2209 E (25) Page 2 of 5",
+- the marking "Protected A", "B" or "C" "when completed", with or without the title
+  again, and
+- "Use this form to calculate the ... credit." or "the amount". The sentence may add
+  the year of the title or foot, and "you can deduct from your federal tax" or "from
+  the income tax payable to the province or territory you resided in at the end of
+  the tax year".
+
+The words come from a short list, `_FORM_PURPOSE_CLAUSE` in
+`harness/source_completeness.py`. Any other word keeps the demand, such as "for
+residents of Ontario", "if you were married" or another year. So does text that goes
+on after the full stop, such as "(a) ..." or "(for residents of Ontario only)". The
+clause still asks for an output
+(`complete-source-unit:formula-output/control-without-output`), because it says that
+the form calculates a credit. In this repository, forms T2036 and T2209 have such a
+clause.
+
+Limits:
+
+- A marking without such a sentence isn't read here. On form TD1 it still asks for a
+  pair, although it states no condition.
+- No check asks what a module does with "the province or territory you resided in at
+  the end of the tax year" in this clause.
+- The demand was false, but it also refused some wrong modules by accident. They pass
+  now, as on a form without a marking. One kind leaves out something that no check
+  reads as a condition, such as "Only residents of Ontario can claim it." or
+  "whichever amount is less", in a sentence below the clause. The other applies a
+  condition to only one of two outputs: its one pair of cases for that condition had
+  been counted for the heading.
 
 ## Keys the rules engine does not read
 
