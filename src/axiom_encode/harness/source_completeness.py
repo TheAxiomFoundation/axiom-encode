@@ -37078,14 +37078,15 @@ _MARKED_CLAUSE_OPERATIONS = {
 # refuse, so it also takes "the reduced amount" and "over 52 weeks". Words that
 # aren't on it leave the second reading open. Two words often have another
 # sense. "Less" counts except in "less than" and "less ... than" (but "40 less
-# than x" counts), "or less", "no less", "not less" and "if less", and before a
-# stop. "Over" counts except in "or over" and "and over". An adjective that only
-# names an amount ("total instalments", "average cost") doesn't count. A cap or a
-# floor counts ("must not be more than", "not less than"), because nothing could
-# tell a formula that leaves it out. The gaps after "take" and "extent" end at
-# the next such word, so a long text costs one pass. The last two lines take
-# signs that `_formula_operation_kinds` doesn't read: "Σ", the letter x after a
-# number ("40 x the levy"), and a minus sign without a space on both sides.
+# than x" counts), "or less" (but "80% or less of x" counts), "no less", "not
+# less" and "if less", and before a stop. "Over" counts except in "or over" and
+# "and over". An adjective that only names an amount ("total instalments",
+# "average cost") doesn't count. A cap or a floor counts ("must not be more
+# than", "not less than"), because nothing could tell a formula that leaves it
+# out. The gaps after "take" and "extent" end at the next such word, so a long
+# text costs one pass. The last two lines take signs that
+# `_formula_operation_kinds` doesn't read: "Σ", the letter x after a number ("40
+# x the levy"), and a minus sign without a space on both sides.
 _UNREAD_OPERATION = re.compile(
     r"""
     \b(?:
@@ -37112,7 +37113,8 @@ _UNREAD_OPERATION = re.compile(
       |include\s+(?:the|an?|any)\s+(?:amount|value|change))
     | remov(?:e[sd]?|ing) | eliminat(?:e[sd]?|ing)
     | difference(?!\s+between\b) | differences | differential | remainder
-    | excess\s+of | amounts?\b[^.;]{0,120}\bby\s+which | surplus\b[^.;]{0,60}\babove
+    | excess\s+of | amounts?\s+by\s+which | amounts?\b[^.;]{0,120}\bby\s+which
+    | surplus\b[^.;]{0,60}\babove
     | amounts?\s+of\s+(?:the|an|any|that)\s+(?:excess|deficiency|shortfall|surplus)
     | extent\b(?:(?!\bextent\b)(?:[^.;\n]|\.(?=\d)))*
       \b(?:exceed\w*|(?:more|less|greater)\s+than)
@@ -37158,6 +37160,7 @@ _UNREAD_OPERATION = re.compile(
     | to\s+the\s+extent\s+of\s+(?:the|an)\s+amount
     | (?:amount\s+is|treated\s+as(?:\s+if\s+it\s+were)?)\s+(?:zero|nil)
     )\b
+    | \d\s*(?:%|per\s*cent)\s+or\s+(?:less|more)\s+of\b
     | Σ | \d\s*x\s+(?=[\w(])
     | (?<!\s)− | −(?!\s) | (?<!\d)–(?=\$?\.?\d) | (?<=[\s(])-(?=\$?\.?\d)
     """,

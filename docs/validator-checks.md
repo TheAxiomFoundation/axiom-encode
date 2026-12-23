@@ -829,11 +829,11 @@ four ways:
   the clause keeps its second reading. The list prefers to refuse, so it also
   takes "the reduced amount", "over 52 weeks" and "not more than 12 months
   after". "Less" counts except in "less than" and "less ... than" (but "40 less
-  than the levy" counts), "or less", "no less", "not less" and "if less", and
-  before a stop. "Over" counts except in "or over" and "and over". An adjective
-  that only names an amount ("total instalments", "average cost") doesn't count,
-  and neither does "at least" before a share or a count ("at least 35% of the
-  care").
+  than the levy" counts), "or less" (but "80% or less of the levy" counts), "no
+  less", "not less" and "if less", and before a stop. "Over" counts except in "or
+  over" and "and over". An adjective that only names an amount ("total
+  instalments", "average cost") doesn't count, and neither does "at least" before
+  a share or a count ("at least 35% of the care").
 - A clause that divides by a number the check can't place or read whole has no
   second reading either. The number must directly follow the first "by" after
   "dividing" (not so in "dividing the levy by the weeks and reducing the result
