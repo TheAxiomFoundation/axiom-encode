@@ -14,7 +14,6 @@ Every other clause is read as before.
 """
 
 import re
-import textwrap
 from collections import Counter
 
 from . import source_completeness as sc
@@ -28,7 +27,7 @@ _AS_IF_END = re.compile(
     r"[,;:]|\.(?:\s|$)|\b(?:if(?!\s+any\))|unless|when|provided|except)\b", re.I
 )
 # "Item 1(ba) or (c) of Schedule 9", "Part 1 of Schedule 4".
-_UNIT = r"(?:item|clause|subclause|section|regulation|part|schedule)s?\s+"
+_UNIT = r"(?:item|clause|part|schedule)s?\s+"
 _LABEL = r"(?:\d[\w()]*|\(\w+\))"
 _PLACE = rf"{_UNIT}{_LABEL}(?:\s+(?:(?:and|or)\s+(?:{_UNIT})?|of\s+{_UNIT}){_LABEL})*"
 # "Income Test 3", "section 5".
@@ -127,7 +126,6 @@ def _names(name, test):
 
 def _given_for(fact, formula):
     """What the formula gives where an "if" asks for the fact alone and finds it."""
-    formula = textwrap.dedent(formula).strip()
     node = sc._first_formula_branch_node(formula)
     if node is None:
         return None
@@ -139,7 +137,6 @@ def _given_for(fact, formula):
 
 def _always_reads(test, formula, rules, seen=()):
     """Every result of the formula reads the test's name, if need be through a rule."""
-    formula = textwrap.dedent(formula).strip()
     node = sc._first_formula_branch_node(formula)
     if node is not None:
         rest = formula[: node.start] + formula[node.end :]

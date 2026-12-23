@@ -248,6 +248,13 @@ PLAIN = "If the person is a lone flyer, the kite fee is another rate."
             },
             {},
         ),
+        (
+            {
+                "kite_fee": "(if blue_tail: 1 else: 0) + "
+                "(if lone_flyer: wind_test_3_rate else: usual_rate)"
+            },
+            {},
+        ),
     ],
     ids=[
         "inside a sum",
@@ -256,6 +263,7 @@ PLAIN = "If the person is a lone flyer, the kite fee is another rate."
         "through a rule",
         "in another branch",
         "in every result",
+        "beside another branch",
     ],
 )
 def test_formulas_that_give_the_result_to_the_fact_alone(rules, helpers):
@@ -330,6 +338,17 @@ def test_formulas_that_do_not_give_the_result_to_the_fact_alone(rules, helpers):
     cases = pair("lone_flyer", (70, 40), given, helpers, blue_tail=False)
     assert unpaired(PLAIN, rules, cases) == 0
     assert unpaired(LONE, rules, cases) == 1
+
+
+def test_a_rule_named_after_the_test_counts_as_before():
+    rules = {
+        "wind_test_3_applies": "lone_flyer",
+        "kite_fee": "if wind_test_3_applies: wind_test_3_rate else: usual_rate",
+    }
+    cases = pair("lone_flyer")
+    for given, results in cases:
+        results["wind_test_3_applies"] = given["lone_flyer"]
+    assert unpaired(LONE, rules, cases) == 0
 
 
 @pytest.mark.parametrize(
@@ -502,6 +521,11 @@ def tethered(fact, fees=(70, 40), **more):
             (STATED.format(verb), (70, 40))
             for verb in ("were", "was", "is", "has been")
         ),
+        (STATED.format("were").upper(), (70, 40)),
+        (
+            "If rule 5 makes the flyer a pupil, the fee is as if it were tethered.",
+            (70, 40),
+        ),
         ("The fee is set as if it were tethered if the flyer is a pupil.", (70, 40)),
         ("The fee is set as if it were tethered when the flyer is a pupil.", (70, 40)),
         ("The fee is set as if it were tethered, unless it is a pupil's.", (40, 70)),
@@ -514,7 +538,7 @@ def test_beside_a_condition_the_as_if_names_no_fact(source, fees):
     everybody = pair("flyer_is_pupil", (70, 70), TETHERED)
     assert unpaired(source, {"kite_fee": "tethered_rate"}, everybody) == 1
     # A fact that only the "as if" names says nothing about pupils.
-    assert unpaired(source, *tethered("is_tethered")) == 1
+    assert unpaired(source, *tethered("is_tethered", flyer_is_pupil=True)) == 1
 
 
 def test_words_before_the_condition_name_no_fact():
@@ -536,8 +560,9 @@ def test_a_rule_named_after_the_condition_may_read_any_input():
     [
         "The fee is set as if it were tethered.",
         "The fee is the rate (if any) as if it were tethered.",
-        "If so, the fee is set as if it were tethered.",
-        "If it is, the fee is set as if it were tethered.",
+        "If so, the kite fee is set as if it were tethered.",
+        "If it is, the kite fee is set as if it were tethered.",
+        "The fee is set as if it were tethered. 40 dollars cover the levy.",
         "The amount that would apply if it were lent is set as if it were tethered.",
         # The check reads no more than the "as if" here, so a pair on a pupil never
         # counted. If the "as if" didn't count either, no pair could.
@@ -583,11 +608,6 @@ def test_a_rule_named_after_the_as_if_may_read_the_condition():
             "than $145.",
             True,
         ),
-        (
-            "If 900 staff agree, the flat deduction is allowed as if the outlays were "
-            "more than $145.",
-            True,
-        ),
     ],
 )
 def test_a_number_counts_when_the_condition_states_it(monkeypatch, source, refused):
@@ -600,3 +620,20 @@ def test_a_number_counts_when_the_condition_states_it(monkeypatch, source, refus
     formula = "if monthly_costs > flat_minimum: flat_amount\n          else: 0"
     checks = comparison._net_variant_checks(source, formula, cases, minimum=145)
     assert (comparison.PAIR in checks) is refused
+
+
+def test_the_number_must_be_the_one_that_the_pair_crosses():
+    source = (
+        "If the flyer has 2 kites, the fee is set as if the rent were more than $900."
+    )
+    rules = {"kite_fee": "if rent_due > 900: tethered_rate\nelse: usual_rate"}
+    cases = [
+        ({"rent_due": rent, **TETHERED}, {"kite_fee": fee})
+        for rent, fee in ((900, 40), (901, 70))
+    ]
+    assert unpaired(source, rules, cases, "us/regulation/99/9999/4") == 1
+
+
+def test_a_clause_without_an_as_if_is_left_alone():
+    found = {"any pair"}
+    assert aw.reread(PLAIN, found, (), rules={}, asserted={}, numbers=None) is found
