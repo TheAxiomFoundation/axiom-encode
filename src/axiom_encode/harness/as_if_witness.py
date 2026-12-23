@@ -184,8 +184,14 @@ def _gives_the_result(witness, who, test, rules, cases):
     ):
         return False
     # The two cases of a pair have one period, so one formula.
-    case = next(case for case in cases if id(case) in witness.case_pair_identity)
-    formula = sc._source_exception_formula_text_for_case(rules[witness.rule_name], case)
+    formula = next(
+        (
+            sc._rule_formula_text_for_case(rules[witness.rule_name], case)
+            for case in cases
+            if id(case) in witness.case_pair_identity
+        ),
+        "",
+    )
     given = _given_for(fact, formula)
     if given is None or not _always_reads(test, given, rules):
         return False
