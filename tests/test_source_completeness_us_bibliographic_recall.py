@@ -574,7 +574,11 @@ def test_source_and_unrepresented_views_share_one_locator_decision(monkeypatch):
     # source view filters. One shared decision keeps main's covered count.
     from axiom_encode.harness import worksheet_operation_evidence as evidence
 
-    source = "Pub. L. 111-226 applies. The cap is $226 and 226,000 households."
+    # The closed Public Law rule does not read the page of the Statutes.
+    source = (
+        "Repealed. Pub. L. 111-226 , Aug. 10, 2010 , 124 Stat. 226. "
+        "The cap is $226 and 226,000 households."
+    )
     start = source.index("$226") + 1
     monkeypatch.setattr(
         evidence,
@@ -679,7 +683,11 @@ def test_one_inconsistent_view_makes_both_views_keep_main_inventory(monkeypatch)
     # locator numbers, so both counts are main's.
     from axiom_encode.harness import worksheet_operation_evidence as evidence
 
-    source = "Pub. L. 111-226 applies. The cap is $226 and 226,000 households."
+    # The closed Public Law rule does not read the page of the Statutes.
+    source = (
+        "Repealed. Pub. L. 111-226 , Aug. 10, 2010 , 124 Stat. 226. "
+        "The cap is $226 and 226,000 households."
+    )
     start = source.index("$226") + 1
     monkeypatch.setattr(
         evidence,
