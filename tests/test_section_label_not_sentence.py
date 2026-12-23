@@ -62,15 +62,17 @@ def sentences(source: str, citation: str) -> list[str]:
         "s 124ZG",
         "s 91FA",
         # At the end of a line, before a capital and after an abbreviation.
-        "Relationship with section 80KW\n5\nThe levy is due.",
-        "The levy follows section 80KW Kites Act 1994.",
-        "The levy follows s. 80KW and ss. 80KA, 80KB or 80KC Kites Act 1994.",
+        "Relationship with section 80KW\nThe levy is due.",
+        "The levy follows section\u00a080KW Kites Act 1994.",
+        "The levy follows sections 80KW Kites Act 1994 and 5 Levies Act 1990.",
+        "The levy follows s. 80KW Kites Act 1994 and ss. 80KA, 80KB or 80KC.",
         # Inside a sentence, after another word or in a list.
         "The levy is the levy in clauses 1 to 6AA for the season.",
         "The levy follows sections 80KA , 80KB , and 80KC\nof that Act.",
-        "Sections 80KA–80KC, 80KD/80KE & 80KF and § 80KG apply.",
+        "The levy follows sections 80KA–80KC, 80KD-80KE, 80KF/80KG & 80KH, § 80KI.",
         "Despite subsections (2) and (2BA), if a permit is given, no levy is due.",
         "The levy under section FE 5(1BC) of that Act is due.",
+        "The levy under Schedule 4AB is set out in Schedule 4AC.",
         "The category 6AA\nis unchanged.",
         # At the start of a sentence that goes on after the label.
         "Section 80KW applies if the kite is new.",
@@ -118,14 +120,17 @@ def test_a_cited_section_label_is_not_a_sentence(source: str):
         ("(1) 2ACC must refund the levy.", "2ACC must refund the levy."),
         # A heading.
         ("Section 80KW\nThe levy is not income.", "80KW\nThe levy is not income."),
+        ("Section 80KW\na\nthe levy is due", "80KW\na\nthe levy is due"),
         ("Section 80KW. Levies on kites", "80KW. Levies on kites"),
         ("Due.\nSection 80KW – levies on kites", "80KW – levies on kites"),
         ("Section 80KW Levies on kites", "80KW Levies on kites"),
-        # A label that a capital follows, after a heading on the same line.
+        # A label before a capital, after a heading on the same line.
         ("Levies (2BA) The levy is not income.", "2BA) The levy is not income."),
         ("Relief for a child 2BA The levy is nil.", "2BA The levy is nil."),
-        # A compound word, and a word that isn't in capitals.
+        ("Relief for a child (2BA)\nThe levy is nil.", "2BA)\nThe levy is nil."),
+        # Capitals that don't end the word.
         ("The levy covers 2EU-wide flights.", "2EU-wide flights."),
+        ("The levy covers 25KWh of wind.", "25KWh of wind."),
         ("The levy covers section 2Kites flown.", "2Kites flown."),
     ],
 )

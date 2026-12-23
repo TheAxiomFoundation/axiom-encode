@@ -15,8 +15,9 @@ from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 
 # These controls pin base behavior after the round-six production reverts.
-# Citation cleanup, false Satz suppression, canonical expansion and English An
-# improvements remain queued; the three review regressions below must reject.
+# Citation cleanup, canonical expansion and English An improvements remain
+# queued, as does false Satz suppression beyond a cited label (#2879); the three
+# review regressions below must reject.
 
 NZ_ACT = "nz/statute/act/public/2018/0032"
 NZ_AMENDMENT = "nz/statute/act/public/2026/0054/section/15"
@@ -161,19 +162,18 @@ def test_unrelated_would_apply_clause_retains_actual_eligibility_gates():
 @pytest.mark.parametrize(
     "citation", [NZ_AMENDMENT, "uk/statute/example/15", "us/statute/26/15"]
 )
-def test_non_german_clause_reference_retains_base_sentence_fallback(citation: str):
+def test_cited_clause_label_is_no_sentence_outside_german_law(citation: str):
     # No complete outline: exercise the fallback independently of table parsing.
-    # U.S. sources no longer read German glued sentence markers (`6AA`, `6B`),
-    # so only the other jurisdictions keep base's sentence fallback.
+    # U.S. sources read no German glued sentence marker at all. The other
+    # jurisdictions leave out a label that the text cites (#2879).
     source = "The rate in clauses 1 to 6AA applies. 6B identifies the specified person."
-    sentences = [
+    assert not [
         branch
         for branch in sc.recognize_source_structure(
             source, corpus_citation_path=citation
         )
         if branch.kind == "sentence"
     ]
-    assert bool(sentences) is not citation.startswith("us/")
     assert "6AA" not in sc.authoritative_numeric_recall_text(
         "The category 6AA is unchanged.", corpus_citation_path=citation
     )

@@ -669,6 +669,23 @@ _GLUED_SENTENCE_MARKER = re.compile(
     r"(?=[A-ZÄÖÜ](?!:)(?![ \t]*[.:/\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]"
     r"[ \t]*\d))"
 )
+# The capitals of a section label such as `80KW`, the way New Zealand and other
+# Commonwealth Acts number inserted provisions. The marker above matches the label
+# too. Numeric recall needs that, to drop the label's number. The source structure
+# leaves out a label that the text only cites (_cites_section_label).
+_SECTION_LABEL_CAPITALS = re.compile(r"[A-ZÄÖÜ]{2,}(?!\w|-[^\W\d_])")
+# What may stand between a label and the word before it.
+_SECTION_LABEL_LEAD = " \u00a0(–-"
+# The rest of a label and the space after it: `(2)(b)` of `80KW(2)(b)`, or the
+# bracket that closes `(2BA)`. New Zealand rows print U+FEFF between two brackets.
+_SECTION_LABEL_TAIL = re.compile(r"(?:\ufeff?\([^()\s]{1,8}\))*\)?\s*")
+_ENDS_IN_SECTION_WORD = re.compile(r"(?<!\w)(?:sections?|ss?)\.?\Z")
+_ENDS_IN_CAPITALIZED_WORD = re.compile(r"(?<!\w)[A-ZÄÖÜ][^\W\d_]*\Z")
+# Law written in German, with the states and cantons. A text without a citation
+# path may be German too.
+_GERMAN_LANGUAGE_CITATION_PATH = re.compile(
+    r"(?:de|at|ch|li)(?:-[a-z0-9]+)?/|\Z", flags=re.IGNORECASE
+)
 _GLUED_SECTION_SENTENCE_MARKER = re.compile(
     r"(?<![\w])(?P<label>[1-9]\d?)(?=§{1,2}[ \t]*[1-9]\d*)"
 )
@@ -5147,6 +5164,42 @@ def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, .
     )
 
 
+def _cites_section_label(text: str, marker: re.Match[str]) -> bool:
+    """Whether a glued number belongs to a section label that the text cites.
+
+    `80KW` does in "overridden by section 80KW of that Act", because it follows
+    `section`. So does a label inside a sentence ("clauses 1 to 6AA"), because a
+    numbered sentence doesn't begin there.
+
+    A label that may head a provision of this unit keeps its marker. No other
+    reader finds one with two capitals, so nothing else would ask for its text:
+
+    - it opens a line, a table cell or a sentence (`(2BA) The levy ...`,
+      `6AA | ...`); a sentence that begins with an acronym looks the same;
+    - it follows a heading word that does (`Section 80KW`), and no sentence goes
+      on after it on that line;
+    - a capital letter comes next (`Relief for a child (2BA) The levy ...`).
+    """
+
+    capitals = _SECTION_LABEL_CAPITALS.match(text, marker.end())
+    if capitals is None:
+        return False
+
+    def opens(lead: str) -> bool:
+        return not lead or not (lead[-1].isalnum() or lead[-1] in ",&/§")
+
+    before = text[: marker.start()].rstrip(_SECTION_LABEL_LEAD)
+    if _ENDS_IN_SECTION_WORD.search(before[-10:]):
+        return True
+    tail = _SECTION_LABEL_TAIL.match(text, capitals.end())
+    following = text[tail.end() : tail.end() + 1]
+    word = _ENDS_IN_CAPITALIZED_WORD.search(before, max(0, len(before) - 40))
+    if word and opens(before[: word.start()].rstrip(_SECTION_LABEL_LEAD)):
+        goes_on = not following or following == "," or following.islower()
+        return goes_on and "\n" not in tail.group()
+    return not opens(before) and not following.isupper()
+
+
 def recognize_source_structure(
     source_text: str, *, corpus_citation_path: str = ""
 ) -> tuple[SourceStructureBranch, ...]:
@@ -5156,6 +5209,8 @@ def recognize_source_structure(
     drafting conventions; a U.S. source never numbers its sentences that way,
     so U.S. corpus paths do not recognize them (`K-40ES`, `42CFR`, `22VAC40`
     and `Form G-2RP` are not "Satz 40", "Satz 42", "Satz 22" or "Satz 2").
+    Other paths outside the German-language ones recognize them, but not in a
+    section label that the text cites (`section 80KW` is not "Satz 80").
 
     A Taiwanese article (citation path `tw/...`) has its own reader: its
     paragraphs (項) are unlabelled lines numbered by position, with 款 and 目
@@ -5235,6 +5290,9 @@ def recognize_source_structure(
             _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
+                skip_cited_labels=not _GERMAN_LANGUAGE_CITATION_PATH.match(
+                    corpus_citation_path
+                ),
                 leaf_roman_items=leaf_paragraph_roman_items(
                     source_text, corpus_citation_path
                 ),
@@ -5254,6 +5312,7 @@ def _recognize_source_structure(
     source_text: str,
     *,
     sentence_markers: bool,
+    skip_cited_labels: bool = False,
     qualified_markers: Sequence[_OutlineMarker] | None = None,
     leaf_roman_items: Sequence[LeafRomanItem] = (),
 ) -> tuple[SourceStructureBranch, ...]:
@@ -5519,7 +5578,12 @@ def _recognize_source_structure(
                 match
                 for match in sorted(
                     (
-                        *_GLUED_SENTENCE_MARKER.finditer(paragraph_text),
+                        *(
+                            match
+                            for match in _GLUED_SENTENCE_MARKER.finditer(paragraph_text)
+                            if not skip_cited_labels
+                            or not _cites_section_label(paragraph_text, match)
+                        ),
                         *_glued_section_sentence_matches(paragraph_text),
                         *_EXPLICIT_SENTENCE_MARKER.finditer(paragraph_text),
                     ),
