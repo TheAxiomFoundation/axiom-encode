@@ -1,3 +1,7 @@
+## 0.2.2514
+
+- Split a long module section between its recorded readings for review (#2870)
+
 ## 0.2.2513
 
 - Read New Zealand formula clauses without the publisher's marked numbers (#2856)
