@@ -1,3 +1,7 @@
+## 0.2.2512
+
+- Read weeks and New Zealand's "family scheme income" as printed (#2852)
+
 ## 0.2.2511
 
 - Require a rule that quotes an allocation sentence to subtract the allocated amount (#2850)
