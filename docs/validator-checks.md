@@ -787,6 +787,39 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+## "As if" in a condition clause
+
+"As if" says how a result is worked out, not when it applies. In "for a sole
+parent, at the maximum rate as if Income Test 3 applied", being a sole parent is
+the condition, and the words after "as if" describe the rate. A clause with an
+"as if" still needs its pair of cases
+(`complete-source-unit:tests/exception-pair-missing`). The words of the "as if"
+decide which fact the pair may switch:
+
+- Where the clause has no other condition word, the pair may switch a fact that
+  any words of the clause name, such as `sole_parent`.
+- Where it has one ("if", "when", "unless", "except", "subject to"), the pair
+  must switch a fact that the text from that word on names. The words of the
+  "as if" don't count there.
+
+The "as if" ends at a comma, semicolon or colon, at the end of the sentence, at
+the next condition word or at the main verb. "(if any)" inside it belongs to it.
+"Such as if" and "as well as if" name a case, so they count as conditions.
+
+What the check still can't judge:
+
+- Whether a clause with an "as if" and no condition word states a condition.
+  "The rate is worked out as if the person were single" asks for a pair, though
+  no fact turns it on or off. A [reviewed reading](reviewed-readings.md) of the
+  kind `hypothetical` can lift that demand.
+- Whether the pair switches the right fact in a clause with no condition word.
+  A made-up input named `income_test_3_applies` or `part_1_rate` can pass.
+- Which of the two results belongs to the condition. A module that gives the
+  "as if" rate to everybody except sole parents can pass.
+- An uncued condition beside an unrelated condition word: in "for a sole parent,
+  at the rate (if any) as if Income Test 3 applied", the pair must be about the
+  text after "if any".
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads
