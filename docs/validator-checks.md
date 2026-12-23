@@ -401,8 +401,8 @@ The second way needs all of this:
   around it, up to the next item. X is one section, and not this one. "Less
   $500", "treating losses as zero", "if positive", "sections X to Y" and a
   formula of this section keep the usual demand.
-- Exactly one other clause states an operation and names the item, and its
-  printed formula has the item as an operand.
+- Exactly one other formula clause names the item, and it prints a formula with
+  the item as an operand.
 - A rule quotes the item, as before.
 - In one case, the rule for that formula shows the formula and uses the numbers
   that the list prints. Its result moves with a little more and a little less of

@@ -88,15 +88,6 @@ def _is_section(section: str, path: str) -> bool:
     return number in parts or number in map("".join, zip(parts, parts[1:]))
 
 
-def _states_operation(text: str) -> bool:
-    from . import source_completeness as sc
-
-    return bool(
-        sc._formula_operation_kinds(text)
-        or any(sign.search(text) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
-    )
-
-
 def references(text: str, citation_path: str) -> tuple[Reference, ...]:
     """Each item of a clause that another section works out.
 
@@ -119,7 +110,8 @@ def references(text: str, citation_path: str) -> tuple[Reference, ...]:
         )
         or sc.source_states_explicit_computation(rest)
         or sc._UNREAD_OPERATION.search(rest)
-        or _states_operation(rest)
+        or sc._formula_operation_kinds(rest)
+        or any(sign.search(rest) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
     ):
         return ()
     return found
@@ -141,8 +133,8 @@ def _explained_formula(
 ) -> tuple[tuple[Reference, ...], Any]:
     """The items that a list takes from elsewhere, and the formula using them.
 
-    The formula is ``None`` unless exactly one other clause states an operation
-    and names every such item, and it prints each of them as an operand.
+    The formula is ``None`` unless exactly one other clause names every such item,
+    and prints each of them as an operand.
     """
     items = references(clause.text, citation_path)
     if not items or (
@@ -155,7 +147,6 @@ def _explained_formula(
         other
         for other in clauses
         if other is not clause
-        and _states_operation(other.text)
         and all(re.search(name, other.text, re.IGNORECASE) for name in names)
     ]
     if len(naming) != 1:
