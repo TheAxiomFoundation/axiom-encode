@@ -1263,6 +1263,7 @@ def test_a_fixed_fact_with_no_last_date(monkeypatch):
     payload["rules"][0]["versions"][0]["effective_from"] = "2019-01-01"
     found = str(findings(monkeypatch, text, payload, cases, row))
     assert "within 2020-01-01 to any later date" in found
+    assert f"must quote `{FIX['excerpt']}` of {FIX['citation_path']}" in found
 
 
 def test_a_fixed_fact_settles_only_the_clause_of_its_entry(monkeypatch):
@@ -1337,7 +1338,9 @@ def fixed_row(text, **change):
     return json.dumps(row | change | dict(fixed_by=FIX | law))
 
 
-@pytest.mark.parametrize("text", [FIXED, "(b) " + FIXED, HEADED, SUBSTITUTED])
+@pytest.mark.parametrize(
+    "text", [FIXED, "(b) " + FIXED, "(2A) " + FIXED, HEADED, SUBSTITUTED]
+)
 def test_a_fixed_phrase_has_the_one_form(text):
     assert rr.parse(fixed_row(text))
 

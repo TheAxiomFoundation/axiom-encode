@@ -76,7 +76,7 @@ _RESULT = (
     "(?:allowance|amount|award|benefit|credit|deduction|exemption|grant|payment|"
     "rebate|refund|supplement)"
 )
-_LABELS = r"(?:\((?:\d{1,3}|[A-Za-z]{1,2}|[ivx]{1,5}|[IVX]{1,5})\))"
+_LABELS = r"(?:\((?:\d{1,3}[A-Za-z]?|[A-Za-z]{1,2}|[ivx]{1,5}|[IVX]{1,5})\))"
 _ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
 _ZERO_ONLY_IN_CONDITION = re.compile(
     rf"(?:{_LABELS} )*"
@@ -782,7 +782,7 @@ def explain(issues, failures):
                 " dates can show it."
                 f" Hold {law['result']} in a parameter that quotes these words. That"
                 " parameter, each other parameter that quotes these words, and each rule"
-                " that cites this clause or a part of it or quotes these words, must quote `{law['excerpt']}` of"
+                f" that cites this clause or a part of it or quotes these words, must quote `{law['excerpt']}` of"
                 f" {law['citation_path']} in the formula proof of each version. Keep"
                 " the start of each version and case, and the end of each version if"
                 f" the law has one, within {law['from']} to"

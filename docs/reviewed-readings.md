@@ -86,6 +86,7 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   * A parameter holds the printed amount in each of its versions. It quotes the
     words that print the amount, and the fixing law, and fits the dates. Any other
     parameter that quotes words of the phrase quotes that law and fits the dates too.
+    A parameter that only cites the clause isn't bound.
   * Each version of such a rule with the `dtype` `Money` has a case whose output moves
     one way when that amount is halved and the other way when it is doubled. At least
     one of these rules quotes words of the phrase. No rule of the clause reads a name
