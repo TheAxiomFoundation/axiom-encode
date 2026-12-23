@@ -37364,10 +37364,170 @@ def _numbers_divided_by(text: str) -> list[float] | None:
     return numbers
 
 
+_NZ_CENTS_PER_DOLLAR = re.compile(
+    r"(?<![\w.,$-])(?P<cents>[1-9]\d?) cents for every \$(?P<unit>1) of\b", re.I
+)
+_NZ_EXCESS_THRESHOLD = re.compile(
+    r"\bmore than(?:,?—\s*(?:\([a-z]\)\s*)?| )\$(\d+(?:\.\d+)?)(?![\w/]|[.,]\d)", re.I
+)
+
+
+def _nz_rate_times_excess(
+    text: str, formula: str, environment: dict[str, Any]
+) -> re.Match[str] | None:
+    """Prove the dollar rate and the subtraction on the same reached product."""
+    rates = list(_NZ_CENTS_PER_DOLLAR.finditer(text))
+    if len(rates) != 1:
+        return None
+    rate = rates[0]
+    thresholds = _NZ_EXCESS_THRESHOLD.findall(text, rate.end())
+    product = _parse_formula_expression(formula)
+    if (
+        len(thresholds) != 1
+        or not isinstance(product, ast.BinOp)
+        or not isinstance(product.op, ast.Mult)
+    ):
+        return None
+    for factor, excess in (
+        (product.left, product.right),
+        (product.right, product.left),
+    ):
+        if (
+            isinstance(excess, ast.BinOp)
+            and isinstance(excess.op, ast.Sub)
+            and isinstance(excess.left, ast.Name)
+            and excess.left.id not in environment
+            and _rulespec_runtime_decimal(
+                _known_numeric_formula_value(excess.right, environment)
+            )
+            == Decimal(thresholds[0])
+            and _rulespec_runtime_decimal(
+                _known_numeric_formula_value(factor, environment)
+            )
+            == Decimal(rate["cents"]) / 100
+        ):
+            return rate
+    return None
+
+
+def _nz_reads_operation(text: str, formula: str, environment: dict[str, Any]) -> bool:
+    """Account for every otherwise unread operation before removing publisher marks."""
+    if rate := _nz_rate_times_excess(text, formula, environment):
+        reduction = re.search(r"\breduced by $", text[: rate.start()], re.I)
+        start = reduction.start() if reduction else rate.start()
+        return not _UNREAD_OPERATION.search(
+            _mask_numeric_spans(text, [(start, rate.end())])
+        )
+    quarter = re.search(r"\b(?:equal to |is )quarter of\b", text, re.I)
+    if not quarter:
+        return False
+    value = _parse_formula_expression(formula)
+    cap = re.search(
+        r"\bup to a maximum amount of \$(\d+(?:\.\d+)?)(?![\w/]|[.,]\d)", text, re.I
+    )
+    if cap:
+        if not (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "min"
+            and len(value.args) == 2
+            and _rulespec_runtime_decimal(
+                _known_numeric_formula_value(value.args[1], environment)
+            )
+            == Decimal(cap[1])
+        ):
+            return False
+        value = value.args[0]
+        text = _mask_numeric_spans(text, [cap.span()])
+    return (
+        not _UNREAD_OPERATION.search(_mask_numeric_spans(text, [quarter.span()]))
+        and isinstance(value, ast.BinOp)
+        and isinstance(value.op, ast.Mult)
+        and any(
+            isinstance(base, ast.Name)
+            and base.id not in environment
+            and _rulespec_runtime_decimal(
+                _known_numeric_formula_value(factor, environment)
+            )
+            == Decimal("0.25")
+            for base, factor in ((value.left, value.right), (value.right, value.left))
+        )
+    )
+
+
+def _nz_formula_operands(
+    branch: SourceStructureBranch,
+    path: str,
+    formula: str,
+    environment: dict[str, Any],
+    extract: NumericOccurrenceExtractor,
+) -> SourceStructureBranch:
+    """Mask only proven spans for the final numeric comparison, before recall rewrites."""
+    text = branch.computation_text
+    # The lead-in and the child have separate physical offsets. Only the
+    # arithmetic proof reads across the join, never a citation.
+    labels: set[tuple[int, int]] = set()
+    offset = 0
+    parts = [
+        (start, cue)
+        for start, end, cue in branch.computation_chapeaux
+        if not (branch.start <= start and end <= branch.end)
+    ]
+    for start, part in [*parts, (branch.start, branch.text)]:
+        spans = set(_nz_numeric_recall_discharge_spans(part, corpus_citation_path=path))
+        spans.difference_update(
+            m.span("year") for m in _NZ_RECALL_PROGRAMME_YEAR.finditer(part)
+        )
+        for name in _NZ_RECALL_INCOME_TEST.finditer(part):
+            if _NZ_RECALL_MEANS_AFTER.match(part, name.end()) or (
+                name.start() == 0
+                and path.endswith("/definition/income-test-" + name["ordinal"])
+                and _NZ_RECALL_INCOME_TEST_CLOSER.match(part, name.end())
+            ):
+                spans.add(name.span("ordinal"))
+        # Only the guarded second reading can remove a publisher's mark.
+        labels.update(
+            (offset + a, offset + b)
+            for a, b in spans
+            if not branch.publisher_spans
+            or not branch.publisher_spans.covers(start + a, start + b)
+        )
+        offset += len(part) + 1
+    if re.search(r"\bcents for every \$", text, re.I):
+        rate = _nz_rate_times_excess(text, formula, environment)
+        if rate is None:
+            return branch
+        unit = rate.span("unit")
+        if any(
+            o.value == 1 and (o.start, o.end) not in labels and (o.start, o.end) != unit
+            for o in extract(text)
+        ):
+            return branch
+        # The product proves both figures together. Masking only the dollar
+        # would strip the extractor's rate context from the cents.
+        labels.update((rate.span("cents"), unit))
+    # A textual citation must not bypass the same protection as a marked one.
+    if not labels or (
+        _UNREAD_OPERATION.search(text)
+        and not _nz_reads_operation(text, formula, environment)
+    ):
+        return branch
+    masked = _mask_numeric_spans(text, labels)
+    cues = []
+    offset = 0
+    for start, end, cue in branch.computation_chapeaux:
+        if not (branch.start <= start and end <= branch.end):
+            cue = masked[offset : offset + len(cue)]
+            offset += len(cue) + 1
+        cues.append((start, end, cue))
+    return replace(branch, text=masked[offset:], computation_chapeaux=tuple(cues))
+
+
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
     *,
+    allow_verified_operations: bool = False,
     rule_name: str,
     formula: str,
     environment: dict[str, Any],
@@ -37385,7 +37545,8 @@ def _formula_clause_readings(
     - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
       operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
       asks for a division by 12;
-    - a clause gets no second reading when it states an operation in one of the
+    - unless the reached formula proves the rate and excess or capped quarter,
+      a clause gets no second reading when it states an operation in one of the
       ways that ``_UNREAD_OPERATION`` lists, or divides by a number that can't
       be read for certain (an operation in other words that aren't read goes
       unseen);
@@ -37431,7 +37592,13 @@ def _formula_clause_readings(
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
-        _UNREAD_OPERATION.search(text)
+        (
+            _UNREAD_OPERATION.search(text)
+            and not (
+                allow_verified_operations
+                and _nz_reads_operation(text, formula, environment)
+            )
+        )
         or divisors is None
         or not all(
             _formula_has_numeric_divisor(formula, environment, divisor)
@@ -37687,6 +37854,7 @@ def _formula_execution_is_source_branch_witness(
                 branch,
                 printed_kinds if printed_kinds is not None else replacement_kinds,
                 rule_name=str(rule.get("name") or "").strip(),
+                allow_verified_operations=True,
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
             )
@@ -39153,6 +39321,14 @@ def _formula_execution_matches_source_branch(
             )
         ):
             return False
+    if corpus_citation_path.startswith("nz/"):
+        numeric_branch = _nz_formula_operands(
+            numeric_branch,
+            corpus_citation_path,
+            operative_leaf,
+            binding_environment,
+            extract_numeric_occurrences,
+        )
     computation_occurrences = _formula_branch_computation_occurrences(
         numeric_branch,
         annual_evidence=annual_evidence,
