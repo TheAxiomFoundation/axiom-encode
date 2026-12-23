@@ -270,21 +270,20 @@ def _case_observation(
     source_text: str,
     citation: str,
     principal_rules: dict,
-) -> tuple[frozenset[tuple], dict, dict, dict] | None:
-    """Find the one record of this very case, for the recorded file and source."""
+) -> tuple[frozenset[tuple], dict, dict, dict]:
+    """Give the one record of this very case, for the recorded file and source."""
     if bound is None or not bound.fresh() or content != bound.content:
-        return None
-    body = bound.sources.get(citation)
-    if not isinstance(body, str) or body.strip() != source_text:
-        return None
+        raise ValueError("no live record of this file")
+    if bound.sources[citation].strip() != source_text:
+        raise ValueError("record of another source")
     declarations = {r["name"]: r for r in bound.policy["rules"]}
     if any(
         _source_key(rule) != _source_key(declarations[name])
         for name, rule in principal_rules.items()
     ):
-        return None
-    matches = [o for o in bound.observations if _source_key(case) in o[0]]
-    return matches[0] if len(matches) == 1 else None
+        raise ValueError("record of other rules")
+    (observation,) = (o for o in bound.observations if _source_key(case) in o[0])
+    return observation
 
 
 def observed_dependencies(
@@ -300,7 +299,7 @@ def observed_dependencies(
     """Return a copy of reached ROOT values only; never flatten provider IDs."""
     try:
         bound = _contexts.get(token)
-        observation = _case_observation(
+        _, request, response, values = _case_observation(
             bound,
             content=content,
             case=case,
@@ -308,9 +307,6 @@ def observed_dependencies(
             citation=citation,
             principal_rules=principal_rules,
         )
-        if bound is None or observation is None:
-            return None
-        _, request, response, values = observation
         query = request["queries"][0]
         root = query["entity_id"]
         trace = response["results"][0]["trace"]
@@ -556,7 +552,10 @@ def apply_operation_replacements(
 def _row_count_witnesses(
     bound: _Bound, branch: Any, **kwargs: Any
 ) -> set[tuple[str, str]]:
-    """Let the engine's numbers of rows stand for the counts in a formula clause."""
+    """Let the engine's numbers of rows stand for the counts in a formula clause.
+
+    A case without a usable record, or that can't be evaluated, shows nothing.
+    """
     found = set()
     for name in sorted(kwargs["rule_names"]):
         for case in kwargs["asserted_by_rule"].get(name, ()):
@@ -578,7 +577,7 @@ def _row_count_case_witnesses(
     from .printed_product import is_printed_product
 
     principal_rules = kwargs["principal_rules"]
-    observation = _case_observation(
+    _, request, response, counts = _case_observation(
         bound,
         content=content,
         case=case,
@@ -586,9 +585,6 @@ def _row_count_case_witnesses(
         citation=kwargs["corpus_citation_path"],
         principal_rules=principal_rules,
     )
-    if observation is None:
-        return set()
-    _, request, response, counts = observation
     dependencies = source._case_dependency_environment(
         principal_rules,
         case,
@@ -604,18 +600,13 @@ def _row_count_case_witnesses(
     )
     module = request["queries"][0]["outputs"][0].split("#", 1)[0]
     node = response["results"][0]["trace"][f"{module}#{name}"]
-    if (
-        execution is None
-        or not is_printed_product(
-            branch.computation_text,
-            execution.leaf,
-            constants=execution.constant_environment,
-            counts=counts,
-        )
-        or not source._formula_runtime_values_equal(
-            source._formula_execution_runtime_value(execution),
-            _wire_value(node["value"]),
-        )
+    if not is_printed_product(
+        branch.computation_text,
+        execution.leaf,
+        constants=execution.constant_environment,
+        counts=counts,
+    ) or not source._formula_runtime_values_equal(
+        source._formula_execution_runtime_value(execution), _wire_value(node["value"])
     ):
         return set()
     return source._formula_branch_test_witnesses(
