@@ -9,13 +9,13 @@ from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 
 
-def _run(formula, **values):
+def _run(formula, values):
     """The value the checker's evaluator gives, or None."""
     plain, tracked = (
         sc._execute_formula_text_with_value(
-            formula, environment=environment, constant_environment={}
+            formula, environment=known, constant_environment={}
         )
-        for environment in (values, sc._FormulaReadEnvironment(dict(values), set()))
+        for known in (values, sc._FormulaReadEnvironment(dict(values), set()))
     )
     # A run that records which names it reads must agree.
     assert (plain is None) == (tracked is None)
@@ -44,14 +44,14 @@ match band:
 )
 def test_last_match_arm_may_open_a_bracket_on_its_line(last):
     formula = ARMS.format(last=last)
-    assert _run(formula, band=3, income=30000) == 6000
-    assert _run(formula, band=2, income=15000) == 2000
+    assert _run(formula, {"band": 3, "income": 30000}) == 6000
+    assert _run(formula, {"band": 2, "income": 15000}) == 2000
 
 
 def test_match_inside_a_call_ends_at_the_comma():
     formula = "max(\n  match band:\n    1 => income\n    2 => 2 * income,\n  50\n)"
-    assert _run(formula, band=2, income=30) == 60
-    assert _run(formula, band=1, income=30) == 50
+    assert _run(formula, {"band": 2, "income": 30}) == 60
+    assert _run(formula, {"band": 1, "income": 30}) == 50
 
 
 @pytest.mark.parametrize(
@@ -65,8 +65,8 @@ def test_match_inside_a_call_ends_at_the_comma():
 )
 def test_else_may_open_a_bracket_on_its_line(last):
     formula = f"if exempt:\n  0\nelse: {last}"
-    assert _run(formula, exempt=False, income=9) == 30
-    assert _run(formula, exempt=True, income=9) == 0
+    assert _run(formula, {"exempt": False, "income": 9}) == 30
+    assert _run(formula, {"exempt": True, "income": 9}) == 0
 
 
 @pytest.mark.parametrize(
@@ -82,8 +82,8 @@ def test_else_may_open_a_bracket_on_its_line(last):
 )
 def test_a_comment_on_the_last_header_does_not_hide_the_end(branch, note):
     formula = "max(\n  " + branch.format(note=note) + ",\n  50\n)"
-    assert _run(formula, exempt=False, income=30) == 60
-    assert _run(formula, exempt=True, income=30) == 50
+    assert _run(formula, {"exempt": False, "income": 30}) == 60
+    assert _run(formula, {"exempt": True, "income": 30}) == 50
 
 
 @pytest.mark.parametrize(
@@ -101,8 +101,8 @@ def test_a_comment_on_the_last_header_does_not_hide_the_end(branch, note):
 )
 def test_a_comment_after_the_last_body_does_not_swallow_the_bracket(branch, note):
     formula = "max(50,\n  " + branch.format(note=note) + "\n)"
-    assert _run(formula, exempt=False, income=30) == 60
-    assert _run(formula, exempt=True, income=30) == 50
+    assert _run(formula, {"exempt": False, "income": 30}) == 60
+    assert _run(formula, {"exempt": True, "income": 30}) == 50
 
 
 @pytest.mark.parametrize("note", ["  # the net amount", "  # the net amount, floored"])
@@ -110,7 +110,7 @@ def test_the_checks_that_split_a_formula_read_past_a_comment(note):
     formula = "max(0,\n  if exempt: 0 else: income{note}\n)"
     plain, noted = formula.format(note=""), formula.format(note=note)
     leaves = sc._formula_structural_leaves(noted)
-    assert sorted(_run(leaf, income=5) for leaf in leaves) == [0, 5]
+    assert sorted(_run(leaf, {"income": 5}) for leaf in leaves) == [0, 5]
     assert ast.dump(sc._maximum_witness_expression(noted)) == ast.dump(
         sc._maximum_witness_expression(plain)
     )
@@ -122,17 +122,17 @@ def test_the_checks_that_split_a_formula_read_past_a_comment(note):
 
 def test_an_else_bracket_may_hold_another_branch():
     formula = "if exempt: 0\nelse: 2 * (\n  if capped: 50\n  else:\n    income\n)"
-    assert _run(formula, exempt=False, capped=False, income=30) == 60
-    assert _run(formula, exempt=False, capped=True, income=30) == 100
+    assert _run(formula, {"exempt": False, "capped": False, "income": 30}) == 60
+    assert _run(formula, {"exempt": False, "capped": True, "income": 30}) == 100
 
 
 def test_a_value_that_no_arm_covers_has_no_result():
     formula = ARMS.format(last="3000")
-    assert _run(formula, band=3, income=1) == 3000
-    assert _run(formula, band=4, income=1) is None
-    assert _run(formula.replace("3 =>", "_ =>"), band=4, income=1) == 3000
-    assert _run("match band: 1 => 5 2 => 6", band=3) is None
-    assert _run("match band: _ => 5 2 => 6", band=2) is None
+    assert _run(formula, {"band": 3, "income": 1}) == 3000
+    assert _run(formula, {"band": 4, "income": 1}) is None
+    assert _run(formula.replace("3 =>", "_ =>"), {"band": 4, "income": 1}) == 3000
+    assert _run("match band: 1 => 5 2 => 6", {"band": 3}) is None
+    assert _run("match band: _ => 5 2 => 6", {"band": 2}) is None
 
 
 ROW = "us/statute/99/9999"
