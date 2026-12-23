@@ -2680,10 +2680,65 @@ def test_no_token_reads_exactly_as_before(api, monkeypatch, empty):
     assert world.requests == before and world.headers() == {None}
 
 
+# The two forms of a workflow token: the older one, and the newer
+# ``ghs_<app id>_<JSON web token>`` with its dots and hyphens.
+OLDER_FORM = "ghs_" + "T" * 36
+NEWER_FORM = "ghs_12345_" + ".".join(["a-" * 18, "B_" * 110, "c-D" * 28])
+
+
+@pytest.mark.parametrize(
+    "good",
+    [
+        OLDER_FORM,
+        NEWER_FORM,
+        NEWER_FORM + "e" * 400,
+        "github_pat_" + "9" * 82,
+        "T" * 20,
+        "T" * 4096,
+    ],
+    ids=["older", "newer", "newer-longer", "fine-grained", "shortest", "longest"],
+)
+def test_every_form_of_a_token_goes_on_the_reads(api, monkeypatch, good):
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(SELECTOR, read_token=good)
+    assert len(world.requests) == 13 and world.headers() == {f"Bearer {good}"}
+    world.requests.clear()
+    admission_module.github_json_single_read(RUN, token=good)
+    assert world.requests == [(RUN, f"Bearer {good}")]
+
+
 @pytest.mark.parametrize(
     "bad",
-    ["short", "ghs_" + "T" * 30 + " x", "ghs_" + "T" * 30 + "\n", "T" * 256, 12345],
-    ids=["short", "space", "newline", "long", "not-text"],
+    [
+        "short",
+        "T" * 19,
+        "ghs_" + "T" * 30 + " x",
+        "ghs_" + "T" * 30 + "\n",
+        NEWER_FORM + "\n",
+        NEWER_FORM + "\r",
+        NEWER_FORM + "\r\nHost: example.org",
+        NEWER_FORM + "\t",
+        NEWER_FORM + ":x",
+        NEWER_FORM + "\u00e9",
+        "T" * 4097,
+        12345,
+        NEWER_FORM.encode(),
+    ],
+    ids=[
+        "short",
+        "one-too-short",
+        "space",
+        "newline",
+        "newer-newline",
+        "newer-carriage-return",
+        "newer-second-header",
+        "newer-tab",
+        "newer-colon",
+        "newer-accent",
+        "long",
+        "not-text",
+        "bytes",
+    ],
 )
 def test_a_value_that_is_not_a_token_is_refused_without_repeating_it(
     api, monkeypatch, bad

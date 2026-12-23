@@ -636,6 +636,13 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         return raw
 
 
+# The characters of a GitHub token, and generous bounds. A job's own token was
+# 377 characters long in December 2026, with dots and hyphens; the older ones
+# had 40 letters, digits and underscores. What this keeps out is a value that
+# could end or split the header.
+_READ_TOKEN = re.compile(r"[A-Za-z0-9_.\-]{20,4096}")
+
+
 def _read_token_header(token: object) -> dict[str, str]:
     """The ``Authorization`` header for a caller's read token, or none.
 
@@ -644,7 +651,7 @@ def _read_token_header(token: object) -> dict[str, str]:
     """
     if token is None or token == "":
         return {}
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", token):
+    if not isinstance(token, str) or not _READ_TOKEN.fullmatch(token):
         raise AdmissionError("the admission read token is not a GitHub token")
     return {"Authorization": f"Bearer {token}"}
 

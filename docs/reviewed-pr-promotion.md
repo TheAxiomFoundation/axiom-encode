@@ -378,10 +378,13 @@ Each of these two steps, and no other step, sets `AXIOM_ADMISSION_READ_TOKEN`
 to that token. The script of the step reads the variable and passes it to the
 admission module explicitly (`read_token`, `token`); the module never reads
 the environment. With no value the reads are anonymous, as before. A value
-that does not look like a GitHub token (20 to 255 letters, digits and
-underscores) is refused, with no anonymous fallback; the refusal does not
-repeat it. If GitHub ever changes the token format, every preflight then
-fails with "the admission read token is not a GitHub token". Redirects are refused, so the header goes to `api.github.com`
+that does not look like a GitHub token (20 to 4,096 letters, digits,
+underscores, dots and hyphens) is refused, with no anonymous fallback; the
+refusal does not repeat it. A job's token had 377 characters, dots and hyphens
+among them, on 2026-12-23; until then the check allowed 255 characters and
+neither mark, so the preflight failed. If GitHub ever goes beyond these
+bounds, every preflight fails with "the admission read token is not a
+GitHub token". Redirects are refused, so the header goes to `api.github.com`
 only.
 
 Why these two may: both run before the signing supervisor is provisioned and
