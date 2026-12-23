@@ -142,6 +142,11 @@ def test_the_english_article_is_no_year(source, kept):
     assert _demanded(source, REG) == kept
 
 
+def test_only_the_word_an_is_the_article():
+    spans = list(forms.english_article_spans("3 ans, 4 jaar, 5 an"))
+    assert spans == [(15, 19)]
+
+
 def test_the_french_year_keeps_its_months_outside_the_us():
     values = {item.value for item in INVENTORY("Une période de 2 ans et de 1 an.")}
     assert {24.0, 12.0} <= values
@@ -198,6 +203,23 @@ def test_a_run_of_labels_that_open_paragraphs_is_a_list(source, citation):
         # The number counts or keys the item.
         ("PAGE 4\n\n6) Persons pay.\n\n7) Persons wait.\n\n8) Persons go.", VA, None),
         ("PAGE 4\n\n6) Days late.\n\n7) Months late.\n\n8) Years late.", VA, None),
+        # Rows of one schedule, whose last row has one more clause.
+        (
+            "PAGE 4\n\n6) Income limit is $4,000.\n\n7) Income limit is $4,500.\n\n"
+            "8) Income limit is $5,000 plus $500 for each additional member.",
+            VA,
+            None,
+        ),
+        (
+            "PAGE 4\n\n6) Quarters of coverage.\n\n7) Semesters of school.\n\n"
+            "8) Points deducted.",
+            VA,
+            None,
+        ),
+        ("PAGE 4\n\n6) The rule.\n\n7) A rule.\n\n8) Calendar quarters.", VA, None),
+        ("Example 6) The rule.\n\n7) A rule.\n\n8) No rule.", VA, None),
+        # Two labels that are too far apart.
+        (f"Programs:\n\n1) {LONG * 3}\n\n2) The other program.", REG, {1.0, 2.0}),
         ("PAGE 4\n\n6) Adults pay.\n\n7) Children wait.\n\n8) Cases go.", VA, None),
         (
             "PAGE 4\n\n6) Business days pass.\n\n7) Calendar days pass.\n\n"
@@ -253,6 +275,7 @@ def test_public_law_numbers_leave_recall(source):
         ("The Act (P.L. 99-498 and 100-50 dollars) applies.", {100.0, 50.0}),
         ("The Act (P.L. 99-498) pays 100-50.", {100.0, 50.0}),
         ("The Act (P.L. 99-498 and 100) applies.", {100.0}),
+        ("The rule (P.L. 104-193, 18-49, and 50-59).", {18.0, 49.0, 50.0, 59.0}),
     ],
 )
 def test_numbers_after_a_public_law_stay(source, kept):
@@ -283,6 +306,7 @@ def test_a_hyphenated_us_code_section_leaves_recall(source):
     "source",
     [
         "The amount is 300x-21 dollars.",
+        "A sum under Section 300x-21 et seq. of Title 42 dollars is paid.",
         "A center under Section 300x-21 is exempt.",
         "A center under Section 300x-21 et seq. of the plan is exempt.",
         "Under Section 7C, 100x-21 et seq. of Title 42 is paid.",
@@ -331,6 +355,8 @@ def test_another_code_stays(source, citation):
     [
         "Civil Rights 1400 Independence Avenue, SW Washington, D.C. 20250-9410; or",
         "Benefit Programs 5600 Cox Road Glen Allen, VA 23060\n\nDear applicant",
+        "Office 2001 Mail Service Center Exampleton, NC 27699-2001 Phone",
+        "Office 1607 W. Main St. Exampleton, ID 83702 Phone",
         "Office 410 North 8th Street, Suite 12 Exampleton, NY 14607 Phone",
         "The Office of the Register, Washington, D.C. 20401, sells copies.",
     ],
@@ -352,6 +378,12 @@ def test_a_whole_postal_address_leaves_recall(source):
         ("The cap in Exampleton, D.C. 20250.50 is firm.", 20250.5),
         ("The cap in exampleton, D.C. 20250 is firm.", 20250.0),
         ("The cap in Exampleton, D.C. 2040 is firm.", 2040.0),
+        ("The income in Washington, D.C. 98000 is high.", 98000.0),
+        ("Pay 5 Main Street Exampleton, MA 02108 dollars.", 5.0),
+        ("Persons over 60 Senior Center Exampleton, MA 02127 are served.", 60.0),
+        ("Capacity is 40 Beds. Hope Street Exampleton, MA 02108", 40.0),
+        ("Rent standard: 900 East St. Louis, IL 62201", 900.0),
+        ("Rent standard: 1000 Port St. Lucie, FL 34952", 1000.0),
     ],
 )
 def test_an_amount_beside_a_place_stays(source, kept):

@@ -150,7 +150,8 @@ PIA_TITLES = (
         (
             EITC_REPEAL_NOTES,
             EITC_STATUTE,
-            {"111", "124", "2403", "107", "115", "55"},
+            # `citation/public-law-number` drops 111-226 and 107-16 by itself.
+            {"124", "2403", "115", "55"},
             {"10000"},
         ),
         (PIA_TITLES, PIA_STATUTE, {"1972", "1974", "1980"}, {"11.5", "10", "30"}),
@@ -616,7 +617,9 @@ def test_both_views_drop_locators_together_with_a_represented_span(monkeypatch):
     # locator numbers, the source and unrepresented counts each lose them.
     from axiom_encode.harness import worksheet_operation_evidence as evidence
 
-    source = "Pub. L. 111-226 applies. The cap is $500."
+    source = (
+        "Repealed. Pub. L. 111-226 , Aug. 10, 2010 , 124 Stat. 2403. The cap is $500."
+    )
     start = source.index("$500") + 1
     monkeypatch.setattr(
         evidence,

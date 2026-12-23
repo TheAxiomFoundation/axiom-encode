@@ -23,7 +23,10 @@ Rules (registered in ``numeric_recall_structural_labels``):
     label of its form on a unit that is a page (the list opened on the page
     before). A run whose numbers count or key its items, or with an item that
     starts with a unit of quantity, is refused. A run that starts above 1 is
-    also refused when any item starts with a counted noun (``7) Persons ...``).
+    also refused when any item starts with a unit or a known counted noun
+    (``7) Persons ...``; the list of nouns only refuses and is not complete),
+    when all items start with the same word, or when every first word ends in
+    ``s``.
 ``citation/public-law-number``
     ``P.L. <congress>-<law>`` (also ``Pub. L.``, ``Public Law``, with ``No.``),
     and the further ``<n>-<n>`` numbers of a list that one pair of parentheses
@@ -85,7 +88,7 @@ _LABEL_OPENING = re.compile(r"[ \t]*(?:(?P<example>Examples?)[ \t]+)?")
 _BLANK_LINE_BEFORE = re.compile(r"\n[ \t]*\r?\n\Z")
 _ABOVE_WINDOW = 64
 _DAY_KIND_SUBJECT = re.compile(
-    r"[ \t]+(?:Business|Calendar|Working)[ \t]+(?!(?i:days?|weeks?|months?|years?)\b)[a-z]"
+    r"[ \t]+(?:Business|Calendar|Working)[ \t]+(?!(?i:days?|weeks?|months?|quarters?|years?)\b)[a-z]"
 )
 
 
@@ -141,6 +144,10 @@ def paragraph_run_labels(
                 run[0].value > 1
                 and len(run) >= 3
                 and not any(counted)
+                # Rows of one schedule (`6) Income limit is ...`) and counts of
+                # plural nouns (`4) Quarters ...`) repeat the form of the item.
+                and len({label.word for label in run}) > 1
+                and not all(label.word.endswith("s") for label in run)
                 and page_unit is not None
                 and tokens[0].span() == run[0].label
             )
@@ -166,12 +173,15 @@ def paragraph_run_labels(
 
 _PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
 _LAW_NUMBER = r"[1-9][0-9]{0,2}[ \t]?[-–][ \t]?[1-9][0-9]{0,3}"
+# A further number of a list has no `P.L.` of its own: its Congress is 60 or
+# later, so that a range of ages or days (`18-49`) is not one.
+_LISTED_LAW = r"(?:[6-9][0-9]|1[0-9]{2})[ \t]?[-–][ \t]?[1-9][0-9]{0,2}"
 _PUBLIC_LAW_CITATION = re.compile(
     rf"(?<![\w.]){_PUBLIC_LAW}\s*(?P<number>{_LAW_NUMBER})(?![\w–-])"
 )
 _PUBLIC_LAW_LIST = re.compile(
     rf"\({_PUBLIC_LAW}\s*{_LAW_NUMBER}"
-    rf"(?P<rest>(?:,[ \t]*{_LAW_NUMBER})*,?\s+and\s+{_LAW_NUMBER})\)"
+    rf"(?P<rest>(?:,[ \t]*{_LISTED_LAW})*,?\s+and\s+{_LISTED_LAW})\)"
 )
 _US_CODE_SECTION = re.compile(
     r"(?<![\w.])[Ss]ection[ \t]+(?P<section>[1-9][0-9]{0,4}[a-z]{1,2}-[ \t]?[1-9][0-9]{0,2}"
@@ -185,10 +195,12 @@ _VIRGINIA_FORM = re.compile(
     r"(?:[ \t]*\((?:0?[1-9]|1[0-2])[/.](?:[0-9]{2}|(?:19|20)[0-9]{2})\))?"
 )
 _STATE = (
-    r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
+    r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.(?=[ \t]+20[0-9]{3})|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
     r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
 )
-_NAME = r"[A-Z][A-Za-z.'’-]*"
+# A word of a place name. Only initials and a short abbreviation end in a full
+# stop (`N.W.`, `St.`); another word before one ends a sentence.
+_NAME = r"(?:(?:[A-Z]\.){1,3}|[A-Z][a-z]{1,2}\.|[A-Z][A-Za-z'’-]*(?![A-Za-z'’.-]))"
 _CITY_STATE_ZIP = (
     rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*{_STATE}[ \t]+"
     r"(?P<zip>[0-9]{5}(?:-[0-9]{4})?)(?![\w-])(?![.,][0-9])"
@@ -196,9 +208,11 @@ _CITY_STATE_ZIP = (
 _CITY_ZIP = re.compile(rf"(?<![\w.'’-]){_CITY_STATE_ZIP}")
 _STREET_ADDRESS = re.compile(
     r"(?<![\w.,/$¢£¥€₹₩+‐-―−-])(?P<house>[1-9][0-9]{0,4})"
+    # `900 East St. Louis`: the city, not a street of the name `East`.
+    r"(?![ \t]+(?:(?:[NSEW]\.?|North|South|East|West|Port|Fort|New)[ \t]+)+St\b)"
     rf"[ \t]+(?:(?:[NSEW]\.?|[0-9]{{1,3}}(?:st|nd|rd|th)|{_NAME})[ \t]+){{1,5}}?"
-    r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|Center|Drive|Dr\.?|Lane|Ln\.?|Parkway|"
-    r"Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
+    r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|(?<=Mail Service )Center|Drive|Dr\.?|Lane|"
+    r"Ln\.?|Parkway|Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
     r"(?:,?[ \t]+[NS]\.?[ \t]?[EW]\.?(?![\w'’-]))?"
     r"(?:,?[ \t]*(?:Suite|Ste\.?|Room|Rm\.?)[ \t]+[A-Z]?[0-9]{1,5}[A-Z]?(?![\w'’-]))?"
     rf",?\s+{_CITY_STATE_ZIP}"
