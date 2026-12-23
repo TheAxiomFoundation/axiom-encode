@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any
 
 _SIGN = re.compile(
-    r"(?P<times>[×*·•∗∙]|\b(?:times|multiplied\s+by)\b)|[÷/]|\bdivided\s+by\b",
+    r"(?P<times>[×*·]|\b(?:times|multiplied\s+by)\b)|[÷/]|\bdivided\s+by\b",
     re.IGNORECASE,
 )
 # Where the words around the product end. A point or comma in a number is no end.

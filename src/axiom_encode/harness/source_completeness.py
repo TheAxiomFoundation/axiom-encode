@@ -40152,7 +40152,7 @@ def _case_dependency_environment(
     reads, reached or not, has the same value. An unresolved import also needs
     provider evidence that it cannot read the changed input.
     ``recorded_counts`` gives the numbers of rows that the engine counted in this
-    very case. No other evaluation of a count of rows exists.
+    very case. Nothing here can count related rows.
     """
 
     constants = _formula_environment_for_case(formula_environment, case)
