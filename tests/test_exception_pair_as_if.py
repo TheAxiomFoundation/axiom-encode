@@ -210,7 +210,7 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("A fee is payable—\n(a) {}.", 0),
         ("1\nFor a pair, 40.\n2\n{}.", 0),
         ("The fees are paid to\n{}.", 1),
-        # The opening words may turn it round.
+        # The sentence may say that the rate is not given.
         ("No fee is payable—\n(a) {}.", 1),
         ("No fee is payable—\na\n{}.", 1),
         ("No fee of $1.50 is payable—\n(a) {}.", 1),
@@ -219,11 +219,24 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
             1,
         ),
         ("The fees are—\nno\n{}.", 1),
-        # What stands before the sentence, or beside the paragraph, doesn't.
+        ("For kites at sea, no fee is payable: (a) {}.", 1),
+        ("(1) For kites at sea, no fee is payable: (a) {}.", 1),
+        ("For kites at sea: no fee, however set, is payable—\n(a) {}.", 1),
+        (
+            "A fee set—\n(a) for a pair, at the rate in Part 2; or\n(b) {};\nis not due.",
+            1,
+        ),
+        # That a pair gets nothing would be fine, but the words are the same.
+        ("The fee is—\n(a) for a pair, no fee; or\n(b) {}.", 1),
+        # What stands before the sentence, and whom a paragraph is for, say nothing.
         ("No fee is payable at sea. A fee is payable—\n(a) {}.", 0),
         ("No fee is payable at sea.\n\nfee\n1\nA fee is payable—\na\n{}.", 0),
         ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}.", 0),
-        ("A fee is due—\n(a) for a crew, 9; or\n(b) for a pair, not 9; or\n(c) {}.", 0),
+        (
+            "The fee is—\n(a) for a crew, 9; or\n(b) for one not lone, 40; or\n(c) {}.",
+            0,
+        ),
+        ("The fee is—\n(a) {}; or\n(b) for a pair without kites, 40.", 0),
         # Another paragraph gives the rate to somebody else too.
         ("The fee is—\n(a) for a pair, the Wind Test 3 rate; or\n(b) {}.", 1),
         ("The fee is—\n(a) {}; or\n(b) for a pair, the Wind Test 3 rate.", 1),

@@ -801,8 +801,10 @@ this must hold:
 - The paragraph reads "for a ..., at the ... rate in ... as if ... applied" (or "in
   the case of a ...") and says nothing else. Only a reference such as "in item 1(ba)
   or (c) of Schedule 9 of the Act", "to that rate" and "instead of Income Test 1" may
-  be added. The clause has no other condition word, and its sentence names Income
-  Test 3 once. The opening words don't turn it round, as in "No benefit is payable—".
+  be added. The clause has no other condition word.
+- Its sentence names Income Test 3 once. It has no word such as "no" or "not", except
+  in saying whom a paragraph is for. So "No benefit is payable— (a) for a sole
+  parent, ..." is read as before.
 - The fact is named with the words for whom the rate is, and no others:
   `sole_parent`, `is_sole_parent`.
 - One rule asks for the fact alone (`if sole_parent:`), once and with nothing around

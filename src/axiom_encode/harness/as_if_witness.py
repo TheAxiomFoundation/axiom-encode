@@ -45,8 +45,8 @@ _FORM = re.compile(
     rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+(?P<other>{_NAMED}))?){_CLOSES}",
     re.I,
 )
-# The paragraphs beside it, "(a) for a single person without a child, at the rate in ...:".
-_BESIDE_IT = re.compile(rf"{_OPENS}{_FOR}\b[^;:]*(?=[;:])", re.I)
+# Whom another paragraph is for, "(a) for a single person without a child,".
+_WHO_ELSE = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,", re.I)
 _SENTENCE_END = re.compile(r"\.(?=\s+[A-Z(]|\s*\n)")
 # A name may add these to the words for whom the rate is: `applicant_is_sole_parent`.
 _ABOUT = _LEFT_OUT_WORDS | {"is", "person", "applicant"}
@@ -83,12 +83,12 @@ def _form(branch, source_text):
     start = match.start("paragraph")
     before = source_text[: branch.start] + branch.text[:start]
     after = branch.text[start:] + source_text[branch.end :]
-    opening = _SENTENCE_END.split(before)[-1]
+    opening, rest = _SENTENCE_END.split(before)[-1], _SENTENCE_END.split(after)[0]
     # "No benefit is payable— (a) for ..." says that the rate is not given.
-    if sc._states_negative_effect(_BESIDE_IT.sub("", opening)):
+    beside = opening + rest.removeprefix(match["paragraph"])
+    if sc._states_negative_effect(_WHO_ELSE.sub("", beside)):
         return None
     who, test = _words(match["who"], _ABOUT), _words(match["test"])
-    rest = _SENTENCE_END.split(after)[0]
     # A second paragraph with the test gives the rate to somebody else too.
     if not who or _times(opening + rest, test) != 1:
         return None
