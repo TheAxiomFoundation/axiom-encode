@@ -54,13 +54,14 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   of clause, the form that asks for a changed result under
   [paired cases](validator-checks.md#paired-cases-for-is-zero): the only condition is
   that one amount is zero, and the only result is a printed dollar amount above zero.
-  The clause must have this form up to its full stop, so a clause with another
-  condition or another result keeps the demand for a pair. The phrase holds the
-  condition and the result, with or without the label and the heading above them. Add
+  The phrase is the whole clause, with its label, its heading and its full stop. A
+  clause with another condition or another result, or one below a colon or a dash,
+  keeps the demand for a pair, and an entry for a part of a clause changes nothing. Add
   `fixed_by` with `citation_path`, `excerpt`, `from` and `to` as above, and `result`:
   the amount as the phrase prints it, such as `$4,150`. The excerpt can't be words of
-  the phrase itself. One group of `operand_words` names the amount that is zero, and
-  others can name an amount that the clause sets aside.
+  the phrase itself. One group of `operand_words` names the amount that is zero, with
+  the word written twice if there is only one: `[["levy","levy"]]`. Other groups can
+  name an amount that the clause sets aside.
 
   Three demands take the place of the pair. They bind each rule of the clause: a rule
   with a citation that the check reads as the clause or a part of it, and a rule that

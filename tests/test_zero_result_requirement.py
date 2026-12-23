@@ -24,7 +24,7 @@ ONLY_IN_THE_CONDITION = [
     "In the case of any month in which the net income is zero, the award is $500.",
     "If the base amount is zero, the award is $500.",
     "If the tax is zero, then the award shall be $1,000.50.",
-    "(2) if the taxpayer’s adjusted gross income is zero, the monthly award is $0.50.",
+    "(2) If the taxpayer’s adjusted gross income is zero, the monthly award is $0.50.",
 ]
 
 CAN_BE_THE_RESULT = [
@@ -59,6 +59,8 @@ CAN_BE_THE_RESULT = [
     "If the tax is zero, the award is $500",
     # The check cuts a sentence at a second "if". This is the last piece of one.
     "if the tax is zero, the award is $500.",
+    # An item of a list that goes on from the words above it.
+    "(2) if the tax is zero, the award is $500.",
     # A longer text. The check cuts most of them into sentences before it reads them.
     "If the tax is zero, the award is $500. The credit is zero for a trust.",
     "A foreign trust gets no award. If the tax is zero, the award is $500.",
@@ -80,16 +82,24 @@ CAN_BE_THE_RESULT = [
 ]
 
 
+def effect(clause, above=""):
+    """The effect that the check asks for, with these words above the clause."""
+    text = above + clause
+    span = len(above), len(text)
+    branch = sc.SourceStructureBranch((), "exception-clause", "unit", clause, *span)
+    return sc._whole_clause_effect_requirement(branch, text)
+
+
 @pytest.mark.parametrize("text", ONLY_IN_THE_CONDITION)
 def test_a_zero_in_the_condition_asks_for_a_changed_result(text):
-    assert sc._whole_clause_effect_requirement(text) == "change"
+    assert effect(text) == "change"
     # A piece of a longer clause keeps its zero: the rest can hold another condition.
     assert sc._source_exception_effect_requirement(text) == "zero"
 
 
 @pytest.mark.parametrize("text", CAN_BE_THE_RESULT)
 def test_any_other_zero_asks_for_a_zero(text):
-    assert sc._whole_clause_effect_requirement(text) == "zero"
+    assert effect(text) == "zero"
 
 
 @pytest.mark.parametrize(
@@ -100,8 +110,55 @@ def test_any_other_zero_asks_for_a_zero(text):
     " for in under to by from with without on at".split(),
 )
 def test_a_phrase_with_a_verb_or_a_joining_word_is_not_one_amount(word):
-    text = f"If the trust {word} credit is zero, the award is $500."
-    assert sc._whole_clause_effect_requirement(text) == "zero"
+    assert effect(f"If the trust {word} credit is zero, the award is $500.") == "zero"
+
+
+IF_ZERO = "If the tax is zero, the award is $500."
+# As in 26 USC 642(b)(2)(C): each list (I), (II) belongs to an item above.
+INNER_LISTS = (
+    "(i) In general The award is the amount determined— (I) by age, and (II) by income."
+    " (ii) Trust The term “trust” means a trust if— (I) it is old, and (II) it is small. "
+)
+
+
+@pytest.mark.parametrize(
+    "above,clause,asks",
+    [
+        ("The fee is $5. ", IF_ZERO, "change"),
+        ("(a) The fee is $5.\n\n", f"(b) {IF_ZERO}", "change"),
+        ("(b) Low taxes. ", IF_ZERO, "change"),
+        ("(a) The so-called well-off trust pays $5. ", IF_ZERO, "change"),
+        (INNER_LISTS, f"(iii) {IF_ZERO}", "change"),
+        (INNER_LISTS, f"(3) {IF_ZERO}", "change"),
+        (INNER_LISTS, f"(c) {IF_ZERO}", "change"),
+        # The clause can be an item of the inner list, or of a list inside it.
+        (INNER_LISTS, f"(III) {IF_ZERO}", "zero"),
+        (INNER_LISTS, f"(B) {IF_ZERO}", "zero"),
+        (INNER_LISTS, f"(aa) {IF_ZERO}", "zero"),
+        (INNER_LISTS, IF_ZERO, "zero"),
+        # A colon or a dash opens a list, or a row of sentences, for one case alone.
+        ("(b) In the case of a foreign trust— (1) The fee is $5. ", IF_ZERO, "zero"),
+        ("(b) For a foreign trust— (1) The fee is $5. ", f"(2) {IF_ZERO}", "zero"),
+        (
+            "(b) For a foreign trust—\n\n(1) The fee is $5.\n\n",
+            f"(2) {IF_ZERO}",
+            "zero",
+        ),
+        ("For a foreign trust:\n\nThe fee is $5.\n\n", IF_ZERO, "zero"),
+        # The words right above the clause are not a sentence of their own.
+        ("(b) For a foreign trust, (1) the fee is $5; and ", f"(2) {IF_ZERO}", "zero"),
+        ("(b) For a foreign trust\n\n", f"(1) {IF_ZERO}", "zero"),
+        ("The fee is $5. (2) ", IF_ZERO, "zero"),
+    ],
+)
+def test_words_above_a_clause_can_add_a_condition(above, clause, asks):
+    assert effect(clause, above) == asks
+
+
+@pytest.mark.parametrize("mark", [*":：‐‑‒–—―−", " - ", "- ", " -", "--"])
+def test_each_colon_and_dash_can_open_a_list(mark):
+    above = f"(b) For a foreign trust{mark}the fee is $5. "
+    assert effect(IF_ZERO, above) == "zero"
 
 
 FACT = "base_amount_is_zero"
@@ -110,7 +167,14 @@ SPECIAL = f"if {FACT}: special_award else: ordinary_award"
 
 
 def lacks_a_pair(
-    text, formulas, cases, *, inputs=(FACT,), cite="us/statute/99/777/a", source=None
+    text,
+    formulas,
+    cases,
+    *,
+    inputs=(FACT,),
+    cite="us/statute/99/777/a",
+    source=None,
+    dtypes={},
 ):
     """Whether the cases, each its facts, results and year, leave a pair missing."""
 
@@ -121,7 +185,7 @@ def lacks_a_pair(
             name=name,
             kind=kind,
             source=source or "99 USC 777(a)",
-            dtype="Money",
+            dtype=dtypes.get(name, "Money"),
             versions=[dict(formula=str(formula), effective_from="2020-01-01")],
             metadata=dict(proof=dict(atoms=[atom])),
             **more,
@@ -175,6 +239,58 @@ def test_the_pair_shows_the_result_that_the_clause_states(
 ):
     cases = [([fact], dict(award=x)) for fact, x in zip((True, False), awards)]
     assert lacks_a_pair(text, dict(award=formula), cases) is missing
+
+
+@pytest.mark.parametrize(
+    "dtype,formula,results",
+    [
+        ("Judgment", FACT, (True, False)),
+        ("Integer", f"if {FACT}: 1 else: 0", (1, 0)),
+    ],
+)
+def test_a_rule_that_repeats_the_condition_doesn_t_show_its_result(
+    dtype, formula, results
+):
+    """The award ignores the base amount."""
+    formulas = dict(award="ordinary_award", special_award_applies=formula)
+    cases = [
+        ([fact], dict(award=100, special_award_applies=result))
+        for fact, result in zip((True, False), results)
+    ]
+    dtypes = dict(special_award_applies=dtype)
+    assert lacks_a_pair(AMOUNT, formulas, cases, dtypes=dtypes)
+
+
+@pytest.mark.parametrize(
+    "lead,first,second,missing",
+    [
+        # Each award is for a foreign trust alone, and the module gives it to any trust.
+        (
+            "In the case of a foreign trust—",
+            "the award is $100; and",
+            "if the base amount is zero, the award is $500.",
+            True,
+        ),
+        (
+            "The following rules apply to a foreign trust:",
+            "The award is $100.",
+            "If the base amount is zero, the award is $500.",
+            True,
+        ),
+        # The same module for a unit that has no such words.
+        (
+            "The awards are as follows.",
+            "The award is $100.",
+            "If the base amount is zero, the award is $500.",
+            False,
+        ),
+    ],
+)
+def test_a_condition_above_the_list_isn_t_lost(lead, first, second, missing):
+    text = f"{lead}\n\n(1) {first}\n\n(2) {second}"
+    cases = [([True], dict(award=500)), ([False], dict(award=100))]
+    place = "99 USC 777(a)(2)"
+    assert lacks_a_pair(text, dict(award=SPECIAL), cases, source=place) is missing
 
 
 @pytest.mark.parametrize("fact", ["income_is_zero", "is_zero", "amount_is_zero"])

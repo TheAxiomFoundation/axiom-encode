@@ -796,20 +796,32 @@ amount is zero, the award is $500." The condition may also read "In the case of 
 year in which the base amount is zero,". Then only the "when" of a heading in the same
 clause, such as "Years when base amount is zero", makes the check ask for a pair.
 
-The whole clause must have this form. A capital letter or a label such as "(b)" starts
-it, and a full stop ends it. Up to three words name each amount, a heading names the
-same amount as the condition, and the result is a printed dollar amount above zero, or a
+The whole clause must have this form, from a capital letter, after any label such as
+"(b)", to a full stop. Up to three plain words name each amount: no "of" or other
+joining word, no verb, and no word in "-ed" after the first. A heading names the same
+amount as the condition. The result is a printed dollar amount above zero, or a
 provision that "shall be applied by substituting" such an amount. In every other clause
-the demand for a zero stays, because its result can be a zero in other words: "if the
-base amount is zero, no award is allowed". So the check still asks for a zero in some
-clauses whose result is none, such as "if the base amount is zero, the award is the
-normal cost".
+the demand for a zero stays, because its result can be a zero in other words: "If the
+base amount is zero, no award is allowed." So the check still asks for a zero in some
+clauses whose result is none, such as "If the base amount is zero, the award is the
+normal cost."
+
+Words above the clause can add a condition to it: "The following rules apply to a
+foreign trust: (1) … (2) If the base amount is zero, the award is $500." So the demand
+for a zero also stays where a colon or a dash stands anywhere above the clause, and
+where the words right above it don't end in a full stop. A list that starts with "(I)"
+is no obstacle to a clause whose label is a number or a small letter: it stands inside
+such a clause, so it has ended. The check doesn't see a condition that only a heading
+states, such as "Foreign trusts."
 
 The pair must change a yes-or-no input or rule whose name holds the words for the
-amount, such as `base_amount_is_zero`. A formula that compares the amount itself with
-zero is still refused. The check reads the clause alone. It doesn't work out that a
-printed amount takes an award down to zero, and it asks nothing for a next sentence such
-as "In that case no supplement is allowed".
+amount, such as `base_amount_is_zero`, and a rule with the `dtype` `Money` must show the
+changed result. A formula that compares the amount itself with zero is still refused,
+and so is a pair that only the rows of a table show. The check reads the clause alone.
+It doesn't work out that a printed amount takes an award down to zero, and it asks
+nothing for a next sentence such as "In that case no supplement is allowed." As with any
+other clause, a second rule for the clause can show the pair while the rule for the
+award ignores it.
 
 Some conditions can't have a pair, because a law fixes them for every year that the
 module covers. The [`fixed_by_law`](reviewed-readings.md) reading is for those.

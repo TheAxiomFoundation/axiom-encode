@@ -49,28 +49,27 @@ def words(groups):
             require(isinstance(word, str) and word.isascii() and word.isalnum())
 
 
-def fixed_form(row):
-    """The amount that the phrase of an entry says is zero, and its printed result."""
-    from . import source_completeness as sc
-
-    return sc.zero_only_in_condition(row["text"].rstrip(" .") + ".")
-
-
 def names_the_fact_alone(row):
     """Whether a phrase has the one form that an entry for a fixed fact can stand for.
 
-    Its only condition is that the amount in the operand words is zero, and its only
-    result is the amount in the entry. So an entry can't set aside another condition,
-    or turn a clause round that gives nothing. The law that fixes the fact is another
-    text: a clause can't settle its own condition.
+    It is a whole clause. Its only condition is that the amount in the operand words is
+    zero, and its only result is the amount in the entry. So an entry can't set aside
+    another condition, or turn a clause round that gives nothing. The law that fixes
+    the fact is another text: a clause can't settle its own condition.
     """
+    from . import source_completeness as sc
+
     law = row["fixed_by"]
-    named, printed = fixed_form(row) or ((), None)
+    named, printed = sc.zero_form(row["text"]) or ((), None)
+    fixing, cited = (
+        r["citation_path"].strip("/").lower().split("/") for r in (law, row)
+    )
+    one_text = fixing[: len(cited)] == cited[: len(fixing)]
     return (
         printed == law["result"]
-        and any({w.lower() for w in group} <= named for group in row["operand_words"])
+        and any(set(group) <= named for group in row["operand_words"])
         and not (
-            law["citation_path"] == row["citation_path"]
+            one_text
             and " ".join(law["excerpt"].split()) in " ".join(row["text"].split())
         )
     )
@@ -734,9 +733,10 @@ def explain(issues, failures):
             if getattr(issue, "check", None) in checks
         ]
         if "fixed_by" in row:
-            # A finding on another clause says nothing of this one.
-            head = " ".join(row["text"].split())[:40]
-            found = [i for i in found if head in " ".join(issues[i].split())]
+            # Only for this clause, and only if the check takes it for one that an entry
+            # can settle.
+            listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
+            found = [i for i in found if f"[change]: `{listed}`" in issues[i]]
         found = [i for i in found if row["text"] in issues[i]] or found
         if found:
             issues[found[0]] = sc.retype(issues[found[0]], issues[found[0]] + hint)
@@ -756,16 +756,14 @@ def needs_pair(branch, text, rows):
 
     if not rows:
         return True
-    clause = sc.zero_only_in_condition(branch.text)
-    for row in rows:
-        if (
-            row["reading"] == "fixed_by_law"
-            and any(local(branch, text, [span(row)]))
-            and clause == fixed_form(row)
-        ):
-            # The whole clause says what the phrase says. It holds no other condition
-            # and no other result that a pair could show.
-            return False
+    if any(
+        row["reading"] == "fixed_by_law"
+        and (row["physical_start"], row["text"]) == (branch.start, branch.text)
+        for row in rows
+    ) and sc.zero_only_in_condition(branch, text):
+        # The phrase is the whole clause, and nothing above adds a condition to it. So it
+        # holds no other condition and no other result that a pair could show.
+        return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(
         sc._source_exception_or_applicability_matches(remaining)

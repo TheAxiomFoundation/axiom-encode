@@ -33576,7 +33576,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_whole_clause_effect_requirement(branch.text)}]: `"
+                + f"[{_whole_clause_effect_requirement(branch, source_text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -48244,14 +48244,16 @@ def _unwitnessed_exception_branches(
     )
     for branch in exception_branches:
         witnesses = witnesses_for(branch)
-        form = zero_only_in_condition(branch.text)
+        form = zero_only_in_condition(branch, source_text)
         if form:
             # Only a pair on the named amount: "income is zero" shares a word with it.
+            # And only a rule for money: a yes-or-no rule can just repeat the condition.
             witnesses |= {
                 replace(witness, eased=True)
                 for witness in witnesses_for(branch, requirement="change") - witnesses
                 if form[0]
                 <= set(_normalized_selector_name(witness.selector_name).split("_"))
+                and principal_rules[witness.rule_name].get("dtype") == "Money"
             }
         affected_outputs = _bare_definition_condition_outputs(
             branch,
@@ -52091,10 +52093,10 @@ def _source_exception_effect_requirement(text: str) -> str:
 # A condition that ends at a comma needs a result, and the only result before the
 # full stop is a printed amount above zero. Up to three words name each amount, so
 # they hold no result of their own ("if the trust files late the credit is zero").
-# A heading above the condition names the same amount. A label or a capital starts
-# the clause: the pair check cuts a sentence at a second "if". Any other clause keeps
-# the demand for a zero, since its result can be one: "if the base amount is zero, no
-# award is allowed".
+# A heading above the condition names the same amount. A capital starts the condition:
+# with a small letter it goes on from words above, or from a first "if". Any other
+# clause keeps the demand for a zero, since its result can be one: "if the base amount
+# is zero, no award is allowed".
 _ONE_AMOUNT_ARTICLE = "(?:the|any|such|this|that|an?|its|his|her|their|your) "
 _ONE_AMOUNT_WORD = (
     rf"(?!{_ONE_AMOUNT_ARTICLE}|(?:are|were|be|been|have|had|do|did|shall|must|may|"
@@ -52111,10 +52113,10 @@ _ONE_AMOUNT_NAME = (
 _ONE_AMOUNT_OWNER = rf"{_ONE_AMOUNT_ARTICLE}(?:[a-z-]+[’']s )?"
 _AMOUNT_ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
 _ZERO_ONLY_IN_CONDITION = re.compile(
-    r"(?:(?:\(\w{1,5}\) )+|(?=[A-Z]))"
+    r"(?:\(\w{1,5}\) )*"
     r"(?:Years when (?:[a-z-]+ )?(?P<same>(?:[a-z-]+ ){1,3})is zero (?:\(\w{1,5}\) )*)?"
     r"(?:In general )?"
-    r"(?:[Ii]n the case of any (?:[a-z-]+ ){1,3}in which|[Ii]f) "
+    r"(?:In the case of any (?:[a-z-]+ ){1,3}in which|If) "
     rf"(?(same)(?={_ONE_AMOUNT_ARTICLE}(?P=same)(?:under|is) ))"
     rf"{_ONE_AMOUNT_OWNER}(?P<fact>{_ONE_AMOUNT_NAME}) "
     r"(?:under section \S+ )?is zero,(?: then)? "
@@ -52125,7 +52127,12 @@ _ZERO_ONLY_IN_CONDITION = re.compile(
 )
 
 
-def zero_only_in_condition(text: str) -> tuple[frozenset[str], str] | None:
+# A colon or a dash can open a list for one case alone: "In the case of a foreign trust:
+# (1) …. (2) If the base amount is zero, …".
+_LEAD_IN_MARK = r"(?:[:\uff1a\u2010-\u2015\u2212]|(?<!\w)-|-(?!\w))"
+
+
+def zero_form(text: str) -> tuple[frozenset[str], str] | None:
     """Read a whole clause of the form above, and no other.
 
     Returns the words that name the amount in its condition, and the printed result.
@@ -52138,12 +52145,36 @@ def zero_only_in_condition(text: str) -> tuple[frozenset[str], str] | None:
     return named, clause["given"] or clause["put"]
 
 
-def _whole_clause_effect_requirement(text: str) -> str:
+def zero_only_in_condition(
+    branch: SourceStructureBranch, source_text: str
+) -> tuple[frozenset[str], str] | None:
+    """Read a clause of that form if no words above it can add a condition to it.
+
+    A full stop or nothing stands right above it, and no colon or dash anywhere above.
+    A list (I), (II) is no obstacle to a clause labelled with a number or a small
+    letter: it stands inside such a clause, so it ended with an earlier one.
+    """
+
+    form = zero_form(branch.text)
+    if form is None:
+        return None
+    above = source_text[: branch.start].rstrip()
+    outer = re.match(r"\((?:\d+|[a-z]|[ivx]+)\) ", branch.text)
+    if (above and not above.endswith(".")) or re.search(
+        _LEAD_IN_MARK + (r"(?!\s*\(I\) )" if outer else ""), above
+    ):
+        return None
+    return form
+
+
+def _whole_clause_effect_requirement(
+    branch: SourceStructureBranch, source_text: str
+) -> str:
     """Classify the effect that a whole clause asks for, not a piece of one."""
 
-    if zero_only_in_condition(text):
+    if zero_only_in_condition(branch, source_text):
         return "change"
-    return _source_exception_effect_requirement(text)
+    return _source_exception_effect_requirement(branch.text)
 
 
 def _clause_effect_requirement(collapsed: str) -> str:
