@@ -470,7 +470,8 @@ existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
 New Zealand only) is out of this rule: its start comes from the notes, and
-"Start on an as-at date" below checks it.
+"Start on an as-at date" below checks it. The key is read on New Zealand rows
+only, so no US row can leave the start-basis rule.
 
 The rule is one positive structural test. Code computes a basis for each
 distinct `effective_from` (including the `from` alias and rule-level implicit

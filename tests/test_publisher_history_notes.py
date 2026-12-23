@@ -568,6 +568,40 @@ def test_the_start_basis_rule_leaves_a_unit_with_notes_to_them(tmp_path, start):
                 entries()
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["us/statute/7/2014/e/1", "us/regulation/7/273/9/a", "us-az/statute/46/701"],
+)
+def test_a_us_row_never_takes_the_notes_path(tmp_path, path):
+    # Even with the publisher's notes on the row, a US unit keeps the
+    # start-basis rule in the check, the manifest and the prompt (#2212).
+    basis = "complete-source-unit:effective-date/start-without-basis"
+    row = _raw(path, notes=[NEW])
+    assert _notes(row) is None
+    release = _write_test_corpus_release(tmp_path, [row])
+    assert phn.corpus_publisher_history_notes(path, release) is None
+    for start in ("2008-04-01", "0001-01-01"):
+        content = _module(_rule(start), path=path)
+        mine, others = _pipeline_issues(tmp_path, release, content, unit=path)
+        assert mine == []
+        assert basis in [issue.check for issue in others]
+        with pytest.raises(ValueError, match="has no start basis"):
+            promotion_start_basis(
+                corpus_citation_path=path,
+                rulespec_content=content,
+                source_text=BODY,
+                source_attestation=resolve_local_corpus_source(
+                    path, release
+                ).to_attestation(),
+                local_corpus_release=release,
+            )
+    prompt = _prompt(tmp_path, [row], path=path)
+    assert prompt.workspace.publisher_history_notes_text is None
+    assert "amendment note" not in prompt.text
+    assert START_BASIS_RULE in prompt.text
+    assert "Never write the `0001-01-01` scaffold" in prompt.text
+
+
 def test_without_a_release_or_a_row_there_are_no_notes(tmp_path):
     release = _write_test_corpus_release(tmp_path, [_raw(notes=[])])
     assert phn.corpus_publisher_history_notes(UNIT, release) is not None
