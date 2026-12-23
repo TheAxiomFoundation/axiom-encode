@@ -508,15 +508,16 @@ def test_an_operation_in_another_item_keeps_the_demand(gifts):
     "text",
     [
         section(FORMULA.replace("net kite income", "kite income")),
+        section(FORMULA.replace("net kite income", "total net kite income")),
         section() + "Bonus\n4\nThe bonus is—\nnet kite income × 2 ÷ 52.\n",
         section(
             FORMULA.replace("net kite income", "the income"),
             "The income is calculated using the formula in section KE 3",
         ),
     ],
-    ids=["named by no formula", "named by two formulas", "named by one word"],
+    ids=["no formula", "a longer operand", "two formulas", "one word"],
 )
-def test_one_formula_must_name_the_item(text):
+def test_one_formula_must_have_the_item_as_an_operand(text):
     assert LIST_CLAUSE in draft(text)
 
 
@@ -534,10 +535,15 @@ def test_a_bare_reference_is_no_formula():
     assert fr.hint(first, (first, second), text, NZ) == ""
 
 
-def test_an_input_for_a_longer_item_does_not_count():
+@pytest.mark.parametrize(
+    "before",
+    ["net kite income limit is set by the Minister", "prizes is what the person won"],
+    ids=["in the list", "only in the formula"],
+)
+def test_an_input_for_a_longer_item_does_not_count(before):
     text = section(
         "(net kite income limit − net kite income − gifts) × weekly periods ÷ 52",
-        before="net kite income limit is the limit that the Minister sets",
+        before=before,
     )
     given = [dict(inputs, net_kite_income_limit=36000, prizes=7) for inputs in GIVEN]
     share = "* weekly_periods / weeks_in_year"
@@ -632,7 +638,7 @@ def test_an_import_can_be_small_or_large(prescribed, formula):
 def test_a_label_in_brackets_opens_an_item():
     text = "(b) net kite income is the net kite income, calculated under section 45;"
     assert fr.references(text, "uk/statute/kites/12") == (
-        fr.Reference("net kite income", "45", ()),
+        fr.Reference("net kite income", "45"),
     )
     assert fr.references(text, "uk/statute/kites/45") == ()
 

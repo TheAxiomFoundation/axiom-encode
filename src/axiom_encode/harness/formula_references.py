@@ -66,13 +66,13 @@ _TRIAL_AMOUNTS = (10, 100_000)
 class Reference(NamedTuple):
     item: str
     section: str
-    # Longer items of the same list that hold this item's words.
-    longer_items: tuple[frozenset[str], ...]
+    # Longer names, in the list or the formula, that hold this item's words.
+    longer_names: tuple[frozenset[str], ...] = ()
 
     def is_named_by(self, name: str) -> bool:
         words = _words(name)
         return _words(self.item) <= words and not any(
-            longer <= words for longer in self.longer_items
+            longer <= words for longer in self.longer_names
         )
 
 
@@ -106,55 +106,70 @@ def references(text: str, citation_path: str) -> tuple[Reference, ...]:
     """
     from . import source_completeness as sc
 
-    found = [
-        Reference(match["item"], match["section"], ())
+    found = tuple(
+        Reference(match["item"], match["section"])
         for match in _REFERENCE.finditer(text)
-    ]
-    if not found or any(
-        _is_section(section, citation_path) or len(_words(item)) < 2
-        for item, section, _longer in found
-    ):
-        return ()
+    )
     rest = _REFERENCE.sub(lambda match: " " * len(match[0]), text)
     if (
-        sc.source_states_explicit_computation(rest)
+        any(
+            _is_section(reference.section, citation_path)
+            or len(_words(reference.item)) < 2
+            for reference in found
+        )
+        or sc.source_states_explicit_computation(rest)
         or sc._UNREAD_OPERATION.search(rest)
         or _states_operation(rest)
     ):
         return ()
-    listed = [_words(match["item"]) for match in _DEFINITION.finditer(text)]
-    return tuple(
-        reference._replace(
-            longer_items=tuple(
-                words for words in listed if words > _words(reference.item)
-            )
-        )
-        for reference in found
-    )
+    return found
+
+
+def _operands(formula: str) -> list[str]:
+    """The operands of a printed formula: a, b c and 52 for "(a − b c) ÷ 52"."""
+    first, *others = re.split(r"\s[-−–+×÷*/]\s", formula)
+    if not others:
+        return []
+    *middle, last = others
+    # Other words can open the clause, and can follow the formula.
+    parts = [re.split(r"[\n—:]", first)[-1], *middle, re.split(r"[\n.,;:]", last)[0]]
+    return [" ".join(part.strip("()[] \n").split()) for part in parts]
 
 
 def _explained_formula(
     clause: Any, clauses: Iterable[Any], source_text: str, citation_path: str
 ) -> tuple[tuple[Reference, ...], Any]:
-    """The items that a list takes from elsewhere, and the formula naming them.
+    """The items that a list takes from elsewhere, and the formula using them.
 
     The formula is ``None`` unless exactly one other clause states an operation
-    and names every such item.
+    and names every such item, and it prints each of them as an operand.
     """
     items = references(clause.text, citation_path)
-    if clause.text[-1:] in (";", ":") and not _REST_OF_ITEM.match(
-        source_text, clause.end
+    if not items or (
+        clause.text[-1:] in (";", ":")
+        and not _REST_OF_ITEM.match(source_text, clause.end)
     ):
-        items = ()
+        return (), None
     names = [r"\b" + r"\s+".join(map(re.escape, i.item.split())) + r"\b" for i in items]
-    formulas = [
+    naming = [
         other
-        for other in (clauses if items else ())
+        for other in clauses
         if other is not clause
         and _states_operation(other.text)
         and all(re.search(name, other.text, re.IGNORECASE) for name in names)
     ]
-    return items, formulas[0] if len(formulas) == 1 else None
+    if len(naming) != 1:
+        return items, None
+    [formula] = naming
+    operands = [operand.lower() for operand in _operands(formula.text)]
+    if not all(" ".join(i.item.lower().split()) in operands for i in items):
+        return items, None
+    listed = [match["item"] for match in _DEFINITION.finditer(clause.text)]
+    known = {_words(name) for name in (*listed, *operands)}
+    return tuple(
+        i._replace(longer_names=tuple(name for name in known if name > _words(i.item)))
+        for i in items
+    ), formula
 
 
 class _Demand(NamedTuple):
@@ -166,19 +181,6 @@ class _Demand(NamedTuple):
     printed: set[float]
     # How many operands of the formula are words, not numbers.
     operands: int
-
-
-def _named_operands(formula: str) -> int:
-    parts = re.split(r"\s[-−–+×÷*/]\s", formula)
-    if len(parts) == 1:
-        return 0
-    # The first part can open with other words, and the last one can end with some.
-    words = [
-        part.split()[0 if place else -1]
-        for place, part in enumerate(parts)
-        if part.strip()
-    ]
-    return sum(re.search(r"[^\W\d_]", word) is not None for word in words)
 
 
 def _read_rules(name: str, rules: Mapping[str, dict]) -> dict[str, dict]:
@@ -314,7 +316,10 @@ def shown(
             {number.value for number in extract_numeric_occurrences(part.text)}
             for part in (clause, formula)
         )
-        demand = _Demand(items, listed, printed, _named_operands(formula.text))
+        words = [
+            name for name in _operands(formula.text) if re.search("[^\\W\\d_]", name)
+        ]
+        demand = _Demand(items, listed, printed, len(words))
         if any(
             shows(formula, name, case)
             and shows(clause, name, case)
