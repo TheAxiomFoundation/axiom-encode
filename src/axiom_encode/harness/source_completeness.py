@@ -47314,10 +47314,11 @@ def _source_is_agency_review_interrogative(text: str) -> bool:
     )
 
 
-# A clause that only names a form: its title or the foot of the page before (as
-# on form T2209), its protection marking and the credit or amount that it
-# calculates. "When completed" is about the paper. Every word is listed, so any
-# other word keeps the demand for a pair of cases.
+# A clause that only names a form: its title or the foot of the page before (as on
+# form T2209), its protection marking, the credit's name and what the form calculates.
+# "When completed" is about the paper. But the demand that it raises also covers a
+# condition with no condition word in the same clause, such as "Only residents of
+# Ontario can claim this credit." So every word is listed, and any other word keeps it.
 _FORM_CREDIT = (
     r"(?:(?:federal|foreign|income|non-business|provincial or territorial|tax) )+"
     r"credits?"
@@ -47326,16 +47327,15 @@ _FORM_YEAR = r"(?: for 20(?:(?P=title_year)|(?P=foot_year)))?"
 _FORM_PURPOSE_CLAUSE = re.compile(
     rf"(?:CRA Form [A-Z]+\d+ 20(?P<title_year>\d\d) (?i:{_FORM_CREDIT})"
     r"|[A-Z]+\d+ E \((?P<foot_year>\d\d)\) Page \d+ of \d+)"
-    r" Protected [ABC] when completed "
-    rf"(?:(?i:{_FORM_CREDIT}) )?"
-    rf"Use this form to calculate the (?:{_FORM_CREDIT}|amount){_FORM_YEAR}"
-    r"(?: (?:that )?you can deduct from (?:the income|your federal) tax"
-    r"(?: payable to the province or territory you resided in at the end of the tax "
-    rf"year)?{_FORM_YEAR})?\."
+    rf" Protected [ABC] when completed (?i:{_FORM_CREDIT})"
+    rf" Use this form to calculate the (?:{_FORM_CREDIT}|amount){_FORM_YEAR}"
+    r"(?: (?:that )?you can deduct from (?:your federal tax|the income tax payable to "
+    r"the province or territory you resided in at the end of the tax year)"
+    rf"{_FORM_YEAR})?\."
 )
-# The text must go on with a new sentence (a capital and a small letter) or end.
-# "(a) ...", "A. ..." and "(for residents of Ontario only)" belong to the clause.
-_NEW_SENTENCE_OR_END = re.compile(r"\s*(?:[A-Z][a-z]|\Z)")
+# A capital and a small letter must follow. "(a) ...", "A. ..." and "(for residents of
+# Ontario only)" belong to the clause.
+_NEW_SENTENCE = re.compile(r"\s*[A-Z][a-z]")
 
 
 def _source_exception_requires_paired_witness(
@@ -47352,14 +47352,12 @@ def _source_exception_requires_paired_witness(
     Cross-reference reservations and unconditional non-applicability rules are
     still validated as source structure and formula/output coverage.  They do
     not, however, describe a local condition that companion cases can toggle.
-    Nor does a clause that only names a form and what it calculates, unless
-    ``following``, the source after the clause, goes on with it.
+    Nor does a clause that only names a form and what it calculates, if
+    ``following``, the source after the clause, starts a new sentence.
     """
 
     collapsed = _collapse_text(text)
-    if _FORM_PURPOSE_CLAUSE.fullmatch(collapsed) and _NEW_SENTENCE_OR_END.match(
-        following
-    ):
+    if _FORM_PURPOSE_CLAUSE.fullmatch(collapsed) and _NEW_SENTENCE.match(following):
         return False
     if _source_is_agency_review_interrogative(collapsed):
         return False

@@ -1,10 +1,10 @@
 """A clause that only names a form asks for no pair of cases.
 
 "Protected B when completed" is a protection marking: "when" is about the paper.
-Such a clause holds the form's title or the foot of the page before, the marking
-and "Use this form to calculate the ... credit.", all in listed words. Any other
-word keeps the demand for a pair, also where the marking's "when" is the clause's
-only condition word. The clause still asks for an output.
+Such a clause holds the form's title or the foot of the page before, the marking,
+the credit's name and "Use this form to calculate the ... credit.", all in listed
+words. Any other word keeps the demand for a pair, also where the marking's "when"
+is the clause's only condition word. The clause still asks for an output.
 """
 
 import functools
@@ -26,12 +26,16 @@ T2209 = (FIXTURES / "worksheet_operations" / "secondary.txt").read_text()
 T2209_CLAUSE = T2209[
     T2209.index(FOOT) : T2209.index("If this claim is for a year before 2025")
 ].strip()
+TD1 = (FIXTURES / "td1_manifest_refresh" / "source.txt").read_text()
 CITATION = "ca/policy/cra/t1-2025/made-up-credit"
 TITLE = "CRA Form T9999 2025 Federal Tax Credit\n\n"
 MARKING = "Protected B when completed\n"
-HEADING = TITLE + MARKING + "Federal Tax Credit\n"
+NAME = "Federal Tax Credit\n"
+HEADING = TITLE + MARKING + NAME
 PURPOSE = "Use this form to calculate the federal tax credit"
 DEDUCT = "Use this form to calculate the amount you can deduct from your federal tax"
+# The form must go on with a sentence. These two hold no condition word.
+NEXT = "\nEnter the total on line 5. Attach the form to your return."
 RULE_LINE = "The credit is the foreign tax you paid multiplied by 15%."
 RATE_LINE = "The rate of the credit is 15%."
 GATE_LINE = "You cannot claim the credit if you have to pay minimum tax."
@@ -80,41 +84,38 @@ def test_only_the_heading_of_a_real_form_loses_its_demand(form, heading):
     assert len(clauses(form)) > 15
 
 
-@pytest.mark.parametrize(
-    "path", ["nb_schedule/source.txt", "td1_manifest_refresh/source.txt"]
-)
-def test_the_marking_of_another_real_form_keeps_its_demand(path):
-    form = (FIXTURES / path).read_text()
-    assert any("Protected B when completed" in clause for clause in clauses(form))
-    assert keeps_its_demands(form)
+def test_the_marking_of_form_td1_keeps_its_demand():
+    """The form has no sentence on what it calculates."""
+
+    top = TD1[: TD1.index("Fill out this form based on")]
+    [asked] = clauses(top)
+    assert asked.endswith("Read page 2 before filling out this form.")
 
 
 NAMES_A_FORM = [
     T2036_CLAUSE,
     T2036_CLAUSE.replace("\n", "\r\n"),
     T2209_CLAUSE,
-    HEADING + PURPOSE + ".",
-    TITLE + "Protected C when completed\n" + PURPOSE + ".",
+    f"{HEADING}{PURPOSE}.",
+    HEADING.replace("Protected B", "Protected C") + f"{PURPOSE}.",
     # What the words say counts, not where they stand: a later page.
-    "Enter the total on line 5.\n"
-    + FOOT
-    + "Protected A when completed\n"
-    + DEDUCT
-    + ".",
+    f"Enter your income.\n{FOOT}{MARKING}{NAME}{DEDUCT}.".replace(
+        "Protected B", "Protected A"
+    ),
 ]
 
 
 @pytest.mark.parametrize("text", NAMES_A_FORM)
 def test_a_clause_that_only_names_a_form_asks_for_no_pair(text):
-    assert len(without_the_reading(clauses, text)) == 1
-    assert clauses(text) == []
+    assert len(without_the_reading(clauses, text + NEXT)) == 1
+    assert clauses(text + NEXT) == []
 
 
 @pytest.mark.parametrize("text", [T2036, T2209, *NAMES_A_FORM])
-def test_such_a_form_is_read_as_if_it_had_no_marking(text):
+def test_such_a_form_asks_for_the_pairs_of_a_form_without_a_marking(text):
     unmarked = re.sub(r"Protected [ABC] when completed\s+", "", text)
     assert unmarked != text
-    assert clauses(text) == without_the_reading(clauses, unmarked)
+    assert clauses(text + NEXT) == without_the_reading(clauses, unmarked + NEXT)
 
 
 CONDITION_WORD = [
@@ -155,11 +156,8 @@ NO_CONDITION_WORD = [
     PURPOSE + " for each child under 18.",
     PURPOSE + " where your income is over $1,000.",
     PURPOSE + " for 2024.",
-    # No full stop: the page can end before the sentence does.
-    PURPOSE,
     PURPOSE + ":\n(a) you were a resident of Ontario;",
     PURPOSE + "\n(a) you were a resident of Ontario;",
-    PURPOSE + "\nA. Residents of Ontario\nB. Residents of Quebec",
     "Use this form to calculate the tax credit for seniors.",
     "Use this form to calculate the Ontario residents' tax credit.",
     "Use this form to calculate the Ontario residents' amount.",
@@ -170,16 +168,16 @@ NO_CONDITION_WORD = [
     "Use this form to calculate the amount you can deduct from the income tax payable "
     "to the province or territory you resided in for the whole tax year.",
 ]
-# The full stop ends the clause, but not what the form says there.
+# Text after the full stop that belongs to the sentence.
 GOES_ON = [
     PURPOSE + ". for residents of Ontario.",
     PURPOSE + ".\nfor residents of Ontario.",
     PURPOSE + ".(1) For residents of Ontario.",
     PURPOSE + ". (1) For residents of Ontario.",
-    PURPOSE + ". (for residents of Ontario only)",
+    PURPOSE + ". (Residents of Ontario only)",
     PURPOSE + ".\n(a) for residents of Ontario;",
     PURPOSE + ".\nA. Residents of Ontario\nB. Residents of Quebec",
-    PURPOSE + ".\n• residents of Ontario",
+    PURPOSE + ".\n• Residents of Ontario",
     PURPOSE + ".\n1. Residents of Ontario",
 ]
 
@@ -187,13 +185,13 @@ GOES_ON = [
 @pytest.mark.parametrize("line", CONDITION_WORD + NO_CONDITION_WORD)
 def test_a_condition_keeps_its_demand_above_the_title(line):
     # Without its full stop, the line is one clause with the title below it.
-    assert keeps_its_demands(f"{line.rstrip('.:;')}\n{HEADING}{PURPOSE}.")
+    assert keeps_its_demands(f"{line.rstrip('.:;')}\n{HEADING}{PURPOSE}.{NEXT}")
 
 
 @pytest.mark.parametrize("line", CONDITION_WORD + NO_CONDITION_WORD + GOES_ON)
 def test_a_condition_keeps_its_demand_below_the_marking(line):
-    assert keeps_its_demands(HEADING + line)
-    assert keeps_its_demands(FOOT + MARKING + line)
+    assert keeps_its_demands(f"{HEADING}{line}{NEXT}")
+    assert keeps_its_demands(f"{FOOT}{MARKING}{NAME}{line}{NEXT}")
 
 
 @pytest.mark.parametrize(
@@ -201,49 +199,58 @@ def test_a_condition_keeps_its_demand_below_the_marking(line):
     [
         # No title and no page foot. The clause of a title that ends in "B.C."
         # starts below it, so such a title would go unread.
-        MARKING,
-        MARKING + "Federal Tax Credit\n",
-        "CRA Form T9999 2025 Federal Tax Credit for Residents of B.C.\n\n" + MARKING,
-        # Titles of real forms, above and below the marking.
-        TITLE.replace("Federal Tax Credit", "Nova Scotia Credits") + MARKING,
-        TITLE + MARKING + "New Brunswick Seniors' Home Renovation Tax Credit\n",
-        TITLE + MARKING + "Calculation of Cumulative Net Investment Loss (CNIL)\n",
-        # Made up.
-        TITLE.replace("Federal", "Ontario Residents") + MARKING,
-        TITLE.replace("Federal Tax Credit", "Foreign Residents") + MARKING,
-        TITLE.replace("CRA Form", "Form") + MARKING,
-        TITLE.replace("T9999 2025", "T9999 2025 2026") + MARKING,
-        TITLE + MARKING + "Foreign Residents\n",
-        TITLE + MARKING + "Tax Credit for Seniors\n",
-        TITLE + MARKING + "Federal Tax Credit Only\n",
-        HEADING + "Married persons\n",
-        "Only residents of Ontario\n" + FOOT + MARKING,
-        FOOT.strip() + " Only for residents of Ontario\n" + MARKING,
-        FOOT.replace("Page 2 of 5", "Only for residents of Ontario") + MARKING,
+        MARKING + NAME,
+        "CRA Form T9999 2025 Federal Tax Credit for Residents of B.C.\n\n"
+        + MARKING
+        + NAME,
+        # Another title.
+        TITLE.replace("Federal Tax Credit", "Nova Scotia Credits") + MARKING + NAME,
+        TITLE.replace("Federal", "Ontario Residents") + MARKING + NAME,
+        TITLE.replace("Federal Tax Credit", "Foreign Residents") + MARKING + NAME,
+        TITLE.replace("CRA Form", "Form") + MARKING + NAME,
+        TITLE.replace("T9999 2025", "T9999 2025 2026") + MARKING + NAME,
+        # Another page foot, or words beside it.
+        "Only residents of Ontario\n" + FOOT + MARKING + NAME,
+        FOOT.strip() + " Only for residents of Ontario\n" + MARKING + NAME,
+        FOOT.replace("Page 2 of 5", "Only for residents of Ontario") + MARKING + NAME,
         # Another marking.
         HEADING.replace("when completed", "when completed and signed"),
         HEADING.replace("when completed", "when filed"),
         HEADING.replace("Protected B when completed", '"Protected B when completed"'),
         HEADING.replace("Protected B", "Credit"),
         HEADING.replace("Protected B", "Protected D"),
+        # Another name below the marking, or none. The first two are real.
+        TITLE + MARKING + "New Brunswick Seniors' Home Renovation Tax Credit\n",
+        TITLE + MARKING + "Calculation of Cumulative Net Investment Loss (CNIL)\n",
+        TITLE + MARKING + "Foreign Residents\n",
+        TITLE + MARKING + "Tax Credit for Seniors\n",
+        TITLE + MARKING + "Federal Tax Credit Only\n",
+        HEADING + "Married persons\n",
+        TITLE + MARKING,
     ],
 )
-def test_another_title_or_marking_keeps_the_demand(top):
-    assert keeps_its_demands(f"{top}{PURPOSE}.")
+def test_another_heading_keeps_the_demand(top):
+    assert keeps_its_demands(f"{top}{PURPOSE}.{NEXT}")
 
 
 @pytest.mark.parametrize("top", [TITLE, FOOT])
 @pytest.mark.parametrize("purpose", [PURPOSE, DEDUCT])
 def test_only_the_year_that_the_top_names_may_follow(top, purpose):
-    assert clauses(f"{top}{MARKING}{purpose} for 2025.") == []
-    assert keeps_its_demands(f"{top}{MARKING}{purpose} for 2024.")
+    below = f"{MARKING}{NAME}{purpose}"
+    assert clauses(f"{top}{below} for 2025.{NEXT}") == []
+    assert keeps_its_demands(f"{top}{below} for 2024.{NEXT}")
     other_top = top.replace("2025", "2024").replace("(25)", "(24)")
-    assert keeps_its_demands(f"{other_top}{MARKING}{purpose} for 2025.")
+    assert keeps_its_demands(f"{other_top}{below} for 2025.{NEXT}")
 
 
-@pytest.mark.parametrize("text", [MARKING, HEADING, FOOT + MARKING])
-def test_a_marking_with_no_stated_purpose_keeps_the_demand(text):
-    assert keeps_its_demands(text)
+def test_the_sentence_must_be_complete_and_another_must_follow():
+    needs_a_pair = sc._source_exception_requires_paired_witness
+    clause = HEADING + PURPOSE
+    assert not needs_a_pair(clause + ".", following=NEXT)
+    assert needs_a_pair(clause, following=NEXT)
+    # The next page may go on with it, and a caller may not know what follows.
+    assert needs_a_pair(clause + ".", following="")
+    assert needs_a_pair(clause + ".")
 
 
 def module_findings(source, wanted, *, gate=False, pair=False, rate_only=False):
@@ -333,8 +340,8 @@ def test_a_module_for_a_form_with_no_condition_needs_no_pair():
 
 
 def test_the_clause_still_needs_an_output():
-    """It says that the form calculates a credit, so a module with nothing but the
-    rate stays refused."""
+    """The form calculates a credit. A module with nothing but the rate stays
+    refused."""
 
     source = f"{HEADING}{PURPOSE}.\n{RATE_LINE}\n"
     found = module_findings(source, "Source-stated control", rate_only=True)
@@ -343,8 +350,9 @@ def test_the_clause_still_needs_an_output():
 
 
 def test_the_heading_no_longer_takes_the_pair_of_a_real_condition():
-    """The replay module of form T2036 has this for "unless you have to pay
-    minimum tax": "payable" in the heading matched the fact of its only pair."""
+    """The replay module local-t2036-country-case-selection-20261113 has this for
+    "unless you have to pay minimum tax": "payable" in the heading matched the fact
+    of its only pair."""
 
     source = f"{T2036_CLAUSE}\n{RULE_LINE}\n{GATE_LINE}\n"
     before = without_the_reading(pair_findings, source, gate=True, pair=True)
@@ -361,7 +369,7 @@ def test_the_heading_no_longer_takes_the_pair_of_a_real_condition():
 
 @pytest.mark.parametrize("line", CONDITION_WORD + NO_CONDITION_WORD + GOES_ON)
 def test_a_module_that_leaves_out_the_condition_is_still_refused(line):
-    found = pair_findings(f"{HEADING}{line}\n{RULE_LINE}\n")
+    found = pair_findings(f"{HEADING}{line}\n{RULE_LINE}{NEXT}\n")
     assert len(found) == 1
     assert "Protected B when completed" in found[0]
 
