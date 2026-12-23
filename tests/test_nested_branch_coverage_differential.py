@@ -1143,6 +1143,8 @@ def _complete_source_obligations(module, complete_source_module, outline):
         branch.setdefault("computation_chapeaux", ())
         branch.setdefault("required_principal_output", None)
         branch.setdefault("schedule", None)
+        branch.setdefault("publisher_spans", None)
+        branch.setdefault("rules_without_stray_numbers", frozenset())
     # The first numeric-recall issue carries a repair-context suffix (source
     # locations of every missing value) that the pinned baseline predates. It
     # describes demands and never changes them, so only that suffix is
