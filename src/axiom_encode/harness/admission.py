@@ -923,6 +923,7 @@ def score_admission(
     from ..engine_binding import (
         EnginePin,
         _engine_binary_candidates,
+        engine_builds_refused,
         load_declared_engine_pin,
         require_engine_ref_sha,
         resolve_pinned_engine_binary,
@@ -1169,7 +1170,10 @@ def score_admission(
         return text
 
     try:
-        with tempfile.TemporaryDirectory(prefix="axiom-admission-") as directory:
+        with (
+            engine_builds_refused(axiom_rules_engine_ref is not None),
+            tempfile.TemporaryDirectory(prefix="axiom-admission-") as directory,
+        ):
             staged_result = copy.deepcopy(result)
             staging_container = Path(directory).resolve()
             staged_root = staging_container / "output"

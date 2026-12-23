@@ -15,7 +15,8 @@ import re
 import subprocess
 import tempfile
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +53,26 @@ _SENSITIVE_ENV_NAME_MARKERS = (
 
 class EngineBindingError(ValueError):
     """The engine binary cannot be provably bound to the declared engine pin."""
+
+
+@contextmanager
+def engine_builds_refused(refused: bool) -> Iterator[None]:
+    """While ``refused``, a pinned engine binds by its receipt or not at all.
+
+    A validation binds the engine more than once. A caller that never builds
+    holds this for all of it, so that a receipt lost on the way starts no build.
+    """
+
+    before = os.environ.get(_REFUSE_BUILD_ENV)
+    if refused:
+        os.environ[_REFUSE_BUILD_ENV] = "1"
+    try:
+        yield
+    finally:
+        if before is not None:
+            os.environ[_REFUSE_BUILD_ENV] = before
+        elif refused:
+            os.environ.pop(_REFUSE_BUILD_ENV, None)
 
 
 @dataclass(frozen=True, slots=True)

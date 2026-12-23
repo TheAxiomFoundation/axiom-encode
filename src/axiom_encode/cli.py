@@ -222,6 +222,7 @@ from .encoder_cli import (
 from .engine_binding import (
     EngineBindingError,
     EnginePin,
+    engine_builds_refused,
     require_engine_ref_sha,
     resolve_pinned_engine_binary,
 )
@@ -14175,7 +14176,10 @@ def _validate_reviewed_candidate_unit(
     def validate_once(hidden: Sequence[Path], failure: str) -> dict:
         """One complete-source validation; ``hidden`` is absent from its overlay."""
 
-        with tempfile.TemporaryDirectory() as temporary:
+        with (
+            engine_builds_refused(axiom_rules_engine_ref is not None),
+            tempfile.TemporaryDirectory() as temporary,
+        ):
             output_root = Path(temporary)
             context_root = output_root / "reviewed-candidate-context"
             context_root.mkdir()

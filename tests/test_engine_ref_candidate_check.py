@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -512,6 +513,53 @@ def test_a_promotion_refuses_an_engine_that_is_not_the_named_one(
     monkeypatch.setattr(cli, "resolve_corpus_source_unit", None)
     with pytest.raises(engine_binding.EngineBindingError, match=WRONG_ENGINE[wrong]):
         promote(world, engine.root, ref)
+
+
+@pytest.fixture
+def losing_receipt(engine, real_engine, monkeypatch):
+    """A working engine whose receipt is gone when the validation begins."""
+    engine.binary.write_bytes(real_engine.binary.read_bytes())
+    receipt(engine, engine.commit)
+    engine.built = []
+
+    def build(*_arguments, **_options):
+        engine.built.append(engine.commit)
+        raise engine_binding.EngineBindingError("a build was started")
+
+    overlay = "_validate_generated_encoding_candidate_in_policy_overlay_with_release"
+    validate = getattr(cli, overlay)
+
+    def lose_and_validate(*arguments, **options):
+        engine_binding.engine_binding_receipt_path(engine.binary).unlink()
+        return validate(*arguments, **options)
+
+    monkeypatch.setattr(engine_binding, "_build_pinned_release_binary", build)
+    monkeypatch.setattr(cli, overlay, lose_and_validate)
+    monkeypatch.delenv(engine_binding._REFUSE_BUILD_ENV, raising=False)
+    return engine
+
+
+def test_a_receipt_lost_during_the_candidate_check_starts_no_build(
+    world, losing_receipt, capsys
+):
+    engine = losing_receipt
+    status, result, _said = score(world, engine.root, engine.commit, capsys)
+    assert status != 0 and result["admitted"] is False
+    assert "building is disabled" in json.dumps(result)
+    assert engine.built == []
+    assert engine_binding._REFUSE_BUILD_ENV not in os.environ
+
+
+def test_a_receipt_lost_during_a_promotion_starts_no_build(world, losing_receipt):
+    from axiom_encode.toolchain import local_corpus_release_verification
+
+    engine = losing_receipt
+    with (
+        local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY),
+        pytest.raises(engine_binding.EngineBindingError, match="is disabled"),
+    ):
+        promote(world, engine.root, engine.commit)
+    assert engine.built == []
 
 
 # --- The check of a reviewed candidate before signing ---------------------------

@@ -1021,9 +1021,9 @@ record, the module above gets the findings that it would get if it imported
 nothing and the household entered the amount itself. So a subtraction where the
 source prints a sum is refused, and so is a test that expects what the engine
 does not compute. What the formula check does not see in a module without an
-import, it does not see here either: a formula with a term that the source does
-not print, such as an extra `+ 1`, passes with a record. Without a record it is
-refused, but so is the right formula.
+import, it does not see here either: a formula with a term or a condition that
+the source does not print, such as an extra `+ 1`, passes with a record. Without
+a record it is refused, but so is the right formula.
 
 ## Keys the rules engine does not read
 
