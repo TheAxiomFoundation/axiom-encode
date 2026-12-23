@@ -164,8 +164,8 @@ def test_unrelated_would_apply_clause_retains_actual_eligibility_gates():
 )
 def test_cited_clause_label_is_no_sentence_outside_german_law(citation: str):
     # No complete outline: exercise the fallback independently of table parsing.
-    # U.S. sources read no German glued sentence marker at all. The other
-    # jurisdictions leave out a label that the text cites (#2879).
+    # U.S. sources read no German glued sentence marker at all. The New Zealand and
+    # UK paths leave out a label that the text cites (#2879).
     source = "The rate in clauses 1 to 6AA applies. 6B identifies the specified person."
     assert not [
         branch

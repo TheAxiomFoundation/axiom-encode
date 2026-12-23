@@ -37,6 +37,32 @@ GERMAN_PATHS = (
     "li/statute/drachen/8",
     "",
 )
+# A made-up section in the layout of New Zealand rows, around the sentence of ME 1(5).
+SECTION = """Entitlement
+1
+A person is entitled to a kite credit for a year if—
+a
+the person has a kite; and
+b
+section CW 55BA of that Act does not apply.
+Reduction
+2
+The credit is reduced by an amount that section 80KD of that Act taxes.
+Relationship with other provisions
+3
+This section is subject to—
+a
+section 80KA:
+b
+section 80KB of that Act:
+c
+section 80KC.
+Relationship with section 80KW of Tax Administration Act 1994
+5
+This section is overridden by section 80KW of the Tax Administration Act 1994.
+Definition
+6
+In this section, kite means a kite under sections 80KE , 80KF , and 80KG ."""
 OVERRIDE = (
     "This section is overridden by section 80KW of the Tax Administration Act 1994."
 )
@@ -59,6 +85,7 @@ def sentences(source: str, citation: str) -> list[str]:
     [
         OVERRIDE,
         "(4) The levy is due.\n(5) " + OVERRIDE,
+        SECTION,
         "section 80KW",
         "sections 80KA to 80KW",
         "s 124ZG",
@@ -66,11 +93,15 @@ def sentences(source: str, citation: str) -> list[str]:
         "The levy follows section\u00a038AJA and s. 80KW of that Act.",
         # A list or a pinpoint that the citing word opens.
         "The levy is the levy in clauses 1 to 6AA for the season.",
+        "The levy is the levy in clauses 1, 6AA and 6AB for the season.",
         "The levy follows ss. 80KA , 80KB or 80KC , or 80KD of that Act.",
-        "The levy follows sections 80KA–80KC, 80KD-80KE, 80KF/80KG & 80KH.",
+        "The levy follows sections 5, 80KA to 80KC, 80KD–80KE and 80KF-80KG.",
+        "The levy follows sections 80KA–80KB, 80KC-80KD, 80KE/80KF, 80KG & 80KH.",
         "Despite subsections (2) and (2BA), if a permit is given, no levy is due.",
         "The levy under section FE 5(1BC) of that Act is due.",
         "The levy under sub-section (2BA) of that section is due.",
+        "The levy under section CW 55BA and sections CB 6AB to CB 6AE is due.",
+        "It is due on income that section 80KW of that Act taxes.",
         "The levy follows sections FE 5(1)\ufeff(a) and 80KW of that Act.",
         "La redevance suit l’article 80KW de la loi.",
         # What follows the label: more of it, a title, punctuation.
@@ -78,11 +109,14 @@ def sentences(source: str, citation: str) -> list[str]:
         "The levy follows subsection (2BA)(b); it is due.",
         "The levy under rule 6ZA (levies on kites) of that Act is due.",
         "The levy (see section 80KW(2)) is due under section 80KW —\na\neach year.",
+        "The levy is due under Schedule 4AB:\na\neach year.",
         "The levy is due (section 80KW). It is not income.",
         "The levy is set out in Schedule 4AB. It is due under Part 2AA. It is fixed.",
         # A list item that is or ends in a citation.
         "(a) section 80KA (which sets a levy):\n(b) section 80KB; and\n(c) section 80KC.\n",
         "(a) the levy in section 80KA:\n(b) the levy in Schedule 4AB:\n(c) section 80KC\n(d) no.",
+        "(a) Section 80KA; and\n(b) Section 80KB.",
+        "(1) The levy follows section 80KW of that Act\n(2) A child pays none.",
         # A heading that ends in a citation, and a wrapped line.
         "Relationship with section 80KW\n5\nThe levy is due.",
         "Relationship with section 80KW of that Act\n\n5\nThe levy is due.",
@@ -100,13 +134,30 @@ def test_a_cited_section_label_is_not_a_sentence(source: str):
     )
 
 
-@pytest.mark.parametrize("stop", [".", ".)", ".”", ",", ";", ":", "—", "; and", ", or"])
+@pytest.mark.parametrize("stop", [".", ".)", ".”", ",", ";", "; and", ", or"])
 def test_the_line_of_a_cited_label_ends_as_a_sentence(stop: str):
-    line = "The levy follows section 80KW of that Act"
+    line = f"It is due under section 80KW of that Act{stop}"
 
-    assert sentences(f"{line}{stop}\nKites are new.", NZ) == []
+    assert sentences(f"{line}\nKites are new.", NZ) == []
+
+
+@pytest.mark.parametrize("stop", ["", ":", "—"])
+def test_another_line_of_a_cited_label_needs_a_next_line_that_goes_on(stop: str):
+    line = f"It is due under section 80KW of that Act{stop}"
+
+    assert sentences(f"{line}\n5\nKites are new.", NZ) == []
     assert sentences(f"{line}\nKites are new.", NZ) == [
-        "80KW of that Act\nKites are new."
+        f"80KW of that Act{stop}\nKites are new."
+    ]
+
+
+@pytest.mark.parametrize("verb", ["applies", "is due", "must be read with it"])
+def test_a_citation_that_opens_a_line_needs_a_verb(verb: str):
+    line = "Section 80KW of that Act"
+
+    assert sentences(f"{line} {verb}.\nKites are new.", NZ) == []
+    assert sentences(f"{line}.\nKites are new.", NZ) == [
+        "80KW of that Act.\nKites are new."
     ]
 
 
@@ -140,7 +191,7 @@ def test_each_citing_word_cites_a_label(word: str):
         ("Relief under section 80KW\n(2BA) No levy is due.", "2BA) No levy is due."),
         ("Purpose of this section\n2BA\nThe levy is due.", "2BA\nThe levy is due."),
         ("Purpose of this section 2BA a child pays none", "2BA a child pays none"),
-        ("Purpose of that Part 2BA a child pays none", "2BA a child pays none"),
+        ("It is due despite a section. 2ACC refunds it.", "2ACC refunds it."),
         ("Purpose of other sections (2BA) a child pays", "2BA) a child pays"),
         ("Purpose of section 2BA No levy is due.", "2BA No levy is due."),
         # A row of a table, with and without a citing word.
@@ -158,10 +209,12 @@ def test_each_citing_word_cites_a_label(word: str):
         ("Section 80KW\ra child pays no levy", "80KW\ra child pays no levy"),
         ("Section 80KW. Levies on kites", "80KW. Levies on kites"),
         ("Section 80KW of that Act\nIt is due.", "80KW of that Act\nIt is due."),
+        ("Section 80KW of that Act. It is due.", "80KW of that Act. It is due."),
         ("Section 80KW, Kites Act\n5\nIt is due.", "80KW, Kites Act\n5\nIt is due."),
         ("Section 80KW.\nThe levy is not income.", "80KW.\nThe levy is not income."),
         ("section 80KW. The levy is not income.", "80KW. The levy is not income."),
         ("Levies Section 80KW. The levy is due.", "80KW. The levy is due."),
+        ("Levies Section 80KW.\nThe levy is due.", "80KW.\nThe levy is due."),
         ("Relief under rule 6ZA (1) no levy is due.", "6ZA (1) no levy is due."),
         ("Due.\n- Section 80KW – levies on kites", "80KW – levies on kites"),
         ("Kites Act, section 80KW\n5\nNo levy is due.", "80KW\n5\nNo levy is due."),
@@ -169,6 +222,7 @@ def test_each_citing_word_cites_a_label(word: str):
         ("Relief, rule 13ZA: no levy is due.", "13ZA: no levy is due."),
         # An amount. Its unit looks like the capitals of a label.
         ("No levy is due for a motor of 25KW or less.", "25KW or less."),
+        ("Under section 5, 25KW motors pay no levy.", "25KW motors pay no levy."),
         # Capitals that don't end the word.
         ("The levy follows Part 2EU-wide of that Act.", "2EU-wide of that Act."),
         ("The levy follows section 2Kites of that Act.", "2Kites of that Act."),
@@ -309,8 +363,8 @@ def test_a_module_that_leaves_out_an_inserted_subsection_is_still_refused():
 
 
 def test_a_unit_is_read_whole_once_the_false_sentence_is_gone():
-    # The false sentence was the only branch, so main looked at no text before it
-    # and didn't miss the case at the limit. It does for "section KW".
+    # The false sentence was the only branch, so main didn't ask for a case at a
+    # limit before it. Main does for the same text with "section KW".
     limit = "A person whose kite income is less than $500 pays no kite levy."
     rules = [
         kite_rule("income_limit", "500", limit) | {"kind": "parameter"},

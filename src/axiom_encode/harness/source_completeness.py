@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Protocol
 import yaml
 
 from axiom_encode.bare_structure import (
+    _PREDICATE,
     bare_definition_headers,
     bare_outline,
     is_complete_section_path,
@@ -680,15 +681,15 @@ _CITED_LABEL = (
     r"(?:\ufeff?\([0-9A-Za-z]{1,8}\))*"
 )
 # The words that cite the label after them, or the start of a list that they open:
-# `section`, `sections 80KA, 80KB or`, `subsections (2) and (`, `section FE 5(`.
-# `this section` and `that section` are complete, and `section (2BA)` cites nothing.
+# `section`, `sections 80KA, 80KB or`, `subsections (2) and (`, `section FE 5(`,
+# `section CW `. `this section` is complete, and `section (2BA)` cites nothing.
 _CITING_WORDS = re.compile(
-    r"(?<!\w)(?<!(?i:this|that)[ \u00a0])(?:"
-    r"(?:(?i:sections?)|(?<!['’])ss?)\.?[ \u00a0]*(?!\()|"
+    r"(?<!\w)(?<!(?i:this)[ \u00a0])(?:"
+    r"(?:(?i:sections?)|(?<!['’])ss?\.?)[ \u00a0]*(?!\()|"
     r"(?i:sub-?sections?|(?:sub-?)?(?:clause|paragraph|regulation|rule|part)s?|"
     r"(?:article|schedule)s?)[ \u00a0]*)"
     rf"(?:{_CITED_LABEL}[ \u00a0]*(?:(?:[,&/–-]|to\b|and\b|or\b)[ \u00a0]*)+)*"
-    rf"(?:{_CITED_LABEL})?\(?\Z"
+    rf"(?:(?:{_CITED_LABEL})?\(|[A-Z]{{1,3}}[ \u00a0])?\Z"
 )
 # What belongs to a label after its capitals: a bracket, `(2)(b)`, a title such as
 # `(persons if absent)`, and the space after it.
@@ -696,6 +697,8 @@ _CITED_LABEL_END = re.compile(
     r"\)?(?:\ufeff?\([0-9A-Za-z]{1,8}\))*"
     r"(?:[ \u00a0]+\([a-z]{2}[^()\n]{3,200}\))?[ \u00a0]*"
 )
+_CITED_LIST_GOES_ON = re.compile(r"[,&/–-]|(?:to|and|or)\b")
+_NOTHING_LEFT = re.compile(r"[\s.,:;)]*(?:(?:and|or)\s*)?\Z")
 _NEXT_VISIBLE_CHARACTER = re.compile(r"\s*(\S?)")
 # Law written in German, with the states and cantons. A text without a citation
 # path may be German too.
@@ -5186,10 +5189,11 @@ def _cites_section_label(text: str, marker: re.Match[str]) -> bool:
     `80KW` does in "overridden by section 80KW of that Act.": a word that cites a
     provision stands before it or its list, and its line reads on as a sentence.
 
-    Every other label keeps its marker, because it may head a provision of this unit:
-    `(2BA) The levy ...`, `6AA | any other person`, or the line `Section 80KW of that
-    Act` above its text. No other reader finds a label with two capitals, so nothing
-    else would ask for that text.
+    Without that, the label may head a provision of this unit: `(2BA) The levy ...`,
+    `6AA | any other person`, or the line `Section 80KW of that Act` above its text.
+    No other reader finds a label with two capitals, so nothing else would ask for
+    that text, and the number stays a marker. So it does in some citations, such as
+    `reg. 6ZA` or a label on the line after `section`.
     """
 
     capitals = _SECTION_LABEL_CAPITALS.match(text, marker.end())
@@ -5197,35 +5201,43 @@ def _cites_section_label(text: str, marker: re.Match[str]) -> bool:
     cited = capitals and _CITING_WORDS.search(text, max(0, start - 200), start)
     if not cited:
         return False
-    before = text[max(0, cited.start() - 40) : cited.start()].rstrip(" \u00a0(")
-    lower = cited.group()[0].islower()
-    # Inside a sentence, this law capitalizes `Part` and `Schedule` but not `section`.
-    inside = before[-1:].isalnum() and (
-        lower or cited.group().startswith(("Part", "Schedule"))
-    )
-
     after = _CITED_LABEL_END.match(text, capitals.end()).end()
+    if _NOTHING_LEFT.match(text, after):
+        return True
     line_end = text.find("\n", after, after + 400)
     line = text[after : after + 400 if line_end < 0 else line_end].rstrip()
-    following = line[:1]
     if "|" in line:
         return False
+    # A list ends with `and` or `or`: `section 5, 25KW motors` is none.
+    if cited.group().rstrip(" \u00a0(").endswith(","):
+        if not _CITED_LIST_GOES_ON.match(line):
+            return False
+
+    before = text[max(0, cited.start() - 40) : cited.start()].rstrip(" \u00a0(")
+    opens = not before[-1:].isalnum()
+    lower = cited.group()[0].islower()
+    if opens and not lower:
+        # A heading, unless the sentence that it opens has a verb.
+        if not _PREDICATE.search(re.split("[.:;]", line, maxsplit=1)[0]):
+            return False
+    # Inside a sentence, this law capitalizes `Part` and `Schedule` but not `section`.
+    inside = not opens and (lower or cited.group().startswith(("Part", "Schedule")))
+    following = line[:1]
     if following and not (
         following.islower()
         or following in ",;"
         or (inside and following in ".)–—-/&")
-        # A list item or a sentence that ends with the label.
-        or (line in (".", ":") and (inside or lower))
+        or ((inside or lower) and line in (".", ":"))
     ):
         return False
-    if line_end < 0 or line.rstrip(")”’").endswith(
-        (".", ",", ";", ":", "—", " and", " or")
-    ):
+    if line_end < 0 or line.rstrip(")”’").endswith((".", ",", ";", " and", " or")):
         return True
-    # A heading or a wrapped line. The next one has a label of its own, or goes on.
+    # A list follows, or the line is a heading or wrapped. The next one must have a
+    # label of its own or go on with the sentence.
     following = _NEXT_VISIBLE_CHARACTER.match(text, line_end)[1]
     return not following or (
-        inside and (following.islower() or following.isdigit() or following == "(")
+        (inside or line.endswith((":", "—")))
+        and (following.islower() or following.isdigit() or following == "(")
     )
 
 
@@ -5238,8 +5250,9 @@ def recognize_source_structure(
     drafting conventions; a U.S. source never numbers its sentences that way,
     so U.S. corpus paths do not recognize them (`K-40ES`, `42CFR`, `22VAC40`
     and `Form G-2RP` are not "Satz 40", "Satz 42", "Satz 22" or "Satz 2").
-    Other paths outside the German-language ones recognize them, but not in a
-    section label that the text cites (`section 80KW` is not "Satz 80").
+    Other paths outside the German-language ones recognize them, except in a
+    section label that `_cites_section_label` finds cited (`section 80KW` is not
+    "Satz 80").
 
     A Taiwanese article (citation path `tw/...`) has its own reader: its
     paragraphs (項) are unlabelled lines numbered by position, with 款 and 目
