@@ -278,7 +278,13 @@ in ordered chunks, so the reviewer still sees the whole content:
   entry: a top-level key, one rule, one test case. The positions come from the
   YAML parser. The source excerpt is cut after a blank line, and a paragraph
   larger than one chunk is cut after a line break. A cut is never inside a
-  line, a rule or a test case.
+  line, a rule, a recorded reading or a test case.
+- When those cuts give no plan, the module may also be cut at the start of an
+  item of `module.interpretations`. Each item is one recorded reading of the
+  law. A module with an alias, a merge key or a repeated key gets no such cut.
+  When a module is cut this way, each call says which readings it shows, by
+  number, and that the outline does not list them. A module that has a plan
+  without these cuts keeps its chunks, calls and prompts.
 - A chunk has at most 24,000 characters. One call shows one module chunk, at
   most one source chunk and at most one companion chunk, each between two
   marker lines that carry the SHA-256 of that chunk. The calls together show
@@ -306,10 +312,10 @@ in ordered chunks, so the reviewer still sees the whole content:
   calls.
 
 The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
-calls for one unit. Above a cap, with one rule, test case or source line
-larger than a chunk, with a file the YAML parser cannot read, or with a prompt
-above 120,000 bytes, the reviewer makes the one call on the start of each
-file, as before. A pass then makes the record `partial` at best
+calls for one unit. Above a cap, with one rule, recorded reading, test case or
+source line larger than a chunk, with a file the YAML parser cannot read, or
+with a prompt above 120,000 bytes, the reviewer makes the one call on the start
+of each file, as before. A pass then makes the record `partial` at best
 (`review_saw_truncated_file`, or `review_saw_truncated_source` when only the
 source excerpt was cut). Any other verdict makes it `failed` or `unavailable`,
 as in every review. The flag refuses all three.
