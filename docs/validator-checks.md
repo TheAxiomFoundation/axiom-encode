@@ -406,23 +406,25 @@ The second way needs all of this:
 - A rule quotes the item, as before.
 - A rule for that formula gives what the formula prints. The check works the
   printed formula out with the amounts of each case, and the rule must give that
-  value, or zero. In one case that gives more than zero, this must also hold when
-  an amount is a little more, small or large, and when a yes/no answer is turned
-  round. When an amount of the formula changes, zero only counts where the
-  printed formula gives no more than zero.
+  value, or zero. Where a case gives more than zero, the check then tries other
+  yes/no answers and other amounts, one amount at a time: very small, very large,
+  a little more, and just above each number that the rule reads. When an amount
+  of the formula changes, zero only counts where the printed formula gives no
+  more than zero. A rule is worked out at most 2,000 times.
 - The name of each amount holds the words of its operand, and not those of a
   longer one. The item is an input, or an import from section X. An operand that
   the section sets at a number is a constant with that number.
 
-So the second way passes no rule that leaves the item out, makes up its number,
-only compares it or works out another formula. No other check refuses all of
-these, so the demand stays.
+So a rule that leaves the item out, makes up its number, only compares it or
+works out another formula stays refused. No other check refuses all of these, so
+the demand stays.
 
 The first way is as before. A formula without an `if` can have a case to spare
 for the list, and there a rule that leaves the item out still passes. The second
 way trusts the names of inputs and local rules, and doesn't open the module that
 an import comes from. It can't tell whether a rule has a good reason to give
-zero. It doesn't accept a formula in words, a rule that rounds inside its
+zero, and it misses a wrong branch that only several other amounts together
+reach. It doesn't accept a formula in words, a rule that rounds inside its
 formula, or a formula that changes over time.
 
 ## Allocation sentences

@@ -381,19 +381,22 @@ def test_a_wrong_formula_stays_refused(rest):
             "* weekly_periods / weeks_in_year else: 0",
             (20000, 9000),
         ),
-        (
-            "if weekly_periods < weeks_in_year: (prescribed_amount - net_kite_income - "
-            "gifts) * weekly_periods / weeks_in_year else: 0",
-            (20000, 9000, 40000),
+        *(
+            (
+                "if weekly_periods < weeks_in_year: (prescribed_amount - "
+                "net_kite_income - gifts) * weekly_periods / weeks_in_year else: 0",
+                incomes,
+            )
+            for incomes in [(20000, 9000, 40000), (40000,)]
         ),
         *(
             (
                 "if net_kite_income + gifts < prescribed_amount: (prescribed_amount - "
-                f"net_kite_income - min(gifts, {limit})) * weekly_periods "
-                "/ weeks_in_year else: 0",
-                (20000, 9000),
+                f"net_kite_income - min(gifts, {weeks})) * weekly_periods / {weeks} "
+                "else: 0",
+                (20000,),
             )
-            for limit in ("weeks_in_year", "52")
+            for weeks in ("weeks_in_year", "52")
         ),
         (
             "if person_qualifies: ceil((prescribed_amount - net_kite_income - gifts) "
@@ -407,6 +410,7 @@ def test_a_wrong_formula_stays_refused(rest):
         "only compared",
         "zero for a short time",
         "zero for a full year",
+        "the same, with a case below zero only",
         "limited by a constant",
         "limited by a number",
         "rounded up",
@@ -436,11 +440,15 @@ HIDDEN = {
     "an amount that is zero": "if weekly_periods > 20: net_kite_income else: "
     "net_kite_income + debts",
     "the lesser of two": "min(net_kite_income, net_kite_income_of_couple)",
+    "the greater of two": "max(net_kite_income, net_kite_income_of_couple)",
+    "an amount below the others": "if net_kite_income < gifts: 0 else: net_kite_income",
+    "an amount above the others": "if net_kite_income > weeks_in_year * 1000: 0 "
+    "else: net_kite_income",
 }
 ONE_CREDIT = [
     dict(
         inputs,
-        net_kite_income_of_couple=60000,
+        net_kite_income_of_couple=25000,
         prizes=500,
         debts=0,
         has_partner=False,
@@ -461,9 +469,34 @@ def test_a_rule_must_be_right_with_other_answers_and_amounts(used):
     assert found(rules, ONE_CREDIT) == {LIST_CLAUSE}
 
 
-@pytest.mark.parametrize("cases, expected", [(1, set()), (2, {LIST_CLAUSE})])
-def test_a_rule_must_be_right_in_every_case(cases, expected):
-    # Two amounts pick the wrong branch together, so only the second case shows it.
+@pytest.mark.parametrize(
+    "condition, used",
+    [
+        (
+            "person_qualifies",
+            "if has_partner: net_kite_income_of_couple else: net_kite_income",
+        ),
+        ("prizes > weeks_in_year", "net_kite_income"),
+    ],
+    ids=["too much income with another answer", "another amount"],
+)
+def test_a_rule_can_give_nothing_for_another_reason(condition, used):
+    rules = {
+        "formula_amount": f"if {condition}: {FLOOR.format('used')} else: 0",
+        "used": (used, []),
+        "kite_credit": CREDIT,
+    }
+    given = [dict(inputs, net_kite_income_of_couple=60000) for inputs in ONE_CREDIT]
+    assert found(rules, given) == set()
+
+
+@pytest.mark.parametrize(
+    "more, expected",
+    [([], set()), ([(9000, 13)], {LIST_CLAUSE}), ([(9000, 26)], {LIST_CLAUSE})],
+    ids=["one case", "a wrong case", "a case that is close to a wrong one"],
+)
+def test_a_rule_must_be_right_in_every_case(more, expected):
+    # Two amounts pick the wrong branch together, so the first case can't show it.
     rules = {
         "formula_amount": f"if person_qualifies: {FLOOR.format('used')} else: 0",
         "used": (
@@ -473,7 +506,11 @@ def test_a_rule_must_be_right_in_every_case(cases, expected):
         ),
         "kite_credit": CREDIT,
     }
-    assert found(rules, [GIVEN[0], GIVEN[1]][:cases]) == expected
+    more = [
+        dict(GIVEN[0], net_kite_income=income, weekly_periods=weeks)
+        for income, weeks in more
+    ]
+    assert found(rules, [GIVEN[0], *more]) == expected
 
 
 QUALIFIES = " and ".join(f"section_{place}" for place in range(6))
@@ -520,7 +557,7 @@ def test_a_rule_with_many_answers_is_refused_quickly():
 
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, 10**40])
-def test_an_amount_that_the_runtime_refuses_proves_nothing(value):
+def test_an_amount_that_the_runtime_refuses_shows_nothing(value):
     given = [dict(GIVEN[0], gifts=value), GIVEN[3]]
     assert LIST_CLAUSE in draft(given=given)
 
@@ -937,7 +974,7 @@ WITH_LIMIT = "(net kite income limit − net kite income − gifts) × weekly pe
     ids=["in the list and the formula", "only in the formula", "only in the list"],
 )
 def test_an_input_for_a_longer_name_does_not_count(text, first, wrong):
-    others = dict(net_kite_income_limit=36000, old_net_kite_income_limit=7, prizes=7)
+    others = dict(net_kite_income_limit=30000, old_net_kite_income_limit=7, prizes=7)
     given = [inputs | others for inputs in GIVEN]
     for item, expected in [("net_kite_income", set()), (wrong, {LIST_CLAUSE})]:
         share = f"({first} - {item} - gifts) * weekly_periods / weeks_in_year"

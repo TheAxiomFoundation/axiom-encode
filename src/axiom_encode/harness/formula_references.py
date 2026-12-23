@@ -284,9 +284,7 @@ def _read_rules(name: str, rules: Mapping[str, dict]) -> dict[str, dict]:
 
 
 def _is_amount(value: Any) -> bool:
-    from . import source_completeness as sc
-
-    return sc._rulespec_runtime_decimal(value) is not None
+    return type(value) in (int, float, Decimal)
 
 
 def _same(left: Any, right: Any) -> bool:
@@ -411,7 +409,7 @@ class _Run:
         limits += filter(_is_amount, map(self.constants.get, self.rule.read))
         for name, value in self.outside.items():
             if _is_amount(value):
-                sizes = {*_SIZES, value + 1, *(limit + 1 for limit in limits)}
+                sizes = {*_SIZES, *(limit + 1 for limit in limits)}
                 for size in sorted(sizes - {value}):
                     yield name, self.changed({name: size})
 
@@ -584,9 +582,9 @@ def hint(
     )
     return (
         f" This clause takes {items}. It needs no test of its own when a rule for "
-        f"{explained.clause.label} gives what that formula prints, or zero, in each "
-        "case. For that, quote the item in a formula proof, name each amount with "
-        "the formula's own words, read the item as an input or as an import from "
-        "the section named here, and keep a number that this section sets as a "
-        "constant."
+        f"{explained.clause.label} gives what that formula prints, or zero, with any "
+        "amounts and answers, and a case of it gives more than zero. For that, quote "
+        "the item in a formula proof, name each amount with the formula's own words, "
+        "read the item as an input or as an import from the section named here, and "
+        "keep a number that this section sets as a constant."
     )
