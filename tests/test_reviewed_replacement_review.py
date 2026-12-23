@@ -283,12 +283,16 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
 # (``promote-reviewed-candidate --require-review``) and ``review-record
 # create`` without ``--replacement-base``. The replacement-mode prompt is
 # measured on EncodeBench at activation (decision F6).
+#
+# The digests changed once since: the counterexample contract edits the shared
+# ``GENERALIST_REVIEWER_PROMPT`` for every mode. A new digest here means that
+# the signing-lane reviewer reads a new prompt: measure it before the merge.
 
 PROMOTION_PROMPT_SHA256 = (
-    "c08321c657a38a697fcbae9b79eec3de07d611af82ca1b8d125cb33152d32e94"
+    "318a35da7ccea21f9578be662a3d24b07cc752ccc94637bf882237cde08f827e"
 )
 CREATE_PROMPT_SHA256 = (
-    "2f1061fb9f77767f8ae16ea1e98a39796a7d348efa8323d1139aca7579a420eb"
+    "a79454bc518c5a08227cfecef0a48fb513e1bbc11c41edf7b3719b8c35334bc6"
 )
 
 
@@ -349,11 +353,11 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def test_the_new_module_promotion_prompt_is_main_s(tmp_path):
+def test_the_new_module_promotion_prompt_is_pinned(tmp_path):
     assert _sha(_promotion_prompt(tmp_path)) == PROMOTION_PROMPT_SHA256
 
 
-def test_the_review_record_create_prompt_is_main_s(tmp_path, monkeypatch):
+def test_the_review_record_create_prompt_is_pinned(tmp_path, monkeypatch):
     assert _sha(_create_prompt(tmp_path, monkeypatch)) == CREATE_PROMPT_SHA256
 
 

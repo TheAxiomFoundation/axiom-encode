@@ -1,0 +1,98 @@
+"""The contract of a blocking issue in the generalist reviewer prompt.
+
+These tests hold the prompt and the verdict reader to the contract. They say
+nothing about what a model does with it: that needs a replay.
+"""
+
+import json
+import re
+
+import pytest
+
+from axiom_encode.harness import validator_pipeline
+from axiom_encode.harness.evals import generalist_review_source
+from axiom_encode.harness.validator_pipeline import (
+    GENERALIST_COUNTEREXAMPLE_LABELS,
+    GENERALIST_REVIEWER_PROMPT,
+    run_generalist_review,
+)
+
+SOURCE = "A household with four members gets a deduction of $20."
+MODULE = """format: rulespec/v1
+module:
+  summary: A household with four members gets a deduction of $20.
+rules:
+  - name: deduction
+    kind: derived
+    entity: Household
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '2020-01-01'
+        formula: |-
+          if household_size >= 4: 20 else: 0
+"""
+
+
+def _review(tmp_path, monkeypatch, reply: dict):
+    module = tmp_path / "1.yaml"
+    module.write_text(MODULE)
+    prompts = []
+
+    def reviewer(prompt, **_kwargs):
+        prompts.append(prompt)
+        return json.dumps(reply), 0
+
+    monkeypatch.setattr(validator_pipeline, "run_claude_code", reviewer)
+    result = run_generalist_review(
+        module, review_source=generalist_review_source(SOURCE), cwd=tmp_path
+    )
+    assert len(prompts) == 1
+    return result, prompts[0]
+
+
+def test_both_forms_in_the_prompt_have_the_labels_in_order():
+    form = "".join(
+        rf"[^\n]*?\| {label}: <" for label in GENERALIST_COUNTEREXAMPLE_LABELS
+    )
+    # The form of rule A and the example value of `blocking_issues`.
+    assert len(re.findall(form, GENERALIST_REVIEWER_PROMPT)) == 2
+
+
+def test_the_reply_example_is_still_the_schema_of_the_reader():
+    example = GENERALIST_REVIEWER_PROMPT.split("Output your review as JSON:\n")[1]
+    example = example.split("\n}\n")[0] + "\n}"
+    example = example.replace("<float 1-10>", "3").replace("<boolean>", "false")
+    data = validator_pipeline._read_reviewer_verdict(example, "generalist-reviewer")
+    assert set(data) == set(validator_pipeline._GENERALIST_REVIEW_SCHEMA)
+    assert len(data["blocking_issues"]) == 1
+
+
+def test_the_contract_reaches_the_reviewer(tmp_path, monkeypatch):
+    result, prompt = _review(
+        tmp_path, monkeypatch, {"score": 9, "passed": True, "blocking_issues": []}
+    )
+    assert result.passed
+    for heading in ("Counterexample", "Inputs state facts", "Staff duties"):
+        assert prompt.count(f"**{heading}**") == 1
+
+
+CASE = (
+    "deduction gives 20 to a larger household | CASE: household_size = 5 | "
+    "MODULE: 20 | SOURCE REQUIRES: 0 | QUOTE: A household with four members"
+)
+
+
+@pytest.mark.parametrize("issue", [CASE, "the size test is wrong"])
+@pytest.mark.parametrize("passed, score", [(False, 5), (True, 9)])
+def test_a_blocking_issue_refuses_with_or_without_a_counterexample(
+    tmp_path, monkeypatch, issue, passed, score
+):
+    """Fail closed: an entry that misses the form does not release the module."""
+    result, _prompt = _review(
+        tmp_path,
+        monkeypatch,
+        {"score": score, "passed": passed, "blocking_issues": [issue]},
+    )
+    assert not result.passed
+    assert result.issues == [issue]

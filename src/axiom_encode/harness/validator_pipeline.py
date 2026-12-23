@@ -2168,12 +2168,18 @@ Output your review as JSON:
 {_REVIEW_REPLY_SHAPE}
 """
 
+# The labels of the counterexample that each blocking issue carries, in order.
+# The prompt states this form; the verdict reader does not check it. An issue
+# in `blocking_issues` without it still refuses: a slip of form by the reviewer
+# never releases a module.
+GENERALIST_COUNTEREXAMPLE_LABELS = ("CASE", "MODULE", "SOURCE REQUIRES", "QUOTE")
+
 _GENERALIST_REVIEW_JSON_FORMAT = f"""
 Output your review as JSON:
 {{
   "score": <float 1-10>,
   "passed": <boolean>,
-  "blocking_issues": ["issue1", "issue2"],
+  "blocking_issues": ["<defect and rule name> | CASE: <inputs with values> | MODULE: <result> | SOURCE REQUIRES: <result> | QUOTE: <source words>"],
   "non_blocking_issues": ["issue3", "issue4"],
   "reasoning": "<brief explanation>"
 }}
@@ -2181,7 +2187,8 @@ Output your review as JSON:
 {_REVIEW_REPLY_SHAPE}
 
 Use `passed: true` when the encoding is safe to promote even if there are minor cleanup notes.
-Only place substantive statutory-fidelity defects in `blocking_issues`.
+Only place substantive statutory-fidelity defects in `blocking_issues`, each with its counterexample.
+The verdict follows the issues: with one or more blocking issues, `passed` is false and `score` is below 7; with none, `passed` is true and `score` is 7 or higher.
 Place minor naming cleanups, dead code, test naming nits, or possible-but-uncertain import suggestions in `non_blocking_issues`.
 """
 
@@ -2260,6 +2267,20 @@ Review the file holistically for:
 10. **Unsupported ontology fallback**: A file that honestly declares `status: entity_not_supported` is not automatically a blocking failure. If the source slice genuinely depends on an unsupported ontology or granularity, treat that explicit fallback as acceptable so long as the file does not pretend to compute the rule and the unsupported reason is plausible from the source text.
 11. **Editorial omission fallback**: If the embedded source text is only an editorial omission or dotted ellipsis with no operative rule content for the target slice, a top-level `status: deferred` fallback is acceptable and should not be failed merely for lacking a computable rule body.
 12. **Subject-to qualification placeholders**: When a slice says `Subject to paragraphs ...` and the cited provisions are not available in the workspace, paragraph-specific local inputs can be acceptable for an isolated slice artifact so long as they preserve the cited paragraph numbers and the branch-specific legal effect. Prefer imports when available, but do not fail solely because the file cannot import unavailable cited paragraphs.
+
+What makes an issue blocking. These rules hold for every issue, also for one that a later section asks you to list (a validator warning, an oracle result):
+
+A. **Counterexample**: every blocking issue carries one concrete case in which the module is wrong. Write the issue as one string on one line, with these labels in this order:
+`<the defect, with the rule name> | CASE: <each input that matters with its value, and the date or period when it matters> | MODULE: <the result that the module gives for this case> | SOURCE REQUIRES: <the result that the source requires for this case> | QUOTE: <the words of the source that require it, copied exactly>`
+- Work out MODULE from the formula as it is written, step by step, with the values of the case. Work out SOURCE REQUIRES from the quoted words. When the two results are the same, there is no defect: drop the issue.
+- In a case, each input has the value that is right for the facts of the case. An input that a caller sets wrongly is not a case.
+- When no rule, input or import of the module carries a condition, exception or branch of the source, the case names that fact, says that the module has no place for it, and gives the two results.
+- When a rule gives a result, an amount or a date that the source does not give (for example, an amount that stands only in a worked example, or a result that rests on a sentence that is cut off), SOURCE REQUIRES is `not stated`, and QUOTE holds the nearest words.
+- A companion test that expects a wrong result is a case.
+- When the source allows two readings and the module gives a wrong result under one of them, the issue stays blocking: give the case and name both readings.
+- An issue for which you cannot give a case goes in `non_blocking_issues`.
+B. **Inputs state facts**: an input states the fact that its name, description, entity, period and type say. Accept that fact as stated. How the fact is found, proven or decided is outside the module, so do not require the module to establish, derive or check it. Do not require separate inputs for the parts of one fact unless the parts change a result; then the case shows the two results. An input carries no more than it says: a condition that no input, rule or import states is missing. An input that is itself the result that this source text decides does not stand for the conditions that the text gives for that result.
+C. **Staff duties**: what a worker or an agency must do, ask, verify, document, send or report is procedure, not a rule to encode. Its omission is not a defect, also when a rule returns only the condition that starts the duty; you may note it in `non_blocking_issues`. Two things stay blocking, each with its case: an omitted effect on a person or household (eligibility, membership, an amount, a deduction, a count, a period, the start or end of benefits, a disqualification, a claim, or a deadline with such an effect), and a duty that the module does encode with a result that the source contradicts.
 
 Scoring rubric:
 - 9-10: strong, promotion-ready
