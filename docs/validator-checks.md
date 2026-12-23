@@ -969,8 +969,9 @@ the amount that an imported rule gave or each step of a printed form. They read
 the engine's own explain trace of that case, its *engine record*
 ([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
 For example, line 2 holds an amount that another module works out from an input,
-and line 3 is printed as "Line 2 plus line 1". A test case of this module shows
-the printed sum only with a record, because nothing else shows what line 2 held.
+and line 3 is printed as "Line 2 plus line 1". A test case shows the printed sum
+only if the check knows what line 2 held: from the record, or from an `import`
+atom in the proof of line 2.
 
 The checks get a record only when the engine commit is named:
 `--axiom-rules-engine-ref` on `encode`, `validate`, `admission-score` and
@@ -1005,9 +1006,15 @@ A named commit does not always give a record. There is none when:
   another commit is named. That holds for the Canadian forms T1170 and NS479 and
   for Quebec's schedules N and Q. Quebec's schedule M gets records from every
   engine, but its check counts those of that one commit only;
-- the module does not compile or a test case fails.
+- the module does not compile, its test file is refused before a case runs, or a
+  test case fails.
 
-A test case that asks only for parameters or for table rows has none either.
+A single test case has none if it asks only for parameters or for table rows,
+expects a refusal, or holds a date without quotes (`start: 2031-01-01`).
+
+A record does not always help. Outside the printed forms, the checks read only
+the amounts of rules per person and year. A module per household, tax unit or
+month keeps its finding, although its cases have a record.
 
 A record shows an amount; it does not show that the formula is right. With a
 record, the module above gets the findings that it would get if it imported

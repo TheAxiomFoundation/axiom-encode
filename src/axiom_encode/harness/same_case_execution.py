@@ -386,6 +386,8 @@ class ExecutionCapture:
     # Cases in the test file, and cases whose record the checks received.
     test_cases: int = field(default=0, init=False)
     handed_cases: int = field(default=0, init=False)
+    # Why no case has a record: how far the run got.
+    stopped: str | None = field(default="the module did not compile", init=False)
     _capital_gift_owned: bool = field(default=False, init=False, repr=False)
     _capital_gift_context: Any = field(default=None, init=False, repr=False)
     _capital_gift_refusals: list = field(default_factory=list, init=False, repr=False)
@@ -424,6 +426,7 @@ class ExecutionCapture:
             return False
 
     def compiled(self, artifact: Path) -> None:
+        self.stopped = "the test file was refused before a case ran"
         self.records.clear()
         self._capital_gift_refusals.clear()
         self._investment_adjustment_refusals.clear()
@@ -816,6 +819,12 @@ def _form_engine_commit(capture: ExecutionCapture) -> str | None:
     return None
 
 
+_UNRECORDED_CASE = (
+    "such a case asks only for parameters or for table rows, holds a date without "
+    "quotes, expects a refusal, or got an answer in a form that is not recorded"
+)
+
+
 def engine_record_status(
     capture: ExecutionCapture | None, reason: str | None
 ) -> dict[str, Any]:
@@ -829,8 +838,8 @@ def engine_record_status(
         if not capture.records:
             commit = _form_engine_commit(capture)
             reason = (
-                "the module did not compile, a test case failed, or no answer of "
-                "the engine is in a form that is recorded"
+                getattr(capture, "stopped", None)
+                or f"no case can be recorded; {_UNRECORDED_CASE}"
                 if commit is None or commit == capture.engine_pin
                 else "the check of this printed form reads only the answers of "
                 f"engine commit {commit}"
@@ -844,11 +853,7 @@ def engine_record_status(
             recorded = capture.handed_cases
             others = capture.test_cases - recorded
             reason = (
-                f"cases without one: {others}; such a case asks only for parameters "
-                "or for table rows, expects a refusal, or got an answer in a form "
-                "that is not recorded"
-                if others
-                else None
+                f"cases without one: {others}; {_UNRECORDED_CASE}" if others else None
             )
     return {"cases_with_record": recorded, "reason": reason}
 

@@ -295,30 +295,46 @@ def test_a_candidate_that_needs_the_record_passes_with_a_named_engine_only(
     ]
 
 
+FAILED_CASE = "a test case failed"
+
+
 @pytest.mark.parametrize(
-    "module, outputs, recorded",
+    "module, outputs, reason",
     [
         # Works out, but is not the printed sum.
-        ({"out": "line_2 - local_amount"}, {"out": -2}, 1),
-        ({"out": "line_2 * local_amount"}, {"out": 35}, 1),
+        ({"out": "line_2 - local_amount"}, {"out": -2}, None),
+        ({"out": "line_2 * local_amount"}, {"out": 35}, None),
         # The test expects what the engine does not compute.
-        ({}, {"out": 13}, 0),
-        ({}, {"line_2": 6}, 0),
+        ({}, {"out": 13}, FAILED_CASE),
+        ({}, {"line_2": 6}, FAILED_CASE),
         # Does not run, does not compile.
-        ({"out": "line_2 + missing_amount"}, {}, 0),
-        ({"out": SUM + " + unknown_function(line_2)"}, {}, 0),
+        ({"out": "line_2 + missing_amount"}, {}, FAILED_CASE),
+        (
+            {"out": SUM + " + unknown_function(line_2)"},
+            {},
+            "the module did not compile",
+        ),
+        # A zero branch that no case shows: the cases do not run.
+        (
+            {"line_2": "if reported > 0: reported else: 0"},
+            {},
+            "the test file was refused before a case ran",
+        ),
     ],
 )
 def test_a_wrong_candidate_is_refused_with_a_named_engine_too(
-    world, real_engine, engine_commit, capsys, module, outputs, recorded
+    world, real_engine, engine_commit, capsys, module, outputs, reason
 ):
     world.candidate.write_text(consumer(**module))
     world.candidate.with_name("consumer.test.yaml").write_text(companion(**outputs))
     status, result, _said = score(world, real_engine.root, engine_commit, capsys)
     assert status == 1 and result["admitted"] is False
     assert result["failure_kind"] == "candidate" and result["issues"]
-    assert result["engine_record"]["cases_with_record"] == recorded
-    assert (result["engine_record"]["reason"] is None) is (recorded == 1)
+    assert result["engine_record"] == {
+        "engine_ref": engine_commit,
+        "cases_with_record": 1 if reason is None else 0,
+        "reason": reason,
+    }
     # The JSON names no temporary folder, so two runs print the same.
     assert "axiom-execution-snapshot" not in json.dumps(result)
 
@@ -351,6 +367,21 @@ def test_a_record_gives_the_verdict_of_a_module_whose_household_enters_the_amoun
     assert recorded[0] == (0 if admitted else 1)
     # Without the record each of them is refused.
     assert scored(None, True)[0] == 1
+
+
+def test_a_case_with_an_unquoted_date_has_no_record(
+    world, real_engine, engine_commit, capsys
+):
+    test_file = world.candidate.with_name("consumer.test.yaml")
+    text = test_file.read_text()
+    assert text.count("'2031-") == 2
+    test_file.write_text(text.replace("'", ""))
+    status, result, _said = score(world, real_engine.root, engine_commit, capsys)
+    # The right module stays refused; the reason says what to look for.
+    assert status == 1 and FORMULA_CHECK in result["issues"][0]
+    assert result["engine_record"]["cases_with_record"] == 0
+    assert result["engine_record"]["reason"].startswith("no case can be recorded; ")
+    assert "a date without quotes" in result["engine_record"]["reason"]
 
 
 def test_a_case_without_a_record_beside_one_with_a_record_is_counted(
@@ -787,7 +818,7 @@ def test_the_count_follows_what_the_checks_received(local, tmp_path):
         "results": [{**request["queries"][0], "trace": {}}],
     }
     status = execution.engine_record_status
-    assert "did not compile" in status(capture, "")["reason"]
+    assert "before a case ran" in status(capture, "")["reason"]
     capture.stage({"name": "one"}, request, response, binary, artifact, 1)
     assert status(capture, "") == {
         "cases_with_record": 0,

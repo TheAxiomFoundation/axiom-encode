@@ -42921,6 +42921,10 @@ class ValidatorPipeline:
                             )
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
+                            if execution_capture is not None:
+                                execution_capture.stopped = (
+                                    "a test case failed" if case_issues else None
+                                )
                             issues.extend(case_issues)
                 elif isinstance(payload, list):
                     issues.extend(
