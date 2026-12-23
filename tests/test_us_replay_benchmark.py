@@ -144,6 +144,10 @@ EXISTENCE_FIXTURE_ALLOWANCE = 64 * 1024
 # second dash the proof check read as a minus sign.
 PAGE_NUMBER_FIXTURE = "local-irs-rev-proc-2021-45-page-9-page-number-20261222"
 PAGE_NUMBER_FIXTURE_ALLOWANCE = 64 * 1024
+# The refused 26 USC 661 draft. Its formulas sit behind a gate that reads
+# section 651, and the checker couldn't run them.
+IMPORTED_GATE_FIXTURE = "local-usc-26-661-imported-gate-20261222"
+IMPORTED_GATE_FIXTURE_ALLOWANCE = 2 * 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -160,6 +164,7 @@ MAX_FIXTURE_BYTES = (
     + SIZE_RANGE_FIXTURE_ALLOWANCE
     + EXISTENCE_FIXTURE_ALLOWANCE
     + PAGE_NUMBER_FIXTURE_ALLOWANCE
+    + IMPORTED_GATE_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -474,6 +479,15 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert PAGE_NUMBER_FIXTURE_ALLOWANCE == (
         (page_number_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    imported_gate_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / IMPORTED_GATE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < imported_gate_bytes <= IMPORTED_GATE_FIXTURE_ALLOWANCE
+    assert IMPORTED_GATE_FIXTURE_ALLOWANCE == (
+        (imported_gate_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -490,6 +504,7 @@ def test_fixtures_carry_provenance_and_stay_small():
         - size_range_bytes
         - existence_bytes
         - page_number_bytes
+        - imported_gate_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
