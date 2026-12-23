@@ -30587,7 +30587,7 @@ def _formula_structural_leaves(formula: str) -> tuple[str, ...] | None:
         for choice in node.choices:
             selected_body = textwrap.dedent(choice).strip()
             if not selected_body or not expand(
-                selected_text[: node.start] + selected_body + selected_text[node.end :],
+                _formula_with_body(selected_text, node, selected_body),
                 depth=depth + 1,
             ):
                 return False
@@ -32228,6 +32228,7 @@ def _companion_test_issues(
         formula_environment=formula_environment,
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
+        local_module=local_module,
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -34912,6 +34913,7 @@ def _unwitnessed_formula_branches(
     execution_evidence: SameCaseEvidence | None = None,
     local_relation_context: object | None = None,
     execution_content: str | None = None,
+    local_module: str | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
@@ -34935,6 +34937,7 @@ def _unwitnessed_formula_branches(
             formula_environment=formula_environment,
             dependency_cache=dependency_cache,
             execution_cache=execution_cache,
+            local_module=local_module,
         )
         for branch in branches
     }
@@ -35534,9 +35537,7 @@ def _statutory_credit_formulas_bind_operands(
         leaves: list[str] = []
         for choice in choices:
             expanded = result_leaves(
-                formula[: node.start]
-                + textwrap.dedent(choice).strip()
-                + formula[node.end :],
+                _formula_with_body(formula, node, textwrap.dedent(choice).strip()),
                 depth + 1,
             )
             if expanded is None:
@@ -35842,6 +35843,7 @@ def _formula_branch_test_witnesses(
     certified_replacement: BoundWorksheetReplacement | None = None,
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
+    local_module: str | None = None,
 ) -> set[tuple[str, str]]:
     # A good execution must never hide another invalid source-owned version,
     # alternative, operand or alias after the closed credit demand removal.
@@ -35890,6 +35892,24 @@ def _formula_branch_test_witnesses(
                     dependency_environment=dependency_environment,
                 )
             execution = execution_cache[execution_key]
+            if execution is None and _has_imported_judgment(principal_rules):
+                # A gate that reads an import may be all that stops the formula.
+                bridged_judgments: dict[str, _BridgedJudgment] = {}
+                bridged_environment = _case_asserted_dependency_environment(
+                    principal_rules,
+                    case,
+                    formula_environment=formula_environment,
+                    bridged_judgments=bridged_judgments,
+                    local_module=local_module,
+                )
+                if bridged_judgments:
+                    dependency_environment = bridged_environment
+                    execution = _case_formula_execution(
+                        rule,
+                        case,
+                        formula_environment=formula_environment,
+                        dependency_environment=dependency_environment,
+                    )
             annual_evidence = _annual_source_evidence(
                 rule,
                 case=case,
@@ -40097,9 +40117,7 @@ def _execute_formula_text_with_value(
                 branch_reads,
                 _formula_leaf_reference_name(selected_body),
             )
-            selected_text = (
-                selected_text[: node.start] + selected_body + selected_text[node.end :]
-            )
+            selected_text = _formula_with_body(selected_text, node, selected_body)
             tracked_text = (
                 tracked_text[: tracked_node.start]
                 + placeholder
@@ -40131,17 +40149,20 @@ def _execute_formula_text_with_value(
                 choice,
             )
         )
-        selected_text = (
-            selected_text[: node.start] + selected_body + selected_text[node.end :]
-        )
+        selected_text = _formula_with_body(selected_text, node, selected_body)
         tracked_text = (
-            tracked_text[: tracked_node.start]
-            + tracked_body
-            + tracked_text[tracked_node.end :]
+            _formula_with_body(tracked_text, tracked_node, tracked_body)
             if deferred_branches
             else selected_text
         )
     return None
+
+
+def _formula_with_body(text: str, node: _FormulaBranchNode, body: str) -> str:
+    """Put a chosen body in its branch's place."""
+    # A comment that ends the body must not swallow what follows it.
+    gap = "\n" if "#" in body.rsplit("\n", 1)[-1] else ""
+    return text[: node.start] + body + gap + text[node.end :]
 
 
 def _formula_branch_spans_expression(text: str, node: _FormulaBranchNode) -> bool:
@@ -40275,20 +40296,25 @@ def _first_multiline_if_node(text: str) -> _FormulaBranchNode | None:
                 if not _mask_formula_comments(inline_body).strip():
                     inline_body = ""
                 headers.append((cursor, cursor, "else", "", inline_body))
+                else_body_start = lines[cursor][0] + else_header.start("body")
                 saw_else = True
                 cursor += 1
                 continue
             break
         if not valid_chain or not saw_else or headers[-1][2] != "else":
             continue
-        chain_end = lines[cursor][0] if cursor < len(lines) else len(text)
-        final_body_start = lines[headers[-1][1]][2]
+        # Read from the body's own start: a bracket may open on the `else` line.
         chain_end = _formula_expression_end(
             text,
-            body_start=final_body_start,
+            body_start=else_body_start,
             branch_start=start,
             limit=len(text),
         )
+        if inline_body and chain_end < lines[headers[-1][1]][1]:
+            headers[-1] = (
+                *headers[-1][:4],
+                text[else_body_start:chain_end].strip(),
+            )
         conditions = tuple(
             condition
             for _start_line, _end_line, kind, condition, _inline_body in headers
@@ -40497,7 +40523,7 @@ def _first_multiline_match_node(text: str) -> _FormulaBranchNode | None:
         if not selector or _rule_text_has_branching_formula(selector):
             continue
         base_indent = _formula_indent_width(header.group("indent"))
-        arm_headers: list[tuple[int, str, str]] = []
+        arm_headers: list[tuple[int, str, int]] = []
         arm_indent: int | None = None
         valid_arms = True
         cursor = index + 1
@@ -40530,26 +40556,29 @@ def _first_multiline_match_node(text: str) -> _FormulaBranchNode | None:
                     (
                         cursor,
                         pattern,
-                        candidate[arrow + 2 :].lstrip(),
+                        lines[cursor][0] + arrow + 2,
                     )
                 )
             cursor += 1
         if not valid_arms or not arm_headers:
             continue
-        final_body_start = lines[arm_headers[-1][0]][2]
+        # Read from the body's own start: a bracket may open on the arm's line.
         chain_end = _formula_expression_end(
             text,
-            body_start=final_body_start,
+            body_start=arm_headers[-1][2],
             branch_start=start,
             limit=len(text),
         )
         choices: list[str] = []
-        for arm_index, (line_index, _pattern, inline_body) in enumerate(arm_headers):
+        for arm_index, (line_index, _pattern, body_start) in enumerate(arm_headers):
             body_end = (
                 lines[arm_headers[arm_index + 1][0]][0]
                 if arm_index + 1 < len(arm_headers)
                 else chain_end
             )
+            inline_body = text[
+                body_start : min(body_end, lines[line_index][1])
+            ].lstrip()
             trailing_body = text[lines[line_index][2] : body_end]
             choices.append(
                 "\n".join(part for part in (inline_body, trailing_body) if part.strip())
@@ -40807,6 +40836,8 @@ def _formula_expression_end(
     limit: int,
     stop_at_semicolon: bool = True,
 ) -> int:
+    # Nothing in a comment opens a string or ends the expression.
+    text = _mask_formula_comments(text)
     initial_stack = _formula_bracket_stack(text[:branch_start])
     stack = list(initial_stack)
     quote: str | None = None
@@ -40903,13 +40934,18 @@ def _select_formula_branch(
         return None
     if not node.patterns:
         return None
-    for index, pattern in enumerate(eval_node.patterns[:-1]):
+    for index, pattern in enumerate(eval_node.patterns):
+        if pattern.strip() == "_":
+            # The engine refuses a formula with an arm after `_`.
+            final = index == len(eval_node.patterns) - 1
+            return (index, node.selectors, ()) if final else None
         expected = _match_arm_value(pattern.strip(), environment=environment)
         if expected is _UNRESOLVED_CONDITION_VALUE:
             return None
         if _same_formula_value(selector, expected):
             return index, node.selectors, ()
-    return len(node.patterns) - 1, node.selectors, ()
+    # The engine has no value here either: only a final `_` arm is a fallback.
+    return None
 
 
 def _evaluate_formula_selector(
@@ -49438,7 +49474,8 @@ def _maximum_witness_expression(formula: str | None) -> ast.expr | None:
         )
         return expand(text[: node.start] + selected + text[node.end :], depth + 1)
 
-    expanded = expand(formula) if formula is not None else None
+    # The rewrite joins its parts on one line, where a comment would hide the rest.
+    expanded = expand(_mask_formula_comments(formula)) if formula is not None else None
     return _parse_formula_expression(expanded) if expanded is not None else None
 
 
@@ -55453,8 +55490,8 @@ def _formula_control_selector_name_groups(
                         )
                     ),
                 )
-            selected_text = (
-                text[: node.start] + textwrap.dedent(choice).strip() + text[node.end :]
+            selected_text = _formula_with_body(
+                text, node, textwrap.dedent(choice).strip()
             )
             nested_groups = inspect(
                 selected_text,
