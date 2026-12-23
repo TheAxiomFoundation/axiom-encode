@@ -857,7 +857,7 @@ def test_other_clauses_with_an_as_if_are_read_as_before(source, fact, fees):
     )
     rules = {"kite_fee": f"if {fact}: {names[0]}\nelse: {names[1]}"}
     assert unpaired(source, rules, pair(fact, fees, given)) == 0
-    assert aw.feedback([clause(source)], source) == {}
+    assert aw.feedback([clause(source)], source, "nz/kites") == {}
 
 
 def test_a_condition_about_residence_keeps_its_own_check():
@@ -866,18 +866,19 @@ def test_a_condition_about_residence_keeps_its_own_check():
     rules = {"kite_fee": f"if {fact}: table_3_rate else: usual_rate"}
     cases = pair(fact, given={"table_3_rate": 70, "usual_rate": 40})
     assert unpaired(source, rules, cases) == 0
-    assert unpaired(source, rules, cases, "ca/regulation/kites/section/4") == 1
+    said = check(source, rules, cases, "ca/regulation/kites/section/4")
+    assert said.found.startswith("1 ") and "worked out" not in str(said)
 
 
 # The finding, and the time that it takes.
 
 
 def test_the_finding_says_what_the_form_asks_for():
-    (said,) = aw.feedback([clause(REGULATION_18)], REGULATION_18).values()
+    (said,) = aw.feedback([clause(REGULATION_18)], REGULATION_18, "nz/18").values()
     assert "`if sole_parent:`" in said
     assert "holds `income_test_3` and none that holds `income_test_1`" in said
     source = LONE.replace(" instead of Wind Test 1", "")
-    (said,) = aw.feedback([clause(source)], source).values()
+    (said,) = aw.feedback([clause(source)], source, "nz/kites").values()
     assert "holds `wind_test_3`. " in said
     cases = pair("lone_flyer", (40, 70))
     said = str(check(LONE, {"kite_fee": TURNED_ROUND}, cases))
@@ -888,7 +889,7 @@ def test_the_finding_says_what_the_form_asks_for():
 def test_a_long_text_takes_no_time():
     for text in (LONE.replace("applied", "applied" + " " * 20_000), ";" + " " * 20_000):
         started = time.perf_counter()
-        aw._form(clause(text), text)
+        aw._form(clause(text), text, "nz/kites")
         assert time.perf_counter() - started < 1
 
 

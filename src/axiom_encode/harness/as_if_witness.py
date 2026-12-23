@@ -72,12 +72,15 @@ def _times(text, wanted):
     return sum(words[at : at + len(wanted)] == wanted for at in range(len(words)))
 
 
-def _form(branch, source_text):
+def _form(branch, source_text, citation):
     match = _FORM.search(branch.text)
-    # The "if" of the "as if" is the only condition word of the clause.
     if (
         match is None
+        # The "if" of the "as if" is the only condition word of the clause.
         or len(sc._source_exception_or_applicability_matches(branch.text)) != 1
+        # A Canadian clause about where somebody lives has a check of its own.
+        or citation.startswith("ca/")
+        and sc._is_residence_applicability_candidate(branch.text)
     ):
         return None
     start = match.start("paragraph")
@@ -244,7 +247,7 @@ def witnesses(branch, candidates, *, source_text, citation, rules, asserted):
 
     The mark lets them add a match, but never take a pair from another condition.
     """
-    form = _form(branch, source_text)
+    form = _form(branch, source_text, citation)
     if form is None:
         return set()
     reads = {
@@ -277,11 +280,11 @@ def witnesses(branch, candidates, *, source_text, citation, rules, asserted):
     }
 
 
-def feedback(branches, source_text):
+def feedback(branches, source_text, citation):
     """What a clause of the one form asks for, to end the finding with."""
     said = {}
     for branch in branches:
-        form = _form(branch, source_text)
+        form = _form(branch, source_text, citation)
         if form is not None:
             who, test, other = map("_".join, form[:3])
             said[branch] = (

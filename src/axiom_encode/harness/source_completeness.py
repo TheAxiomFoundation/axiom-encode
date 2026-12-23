@@ -48399,7 +48399,7 @@ def _unwitnessed_exception_branches(
     if missing and list_feedback is not None:
         from .as_if_witness import feedback
 
-        list_feedback.update(feedback(missing, source_text))
+        list_feedback.update(feedback(missing, source_text, corpus_citation_path))
     return missing
 
 
@@ -50572,7 +50572,7 @@ def _exception_witnesses_for_branch(
         branch,
         {
             witness
-            for witness in toggled_exception_selectors - residence_candidates
+            for witness in toggled_exception_selectors
             if witness.rule_name in affecting_rules
         },
         source_text=source_text,
