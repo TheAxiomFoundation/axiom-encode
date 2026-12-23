@@ -22608,23 +22608,21 @@ def _us_manual_page_role_spans(
 # `;`, `)` or the end of the line. The number touches no word, number, decimal
 # point, comma, slash, `#`, `%`, dash or currency, comparison or arithmetic
 # sign. Across any white space, line breaks included, no number and no such
-# sign stands before it, and it is not the right operand of a multiplication
-# (`3 x 3110 ...`). Its line is not a row of a quantity table. A number
+# sign (`_us_locator_binding_character`) stands before it, and no `x` that is
+# a word of its own or follows a number (`3 x 3110 ...`, `30% x 3110 ...`). Its line is not a row of a quantity table. A number
 # without its title (`income below 3110`, `3110 or less`), with the title of
 # another section, or with a differently spelled title or last word keeps its
 # demand. Words after the complete title do not matter (`3205 Assistance
 # Units for policy ...`).
 #
 # Known limits. A count or amount without a sign that equals a section number
-# and stands before that section's exact title reads as a reference. Where
+# and stands before that section's exact title reads as a reference, also after
+# an operator or a comparison in words (`5000 minus 3420 Income .`). Where
 # the en-US tokenizer drops two numbers that only white space separates
 # (after it blanks `(2)` or `Step 2` between them), a blank reference or
 # label lets it read the other number alone, and that number gains a demand.
 _US_MANUAL_SECTION_NUMBER = re.compile(
     rf"{_US_MANUAL_LABEL_START}(?P<number>\d{{3,5}}){_US_MANUAL_LABEL_END}"
-)
-_US_MANUAL_SIGN_BEFORE = (
-    "$¢£¥€₹₩+=×÷*/<>≤≥±~≈\u2010\u2011\u2012\u2013\u2014\u2015\u2212-"
 )
 _US_MANUAL_ONE_WORD_TITLE_CLOSE = re.compile(r"[ \t\u00a0]*(?:[.,;)](?!\d)|\r?\n|\Z)")
 # A chart label is the word `Chart`, the number of a recorded section of the
@@ -22680,12 +22678,17 @@ def _us_manual_number_is_bound_before(text: str, start: int) -> bool:
     if not before:
         return False
     last = before[-1]
-    if last.isdigit() or last in _US_MANUAL_SIGN_BEFORE:
+    if last.isnumeric() or _us_locator_binding_character(last):
         return True
     if last == ":":
         # A ratio (`1:3110`) binds; a colon before a space opens a reference.
         return len(before) == start
-    return last in "xX" and before[:-1].rstrip()[-1:].isdigit()
+    if last == "(":
+        # `$ (3420 Income )`; `( 3420 Income )` after a word is a reference.
+        outer = before[:-1].rstrip()[-1:]
+        return bool(outer) and _us_locator_binding_character(outer)
+    # `3x`, `30% x`, `three x`, but not a word that ends in `x`.
+    return last in "xX" and not before[-2:-1].isalpha()
 
 
 def _us_manual_section_reference_spans(

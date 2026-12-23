@@ -34,6 +34,7 @@ from axiom_encode.harness.validator_pipeline import (
 NAMESPACE = "us-zz/manual/agency/snap"
 UNIT = f"{NAMESPACE}/2405/block-3"
 APPENDIX_UNIT = f"{NAMESPACE}/appendix-a-standards/block-2"
+SIBLING_MANUAL = f"{NAMESPACE}-x/2405/block-3"
 OTHER_MANUAL = "us-zz/manual/agency/tanf/2405/block-3"
 REGULATION = "us-zz/regulation/agency/snap/2405/block-3"
 NON_US = "uk/manual/agency/snap/2405/block-3"
@@ -274,6 +275,15 @@ KEPT = (
     ("Take 5000 -" + " " * 70 + "2110 Rapid Claim Handling .", [5000.0]),
     ("The limit is 25\n2110 Rapid Claim Handling .", [25.0]),
     ("month-7 -\n2110 Rapid Claim Handling .", []),
+    ("Take 30% x 2110 Rapid Claim Handling .", [2110.0]),
+    ("Take (3) x 2110 Rapid Claim Handling .", [2110.0]),
+    ("Take three x 2110 Rapid Claim Handling .", [2110.0]),
+    ("Pay \u20a62110 Rapid Claim Handling .", []),
+    ("Take 5000 \uff0d 2110 Rapid Claim Handling .", []),
+    ("Take 5000 \uff0b 2110 Rapid Claim Handling .", []),
+    ("Income \u2267 2110 Rapid Claim Handling .", []),
+    ("Take 12\u00bd 2110 Rapid Claim Handling .", []),
+    ("Pay $ (2110 Rapid Claim Handling )", []),
     ("Maximum Amounts\f2420 Earnings .\n2405 Assets .", []),
     # A one-word title needs a closing mark or the end of the line.
     ("A group with 2420 Earnings is over the limit of 2000 .", [2000.0, 2420.0]),
@@ -311,6 +321,7 @@ KEPT = (
     ("USE CHART 2405.1 18 MONTHS", []),
     ("CHART 2405.1 - ASSET TYPES for 3 members", []),
     ("Refer to Flowchart 2405.1 .", [2405.1]),
+    ("Refer to FlowChart 2405.1 .", [2405.1]),
 )
 
 
@@ -330,6 +341,16 @@ def test_similar_shape_keeps_its_demand(monkeypatch, source, demanded, profile):
         "Income \u22642110 Rapid Claim Handling is exempt.",
         "Income <2110 Rapid Claim Handling is exempt.",
         "A ratio of 1:2110 Rapid Claim Handling .",
+        "Take 30% x 2110 Rapid Claim Handling .",
+        "Take (3) x 2110 Rapid Claim Handling .",
+        "Take three x 2110 Rapid Claim Handling .",
+        "Pay \u20a62110 Rapid Claim Handling .",
+        "Take 5000 \uff0d 2110 Rapid Claim Handling .",
+        "Take 5000 \uff0b 2110 Rapid Claim Handling .",
+        "Income \u2267 2110 Rapid Claim Handling .",
+        "Take 12\u00bd 2110 Rapid Claim Handling .",
+        "Pay $ (2110 Rapid Claim Handling )",
+        "Refer to FlowChart 2405.1 .",
         "Chart 2405.1 18 months of benefits.",
         "Refer to Chart 2405.1 % .",
     ),
@@ -340,6 +361,21 @@ def test_bound_number_is_not_a_reference_span(source):
     assert (
         sc._us_manual_section_reference_spans(source, corpus_citation_path=UNIT) == ()
     )
+
+
+def test_word_that_ends_in_x_does_not_bind_a_reference():
+    source = "Allow 7 days for a tax 2110 Rapid Claim Handling ."
+    for profile in PROFILES:
+        assert _both(source, UNIT, profile) == ([7.0], [7.0])
+
+
+@pytest.mark.parametrize("profile", PROFILES)
+def test_number_that_another_locator_shape_blanks_still_binds(profile):
+    """`Part <X>.A.5 and 9` is a locator of its own; its 9 touches 2420."""
+
+    source = "See Part XII.A.5 and 9\n2420 Earnings ."
+    assert 2420.0 in _occurrence_view(source, UNIT, profile)
+    assert 2420.0 in _typed_recall(source, UNIT, profile)
 
 
 def test_colon_before_a_space_opens_a_reference():
@@ -370,7 +406,7 @@ def test_row_of_a_quantity_table_keeps_its_demand(monkeypatch, profile):
 
 
 @pytest.mark.parametrize("profile", PROFILES)
-@pytest.mark.parametrize("citation", (OTHER_MANUAL, REGULATION, NON_US))
+@pytest.mark.parametrize("citation", (SIBLING_MANUAL, OTHER_MANUAL, REGULATION, NON_US))
 @pytest.mark.parametrize(("source", "_demanded"), RELEASED)
 def test_unit_outside_the_recorded_manual_is_unchanged(
     monkeypatch, source, _demanded, citation, profile
