@@ -1222,6 +1222,7 @@ def test_noncoverage_comparison_detects_the_us_sentence_branch(
         "structural_numeric_spans": [],
         "computation_chapeaux": [],
         "required_principal_output": None,
+        "schedule": None,
     }
     sentence_finding = (
         "[complete-source-unit:structure] Source branch Satz 3 at "
