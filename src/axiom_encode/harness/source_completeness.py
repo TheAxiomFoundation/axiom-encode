@@ -30490,7 +30490,7 @@ def _formula_structural_leaves(formula: str) -> tuple[str, ...] | None:
         for choice in node.choices:
             selected_body = textwrap.dedent(choice).strip()
             if not selected_body or not expand(
-                selected_text[: node.start] + selected_body + selected_text[node.end :],
+                _formula_with_body(selected_text, node, selected_body),
                 depth=depth + 1,
             ):
                 return False
@@ -35429,9 +35429,7 @@ def _statutory_credit_formulas_bind_operands(
         leaves: list[str] = []
         for choice in choices:
             expanded = result_leaves(
-                formula[: node.start]
-                + textwrap.dedent(choice).strip()
-                + formula[node.end :],
+                _formula_with_body(formula, node, textwrap.dedent(choice).strip()),
                 depth + 1,
             )
             if expanded is None:
@@ -49340,7 +49338,8 @@ def _maximum_witness_expression(formula: str | None) -> ast.expr | None:
         )
         return expand(text[: node.start] + selected + text[node.end :], depth + 1)
 
-    expanded = expand(formula) if formula is not None else None
+    # The rewrite joins its parts on one line, where a comment would hide the rest.
+    expanded = expand(_mask_formula_comments(formula)) if formula is not None else None
     return _parse_formula_expression(expanded) if expanded is not None else None
 
 
@@ -55312,8 +55311,8 @@ def _formula_control_selector_name_groups(
                         )
                     ),
                 )
-            selected_text = (
-                text[: node.start] + textwrap.dedent(choice).strip() + text[node.end :]
+            selected_text = _formula_with_body(
+                text, node, textwrap.dedent(choice).strip()
             )
             nested_groups = inspect(
                 selected_text,

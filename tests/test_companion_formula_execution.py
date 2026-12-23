@@ -1,5 +1,7 @@
 """Formulas that a companion case must be able to run. Every module here is made up."""
 
+import ast
+
 import pytest
 import yaml
 
@@ -9,10 +11,16 @@ from axiom_encode.harness import validator_pipeline as vp
 
 def _run(formula, **values):
     """The value the checker's evaluator gives, or None."""
-    result = sc._execute_formula_text_with_value(
-        formula, environment=values, constant_environment={}
+    plain, tracked = (
+        sc._execute_formula_text_with_value(
+            formula, environment=environment, constant_environment={}
+        )
+        for environment in (values, sc._FormulaReadEnvironment(dict(values), set()))
     )
-    return None if result is None else result[1]
+    # A run that records which names it reads must agree.
+    assert (plain is None) == (tracked is None)
+    assert plain is None or plain[1] == tracked[1]
+    return None if plain is None else plain[1]
 
 
 ARMS = """
@@ -95,6 +103,20 @@ def test_a_comment_after_the_last_body_does_not_swallow_the_bracket(branch, note
     formula = "max(50,\n  " + branch.format(note=note) + "\n)"
     assert _run(formula, exempt=False, income=30) == 60
     assert _run(formula, exempt=True, income=30) == 50
+
+
+@pytest.mark.parametrize("note", ["  # the net amount", "  # the net amount, floored"])
+def test_the_checks_that_split_a_formula_read_past_a_comment(note):
+    formula = "max(0,\n  if exempt: 0 else: income{note}\n)"
+    plain, noted = formula.format(note=""), formula.format(note=note)
+    leaves = sc._formula_structural_leaves(noted)
+    assert sorted(_run(leaf, income=5) for leaf in leaves) == [0, 5]
+    assert ast.dump(sc._maximum_witness_expression(noted)) == ast.dump(
+        sc._maximum_witness_expression(plain)
+    )
+    assert sc._formula_control_selector_name_groups(
+        noted
+    ) == sc._formula_control_selector_name_groups(plain)
 
 
 def test_an_else_bracket_may_hold_another_branch():
