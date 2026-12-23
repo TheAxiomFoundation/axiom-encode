@@ -1078,7 +1078,7 @@ def test_legacy_changed_coverage_gates_the_changed_module(
     failure: str | None,
 ) -> None:
     repo = tmp_path / "rulespec-us"
-    # Beside the last two, the first module is unchanged: its gap does not count.
+    # In the last two cases, 26/32 is an unchanged module whose gap must not count.
     for name, output in {"us/statutes/26/32": "eitc", module: rule}.items():
         path = repo / f"{name}.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
