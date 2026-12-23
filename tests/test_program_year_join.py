@@ -25,8 +25,7 @@ from axiom_encode.program_year_join import (
     stage_joined_checkout,
 )
 
-# tools/dated_rule_join.py of the rulespec-us branch stacked on
-# rulespec-us#4027 (joined-program-notes-and-year-tests). A change of that file needs the same change here and in this value.
+# tools/dated_rule_join.py of rulespec-us#4035. A change of that file needs the same change here and in this value.
 RULE_SHA256 = "f6fc07bf7730840b78a50338be10c5996f3f32389a29749d97778e157bead011"
 SPEC = "programs/us/small/fy-2026.yaml"
 COMPOSITION = "us/policies/small/composition.yaml"
