@@ -692,6 +692,77 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+## Counts of weeks
+
+The number reader turns a printed "26 weeks" into 182 days, and it also reads
+the printed 26. So numeric recall asks a module for both numbers.
+[`week_counts.py`](../src/axiom_encode/harness/week_counts.py) lets a module that
+counts in weeks meet the 182 with its 26. For that module the 182 is read as 26 in
+numeric recall, in the paired cases that a threshold needs, and in the encode
+eval's count of source numbers. For every other module nothing changes.
+
+A module shows that it counts in weeks with a constant of 26 for which all of
+this holds. In doubt the constant doesn't count, since a module can always say
+weeks.
+
+- Its own name counts weeks: the first unit of time in it is `weeks`, as in
+  `maximum_weeks_paid` or `weeks_per_year`.
+- Its `dtype` is `Count`, `Integer`, `Decimal` or `Float`, and its `unit`, if it
+  has one, is weeks.
+- A formula uses it. A module of constants alone needs no use of them.
+- No rule that uses it is in another unit of time, by its own name or its `unit`.
+  `maximum_days_paid := maximum_weeks_paid` takes weeks for days.
+- No name beside it is in another unit, by its own name or by the `unit` that an
+  input or a rule declares, as in `days_paid <= maximum_weeks_paid`. Beside means
+  in the same condition or result. In a product or a quotient only units of time
+  count, so `credit_amount * maximum_weeks_paid` is fine.
+
+Two kinds of rule are followed. One hands the constant on, as `paid_limit :=
+maximum_weeks_paid` does: what holds for the constant holds for `paid_limit`. The
+other stands beside the constant and declares no `unit`: `period_paid :=
+days_before + days_after` is in days. The `dtype` of a rule has no say in this.
+
+The module also needs as many constants as the text has places. Each "26 weeks"
+asks for one of these constants, and every other 26 that the number reader reports
+for one more constant of 26. Otherwise a module could leave out "a child under 6"
+beside "6 weeks". Recall never asks for a 1, so other places that print 1 don't
+count.
+
+A module that names 182 as well is read in days, as before.
+
+A number of several words is one number: "twenty-six weeks" asks for 26 and 182. A
+line break ends it, so a heading "Schedule twenty" above "Six weeks" adds nothing
+to the six.
+
+A finding that asks for 182 also says that the text prints 26 weeks, and how to
+name them.
+
+Limits:
+
+- Names are trusted, and only the first unit of time in a name counts. Days under a
+  name that says none aren't noticed, such as an undeclared input `paid_so_far`,
+  `workdays_paid` or `nights_paid`. Nor are they behind a rule that multiplies or
+  divides, since `days_paid / days_per_week` makes weeks of them.
+- Nothing checks what a formula does with the weeks. `maximum_weeks_paid * 5`
+  passes, and so does a constant that a rule only shows.
+- The number reader doesn't report the words "two" and "three", so one constant of
+  2 meets both "two visits" and "two weeks".
+- "twenty-six weeks" is read as six weeks when a line break splits the number.
+- Months have no such check. The number reader takes "26 months" as 26 only, so a
+  constant of 26 days meets it.
+
+## Names that hold "family"
+
+The source scope check reads whom a rule is for from its proof excerpts. In New
+Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit" are
+names. When a rule about a person cites a `nz/` path, an excerpt that is about a
+unit is read again without "family" in these two names. If it is still about a unit,
+nothing changes: "the household is eligible for the family tax credit" is about a
+household. If not, the excerpt counts as unclear, never as one about a person. That
+includes "the family scheme income of the household", since "the scheme income of the
+household" doesn't say whom a rule is for either. Rules about a family, a household
+or a tax unit read the excerpt as it stands.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
