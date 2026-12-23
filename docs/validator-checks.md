@@ -787,16 +787,18 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
-A pair asks for a result of zero, marked `[zero]`, only where a clause states a zero
-as its result: "the credit is zero if …", "the amount shall be zero". A zero that
-stands in a condition asks for a changed result, as any other condition does: "in the
-case of any year in which the exemption amount is zero", "if the fraction is zero,
-then …", "a person whose net income is zero shall …". So does a zero in a heading,
-such as "Years when the exemption amount is zero". Where the check can't tell, the
-demand for a zero stays. That happens with "until the balance is zero" and with the
-second zero of "if the gain is zero and the loss is zero". A condition with a verb that
-the check doesn't know, and no comma after it, can still hide a result of zero: "if
-paragraph (3) governs line 5 is zero, subject to paragraph (2)".
+A pair asks for a result of zero, marked `[zero]`, where a clause says that something
+"is zero", "equals zero" or "becomes zero". One form of clause says so only in its
+condition, and asks for a changed result, as other conditions do: "in the case of any
+year in which the base amount is zero, the award is $500", or the same with "if the
+base amount is zero". The whole clause must have this form, and a heading such as
+"Years when base amount is zero" may stand above it. The words before "is zero" name
+one amount, a comma closes the condition, and the result is a printed dollar amount
+above zero, or the words "shall be applied by substituting" with such an amount. In
+every other clause the demand for a zero stays, because its result can be a zero in
+other words: "if the base amount is zero, no award is allowed". So the check still
+asks for a zero in some clauses whose result is none, such as "if the base amount is
+zero, the award is the normal cost".
 
 Some conditions can't have a pair, because a law fixes them for every year that the
 module covers. The [`fixed_by_law`](reviewed-readings.md) reading is for those.
