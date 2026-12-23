@@ -77,6 +77,22 @@ def test_the_contract_reaches_the_reviewer(tmp_path, monkeypatch):
         assert prompt.count(f"**{heading}**") == 1
 
 
+@pytest.mark.parametrize(
+    "strict",
+    [
+        # An unused condition, a copied result, a part out of sight, a duty with
+        # an unsupported result, a condition written as a duty: each stays blocking.
+        "but that the result does not use, is missing from that result",
+        "takes that result itself as an input, the module does not decide it",
+        "name the part and the value that you assume for it, and keep the issue",
+        "with a result that the source contradicts or does not give",
+        "is a condition on the household, also when the text writes it as a duty",
+    ],
+)
+def test_the_strict_sides_of_the_contract_stay_in_the_prompt(strict):
+    assert GENERALIST_REVIEWER_PROMPT.count(strict) == 1
+
+
 CASE = (
     "deduction gives 20 to a larger household | CASE: household_size = 5 | "
     "MODULE: 20 | SOURCE REQUIRES: 0 | QUOTE: A household with four members"
