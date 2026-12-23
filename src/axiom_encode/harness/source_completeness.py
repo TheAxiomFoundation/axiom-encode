@@ -50574,9 +50574,6 @@ def _exception_witnesses_for_branch(
             witness
             for witness in toggled_exception_selectors
             if witness.rule_name in affecting_rules
-            and _exception_witness_satisfies_requirement(
-                witness, requirement, rule=principal_rules[witness.rule_name]
-            )
         ),
         rules=principal_rules,
         asserted=asserted_by_rule,

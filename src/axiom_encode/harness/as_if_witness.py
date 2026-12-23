@@ -6,8 +6,9 @@ paired cases takes the "if" for a condition word. Two of its answers change here
 
 - Beside a stated condition ("If the flyer is a pupil, the fee is set as if the kite
   were tethered"), a pair stops counting when only the "as if" names what it switches.
-- In the one form "for a ..., ... as if ... applied", a pair on exactly that fact
-  counts too, when the formula gives the "as if" result for the fact and only for it.
+- In the one form "for a ..., at the rate in ... as if ... applied", a pair on exactly
+  that fact counts too, when the formula gives the "as if" result for the fact and only
+  for it.
 
 Every other clause is read as before.
 """
@@ -17,7 +18,7 @@ import textwrap
 from collections import Counter
 
 from . import source_completeness as sc
-from .marked_list_witness import _LEFT_OUT_WORDS, _QUALIFIERS, _word_list
+from .marked_list_witness import _LEFT_OUT_WORDS, _word_list
 
 # "Such as if" and "as well as if" name a case, so their "if" stays a condition word.
 _AS_IF = re.compile(r"\b(?P<names_a_case>(?:such|well)\s+)?as\s+if\b", re.I)
@@ -26,18 +27,22 @@ _AS_IF = re.compile(r"\b(?P<names_a_case>(?:such|well)\s+)?as\s+if\b", re.I)
 _AS_IF_END = re.compile(
     r"[,;:]|\.(?:\s|$)|\b(?:if(?!\s+any\))|unless|when|provided|except)\b", re.I
 )
-# The one form in which the clause itself says whom the result is for.
+# "Item 1(ba) or (c) of Schedule 9", "Part 1 of Schedule 4".
+_UNIT = r"(?:item|clause|subclause|section|regulation|part|schedule)s?\s+"
+_LABEL = r"(?:\d[\w()]*|\(\w+\))"
+_PLACE = rf"{_UNIT}{_LABEL}(?:\s+(?:(?:and|or)\s+(?:{_UNIT})?|of\s+{_UNIT}){_LABEL})*"
+# "Income Test 3", "section 5".
+_NAMED = r"(?:[a-z]+\s+){1,4}\d+[a-z]*"
+# The one form in which the clause itself says whom the result is for. It leaves no room
+# for other words, since those could add a condition or say the opposite ("the usual
+# rate instead of the rate as if ...").
 _RESULT_FOR = re.compile(
-    r"(?:for|in\s+the\s+case\s+of)\s+an?\s+(?P<who>[^,;:.()]+),"
-    r"(?P<what>[^,;:]*?)\bas\s+if\s+(?P<test>[^,;:.()]+?)\s+appl(?:ied|ies)\b"
-    r"(?P<how>[^,;:]*?)[\s.,;:]*(?:and|or)?\s*",
-    re.I,
-)
-# Words that may add a condition, a second group or an exclusion. The law needs "at the
-# rate", "of Schedule 9", "to that rate" and "in item 1(ba) or (c)", so those may stand.
-_ADDS = re.compile(
-    rf"\b(?:{'|'.join(sorted(_QUALIFIERS - set('at of to that in and or'.split())))})\b"
-    r"|\b(?:and|or)\b(?!\s*[(\d])|\bin\b(?!\s+\w+\s+\(?\d)",
+    r"(?:for|in\s+the\s+case\s+of)\s+an?\s+(?P<who>[^,;:.()]+),\s+"
+    r"at\s+the\s+(?:[a-z]+\s+){0,3}rate\s+"
+    rf"(?:(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE}\s+)?"
+    rf"as\s+if\s+(?P<test>{_NAMED})\s+appl(?:ied|ies)"
+    rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+{_NAMED})?"
+    r"[\s.,;:]*(?:and|or)?\s*",
     re.I,
 )
 # A name may add these to the words for whom the result is: `applicant_is_sole_parent`.
@@ -61,17 +66,15 @@ def _stated_condition(clause, spans):
     condition: "(if any)", "if so", "if it is". In "except for a pupil, ... as if ...",
     the check reads no more than the "as if", so no pair on a pupil could count.
     """
-    reading = sc._source_exception_condition_text(clause)
-    start = clause.rfind(reading)
+    read_from = len(clause) - len(sc._source_exception_condition_text(clause))
     text = clause
-    for opening, end in spans:
-        text = text[:opening] + " " * (end - opening) + text[end:]
-    text = text[: start + len(reading)]
+    for start, end in spans:
+        text = text[:start] + " " * (end - start) + text[end:]
     silent = (*spans, *sc._non_conditional_if_spans(clause))
     for cue in sc._source_exception_or_applicability_matches(clause):
         own = re.split(r"[,;:]", text[cue.end() :])[0].lower()
         if (
-            cue.start() >= start >= 0
+            cue.start() >= read_from
             and not sc._inside_spans(cue.start(), silent)
             and sc._source_selector_distinctive_tokens(
                 "_".join(sc._condition_content_words(own))
@@ -107,20 +110,13 @@ def _is_about(stated, witness, cases, numbers):
 def _result_for(clause):
     """Whom the result is for and the test it is worked out under, as lists of words."""
     match = _RESULT_FOR.fullmatch(clause)
-    if (
-        match is None
-        or _ADDS.search(match["what"])
-        or _ADDS.search(match["how"])
-        # The "if" of the "as if" is the clause's only condition word.
-        or len(sc._source_exception_or_applicability_matches(clause)) != 1
-    ):
+    if match is None:
         return None
     who, test = (
         [word for word in _word_list(match[part]) if word not in left_out]
         for part, left_out in (("who", _ABOUT), ("test", _LEFT_OUT_WORDS))
     )
-    # One word is too little to tell the test's name from another one.
-    return (who, test) if who and len(test) > 1 else None
+    return (who, test) if who else None
 
 
 def _names(name, test):
@@ -172,16 +168,15 @@ def _gives_the_result(witness, who, test, rules, cases):
     words = _word_list(sc._normalized_selector_name(fact).replace("_", " "))
     if (
         not witness.active_value
+        # A rate is an amount, so a yes-or-no output doesn't show it.
+        or witness.boolean_effect
         or [word for word in words if word not in _ABOUT] != who
     ):
         return False
-    formulas = {
-        sc._source_exception_formula_text_for_case(rules[witness.rule_name], case)
-        for case in cases
-        if id(case) in witness.case_pair_identity
-    }
-    formula = formulas.pop() if len(formulas) == 1 else None
-    given = _given_for(fact, formula) if formula else None
+    # The two cases of a pair have one period, so one formula.
+    case = next(case for case in cases if id(case) in witness.case_pair_identity)
+    formula = sc._source_exception_formula_text_for_case(rules[witness.rule_name], case)
+    given = _given_for(fact, formula)
     if given is None or not _always_reads(test, given, rules):
         return False
     read = Counter(sc._FORMULA_IDENTIFIER.findall(formula))
@@ -196,7 +191,7 @@ def _gives_the_result(witness, who, test, rules, cases):
 def reread(text, found, candidates, *, rules, asserted, numbers):
     """The pairs that count for a clause with an "as if", from those that count now.
 
-    ``candidates`` are the pairs that may count: right rule, right effect.
+    ``candidates`` are all pairs of the rules that the clause may concern.
     """
     clause = sc._strip_source_clause_marker(text)
     spans = _as_if_spans(clause)
