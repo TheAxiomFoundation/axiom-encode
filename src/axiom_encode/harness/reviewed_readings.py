@@ -413,8 +413,8 @@ def quoting(row, text, rules):
 def stated_amounts(row, text, payload):
     """Parameters that hold, in every version, the amount that an entry points to.
 
-    Each version quotes the source where it prints that amount, and quotes the law
-    that fixes the fact, inside its dates.
+    Each version quotes the source where it prints that amount. So the parameter is
+    one that quotes the phrase, and `evaluate` holds it to the fixing law.
     """
     result = row["fixed_by"]["result"]
     amount = Decimal(result.strip("$").replace(",", ""))
@@ -438,7 +438,6 @@ def stated_amounts(row, text, payload):
             and any(map(prints, quotes(rule, i)))
             for i, v in enumerate(rule["versions"])
         )
-        and replacement(row["fixed_by"], {rule["name"]: rule}, [])
     }
 
 

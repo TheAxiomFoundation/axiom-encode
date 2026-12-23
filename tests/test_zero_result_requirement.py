@@ -104,7 +104,7 @@ def test_any_other_clause_is_not_of_the_form(text):
     "the any such this that a an its his her their your is are was were be been has"
     " have had do does did shall must may might can could will would should and or but"
     " nor not no only if when where unless until except which who whom whose than as of"
-    " for in under to by from with without on at".split(),
+    " for in under to by from with without on at never rarely seldom hardly".split(),
 )
 def test_a_phrase_with_a_verb_or_a_joining_word_is_not_one_amount(word):
     assert not rr.zero_form(f"If the trust {word} credit is zero, the award is $500.")
