@@ -13329,8 +13329,6 @@ def _iter_cardinal_word_number_matches(
     split_adjacent_labels: bool = True,
 ) -> list[tuple[tuple[int, int], float]]:
     """Return English cardinal number phrases such as "five hundred thousand"."""
-    # A typographic hyphen joins the words of one number as "-" does.
-    text = text.replace("\u2010", "-").replace("\u2011", "-")
     matches: list[tuple[tuple[int, int], float]] = []
     for match in _CARDINAL_NUMBER_WORD_PATTERN.finditer(text):
         phrase = match.group(0)
@@ -18427,12 +18425,12 @@ def _tokenize_numeric_occurrences_from_text(
             requires_rate_context=True,
         )
 
-    # "twenty-six weeks" prints one count. The pattern alone starts at "six".
+    # "twenty-six weeks" prints one count. The pattern alone starts at "six". A
+    # line break ends the number: "Schedule twenty", then "Six weeks", prints six.
     whole_counts = {
         end: (start, value)
-        for (start, end), value in _iter_cardinal_word_number_matches(
-            raw_text, compound_only=True
-        )
+        for (start, end), value in _iter_cardinal_word_number_matches(raw_text)
+        if "\n" not in raw_text[start:end]
     }
     week_places: Counter[float] = Counter()
     week_matches: list[tuple[tuple[int, int], float]] = []
