@@ -130,7 +130,7 @@ def parse(raw):
                 isinstance(law, dict)
                 and set(law) == {"citation_path", "excerpt", "from", "to"} | result
             )
-            for field in ("citation_path", "excerpt", *result):
+            for field in ("citation_path", "excerpt"):
                 registry._literal(law[field], field)
                 require(law[field].strip())
             for day in [law["from"]] + ([] if law["to"] is None else [law["to"]]):
