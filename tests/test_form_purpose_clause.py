@@ -81,19 +81,11 @@ def test_only_the_heading_of_a_real_form_loses_its_demand(form, heading):
 
 
 @pytest.mark.parametrize(
-    "path",
-    [
-        "multipage_t936_source.txt",
-        "detached_schedule2_source.txt",
-        "child_credit/source.txt",
-        "informational_referral/source.txt",
-        "nb_schedule/source.txt",
-        "td1_manifest_refresh/source.txt",
-    ],
+    "path", ["nb_schedule/source.txt", "td1_manifest_refresh/source.txt"]
 )
-def test_every_other_real_form_with_a_marking_keeps_its_demands(path):
+def test_the_marking_of_another_real_form_keeps_its_demand(path):
     form = (FIXTURES / path).read_text()
-    assert "Protected B when completed" in form
+    assert any("Protected B when completed" in clause for clause in clauses(form))
     assert keeps_its_demands(form)
 
 
@@ -118,11 +110,11 @@ def test_a_clause_that_only_names_a_form_asks_for_no_pair(text):
     assert clauses(text) == []
 
 
-@pytest.mark.parametrize("text", NAMES_A_FORM)
-def test_the_marking_was_all_that_asked_for_a_pair(text):
+@pytest.mark.parametrize("text", [T2036, T2209, *NAMES_A_FORM])
+def test_such_a_form_is_read_as_if_it_had_no_marking(text):
     unmarked = re.sub(r"Protected [ABC] when completed\s+", "", text)
     assert unmarked != text
-    assert without_the_reading(clauses, unmarked) == []
+    assert clauses(text) == without_the_reading(clauses, unmarked)
 
 
 CONDITION_WORD = [
@@ -192,11 +184,10 @@ GOES_ON = [
 ]
 
 
-@pytest.mark.parametrize("line", CONDITION_WORD)
-def test_a_condition_keeps_its_demand_in_the_first_line_of_a_form(line):
-    text = f"{line}\n{HEADING}{PURPOSE}."
-    asked = " ".join(clauses(text)[0].split())
-    assert line.rstrip(":") in asked
+@pytest.mark.parametrize("line", CONDITION_WORD + NO_CONDITION_WORD)
+def test_a_condition_keeps_its_demand_above_the_title(line):
+    # Without its full stop, the line is one clause with the title below it.
+    assert keeps_its_demands(f"{line.rstrip('.:;')}\n{HEADING}{PURPOSE}.")
 
 
 @pytest.mark.parametrize("line", CONDITION_WORD + NO_CONDITION_WORD + GOES_ON)

@@ -969,9 +969,10 @@ Agency, "when" is about the paper. A clause asks for no pair of cases
 (`complete-source-unit:tests/exception-pair-missing`) when all of it is:
 
 - the form's title, such as "CRA Form T2036 2025 Provincial or Territorial Foreign
-  Tax Credit", or the foot of the page before, such as "T2209 E (25) Page 2 of 5",
-- the marking "Protected A", "B" or "C" "when completed", with or without the title
-  again, and
+  Tax Credit", or the plain foot of the page before, such as "T2209 E (25) Page 2 of
+  5",
+- the marking "Protected A", "B" or "C" "when completed", with or without the name of
+  a credit below it, and
 - "Use this form to calculate the ... credit." or "the amount". The sentence may add
   the year of the title or foot, and "you can deduct from your federal tax" or "from
   the income tax payable to the province or territory you resided in at the end of
@@ -979,25 +980,30 @@ Agency, "when" is about the paper. A clause asks for no pair of cases
 
 The words come from a short list, `_FORM_PURPOSE_CLAUSE` in
 `harness/source_completeness.py`. Any other word keeps the demand, such as "for
-residents of Ontario", "if you were married" or another year. So does text that goes
-on after the full stop, such as "(a) ..." or "(for residents of Ontario only)". The
-clause still asks for an output
-(`complete-source-unit:formula-output/control-without-output`), because it says that
-the form calculates a credit. In this repository, forms T2036 and T2209 have such a
-clause.
+residents of Ontario", "if you were married" or another year. So does text after the
+full stop that doesn't start a new sentence, such as "(a) ..." or "(for residents of
+Ontario only)". In this repository, forms T2036 and T2209 have such a clause.
+
+The clause still asks for an output
+(`complete-source-unit:formula-output/control-without-output`). Any output of the
+form meets that.
 
 Limits:
 
 - A marking without such a sentence isn't read here. On form TD1 it still asks for a
   pair, although it states no condition.
-- No check asks what a module does with "the province or territory you resided in at
-  the end of the tax year" in this clause.
-- The demand was false, but it also refused some wrong modules by accident. They pass
-  now, as on a form without a marking. One kind leaves out something that no check
-  reads as a condition, such as "Only residents of Ontario can claim it." or
-  "whichever amount is less", in a sentence below the clause. The other applies a
-  condition to only one of two outputs: its one pair of cases for that condition had
-  been counted for the heading.
+- No check asks what a module does with the year or with "the province or territory
+  you resided in at the end of the tax year" in this clause.
+- Such a form is now checked as if it had no marking. The false demand had refused
+  right and wrong modules alike, unless one of their pairs shared a word with the
+  heading. So a wrong module that no other check refuses passes now. Examples are a
+  module that leaves out "Only residents of Ontario can claim it." or "whichever
+  amount is less" in a sentence below the clause, and one that applies a condition to
+  only one of two outputs.
+- A pair that was counted for the heading is now free for another condition, even for
+  one with which it only shares a word. On form T2036, a pair about minimum tax
+  counts for "If you must pay minimum tax and you were a resident of Manitoba" though
+  nobody in it lives in Manitoba. Before, that took two such pairs.
 
 ## Keys the rules engine does not read
 

@@ -47333,8 +47333,8 @@ _FORM_PURPOSE_CLAUSE = re.compile(
     r"(?: payable to the province or territory you resided in at the end of the tax "
     rf"year)?{_FORM_YEAR})?\."
 )
-# What follows such a clause: a word with a capital, or nothing. "(a) ...", "A. ..."
-# and "(for residents of Ontario only)" go on with it.
+# The text must go on with a new sentence (a capital and a small letter) or end.
+# "(a) ...", "A. ..." and "(for residents of Ontario only)" belong to the clause.
 _NEW_SENTENCE_OR_END = re.compile(r"\s*(?:[A-Z][a-z]|\Z)")
 
 
