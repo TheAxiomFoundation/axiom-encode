@@ -354,31 +354,30 @@ def uses(name, rules):
 def rests_on(amounts, name, rules, evidence, env, held):
     """Whether, in each version, a case's result moves with the stated amount.
 
-    Half the amount and twice the amount must both move it. A limit that doesn't
-    bind in the case moves it one way at most.
+    Half the amount and twice the amount must move it in opposite directions. A
+    limit that doesn't bind in the case moves it one way at most, and a formula that
+    only compares the amount ("if stated == 4150") moves it the same way for both.
     """
     from . import source_completeness as sc
 
     amount = next(iter(amounts.values()))["versions"][0]["formula"]
-    proven = {
-        sc._selected_rule_formula_version_index(rules[name], case)
-        for case, _asserted, _reads, values in evidence
-        if all(
-            moves(
-                values[name],
-                replay(
-                    name,
-                    rules,
-                    case,
-                    env,
-                    {m: values[m] for m in held & values.keys()}
-                    | dict.fromkeys(amounts, float(amount) * share),
-                ),
+    proven = set()
+    for case, _asserted, _reads, values in evidence:
+        now = values[name]
+        half, twice = (
+            replay(
+                name,
+                rules,
+                case,
+                env,
+                {m: values[m] for m in held & values.keys()}
+                | dict.fromkeys(amounts, float(amount) * share),
             )
             for share in (0.5, 2)
         )
-    }
-    return proven >= set(range(len(rules[name]["versions"])))
+        if moves(now, half) and moves(now, twice) and (half < now) == (now < twice):
+            proven.add(sc._selected_rule_formula_version_index(rules[name], case))
+    return bool(proven) and proven >= set(range(len(rules[name]["versions"])))
 
 
 def witness(
@@ -588,6 +587,10 @@ def evaluate(
             elsewhere = cites(apart) - here
             totals = here & cites(siblings.__contains__)
             unplaced = paths.keys() - here
+            if "fixed_by" in row:
+                # Its demands bind each rule of the clause. One that cites a part of
+                # the clause alone must not escape them.
+                owners = here
         elif not any(
             b.start <= span(row)[0] < b.end
             for b in sc.recognize_source_structure(text, corpus_citation_path=cite)

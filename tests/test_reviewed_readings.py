@@ -899,6 +899,9 @@ def test_a_fixed_fact_leaves_other_conditions(monkeypatch):
     )
 
 
+AWARD, STATED = 0, 1
+
+
 def first_version(rule, **change):
     return lambda p, c: p["rules"][rule]["versions"][0].update(change)
 
@@ -928,6 +931,13 @@ def total_of_a_covering_rule(payload, cases):
         case["output"].update(half_base_amount=2075, total=4150)
 
 
+def parameter_named_for_the_fact(payload, cases):
+    payload["rules"][STATED]["name"] = "award_for_zero_base_amount"
+    first_version(AWARD, formula="award_for_zero_base_amount + net_cost")(
+        payload, cases
+    )
+
+
 def second_version(payload, cases):
     award = payload["rules"][0]
     award["versions"].append(dict(award["versions"][0], effective_from="2022-01-01"))
@@ -953,9 +963,6 @@ def later_amount(payload, cases):
     cases[2]["output"]["award"] = 4210
 
 
-AWARD, STATED = 0, 1
-
-
 @pytest.mark.parametrize(
     "change,passes",
     [
@@ -975,6 +982,10 @@ AWARD, STATED = 0, 1
         (quote(STATED, 0, excerpt="the award is  $4,150"), True),
         (quote(STATED, 0, corpus_citation_path="us/statute/99/777"), False),
         (lambda p, c: p["rules"][STATED].update(kind="derived"), False),
+        (lambda p, c: p["rules"][STATED].update(versions=[]), False),
+        # Another parameter, with a formula, is no obstacle.
+        (add_rule("stated_award / 2", name="half_award", kind="parameter"), True),
+        (parameter_named_for_the_fact, True),
         # Each version has a case of its own, and the same amount.
         (second_version, False),
         (later_case, True),
@@ -1016,10 +1027,107 @@ def test_a_fixed_fact_needs_its_law_and_its_amount(monkeypatch, change, passes):
         ("max(stated_award, 4150) + net_cost", (4150, 4160), False),
         ("min(stated_award, 4150) + net_cost", (4150, 4160), False),
         ("min(stated_award, 5000) + net_cost", (4150, 4160), True),
+        # A deduction moves against the amount. A comparison alone moves one way.
+        ("9000 - stated_award + net_cost", (4850, 4860), True),
+        ("9000 - max(stated_award, 4150) + net_cost", (4850, 4860), False),
+        ("9000 - min(stated_award, 4150) + net_cost", (4850, 4860), False),
+        ("if stated_award == 4150: 500 else: 100", (500, 500), False),
+        ("if stated_award == 4150: 100 else: 500", (100, 100), False),
     ],
 )
 def test_a_fixed_fact_rests_on_the_stated_amount(monkeypatch, formula, awards, passes):
     text, payload, cases = fixed_unit(formula, awards)
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is not passes
+
+
+def test_a_fixed_fact_needs_a_version_of_its_rule(monkeypatch):
+    text, payload, cases = fixed_unit()
+    payload["rules"][AWARD]["versions"] = []
+    assert asks_for_a_pair(
+        findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    )
+
+
+def under_the_law(rule):
+    """Give a rule the dates of the fixing law, and a quote of that law."""
+    rule["versions"][0]["effective_to"] = LAW["to"]
+    rule["metadata"]["proof"]["atoms"].append(
+        dict(
+            path="versions[0].formula",
+            kind="formula",
+            source=dict(
+                corpus_citation_path=FIX["citation_path"], excerpt=FIX["excerpt"]
+            ),
+        )
+    )
+    return rule
+
+
+def one_case(**output):
+    values = dict(blue_gain=0, net_cost=7, other=0)
+    return [dict(period="2021", input=values, output=output)]
+
+
+@pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
+@pytest.mark.parametrize(
+    "place,quotes",
+    # Item (1), a quote of it under the whole unit, and a label that the text lacks.
+    [("(b)(1)", ["without the fee"]), ("", ["without the fee"]), ("(b)(3)", [])],
+)
+def test_a_fixed_fact_binds_each_rule_of_the_clause(
+    monkeypatch, place, quotes, formula, passes
+):
+    """A second rule cites only a part of the clause, and may ignore its amount."""
+    _text, rule, payload = two_items("")
+    lead = FIXED + ", computed\u2014"
+    text = (
+        f"(a) An award is paid.\n\n(b) {lead}\n\n(1) without the fee; and\n\n"
+        "(2) before tax."
+    )
+    nested = sc.recognize_source_structure(text, corpus_citation_path=CITE)
+    assert ("b", "1") in [branch.path for branch in nested]
+    payload["rules"] = [
+        under_the_law(
+            rule("stated_award", "4150", "(b)", lead) | {"kind": "parameter"}
+        ),
+        under_the_law(rule("award", "stated_award", "(b)", lead)),
+        under_the_law(rule("final_award", formula, place, *quotes)),
+    ]
+    cases = one_case(award=4150, final_award=4150 if passes else 7)
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is not passes
+
+
+@pytest.mark.parametrize("kind,passes", [("parameter", True), ("derived", False)])
+def test_a_fixed_fact_needs_a_parameter_for_its_amount(monkeypatch, kind, passes):
+    """Clause (a) prints the same amount. A derived rule for it isn't the parameter."""
+    _text, rule, payload = two_items("")
+    text = f"(a) In May the award is $4,150.\n\n(b) {FIXED}."
+    amount = rule("may_award", "4150", "(a)", "the award is $4,150")
+    payload["rules"] = [
+        under_the_law(amount | {"kind": kind}),
+        under_the_law(rule("award", "may_award", "(b)", FIXED)),
+    ]
+    cases = one_case(award=4150, may_award=4150)
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is not passes
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_a_fixed_fact_needs_its_amount_in_its_own_item(monkeypatch, passes):
+    """The rule for item (A) may not get the amount from the rule for item (B)."""
+    text, rule, payload = two_items(FIXED)
+    payload["rules"] = [
+        under_the_law(
+            rule("stated_award", "4150", "(1)(A)", FIXED) | {"kind": "parameter"}
+        ),
+        under_the_law(
+            rule("part", "stated_award" if passes else "rest", "(1)(A)", FIXED)
+        ),
+        rule("rest", "stated_award", "(1)(B)", "the blue gain."),
+    ]
+    cases = one_case(part=4150, rest=4150)
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
     assert asks_for_a_pair(found) is not passes
 
