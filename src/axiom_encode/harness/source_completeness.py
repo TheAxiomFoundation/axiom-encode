@@ -169,6 +169,7 @@ from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
 if TYPE_CHECKING:
     from axiom_encode.harness.worksheet_composition_evidence import (
@@ -10179,6 +10180,17 @@ def analyze_complete_source_unit(
         if shape_problem is not None:
             return _unanalyzable_complete_source_unit(None, reason=shape_problem)
         try:
+            in_module_units = read_week_counts_as_printed(
+                extract_numeric_occurrences,
+                payload=payload,
+                source_text=source_text,
+                named_scalars=extract_named_scalars(content),
+                named_values=artifact_numeric_values or (),
+            )
+            extract_numbers = extract_numeric_occurrences
+            extract_grounding = (
+                extract_numeric_grounding_occurrences or extract_numeric_occurrences
+            )
             with imported_judgment_scope(payload, imported_export_bindings):
                 read = functools.partial(
                     _analyze_rulespec_payload,
@@ -10199,10 +10211,11 @@ def analyze_complete_source_unit(
                     ),
                     corpus_citation_path=corpus_citation_path,
                     test_cases=test_cases,
-                    extract_numeric_occurrences=extract_numeric_occurrences,
-                    extract_numeric_grounding_occurrences=(
-                        extract_numeric_grounding_occurrences
-                        or extract_numeric_occurrences
+                    extract_numeric_occurrences=lambda text: in_module_units(
+                        extract_numbers(text)
+                    ),
+                    extract_numeric_grounding_occurrences=lambda text: in_module_units(
+                        extract_grounding(text)
                     ),
                     extract_named_scalars=extract_named_scalars,
                     numeric_value_is_grounded=numeric_value_is_grounded,
@@ -11496,6 +11509,7 @@ def _analyze_rulespec_payload(
                 "[complete-source-unit:numeric-recall] Authoritative corpus numeric "
                 f"value {value:g} has no named scalar representation. "
                 "`module.summary` is not consulted."
+                + missing_week_count_note(missing_occurrences, value)
                 + (repair_context if index == 0 else ""),
                 check=CHECK_NUMERIC_RECALL_VALUE_UNNAMED,
                 subject=IssueSubject(citation=corpus_citation_path),

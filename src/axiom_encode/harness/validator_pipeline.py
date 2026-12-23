@@ -10406,6 +10406,10 @@ class NumericOccurrence:
     # the module uses as a month (see ``_month_comparison_literal_values``),
     # never an unrelated literal that happens to share its value.
     requires_month_context: bool = False
+    # In how many places the text prints this value as a count of weeks. The
+    # value is in days: 182, with 2 here, for a text with two "26 weeks". Zero
+    # for every other number, a printed "182 days" among them (`week_counts`).
+    week_places: int = 0
 
     @property
     def span(self) -> tuple[int, int]:
@@ -16651,6 +16655,7 @@ class _LegacyNumericCollector:
         is_word_number: bool = False,
         alternative_values: tuple[float, ...] = (),
         requires_month_context: bool = False,
+        week_places: int = 0,
     ) -> NumericOccurrence:
         source_span = view.source_span(
             span,
@@ -16734,6 +16739,7 @@ class _LegacyNumericCollector:
             is_word_number=is_word_number,
             alternative_values=alternative_values,
             requires_month_context=requires_month_context,
+            week_places=week_places,
         )
 
     def add_grounding(
@@ -18419,18 +18425,33 @@ def _tokenize_numeric_occurrences_from_text(
             requires_rate_context=True,
         )
 
+    # "twenty-six weeks" prints one count. The pattern alone starts at "six". A
+    # line break ends the number: "Schedule twenty", then "Six weeks", prints six.
+    whole_counts = {
+        end: (start, value)
+        for (start, end), value in _iter_cardinal_word_number_matches(raw_text)
+        if "\n" not in raw_text[start:end]
+    }
+    week_places: Counter[float] = Counter()
     week_matches: list[tuple[tuple[int, int], float]] = []
     for match in _WEEK_DURATION_PATTERN.finditer(raw_text):
-        value = _parse_belgian_numeric_phrase(match.group("number"))
+        start, value = whole_counts.get(
+            match.end("number"),
+            (match.start(), _parse_belgian_numeric_phrase(match.group("number"))),
+        )
         if value is not None:
-            week_matches.append((match.span(), value * 7))
+            week_matches.append(((start, match.end()), value * 7))
+            week_places[value * 7] += 1
     for match in _ORDINAL_WEEK_DURATION_PATTERN.finditer(raw_text):
         normalized = re.sub(r"\s+", " ", match.group("number").strip().lower())
         value = _FRENCH_ORDINAL_PHRASE_VALUES.get(normalized)
         if value is not None:
             week_matches.append((match.span(), value * 7))
+            # An ordinal names a week. It counts none, so nothing in weeks meets
+            # a value that it gives as well.
+            week_places[value * 7] = 0
     for span, value in unique_matches(week_matches):
-        add_both(raw_view, span, value)
+        add_both(raw_view, span, value, week_places=week_places[value])
 
     year_matches: list[tuple[tuple[int, int], float]] = []
     for match in _YEAR_DURATION_PATTERN.finditer(raw_text):
@@ -25666,6 +25687,33 @@ def _mask_family_expense_table_instruction(text: str) -> str:
     return "".join(characters)
 
 
+# In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
+# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+_NZ_FAMILY_NAME_PATTERN = re.compile(
+    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+)
+
+
+def _classify_cited_source_scope(
+    text: str, citation_path: str | None, rule: dict[str, Any]
+) -> str | None:
+    """Classify an excerpt that a rule cites, for that rule.
+
+    For a rule about a person, a New Zealand term's name states no unit. The
+    names only take a unit reading away: they never turn a text into one about
+    a person. Rules about a unit read the text as it stands.
+    """
+    scope = _classify_source_scope(text)
+    if (
+        scope == _SOURCE_SCOPE_UNIT
+        and str(rule.get("entity") or "").strip().lower() == "person"
+        and (citation_path or "").startswith("nz/")
+        and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
+    ):
+        return None
+    return scope
+
+
 def _classify_source_scope(text: str) -> str | None:
     """Return a clear source scope, or None when the text is mixed/vague."""
     classification_text = _mask_person_resource_type_description(
@@ -25915,7 +25963,7 @@ def _rule_proof_source_excerpts(rule: dict[str, Any]) -> list[str]:
     return [text for key, text in _rule_proof_source_contexts(rule) if key == "excerpt"]
 
 
-def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+def _rule_proof_sources(rule: dict[str, Any]) -> list[dict[str, str]]:
     metadata = rule.get("metadata")
     if not isinstance(metadata, dict):
         return []
@@ -25926,38 +25974,55 @@ def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
     if not isinstance(atoms, list):
         return []
 
-    contexts: list[tuple[str, str]] = []
+    sources: list[dict[str, str]] = []
     for atom in atoms:
         if not isinstance(atom, dict):
             continue
         source = atom.get("source")
         if not isinstance(source, dict):
             continue
-        for key in ("excerpt", "corpus_citation_path"):
-            value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                contexts.append((key, value.strip()))
-    return contexts
+        sources.append(
+            {
+                key: value.strip()
+                for key in ("excerpt", "corpus_citation_path")
+                if isinstance(value := source.get(key), str) and value.strip()
+            }
+        )
+    return sources
+
+
+def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+    return [item for source in _rule_proof_sources(rule) for item in source.items()]
+
+
+def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Return each proof excerpt with the corpus path that its atom cites."""
+    return [
+        (source["excerpt"], source.get("corpus_citation_path"))
+        for source in _rule_proof_sources(rule)
+        if "excerpt" in source
+    ]
 
 
 def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    source_texts = _rule_proof_source_excerpts(rule)
+    source_texts = _rule_proof_cited_excerpts(rule)
     if not source_texts and _rule_proof_source_contexts(rule):
         # Path-only proof citations are not rule-specific source text.
         return None
     if not source_texts and fallback_source_text:
-        source_texts = [fallback_source_text]
+        source_texts = [(fallback_source_text, None)]
 
     classifications = [
         (
             scope,
             _classify_source_unit_entity(text) if scope == _SOURCE_SCOPE_UNIT else None,
         )
-        for text in source_texts
-        if (scope := _classify_source_scope(text)) is not None
+        for text, citation_path in source_texts
+        if (scope := _classify_cited_source_scope(text, citation_path, rule))
+        is not None
     ]
     scopes = {scope for scope, _unit_entity in classifications}
     if len(scopes) != 1:
