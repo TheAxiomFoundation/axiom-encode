@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from argparse import Namespace
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1022,3 +1023,151 @@ def test_pinned_classifier_rejects_ambient_oracles_dependency(
     assert code == 1
     assert expected in output
     assert "2" * 40 in output
+
+
+def _legacy_changed_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+    repo: Path,
+    changed: Path,
+    classifier: Callable[[Sequence[str]], tuple[int, str]],
+) -> tuple[int, str]:
+    """Run the legacy pins' changed-file oracle gate for one changed module."""
+
+    monkeypatch.setattr(
+        ci_parity,
+        "_run_pinned_process",
+        lambda _path, _pin, arguments, **_: (*classifier(arguments), ""),
+    )
+    selection = Selection("changed", (changed,), ())
+    return ci_parity._classifier_gate(repo, selection, repo.parent, "a" * 40)
+
+
+@pytest.mark.parametrize(
+    ("module", "rule", "tested", "failure"),
+    [
+        ("us/statutes/26/32", "eitc", True, None),
+        (
+            "us/statutes/26/32",
+            "eitc",
+            False,
+            "us:statutes/26/32#eitc: comparable but not covered by companion tests",
+        ),
+        (
+            "us/statutes/7/9999",
+            "unclassified_new_output",
+            False,
+            "us:statutes/7/9999#unclassified_new_output: unmapped",
+        ),
+        # Not a jurisdiction of rulespec-us, so the report leaves it out.
+        (
+            "ca/statutes/1",
+            "unlisted_output",
+            False,
+            "ca/statutes/1.yaml: defines 1 executable output(s) but matched no "
+            "oracle coverage item (report root {repo})",
+        ),
+    ],
+    ids=["covered", "untested", "unmapped", "matches-nothing"],
+)
+def test_legacy_changed_coverage_gates_the_changed_module(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    module: str,
+    rule: str,
+    tested: bool,
+    failure: str | None,
+) -> None:
+    repo = tmp_path / "rulespec-us"
+    # Beside the last two, the first module is unchanged: its gap does not count.
+    for name, output in {"us/statutes/26/32": "eitc", module: rule}.items():
+        path = repo / f"{name}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"format: rulespec/v1\nrules:\n  - name: {output}\n    kind: derived\n"
+        )
+    if tested:
+        legal_id = f"{module.replace('/', ':', 1)}#{rule}"
+        (repo / f"{module}.test.yaml").write_text(f"- output:\n    {legal_id}: 1\n")
+
+    # The real classifier writes the report, in this process.
+    result = _legacy_changed_coverage(
+        monkeypatch, repo, repo / f"{module}.yaml", ci_parity._run_cli
+    )
+
+    assert result == (
+        (0, "Changed PolicyEngine oracle coverage passed for 1 output(s).\n")
+        if failure is None
+        else (
+            1,
+            "Changed PolicyEngine oracle coverage is incomplete.\n- "
+            + failure.format(repo=repo),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("root", "file", "failure"),
+    [
+        (".", "us/statutes/a.yaml", None),
+        ("..", "rulespec-us/us/statutes/a.yaml", None),
+        (".", "rulespec-us/us/statutes/a.yaml", "matched no oracle coverage item"),
+        ("../elsewhere", "us/statutes/a.yaml", "does not contain"),
+        (None, "us/statutes/a.yaml", "states no root"),
+    ],
+    ids=["checkout", "parent", "other-layout", "elsewhere", "unstated"],
+)
+def test_legacy_changed_coverage_reads_files_from_the_report_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    root: str | None,
+    file: str,
+    failure: str | None,
+) -> None:
+    repo = tmp_path / "rulespec-us"
+    changed = repo / "us" / "statutes" / "a.yaml"
+    changed.parent.mkdir(parents=True)
+    changed.write_text("format: rulespec/v1\nrules:\n  - name: a\n    kind: derived\n")
+    report = {
+        "root": None if root is None else str((repo / root).resolve()),
+        "items": [{"file": file, "status": "known_not_comparable"}],
+    }
+
+    code, output = _legacy_changed_coverage(
+        monkeypatch, repo, changed, lambda _: (0, json.dumps(report))
+    )
+
+    assert code == (0 if failure is None else 1)
+    assert (failure or "passed for 1 output(s)") in output
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "message"),
+    [
+        (
+            "format: rulespec/v1\nrules:\n  - name: a\n    kind: source_relation\n",
+            0,
+            "passed for 0 output(s)",
+        ),
+        ("rules: [\n", 1, "us/statutes/a.yaml: cannot read changed RuleSpec file"),
+    ],
+    ids=["no-executable-output", "unreadable"],
+)
+def test_legacy_changed_coverage_reads_a_module_that_matches_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    expected: int,
+    message: str,
+) -> None:
+    repo = tmp_path / "rulespec-us"
+    changed = repo / "us" / "statutes" / "a.yaml"
+    changed.parent.mkdir(parents=True)
+    changed.write_text(text)
+    report = {"root": str(repo), "items": []}
+
+    code, output = _legacy_changed_coverage(
+        monkeypatch, repo, changed, lambda _: (0, json.dumps(report))
+    )
+
+    assert code == expected
+    assert message in output

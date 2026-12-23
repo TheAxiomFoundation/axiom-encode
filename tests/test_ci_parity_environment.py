@@ -313,9 +313,13 @@ def test_legacy_classifier_accepts_json_with_child_origin_diagnostic(
         rulespec_files=(repo / "us" / "statutes" / "a.yaml",),
         test_files=(),
     )
+    report = {
+        "root": str(repo),
+        "items": [{"file": "us/statutes/a.yaml", "status": "known_not_comparable"}],
+    }
 
     def child(path, pin, arguments, *, stderr):
-        stdout = '{"items": []}\n'
+        stdout = f"{json.dumps(report)}\n"
         diagnostic = "ci oracle dependency: axiom_oracles.__file__=/pinned/oracles.py\n"
         if stderr == subprocess.STDOUT:
             return 0, diagnostic + stdout, ""
@@ -326,7 +330,7 @@ def test_legacy_classifier_accepts_json_with_child_origin_diagnostic(
     code, output = ci_parity._classifier_gate(repo, selection, tmp_path, "1" * 40)
 
     assert code == 0
-    assert "passed for 0 output(s)" in output
+    assert "passed for 1 output(s)" in output
 
 
 @given(
