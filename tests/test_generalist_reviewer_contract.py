@@ -89,12 +89,25 @@ def test_the_contract_reaches_the_reviewer(tmp_path, monkeypatch):
         "name it, take it to give what its name says, and keep the issue blocking",
         "with a result that the source contradicts or does not give",
         "is a condition on the household, also when the text writes it as a duty",
-        "when the input's name or description names that category. Otherwise the module has no place",
+        "when the input's name or description says so: it names that category, or the paragraph that lists it. Otherwise the module has no place",
         "A module that turns it into a rule, an amount, a limit or a condition has a blocking defect",
     ],
 )
 def test_the_strict_sides_of_the_contract_stay_in_the_prompt(strict):
     assert GENERALIST_REVIEWER_PROMPT.count(strict) == 1
+
+
+@pytest.mark.parametrize(
+    "lenient",
+    [
+        "`name <the category> in the description of <the input>`",
+        "A module that leaves it out, or lists it as deferred, is correct in this respect",
+        "A rule that only says when a worker must act in a case is not this defect",
+        "An amount or a condition that the text itself sets for a person or household is a rule",
+    ],
+)
+def test_the_repair_and_the_limits_of_the_new_rules_stay_in_the_prompt(lenient):
+    assert GENERALIST_REVIEWER_PROMPT.count(lenient) == 1
 
 
 CASE = (

@@ -289,10 +289,10 @@ def test_a_missing_or_swapped_generator_refuses(case, generator):
 # the signing-lane reviewer reads a new prompt: measure it before the merge.
 
 PROMOTION_PROMPT_SHA256 = (
-    "9c8c3a4a3659959c6457d3d6c10413ee5bca807070048da97e0891f6d39a9ca0"
+    "af1dc405c9190f3a8e02708c74189d45c8929f61e872f9640acac0bafd6e43a5"
 )
 CREATE_PROMPT_SHA256 = (
-    "b9ef4ce8fb8ec6703d0290fcd61d3a79feb830a7e643223685500158819bc752"
+    "b0029f24b0bddf9e72b797790bccbebc30368cdfade45c801daab94aa2bf2d7b"
 )
 
 
