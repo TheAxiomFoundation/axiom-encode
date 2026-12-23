@@ -36490,6 +36490,85 @@ def _title_qualified_reference_for_section(
     return None
 
 
+_PARAGRAPH_GROUP = r"(?:\([A-Za-z0-9]{1,5}\))+"
+_PARAGRAPH_GROUP_LIST = (
+    rf"{_PARAGRAPH_GROUP}"
+    rf"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){_PARAGRAPH_GROUP})*"
+)
+_PARAGRAPH_WORD = r"(?:subsections?|paragraphs?|subparagraphs?|clauses?|subclauses?)"
+_PARAGRAPH_CONNECTORS = frozenset(
+    "and or nor but not through thru to as well either both other than except "
+    "under of in by".split()
+)
+
+
+def _exact_paragraph_citations_of_section(
+    section: str,
+    source_text: str,
+) -> frozenset[tuple[str, ...]] | None:
+    """Return the paragraphs of ``section`` that the source cites, or ``None``.
+
+    The two exact forms are ``section 2024(b) or (c)`` and ``subsection (b) or
+    (c) of section 2024``. ``None`` means that the source does not say which
+    paragraphs it cites: one mention of the section number is not in an exact
+    form, a range or an unread list follows, a neighbouring paragraph citation
+    may share the section, or a back reference names the whole section. A
+    caller must read ``None`` as a citation of the whole section.
+    """
+    if re.search(
+        r"\b(?:such|that|said|same|the)\s+sections?\b|\)\s*thereof\b",
+        source_text,
+        flags=re.IGNORECASE,
+    ):
+        return None
+
+    cited: set[tuple[str, ...]] = set()
+    previous_end = 0
+    for mention in re.finditer(
+        rf"(?<![0-9A-Za-z]){re.escape(section)}(?![0-9A-Za-z])",
+        source_text,
+        flags=re.IGNORECASE,
+    ):
+        before = source_text[previous_end : mention.start()]
+        after = source_text[mention.end() :]
+        trailing = re.match(_PARAGRAPH_GROUP_LIST, after)
+        if trailing is not None:
+            groups = trailing.group(0)
+            after = after[trailing.end() :]
+            previous_end = mention.end() + trailing.end()
+        else:
+            leading = re.search(
+                rf"\b(?:subsections?|paragraphs?)\s+(?P<groups>{_PARAGRAPH_GROUP_LIST})"
+                r"\s+of\s+section\s+$",
+                before,
+                flags=re.IGNORECASE,
+            )
+            if leading is None:
+                return None
+            groups = leading.group("groups")
+            # "paragraph (1) of subsection (b) of section 2024" cites (b).
+            clause = re.sub(
+                rf"(?:\b{_PARAGRAPH_WORD}\s+{_PARAGRAPH_GROUP_LIST}\s+of\s+)+$",
+                "",
+                before[: leading.start()],
+                flags=re.IGNORECASE,
+            )
+            clause = re.split(r";|\.\s", clause)[-1]
+            if re.search(rf"\b{_PARAGRAPH_WORD}\s+\(", clause, flags=re.IGNORECASE):
+                return None
+            previous_end = mention.end()
+        # Another group behind connecting words only: a range, an exclusion or
+        # a list form that is not read here.
+        following = re.match(r"([^()]*)\([A-Za-z0-9]{1,5}\)", after)
+        if following is not None and _PARAGRAPH_CONNECTORS.issuperset(
+            word.lower() for word in re.findall(r"[A-Za-z0-9]+", following.group(1))
+        ):
+            return None
+        for group in re.findall(_PARAGRAPH_GROUP, groups):
+            cited.add(tuple(re.findall(r"\(([A-Za-z0-9]+)\)", group)))
+    return frozenset(cited) or None
+
+
 def _section_reference_to_named_act_without_title(
     section: str,
     source_text: str,
@@ -43304,6 +43383,59 @@ class ValidatorPipeline:
             return True
         return target.with_suffix("").is_dir()
 
+    def _cited_paragraph_target_exists(
+        self,
+        import_base: str,
+        *,
+        source_text: str,
+        current_section: str | None,
+    ) -> bool:
+        """Return whether an existing target can be what the source cites.
+
+        ``import_base`` is ``<title>/<section>[/<paragraph>...]`` and exists.
+        A section directory also exists when it holds only paragraphs that the
+        source does not cite. When the source cites exact paragraphs of the
+        section, one of them, an ancestor module or a descendant must exist.
+        A citation of the whole section, or one that cannot be read exactly,
+        keeps the existing target.
+        """
+        title, section, *fragments = import_base.strip("/").split("/")
+        if section == current_section:
+            # "subsection (b)" cites the current section without its number.
+            return True
+        cited = _exact_paragraph_citations_of_section(section, source_text)
+        if cited is None:
+            return True
+        base = tuple(fragment.lower() for fragment in fragments)
+        related = [
+            paragraph
+            for paragraph in cited
+            if tuple(part.lower() for part in paragraph[: len(base)])
+            == base[: len(paragraph)]
+        ]
+        if not related:
+            return True
+        statutes = self.policy_repo_path / "statutes"
+        for paragraph in related:
+            if len(paragraph) <= len(base):
+                return True
+            for spelling in {
+                paragraph,
+                tuple(part.lower() for part in paragraph),
+                tuple(part.upper() for part in paragraph),
+            }:
+                if self._rulespec_import_target_exists(
+                    "/".join([title, section, *spelling])
+                ):
+                    return True
+                for depth in range(len(spelling)):
+                    ancestor = "/".join([title, section, *spelling[:depth]])
+                    if (
+                        statutes / self._import_to_relative_rulespec_path(ancestor)
+                    ).exists():
+                        return True
+        return False
+
     def _check_cross_reference_exception_placeholders(
         self, rulespec_file: Path
     ) -> list[str]:
@@ -43509,7 +43641,13 @@ class ValidatorPipeline:
                 if not import_base:
                     continue
                 target_import_base = import_base.removeprefix("statutes/")
-                target_exists = self._rulespec_import_target_exists(target_import_base)
+                target_exists = self._rulespec_import_target_exists(
+                    target_import_base
+                ) and self._cited_paragraph_target_exists(
+                    target_import_base,
+                    source_text=source_text,
+                    current_section=current_section,
+                )
                 if not target_exists and not self._source_text_requires_upstream_import(
                     source_text
                 ):
