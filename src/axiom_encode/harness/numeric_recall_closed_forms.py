@@ -1,0 +1,245 @@
+"""Closed forms that complete-source numeric recall discharges in US units.
+
+Each rule recognizes one whole printed form whose grammar proves what its
+numbers are. A form that is incomplete, or whose end a unit word, a percent
+sign or an operator follows, keeps every number. A discharge removes only the
+occurrences inside its own span; the same value elsewhere keeps its demand.
+
+Rules (registered in ``numeric_recall_structural_labels``):
+
+``unit-reading/english-article-an``
+    The tokenizer reads ``<number> an`` as a number of years (French ``un an``)
+    and adds the value in months: ``PAGE 8`` before ``an indication`` gives 96,
+    ``$10 an hour`` gives 120. In a US unit ``an`` is the English article, so
+    that derived reading is dropped. The printed number itself (8, 10) is
+    another occurrence and keeps its demand.
+``list-ordinal/paragraph-run``
+    A run of labels ``N.``, ``N)`` or ``(N)`` of one form, ``n, n + 1, ...``
+    with no gap, where every label opens a paragraph (the unit starts there, or
+    a blank line is before it) and every item starts with a capital letter. A
+    run that starts at 1 needs two members; its first label may also follow the
+    word ``Example`` or ``Examples`` that alone opens the paragraph. A run that
+    starts above 1 needs three members, and its first label must be the first
+    label of its form on a unit that is a page (the list opened on the page
+    before). A run whose numbers count or key its items, or with an item that
+    starts with a unit of quantity, is refused. A run that starts above 1 is
+    also refused when any item starts with a counted noun (``7) Persons ...``).
+``citation/public-law-number``
+    ``P.L. <congress>-<law>`` (also ``Pub. L.``, ``Public Law``, with ``No.``),
+    and the further ``<n>-<n>`` numbers of a list that one pair of parentheses
+    encloses: ``(P.L. 99-498 and 100-50)``.
+``citation/us-code-hyphen-section``
+    ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
+    section number (``300x-21``).
+``form-code/virginia-full``
+    The complete form code of the Virginia Department of Social Services,
+    ``032-<2 digits>-<3 or 4 digits>-<2 digits>-eng`` or ``-spa``, in a unit of
+    that department's manuals.
+``address/state-zip``
+    ``<City>, <state code or D.C.> <ZIP>``: the ZIP code. The house number
+    before it too, when the text between them is a whole street name with its
+    suffix, an optional directional and suite, and the city.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+
+RULE_ENGLISH_ARTICLE = "unit-reading/english-article-an"
+RULE_PARAGRAPH_RUN = "list-ordinal/paragraph-run"
+RULE_PUBLIC_LAW = "citation/public-law-number"
+RULE_US_CODE_SECTION = "citation/us-code-hyphen-section"
+RULE_VIRGINIA_FORM = "form-code/virginia-full"
+RULE_STATE_ZIP = "address/state-zip"
+
+#: The registered rules and what each proves.
+CLOSED_FORM_RULES = {
+    RULE_ENGLISH_ARTICLE: "a years reading of the English article `an`",
+    RULE_PARAGRAPH_RUN: "a label of a consecutive run whose labels open paragraphs",
+    RULE_PUBLIC_LAW: "the number of a Public Law citation",
+    RULE_US_CODE_SECTION: "the hyphenated section of a whole U.S. Code citation",
+    RULE_VIRGINIA_FORM: "a complete form code of the Virginia department",
+    RULE_STATE_ZIP: "the ZIP code or house number of a whole postal address",
+}
+
+_Span = tuple[int, int]
+
+# -- the English article -------------------------------------------------------
+
+
+def english_article_spans(text: str) -> Iterator[_Span]:
+    """The whole span of each `<number> an` that the tokenizer reads as years."""
+
+    from axiom_encode.harness.validator_pipeline import _YEAR_DURATION_PATTERN
+
+    for match in _YEAR_DURATION_PATTERN.finditer(text):
+        if re.search(r"\s[Aa][Nn]\Z", match.group(0)):
+            yield match.span()
+
+
+# -- paragraph lists -----------------------------------------------------------
+
+# The text of its line before a label, and the end of the text before that line.
+_LABEL_OPENING = re.compile(r"[ \t]*(?:(?P<example>Examples?)[ \t]+)?")
+_BLANK_LINE_BEFORE = re.compile(r"\n[ \t]*\r?\n\Z")
+_ABOVE_WINDOW = 64
+_DAY_KIND_SUBJECT = re.compile(
+    r"[ \t]+(?:Business|Calendar|Working)[ \t]+(?!(?i:days?|weeks?|months?|years?)\b)[a-z]"
+)
+
+
+def paragraph_run_labels(
+    text: str, *, corpus_citation_path: str
+) -> Iterator[tuple[_Span, _Span]]:
+    """The digits and the whole label of every member of a proven run."""
+
+    from axiom_encode.harness import numeric_recall_structural_labels as labels
+    from axiom_encode.harness.source_completeness import _MORE_VALUE_AFTER
+
+    page_unit = labels._PAGE_UNIT.fullmatch(
+        corpus_citation_path.strip("/").rsplit("/", 1)[-1]
+    )
+    for form in labels._LIST_FORMS.values():
+        tokens = list(form.finditer(text))
+        found = []
+        for match in tokens:
+            line = text.rfind("\n", 0, match.start()) + 1
+            opening = _LABEL_OPENING.fullmatch(text, line, match.start())
+            above = text[max(0, line - _ABOVE_WINDOW) : line]
+            if opening is None or not (
+                _BLANK_LINE_BEFORE.search(above)
+                or (line <= _ABOVE_WINDOW and not above.strip())
+            ):
+                continue
+            label = labels._inline_label(text, match, "line")
+            if opening["example"] and label.value != 1:
+                continue
+            counted = _MORE_VALUE_AFTER.match(text, match.end()) is not None
+            # `Working hours ...` names a subject; `Working days` is a unit.
+            item = label.item or _DAY_KIND_SUBJECT.match(text, match.end()) is not None
+            found.append((label, counted, item))
+        index = 0
+        while index < len(found):
+            end = index + 1
+            while (
+                end < len(found)
+                and found[end][0].value == found[end - 1][0].value + 1
+                and found[end][0].label[0] - found[end - 1][0].label[0]
+                <= labels.INLINE_RUN_WINDOW
+            ):
+                end += 1
+            run = [label for label, _counted, _item in found[index:end]]
+            counted = [count for _label, count, _item in found[index:end]]
+            plain = all(item for _label, _counted, item in found[index:end])
+            opens = (
+                run[0].value == 1
+                and len(run) >= 2
+                and not (all(counted[1:]) and len({x.word for x in run}) == 1)
+            )
+            continues = (
+                run[0].value > 1
+                and len(run) >= 3
+                and not any(counted)
+                and page_unit is not None
+                and tokens[0].span() == run[0].label
+            )
+            # `1. ... 2. ... 4.`: the label that follows skips a number.
+            gap = (
+                end < len(found)
+                and found[end][0].value > run[-1].value + 1
+                and found[end][0].label[0] - run[-1].label[0]
+                <= labels.INLINE_RUN_WINDOW
+            )
+            if (
+                plain
+                and (opens or continues)
+                and not gap
+                and not labels._inline_run_counts_its_items(run)
+            ):
+                for label in run:
+                    yield label.digits, label.label
+            index = end
+
+
+# -- citations, form codes and addresses ---------------------------------------
+
+_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
+_LAW_NUMBER = r"[1-9][0-9]{0,2}[ \t]?[-–][ \t]?[1-9][0-9]{0,3}"
+_PUBLIC_LAW_CITATION = re.compile(
+    rf"(?<![\w.]){_PUBLIC_LAW}\s*(?P<number>{_LAW_NUMBER})(?![\w–-])"
+)
+_PUBLIC_LAW_LIST = re.compile(
+    rf"\({_PUBLIC_LAW}\s*{_LAW_NUMBER}"
+    rf"(?P<rest>(?:,[ \t]*{_LAW_NUMBER})*,?\s+and\s+{_LAW_NUMBER})\)"
+)
+_US_CODE_SECTION = re.compile(
+    r"(?<![\w.])[Ss]ection[ \t]+(?P<section>[1-9][0-9]{0,4}[a-z]{1,2}-[ \t]?[1-9][0-9]{0,2}"
+    r"[a-z]?)\s+et\.?\s+seq\.?,?\s+of\s+(?:the\s+)?"
+    r"(?:(?:U\.S\.|United\s+States)\s+Code,?\s+)?Title\s+[1-9][0-9]?(?![\w-])"
+)
+_VIRGINIA_DEPARTMENT = "us-va/manual/dss/"
+_VIRGINIA_FORM = re.compile(
+    r"(?<![\w.,/‐-―−-])[A-Z]?032-[0-9]{2}-[0-9]{3,4}[A-Z]?-[0-9]{2}-"
+    r"(?:eng|spa|ENG|SPA)(?![\w-])"
+    r"(?:[ \t]*\((?:0?[1-9]|1[0-2])[/.](?:[0-9]{2}|(?:19|20)[0-9]{2})\))?"
+)
+_STATE = (
+    r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
+    r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
+)
+_NAME = r"[A-Z][A-Za-z.'’-]*"
+_CITY_STATE_ZIP = (
+    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*{_STATE}[ \t]+"
+    r"(?P<zip>[0-9]{5}(?:-[0-9]{4})?)(?![\w-])(?![.,][0-9])"
+)
+_CITY_ZIP = re.compile(rf"(?<![\w.'’-]){_CITY_STATE_ZIP}")
+_STREET_ADDRESS = re.compile(
+    r"(?<![\w.,/$¢£¥€₹₩+‐-―−-])(?P<house>[1-9][0-9]{0,4})"
+    rf"[ \t]+(?:(?:[NSEW]\.?|[0-9]{{1,3}}(?:st|nd|rd|th)|{_NAME})[ \t]+){{1,5}}?"
+    r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|Center|Drive|Dr\.?|Lane|Ln\.?|Parkway|"
+    r"Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
+    r"(?:,?[ \t]+[NS]\.?[ \t]?[EW]\.?(?![\w'’-]))?"
+    r"(?:,?[ \t]*(?:Suite|Ste\.?|Room|Rm\.?)[ \t]+[A-Z]?[0-9]{1,5}[A-Z]?(?![\w'’-]))?"
+    rf",?\s+{_CITY_STATE_ZIP}"
+)
+
+
+def _is_free(text: str, start: int, end: int) -> bool:
+    from axiom_encode.harness.source_completeness import _us_locator_is_bound
+
+    return not _us_locator_is_bound(text, start, end)
+
+
+def citation_and_address_spans(
+    text: str, *, corpus_citation_path: str
+) -> Iterator[tuple[str, _Span, _Span]]:
+    """The rule, the discharged span and the whole match of each closed form."""
+
+    from axiom_encode.harness.source_completeness import (
+        _US_LOCATOR_QUANTITY_WORD,
+        _us_letterhead_continues_amount,
+    )
+
+    for match in _PUBLIC_LAW_CITATION.finditer(text):
+        if _is_free(text, match.start(), match.end()):
+            yield RULE_PUBLIC_LAW, match.span("number"), match.span()
+    for match in _PUBLIC_LAW_LIST.finditer(text):
+        yield RULE_PUBLIC_LAW, match.span("rest"), match.span()
+    for match in _US_CODE_SECTION.finditer(text):
+        if _is_free(text, match.start(), match.end()):
+            yield RULE_US_CODE_SECTION, match.span("section"), match.span()
+    if corpus_citation_path.startswith(_VIRGINIA_DEPARTMENT):
+        for match in _VIRGINIA_FORM.finditer(text):
+            if _is_free(text, match.start(), match.end()):
+                yield RULE_VIRGINIA_FORM, match.span(), match.span()
+    for match in _CITY_ZIP.finditer(text):
+        if _is_free(text, match.start("zip"), match.end()):
+            yield RULE_STATE_ZIP, match.span("zip"), match.span()
+    for match in _STREET_ADDRESS.finditer(text):
+        if (
+            _is_free(text, match.start("zip"), match.end())
+            and not _us_letterhead_continues_amount(text, match.start())
+            and _US_LOCATOR_QUANTITY_WORD.search(match.group(0)) is None
+        ):
+            yield RULE_STATE_ZIP, match.span(), match.span()
