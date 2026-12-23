@@ -44,14 +44,16 @@ _FORM = re.compile(
     rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+(?P<other>{_NAMED}))?)",
     re.I,
 )
-# Up to the end of the sentence, only the paragraphs beside it may follow.
+# Up to the end of the sentence, only the paragraphs beside it may follow: "; or (c) for
+# any other person, 40".
 _OTHERS = re.compile(
-    rf"(?:\s*+[;:]\s*{_MARK}(?:{_FOR}|in\s+any\s+other\s+case)\b(?:[^;:.—]|\.(?!\s))*+)*+"
-    r"\s*+[.,;:]?+\s*+(?:and|or)?+\s*+",
+    rf"(?:\s*+[;:]\s*{_MARK}(?:{_FOR}|in\s+any\s+other\s+case)\b[^,;:.—]*+,"
+    r"(?:[^;:.—]|\.(?!\s))*+)*+\s*+[.,;:]?+\s*+(?:and|or)?+\s*+",
     re.I,
 )
-# Whom a paragraph is for, "(a) for a single person without a child,".
-_WHO_ELSE = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,", re.I)
+# Whom the sentence is about: "(a) for a single person without a child,", "a person who is
+# not a beneficiary".
+_WHOM = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,|\bwho\s+\w+\s+not\b", re.I)
 _GIVES_NOTHING = re.compile(r"\b(?:nothing|nil|exempt|waiv|ceas)", re.I)
 # "Mr. Smith" doesn't end a sentence, so only a full stop at the end of a line does.
 _SENTENCE_END = re.compile(r"\.(?=\s*\n)")
@@ -105,7 +107,7 @@ def _form(branch, source_text, citation):
     opening, rest = _SENTENCE_END.split(before)[-1], _SENTENCE_END.split(after)[0]
     others = rest.removeprefix(match["paragraph"])
     # "No benefit is payable— (a) for ..." says that the rate is not given.
-    given = _WHO_ELSE.sub("", opening + others)
+    given = _WHOM.sub("", opening + others)
     who, test = _name(match["who"], _ABOUT), _name(match["test"])
     if (
         _OTHERS.fullmatch(others) is None

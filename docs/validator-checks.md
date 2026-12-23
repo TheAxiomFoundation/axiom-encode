@@ -806,8 +806,8 @@ The law must read like this:
   way or with "in any other case" follow it.
 - The clause has no other condition word, and the sentence names Income Test 3 once.
 - The sentence has no word such as "no", "not" or "nothing", except in saying whom a
-  paragraph is for. So "No benefit is payable— (a) for a sole parent, ..." is read as
-  before.
+  paragraph is for or who somebody is ("a person who is not a beneficiary"). So "No
+  benefit is payable— (a) for a sole parent, ..." is read as before.
 
 The module must work like this:
 

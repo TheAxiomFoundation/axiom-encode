@@ -226,8 +226,10 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
             "The fee is—\n(a) {}; or\n(b) for a pair, 40.5; or\n(c) in any other case, 9.",
             0,
         ),
+        ("The fee is—\n(a) {}; or\n(b) For a pair, 40.", 0),
         ("(a) {}: (i) in winter; and (ii) at night.", 1),
         ("(a) {}; but only in winter.", 1),
+        ("(a) {}; for the first 6 weeks.", 1),
         ("The fee is—\n(a) {}; or\n(b) for a pair, 40,—\nand is halved.", 1),
         ("The fee is—\n(a) {}; or\n(b) for a pair, 40. It is halved.", 1),
         # The sentence may say that the rate is not given.
@@ -252,9 +254,15 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
             "A fee set—\n(a) for a pair, at the rate in Part 2; or\n(b) {};\nis not due.",
             1,
         ),
+        (
+            "A fee set—\n(a) {}; or\n(b) for a pair, at the rate in Part 2,\nis not due.",
+            1,
+        ),
         # That a pair gets nothing would be fine, but the words are the same.
         ("The fee is—\n(a) for a pair, no fee; or\n(b) {}.", 1),
-        # What stands before the sentence, and whom a paragraph is for, say nothing.
+        ("No flyer who is not a pupil pays—\n(a) {}.", 1),
+        # What stands before the sentence, and whom it is about, say nothing.
+        ("The fee of a flyer who is not a pupil is—\n(a) {}.", 0),
         ("No fee is payable at sea.\nA fee is payable—\n(a) {}.", 0),
         ("No fee is payable at sea.\n\nfee\n1\nA fee is payable—\na\n{}.", 0),
         ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}.", 0),
@@ -336,6 +344,7 @@ def test_clauses_of_the_form(source):
         "For a lone flyer, at the rate as if Wind Test 3 did not apply.",
         "For a lone flyer, at the rate as if Wind Test 3 never applied.",
         "For a lone flyer, at the rate as if Wind Test 3 were new.",
+        "For a lone flyer, at the rate as if Wind Test 3 lapsed.",
         # A second condition word.
         "For a lone flyer, at the rate (if any) as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 (if any) of the Act as if Wind Test 3 "
