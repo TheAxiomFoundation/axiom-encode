@@ -2249,7 +2249,8 @@ jobs:
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           CITATION: ${{ inputs.citation }}
           COUNTRY: ${{ inputs.country }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
@@ -2320,17 +2321,25 @@ jobs:
             test -x /opt/axiom-compose-verification/axiom-compose
             AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
               /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import hashlib
           import os
           import sys
+          from pathlib import Path
 
           from axiom_encode.prepare_signed_backfill import split_atomic_source_input
           from axiom_encode.runtime_attestation import (
               load_reviewed_replacement_admission,
           )
 
+          source_input = Path(os.environ["ATOMIC_SOURCE_JSON_FILE"]).read_bytes()
+          if (
+              hashlib.sha256(source_input).hexdigest()
+              != os.environ["ATOMIC_SOURCE_JSON_SHA256"]
+          ):
+              sys.exit("the expanded source bundle input differs from its digest")
           member = load_reviewed_replacement_admission()
           selector = member["selector"]
-          wrapper = split_atomic_source_input(os.environ.get("ATOMIC_SOURCE_JSON", ""))
+          wrapper = split_atomic_source_input(source_input.decode("utf-8"))
           attested = (
               str(selector["run_id"]),
               selector["country"],
@@ -4240,8 +4249,11 @@ jobs:
           print(base)
           PY
             )"
-            git -C "$RULESPEC_CHECKOUT" merge-base --is-ancestor \
-              "$guard_base_ref" "$RULESPEC_REF"
+            if ! git -C "$RULESPEC_CHECKOUT" merge-base --is-ancestor \
+              "$guard_base_ref" "$RULESPEC_REF"; then
+              echo "the reviewed base is not an ancestor of the candidate" >&2
+              exit 1
+            fi
           fi
           guidance_guard_args=()
           case "$REVIEW_FINDING" in

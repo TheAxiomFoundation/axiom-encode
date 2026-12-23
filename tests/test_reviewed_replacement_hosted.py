@@ -996,6 +996,7 @@ def provision_check_script() -> str:
         "generator",
         "record",
         "binding",
+        "bundle-digest",
     ],
 )
 def test_the_provision_step_refuses_members_of_another_dispatch(
@@ -1035,6 +1036,11 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
     (site / "sitecustomize.py").write_text(LANE_ON)
     payload = json.loads(wrapper(require_review_record=True, replacement=request))
     payload["rulespec_pr"] = rulespec_pr
+    source_input = tmp_path / "source-bundle-input.json"
+    source_input.write_text(json.dumps(payload))
+    source_digest = hashlib.sha256(source_input.read_bytes()).hexdigest()
+    if change == "bundle-digest":
+        source_digest = "0" * 64
     completed = subprocess.run(
         [sys.executable, "-"],
         input=provision_check_script(),
@@ -1047,7 +1053,8 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
                 "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "TEST_ATTESTATION": str(path),
-                "ATOMIC_SOURCE_JSON": json.dumps(payload),
+                "ATOMIC_SOURCE_JSON_FILE": str(source_input),
+                "ATOMIC_SOURCE_JSON_SHA256": source_digest,
                 **variables,
             }
         ),
@@ -1056,7 +1063,12 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
         assert completed.returncode == 0, completed.stderr
     else:
         assert completed.returncode != 0
-        assert "differs from this run's dispatch" in completed.stderr, completed.stderr
+        expected = (
+            "differs from its digest"
+            if change == "bundle-digest"
+            else "differs from this run's dispatch"
+        )
+        assert expected in completed.stderr, completed.stderr
 
 
 def promotion_fragment() -> str:

@@ -3,7 +3,7 @@
 The step "Verify generated provenance" of ``targeted-signed-reencode.yml``
 runs here with its own script. Recorders stand in for the protected binaries;
 the arguments the step gives the guard are read with the CLI's own parser and
-the receipt check then runs on exactly those refs. A replacement needs its
+the guard's receipt check (not the whole guard) then runs on those refs. A replacement needs its
 reviewed base commit there: at the candidate head the predecessor's bytes are
 already gone, so every valid receipt would refuse.
 """
@@ -96,6 +96,16 @@ def attest(tmp_path: Path, *, base: str, head: str) -> Path:
     )
 
 
+def bash_version() -> tuple[int, ...]:
+    shown = subprocess.run(
+        ["bash", "-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return tuple(int(part) for part in shown.split())
+
+
 def run_step(
     tmp_path: Path,
     case: Replacement,
@@ -121,6 +131,13 @@ def run_step(
         .replace(PROTECTED_PYTHON, f"'{sys.executable}'")
         .replace(READER, READER[:-1] + 'os.environ["TEST_ATTESTATION"])')
     )
+    if bash_version() < (4, 4):
+        # The hosted runner has bash 5. An older bash refuses an empty array
+        # under ``set -u``, so its two expansions take the guarded spelling.
+        for array in ("preservation_args", "guidance_guard_args"):
+            plain = f'"${{{array}[@]}}"'
+            assert body.count(plain) == 1
+            body = body.replace(plain, f"${{{array}[@]+{plain}}}")
     script = tmp_path / "step.sh"
     script.write_text(body)
     runner_temp = tmp_path / "runner"
@@ -248,9 +265,17 @@ def test_every_other_run_keeps_the_dispatched_ref(tmp_path, replacement):
 
 
 @pytest.mark.parametrize(
-    "defect", ["no-attestation", "other-candidate", "base-is-head", "not-an-ancestor"]
+    "defect, message",
+    [
+        ("no-attestation", "absent.json"),
+        ("other-candidate", "names no reviewed base for this candidate"),
+        ("base-is-head", "names no reviewed base for this candidate"),
+        ("not-an-ancestor", "not an ancestor of the candidate"),
+    ],
 )
-def test_a_replacement_without_its_reviewed_base_stops_the_step(tmp_path, defect):
+def test_a_replacement_without_its_reviewed_base_stops_the_step(
+    tmp_path, defect, message
+):
     case = signed(tmp_path, "v1-manual")
     base, head = case.base, case.candidate
     if defect == "other-candidate":
@@ -272,6 +297,7 @@ def test_a_replacement_without_its_reviewed_base_stops_the_step(tmp_path, defect
         tmp_path, case, replacement="true", attestation=attestation
     )
     assert completed.returncode != 0
+    assert message in completed.stderr, completed.stderr
     assert arguments is None  # the guard never ran on another base
 
 
