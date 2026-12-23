@@ -30,6 +30,8 @@ FLOOR = kit.CONTRIBUTOR_RUNTIME_FLOOR
 def _floor_at_test_version(monkeypatch: pytest.MonkeyPatch) -> None:
     # The fixtures install runtime VERSION; the floor tests set their own.
     monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", VERSION)
+
+
 OWNER = {"machine": "main-1", "person": "owner"}
 HELPER = {"machine": "contrib-1", "person": "helper"}
 
