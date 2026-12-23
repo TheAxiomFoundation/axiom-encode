@@ -846,6 +846,45 @@ Limits:
 - Months have no such check. The number reader takes "26 months" as 26 only, so a
   constant of 26 days meets it.
 
+## Counts of rows
+
+A rule can count related rows, for example the days on which something holds:
+`count_where(day_of_person, day_counted)`. The formula check
+(`complete-source-unit:tests/formula-branch-unwitnessed`) can't count rows
+itself. Without more help it refuses a formula that uses such a number, however
+many test cases assert it.
+
+If the engine commit is named, the check takes the number from the engine's
+record of the same case. All of this must hold:
+
+- The file has no imports.
+- The rule is an `Integer`, and in every version its formula is exactly
+  `count_where(<relation>, <rule>)`. The relation has two slots: first the
+  entity of the row, then the entity that counts. The rule that picks the rows is
+  a `Judgment` of the row's entity.
+- Every test case passes in the engine, and the number is the number of the
+  case's own rows for which the engine says that the row rule holds.
+- In the test cases, the row rule holds for some row and fails for another one.
+  Otherwise the number could be the count of all rows.
+- The clause prints one product, such as "yearly amount × days ÷ 365" or
+  "the yearly amount multiplied by the number of days and divided by 365". It
+  states no other operation, and it divides by numbers only.
+- The formula is that product. It has the same numbers and as many other factors
+  as the clause, and the count is one of them. With the recorded number it gives
+  the amount that the engine gave.
+
+The rest is as in any other file: the case must assert each other local rule that
+the formula uses. No other check reads the number.
+
+What stays refused: `len(<relation>)`, because it counts all rows, and a file
+that drops the law's test for a row would look the same; a count inside a longer
+formula; a cap or a floor around the product; and a later formula that uses its
+result.
+
+What the check can't judge: whether the row rule is the test that the law gives,
+and whether another factor is the right amount. The same is true when the number
+of rows is an input.
+
 ## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New
