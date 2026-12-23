@@ -33,35 +33,42 @@ _MARK = (
 )
 _OPENS = rf"(?:\A|[;:—])\s*{_MARK}"
 _FOR = r"(?:for|in\s+the\s+case\s+of)"
-# "For a pair", but not "for the first 6 weeks" or "for a further period".
-_SOMEBODY = (
-    r"(?:an?|any|one)\s+(?!(?:\w+\s+){0,2}(?:period|day|week|fortnight|month|year)s?\b)"
+# "At the maximum rate in Part 1".
+_AT_THE_RATE = (
+    r"at\s+the\s+(?:[a-z]+\s+){0,3}rate"
+    rf"(?:\s+(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE})?"
 )
+# A paragraph beside it: "for a single person without a child, at the maximum rate in Part
+# 1", "in any other case, 40". Any other word could take some of the people out ("aged
+# under 20"), limit the rate ("for a further period") or change it for all of them (",
+# reduced in each case by 10").
+_NOT_JUST_PEOPLE = (
+    r"(?:who|with|aged|under|over|such|in|of|from|at|on|to|or|and"
+    r"|(?:period|day|week|fortnight|month|year)s?)\b"
+)
+_BESIDE = (
+    rf"(?:{_FOR}\s+(?:an?|any|one)\s+(?P<who>(?!{_NOT_JUST_PEOPLE})[^\W\d]+"
+    rf"(?:\s+(?!{_NOT_JUST_PEOPLE})[^\W\d]+)*+)"
+    rf"|in\s+any\s+other\s+case),\s+(?:{_AT_THE_RATE}|\$?\d(?:[\d,.]*\d)?+)\s*"
+)
+_PARAGRAPH = re.compile(rf"{_OPENS}(?:{_FOR}|in\s+any\s+other\s+case)\b", re.I)
+_FIRST = re.compile(_OPENS + _BESIDE, re.I)
+_NEXT = re.compile(rf"\s*[;:]\s*{_MARK}{_BESIDE}", re.I)
+# What may stand between the last paragraph and the form, and after the last one.
+_UP_TO_IT = re.compile(rf"[;:]\s*{_MARK}", re.I)
+_END = re.compile(r"\s*[.,;:]?\s*(?:and|or)?\s*", re.I)
 # The one form in which the law itself says whom the rate is for: a paragraph that says
 # nothing else. Other words could add a condition or say the opposite ("the usual rate
 # instead of the rate as if ...").
 _FORM = re.compile(
     rf"{_OPENS}(?P<paragraph>{_FOR}\s+an?\s+(?P<who>[^\s;:.—][^;:.—]*),\s+"
-    r"at\s+the\s+(?:[a-z]+\s+){0,3}rate"
-    rf"(?:\s+(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE})?"
-    rf",?\s+as\s+if\s+(?P<test>{_NAMED})\s+appl(?:ied|ies)"
+    rf"{_AT_THE_RATE},?\s+as\s+if\s+(?P<test>{_NAMED})\s+appl(?:ied|ies)"
     rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+(?P<other>{_NAMED}))?)",
-    re.I,
-)
-# Up to the end of the sentence, only the paragraphs beside it may follow: "; or (c) for
-# any other person, 40". A second comma or a new line could start words about them all:
-# ", reduced in each case by 10".
-_OTHERS = re.compile(
-    rf"(?:\s*+[;:]\s*{_MARK}(?:{_FOR}\s+{_SOMEBODY}|in\s+any\s+other\s+case\b)[^,;:.—]*+,"
-    r"(?:[^,;:.—\n]|\.(?!\s)|,(?=\d))*+)*+\s*+[.,;:]?+\s*+(?:and|or)?+\s*+",
     re.I,
 )
 # Whom the sentence is about: "(a) for a single person without a child,", "a person who is
 # not a beneficiary".
 _WHOM = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,|\bwho\s+\w+\s+not\b", re.I)
-# The other paragraphs of the sentence, and one that isn't about somebody.
-_BESIDE = re.compile(rf"{_OPENS}{_FOR}\s+{_SOMEBODY}(?P<who>[^,;:.—]*),", re.I)
-_NOT_ABOUT_SOMEBODY = re.compile(rf"{_OPENS}{_FOR}\s+(?!{_SOMEBODY})", re.I)
 _GIVES_NOTHING = re.compile(
     r"\b(?:nothing|nobody|none|nil|zero|exempt|waiv|ceas|stop|withdr|cancel|abolish)",
     re.I,
@@ -79,16 +86,22 @@ _TURNS_AWAY = {
     "exempt",
     "other",
     "instead",
+    "pre",
+    "prior",
+    "outside",
+    "less",
+    "unabated",
+    "disregarded",
 }
 
 
 class _Form(NamedTuple):
-    """One such paragraph: its parts as names, and whom those beside it are for."""
+    """One such paragraph: its parts as names, and whom those before it are for."""
 
     who: str
     test: str
     other: str
-    beside: tuple
+    before: tuple
 
 
 def _name(text, left_out=_LEFT_OUT_WORDS):
@@ -109,6 +122,18 @@ def _times(name, wanted):
     return sum(words[at : at + len(wanted)] == wanted for at in range(len(words)))
 
 
+def _people(text, at, following, end):
+    """For whom each of these paragraphs is, or None if one has another form."""
+    found, match = [], following.match(text, at)
+    while match:
+        if match["who"]:
+            found.append(_words(_name(match["who"], _ABOUT)))
+        at = match.end()
+        match = _NEXT.match(text, at)
+    # "For any person" is for the same people too.
+    return found if end.fullmatch(text, at) and all(found) else None
+
+
 def _form(branch, source_text, citation):
     match = _FORM.search(branch.text)
     if (
@@ -127,15 +152,19 @@ def _form(branch, source_text, citation):
     others = rest.removeprefix(match["paragraph"])
     # "No benefit is payable— (a) for ..." says that the rate is not given.
     given = _WHOM.sub("", opening + others)
+    first = _PARAGRAPH.search(opening)
+    before_it = _people(opening, first.start(), _FIRST, _UP_TO_IT) if first else []
+    after_it = _people(others, 0, _NEXT, _END)
     who, test = _name(match["who"], _ABOUT), _name(match["test"])
     if (
-        _OTHERS.fullmatch(others) is None
+        before_it is None
+        or after_it is None
         or sc._states_negative_effect(given)
         or _GIVES_NOTHING.search(given)
-        or _NOT_ABOUT_SOMEBODY.search(opening)
         or not who
-        # "(b) for a sole parent under 20, ..." takes some of them out.
+        # "(b) for a young parent, ..." could take some of them out.
         or _times(_name(opening + rest, _ABOUT), who) != 1
+        or any(set(_words(who)) & set(words) for words in before_it + after_it)
         # A second paragraph with the test gives the rate to somebody else too.
         or _times(_name(opening + rest, ()), test) != 1
     ):
@@ -144,11 +173,7 @@ def _form(branch, source_text, citation):
         who,
         test,
         _name(match["other"]),
-        tuple(
-            _words(_name(found["who"], _ABOUT))
-            for text in (opening, others)
-            for found in _BESIDE.finditer(text)
-        ),
+        tuple(before_it),
     )
 
 
@@ -181,11 +206,11 @@ def _named_words(selector):
     return _words(_name(name, _ABOUT))
 
 
-def _given_for(fact, formula, beside):
+def _given_for(fact, formula, before):
     """What the formula gives when an "if" asks for the fact alone and finds it.
 
     Nothing is added to the result or taken from it outside the "if". Before the fact it
-    asks only for the people of another paragraph of the sentence.
+    asks only for the people of an earlier paragraph of the sentence.
     """
     node = sc._first_formula_branch_node(formula)
     if (
@@ -197,9 +222,9 @@ def _given_for(fact, formula, beside):
     for selector, choice in zip(node.selectors, node.choices):
         if selector == fact:
             return choice
-        if not selector.isidentifier() or _named_words(selector) not in beside:
+        if not selector.isidentifier() or _named_words(selector) not in before:
             return None
-    return _given_for(fact, node.choices[-1], beside)
+    return _given_for(fact, node.choices[-1], before)
 
 
 def _always_reads(test, formula, rules, known):
@@ -215,7 +240,7 @@ def _always_reads(test, formula, rules, known):
         if (
             _holds(name, test)
             and not sc._selector_identifier_negation_count(name)
-            and _TURNS_AWAY.isdisjoint(_words(name))
+            and _TURNS_AWAY.isdisjoint(name.lower().split("_"))
         ):
             return True
         if name not in known:
@@ -231,7 +256,7 @@ def _always_reads(test, formula, rules, known):
 
 def _gives_it_to(fact, form, formula, rules, reads):
     """The formula gives the rate of the form when the fact is true, and only then."""
-    given = _given_for(fact, formula, form.beside)
+    given = _given_for(fact, formula, form.before)
     if given is None or not _always_reads(form.test, given, rules, {}):
         return False
     read = Counter(sc._FORMULA_IDENTIFIER.findall(formula))
@@ -342,7 +367,7 @@ def feedback(branches, source_text, citation):
                 f' The words after "as if" say how the rate is worked out. Let one rule '
                 f"for an amount ask for a fact named `{fact}` alone (`if {fact}:`), once "
                 f"and with nothing around that `if`, in each of its versions. Before it, the "
-                f"rule may ask only for the people of another paragraph. Each result "
+                f"rule may ask only for the people of an earlier paragraph. Each result "
                 f"that it then gives, and no other, reads a name that holds `{test}` and "
                 f"no word such as `not` or `without`"
                 f"{f'; none of these results reads one that holds `{other}`' if other else ''}"

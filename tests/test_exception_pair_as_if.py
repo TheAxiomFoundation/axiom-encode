@@ -245,6 +245,19 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("The fee is—\n(a) {}; or\n(b) for any period at sea, half.", 1),
         ("The fee is—\n(a) for the first 6 weeks, 9; or\n(b) {}.", 1),
         ("The fee is—\n(a) in the case of any crew, 9; or\n(b) {}.", 0),
+        ("The fee is—\n(a) for a pair, 40; and\nin winter\n(b) {}.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a quick flyer, 9.", 1),
+        ("The fee is—\n(a) for a quick flyer, 9; or\n(b) {}.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for any person, 9.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for any other person, $9 or", 0),
+        ("The fee is—\n(a) in any other case, 9; or\n(b) {}.", 0),
+        ("The fee is—\n(a) in any other case of hardship, 9; or\n(b) {}.", 1),
+        ("The fee is—\n(a) {}; or\n(b) in any other case of hardship, 9.", 1),
+        ("The juvenile fee is—\n(a) {}.", 0),
+        ("No fee is payable at sea. \nA fee is payable—\n(a) {}.", 0),
+        ("The fee is—\nb \n{}.", 0),
+        ("The fee is—\n(viii) {}.", 0),
+        ("The fee is—\n12a\n{}.", 0),
         # The sentence may say that the rate is not given.
         ("No fee is payable—\n(a) {}.", 1),
         ("No fee is payable—\na\n{}.", 1),
@@ -288,7 +301,7 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}.", 0),
         (
             "The fee is—\n(a) for a crew, 9; or\n(b) for one not lone, 40; or\n(c) {}.",
-            0,
+            1,
         ),
         ("The fee is—\n(a) {}; or\n(b) for a pair without kites, 40.", 0),
         # Another paragraph gives the rate to somebody else too.
@@ -299,6 +312,66 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
     ],
 )
 def test_the_words_around_the_paragraph(source, missing):
+    words_around_the_paragraph(source, missing)
+
+
+@pytest.mark.parametrize(
+    ("beside", "missing"),
+    [
+        ("for a pair, 40", 0),
+        ("in the case of one crew, 40", 0),
+        ("for a pair, at the usual rate set out in Part 2", 0),
+        ("for a pair without kites, at the rate", 0),
+        ("for a referee, 40", 0),
+        ("for a pair, at that rate", 1),
+        ("for a pair, half", 1),
+        ("for a child, 10 more", 1),
+        ("for a pair, at the rate in Part 2 reduced in each case by 10", 1),
+        ("for a pair, at the rate in Part 2 (reduced in each case by 10)", 1),
+        ("for a pair, at the rate in paragraph (a)", 1),
+        ("for pairs, 40", 1),
+        *(
+            (f"for a {who}, 40", 1)
+            for who in (
+                "person who flies",
+                "person with a child",
+                "person aged twenty",
+                "person under twenty",
+                "person over twenty",
+                "holder of kites",
+                "stay in hospital",
+                "flight from home",
+                "pupil at school",
+                "pupil on leave",
+                "visitor to town",
+                "pupil or guest",
+                "pupil and guest",
+                "second or later period",
+                "further period",
+                "day",
+                "week",
+                "fortnight",
+                "month",
+                "year",
+                "wet week",
+                "pair under",
+                "person referred to in paragraph (a)",
+                "pupil 20 long",
+            )
+        ),
+        ("for any such person, 40", 1),
+        ("for any days, 40", 1),
+    ],
+)
+def test_a_paragraph_beside_it_only_says_whom_it_is_for(beside, missing):
+    for source in (
+        f"The fee is—\n(a) {beside}; or\n(b) {{}}.",
+        f"The fee is—\n(a) {{}}; or\n(b) {beside}.",
+    ):
+        words_around_the_paragraph(source, missing)
+
+
+def words_around_the_paragraph(source, missing):
     paragraph = "for a lone flyer, at the rate as if Wind Test 3 applied"
     source = source.format(paragraph)
     cases = pair("lone_flyer")
@@ -320,6 +393,7 @@ def test_the_words_around_the_paragraph(source, missing):
         "For a lone flyer, at the rate set out in item 1 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate specified in clause 1 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in item 1 or (c) as if Wind Test 3 applied.",
+        "For a lone flyer, at the rate in item 12(ab) as if Wind Test 12 applied.",
         "For a lone flyer, at the rate in items 1 and 2 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 or Part 2 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 of Schedule 4 as if Wind Test 3 applied.",
@@ -330,10 +404,12 @@ def test_the_words_around_the_paragraph(source, missing):
 )
 def test_clauses_of_the_form(source):
     fact = "idle_flyer" if "IDLE" in source else "lone_flyer"
-    rules = {"kite_fee": f"if {fact}: wind_test_3_rate else: usual_rate"}
-    assert unpaired(source, rules, pair(fact)) == 0
-    rules = {"kite_fee": f"if {fact}: usual_rate else: wind_test_3_rate"}
-    assert unpaired(source, rules, pair(fact, (40, 70))) == 1
+    rate = "wind_test_12_rate" if "12 applied" in source else "wind_test_3_rate"
+    given = {rate: 70, "usual_rate": 40}
+    rules = {"kite_fee": f"if {fact}: {rate} else: usual_rate"}
+    assert unpaired(source, rules, pair(fact, given=given)) == 0
+    rules = {"kite_fee": f"if {fact}: usual_rate else: {rate}"}
+    assert unpaired(source, rules, pair(fact, (40, 70), given)) == 1
     # A print may break the line or widen a space anywhere.
     wide = re.sub(r"(?<!\.) ", " \n", source)
     assert aw._form(clause(wide), wide, "nz/kites").who == fact
@@ -359,6 +435,7 @@ def test_clauses_of_the_form(source):
         "For a lone flyer, at the rate as if Wind Test 3 applied, at sea.",
         "For a lone flyer, at the rate as if Wind Test 3 applied: but not at sea.",
         "It is cold: so for a lone flyer, at the rate as if Wind Test 3 applied.",
+        "For a lone flyer, at the rate in Part below as if Wind Test 3 applied.",
         # The opposite, or a second result.
         "For a lone flyer, at the usual rate instead of the rate as if Wind Test 3 applied.",
         "For a lone flyer, the levy excluding the part set as if Wind Test 3 applied.",
@@ -488,8 +565,8 @@ def test_formulas_that_give_the_rate_to_the_fact_alone(rules, helpers):
     before = f"The fee is—\n(a) for a pair, 40; or\n(b) {LONE}"
     after = f"The fee is—\n(a) {LONE[:-1]}; or\n(b) for a pair, 40."
     for source in (LONE, before, after):
-        # Without the paragraph on pairs, nothing says that a pair isn't a lone flyer.
-        missing = source == LONE and "pair" in rules["kite_fee"]
+        # The rule may ask first only for the people of an earlier paragraph.
+        missing = source != before and "pair" in rules["kite_fee"]
         quotes = {"kite_fee": [LONE[:-1]]}
         assert unpaired(source, rules, cases, quotes=quotes) == missing
 
@@ -1001,6 +1078,13 @@ def test_other_clauses_with_an_as_if_are_read_as_before(source, fact, fees):
     rules = {"kite_fee": f"if {fact}: {names[0]}\nelse: {names[1]}"}
     assert unpaired(source, rules, pair(fact, fees, given)) == 0
     assert aw.feedback([clause(source)], source, "nz/kites") == {}
+
+
+@pytest.mark.parametrize("word", sorted(aw._TURNS_AWAY))
+def test_a_name_that_turns_away_from_the_test_is_not_its_rate(word):
+    rules = {"kite_fee": f"if lone_flyer: {word}_wind_test_3_rate else: usual_rate"}
+    given = {f"{word}_wind_test_3_rate": 70, "usual_rate": 40}
+    assert unpaired(LONE, rules, pair("lone_flyer", given=given)) == 1
 
 
 def test_a_condition_about_residence_keeps_its_own_check():

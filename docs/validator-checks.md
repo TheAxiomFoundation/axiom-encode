@@ -802,12 +802,13 @@ The law must read like this:
 - The paragraph is "for a ..., at the ... rate in ... as if ... applied" (or "in the
   case of a ..."). It may add only a reference such as "in item 1(ba) or (c) of
   Schedule 9 of the Act", "to that rate" and "instead of Income Test 1".
-- In its sentence, which ends with the line, only paragraphs that start in the same
-  way or with "in any other case" follow it. Each is about somebody ("for a pair", not
-  "for the first 6 weeks"). After whom it is for, it has no comma and no new line, as
-  words about all paragraphs could follow there (", reduced by 10").
-- No other words of the sentence name the same people. "(b) for a sole parent under
-  20" would take some of them out.
+- In its sentence, which ends with the line, the paragraphs before and after it only say
+  whom they are for and a rate or a number: "for a single person without a child, at the
+  maximum rate in Part 1", "in any other case, 40". A word such as "who", "with", "in",
+  "under" or "week" there, or anything after the rate, is not read, as it could take
+  some people out of this paragraph or change its rate.
+- No other paragraph shares a word with the people of this one ("a sole parent", "a
+  young parent"), and none is for "any person".
 - The clause has no other condition word, and the sentence names Income Test 3 once.
 - The sentence has no word such as "no", "not" or "nothing", except in saying whom a
   paragraph is for or who somebody is ("a person who is not a beneficiary"). So "No
@@ -819,7 +820,7 @@ The module must work like this:
   name may add only "is", "person", "applicant" and an article.
 - One rule for an amount asks for the fact alone (`if sole_parent:`), once and with
   nothing around that `if`, in each of its versions. Before it, the rule may ask only
-  for the people of another paragraph of the sentence, by a name like theirs.
+  for the people of an earlier paragraph of the sentence, by a name like theirs.
 - Each result that it then gives reads a name with the words of "Income Test 3" in a
   row, such as `income_test_3_abatement_rate`, if need be through a rule. A name with
   a word such as "not", "without" or "before" doesn't count. None of these results reads a name
@@ -849,7 +850,10 @@ What the check still can't judge:
   turns the rate round ("the sum of both levels less this one"). A name is trusted, and
   so is the rule behind the fact.
 - A condition that the sentence states without a condition word ("in winter, the fee
-  is—"), and what another sentence says about the paragraph.
+  is—"), a change that the opening words make ("reduced by 10 for each child"), and what
+  another sentence says about the paragraph.
+- Whether the people of two paragraphs overlap in fact, as "a beneficiary" and "a sole
+  parent" can.
 
 Some right modules are refused there, as before. Examples are `if not sole_parent:`,
 a `match` on the fact, a sum around the `if`, a rule that first asks for something from
