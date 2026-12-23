@@ -45768,21 +45768,24 @@ def _says_what_it_applies_to(text: str) -> bool:
     )
 
 
-# A clause that only names a form: its title, its protection marking and the
-# credit or amount that it calculates. "When completed" is about the paper. Every
-# word is listed, so any other word keeps the demand for a pair of cases.
+# A clause that only names a form: its title or the foot of the page before (as
+# on form T2209), its protection marking and the credit or amount that it
+# calculates. "When completed" is about the paper. Every word is listed, so any
+# other word keeps the demand for a pair of cases.
 _FORM_CREDIT = (
     r"(?:(?:federal|foreign|income|non-business|provincial or territorial|tax) )+"
     r"credits?"
 )
+_FORM_YEAR = r"(?: for 20(?:(?P=title)|(?P=foot)))?"
 _FORM_PURPOSE_CLAUSE = re.compile(
-    rf"(?:CRA Form [A-Z]+\d+ (?P<year>20\d\d) (?i:{_FORM_CREDIT}) )?"
+    rf"(?:CRA Form [A-Z]+\d+ 20(?P<title>\d\d) (?i:{_FORM_CREDIT}) "
+    r"|[A-Z]+\d+ E \((?P<foot>\d\d)\) Page \d+ of \d+ )?"
     r"Protected [ABC] when completed "
     rf"(?:(?i:{_FORM_CREDIT}) )?"
-    rf"Use this form to calculate the (?:{_FORM_CREDIT}|amount)(?: for (?P=year))?"
+    rf"Use this form to calculate the (?:{_FORM_CREDIT}|amount){_FORM_YEAR}"
     r"(?: (?:that )?you can deduct from (?:the income|your federal) tax"
     r"(?: payable to the province or territory you resided in at the end of the tax "
-    r"year)?(?: for (?P=year))?)?\."
+    rf"year)?{_FORM_YEAR})?\."
 )
 
 
