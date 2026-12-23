@@ -370,6 +370,64 @@ def test_a_record_gives_the_verdict_of_a_module_whose_household_enters_the_amoun
     assert scored(None, True)[0] == 1
 
 
+@pytest.mark.parametrize(
+    "line_3, number, works, out",
+    [
+        ("Line 3: Line 2 plus 40.", 40, "line_2 + {}", 80),
+        ("Line 3: Line 2 multiplied by 3.", 3, "line_2 * {}", 9),
+        ("Line 3: Line 2 divided by 12.", 12, "line_2 / {}", 1),
+        ("Line 3: twice line 2.", 2, "line_2 * {}", 4),
+    ],
+)
+def test_an_imported_amount_does_not_stand_in_for_a_printed_number(
+    tmp_path, real_engine, engine_commit, capsys, line_3, number, works, out
+):
+    """One test case fits both modules: its amount equals the printed number.
+
+    The right module works line 3 with the number that the law prints. The wrong
+    one works it with the imported amount, so it is wrong for any other amount.
+    """
+    body = f"{LINE_2} {line_3}"
+    world = make_world(tmp_path, {CITATION: body, PROVIDER_CITATION: PROVIDER_BODY})
+
+    def scored(second, named, imported):
+        rules = [("line_2", "reported", LINE_2), ("out", works.format(second), line_3)]
+        module = yaml.safe_load(
+            module_text(
+                CITATION,
+                body,
+                rules,
+                [] if imported else ["reported"],
+                imports=["ca:policies/test/provider#reported"] if imported else [],
+            )
+        )
+        printed = yaml.safe_load(
+            module_text(CITATION, body, [("printed", number, line_3)], [])
+        )["rules"][0]
+        printed.update(kind="parameter")
+        del printed["entity"], printed["period"]
+        if works != "line_2 + {}":
+            printed["dtype"] = "Decimal"
+            del printed["unit"]
+        module["rules"].insert(0, printed)
+        world.candidate.write_text(yaml.safe_dump(module, sort_keys=False))
+        cases = yaml.safe_load(companion(out, number, imported=imported))
+        amount, _local = cases[0]["input"]
+        cases[0]["input"] = {amount: number}
+        world.candidate.with_name("consumer.test.yaml").write_text(
+            yaml.safe_dump(cases, sort_keys=False)
+        )
+        status, result, _said = score(world, real_engine.root, named, capsys)
+        return status, result["issues"]
+
+    # With a record as with an amount that the household enters.
+    assert scored("printed", engine_commit, True) == (0, [])
+    assert scored("printed", None, False) == (0, [])
+    status, issues = scored("reported", engine_commit, True)
+    assert status == 1 and len(issues) == 1 and FORMULA_CHECK in issues[0]
+    assert scored("reported", None, False) == (status, issues)
+
+
 def test_a_case_with_an_unquoted_date_has_no_record(
     world, real_engine, engine_commit, capsys
 ):

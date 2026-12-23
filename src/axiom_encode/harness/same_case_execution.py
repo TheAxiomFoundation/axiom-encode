@@ -1172,6 +1172,10 @@ def formula_witnesses(
 
     No imported value enters the legacy caches, case maps, boundary evaluator or
     expected-output bridge. Trace membership alone is not target reachability.
+
+    An observed amount is read as an amount of this case, like one that the
+    household enters. It is no constant of the law: an amount that happens to
+    equal a printed number must not stand in for that number.
     """
     from . import source_completeness as s
 
@@ -1185,14 +1189,19 @@ def formula_witnesses(
                 continue
             imported, observed_local = bound
             constants = kwargs["formula_environment"]
-            if not imported or imported.keys() & constants.keys():
+            inputs = case.get("input")
+            if (
+                not imported
+                or not isinstance(inputs, dict)
+                or imported.keys() & (constants.keys() | inputs.keys())
+            ):
                 continue
-            environment = {**constants, **imported}
+            observed = {**case, "input": {**inputs, **imported}}
             # This evaluator never substitutes assertions for missing imports.
             replayed = s._case_dependency_environment(
                 principal,
-                case,
-                formula_environment=environment,
+                observed,
+                formula_environment=constants,
                 require_asserted_value=False,
             )
             dependencies = {
@@ -1208,15 +1217,15 @@ def formula_witnesses(
                 continue
             execution = s._case_formula_execution(
                 principal[name],
-                case,
-                formula_environment=environment,
+                observed,
+                formula_environment=constants,
                 dependency_environment=dependencies,
             )
             if execution is None:
                 continue
             evaluation = s._case_formula_identifier_environment(
-                case,
-                formula_environment=environment,
+                observed,
+                formula_environment=constants,
                 dependency_environment=dependencies,
             )
             if evaluation is None:
@@ -1242,8 +1251,8 @@ def formula_witnesses(
                     visited.add(local)
                     child = s._case_formula_execution(
                         principal[local],
-                        case,
-                        formula_environment=environment,
+                        observed,
+                        formula_environment=constants,
                         dependency_environment=dependencies,
                     )
                     if child is not None:
@@ -1253,10 +1262,13 @@ def formula_witnesses(
             private = dict(kwargs)
             private.update(
                 rule_names={name},
-                asserted_by_rule={name: [case]},
-                formula_environment=environment,
-                dependency_cache={id(case): dependencies},
-                execution_cache={(name, id(case)): execution},
+                asserted_by_rule={name: [observed]},
+                dependency_cache={id(observed): dependencies},
+                execution_cache={(name, id(observed)): execution},
             )
-            witnesses.update(s._formula_branch_test_witnesses(branch, **private))
+            # One case stays one witness, whichever of its two forms is read.
+            witnesses.update(
+                (rule, f"case:{id(case)}" if key == f"case:{id(observed)}" else key)
+                for rule, key in s._formula_branch_test_witnesses(branch, **private)
+            )
     return witnesses

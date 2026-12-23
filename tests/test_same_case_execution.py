@@ -339,12 +339,21 @@ def test_same_case_replay_uses_private_caches(world, monkeypatch):
         measurement_witnesses=set(),
     )
 
+    before = copy.deepcopy(world.case)
+
     def witness(branch, **kwargs):
         for key, value in context.items():
             assert kwargs[key] is value
         observed.append(kwargs)
-        assert kwargs["dependency_cache"] == {id(world.case): {"out": Decimal(10)}}
-        return {("out", "case:" + str(id(world.case)))}
+        # The observed amount is an amount of the case, and no constant.
+        [replayed] = kwargs["asserted_by_rule"]["out"]
+        inputs = {**world.case["input"], "reported": Decimal(3)}
+        assert replayed == {**world.case, "input": inputs}
+        assert kwargs["formula_environment"] == {}
+        execution = kwargs["execution_cache"]["out", id(replayed)]
+        assert "reported" not in execution.constant_environment
+        assert kwargs["dependency_cache"] == {id(replayed): {"out": Decimal(10)}}
+        return {("out", f"case:{id(replayed)}"), ("out", "leaf:reported")}
 
     monkeypatch.setattr(s, "_formula_branch_test_witnesses", witness)
     kwargs = dict(
@@ -355,7 +364,12 @@ def test_same_case_replay_uses_private_caches(world, monkeypatch):
         formula_environment={},
         **context,
     )
-    assert e.formula_witnesses(world.evidence, None, **kwargs)
+    # The witness names the case itself, so one case can't serve two sentences.
+    assert e.formula_witnesses(world.evidence, None, **kwargs) == {
+        ("out", f"case:{id(world.case)}"),
+        ("out", "leaf:reported"),
+    }
+    assert world.case == before
     assert kwargs["formula_environment"] == {}
     assert "dependency_cache" not in kwargs
     assert len(observed) == 1
@@ -365,27 +379,49 @@ def test_same_case_replay_uses_private_caches(world, monkeypatch):
     assert not e.formula_witnesses(world.evidence, None, **kwargs)
 
 
-def test_real_source_operation_still_checks_operator(world):
+def _source_witnesses(world):
     branch = s.SourceStructureBranch(
         (), "formula-clause", "sum", world.excerpt, 0, len(world.excerpt)
     )
+    return e.formula_witnesses(
+        world.evidence,
+        branch,
+        content=world.content,
+        principal_rules={"out": world.rule},
+        rule_names={"out"},
+        asserted_by_rule={"out": [world.case]},
+        formula_environment={},
+        corpus_citation_path="ca/policy/test",
+        source_text=world.excerpt,
+        extract_numeric_occurrences=extract_typed_numeric_occurrences_from_text,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    )
 
-    def run():
-        return e.formula_witnesses(
-            world.evidence,
-            branch,
-            content=world.content,
-            principal_rules={"out": world.rule},
-            rule_names={"out"},
-            asserted_by_rule={"out": [world.case]},
-            formula_environment={},
-            corpus_citation_path="ca/policy/test",
-            source_text=world.excerpt,
-            extract_numeric_occurrences=extract_typed_numeric_occurrences_from_text,
-            numeric_value_is_grounded=numeric_value_is_grounded,
-        )
 
-    assert run()
+def test_an_observed_amount_is_no_printed_number(world):
+    """The case has the imported amount at 3; that is not the 3 of the law."""
+    assert _source_witnesses(world)
+    world.excerpt = "Add: 3 + local_amount."
+    atom = world.rule["metadata"]["proof"]["atoms"][0]
+    atom["source"]["excerpt"] = world.excerpt
+    assert not _source_witnesses(world)
+
+
+def test_an_input_named_like_an_import_gives_no_witness(world):
+    """Which of the two amounts the formula reads is not ours to decide."""
+    world.case["input"]["reported"] = 3
+    world.evidence = replace(
+        world.evidence,
+        records=(
+            replace(world.evidence.records[0], case_sha256=e.case_key(world.case)),
+        ),
+    )
+    assert world.evidence.values(world.case, world.content) is not None
+    assert not _source_witnesses(world)
+
+
+def test_real_source_operation_still_checks_operator(world):
+    assert _source_witnesses(world)
     # Correct observed subtraction result is still not evidence of source addition.
     world.rule["versions"][0]["formula"] = "reported - local_amount"
     world.case["output"][ROOT + "#out"] = -4
@@ -400,7 +436,7 @@ def test_real_source_operation_still_checks_operator(world):
             ),
         ),
     )
-    assert not run()
+    assert not _source_witnesses(world)
 
 
 @pytest.mark.parametrize(
