@@ -652,16 +652,32 @@ def test_no_other_amount_works_the_rate_out_again(levy, missing):
     assert unpaired(PART, rules, cases, quotes=quotes) == missing
 
 
-def test_the_pair_states_the_fee_too():
+@pytest.mark.parametrize("rows", [False, True])
+def test_the_pair_states_the_fee_too(rows):
     rules = {"fee_part": FEE, "kite_fee": "2 * fee_part"}
     helpers = ({"fee_part": 70}, {"fee_part": 40})
     cases = pair("lone_flyer", (140, 80), helpers=helpers, blue_tail=False)
     # Only the cases of the pair have to differ.
     another = pair("lone_flyer", (140, 80), helpers=helpers, blue_tail=True)[1:]
-    assert unpaired(LONE, rules, [*another, *cases[::-1]]) == 0
+    assert unpaired(LONE, rules, [*another, *cases[::-1]], rows=rows) == 0
     for case in cases:
         del case[1]["kite_fee"]
-    assert unpaired(LONE, rules, cases) == 1
+    assert unpaired(LONE, rules, cases, rows=rows) == 1
+
+
+@pytest.mark.parametrize("same_facts", [False, True])
+def test_a_row_about_other_facts_states_no_fee(same_facts):
+    rule = dict(entity="Person", dtype="Money", versions=[dict(formula="usual_rate")])
+    row = {"lone_flyer": True, "usual_rate": 70 if same_facts else 40}
+    pair_of_cases = [
+        dict(
+            input={"lone_flyer": True, "usual_rate": 70},
+            tables={"Person": [row]},
+            output={"kite_fee": [70]},
+        ),
+        dict(input={"lone_flyer": False, "usual_rate": 40}, output={"kite_fee": 40}),
+    ]
+    assert aw._changes("kite_fee", pair_of_cases, {"kite_fee": rule}) == same_facts
 
 
 @pytest.mark.parametrize(
@@ -910,7 +926,8 @@ def test_a_rule_named_after_the_test_counts_as_before():
         (
             "If section 257JA(1) and (2) apply as if part of the amount invested had been "
             "invested in a previous tax year, subsection (1) has effect as if that part "
-            "and the remainder had been invested by separate investments.",
+            "and the remainder had been invested by separate investments (and that part "
+            "had been invested by an investment made on a day in the previous tax year).",
             "part_invested_in_previous_tax_year",
             (70, 40),
         ),
