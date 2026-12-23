@@ -1,3 +1,15 @@
+## 0.2.2516
+
+- Accept a contributor runtime between a declared floor and main's version (#2872)
+
+## 0.2.2515
+
+- Keep sibling-section references and chart labels of the Georgia SNAP manual out of numeric recall (#2384)
+
+## 0.2.2514
+
+- Split a long module section between its recorded readings for review (#2870)
+
 ## 0.2.2513
 
 - Read New Zealand formula clauses without the publisher's marked numbers (#2856)
