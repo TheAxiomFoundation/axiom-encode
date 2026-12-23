@@ -30,6 +30,7 @@ from axiom_encode.harness.admission_cli import (
     run_admission_score,
 )
 from axiom_encode.toolchain import load_rulespec_local_corpus_release
+from tests.environment_assertions import hides_environment
 from tests.real_engine import binding_receipt
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
@@ -646,6 +647,11 @@ def test_a_promotion_refuses_an_engine_that_is_not_the_named_one(
         promote(world, engine.root, ref)
 
 
+def builds_are_refused():
+    """Whether the flag that refuses an engine build is still set."""
+    return engine_binding._REFUSE_BUILD_ENV in os.environ
+
+
 # What the candidate check and the promotion both run.
 OVERLAY_VALIDATION = (
     "_validate_generated_encoding_candidate_in_policy_overlay_with_release"
@@ -665,6 +671,7 @@ def losing_receipt(engine, real_engine, monkeypatch):
 
     validate = getattr(cli, OVERLAY_VALIDATION)
 
+    @hides_environment
     def lose_and_validate(*arguments, **options):
         engine_binding.engine_binding_receipt_path(engine.binary).unlink()
         return validate(*arguments, **options)
@@ -686,7 +693,7 @@ def test_a_receipt_lost_during_the_candidate_check_starts_no_build(
     assert "is not confirmed after the validation" in result["issues"][0]
     assert "building is disabled" in result["issues"][0]
     assert engine.built == []
-    assert engine_binding._REFUSE_BUILD_ENV not in os.environ
+    assert not builds_are_refused()
 
 
 def test_a_receipt_lost_during_a_promotion_starts_no_build(world, losing_receipt):
@@ -863,6 +870,7 @@ class _Seen(Exception):
 
 
 def _stop(seen):
+    @hides_environment
     def stand_in(**options):
         seen.append(options["axiom_rules_engine_ref"])
         raise _Seen
@@ -936,7 +944,7 @@ def test_the_replacement_promotion_hands_the_named_engine_to_the_check(
     with pytest.raises(_Seen):
         replacement.run(monkeypatch)
     assert replacement.stages == [("whole tree", "1"), engine.commit]
-    assert engine_binding._REFUSE_BUILD_ENV not in os.environ
+    assert not builds_are_refused()
 
 
 @pytest.mark.parametrize("field, value", [("commit", OTHER_COMMIT), ("sha256", "0")])
