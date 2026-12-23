@@ -14,7 +14,10 @@ data. A checkout whose own copy differs is refused: the build would join by
 another rule than the one checked here.
 
 A program that reaches at most one year of each declared series is not touched:
-``stage_joined_checkout`` returns None and nothing is written.
+``stage_joined_checkout`` returns None and nothing is written. What such a
+program gets wrong is reported by the composer or the engine, as before. Only
+when two years are reached must every module of the program be readable here,
+because the engine could otherwise load a module that the join did not check.
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ import re
 import shutil
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
@@ -40,6 +42,10 @@ CHECKOUT_RULE_PATH: Final = Path("tools") / "dated_rule_join.py"
 STAGE_DIRECTORY: Final = "year-joined"
 _SCOPE_FILTERS: Final = frozenset({"jurisdictions", "include", "exclude"})
 _MODULE_SUFFIX: Final = ".yaml"
+# One spelling for a module, and no way out of a root: the target comes from the
+# checkout, and a joined module is written to the path it names.
+_JURISDICTION: Final = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*")
+_PATH_PART: Final = re.compile(r"""(?!\.{1,2}$)[^/\\#"'\x00-\x1f]+""")
 
 
 @dataclass(frozen=True)
@@ -84,24 +90,36 @@ def stage_joined_checkout(
         raise DatedRuleJoinError(f"{dated_rule_join.SERIES_PATH}: {error}") from error
 
     modules = _Modules((checkout, *dependency_roots))
-    scope = dated_rule_join.import_closure(_spec_targets(spec), modules)
-    try:
-        join = dated_rule_join.join_dated_rules(series, scope, modules)
-    except KeyError as error:
-        raise DatedRuleJoinError(f"{error.args[0]} cannot be read") from error
-    if join is None:
+    scope = dated_rule_join.import_closure(_spec_targets(spec), _Imports(modules))
+    if not any(
+        sum(not period_modules.isdisjoint(scope) for period_modules in periods) > 1
+        for periods in (
+            [frozenset(period.modules) for period in item.periods] for item in series
+        )
+    ):
         return None
 
     _require_same_rule_as_the_build(checkout)
+    _require_every_module_is_read(scope, modules)
+    join = dated_rule_join.join_dated_rules(series, scope, modules)
+    if join is None:  # pragma: no cover - two periods are always joined or refused
+        return None
+
     for target in join.payloads:
         source = modules.files[target]
         if source != _module_file(checkout, target):
             raise DatedRuleJoinError(f"{target} is not a module of this checkout")
-        refuse_scalars_a_rewrite_changes(source)
+        dated_rule_join.refuse_scalars_a_rewrite_changes(source)
 
     # The engine resolves a checkout by its name, so the copy keeps it.
     root = stage_parent / checkout.name
     _copy_yaml_tree(checkout, root)
+    for target in scope:
+        source, destination = modules.files[target], _module_file(root, target)
+        if source == _module_file(checkout, target) and not destination.exists():
+            # Below a directory that the tree copy leaves out.
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
     for target, payload in join.payloads.items():
         _module_file(root, target).write_text(
             yaml.safe_dump(dict(payload), sort_keys=False, width=4096)
@@ -166,80 +184,62 @@ def composed_program_roots(
     )
 
 
-def refuse_scalars_a_rewrite_changes(source: Path) -> None:
-    """Refuse a module whose parsed values can differ from what the engine reads.
-
-    The engine reads YAML 1.2; the parser here reads 1.1. For example ``0777``
-    is 777 there and 511 here, and ``yes`` is a string there and true here. The
-    same test as in rulespec-us ``tools/build_program_artifacts.py``.
-    """
-    text = source.read_text()
-    for token in yaml.scan(text, Loader=yaml.SafeLoader):
-        if isinstance(token, yaml.TagToken):
-            raise DatedRuleJoinError(
-                f"{source.name}:{token.start_mark.line + 1}: explicit YAML tag"
-            )
-    pending = [yaml.compose(text, Loader=yaml.SafeLoader)]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, yaml.MappingNode):
-            keys = [
-                key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode)
-            ]
-            if (
-                len(keys) != len(set(keys))
-                or len(keys) != len(node.value)
-                or "<<" in keys
-            ):
-                raise DatedRuleJoinError(
-                    f"{source.name}:{node.start_mark.line + 1}: unclear mapping keys"
-                )
-            pending += [item for pair in node.value for item in pair]
-        elif isinstance(node, yaml.SequenceNode):
-            pending += node.value
-        elif isinstance(node, yaml.ScalarNode) and not _plain_scalar(node):
-            raise DatedRuleJoinError(
-                f"{source.name}:{node.start_mark.line + 1}: {node.value} can change "
-                "when the module is rewritten for a join; quote it or write it in "
-                "plain form"
-            )
-
-
-def _plain_scalar(node: yaml.ScalarNode) -> bool:
-    kind, text = node.tag.rsplit(":", 1)[-1], node.value
-    if kind == "str":
-        # A 1.2 number that the 1.1 writer leaves without its quotes.
-        return not re.fullmatch(
-            r"[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)[eE][-+]?[0-9]+|0o[0-7]+", text
-        )
-    if kind == "int":
-        return bool(re.fullmatch(r"-?(0|[1-9][0-9]*)", text))
-    if kind == "float":
-        return bool(re.fullmatch(r"-?[0-9]+\.[0-9]+", text)) and Decimal(
-            repr(float(text))
-        ) == Decimal(text)
-    if kind == "bool":
-        return text in ("true", "false")
-    if kind == "timestamp":
-        return bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text))
-    return True
+def _is_module_target(target: str) -> bool:
+    jurisdiction, _, path = target.partition(":")
+    return bool(_JURISDICTION.fullmatch(jurisdiction)) and all(
+        _PATH_PART.fullmatch(part) for part in path.split("/")
+    )
 
 
 def _module_file(root: Path, target: str) -> Path:
-    jurisdiction, _, path = target.partition(":")
-    parts = (jurisdiction, *path.split("/"))
-    if not path or any(part in ("", ".", "..") or "\\" in part for part in parts):
+    if not _is_module_target(target):
         raise DatedRuleJoinError(f"{target!r} is not a module target")
+    jurisdiction, _, path = target.partition(":")
     return root / jurisdiction / f"{path}{_MODULE_SUFFIX}"
+
+
+def _load_mapping(source: Path) -> Mapping[str, Any] | None:
+    """The parsed file, or None when it holds no readable mapping.
+
+    PyYAML raises a plain ValueError for a date such as 2026-13-45.
+    """
+    try:
+        payload = yaml.safe_load(source.read_text())
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    return payload if isinstance(payload, Mapping) else None
+
+
+def _require_every_module_is_read(
+    scope: Sequence[str], modules: Mapping[str, Mapping[str, Any]]
+) -> None:
+    """Refuse a joined program with a module that the join cannot see.
+
+    The engine follows other spellings of an import and ``extends``, and it also
+    searches the directories above an importing file. A module it finds that way
+    would be compiled without a check of its names.
+    """
+    for target in scope:
+        payload = modules.get(target)
+        if payload is None:
+            raise DatedRuleJoinError(f"{target} has no readable module")
+        if payload.get("extends"):
+            raise DatedRuleJoinError(f"{target} has extends, which a join cannot check")
+        imports = payload.get("imports") or []
+        if not isinstance(imports, list) or not all(
+            isinstance(item, str) for item in imports
+        ):
+            raise DatedRuleJoinError(
+                f"{target} has imports that are not a list of text"
+            )
 
 
 def _spec_targets(spec: Path) -> tuple[str, ...]:
     """The module targets a ProgramSpec scopes, as axiom-compose reads them."""
-    payload = yaml.safe_load(Path(spec).read_text())
-    program = payload.get("program") if isinstance(payload, Mapping) else None
-    scopes = payload.get("scope") if isinstance(payload, Mapping) else None
+    payload = _load_mapping(spec) or {}
+    program, scopes = payload.get("program"), payload.get("scope")
     if not isinstance(program, str) or not isinstance(scopes, Mapping):
-        # Not a ProgramSpec: the composer reports it.
+        # Not a readable ProgramSpec: the composer reports it.
         return ()
     state = program.split("/", 1)[0]
     prefixes = {"federal": state.split("-", 1)[0], "state": state}
@@ -278,18 +278,37 @@ class _Modules(Mapping[str, Mapping[str, Any]]):
         return len(self.files)
 
     def _read(self, target: str) -> Mapping[str, Any] | None:
+        if not _is_module_target(target):
+            return None
         for root in self._roots:
             source = _module_file(root, target)
             if source.is_file():
-                try:
-                    payload = yaml.safe_load(source.read_text())
-                except (UnicodeDecodeError, yaml.YAMLError):
-                    return None
-                if not isinstance(payload, Mapping):
-                    return None
-                self.files[target] = source
+                payload = _load_mapping(source)
+                if payload is not None:
+                    self.files[target] = source
                 return payload
         return None
+
+
+class _Imports(Mapping[str, Mapping[str, Any]]):
+    """The modules with only the imports that can be read, for the closure."""
+
+    def __init__(self, modules: _Modules) -> None:
+        self._modules = modules
+
+    def __getitem__(self, target: str) -> Mapping[str, Any]:
+        imports = self._modules[target].get("imports")
+        return {
+            "imports": [item for item in imports if isinstance(item, str)]
+            if isinstance(imports, list)
+            else []
+        }
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._modules)
+
+    def __len__(self) -> int:
+        return len(self._modules)
 
 
 def _require_same_rule_as_the_build(checkout: Path) -> None:

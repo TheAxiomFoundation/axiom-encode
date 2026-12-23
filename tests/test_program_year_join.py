@@ -25,9 +25,9 @@ from axiom_encode.program_year_join import (
     stage_joined_checkout,
 )
 
-# tools/dated_rule_join.py at rulespec-us 34f25688e6 (rulespec-us#4027). A
-# change of that file needs the same change here and in this value.
-RULE_SHA256 = "48e21a4268fd05189c029b226754366f7622282e476e620b583443f603423140"
+# tools/dated_rule_join.py of the rulespec-us branch stacked on
+# rulespec-us#4027 (joined-program-notes-and-year-tests). A change of that file needs the same change here and in this value.
+RULE_SHA256 = "f6fc07bf7730840b78a50338be10c5996f3f32389a29749d97778e157bead011"
 SPEC = "programs/us/small/fy-2026.yaml"
 COMPOSITION = "us/policies/small/composition.yaml"
 
@@ -277,6 +277,32 @@ def _missing_year_module(root):
     (root / "us/policies/a/y2.yaml").unlink()
 
 
+def _leading_point(root):
+    path = root / "us/policies/a/y2.yaml"
+    path.write_text(path.read_text().replace("'300'", "'-.5'"))
+
+
+def _edit(relative, **fields):
+    def change(root):
+        path = root / relative
+        _write(path, {**yaml.safe_load(path.read_text()), **fields})
+
+    return change
+
+
+def _other_rate(root):
+    """A module that takes a name of a joined year."""
+    _write(root / "us/policies/b.yaml", {"rules": [RATE]})
+
+
+def _statute(**fields):
+    def change(root):
+        _other_rate(root)
+        _edit("us/statutes/1.yaml", **fields)(root)
+
+    return change
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -285,13 +311,76 @@ def _missing_year_module(root):
         (_octal, "y2.yaml:.*0777 can change"),
         (_bad_declaration, "dated-rule-series.json"),
         (_link, "us/link.yaml is a symbolic link"),
-        (_missing_year_module, "us:policies/a/y2 cannot be read"),
+        (_missing_year_module, "us:policies/a/y2 has no readable module"),
+        (_leading_point, r"y2.yaml:.*-\.5 can change"),
+        # Spellings that the engine follows and the closure does not.
+        (_statute(imports=["us:policies/b.yaml"]), "b.yaml has no readable module"),
+        (_statute(imports=['"us:policies/b"']), "has no readable module"),
+        (_statute(imports=["us:policies//b"]), "has no readable module"),
+        (_statute(extends="b.yaml"), "us:statutes/1 has extends"),
+        (_statute(imports={"b": "us:policies/b"}), "imports that are not a list"),
+        (_statute(imports=["us:policies/b"]), "rate is defined in series"),
     ],
 )
 def test_an_unsafe_join_is_refused(corpus, work, change, message):
     change(corpus)
     with pytest.raises(DatedRuleJoinError, match=message):
         stage_joined_checkout(corpus, corpus / SPEC, work)
+
+
+@pytest.mark.parametrize("up", ["../../out", "../" * 40 + "{checkout}/us"])
+def test_a_module_target_cannot_leave_the_staged_checkout(corpus, work, up):
+    """The target is data of the checkout, and a joined module is written to it."""
+    target = up.format(checkout=str(corpus).lstrip("/")) + ":policies/a/y2"
+    declaration = json.loads(json.dumps(SERIES))
+    declaration["series"][0]["periods"][1]["modules"] = [target]
+    _declare(corpus, declaration)
+    _write(
+        corpus / SPEC,
+        {**PROGRAM, "scope": {"federal": ["policies/small/composition", target]}},
+    )
+    _edit(COMPOSITION, imports=["us:statutes/1", "us:policies/a/y1"])(corpus)
+    victim = work / "out/policies/a/y2.yaml"
+    _write(victim, {"victim": True})
+    before = _files(corpus), victim.read_bytes()
+    with pytest.raises(DatedRuleJoinError, match="has no readable module"):
+        stage_joined_checkout(corpus, corpus / SPEC, work)
+    assert (_files(corpus), victim.read_bytes()) == before
+
+
+ONE_YEAR = {**PROGRAM, "scope": {"federal": ["statutes/1"]}}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _statute(imports=["us:policies/a/y1/"]),
+        _statute(imports=["us:policies//a/y1", "us:policies/./a/y1"]),
+        _statute(imports=5),
+        _statute(imports=[{"us": 1}]),
+        _statute(extends="b.yaml"),
+        lambda root: (root / "us/statutes/1.yaml").write_text("a: 2026-13-45\n"),
+        lambda root: (root / "us/statutes/1.yaml").write_bytes(b"\xff"),
+        lambda root: _write(root / SPEC, {**ONE_YEAR, "scope": {"federal": ["us:x/"]}}),
+        lambda root: _write(root / SPEC, {**ONE_YEAR, "scope": 5}),
+        lambda root: (root / SPEC).write_text("a: [\n"),
+        lambda root: (root / SPEC).write_text("a: 2026-13-45\n"),
+    ],
+)
+def test_a_one_year_program_is_left_to_the_composer_and_the_engine(
+    corpus, work, change
+):
+    _write(corpus / SPEC, ONE_YEAR)
+    change(corpus)
+    assert stage_joined_checkout(corpus, corpus / SPEC, work) is None
+    assert list(work.iterdir()) == []
+
+
+def test_a_module_below_a_directory_that_the_copy_leaves_out_is_staged(corpus, work):
+    _write(corpus / "us/policies/_b/c.yaml", {"rules": []})
+    _statute(imports=["us:policies/a/y1", "us:policies/_b/c"])(corpus)
+    joined = stage_joined_checkout(corpus, corpus / SPEC, work)
+    assert (joined.root / "us/policies/_b/c.yaml").is_file()
 
 
 def test_a_module_of_a_dependency_checkout_is_not_joined(corpus, work, tmp_path):
