@@ -858,6 +858,110 @@ includes "the family scheme income of the household", since "the scheme income o
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
 
+## Publisher marks in New Zealand formula and condition clauses
+
+A New Zealand corpus row can carry the publisher's marks for its labels and
+its references to other provisions. The number recall already leaves marked
+numbers out. The checks below read the same marks. A row without marks, and
+every other jurisdiction, is read as before. In a marked row a formula can
+satisfy more clauses than before and none fewer, but each result that a test case
+asserts still counts for one clause only. So a finding can disappear, and it can
+also move to another clause of the row.
+
+**Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
+and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
+and then, where a mark in it holds a digit, once more without the marked
+numbers. A formula that meets either reading is enough, so it need not use the
+number of a subsection or of a cited section. The second reading is stricter in
+four ways:
+
+- The sign "÷" and the words "dividing", "subtracting", "deducting",
+  "reducing", "adding" and "increasing" ask for their operation, and "dividing
+  the rate by 12" asks for a division by 12. A word counts wherever it stands in
+  the clause, so "acquiring or increasing the interest" asks for an addition too.
+- A clause that states an operation in one of the ways on a closed list has no
+  second reading, so only the printed one counts. Otherwise `a + b` would pass
+  for "a reduced by b". The list, `_UNREAD_OPERATION` in
+  `harness/source_completeness.py`, holds ways that the check doesn't read: the
+  other forms of add, subtract, deduct, reduce, increase, decrease and divide
+  ("reduced by 40", "after deduction of 40", "division of ... by"); such words as
+  "less", "over", "the total of", "made up of", "net of", "excluding",
+  "withheld", "the amount (if any) by which", "the amount of the excess", "3
+  times the", "for each", "per", "the percentage of", "a twelfth of", "calculated
+  at the rate", "equally between", "the average of" and "the lesser of"; and the
+  signs "Σ", "x" after a number, and a minus sign without a space on both sides
+  ("the levy −40"). It also holds caps and floors ("must not be more than", "not
+  exceeding", "limited to", "capped at", "up to a maximum of", "not less than",
+  "at least $40", "the amount is zero"), since nothing would tell a formula that
+  leaves one out. An operation in words that aren't on the list goes unseen, and
+  the clause keeps its second reading. The list prefers to refuse, so it also
+  takes "the reduced amount", "over 52 weeks" and "not more than 12 months
+  after". "Less" counts except in "less than" and "less ... than" (but "40 less
+  than the levy" counts), "or less" (but "80% or less of the levy" counts), "no
+  less", "not less" and "if less", and before a stop. "Over" counts except in "or
+  over" and "and over". An adjective that only names an amount ("total
+  instalments", "average cost") doesn't count, and neither does "at least" before
+  a share or a count ("at least 35% of the care").
+- A clause that divides by a number the check can't place or read whole has no
+  second reading either. The number must directly follow the first "by" after
+  "dividing" (not so in "dividing the levy by the weeks and reducing the result
+  by 40"), and the phrase must end after it or after a unit of time ("by 52
+  weeks,"). So "by 1.5%", "by 1 000", "by 2 and a half", "by 5 dozen" and "by 31
+  March" close it.
+- It is closed to a rule that a stray number touches. A number is stray if the
+  row prints it only inside its marks, and so is a 2 or 3 that the row doesn't
+  print ("half" and "twice" count as a printed 2, and 0 and 1 are never stray).
+  The whole rule counts, with every version, condition, branch and table, and so
+  does every named constant, imported or not. The number touches each rule that
+  reads the one that holds it, however many steps later, and each rule that
+  those read in turn. So `levy * 9` in a later rule closes the second reading to
+  `levy`. A rule reads the rules, constants and relations that it names. A
+  relation is also reached by its `member_relation` and its `entity`, and it
+  reads its source; one whose source the module doesn't declare counts as holding
+  a stray number. A number in the formula of an imported rule isn't seen, nor
+  one in another module that imports the rule. A right module can be refused for
+  this reason too: one that multiplies by the 12 months of a year where the row
+  cites a section KF 12, one that takes an amount from a helper rule for section
+  9 where the row cites section 9, one whose total adds a rule with such a
+  number, or one whose table has the keys 1, 2 and 3 where the row doesn't print
+  them.
+
+What still passes:
+
+- A formula with the clause's numbers and operations in the wrong order, or with
+  an extra `+ 1`, as on a clause without a label. `b - a` meets "a minus b", and
+  both `a * 365 / days` and `a * days / 365 + 1` meet "a × days ÷ 365".
+- Any formula that no stray number touches, where the clause without its marks
+  prints no number and states no operation in any words that the check knows,
+  such as "the amount calculated under sections KF 9 to KF 12". The same goes for
+  an operation in words that neither the check nor its list knows: `levy - 40`
+  passes for "the levy topped up by 40", and `levy` for "the levy, with a ceiling
+  at the fee".
+- A stray number in a second rule beside the right one that writes the formula
+  out again. Where `levy` holds the right formula, a rule `levy_due` that holds
+  the same formula `* 9` and doesn't read `levy` is not refused, as on a clause
+  without a mark. The printed reading refused it by accident.
+- A missing input: if a clause prints `a × b ÷ 365` and `a` is itself a product,
+  `a / 365` passes.
+- A label's number, where the first reading counts it as an operand: under a
+  subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
+
+**A heading that only says when the provision applies.** In a heading such as
+"When this section applies" directly above the first numbered label, "when" is
+no condition, so by itself it asks for no positive and blocking case pair
+(`complete-source-unit:tests/exception-pair-missing`) and no output
+(`complete-source-unit:formula-output/control-without-output`). A condition
+word in the numbered text keeps its demand, and so does a text that says what
+the provision applies to ("This section applies to a person who ..."). A bare
+purpose ("This section applies for the purposes of section 4") is no limit.
+What a reader loses: where the numbered text limits the provision in other
+words, such as "A person who ... is entitled", and only the heading says
+"when", no finding asks for a case outside that limit. The same holds for a
+limit that a bare purpose hides ("applies for the purposes of calculating the
+levy for every company with more than 100 kites"). Any other heading with a
+condition word ("When not fringe benefit"), and a heading above a later
+subsection, still count as conditions.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step

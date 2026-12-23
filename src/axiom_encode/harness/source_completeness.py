@@ -272,6 +272,16 @@ class SourceStructureBranch:
         default=None, compare=False, repr=False
     )
 
+    # The publisher's marks of a New Zealand row, on its formula clauses, and
+    # the rules that may be held against a clause without its marked numbers
+    # (`_formula_clause_readings`). Like `schedule`, no part of the identity.
+    publisher_spans: PublisherSpans | None = dataclass_field(
+        default=None, compare=False, repr=False
+    )
+    rules_without_stray_numbers: frozenset[str] = dataclass_field(
+        default=frozenset(), compare=False, repr=False
+    )
+
     @property
     def computation_chapeau(self) -> tuple[int, int, str] | None:
         """The nearest authenticated cue, when a computation inherits context."""
@@ -10826,6 +10836,24 @@ def _analyze_rulespec_payload(
         active_branches=active_branches,
         deferred_paths=deferred_paths,
     )
+    application_heading = None
+    if publisher_spans is not None:
+        rules_without_stray_numbers = _rules_without_stray_numbers(
+            named_rules,
+            publisher_spans,
+            constants=artifact_numeric_bindings or (),
+            extract_numeric_occurrences=extract_numeric_grounding_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+        )
+        formula_branches = tuple(
+            replace(
+                branch,
+                publisher_spans=publisher_spans,
+                rules_without_stray_numbers=rules_without_stray_numbers,
+            )
+            for branch in formula_branches
+        )
+        application_heading = publisher_spans.application_heading()
     control_branches = _source_control_branches(
         source_text,
         raw_source_text=raw_source_text,
@@ -10840,6 +10868,7 @@ def _analyze_rulespec_payload(
         ),
         corpus_citation_path=corpus_citation_path,
         example_spans=example_spans,
+        application_heading=application_heading,
     )
     formula_branches = tuple(
         branch
@@ -11099,6 +11128,7 @@ def _analyze_rulespec_payload(
                 raw_source_text=raw_source_text,
                 corpus_citation_path=corpus_citation_path,
                 example_spans=example_spans,
+                application_heading=application_heading,
                 readings=readings,
                 deferred_paths=deferred_paths,
                 deferred_clauses=deferred_clauses,
@@ -32108,6 +32138,7 @@ def _companion_test_issues(
     source_text: str,
     corpus_citation_path: str,
     example_spans: Sequence[tuple[int, int]] = (),
+    application_heading: tuple[int, int] | None = None,
     readings: tuple[dict, ...] = (),
     deferred_paths: set[tuple[str, ...]],
     test_cases: Sequence[object] | None,
@@ -32859,6 +32890,7 @@ def _companion_test_issues(
         numeric_limits_only=_is_us_manual_citation_path(corpus_citation_path),
         corpus_citation_path=corpus_citation_path,
         example_spans=example_spans,
+        application_heading=application_heading,
     )
     if investment_evidence is not None:
         exception_branches, investment_missing = investment_evidence.partition(
@@ -34747,6 +34779,7 @@ def _source_control_branches(
     raw_source_text: str | None = None,
     corpus_citation_path: str = "",
     example_spans: Sequence[tuple[int, int]] = (),
+    application_heading: tuple[int, int] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Return active boundary, exception, and applicability control clauses.
 
@@ -34788,6 +34821,7 @@ def _source_control_branches(
             numeric_limits_only=numeric_exception_controls_only,
             corpus_citation_path=corpus_citation_path,
             example_spans=example_spans,
+            application_heading=application_heading,
         )
     )
     return tuple(
@@ -37047,6 +37081,326 @@ def _source_fractional_percentage_occurrences(
     return tuple(occurrences)
 
 
+# Operations that the second reading of a marked clause asks for, and that
+# `_formula_operation_kinds` doesn't read: the sign "÷", and six verbs.
+_MARKED_CLAUSE_OPERATIONS = {
+    "divide": re.compile(r"÷|\bdividing\b", re.IGNORECASE),
+    "subtract": re.compile(r"\b(?:subtracting|deducting|reducing)\b", re.IGNORECASE),
+    "add": re.compile(r"\b(?:adding|increasing)\b", re.IGNORECASE),
+}
+# The words for an operation that neither `_formula_operation_kinds` nor the
+# table above reads. A clause with one of them gets no second reading: nothing
+# could tell `a + b` from "a reduced by b". The list is closed and prefers to
+# refuse, so it also takes "the reduced amount" and "over 52 weeks". Words that
+# aren't on it leave the second reading open. Two words often have another
+# sense. "Less" counts except in "less than" and "less ... than" (but "40 less
+# than x" counts), "or less" (but "80% or less of x" counts), "no less", "not
+# less" and "if less", and before a stop. "Over" counts except in "or over" and
+# "and over". An adjective that only names an amount ("total instalments",
+# "average cost") doesn't count. A cap or a floor counts ("must not be more
+# than", "not less than"), because nothing could tell a formula that leaves it
+# out. The gaps after "take" and "extent" end at the next such word, so a long
+# text costs one pass. The last two lines take signs that
+# `_formula_operation_kinds` doesn't read: "Σ", the letter x after a number ("40
+# x the levy"), and a minus sign without a space on both sides.
+_UNREAD_OPERATION = re.compile(
+    r"""
+    \b(?:
+    # sums
+    add(?:s|ed)? | addition\s+of | (?<!\badding\s)together
+    | combin(?:e|es|ed|ing|ation\s+of) | total(?:s?\s+of|l?ed|l?ing)
+    | aggregat(?:es?\s+of|ed|ing) | sums\s+of | summ(?:ed|ing|ation)
+    | increase[sd]? | uplift(?:s|ed)? | made\s+up\s+of | calculated\s+including
+    | total\b[^.;]{0,80}\bof(?=\s*—)
+    | total\s+amounts?\s+of\s[^.;:—]{0,60},\s[^.;:—]{0,60}\band
+    # differences
+    | subtract(?:s|ed|ion)? | deduct(?:s|ed)? | deductions?\s+equal\s+to
+    | deduction\s+(?:\([^()]*\)\s+)?(?:of|from)
+    | after\s+(?:\w+\s+){0,2}(?:deduction|apportionment)s?
+    | reduc(?:e|es|ed|tions?\s+(?:of|in|by|to)) | decreas(?:e|es|ed|ing)
+    | (?<!\bor\s)(?<!\bno\s)(?<!\bnot\s)(?<!\bif\s)
+      less\b(?!\s+(?:\w+\s+){0,3}than\b|\s*[.;:)])
+    | tak(?:e|es|en|ing)\b
+      (?:(?!\btak(?:e|es|en|ing)\b)(?:[^.,;:\n]|[.,](?=\d)))*
+      \b(?:from|off|away)
+    | offset(?:s|ting)? | set\s+off | net\s+of | exclud(?:es?|ing)
+    | exclusive\s+of | with\s+the\s+exception\s+of | withheld
+    | not\s+(?:including|included\s+in
+      |include\s+(?:the|an?|any)\s+(?:amount|value|change))
+    | remov(?:e[sd]?|ing) | eliminat(?:e[sd]?|ing)
+    | difference(?!\s+between\b) | differences | differential | remainder
+    | excess\s+of | amounts?\s+by\s+which | amounts?\b[^.;]{0,120}\bby\s+which
+    | surplus\b[^.;]{0,60}\babove
+    | amounts?\s+of\s+(?:the|an|any|that)\s+(?:excess|deficiency|shortfall|surplus)
+    | extent\b(?:(?!\bextent\b)(?:[^.;\n]|\.(?=\d)))*
+      \b(?:exceed\w*|(?:more|less|greater)\s+than)
+    # products
+    | (?<!\ball\s)times\s+(?:the|that|this|its|their|any|each|an?|\d+)
+    | double\s+(?:the|that|its|any) | doubl(?:ed|ing) | (?:treble|triple)[sd]?
+    | (?:for|in\s+respect\s+of)\s+(?:each|every) | per(?!\s*cent)
+    | per\s*cent\s+of | percentages?\s+of | percentage\s+basis
+    | (?:fraction|proportion)s?\s+(?:\([^()]*\)\s+)?of | portion\s+of\s+the\s+total
+    | half\s+(?:the|that|this|its|an?)
+    | (?:third|quarter|(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf|hundred
+      |thousand|(?:thir|four|fif|six|seven|eigh|nine)teen
+      |(?:twen|thir|for|fif|six|seven|eigh|nine)tie)th
+      |(?:twen|thir|for|fif|six|seven|eigh|nine)ty[\s-](?:first|second)
+      )s?\s+(?:parts?\s+)?of
+    | (?:applying|(?:calculat|comput|determin)ed\s+(?:at|using|by\s+reference\s+to))
+      \s+(?:the|an?)\s+(?:[\w-]+\s+){0,6}rates?\b(?!\s+(?:\w+\s+){0,2}methods?\b)
+    | on\s+the\s+daily\s+balance | (?:dai|week|month|year)ly\s+rests
+    | compound(?:ed|ing)
+    # quotients
+    | halv(?:e[sd]?|ing) | divides? | division | divisor | quotient | ratios?\s+of
+    | (?<!\bor\s)(?<!\band\s)over
+    | averag(?:es?\s+of|ed|ing) | pro[\s-]?rat(?:a|ed|ing)
+    | apportion(?:s|ed|ing)? | basis\s+(?:of|for)\s+apportionment
+    | equally\s+(?:between|among(?:st)?)
+    | (?<!\baccrued\sat\sa\s)uniform\s+(?:\w+\s+)?rate
+    # a change in either direction, and a choice of amounts
+    | (?:abat|adjust|diminish|discount|lower|rais|scal)(?:e[sd]?|s|ing)?
+      (?:\s+(?:\w+\s+){0,5}|(?:,|\s+(?:the|its|their|that)\b)[^.;]{0,80}\s)by
+    | absolute\s+value
+    | \d+%?\s+(?:less|more|higher|lower|greater)\s+than
+    | (?:less|great|low|high|small|larg)(?:er|est)\s+of | least\s+of | whichever
+    | (?:great|low|high|small|larg)est\s+\w+\s+is\s+taken
+    # a cap or a floor
+    | (?:can)?not\s+(?:to\s+)?exceed(?:ed|ing)?
+    | not?\s+(?:be\s+)?(?:more|less|greater|higher|lower)\s+than
+    | (?:must|may|shall|can)\s*not\b[^.;]{0,160}
+      \b(?:more|less|greater|higher|lower)\s+than
+    | limited\s+(?:to|by\s+the) | capped\s+at | (?:maximum|minimum)\s+of
+    | up\s+to\s+(?:\$|(?:an?|the)\s+(?:\w+\s+)?(?:maximum|limit))
+    | subject\s+to\s+(?:an?|the)\s+(?:\w+\s+){0,2}(?:maximum|minimum|limit|cap)
+    | at\s+(?:least|most)\s+(?:\$|(?:the|an)\s+(?:\w+\s+){0,3}amount)
+    | to\s+the\s+extent\s+of\s+(?:the|an)\s+amount
+    | (?:amount\s+is|treated\s+as(?:\s+if\s+it\s+were)?)\s+(?:zero|nil)
+    )\b
+    | \d\s*(?:%|per\s*cent)\s+or\s+(?:less|more)\s+of\b
+    | Σ | \d\s*x\s+(?=[\w(])
+    | (?<!\s)− | −(?!\s) | (?<!\d)–(?=\$?\.?\d) | (?<=[\s(])-(?=\$?\.?\d)
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+_DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
+_WHOLE_NUMBER_AFTER_BY = re.compile(
+    r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
+    r"(?:\s+(?:hour|day|week|month|year|period|instalment)s?)?"
+    r"\s*(?:$|[:)]|,(?!\s*(?:\d|[-–−+*×÷]|(?:or|plus|minus)\b)))",
+    re.IGNORECASE,
+)
+
+
+def _numbers_divided_by(text: str) -> list[float] | None:
+    """The N of each "dividing ... by N", or ``None`` where that isn't certain.
+
+    N is taken only right after the first "by", and only when it can be read
+    whole. So the phrase must end after the number, or after a unit of time
+    ("by 52 weeks,"): "by 1.5%", "by 1 000", "by 2 and a half", "by 5 dozen" and
+    "by 31 March" give no N. A number after a later "by" can belong to another
+    operation ("and reducing the result by 40").
+    """
+
+    numbers = []
+    for dividing in _DIVIDING.finditer(text):
+        rest = dividing["rest"]
+        for place, by in enumerate(re.finditer(r"\bby\s+(?=(\S*))", rest)):
+            if re.search(r"\d", by[1]):
+                number = _WHOLE_NUMBER_AFTER_BY.match(rest, by.end())
+                if place or number is None:
+                    return None
+                numbers.append(float(number["number"].replace(",", "")))
+    return numbers
+
+
+def _formula_clause_readings(
+    branch: SourceStructureBranch,
+    operation_kinds: frozenset[str] | None = None,
+    *,
+    rule_name: str,
+    formula: str,
+    environment: dict[str, Any],
+) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
+    """Read a formula clause as printed, then without the publisher's marks.
+
+    The number of a subsection, and a number inside a reference to another
+    section, is no operand, so a formula need not use it. Each reading comes
+    with the operations the formula must perform (``None``: those its text
+    states). The clause as printed comes first, so a formula that satisfied it
+    still does. The second reading exists only where a publisher's mark in the
+    clause holds a digit, and it is stricter in three ways, because the printed
+    label no longer stops a wrong formula by accident:
+
+    - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
+      operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
+      asks for a division by 12;
+    - a clause gets no second reading when it states an operation in one of the
+      ways that ``_UNREAD_OPERATION`` lists, or divides by a number that can't
+      be read for certain (an operation in other words that aren't read goes
+      unseen);
+    - a rule gets no second reading when a stray number is used in it, before it
+      or after it (``_rules_without_stray_numbers``).
+    """
+
+    yield branch, operation_kinds
+    marks = branch.publisher_spans
+    if marks is None or rule_name not in branch.rules_without_stray_numbers:
+        return
+    row = marks.body.strip()
+    parts = ((branch.start, branch.end, branch.text), *branch.computation_chapeaux)
+    numbered_marks = [
+        (mark_start, mark_end)
+        for mark_start, mark_end in marks.ranges
+        if re.search(r"\d", row[mark_start:mark_end])
+        and any(start <= mark_start and mark_end <= end for start, end, _text in parts)
+    ]
+    if not numbered_marks:
+        return
+
+    def unmarked(start: int, end: int, text: str) -> str:
+        # A clause of a proven outline has its labels blanked already.
+        if len(text) != end - start:
+            return text
+        return _mask_numeric_spans(
+            text,
+            (
+                (mark_start - start, mark_end - start)
+                for mark_start, mark_end in numbered_marks
+                if start <= mark_start and mark_end <= end
+            ),
+        )
+
+    reading = replace(
+        branch,
+        text=unmarked(*parts[0]),
+        computation_chapeaux=tuple(
+            (start, end, unmarked(start, end, text)) for start, end, text in parts[1:]
+        ),
+    )
+    text = reading.computation_text
+    divisors = _numbers_divided_by(text)
+    if (
+        _UNREAD_OPERATION.search(text)
+        or divisors is None
+        or not all(
+            _formula_has_numeric_divisor(formula, environment, divisor)
+            for divisor in divisors
+        )
+    ):
+        return
+    if stated := {
+        operation
+        for operation, pattern in _MARKED_CLAUSE_OPERATIONS.items()
+        if pattern.search(text)
+    }:
+        if operation_kinds is None:
+            operation_kinds = frozenset(_formula_operation_kinds(text))
+        operation_kinds |= stated
+    yield reading, operation_kinds
+
+
+# A number as a formula or a table writes it, without its sign. A digit in a
+# name (`rate_9`) is no number, and neither is one in a quoted date.
+_WRITTEN_NUMBER = re.compile(
+    r"(?<!\w)(?:\d[\d_]*(?:\.\d[\d_]*)?|(?<!\.)\.\d[\d_]*)(?:e[+-]?\d+)?",
+    re.IGNORECASE,
+)
+_WRITTEN_DATE = re.compile(r"(?:\A|(?<=[\"']))\d{4}-\d\d-\d\d(?=[\"']|\Z)")
+
+
+def _rules_without_stray_numbers(
+    rules: Mapping[str, Mapping[str, Any]],
+    marks: PublisherSpans,
+    *,
+    constants: Iterable[tuple[str, float]],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    numeric_value_is_grounded: NumericGroundingPredicate,
+) -> frozenset[str]:
+    """The names of the rules that no stray number touches.
+
+    A number is stray when the row prints it only inside the publisher's marks,
+    such as a subsection's number or the number of a cited section, and also
+    when it is a 2 or a 3 that the row doesn't print. The validator's own number
+    check lets both pass. A rule holds every number that any version of it
+    writes, whatever its sign: in a condition, in a branch, or as a key or a
+    value of a table. ``constants`` are the module's and the imported ones.
+
+    A stray number in one rule touches each rule that reads it, however many
+    steps away, and each rule that those read in turn: ``levy * 9`` in a later
+    rule spoils ``levy``. A rule reads the rules, constants and relations that it
+    names. A relation has two more names, its ``member_relation`` and its
+    ``entity``, and one whose source this module doesn't declare can't be
+    followed, so it counts as holding a stray number.
+    """
+
+    row = marks.body.strip()
+    unmarked_row = _mask_numeric_spans(row, marks.ranges)
+    printed = extract_numeric_occurrences(unmarked_row)
+    worded = _source_named_multiplier(unmarked_row)
+    stray = {
+        value
+        for value in {2.0, 3.0}.union(
+            float(number)
+            for start, end in marks.ranges
+            for number in re.findall(r"\d+(?:\.\d+)?", row[start:end])
+        )
+        # Times 1 changes nothing, and `1 - share` and `max(0, x)` need no source.
+        - {0.0, 1.0}
+        if not (
+            numeric_value_is_grounded(value, printed)
+            or (value == 2.0 and _source_describes_half(unmarked_row))
+            or (worded is not None and worded.value == value)
+        )
+    }
+
+    def written(value: object) -> Iterator[str]:
+        if isinstance(value, Mapping):
+            value = [*value, *value.values()]
+        if isinstance(value, list):
+            for item in value:
+                yield from written(item)
+        else:
+            yield _WRITTEN_DATE.sub(" ", str(value))
+
+    using = {
+        _named_scalar_base_name(name)
+        for name, value in constants
+        if abs(value) in stray
+    }
+    reads: dict[str, set[str]] = {name: set() for name in rules}
+    for name, rule in rules.items():
+        versions = rule.get("versions")
+        parts = [rule.get(key) for key in ("formula", "default", "indexed_by")]
+        for version in versions if isinstance(versions, list) else ():
+            if isinstance(version, Mapping):
+                parts += [version.get("formula"), version.get("values")]
+        text = "\n".join(written(parts))
+        if stray & {
+            float(number.replace("_", "")) for number in _WRITTEN_NUMBER.findall(text)
+        }:
+            using.add(name)
+        relation = rule.get("derived_relation")
+        links = [relation, rule.get("entity"), rule.get("source_relation")]
+        reads[name].update(
+            _FORMULA_IDENTIFIER.findall("\n".join([text, *written(links)]))
+        )
+        if isinstance(relation, Mapping):
+            for key in ("member_relation", "entity"):
+                if isinstance(relation.get(key), str):
+                    reads.setdefault(relation[key], set()).add(name)
+            source = str(relation.get("source_relation", relation.get("source")))
+            if source.rpartition("#")[2].removeprefix("relation.") not in rules:
+                using.add(name)
+    while more := {
+        name for name, names in reads.items() if name not in using and names & using
+    }:
+        using |= more
+    refused = set(using)
+    while more := {read for name in refused for read in reads.get(name, ())} - refused:
+        refused |= more
+    return frozenset(rules) - refused
+
+
 def _formula_execution_is_source_branch_witness(
     execution: _FormulaExecution | None,
     branch: SourceStructureBranch,
@@ -37159,25 +37513,32 @@ def _formula_execution_is_source_branch_witness(
             operand_declarations=operand_declarations or principal_rules,
             corpus_citation_path=corpus_citation_path,
             source_text=source_text,
-        ) and _formula_execution_matches_source_branch(
-            binding_execution,
-            branch,
-            source_operation_kinds=(
-                printed_kinds if printed_kinds is not None else replacement_kinds
-            ),
-            printed_operations=printed_operations,
-            source_text=source_text,
-            corpus_citation_path=corpus_citation_path,
-            source_rule=rule,
-            principal_rules=principal_rules,
-            case=case,
-            interval=interval,
-            annual_evidence=annual_evidence,
-            measurement_evidence=measurement_evidence,
-            formula_environment=formula_environment,
-            execution_environment=execution_environment,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-            numeric_value_is_grounded=numeric_value_is_grounded,
+        ) and any(
+            _formula_execution_matches_source_branch(
+                binding_execution,
+                reading,
+                source_operation_kinds=operation_kinds,
+                printed_operations=printed_operations,
+                source_text=source_text,
+                corpus_citation_path=corpus_citation_path,
+                source_rule=rule,
+                principal_rules=principal_rules,
+                case=case,
+                interval=interval,
+                annual_evidence=annual_evidence,
+                measurement_evidence=measurement_evidence,
+                formula_environment=formula_environment,
+                execution_environment=execution_environment,
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+            )
+            for reading, operation_kinds in _formula_clause_readings(
+                branch,
+                printed_kinds if printed_kinds is not None else replacement_kinds,
+                rule_name=str(rule.get("name") or "").strip(),
+                formula=binding_execution.leaf,
+                environment=binding_execution.constant_environment,
+            )
         )
 
     if not matches(execution):
@@ -45381,6 +45742,32 @@ def _input_key_names(key: object) -> set[str]:
     }
 
 
+# `applies` before the next condition word states nothing by itself.
+_APPLIES = re.compile(r"\bappl(?:y|ies)\b(?=\s*\S)", re.IGNORECASE)
+_FOR_A_PURPOSE = re.compile(r"\s+for\s+the\s+purposes?\s+of\b", re.IGNORECASE)
+_LIMITS_A_PURPOSE = re.compile(
+    r"\b(?:who|whose|whom|that|which|where|to\s+an?|to\s+the\s+extent|"
+    r"in\s+relation\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+def _says_what_it_applies_to(text: str) -> bool:
+    """Whether numbered text limits its provision with the word "applies".
+
+    "This section applies to a person who ..." does. "This section applies for
+    the purposes of section 4 to determine an amount" names a use and no limit,
+    unless a word such as "who" or "to a" follows.
+    """
+
+    text = re.sub(r"\([^()]*\)", " ", text)
+    return any(
+        _FOR_A_PURPOSE.match(text, applies.end()) is None
+        or _LIMITS_A_PURPOSE.search(text, applies.end()) is not None
+        for applies in _APPLIES.finditer(text)
+    )
+
+
 def _source_exception_branches(
     source_text: str,
     *,
@@ -45393,7 +45780,17 @@ def _source_exception_branches(
     raw_source_text: str | None = None,
     corpus_citation_path: str = "",
     example_spans: Sequence[tuple[int, int]] = (),
+    application_heading: tuple[int, int] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
+    """Return the clauses that state an exception or a condition.
+
+    The "when" of ``application_heading``, a heading like "When this section
+    applies" above a New Zealand provision's first numbered subsection, states
+    no condition: a clause with no other condition word is left out. It stays
+    when the numbered text says itself what the provision applies to, without
+    such a word ("This section applies to a person who ...").
+    """
+
     obligations: list[SourceStructureBranch] = []
     schedule_rows = {}
     source_clauses = tuple(
@@ -45502,6 +45899,14 @@ def _source_exception_branches(
                     else clause_end
                 )
                 branch_text = source_text[branch_start:branch_end]
+            if (
+                application_heading is not None
+                and group[-1].end() <= application_heading[1]
+                and not _says_what_it_applies_to(
+                    source_text[application_heading[1] : branch_end]
+                )
+            ):
+                continue
             if _in_example_span((branch_start, branch_end), example_spans):
                 continue
             if (
@@ -56188,7 +56593,8 @@ def _fractional_rounding_case_witnesses(
                     direction=direction,
                     rule_name=rule_name,
                     execution=source_binding_execution,
-                    source_formula_branch=source_formula_branch,
+                    source_formula_branch=reading,
+                    source_operation_kinds=operation_kinds,
                     formula_environment=case_formula_environment,
                     rounding_refers_to_result=rounding_refers_to_result,
                     require_clause_binding=require_clause_binding,
@@ -56196,6 +56602,12 @@ def _fractional_rounding_case_witnesses(
                     numeric_value_is_grounded=numeric_value_is_grounded,
                 )
                 for source_formula_branch in source_formula_branches
+                for reading, operation_kinds in _formula_clause_readings(
+                    source_formula_branch,
+                    rule_name=rule_name,
+                    formula=source_binding_operand,
+                    environment=execution.constant_environment,
+                )
             ):
                 continue
             call_key = f"{function_name}:" + _formula_leaf_semantic_key(
@@ -56464,6 +56876,7 @@ def _rounding_call_matches_source_formula(
     operand_value: float,
     execution: _FormulaExecution,
     source_formula_branch: SourceStructureBranch,
+    source_operation_kinds: frozenset[str] | None = None,
     formula_environment: dict[str, Any],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
@@ -56482,6 +56895,7 @@ def _rounding_call_matches_source_formula(
     return _formula_execution_matches_source_branch(
         operand_execution,
         source_formula_branch,
+        source_operation_kinds=source_operation_kinds,
         interval=interval,
         formula_environment=formula_environment,
         extract_numeric_occurrences=extract_numeric_occurrences,
@@ -56498,6 +56912,7 @@ def _rounding_call_binds_source_clause(
     rule_name: str,
     execution: _FormulaExecution,
     source_formula_branch: SourceStructureBranch,
+    source_operation_kinds: frozenset[str] | None = None,
     formula_environment: dict[str, Any],
     rounding_refers_to_result: bool,
     require_clause_binding: bool,
@@ -56509,11 +56924,16 @@ def _rounding_call_binds_source_clause(
         operand_value=operand_value,
         execution=execution,
         source_formula_branch=source_formula_branch,
+        source_operation_kinds=source_operation_kinds,
         formula_environment=formula_environment,
         extract_numeric_occurrences=extract_numeric_occurrences,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
-    source_operations = _formula_operation_kinds(source_formula_branch.text)
+    source_operations = (
+        _formula_operation_kinds(source_formula_branch.text)
+        if source_operation_kinds is None
+        else source_operation_kinds
+    )
     if (
         direction == "nearest"
         and (_formula_ast_operation_kinds(original_operand) & {"add", "subtract"})
