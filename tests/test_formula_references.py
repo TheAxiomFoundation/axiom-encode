@@ -8,6 +8,7 @@ import datetime
 import math
 import re
 import time
+import types
 
 import pytest
 import yaml
@@ -488,9 +489,9 @@ ONE_VALUE = {
     "a taper with brackets": "net_kite_income + max ((net_kite_income - (bonus)) - "
     "prescribed_amount * share, 0)",
     # The larger of two hides from which amount the comparison turns.
-    "a number": "if max(children, 2) == 4: 0 else: net_kite_income",
-    "a constant": "if max(children, 2) == limit: 0 else: net_kite_income",
-    "another amount": "if max(children, 2) == weekly_periods: 0 else: net_kite_income",
+    "a number": "if max(children, 60) == 70: 0 else: net_kite_income",
+    "a constant": "if max(children, 60) == limit: 0 else: net_kite_income",
+    "another amount": "if max(children, 20) == weekly_periods: 0 else: net_kite_income",
     "a sum": "if net_kite_income * weekly_periods + bonus == limit: 0 "
     "else: net_kite_income",
 }
@@ -626,41 +627,40 @@ def test_a_credit_with_one_operand_of_its_own_is_refused(words, credit, expected
     assert (LIST_CLAUSE in found(rules, text=text)) == expected
 
 
-def test_a_later_formula_can_use_an_operand():
-    later = (
-        "The instalment is calculated using the formula—\nkite credit ÷ weekly periods."
-    )
-    text = f"{TEXT}Instalments\n4\n{later}\n"
-    printed, listed, credit = excerpts(
-        text,
-        r"The formula is.*?52\.",
-        r"In the formula,.*?(?=:\nc\n)",
-        r"A person who.*?\.(?=\n)",
-    )
-    rules = {
-        "formula_amount": (amount(), [printed, listed]),
-        "kite_credit": (CREDIT, [credit]),
-        "instalment": (
-            "if weekly_periods > 0: kite_credit / weekly_periods else: 0",
-            [later],
-        ),
-    }
-    assert LIST_CLAUSE not in found(rules, text=text)
+INSTALMENT = (
+    "The instalment is calculated using the formula—\nkite credit ÷ weekly periods."
+)
+DUTY = "The gift duty is twice the gifts, calculated under subsection (5)."
 
 
-def test_a_rule_for_an_item_of_the_list_is_no_second_formula():
-    printed, listed, credit = excerpts(
-        TEXT,
-        r"The formula is.*?52\.",
-        r"In the formula,.*?(?=:\nc\n)",
-        r"A person who.*?\.(?=\n)",
+@pytest.mark.parametrize(
+    "quote, expected",
+    [
+        (INSTALMENT, False),
+        (DUTY, False),
+        (r"In the formula,.*?KE 3", False),
+        (r"The formula is.*?52\.", True),
+        (r"A person who.*?\.(?=\n)", True),
+    ],
+    ids=["another formula", "another subsection", "the list", "the formula", "(1)"],
+)
+def test_the_quote_tells_what_a_rule_is_for(quote, expected):
+    text = f"{TEXT}Later\n4\n{INSTALMENT}\n{DUTY}\n"
+    if quote not in text:
+        [quote] = excerpts(text, quote)
+    printed, listed = (
+        sc.SourceStructureBranch(
+            (), "formula-clause", "", words, text.index(words), text.index(words) + 60
+        )
+        for words in excerpts(text, r"The formula is.*?52\.", r"In the formula,.*?KE 3")
     )
-    rules = {
-        "formula_amount": (amount(), [printed, listed]),
-        "income_for_credit": ("net_kite_income", [listed]),
-        "kite_credit": (CREDIT, [credit]),
-    }
-    assert LIST_CLAUSE not in found(rules)
+    bound = {printed: {"extra"} if quote == printed.text else set(), listed: set()}
+    explained = types.SimpleNamespace(clause=printed)
+    rule = amount_rule(
+        "extra", "derived", "Money", "gifts * 2", [dict(source=dict(excerpt=quote))]
+    )
+    found = fr._for_the_formula(explained, listed, bound, {"extra": rule}, text)
+    assert found == ({"extra"} if expected else set())
 
 
 def test_an_amount_can_divide():

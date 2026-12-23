@@ -458,12 +458,10 @@ class _Run:
                 if step := there[0] - there[1] - gap:
                     yield Decimal(str(self.outside[name])) - gap / step
 
-    def with_other_amounts(
-        self, names: tuple[str, ...]
-    ) -> "Iterator[tuple[str, _Run]]":
+    def with_other_amounts(self) -> "Iterator[tuple[str, _Run]]":
         """This run with one amount changed: to less or more than any amount in a
         case, or to a number that decides something in the rule or just above it."""
-        limits = [*self.rule.numbers, *(self.amounts[name] for name in names)]
+        limits = [*self.rule.numbers]
         limits += filter(_is_amount, map(self.constants.get, self.rule.read))
         for name, value in self.outside.items():
             if _is_amount(value):
@@ -479,7 +477,7 @@ class _Run:
         floor can also turn the result of a wrong branch into zero.
         """
         return self.is_zero() and all(
-            run.matches or run.is_zero() for _name, run in self.with_other_amounts(())
+            run.matches or run.is_zero() for _name, run in self.with_other_amounts()
         )
 
     def follows(self, names: tuple[str, ...]) -> bool:
@@ -488,7 +486,7 @@ class _Run:
         When an amount of the formula changes, zero only stands for a value that
         isn't above zero.
         """
-        for name, run in self.with_other_amounts(names):
+        for name, run in self.with_other_amounts():
             if names in run.matches:
                 continue
             printed = run.printed(names)
@@ -670,9 +668,6 @@ def _for_the_formula(
         )
 
     found = set(clauses[explained.clause])
-    for other, names in clauses.items():
-        if other is not listed and refers(other.text):
-            found |= names
     items = " ".join(listed.text.split())
     for name, rule in rules.items():
         for atom in ((rule.get("metadata") or {}).get("proof") or {}).get(

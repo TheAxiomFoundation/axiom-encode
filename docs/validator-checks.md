@@ -413,7 +413,7 @@ The second way needs all of this:
   or at which one of its comparisons turns, and that number plus one. When an
   amount of the formula changes, zero only counts where the printed formula gives
   no more than zero. A rule has at most 4,000 tries, which is enough for about
-  seven answers in its amounts. A local yes/no rule for the conditions counts as
+  six answers in its amounts. A local yes/no rule for the conditions counts as
   one answer. A rule that reads a date as an input isn't accepted.
 - No other rule works the formula out in another way. A rule must give what the
   formula prints too when it takes two operands for amounts, or takes one and is
