@@ -555,6 +555,15 @@ def _no_artifact_category(result) -> str:
     return "no-artifact"
 
 
+#: The manifest's keys that each name one context file. A manifest without a key,
+#: or with null there, has no such file.
+_NAMED_CONTEXT_FILES = (
+    "source_metadata_file",
+    "provision_metadata_file",
+    "publisher_history_notes_file",
+)
+
+
 def _canonical_context_manifest_sha256(context: Mapping[str, object]) -> str:
     """Digest a manifest without the checkout locations its items came from.
 
@@ -634,7 +643,7 @@ def _preflight_frozen_context(
         metadata = cli._generated_result_source_metadata(result)
     except (UnicodeError, ValueError, RuntimeError, RecursionError) as exc:
         raise _FrozenContextError("invalid-context-manifest", str(exc)) from exc
-    for key in ("source_metadata_file", "provision_metadata_file"):
+    for key in _NAMED_CONTEXT_FILES:
         name = context.get(key)
         if name is not None and (not isinstance(name, str) or not name):
             raise _FrozenContextError(
@@ -734,7 +743,7 @@ def _preflight_frozen_context(
     # The metadata loader uses inline metadata. Check the additional packaged
     # context records named by the manifest as frozen inputs as well.
     artifacts = {}
-    for key in ("source_metadata_file", "provision_metadata_file"):
+    for key in _NAMED_CONTEXT_FILES:
         name = context.get(key)
         if name:
             artifact = _read_frozen_artifact(

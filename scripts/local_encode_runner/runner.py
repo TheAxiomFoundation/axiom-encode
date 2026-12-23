@@ -1763,6 +1763,7 @@ class Runner:
             copy(workspace / "source-metadata.json", "source/source-metadata.json", "source_metadata")
             copy(workspace / "context-manifest.json", "source/context-manifest.json")
             copy(workspace / "provision-metadata.txt", "source/provision-metadata.txt")
+            copy(workspace / "publisher-history-notes.txt", "source/publisher-history-notes.txt")
             copy(workspace / "source.txt", "source/source.txt")
             copy(workspace / "surrounding-context.txt", "source/surrounding-context.txt")
             break

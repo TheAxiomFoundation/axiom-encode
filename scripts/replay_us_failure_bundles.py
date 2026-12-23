@@ -70,9 +70,12 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+
+if TYPE_CHECKING:
+    from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURE_ROOT = REPO_ROOT / "tests/fixtures/us_replay_benchmark"
@@ -219,10 +222,14 @@ def _json_object(data: bytes, label: str) -> dict[str, Any]:
     return payload
 
 
+def _universal_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _rulespec_text(data: bytes) -> str:
     """Decode RuleSpec bytes as ``Path.read_text`` does in the CI validator."""
 
-    return data.decode().replace("\r\n", "\n").replace("\r", "\n")
+    return _universal_newlines(data.decode())
 
 
 def _sha256(data: bytes | str) -> str:
@@ -278,6 +285,7 @@ class ReplayCase:
     source: str
     source_metadata: Mapping[str, Any] | None
     policy_prefix: str | None
+    # Each context module's exact text: its digest binds an import by identity.
     context: Mapping[str, str] = field(default_factory=dict)
     provenance: Mapping[str, Any] = field(default_factory=dict)
 
@@ -408,8 +416,44 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
         if (key, symbol) in seen:
             continue
         seen.add((key, symbol))
-        bindings.append((symbol, content))
+        bindings.append((symbol, _universal_newlines(content)))
     return bindings, unresolved
+
+
+def import_export_bindings(case: ReplayCase) -> tuple[ResolvedImportedExport, ...]:
+    """Bind each directly imported export to its context module by identity.
+
+    Follows ``ValidatorPipeline._complete_source_unit_import_bindings``, with no
+    jurisdiction root and a relative ``resolved_path``: the rules that evaluate
+    an imported Judgment read these, and they need the module's own bytes,
+    digest and canonical target.
+    """
+
+    from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+
+    items = tuple(_typed_import_items(case.candidate))
+    bindings = []
+    for item in items:
+        target, separator, symbol = item.rpartition("#")
+        if not separator or not symbol or any(char.isspace() for char in item):
+            continue
+        key = _context_key(target, case.policy_prefix)
+        content = case.context.get(key) if key is not None else None
+        if content is None:
+            continue
+        bindings.append(
+            ResolvedImportedExport(
+                import_uri=item,
+                canonical_target=f"{key}#{symbol}",
+                export_name=symbol,
+                resolved_path=f"{key}.yaml",
+                jurisdiction_root=None,
+                content_sha256=_sha256(content.encode()),
+                content=content,
+                consumer_imports=items,
+            )
+        )
+    return tuple(bindings)
 
 
 def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[str]]:
@@ -435,7 +479,7 @@ def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[s
             unresolved.append(target)
             continue
         try:
-            provider = _safe_load_unique_keys(content)
+            provider = _safe_load_unique_keys(_universal_newlines(content))
         except (ValueError, yaml.YAMLError):
             continue
         if not isinstance(provider, dict) or provider.get("format") != "rulespec/v1":
@@ -478,8 +522,8 @@ def _companion_cases(tests: str | None) -> list[object] | None:
 def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]:
     """Run ``analyze_complete_source_unit`` on one case as the CI validator does.
 
-    ``use_context=False`` leaves out imported symbol contents, resolved
-    deferral providers and same-act aliases from the source metadata.
+    ``use_context=False`` leaves out imported symbol contents, import bindings,
+    resolved deferral providers and same-act aliases from the source metadata.
     """
 
     from axiom_encode.checks import partition_by_enforcement
@@ -501,12 +545,14 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
 
     if use_context:
         bindings, unresolved_imports = import_symbol_contents(case)
+        export_bindings = import_export_bindings(case)
         deferral_outputs, unresolved_deferrals = resolved_deferral_outputs(case)
         aliases = _authenticated_same_act_aliases_from_metadata(
             dict(case.source_metadata) if case.source_metadata else None
         )
     else:
         bindings, unresolved_imports = [], []
+        export_bindings = ()
         deferral_outputs, unresolved_deferrals = (), []
         aliases = ()
     result: dict[str, Any] = {
@@ -546,6 +592,7 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
             artifact_numeric_values=tuple(value for _name, value in numeric_bindings),
             artifact_numeric_bindings=numeric_bindings,
             imported_symbol_contents=bindings,
+            imported_export_bindings=export_bindings,
             resolved_dependency_outputs=deferral_outputs,
             authenticated_same_act_aliases=aliases,
             # A fixture records no amendment documents, so the replay reads
@@ -657,7 +704,7 @@ def load_fixture(directory: Path) -> ReplayCase:
         else None
     )
     context = {
-        key: _rulespec_text(raw[relative])
+        key: raw[relative].decode()
         for key, relative in metadata["context_imports"].items()
     }
     return ReplayCase(
@@ -968,7 +1015,7 @@ def bundle_case(
         source=source,
         source_metadata=source_metadata,
         policy_prefix=policy_prefix,
-        context={key: _rulespec_text(data) for key, (_p, data) in context.items()},
+        context={key: data.decode() for key, (_p, data) in context.items()},
     )
 
 

@@ -751,6 +751,11 @@ Source-scope protocol:
 - Do not emit top-level `values` lookup tables outside `versions`. Source-backed indexed parameter tables may use `indexed_by` with versioned `values`; every executable derived output must use `versions[].formula`, and formulas must consume those tables with `table_name[index_expr]`, never bare `table_name`. Small non-reusable statutory bands can be expressed as explicit derived conditionals.
 - Do not create derived `dtype: Boolean` helper rules with logical formulas. Use `dtype: Judgment` for derived legal predicates, or leave simple local facts as factual `<jurisdiction>:<path>#input.<fact>` keys consumed by formulas and tests.
 - Use `unit: USD`, `unit: GBP`, or another explicit unit for money outputs when the source states a currency.
+- The rules engine knows AMD, CHF, DKK, ETB, EUR, GBP, GHS, GHp, ILS, NGN, NOK, RWF, TZS, UGX, USD, and ZMW without a declaration. Declare any other currency in a top-level `units:` list, with all three fields: `name`, `kind: currency`, and `minor_units` (the currency's number of decimal places). An entry with only a name does not compile. For New Zealand dollars:
+  units:
+    - name: NZD
+      kind: currency
+      minor_units: 2
 - Put each rule's formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
 - A formula that holds `: ` (every `if condition: value else: other`) must be a `formula: |-` block scalar: put the whole expression on the next line, indented deeper than `formula:`. Written on the `formula:` line itself, the `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date

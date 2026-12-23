@@ -1,3 +1,68 @@
+## 0.2.2513
+
+- Read New Zealand formula clauses without the publisher's marked numbers (#2856)
+
+## 0.2.2512
+
+- Read weeks and New Zealand's "family scheme income" as printed (#2852)
+
+## 0.2.2511
+
+- Require a rule that quotes an allocation sentence to subtract the allocated amount (#2850)
+
+## 0.2.2510
+
+- Remove the temporary folders that three tests leave behind (#2855)
+- Name the accepted form when a floor of zero is written with max (#2848)
+- Keep a module's readings when a retry leaves them out (#2847)
+- Let a marked New Zealand list stand for its opening line (#2843)
+- Run companion formulas behind imported gates and to their last bracket (#2842)
+
+## 0.2.2509
+
+- Read each version of a plain yes-or-no rule by itself (#2846)
+- Refuse a no-rule module that defers only to another unit (#2827)
+
+## 0.2.2508
+
+- Swap one program condition name in program-scope-sync (#2826)
+- Refuse real model programs in the test suite (#2841)
+
+## 0.2.2507
+
+- Read a page number between dashes as a page number (#2830)
+- Give the Codex stub time to record its interrupt before SIGKILL (#2833)
+
+## 0.2.2506
+
+- Refuse generated YAML that a review can't be tied to (#2810)
+
+## 0.2.2505
+
+- Tell the encoder how to declare a currency the engine doesn't know (#2822)
+- Tell the reviewer of a large module what its outline cannot list (#2816)
+
+## 0.2.2504
+
+- Release U.S. Code footnote marks and section lists from numeric recall (#2807)
+
+## 0.2.2503
+
+- delivery: one definition of an encode unit (largest row inside the size limits) (#2759)
+- Use the publisher's marks to decide which New Zealand numbers count (#2789)
+
+## 0.2.2502
+
+- Keep counts after NZ Roman sections and in serial-comma lists (#2798)
+- Read a spaced household-size range label as a label, not subtraction (#2802)
+- Drop the fiscal 2027 producer of the SNAP plan cost (#2806)
+- Link the Codex login and its lock, or stop before Codex starts (#2805)
+- Exit 77 when the provider refuses the Codex login (#2804)
+
+## 0.2.2501
+
+- Check encoder sessions before public telemetry uploads (#2797)
+
 ## 0.2.2500
 
 - Admit a proven waiver restate when the held main verifier moves (#2794)

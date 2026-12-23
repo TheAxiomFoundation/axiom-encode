@@ -1,0 +1,370 @@
+format: rulespec/v1
+module:
+  summary: $55,800 in the case of an individual who is a head of household (§ 2(b)),
+    $41,675 in the case of any other individual (other than an estate or trust), and
+    $2,800 in the case of an estate or trust.
+  source_verification:
+    corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+    source_sha256: 52cd671d3084b56d8ea094f26932bbdb70b8f18065f9af668c77ae6682d995fd
+  proof_validation:
+    required: true
+  deferred_outputs:
+  - output: us:policies/irs/rev-proc-2021-45/page-9#adoption_credit_after_income_phaseout
+    reason: The partial reduction between the stated endpoints requires the computation
+      in 26 USC § 23(b)(2)(A).
+  - output: us:policies/irs/rev-proc-2021-45/page-9#earned_income_credit_earned_income_amount
+    reason: The 2022 earned income amount table is on us/guidance/irs/rev-proc-2021-45/page-10.
+  - output: us:policies/irs/rev-proc-2021-45/page-9#earned_income_credit_threshold_phaseout_amount
+    reason: The definition and 2022 threshold phaseout amounts continue on us/guidance/irs/rev-proc-2021-45/page-10.
+  - output: us:policies/irs/rev-proc-2021-45/page-9#earned_income_credit_maximum_amount
+    reason: The 2022 maximum credit amounts are on us/guidance/irs/rev-proc-2021-45/page-10.
+rules:
+- name: capital_gains_zero_rate_amount_head_of_household
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $55,800 in the case of an individual who is a head of household
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "55800"
+- name: capital_gains_zero_rate_threshold
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $2,800 in the case of an estate or trust.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "match is_estate_or_trust:\n    true => capital_gains_zero_rate_amount_estate_or_trust"
+- name: capital_gains_zero_rate_amount_other_individual
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $41,675 in the case of any other individual (other than an estate
+            or trust)
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "41675"
+- name: capital_gains_zero_rate_amount_estate_or_trust
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $2,800 in the case of an estate or trust.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "2800"
+- name: capital_gains_fifteen_percent_amount_joint_return_or_surviving_spouse
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $517,200 in the case of a joint return or surviving spouse
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "517200"
+- name: capital_gains_fifteen_percent_amount_married_filing_separately
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $258,600 in the case of a married individual filing a separate
+            return
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "258600"
+- name: capital_gains_fifteen_percent_amount_head_of_household
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $488,500 in the case of an individual who is the head of a household
+            (§ 2(b))
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "488500"
+- name: capital_gains_fifteen_percent_amount_other_individual
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $459,750 in the case of any other individual (other than an estate
+            or trust)
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "459750"
+- name: capital_gains_fifteen_percent_amount_estate_or_trust
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: $13,700 in the case of an estate or trust.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "13700"
+- name: capital_gains_fifteen_percent_threshold
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.03
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: The Maximum 15-percent Rate Amount under § 1(h)(1)(C)(ii)(l) is
+            $517,200 in the case of a joint return or surviving spouse ($258,600 in
+            the case of a married individual filing a separate return), $488,500 in
+            the case of an individual who is the head of a household (§ 2(b)), $459,750
+            in the case of any other individual (other than an estate or trust), and
+            $13,700 in the case of an estate or trust.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "match is_estate_or_trust:\n    true => capital_gains_fifteen_percent_amount_estate_or_trust"
+- name: special_needs_adoption_credit_amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(a)(3)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: For taxable years beginning in 2022, under § 23(a)(3) the credit
+            allowed for an adoption of a child with special needs is $14,890.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "14890"
+- name: other_adoption_credit_expense_cap
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(b)(1)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: For taxable years beginning in 2022, under § 23(b)(1) the maximum
+            credit allowed for other adoptions is the amount of qualified adoption
+            expenses up to $14,890.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "14890"
+- name: other_adoption_credit_before_income_phaseout
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(b)(1)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: For taxable years beginning in 2022, under § 23(b)(1) the maximum
+            credit allowed for other adoptions is the amount of qualified adoption
+            expenses up to $14,890.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: min(qualified_adoption_expenses, other_adoption_credit_expense_cap)
+- name: adoption_credit_phaseout_start
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(b)(2)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: modified adjusted gross income in excess of $223,410
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "223410"
+- name: adoption_credit_phaseout_end
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(b)(2)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: modified adjusted gross income of $263,410 or more.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "263410"
+- name: adoption_credit_income_phaseout_applies
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(b)(2)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: The available adoption credit begins to phase out under § 23(b)(2)(A)
+            for taxpayers with modified adjusted gross income in excess of $223,410
+            and is completely phased out for taxpayers with modified adjusted gross
+            income of $263,410 or more.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: modified_adjusted_gross_income_under_section_23_b_2 > adoption_credit_phaseout_start
+- name: adoption_credit_completely_phased_out
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: Rev. Proc. 2021-45 § 3.04, 26 USC § 23(b)(2)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: The available adoption credit begins to phase out under § 23(b)(2)(A)
+            for taxpayers with modified adjusted gross income in excess of $223,410
+            and is completely phased out for taxpayers with modified adjusted gross
+            income of $263,410 or more.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: modified_adjusted_gross_income_under_section_23_b_2 >= adoption_credit_phaseout_end
+- name: refundable_child_tax_credit_amount
+  kind: parameter
+  dtype: Money
+  unit: USD
+  source: Rev. Proc. 2021-45 § 3.05, 26 USC § 24(d)(1)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/guidance/irs/rev-proc-2021-45/page-9
+          excerpt: For taxable years beginning in 2022, the amount used in § 24(d)(1)(A)
+            to determine the amount of credit under § 24 that may be refundable is
+            $1,500.
+  versions:
+  - effective_from: '2022-01-01'
+    effective_to: '2022-12-31'
+    formula: "1500"
+inputs:
+- name: is_estate_or_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: qualified_adoption_expenses
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: modified_adjusted_gross_income_under_section_23_b_2
+  entity: TaxUnit
+  dtype: Money
+  period: Year

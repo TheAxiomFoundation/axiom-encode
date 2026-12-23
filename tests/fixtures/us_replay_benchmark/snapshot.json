@@ -2,21 +2,21 @@
  "schema": "axiom-encode/us-replay-snapshot/v2",
  "context": "workspace",
  "totals": {
-  "cases": 75,
-  "clean": 23,
-  "issues": 2755,
+  "cases": 80,
+  "clean": 26,
+  "issues": 2760,
   "rules": {
    "complete-source-unit:declaration-collision": 2,
-   "complete-source-unit:deferral": 186,
+   "complete-source-unit:deferral": 192,
    "complete-source-unit:effective-date": 1,
    "complete-source-unit:formula-output": 791,
-   "complete-source-unit:numeric-recall": 417,
+   "complete-source-unit:numeric-recall": 414,
    "complete-source-unit:schedule-n-evidence": 19,
-   "complete-source-unit:structure": 1189,
+   "complete-source-unit:structure": 1190,
    "complete-source-unit:t1170-evidence": 28,
-   "complete-source-unit:tests": 122
+   "complete-source-unit:tests": 123
   },
-  "advisory": 14
+  "advisory": 15
  },
  "allowed_regressions": {},
  "cases": {
@@ -1221,7 +1221,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 12 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 120 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 13 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted. The text prints 2 weeks, which is 14 days. A module that counts in weeks names 2 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count. Any other 2 in the text needs its own constant too.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 17 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 18 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 180 has no named scalar representation. `module.summary` is not consulted.",
@@ -1243,7 +1243,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 50 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 59 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 6 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted. The text prints 1 week, which is 7 days. A module that counts in weeks names 1 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 8 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 80 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 90 has no named scalar representation. `module.summary` is not consulted.",
@@ -1904,7 +1904,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 12 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 120 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 13 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted. The text prints 2 weeks, which is 14 days. A module that counts in weeks names 2 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count. Any other 2 in the text needs its own constant too.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 17 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 18 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 180 has no named scalar representation. `module.summary` is not consulted.",
@@ -1926,7 +1926,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 50 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 59 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 6 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted. The text prints 1 week, which is 7 days. A module that counts in weeks names 1 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 8 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 80 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 90 has no named scalar representation. `module.summary` is not consulted.",
@@ -2172,7 +2172,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 12 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 120 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 13 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted. The text prints 2 weeks, which is 14 days. A module that counts in weeks names 2 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count. Any other 2 in the text needs its own constant too.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 17 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 18 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 180 has no named scalar representation. `module.summary` is not consulted.",
@@ -2194,7 +2194,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 50 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 59 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 6 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted. The text prints 1 week, which is 7 days. A module that counts in weeks names 1 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 8 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 80 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 90 has no named scalar representation. `module.summary` is not consulted.",
@@ -2849,7 +2849,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 12 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 120 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 13 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 14 has no named scalar representation. `module.summary` is not consulted. The text prints 2 weeks, which is 14 days. A module that counts in weeks names 2 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count. Any other 2 in the text needs its own constant too.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 17 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 18 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 180 has no named scalar representation. `module.summary` is not consulted.",
@@ -2871,7 +2871,7 @@
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 50 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 59 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 6 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 7 has no named scalar representation. `module.summary` is not consulted. The text prints 1 week, which is 7 days. A module that counts in weeks names 1 in a constant whose own name says `weeks`. Its `dtype` is Count, Integer, Decimal or Float, and its `unit` is weeks or left out. A formula uses it, but never beside a name in another unit, such as `days_per_week`, and never in a rule in another unit. The name and the declared `unit` both count.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 8 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 80 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 90 has no named scalar representation. `module.summary` is not consulted.",
@@ -2955,11 +2955,10 @@
   "local-219g-proof-parenthetical-20261113": {
    "citation": "us/statute/26/219/g",
    "control": false,
-   "issues": 30,
+   "issues": 26,
    "rules": {
     "complete-source-unit:deferral": 6,
     "complete-source-unit:formula-output": 6,
-    "complete-source-unit:numeric-recall": 4,
     "complete-source-unit:structure": 10,
     "complete-source-unit:tests": 4
    },
@@ -2977,10 +2976,6 @@
     "[complete-source-unit:formula-output] Source-stated control (7) in provision (7) of us/statute/26/219/g has no principal derived/relation output (`derived` or `derived_relation`) and is not precisely deferred; parameter-only representation is invalid. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(7)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:formula-output] Source-stated control (B) in provision (2)(i)(B) of us/statute/26/219/g has no principal derived/relation output (`derived` or `derived_relation`) and is not precisely deferred; parameter-only representation is invalid. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(2)(i)(b)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:formula-output] Source-stated control (i) in provision (6)(B)(i) of us/statute/26/219/g has no principal derived/relation output (`derived` or `derived_relation`) and is not precisely deferred; parameter-only representation is invalid. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(6)(b)(i)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 135 has no named scalar representation. `module.summary` is not consulted. All 4 values of this source without a named scalar, grouped by source branch, with character (code point) offsets in source.txt. Displayed text is only a bounded locator. Not located above (4): 135, 137, 221, 911.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 137 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 221 has no named scalar representation. `module.summary` is not consulted.",
-    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 911 has no named scalar representation. `module.summary` is not consulted.",
     "[complete-source-unit:structure] Source branch (2) at provision (2) of us/statute/26/219/g is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(2)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:structure] Source branch (3) at provision (3) of us/statute/26/219/g is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(3)`; `corpus_citation_path` stays `us/statute/26/219/g`.",
     "[complete-source-unit:structure] Source branch (6) at provision (6) of us/statute/26/219/g is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `26 U.S.C. 219(g)(6)`; `corpus_citation_path` stays `us/statute/26/219/g`. Descendant `source:` citations and proof excerpts cover only the descendants, not this substantive parent. Exact parent chapeau (characters 3120:3392): `(6) Certain individuals not treated as active participants For purposes of this subsection, any individual described in any of the following subparagraphs shall not be treated as an active participant for any taxable year solely because of any participation so described:`. Attach a separate exact contiguous parent-chapeau excerpt to the source-faithful rule that implements or scopes it (use a `versions[N].formula` proof atom on the affected principal formula when applicable), or precisely defer the parent; do not invent a dummy output.",
@@ -3139,6 +3134,25 @@
    "error": null,
    "findings": []
   },
+  "local-irs-rev-proc-2021-45-page-9-page-number-20261222": {
+   "citation": "us/guidance/irs/rev-proc-2021-45/page-9",
+   "control": false,
+   "issues": 6,
+   "rules": {
+    "complete-source-unit:deferral": 4,
+    "complete-source-unit:numeric-recall": 1,
+    "complete-source-unit:structure": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[1]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[2]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[3]` identifies source branch (source unit) (`<source-unit>`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.",
+    "[complete-source-unit:numeric-recall] Authoritative corpus numeric value 0.15 has no named scalar representation. `module.summary` is not consulted. First source location of 0.15: character (code point) offsets 216:226 in source.txt, us/guidance/irs/rev-proc-2021-45/page-9 [source unit]: `... trust), and $2,800 in the case of an estate or trust. The Maximum 15-percent Rate Amount under § 1(h)(1)(C)(ii)(l) is $517,200 in the case ...`. The displayed text is only a bounded locator; copy any proof excerpt verbatim from `source.txt`.",
+    "[complete-source-unit:structure] Source branch (1) at subsection 06, paragraph 1 of us/guidance/irs/rev-proc-2021-45/page-9 is neither encoded nor precisely deferred. To cite this branch in `reason` or `source:`, write `us/guidance/irs/rev-proc-2021-45/page-9(06)(1)`; `corpus_citation_path` stays `us/guidance/irs/rev-proc-2021-45/page-9`."
+   ]
+  },
   "local-nb-schedule-20261113": {
    "citation": "ca/policy/cra/t1-2025/nb-s12-seniors-home-renovation-credit",
    "control": false,
@@ -3221,6 +3235,14 @@
    "advisory_findings": [
     "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `compensation_eligible_income_guide_consultation_required` versions[0] (`received_retirement_compensation_amounts` for 2 source gates) [source clause \"Your spouse’s social insurance number Last name and first name of your spouse on December 31, 2025 3 A 4 Retirement income transfe ... retirement income” in the instructions for line 122 in the guide.\" states 2 facts by their source words: fact 1 (amount, arrangement, compensation, received, retirement, you); fact 2 (eligible, guide, instruction, line, retirement, see). The least-supported formula path gives 1 of 2 facts its own input; no input name matches the source words of fact 2]; `retirement_income_transfer_permission_applies` versions[0] (`has_selected_spouse_at_reference_date`, `jointly_decided_retirement_income_transfer`, `retirement_transfer_birth_cutoff`, `retirement_transfer_spouse_reference_date`, `schedule_q_source_year`, `spouse_reference_date`, ... (1 omitted) for 3 source gates) [source clause \"D.Q-V (2025-12) T SCHEDULE Retirement Income Transferred to Your Spouse Q If you were born before January 1, 1961, and you had a s ... our retirement income in the calculation of your spouse’s income.\" states 3 facts by their source words: fact 1 (born, january, you); fact 2 (december, you); fact 3 (calculation, retirement, your). The least-supported formula path gives 0 of 3 facts its own input; no input name matches the source words of fact 1, fact 2, fact 3]; `schedule_q_retirement_income_transferred_line_245` versions[0] (`has_selected_spouse_at_reference_date`, `jointly_decided_retirement_income_transfer`, `retirement_income_transfer_permission_applies`, `spouse_reference_date`, `transferor_birth_date` for 3 source gates) [source clause \"D.Q-V (2025-12) T SCHEDULE Retirement Income Transferred to Your Spouse Q If you were born before January 1, 1961, and you had a s ... our retirement income in the calculation of your spouse’s income.\" states 3 facts by their source words: fact 1 (born, january, you); fact 2 (december, you); fact 3 (calculation, retirement, your). The least-supported formula path gives 0 of 3 facts its own input; no input name matches the source words of fact 1, fact 2, fact 3]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions."
    ]
+  },
+  "local-rev-proc-2026-35-page-6-tax-tables-20261222": {
+   "citation": "us/guidance/irs/rev-proc-2026-35/page-6",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
   },
   "local-schedule-n-20261113": {
    "citation": "ca/policy/revenu-quebec/tp1-2025/schedule-n-investment-expense-adjustment",
@@ -3461,6 +3483,32 @@
    "error": null,
    "findings": []
   },
+  "local-usc-26-642-b-footnote-marks-20261222": {
+   "citation": "us/statute/26/642/b",
+   "control": false,
+   "issues": 3,
+   "rules": {
+    "complete-source-unit:deferral": 2,
+    "complete-source-unit:tests": 1
+   },
+   "error": null,
+   "findings": [
+    "[complete-source-unit:deferral] `module.deferred_outputs[0]` identifies source branch (2) (`2/c`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.\nFor this rejected current-source branch, the literal citation required in `reason` is `26 U.S.C. 642(b)(2)(c)`.",
+    "[complete-source-unit:deferral] `module.deferred_outputs[1]` identifies source branch (2) (`2/c/iii`) but its deferral does not name an exact missing dependency, input, or runtime capability.\nRequired shape (adapt the output and cited dependency to the omitted branch):\nmodule:\n  deferred_outputs:\n    - output: us:statutes/26/24/c/1#ctc_qualifying_child\n      reason: Cannot be computed until the qualifying child definition cited in 26 U.S.C. 152(c) is encoded.\n`output` and `reason` are required; `blocked_by` is optional and, when present, must list exact absolute upstream RuleSpec outputs. When no external legal dependency exists, cite the exact current source branch and name its concrete source-stated missing input or runtime capability in the `reason` itself; the output path is not a source citation, and a generic claim that the branch is unavailable is invalid. When the authoritative branch is a bare `Repealed.` tombstone or a finite Louisiana `Repealed by Acts ...` session-law tombstone, cite that exact current source branch and affirmatively state the repeal in `reason`; do not invent a missing dependency or executable rule. Use the bounded form `<exact branch citation> is repealed.`, optionally adding the exact authenticated history either as `is repealed by <Acts citation>.` or as `is repealed. <Acts citation>.`, and/or adding `and supplies no operative rule`. For Louisiana delegated rates, use `no executable RuleSpec output for those <source-stated modifiers> rates is supplied in the available context`; do not repeat the dependency in that missing object or append a relative clause.\nFor this rejected current-source branch, the literal citation required in `reason` is `26 U.S.C. 642(b)(2)(c)(iii)`.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: provision (2)(C)(iii) of us/statute/26/642/b [zero]: `(iii) Years when personal exemption amount is zero (I) In general In the case of any taxable year in which the exemption amount under section 1 ... y substituting “$4,150” for “the exemption amount under section 151(d)”.`. The evaluator recognized 18 directional formula-toggle witnesses from 9 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
+   ],
+   "advisory_findings": [
+    "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `qualified_disability_trust` versions[0] (`all_year_end_beneficiaries_determined_disabled_for_some_part_of_year`, `disability_trust_described_in_section_1917_c_2_B_iv` for 2 source gates) [source clause \"(ii) Qualified disability trust For purposes of clause (i), the term “qualified disability trust” means any trust if— (I) such tru ... urity Act, 42 U.S.C. 1382c(a)(3) ) for some portion of such year.\" states 2 facts by their source words: fact 1 (act, described, disability, iv, section, security, social, subsection); fact 2 (act, beneficiarie, commissioner, determined, disabled, ii, meaning, portion). The least-supported formula path gives 2 of 2 facts its own input; the facts are matched, but the clause that owns them is ambiguous or its reviewed fact contract is not met]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions."
+   ]
+  },
+  "local-usc-26-661-imported-gate-20261222": {
+   "citation": "us/statute/26/661",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
   "local-usc-42-1396a-xx-outline-67eb657c": {
    "citation": "us/statute/42/1396a/xx",
    "control": false,
@@ -3635,6 +3683,14 @@
   },
   "local-usda-snap-fy2026-income-standards-year-label-20261217": {
    "citation": "us/guidance/usda/fns/snap-fy2026-income-eligibility-standards/page-1",
+   "control": false,
+   "issues": 0,
+   "rules": {},
+   "error": null,
+   "findings": []
+  },
+  "local-usda-snap-fy2027-cola-asset-limit-existence-20261222": {
+   "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-7",
    "control": false,
    "issues": 0,
    "rules": {},
