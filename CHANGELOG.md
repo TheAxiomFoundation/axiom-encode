@@ -1,3 +1,8 @@
+## 0.2.2509
+
+- Read each version of a plain yes-or-no rule by itself (#2846)
+- Refuse a no-rule module that defers only to another unit (#2827)
+
 ## 0.2.2508
 
 - Swap one program condition name in program-scope-sync (#2826)
