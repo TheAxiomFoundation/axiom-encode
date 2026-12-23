@@ -19,6 +19,8 @@ from decimal import Decimal
 from itertools import permutations
 from typing import Any
 
+from .actual_local_relation_evidence import row_count_rules
+
 # A heading, right above a line that holds only the number of a subsection.
 _HEADING = re.compile(r"\s*[^.:;—\n]+\n(?=\d+[A-Z]{0,2}\s*\n)")
 # A sign between two factors. A comma or "and" can stand before a sign in words.
@@ -45,11 +47,31 @@ _PREFACE = re.compile(
     re.IGNORECASE,
 )
 _ONE_PHRASE = re.compile(r"[^.,:;—]+")
-# A second amount, a condition, or a clause whose own verb says something else.
+# A second amount, a condition, another operation, or a verb of its own. None of
+# them can stand in the words for the result or for a factor.
 _MORE = re.compile(
-    r"\b(?:and|or|but|if|unless|except|when|where|who|whose|that|which)\b",
+    r"\b(?:and|or|but|if|unless|except|when|where|who|whose|that|which|not|no|never"
+    r"|cannot|may|might|can|only|as|also|after|before|until|till|since|from|during"
+    r"|within|outside|between|under|over|above|below|beyond|exceeding|by|with|without"
+    r"|to|into|than|then|plus|minus|less|lesser|including|excluding|reduced|increased"
+    r"|twice|double|triple|half|square|cube|root|sum|difference|excess"
+    r"|(?:low|high|great|small|larg|few)(?:er|est) of|(?:max|min)imum of"
+    r"|least|most)\b",
     re.IGNORECASE,
 )
+_ROUNDS = re.compile(r"\b(?:nearest|round\w*|whole|multiples?)\b", re.IGNORECASE)
+# Words for the result that need not be in the name of its rule: the provision
+# that gives it, and whose it is or for how long.
+_UNDER = re.compile(
+    rf" under (?:sub)?(?:section|part|paragraph|clause) (?:{_LABEL})(?: (?:{_LABEL}))*\b",
+    re.IGNORECASE,
+)
+_WHOSE = re.compile(
+    r" (?:for|of|in) (?:the|an?|this|that|each|any) (?:(?:tax|income) )?"
+    r"(?:year|period|season|person(?:['’]s family)?|family)\b",
+    re.IGNORECASE,
+)
+_MUST = re.compile(r" (?:must|shall|will)$", re.IGNORECASE)
 _NUMBER = re.compile(r"[$£€]? ?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?) ?(%?)")
 _PHRASE = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*")
 # Words of a phrase that say nothing about the factor.
@@ -71,8 +93,15 @@ def _words(text: str) -> frozenset[str]:
     )
 
 
-def _printed_product(clause: str) -> _Product | None:
-    """Read the product, or nothing if the clause says anything else."""
+def _operates(text: str) -> bool:
+    """Whether words name an operation, as in "income less the offset"."""
+    from . import source_completeness as sc
+
+    return bool(sc._formula_operation_kinds(text) or sc._UNREAD_OPERATION.search(text))
+
+
+def _printed_product(clause: str) -> tuple[frozenset[str], _Product] | None:
+    """Read the words for the result and the product, if the clause says no more."""
     from . import source_completeness as sc
 
     # A publisher's page can hold invisible marks, as between "(1)" and "(b)".
@@ -86,14 +115,15 @@ def _printed_product(clause: str) -> _Product | None:
         return None
     head, *signed = _SIGN.split(text[:-1].rstrip())
     result, *first = _IS.split(head)
-    result = result[_PREFACE.match(result).end() :]
+    result = _UNDER.sub("", result[_PREFACE.match(result).end() :])
+    result = _MUST.sub("", _WHOSE.sub("", result))
     if (
         not signed
         or len(first) != 1
         or not _ONE_PHRASE.fullmatch(result)
+        or _ROUNDS.search(result)
         or _MORE.search(result)
-        or sc._formula_operation_kinds(heading + result)
-        or sc._UNREAD_OPERATION.search(heading + result)
+        or _operates(heading + result)
     ):
         return None
     phrases, times, over = [], Counter(), Counter()
@@ -103,11 +133,17 @@ def _printed_product(clause: str) -> _Product | None:
         if number := _NUMBER.fullmatch(factor):
             value = Decimal(number[1].replace(",", ""))
             (over if divides else times)[value / 100 if number[2] else value] += 1
-        elif not divides and _PHRASE.fullmatch(factor) and (words := _words(factor)):
+        elif (
+            not divides
+            and _PHRASE.fullmatch(factor)
+            and not _MORE.search(factor)
+            and not _operates(factor)
+            and (words := _words(factor))
+        ):
             phrases.append(words)
         else:
             return None
-    return phrases, times, over
+    return _words(result) - {"amount"}, (phrases, times, over)
 
 
 def _formula_product(formula: Any, numbers: Mapping[str, Decimal]) -> _Product | None:
@@ -115,7 +151,8 @@ def _formula_product(formula: Any, numbers: Mapping[str, Decimal]) -> _Product |
     from . import source_completeness as sc
 
     try:
-        pending = [(ast.parse(f"({formula})", mode="eval").body, False)]
+        # The line break ends a comment.
+        pending = [(ast.parse(f"({formula}\n)", mode="eval").body, False)]
     except (SyntaxError, ValueError):
         return None
     names, times, over = [], Counter(), Counter()
@@ -165,6 +202,28 @@ def _each_is_named(phrases: list[frozenset[str]], names: list[str]) -> bool:
     )
 
 
+def _reads_rows(names: list[str], rules: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether a factor that is no count of rows can read one, or related rows.
+
+    Every version and every half of an ``if`` counts, whether or not a case
+    reaches it.
+    """
+    texts = {rule["name"]: str(rule.get("versions")) for rule in rules}
+    counts = row_count_rules({"rules": list(rules)})
+    rows = counts | {
+        rule["name"] for rule in rules if "relation" in str(rule.get("kind"))
+    }
+    pending, seen = [name for name in names if name not in counts], set()
+    while pending:
+        name = pending.pop()
+        if name in rows:
+            return True
+        if name in texts and name not in seen:
+            seen.add(name)
+            pending += re.findall(r"\w+", texts[name])
+    return False
+
+
 def row_count_advice(
     names: Iterable[str], rules: Mapping[str, Mapping[str, Any]]
 ) -> str:
@@ -182,25 +241,30 @@ def row_count_advice(
         "named commit can show such a number, in a file without imports and in one "
         "shape. The number is a rule of its own, exactly `count_where(<relation>, "
         "<rule>)`. The rule for the amount is, in every version, the product that the "
-        "source prints and nothing more, without `rounding`. The name of each factor "
-        "has all the words that the source prints for it. A case of the same period has "
+        "source prints and nothing more, without `rounding`. The name of that rule has "
+        "the words that the source prints for the result, and the name of each factor "
+        "has all the words that the source prints for it. No other factor can read "
+        "related rows, not even in a part that no case reaches. A case of the same period has "
         "a row that isn't counted. A clause that says more than one product stays "
         "refused."
     )
 
 
 def is_printed_product(
-    clause: str, rule: Mapping[str, Any], rules: Iterable[Mapping[str, Any]]
+    clause: str, rule: Mapping[str, Any], rules: list[Mapping[str, Any]]
 ) -> bool:
     """Whether a rule is, in every version, the product that the clause prints.
 
     A rule among ``rules`` that is always one of the printed numbers stands for
-    that number. Any other factor must bear the words that the clause prints.
+    that number. The rule and any other factor must bear the words that the clause
+    prints for them, and no factor but a count itself may read related rows.
     """
     printed = _printed_product(clause)
     if printed is None or rule.get("rounding") is not None:
         return False
-    phrases, times, over = printed
+    result, (phrases, times, over) = printed
+    if not result or not result <= _words(str(rule.get("name"))):
+        return False
     numbers = _fixed_numbers(rules, times + over)
     for version in rule.get("versions") or [{}]:
         formula = _formula_product(version.get("formula"), numbers)
@@ -208,6 +272,7 @@ def is_printed_product(
             formula is None
             or formula[1:] != (times, over)
             or not _each_is_named(phrases, formula[0])
+            or _reads_rows(formula[0], rules)
         ):
             return False
     return True

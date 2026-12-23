@@ -869,13 +869,17 @@ record of the same case. All of this must hold:
 - The clause names its result, prints one product, ends with a full stop and says
   nothing more: "The credit for a year is calculated using the formula: yearly
   amount × days ÷ 365." The signs can also be words, such as "multiplied by" and
-  "divided by". A factor in words can't be a divisor. A heading above the number of
+  "divided by". A factor in words can't be a divisor. The words for the result and
+  for a factor hold no condition and no operation, such as "only", "after" or
+  "less", and those for the result no rounding. A heading above the number of
   a subsection, each on a line of its own, isn't part of the clause.
 - The rule for the amount is that product in every version, without `rounding`.
-  It has the same numbers. Each other factor has a name with all the words that
+  Its name has the words for the result, apart from "amount", "for the year", "of a
+  person" and the like: `yearly_share` for "the share for the year". It has the same numbers. Each other factor has a name with all the words that
   the clause prints for it, in the singular or the plural: `full_yearly_amount`
   for "yearly amount", `counted_days` for "days".
-- No other factor reads the number of rows.
+- No other factor can read the number of rows or the rows themselves, in any version
+  and in any part of its formula, whether or not a case reaches it.
 - With the recorded number, the formula gives the amount that the engine gave.
 
 The rest is as in any other file: the case must assert the amount and each other

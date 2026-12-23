@@ -434,6 +434,8 @@ def test_a_count_of_picked_rows_is_eligible_for_a_record():
     assert local_relation_snapshot_eligible(module())
     folded = module(count="count_where(\n  day_of_person,\n  day_counted\n)\n")
     assert row_count_rules(folded) == {"counted_days"}
+    noted = module(count="count_where(day_of_person, day_counted)  # each day")
+    assert row_count_rules(noted) == {"counted_days"}
 
 
 @pytest.mark.parametrize(
@@ -512,7 +514,8 @@ RULES = [
 def is_product(clause, *formulas, **keys):
     """Whether a rule with these versions is the product that the clause prints."""
     versions = [{"formula": formula} for formula in formulas]
-    return is_printed_product(clause, {"versions": versions, **keys}, RULES)
+    rule = {"name": "yearly_share", "versions": versions, **keys}
+    return is_printed_product(clause, rule, RULES)
 
 
 @pytest.mark.parametrize(
@@ -526,6 +529,7 @@ def is_product(clause, *formulas, **keys):
         "yearly_amount\n  * counted_days\n  / year_days",
         "full_yearly_amount * number_of_counted_days / year_days",
         "yearly_amount * counted_day_total / year_days",
+        "yearly_amount * counted_days / year_days  # as printed",
     ],
 )
 def test_the_printed_product_is_recognised(formula):
@@ -658,6 +662,21 @@ def test_the_words_before_the_product_name_its_result(opening):
         "The share is income - offset + @",
         "The share is A x @",
         "The share is the $@",
+        # A name for the result that says more than the name of the rule.
+        "The share to the nearest dollar is @",
+        "The share in a leap year is @",
+        "The share as well as the bonus is @",
+        "The share only during summer is @",
+        "The share for a person living abroad is @",
+        "The share for the first year is @",
+        "The square of the share is @",
+        "The share cannot be @",
+        "The share may not be @",
+        "The share until July is @",
+        "The share after the third day is @",
+        "The maximum share is @",
+        "The bonus is @",
+        "The amount is @",
         # Anything after it.
         "The share is @, reduced by the offset",
         "The share is @, but not above the yearly limit",
@@ -728,10 +747,51 @@ def test_a_product_in_signs_or_words_is_read(product, formula):
         ("counted days × days", "counted_days * yearly_amount"),
         ("50% × counted days", "50 * counted_days"),
         ("5 days × counted days", "days_5 * counted_days"),
+        # An operation in the words for a factor: the product binds first.
+        ("income less offset × days", "income_less_offset * counted_days"),
+        ("income after offset × days", "income_after_offset * counted_days"),
+        ("income and offset × days", "income_and_offset * counted_days"),
+        ("income net of offset × days", "income_net_of_offset * counted_days"),
+        ("lesser of income × days", "lesser_of_income * counted_days"),
+        ("lower of income × days", "lower_of_income * counted_days"),
+        ("income minus offset × days", "income_minus_offset * counted_days"),
     ],
 )
 def test_a_factor_that_is_not_understood_closes_the_product(product, formula):
     assert not is_product(f"The share is {product}.", formula)
+
+
+def test_a_name_with_more_words_than_the_rule_closes_the_clause():
+    """The words for the result count even if they are in the name of the rule."""
+    for result, name, same in (
+        ("maximum share", "maximum_share", True),
+        ("share to the nearest dollar", "share_to_nearest_dollar", False),
+        ("rounded share", "rounded_share", False),
+        ("share only in summer", "share_only_in_summer", False),
+        ("income less offset", "income_less_offset", False),
+    ):
+        assert is_product(f"The {result} is {PRODUCT}.", PLAIN, name=name) is same
+
+
+@pytest.mark.parametrize(
+    ("formulas", "same"),
+    [
+        (["income"], True),
+        (["if income > 9000: income * counted_days else: income"], False),
+        (["income", "income * counted_days"], False),
+        (["income + len(day_of_person)"], False),
+        (["income + bonus"], False),
+    ],
+)
+def test_no_other_factor_can_read_the_rows_in_any_part(formulas, same):
+    payload = module()
+    bonus = rule("bonus", "Person", "Money", "counted_days", "definition", DEFINITION)
+    due = rule("yearly_amount_due", "Person", "Money", "", "definition", DEFINITION)
+    due["versions"] = [{"formula": formula} for formula in formulas]
+    share = the(payload, "yearly_share")
+    share["versions"] = [{"formula": "yearly_amount_due * counted_days / year_days"}]
+    rules = [*payload["rules"], bonus, due]
+    assert is_printed_product(SHARE, share, rules) is same
 
 
 def test_a_product_of_many_factors_is_not_compared():
@@ -826,6 +886,36 @@ def test_the_engine_named_or_not_decides(ci, monkeypatch):
     assert readers == [(False, False), (True, False)]
     counts = [counts.get("counted_days") for counts in seen]
     assert counts == [*((sum(days), len(days)) for _yearly, days in ROWS), None, None]
+
+
+def test_comments_in_the_formulas_pass(ci):
+    payload = module(
+        share="yearly_amount * counted_days / year_days  # as printed",
+        count="count_where(day_of_person, day_counted)  # each day",
+    )
+    assert ci(payload, cases()) == (set(), [])
+
+
+@pytest.mark.parametrize(
+    ("result", "factor"),
+    [
+        ("share to the nearest dollar", "yearly amount"),
+        ("share in a leap year", "yearly amount"),
+        ("share as well as the bonus", "yearly amount"),
+        ("share", "yearly amount less yearly offset"),
+    ],
+)
+def test_words_that_say_more_keep_the_clause_refused(ci, result, factor):
+    clause = f"The {result} is {factor} × counted days ÷ 365."
+    payload = module(clause=clause)
+    test_cases = cases()
+    if "less" in factor:
+        text = yaml.safe_dump([payload, test_cases], width=9999)
+        text = text.replace("yearly_amount", "yearly_amount_less_yearly_offset")
+        payload, test_cases = yaml.safe_load(text)
+    checks, failed = ci(payload, test_cases, f"{clause} {DEFINITION}")
+    assert failed == []
+    assert FORMULA_CHECK in checks
 
 
 def test_a_count_as_drafts_write_it_passes(ci):
@@ -980,6 +1070,21 @@ def the_count_again_in_another_factor():
     return payload, test_cases
 
 
+def the_count_again_where_no_case_reaches():
+    payload = module(share="yearly_amount_due * counted_days / year_days")
+    formula = (
+        "if yearly_amount > 9000: yearly_amount * counted_days else: yearly_amount"
+    )
+    due = rule(
+        "yearly_amount_due", "Person", "Money", formula, "definition", DEFINITION
+    )
+    payload["rules"].append(due | {"unit": "CAD"})
+    test_cases = cases()
+    for case, (yearly, _days) in zip(test_cases, ROWS):
+        case["output"][f"{MODULE}#yearly_amount_due"] = yearly
+    return payload, test_cases
+
+
 def the_number_of_other_days():
     payload = module(share="yearly_amount * windy_days / year_days")
     payload["inputs"].append(
@@ -1052,6 +1157,7 @@ WRONG = {
     "the whole amount from the next year on": the_whole_amount_from_the_next_year_on,
     "every day in the tested year": every_day_in_the_tested_year,
     "the count again in another factor": the_count_again_in_another_factor,
+    "the count again where no case reaches": the_count_again_where_no_case_reaches,
     "the number of other days": the_number_of_other_days,
 }
 

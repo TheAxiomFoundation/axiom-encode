@@ -14,6 +14,7 @@ from typing import Any, Iterable
 _MAX_COEFFICIENT = (1 << 96) - 1
 _ROW_COUNT = re.compile(
     r"count_where\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)"
+    r"(?:\s*#[^\n]*)?"
 )
 
 
