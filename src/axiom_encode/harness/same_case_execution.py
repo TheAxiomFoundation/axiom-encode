@@ -801,6 +801,21 @@ def _no_record(why: list[str] | None, reason: str) -> None:
         why.append(reason)
 
 
+def _form_engine_commit(capture: ExecutionCapture) -> str | None:
+    """The one engine commit whose answers the check of this printed form reads."""
+    from . import child_credit_execution, retirement_transfer_execution
+    from .scoped_execution import adapter
+
+    selected = adapter(capture)
+    if selected is not None:
+        return selected[0].ENGINE_PIN
+    if getattr(capture, "_child_credit_seed", None) is not None:
+        return child_credit_execution._PROFILE_PIN
+    if getattr(capture, "_retirement_transfer_seed", None) is not None:
+        return retirement_transfer_execution._PROFILE_PIN
+    return None
+
+
 def engine_record_status(
     capture: ExecutionCapture | None, reason: str | None
 ) -> dict[str, Any]:
@@ -812,9 +827,13 @@ def engine_record_status(
     recorded = 0
     if capture is not None:
         if not capture.records:
+            commit = _form_engine_commit(capture)
             reason = (
                 "the module did not compile, a test case failed, or no answer of "
                 "the engine is in a form that is recorded"
+                if commit is None or commit == capture.engine_pin
+                else "the check of this printed form reads only the answers of "
+                f"engine commit {commit}"
             )
         elif not capture.handed_cases:
             reason = (

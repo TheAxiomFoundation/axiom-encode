@@ -812,6 +812,35 @@ def test_the_count_follows_what_the_checks_received(local, tmp_path):
     assert status(capture, "")["cases_with_record"] == 0
 
 
+@pytest.mark.parametrize(
+    "form", ["_capital_gift", "_investment_adjustment", "child", "retirement"]
+)
+def test_a_form_that_reads_one_engine_commit_only_names_it(tmp_path, form):
+    from axiom_encode.harness import scoped_execution
+    from axiom_encode.harness.child_credit_execution import _PROFILE_PIN
+
+    def status(commit):
+        capture = execution.ExecutionCapture(
+            tmp_path, tmp_path, "ca/x.yaml", (), tmp_path / "e", "", commit, 0.0, ""
+        )
+        if form.startswith("_"):
+            setattr(capture, form + "_owned", True)
+            assert scoped_execution.adapter(capture)[1] == form
+        else:
+            seed = {
+                "child": "_child_credit_seed",
+                "retirement": "_retirement_transfer_seed",
+            }[form]
+            setattr(capture, seed, object())
+        return execution.engine_record_status(capture, "")["reason"]
+
+    assert status(OTHER_COMMIT) == (
+        "the check of this printed form reads only the answers of engine commit "
+        f"{_PROFILE_PIN}"
+    )
+    assert "did not compile" in status(_PROFILE_PIN)
+
+
 def test_the_pipeline_keeps_the_reason_without_its_temporary_path(
     tmp_path, monkeypatch
 ):
