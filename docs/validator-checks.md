@@ -770,13 +770,22 @@ Known limits of the rule:
   only date form. Tracked in
   [#2790](https://github.com/TheAxiomFoundation/axiom-encode/issues/2790).
 
-One form of a year in the unit text is not read (`_SECTION_NUMBER_YEAR`): a
-section number, which is `section`, the number, then a letter label without a
+Three forms of a year in the unit text are not read, because the whole citation
+proves a section number. The first (`_SECTION_NUMBER_YEAR`) is a single section
+number, which is `section`, the number, then a letter label without a
 space in front (`section 2015(d)`, `section 2020(aa)`), `of this title`, or
-`of the <Name> Act`, with no blank line between the parts. `section 2015`
-alone, `section 2015 (as amended)`, `section 2024(FY)`, `this section 2015(d)`
-and `sections 2014 and 2015` stay years, and in a metadata note every year
-counts. A text that labels a yearly table in the same form (`SNAP section
+`of the <Name> Act`, with no blank line between the parts. The second
+(`_SECTION_LIST`) is a list that `of this title` or `of the ... Act` closes
+(`sections 2015, 2025(e)(1), and section 2012(m)(4) of this title`): a number
+with a letter label or its own word `section` is a section, and a bare one only
+after `sections` when every bare number has four digits; before `the Act`
+without a name one member needs a letter label. The third
+(`_US_CODE_NUMBER_YEAR`) is a U.S. Code number before a letter label, `et seq.`
+or the end of the citation (`7 U.S.C. 2014(d)`, `(7 U.S.C. 2029)`). `section
+2015` alone, `section 2015 (as amended)`, `section 2024(FY)`, `this section
+2015(d)`, `sections 2015 and 2016` without a close, `section 5, 2026 and
+section 6 of this title`, `7 U.S.C. 2015, 2020 edition` and `Form 2024` stay
+years, and in a metadata note every year counts. A text that labels a yearly table in the same form (`SNAP section
 2026(a) rates`) is read as a section number.
 
 Run the tests of this rule with

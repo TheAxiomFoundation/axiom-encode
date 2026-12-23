@@ -752,11 +752,85 @@ _SECTION_NUMBER_YEAR = re.compile(
 )
 
 
+# The same number inside a whole list of sections that "of this title" or "of
+# the ... Act" closes ("sections 2015, 2025(e)(1), and section 2012(m)(4) of
+# this title"), and in a U.S. Code citation that a paragraph letter, "et seq."
+# or the end of the citation follows ("7 U.S.C. 2014(d)", "(7 U.S.C. 2029)").
+# "(d)" or "(aa)": the label of a subsection, as in the single form above.
+_LETTER_LABEL = r"\((?P<letter>[a-z])(?P=letter)?\)"
+_LISTED_PARAGRAPHS = r"(?:\([A-Za-z0-9]{1,5}\))*"
+_LISTED_SECTION = (
+    r"[1-9]\d{0,4}[a-z]{0,2}(?:-\d{1,3}[a-z]?)?(?![\w-])" + _LISTED_PARAGRAPHS
+)
+_LIST_JOINER = (
+    rf"(?:,{_SPACE}(?:(?:and|or){_SPACE})?|{_SPACE}(?:and|or){_SPACE})"
+    rf"(?:[Ss]ections?{_SPACE})?"
+)
+_SECTION_LIST = re.compile(
+    r"(?<![\w-])(?<!\b(?i:these)\s)(?<!\b(?i:those)\s)(?<!\b(?i:this)\s)"
+    rf"(?P<list>[Ss]ections?{_SPACE}{_LISTED_SECTION}"
+    rf"(?:{_LIST_JOINER}{_LISTED_SECTION})+)"
+    rf"{_SPACE}of{_SPACE}(?:this{_SPACE}title\b|the{_SPACE}"
+    rf"(?P<name>[A-Z][\w'\u2019-]*,?{_SPACE}"
+    rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*),?{_SPACE}){{0,8}}?)?(?P<act>Act)\b)"
+)
+_LIST_MEMBER = re.compile(
+    rf"(?:(?P<word>[Ss]ections?){_SPACE})?(?P<number>[1-9]\d{{0,4}})"
+    r"(?P<suffix>[a-z]{0,2}(?:-\d{1,3}[a-z]?)?)(?![\w-])"
+    rf"(?P<paragraphs>{_LISTED_PARAGRAPHS})"
+)
+_US_CODE_NUMBER_YEAR = re.compile(
+    rf"(?<![\w.$-])\d{{1,2}}{_SPACE}U\.?\s?S\.?\s?C\.?(?:\s?A\.?)?{_SPACE}"
+    r"(?:§{1,2}\s*)?(?P<year>(?:19|20)\d{2})"
+    rf"(?={_LETTER_LABEL}|[).;](?!\d)|{_SPACE}et{_SPACE}seq)"
+)
+
+
+def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
+    """The year-shaped section numbers of each closed list of sections.
+
+    A number with a paragraph letter, or with its own word "section", is a
+    section. A bare one is a section only after the plural "sections" and when
+    every bare number of the list has four digits: "section 5, 2026 and section
+    6 of this title" and "sections 5 and 6, 2026, and section 7 of this title"
+    keep their year. Before "the Act" without a name, a number without a
+    paragraph letter also needs another member that has one.
+    """
+
+    for found in _SECTION_LIST.finditer(text):
+        start = found.start("list")
+        members = list(_LIST_MEMBER.finditer(found["list"]))
+        closed = (
+            found["act"] is None
+            or found["name"] is not None
+            or any(re.match(_LETTER_LABEL, member["paragraphs"]) for member in members)
+        )
+        bare_is_section = members[0]["word"].lower() == "sections" and all(
+            len(member["number"]) == 4
+            for member in members
+            if not member["paragraphs"] and not member["suffix"]
+        )
+        for member in members:
+            if re.fullmatch(r"(?:19|20)\d{2}", member["number"]) and (
+                re.match(_LETTER_LABEL, member["paragraphs"])
+                or (
+                    closed
+                    and not member["paragraphs"]
+                    and ((member["word"] or "").lower() == "section" or bare_is_section)
+                )
+            ):
+                yield start + member.start("number"), start + member.end("number")
+
+
 def _without_section_numbers(text: str) -> str:
     """``text`` with each year that is a section number blanked."""
 
-    spans = [match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)]
-    for start, end in reversed(spans):
+    spans = {
+        *(match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)),
+        *(match.span("year") for match in _US_CODE_NUMBER_YEAR.finditer(text)),
+        *_listed_section_years(text),
+    }
+    for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
     return text
 
