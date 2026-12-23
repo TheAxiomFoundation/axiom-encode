@@ -407,10 +407,10 @@ The second way needs all of this:
 - A rule for that formula gives what the formula prints. The check works the
   printed formula out with the amounts of each case, and the rule must give that
   value, or zero. Where a case gives more than zero, the check then tries other
-  yes/no answers and other amounts, one amount at a time: very small, very large,
-  a little more, and just above each number that the rule reads. When an amount
-  of the formula changes, zero only counts where the printed formula gives no
-  more than zero. A rule is worked out at most 2,000 times.
+  yes/no answers and other amounts, one amount at a time: 1, a billion, and just
+  above each number that the rule reads. When an amount of the formula changes,
+  zero only counts where the printed formula gives no more than zero. A rule is
+  worked out at most 2,000 times.
 - The name of each amount holds the words of its operand, and not those of a
   longer one. The item is an input, or an import from section X. An operand that
   the section sets at a number is a constant with that number.
@@ -908,8 +908,9 @@ its references to other provisions. The number recall already leaves marked
 numbers out. The checks below read the same marks. A row without marks, and
 every other jurisdiction, is read as before. In a marked row a formula can
 satisfy more clauses than before and none fewer, but each result that a test case
-asserts still counts for one clause only. So a finding can disappear, and it can
-also move to another clause of the row.
+asserts still counts for one clause only, except in
+[a list with an item from another section](#an-item-that-another-section-works-out).
+So a finding can disappear, and it can also move to another clause of the row.
 
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
