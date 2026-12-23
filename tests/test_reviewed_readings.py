@@ -1230,6 +1230,33 @@ def test_a_fixed_fact_with_no_last_date(monkeypatch):
     assert "within 2020-01-01 to any later date" in found
 
 
+def test_a_fixed_fact_settles_only_the_clause_of_its_entry(monkeypatch):
+    """Clause (b) says the same as clause (a). It needs an entry of its own."""
+    text = f"(a) {FIXED}.\n\n(b) {FIXED}."
+    payload = nested(
+        ("award", "stated_award", "(a)", FIXED), ("grant", "stated_award", "(b)", FIXED)
+    )
+    cases = one_case(award=4150, grant=4150)
+    rows = [json.dumps(entry(text, FIXED))]
+    rows.append(
+        json.dumps(json.loads(rows[0]) | dict(physical_start=text.rindex("If")))
+    )
+    for count, asks in ((1, True), (2, False)):
+        monkeypatch.setattr(
+            rr, "load", lambda count=count: rr.parse("\n".join(rows[:count]))
+        )
+        found = sc.analyze_complete_source_unit(
+            json.dumps(payload),
+            text,
+            corpus_citation_path=CITE,
+            test_cases=cases,
+            extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+            extract_named_scalars=vp.extract_named_scalar_occurrences,
+            numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        ).issues
+        assert asks_for_a_pair(found) is asks
+
+
 HEADED = (
     "Years when base amount is zero In the case of any year in which the base amount is"
     " zero, the award is $4,150"
