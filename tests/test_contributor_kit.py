@@ -23,6 +23,13 @@ from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 VERSION = "0.2.2435"
+FLOOR = kit.CONTRIBUTOR_RUNTIME_FLOOR
+
+
+@pytest.fixture(autouse=True)
+def _floor_at_test_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fixtures install runtime VERSION; the floor tests set their own.
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", VERSION)
 OWNER = {"machine": "main-1", "person": "owner"}
 HELPER = {"machine": "contrib-1", "person": "helper"}
 
@@ -512,7 +519,7 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
     ("change", "message"),
     [
         ({"checkout_version": "0.2.2436"}, "pull main"),
-        ({"signing_version": "0.2.2436"}, "not the current signing version"),
+        ({"signing_version": "0.2.2434"}, "newer than the signing version"),
         ({"signing_version": None}, "signing version cannot be read"),
         ({"environ": {"OPENAI_API_KEY": "x"}}, "OPENAI_API_KEY"),
         (
@@ -574,6 +581,87 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
 def test_preflight_refuses(tmp_path: Path, change: dict, message: str | None) -> None:
     problems, report = kit.preflight(make_cfg(tmp_path), probe(**change))
     assert any(message in p for p in problems), problems
+
+
+def install(tmp_path: Path, version: str) -> Path:
+    prefix = tmp_path / "opt" / f"axiom-verification-{version}"
+    prefix.mkdir(parents=True, exist_ok=True)
+    return prefix
+
+
+def test_preflight_accepts_a_runtime_between_the_floor_and_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2440")
+    main = probe(checkout_version="0.2.2450", signing_version="0.2.2450")
+    for version in ("0.2.2440", "0.2.2445", "0.2.2450"):
+        cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
+        problems, report = kit.preflight(cfg, main)
+        assert problems == [], (version, problems)
+        assert report["runtime_version"] == version
+        assert report["runtime_floor"] == "0.2.2440"
+        assert report["signing_version"] == "0.2.2450"
+
+
+@pytest.mark.parametrize(
+    ("version", "message"),
+    [
+        ("0.2.2439", "older than the contributor runtime floor 0.2.2440"),
+        ("0.2.2400", "older than the contributor runtime floor 0.2.2440"),
+        ("0.2.2451", "newer than the signing version 0.2.2450"),
+        ("0.3.0", "newer than the signing version 0.2.2450"),
+    ],
+)
+def test_preflight_refuses_a_runtime_outside_the_floor_and_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, message: str
+) -> None:
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2440")
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
+    problems, _ = kit.preflight(
+        cfg, probe(checkout_version="0.2.2450", signing_version="0.2.2450")
+    )
+    assert any(message in p for p in problems), problems
+
+
+def test_the_floor_compares_versions_as_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As strings "0.2.10000" < "0.2.9999"; as versions it is newer.
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.9999")
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.10000"))
+    problems, _ = kit.preflight(
+        cfg, probe(checkout_version="0.2.10000", signing_version="0.2.10000")
+    )
+    assert problems == []
+
+
+def test_the_declared_floor_is_a_released_version_of_main() -> None:
+    from axiom_encode import __version__
+
+    floor = kit.version_tuple(FLOOR)
+    assert kit.version_tuple(kit.MINIMUM_RUNTIME_VERSION) <= floor
+    assert floor <= kit.version_tuple(__version__)
+
+
+def test_a_claim_records_the_runtime_version_not_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    class Queue:
+        def claim(self, **kwargs):
+            seen.append(kwargs["encoder_version"])
+            return []
+
+        def preview_claim(self, **kwargs):
+            seen.append(kwargs["encoder_version"])
+            return []
+
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.2433"))
+    worker = kit.Kit(cfg, Queue())
+    worker.claim(1, ["income_tax-us-pa"])
+    worker.claim(1, ["income_tax-us-pa"], dry_run=True)
+    assert seen == ["0.2.2433", "0.2.2433"]
 
 
 def test_preflight_refuses_an_old_runtime_and_a_missing_login(tmp_path: Path) -> None:

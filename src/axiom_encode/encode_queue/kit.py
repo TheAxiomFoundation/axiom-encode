@@ -79,8 +79,17 @@ ENV_CONFIG = "AXIOM_ENCODE_CONTRIBUTOR_CONFIG"
 RUN_SCHEMA = "axiom-encode/contributor-run/v1"
 BUNDLE_SCHEMA = "axiom-encode/contributor-results-bundle/v1"
 # Below this the runtime lacks fixes the first worklists need (PR 2486,
-# numeric-only values). The main rule is stricter: runtime == this checkout.
+# numeric-only values).
 MINIMUM_RUNTIME_VERSION = "0.2.2429"
+# The oldest runtime a contributor run may use. Preflight accepts a runtime R
+# with CONTRIBUTOR_RUNTIME_FLOOR <= R <= the signing version (main's latest
+# bump), so a version bump on main does not force a new install. Landing does
+# not depend on R: the signing run validates and signs the candidate files with
+# main's encoder. Raise the floor, in the pull request that needs it, when a
+# change must reach contributors before their next run: a validator or gate
+# false-positive fix (a refusal under one_attempt blocks the unit), a tightened
+# gate, a prompt fix or a security fix. Never above the signing version.
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2507"
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
 # The names the live runner refuses (values are never read).
 _FORBIDDEN_PREFIXES = ("ANTHROPIC_", "OPENAI_", "R2_", "AWS_", "CLOUDFLARE_")
@@ -271,6 +280,18 @@ def version_tuple(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 
 
+def runtime_version(cfg: KitConfig) -> str:
+    """The version of the configured runtime, from its folder name."""
+
+    match = RUNTIME_RX.fullmatch(cfg.runtime_prefix.name)
+    if match is None:
+        raise KitError(
+            f"runtime_prefix {cfg.runtime_prefix} is not an "
+            "/opt/axiom-verification-<version> folder"
+        )
+    return match.group(1)
+
+
 def forbidden_env_names(environ: dict[str, str] | os._Environ) -> list[str]:
     """Names of API key, provider, R2 and Supabase variables. Values unread."""
 
@@ -418,14 +439,22 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         "src/axiom_encode/__init__.py at the fetched origin/main (the version of "
         "main's latest bump commit)"
     )
+    report["runtime_floor"] = CONTRIBUTOR_RUNTIME_FLOOR
     if runtime and signing is None:
         problems.append("the signing version cannot be read: fetch origin main")
-    elif runtime and cfg.runtime_prefix.is_dir() and runtime != signing:
-        problems.append(
-            f"installed runtime {runtime} is not the current signing version "
-            f"{signing}; install the runtime of main "
-            "(docs/contributor-encode-queue.md)"
-        )
+    elif runtime and cfg.runtime_prefix.is_dir():
+        if version_tuple(runtime) < version_tuple(CONTRIBUTOR_RUNTIME_FLOOR):
+            problems.append(
+                f"installed runtime {runtime} is older than the contributor "
+                f"runtime floor {CONTRIBUTOR_RUNTIME_FLOOR}; install the runtime "
+                f"of main, {signing} (docs/contributor-encode-queue.md)"
+            )
+        elif version_tuple(runtime) > version_tuple(signing):
+            problems.append(
+                f"installed runtime {runtime} is newer than the signing version "
+                f"{signing}: no version bump on main covers it; install the "
+                "runtime of main (docs/contributor-encode-queue.md)"
+            )
     if signing and probe.checkout_version != signing:
         problems.append(
             f"this axiom-encode checkout is {probe.checkout_version}, main is "
@@ -1049,13 +1078,14 @@ class Kit:
     def claim(
         self, batch: int, packages: list[str], *, dry_run: bool = False
     ) -> list[dict[str, Any]]:
-        from axiom_encode import __version__
-
+        # The runtime runs the encode, so a claim records its version, which
+        # may be older than this checkout (CONTRIBUTOR_RUNTIME_FLOOR).
+        encoder_version = runtime_version(self.cfg)
         if dry_run:
             # Read only: the units a claim would give, with no claim commit.
             return self.queue.preview_claim(
                 **self.owner,
-                encoder_version=__version__,
+                encoder_version=encoder_version,
                 count=self.cfg.batch_size,
                 packages=packages,
                 lease_seconds=self.cfg.lease_seconds,
@@ -1068,7 +1098,7 @@ class Kit:
             request = f"{self.cfg.machine}-{self.stamp}-b{batch:03d}-{index:02d}"
             claimed += self.queue.claim(
                 **self.owner,
-                encoder_version=__version__,
+                encoder_version=encoder_version,
                 count=want,
                 package=package,
                 lease_seconds=self.cfg.lease_seconds,
