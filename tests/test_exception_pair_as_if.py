@@ -10,6 +10,7 @@ Security Regulations 2018; the clause numbers in it are made up. So are all othe
 provisions, modules and cases, except where a test names the law.
 """
 
+import re
 import time
 
 import pytest
@@ -40,12 +41,21 @@ RATES = {"wind_test_3_rate": 70, "wind_test_1_rate": 40, "usual_rate": 40}
 FEE = "if lone_flyer: wind_test_3_rate\nelse: wind_test_1_rate"
 
 
-def check(source, rules, cases, citation="nz/regulation/kites/section/4", quotes=None):
+def check(
+    source,
+    rules,
+    cases,
+    citation="nz/regulation/kites/section/4",
+    quotes=None,
+    dtypes=None,
+    rows=False,
+):
     """The finding about conditions of the source that lack a pair of cases.
 
     ``rules`` maps a name to its formula, or to the formulas of several start dates. A
     case is its inputs and its outputs. ``quotes`` maps a rule to what it quotes, with
-    the citation if that is another one; the other rules quote the whole source.
+    the citation if that is another one; the other rules quote the whole source. With
+    ``rows`` the cases are written as table rows.
     """
 
     def dtype(value):
@@ -55,6 +65,15 @@ def check(source, rules, cases, citation="nz/regulation/kites/section/4", quotes
     module = citation.replace("/", ":", 1).replace("regulation", "regulations") + "#"
     inputs = {name: value for given, _ in cases for name, value in given.items()}
     outputs = {name: value for _, given in cases for name, value in given.items()}
+
+    def case(number, given, results):
+        given = {f"{module}input.{key}": value for key, value in given.items()}
+        results = {f"{module}{key}": value for key, value in results.items()}
+        stated = dict(input=given, output=results)
+        if rows:
+            results = {key: [value] for key, value in results.items()}
+            stated = dict(input={}, tables=dict(Person=[given]), output=results)
+        return dict(name=f"case {number}", period="2026", **stated)
 
     def proof(name):
         atoms = []
@@ -77,7 +96,7 @@ def check(source, rules, cases, citation="nz/regulation/kites/section/4", quotes
                 name=name,
                 kind="derived",
                 entity="Person",
-                dtype=dtype(outputs.get(name, 0)),
+                dtype=(dtypes or {}).get(name, dtype(outputs.get(name, 0))),
                 period="Year",
                 source="Kites Regulations, regulation 4",
                 metadata=proof(name),
@@ -97,15 +116,7 @@ def check(source, rules, cases, citation="nz/regulation/kites/section/4", quotes
         yaml.safe_dump(payload),
         source,
         corpus_citation_path=citation,
-        test_cases=[
-            dict(
-                name=f"case {number}",
-                period="2026",
-                input={f"{module}input.{key}": value for key, value in given.items()},
-                output={f"{module}{key}": value for key, value in results.items()},
-            )
-            for number, (given, results) in enumerate(cases)
-        ],
+        test_cases=[case(number, *found) for number, found in enumerate(cases)],
         extract_numeric_occurrences=(
             vp.extract_typed_numeric_inventory_occurrences_from_text
         ),
@@ -210,10 +221,25 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("A fee is payable—\n(a) {}.", 0),
         ("1\nFor a pair, 40.\n2\n{}.", 0),
         ("The fees are paid to\n{}.", 1),
+        # Only paragraphs like it may follow in the sentence.
+        (
+            "The fee is—\n(a) {}; or\n(b) for a pair, 40.5; or\n(c) in any other case, 9.",
+            0,
+        ),
+        ("(a) {}: (i) in winter; and (ii) at night.", 1),
+        ("(a) {}; but only in winter.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a pair, 40,—\nand is halved.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a pair, 40. It is halved.", 1),
         # The sentence may say that the rate is not given.
         ("No fee is payable—\n(a) {}.", 1),
         ("No fee is payable—\na\n{}.", 1),
         ("No fee of $1.50 is payable—\n(a) {}.", 1),
+        ("No fee is payable to Mr. Smith—\n(a) {}.", 1),
+        ("Nothing is payable—\n(a) {}.", 1),
+        ("The fee is nil—\n(a) {}.", 1),
+        ("A flyer is exempt from the fee—\n(a) {}.", 1),
+        ("The fee is waived—\n(a) {}.", 1),
+        ("The fee ceases—\n(a) {}.", 1),
         (
             "The fee is not payable: (a) for a pair, at the rate in Part 2; or (b) {}.",
             1,
@@ -229,7 +255,7 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         # That a pair gets nothing would be fine, but the words are the same.
         ("The fee is—\n(a) for a pair, no fee; or\n(b) {}.", 1),
         # What stands before the sentence, and whom a paragraph is for, say nothing.
-        ("No fee is payable at sea. A fee is payable—\n(a) {}.", 0),
+        ("No fee is payable at sea.\nA fee is payable—\n(a) {}.", 0),
         ("No fee is payable at sea.\n\nfee\n1\nA fee is payable—\na\n{}.", 0),
         ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}.", 0),
         (
@@ -270,8 +296,6 @@ def test_the_words_around_the_paragraph(source, missing):
         "For a lone flyer, at the rate in Part 1 or Part 2 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 of Schedule 4 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 of the Act, as if Wind Test 3 applied.",
-        "For a lone flyer, at the rate in Part 1 (kites) of the Act as if Wind Test 3 "
-        "applied.",
         "For a lone flyer, at the rate in Schedule 4 to the Act as if Wind Test 3 applied.",
         "FOR AN IDLE FLYER, AT THE RATE AS IF WIND TEST 3 APPLIED.",
     ],
@@ -297,6 +321,8 @@ def test_clauses_of_the_form(source):
         "For a lone flyer, at the rate in week 3 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 at sea as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 (at sea) as if Wind Test 3 applied.",
+        "For a lone flyer, at the rate in Part 1 (at sea) of the Act as if Wind Test 3 "
+        "applied.",
         "For a lone flyer, at sea, at the rate as if Wind Test 3 applied.",
         "For a lone flyer, at the rate as if Wind Test 3 applied during a storm.",
         "For a lone flyer, at the rate as if Wind Test 3 applied, at sea.",
@@ -347,6 +373,27 @@ def test_the_fact_is_named_after_whom_the_rate_is_for(fact, missing):
     assert unpaired(LONE, rules, pair(fact)) == missing
 
 
+@pytest.mark.parametrize(
+    ("who", "fact"),
+    [
+        ("whānau carer", "whanau_carer"),
+        ("person in business", "in_business"),
+        ("16 year old", "is_16_year_old"),
+        ("flyer’s child", "flyer_child"),
+    ],
+)
+def test_the_finding_names_a_fact_that_counts(who, fact):
+    source = LONE.replace("lone flyer", who)
+    (said,) = aw.feedback([clause(source)], source, "nz/kites").values()
+    named = re.search(r"`if (\w+):`", said)[1]
+    assert named.isidentifier() and named.removeprefix("is_") == fact.removeprefix(
+        "is_"
+    )
+    for name in (named, fact):
+        rules = {"kite_fee": FEE.replace("lone_flyer", name)}
+        assert unpaired(source, rules, pair(name)) == 0
+
+
 # What the module does with the rate.
 
 
@@ -391,6 +438,7 @@ def test_the_fact_is_named_after_whom_the_rate_is_for(fact, missing):
             {},
         ),
         ({"kite_fee": "(if lone_flyer: wind_test_3_rate else: usual_rate)"}, {}),
+        ({"kite_fee": f"# Not blue_tail but lone_flyer.\n{FEE}"}, {}),
     ],
     ids=[
         "after another case",
@@ -399,6 +447,7 @@ def test_the_fact_is_named_after_whom_the_rate_is_for(fact, missing):
         "in another branch",
         "in every result",
         "in parentheses",
+        "with a comment",
     ],
 )
 def test_formulas_that_give_the_rate_to_the_fact_alone(rules, helpers):
@@ -563,6 +612,9 @@ PART = (
         ("fee_part + wind_test_1_rate", (110, 80), {}, 1),
         ("if lone_flyer: 30 else: fee_part", (30, 40), {}, 1),
         ("fee_part * share", (0, 40), {"share": "if lone_flyer: 0 else: 1"}, 1),
+        # One of its versions doesn't read the rule.
+        ({"2020-01-01": "usual_rate", "2025-01-01": "2 * fee_part"}, (140, 80), {}, 1),
+        ({"2020-01-01": "fee_part", "2025-01-01": "2 * fee_part"}, (140, 80), {}, 0),
         # The pair doesn't change it, or it doesn't read the rule.
         ("if blue_tail: fee_part else: usual_rate", (40, 40), {}, 1),
         ("usual_rate", (40, 40), {}, 1),
@@ -577,6 +629,17 @@ def test_the_fee_takes_the_rate_from_its_rule(fee, results, more, missing):
     rules = {"fee_part": FEE, "kite_fee": fee, **more}
     cases = pair("lone_flyer", results, helpers=helpers, blue_tail=False)
     quotes = {"fee_part": [RATE], "share": [RATE]}
+    assert unpaired(PART, rules, cases, quotes=quotes) == missing
+
+
+@pytest.mark.parametrize(
+    ("levy", "missing"),
+    [("usual_rate", 0), ("wind_test_1_rate", 1), ("wind_test_3_rate - 30", 1)],
+)
+def test_no_other_amount_works_the_rate_out_again(levy, missing):
+    rules = {"kite_fee": FEE, "levy": levy}
+    cases = pair("lone_flyer", helpers=both(levy=40))
+    quotes = {"kite_fee": [RATE], "levy": ["A levy of 9 is due too."]}
     assert unpaired(PART, rules, cases, quotes=quotes) == missing
 
 
@@ -655,6 +718,15 @@ def test_other_rules_from_the_sentence(rules, helpers):
 
 
 @pytest.mark.parametrize(
+    ("dtype", "missing"), [("Money", 1), ("Rate", 1), ("Count", 0), (None, 0)]
+)
+def test_what_is_no_amount_may_stand_beside_the_rate(dtype, missing):
+    rules = {"kite_fee": FEE, "kites": "2"}
+    cases = pair("lone_flyer", helpers=both(kites=2))
+    assert unpaired(LONE, rules, cases, dtypes={"kites": dtype}) == missing
+
+
+@pytest.mark.parametrize(
     ("rules", "helpers"),
     [
         ({"kite_fee": "if not lone_flyer: usual_rate else: wind_test_3_rate"}, {}),
@@ -704,7 +776,7 @@ def test_a_rule_reads_the_test_in_every_version_and_every_result():
         "about": {"versions": [{"formula": "round"}]},
         "empty": {"versions": []},
     }
-    test = ["wind", "test", "3"]
+    test = "wind_test_3"
     names = [name for name in rules if aw._always_reads(test, name, rules, {})]
     assert names == ["good"]
 
@@ -771,16 +843,17 @@ def test_one_pair_shows_one_clause():
         ),
     ],
 )
-def test_the_pair_is_not_taken_from_another_condition(first, second, left_over):
+@pytest.mark.parametrize("rows", [False, True])
+def test_the_pair_is_not_taken_from_another_condition(first, second, left_over, rows):
     source = f"(a) {first}\n(b) {second}"
     fact = "test_flyer" if "test flyer" in source else "lone_flyer"
     rules = {"kite_fee": FEE.replace("lone_flyer", fact)}
-    quotes = {"kite_fee": source.splitlines()}
+    more = dict(quotes={"kite_fee": source.splitlines()}, rows=rows)
     twice = {name: 2 * rate for name, rate in RATES.items()}
     pairs = pair(fact), pair(fact, (140, 80), twice)
-    said = str(check(source, rules, pairs[0], quotes=quotes))
+    said = str(check(source, rules, pairs[0], **more))
     assert [text[:-1] in said for text in (first, second)] == [not left_over, left_over]
-    assert unpaired(source, rules, [*pairs[0], *pairs[1]], quotes=quotes) == 0
+    assert unpaired(source, rules, [*pairs[0], *pairs[1]], **more) == 0
 
 
 def test_a_pair_that_counted_leaves_room_for_the_new_one():
@@ -875,22 +948,32 @@ def test_a_condition_about_residence_keeps_its_own_check():
 
 def test_the_finding_says_what_the_form_asks_for():
     (said,) = aw.feedback([clause(REGULATION_18)], REGULATION_18, "nz/18").values()
-    assert "`if sole_parent:`" in said
-    assert "holds `income_test_3` and none that holds `income_test_1`" in said
+    assert "`if is_sole_parent:`" in said
+    assert "holds `income_test_3`" in said and "one that holds `income_test_1`" in said
     source = LONE.replace(" instead of Wind Test 1", "")
     (said,) = aw.feedback([clause(source)], source, "nz/kites").values()
-    assert "holds `wind_test_3`. " in said
+    assert "holds `wind_test_3`" in said and "none of these" not in said
     cases = pair("lone_flyer", (40, 70))
     said = str(check(LONE, {"kite_fee": TURNED_ROUND}, cases))
-    assert "`if lone_flyer:`" in said
+    assert "`if is_lone_flyer:`" in said
     assert "as if" not in str(check(PLAIN, {"kite_fee": FEE}, cases[:1]))
 
 
-def test_a_long_text_takes_no_time():
-    for text in (LONE.replace("applied", "applied" + " " * 20_000), ";" + " " * 20_000):
-        started = time.perf_counter()
-        aw._form(clause(text), text, "nz/kites")
-        assert time.perf_counter() - started < 1
+@pytest.mark.parametrize(
+    "text",
+    [
+        LONE.replace("applied", "applied" + " " * 20_000),
+        ";" + " " * 20_000,
+        "For a" + " " * 20_000,
+        "— for a pair, at the rate, " * 4_000,
+        LONE[:-1] + "; for a pair, 40" * 4_000 + " " * 20_000 + "—",
+    ],
+    ids=["before the end", "before a paragraph", "before whom", "paragraphs", "after"],
+)
+def test_a_long_text_takes_no_time(text):
+    started = time.perf_counter()
+    aw._form(clause(text), text, "nz/kites")
+    assert time.perf_counter() - started < 1
 
 
 def test_many_layers_of_rules_take_no_time():
@@ -906,5 +989,5 @@ def test_many_layers_of_rules_take_no_time():
                 "versions": [{"formula": f"fee_{layer}" if layer else "usual_rate"}]
             }
     started = time.perf_counter()
-    assert not aw._always_reads(["wind", "test", "3"], "fee_39", rules, {})
+    assert not aw._always_reads("wind_test_3", "fee_39", rules, {})
     assert time.perf_counter() - started < 1

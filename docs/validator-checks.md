@@ -795,32 +795,39 @@ the condition, and the words after "as if" describe the rate.
 `complete-source-unit:tests/exception-pair-missing` takes the "if" for a condition
 word all the same, so it asks for a pair about Income Test 3. In one form of
 paragraph it also takes a pair on the sole parent
-([`harness/as_if_witness.py`](../src/axiom_encode/harness/as_if_witness.py)). All of
-this must hold:
+([`harness/as_if_witness.py`](../src/axiom_encode/harness/as_if_witness.py)).
 
-- The paragraph reads "for a ..., at the ... rate in ... as if ... applied" (or "in
-  the case of a ...") and says nothing else. Only a reference such as "in item 1(ba)
-  or (c) of Schedule 9 of the Act", "to that rate" and "instead of Income Test 1" may
-  be added. The clause has no other condition word.
-- Its sentence names Income Test 3 once. It has no word such as "no" or "not", except
-  in saying whom a paragraph is for. So "No benefit is payable— (a) for a sole
-  parent, ..." is read as before.
-- The fact is named with the words for whom the rate is, and no others:
-  `sole_parent`, `is_sole_parent`.
-- One rule asks for the fact alone (`if sole_parent:`), once and with nothing around
-  that `if`, in each of its versions.
-- Each result that it then gives reads a name with all the words of "Income Test 3"
-  in a row, such as `income_test_3_abatement_rate`, if need be through a rule of the
-  module, and no name of "Income Test 1". No other result reads a name of Income
-  Test 3. So a module that gives the "as if" rate to everybody but sole parents is
-  refused.
-- The rest of the module takes the rate from this rule. An amount that is worked out
-  from it reads the fact and the two income tests in no other way, and both cases of
-  the pair assert it, with different values. Every other amount that quotes the
-  sentence is read by this rule or enters one result with it.
+The law must read like this:
 
-Every pair that counted before still counts, and every other clause is read as
-before.
+- The paragraph is "for a ..., at the ... rate in ... as if ... applied" (or "in the
+  case of a ..."). It may add only a reference such as "in item 1(ba) or (c) of
+  Schedule 9 of the Act", "to that rate" and "instead of Income Test 1".
+- In its sentence, which ends with the line, only paragraphs that start in the same
+  way or with "in any other case" follow it.
+- The clause has no other condition word, and the sentence names Income Test 3 once.
+- The sentence has no word such as "no", "not" or "nothing", except in saying whom a
+  paragraph is for. So "No benefit is payable— (a) for a sole parent, ..." is read as
+  before.
+
+The module must work like this:
+
+- The fact is named with the words for whom the rate is, such as `sole_parent`. The
+  name may add only "is", "person", "applicant" and an article.
+- One rule for an amount asks for the fact alone (`if sole_parent:`), once and with
+  nothing around that `if`, in each of its versions.
+- Each result that it then gives reads a name with the words of "Income Test 3" in a
+  row, such as `income_test_3_abatement_rate`, if need be through a rule. A name with
+  a word such as "not" or "without" doesn't count. None of these results reads a name
+  of Income Test 1, and no other result reads one of Income Test 3.
+- No other amount reads a name of either test, unless this rule reads that amount.
+- An amount that is worked out from this rule reads it in each of its versions and
+  doesn't ask for the fact again. Both cases of the pair assert it, with different
+  values.
+- Every other amount that quotes the sentence is read by this rule or enters one
+  result with it.
+
+Every pair that counted before still counts for the same condition, and every other
+clause is read as before.
 
 What the check still can't judge:
 
@@ -831,8 +838,10 @@ What the check still can't judge:
 - A made-up input named after the "as if" words. A pair on it counts as before, also
   in a module that turns the result round, and also beside a stated condition.
 - In the one form: what everybody else gets, whether the rule asks for something else
-  first, and what a formula does with the rate that it reads. A name is trusted: a
-  rate of Income Test 1 that is named after Income Test 3 passes.
+  first, and what a formula does with the rate that it reads. A name is trusted, and
+  so is the rule behind the fact.
+- A condition that the sentence states without a condition word ("in winter, the fee
+  is—"), and what another sentence says about the paragraph.
 
 Some right modules are refused there, as before. Examples are `if not sole_parent:`,
 a `match` on the fact, a sum around the `if`, and two rules that both ask for the

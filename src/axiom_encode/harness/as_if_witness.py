@@ -4,11 +4,12 @@ In "for a sole parent, at the maximum rate as if Income Test 3 applied", being a
 parent is the condition. "As if" says how the rate is worked out, not when. The check for
 paired cases takes its "if" for the condition word, so it asks for a pair about Income
 Test 3. This adds one answer: in a paragraph of that one form, a pair on the sole parent
-counts too, when the module gives the Income Test 3 rate to sole parents and to nobody
-else. Every pair that counted before still counts.
+counts too, when the names in the module show that sole parents get the Income Test 3
+rate and that nobody else does. Every pair that counted before still counts.
 """
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import replace
 from typing import NamedTuple
@@ -16,59 +17,74 @@ from typing import NamedTuple
 from . import source_completeness as sc
 from .marked_list_witness import _LEFT_OUT_WORDS, _word_list
 
-# "Item 1(ba) or (c) of Schedule 9", "Part 1 of Schedule 4 (rates of benefit) of the Act".
+# "Item 1(ba) or (c) of Schedule 9", "Part 1 of Schedule 4 of the Act".
 _UNIT = r"(?:item|clause|part|schedule)s?\s+"
 _LABEL = r"(?:\d[\w()]*|\(\w+\))"
 _PLACE = (
     rf"{_UNIT}{_LABEL}(?:\s+(?:(?:and|or)\s+(?:{_UNIT})?|of\s+{_UNIT}){_LABEL})*"
-    r"(?:(?:\s+\([^()]*\))?\s+(?:of|to)\s+the\s+Act)?"
+    r"(?:\s+(?:of|to)\s+the\s+Act)?"
 )
 # "Income Test 3", "section 5".
 _NAMED = r"(?:[a-z]+\s+){1,4}\d+[a-z]*"
 # A paragraph opens the clause or follows "—", ":" or ";". Its label may stand before it:
 # "(b)", or "b" on its own line.
-_MARK = r"(?:\(\w{1,4}\)|(?:[a-z]{1,2}|[ivx]+|\d+[a-z]*)[ \t]*\n)\s*"
-_OPENS = rf"(?:\A|[;:—])\s*(?:(?:and|or)\s+)?(?:{_MARK})?"
-_CLOSES = (
-    rf"\s*(?::\s*(?:(?:and|or)\s+)?(?={_MARK})"
-    r"|(?:[.,;:]\s*)?(?:(?:and|or)\s*)?\Z)"
+_MARK = (
+    r"(?:(?:and|or)\s+)?(?:(?:\(\w{1,4}\)|(?:[a-z]{1,2}|[ivx]+|\d+[a-z]*)[ \t]*\n)\s*)?"
 )
+_OPENS = rf"(?:\A|[;:—])\s*{_MARK}"
 _FOR = r"(?:for|in\s+the\s+case\s+of)"
 # The one form in which the law itself says whom the rate is for: a paragraph that says
 # nothing else. Other words could add a condition or say the opposite ("the usual rate
 # instead of the rate as if ...").
 _FORM = re.compile(
-    rf"{_OPENS}(?P<paragraph>{_FOR}\s+an?\s+(?P<who>[^;:.]+),\s+"
+    rf"{_OPENS}(?P<paragraph>{_FOR}\s+an?\s+(?P<who>[^\s;:.—][^;:.—]*),\s+"
     r"at\s+the\s+(?:[a-z]+\s+){0,3}rate"
     rf"(?:\s+(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE})?"
     rf",?\s+as\s+if\s+(?P<test>{_NAMED})\s+appl(?:ied|ies)"
-    rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+(?P<other>{_NAMED}))?){_CLOSES}",
+    rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+(?P<other>{_NAMED}))?)",
     re.I,
 )
-# Whom another paragraph is for, "(a) for a single person without a child,".
+# Up to the end of the sentence, only the paragraphs beside it may follow.
+_OTHERS = re.compile(
+    rf"(?:\s*+[;:]\s*{_MARK}(?:{_FOR}|in\s+any\s+other\s+case)\b(?:[^;:.—]|\.(?!\s))*+)*+"
+    r"\s*+[.,;:]?+\s*+(?:and|or)?+\s*+",
+    re.I,
+)
+# Whom a paragraph is for, "(a) for a single person without a child,".
 _WHO_ELSE = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,", re.I)
-_SENTENCE_END = re.compile(r"\.(?=\s+[A-Z(]|\s*\n)")
+_GIVES_NOTHING = re.compile(r"\b(?:nothing|nil|exempt|waiv|ceas)", re.I)
+# "Mr. Smith" doesn't end a sentence, so only a full stop at the end of a line does.
+_SENTENCE_END = re.compile(r"\.(?=\s*\n)")
 # A name may add these to the words for whom the rate is: `applicant_is_sole_parent`.
 _ABOUT = _LEFT_OUT_WORDS | {"is", "person", "applicant"}
+_NO_AMOUNT = sc._NON_NUMERIC_INPUT_DTYPES | sc._INTEGER_NUMERIC_DTYPES
 
 
 class _Form(NamedTuple):
-    """One such paragraph: the words of its parts, its sentence and the text around."""
+    """One such paragraph: its parts as names, its sentence and the text around."""
 
-    who: list
-    test: list
-    other: list
+    who: str
+    test: str
+    other: str
     sentence: str
     around: tuple
 
 
-def _words(text, left_out=_LEFT_OUT_WORDS):
-    return [word for word in _word_list(text or "") if word not in left_out]
+def _name(text, left_out=_LEFT_OUT_WORDS):
+    """The words of the text as a name: "a whānau carer" is `whanau_carer`."""
+    text = re.sub(r"['’]s\b", "", text or "")
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return "_".join(word for word in words if word not in left_out)
 
 
-def _times(text, wanted):
-    """How often the text has all these words in a row, a number included."""
-    words = _word_list(text)
+def _words(name):
+    return _word_list(name.replace("_", " "))
+
+
+def _times(name, wanted):
+    """How often the name has all these words in a row, a number included."""
+    words, wanted = _words(name), _words(wanted)
     return sum(words[at : at + len(wanted)] == wanted for at in range(len(words)))
 
 
@@ -87,18 +103,23 @@ def _form(branch, source_text, citation):
     before = source_text[: branch.start] + branch.text[:start]
     after = branch.text[start:] + source_text[branch.end :]
     opening, rest = _SENTENCE_END.split(before)[-1], _SENTENCE_END.split(after)[0]
+    others = rest.removeprefix(match["paragraph"])
     # "No benefit is payable— (a) for ..." says that the rate is not given.
-    beside = opening + rest.removeprefix(match["paragraph"])
-    if sc._states_negative_effect(_WHO_ELSE.sub("", beside)):
-        return None
-    who, test = _words(match["who"], _ABOUT), _words(match["test"])
-    # A second paragraph with the test gives the rate to somebody else too.
-    if not who or _times(opening + rest, test) != 1:
+    given = _WHO_ELSE.sub("", opening + others)
+    who, test = _name(match["who"], _ABOUT), _name(match["test"])
+    if (
+        _OTHERS.fullmatch(others) is None
+        or sc._states_negative_effect(given)
+        or _GIVES_NOTHING.search(given)
+        or not who
+        # A second paragraph with the test gives the rate to somebody else too.
+        or _times(_name(opening + rest, ()), test) != 1
+    ):
         return None
     return _Form(
         who,
         test,
-        _words(match["other"]),
+        _name(match["other"]),
         sc._collapse_text(opening + rest),
         (
             sc._collapse_text(before.removesuffix(opening)),
@@ -108,12 +129,12 @@ def _form(branch, source_text, citation):
 
 
 def _holds(name, wanted):
-    return bool(wanted) and _times(name.replace("_", " "), wanted) > 0
+    return bool(wanted) and _times(name, wanted) > 0
 
 
 def _formulas(rule):
     return [
-        str(version.get("formula") or "")
+        sc._mask_formula_comments(str(version.get("formula") or ""))
         for version in (rule or {}).get("versions") or ()
         if isinstance(version, dict)
     ]
@@ -213,33 +234,38 @@ def _changes(name, pair, rules):
 def _is_the_rate(name, fact, pair, form, citation, rules, reads):
     """The rule gives an amount, and the rest of the module takes the rate from it.
 
-    An amount that is worked out from it changes in the pair too. It reads the fact and
-    the two tests in no other way, as "both levels less this one" would. Every other
-    amount from the sentence is read by this rule or enters one result with it.
+    An amount that is worked out from it, in each of its versions, changes in the pair
+    too and doesn't ask for the fact again. No amount gets one of the two tests past this
+    rule: "level 1 plus level 3 less this one" would turn it round. Every other amount
+    from the sentence is read by this rule or enters one result with it.
     """
     amounts = {
         other: _read([other], reads)
         for other, rule in rules.items()
-        if str(rule.get("dtype")).lower() not in sc._NON_NUMERIC_INPUT_DTYPES
+        if str(rule.get("dtype") or "text").lower() not in _NO_AMOUNT
     }
-    for other, read in amounts.items():
-        if other == name:
-            continue
-        if name in read:
-            past = _read([other], reads, stop=name)
+    if name not in amounts:
+        return False
+    # What this rule reads is judged with it.
+    for other in amounts.keys() - amounts[name]:
+        past = _read([other], reads, stop=name)
+        if any(_holds(one, form.test) or _holds(one, form.other) for one in past):
+            return False
+        if name in amounts[other]:
             if (
                 fact in past
-                or any(
-                    _holds(one, form.test) or _holds(one, form.other) for one in past
-                )
                 or not _changes(other, pair, rules)
+                or not all(
+                    name in _read(sc._FORMULA_IDENTIFIER.findall(formula), reads)
+                    for formula in _formulas(rules[other])
+                )
             ):
                 return False
         elif _quotes(rules[other], form, citation) and not any(
             {name, other} <= names for names in amounts.values()
         ):
             return False
-    return name in amounts
+    return True
 
 
 def witnesses(branch, candidates, *, source_text, citation, rules, asserted):
@@ -260,10 +286,12 @@ def witnesses(branch, candidates, *, source_text, citation, rules, asserted):
         for witness in candidates
         if witness.active_value
         and _words(
-            sc._normalized_selector_name(witness.selector_name).replace("_", " "),
-            _ABOUT,
+            _name(
+                sc._normalized_selector_name(witness.selector_name).replace("_", " "),
+                _ABOUT,
+            )
         )
-        == form.who
+        == _words(form.who)
         and all(
             _gives_it_to(witness.selector_name, form, formula, rules, reads)
             for formula in _formulas(rules[witness.rule_name])
@@ -286,15 +314,17 @@ def feedback(branches, source_text, citation):
     for branch in branches:
         form = _form(branch, source_text, citation)
         if form is not None:
-            who, test, other = map("_".join, form[:3])
+            fact, test, other = f"is_{form.who}", form.test, form.other
             said[branch] = (
                 f' The words after "as if" say how the rate is worked out. Let one rule '
-                f"ask for a fact named `{who}` alone (`if {who}:`), once and with "
-                f"nothing around that `if`. Each result that it then gives, and no "
-                f"other, reads a name that holds `{test}`"
-                f"{f' and none that holds `{other}`' if other else ''}. An amount "
-                f"that is worked out from this rule reads no such name, nor `{who}`, in "
-                f"any other way, and both cases of the pair assert it, with different "
+                f"for an amount ask for a fact named `{fact}` alone (`if {fact}:`), once "
+                f"and with nothing around that `if`, in each of its versions. Each result "
+                f"that it then gives, and no other, reads a name that holds `{test}` and "
+                f"no word such as `not` or `without`"
+                f"{f'; none of these results reads one that holds `{other}`' if other else ''}"
+                f". No other amount reads such a name, unless this rule reads that "
+                f"amount. An amount that is worked out from this rule doesn't ask for "
+                f"`{fact}` again, and both cases of the pair assert it, with different "
                 f"values. Every other amount from that sentence of the law is worked out "
                 f"with this one."
             )

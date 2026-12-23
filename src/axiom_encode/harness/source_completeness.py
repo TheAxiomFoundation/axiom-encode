@@ -48157,7 +48157,7 @@ class _RowExceptionAllocation:
         # Independently discharged branches still compete for witnesses, as
         # they do when the equivalent flat cases are matched before discharge.
         still_missing = set(
-            _unmatched_evidence_obligations(
+            _unmatched_exception_branches(
                 self.candidates,
                 previously_missing=self.missing,
             )
@@ -48168,6 +48168,8 @@ class _RowExceptionAllocation:
 
 def _unmatched_exception_branches(
     candidates: Mapping[SourceStructureBranch, set[Any]],
+    *,
+    previously_missing: Sequence[SourceStructureBranch] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     """Match the conditions, and leave none open that the old pairs match.
 
@@ -48184,7 +48186,7 @@ def _unmatched_exception_branches(
         branch: {resource for resource in resources if joined(resource)}
         for branch, resources in candidates.items()
     }
-    left = _unmatched_evidence_obligations(old)
+    left = _unmatched_evidence_obligations(old, previously_missing=previously_missing)
     if old == candidates:
         return left
     still_left = set(
