@@ -711,31 +711,55 @@ and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
 and then, where a mark in it holds a digit, once more without the marked
 numbers. A formula that meets either reading is enough, so it need not use the
 number of a subsection or of a cited section. The second reading is stricter in
-two ways:
+three ways:
 
 - The sign "÷" and the words "dividing", "subtracting", "deducting",
   "reducing", "adding" and "increasing" ask for their operation, and "dividing
-  ... by 12" asks for a division by 12. A word counts wherever it stands in the
-  clause, so "acquiring or increasing the interest" asks for an addition too.
-- It is closed to a rule that uses a stray number: one that the row prints only
-  inside its marks, or a 2 or 3 that the row doesn't print ("half" and "twice"
-  count as a printed 2, and 0 and 1 are never stray). The whole rule
-  counts, with every version, condition, branch and table, and so does every
-  named constant, imported or not, and every other rule of the module that it
-  names. A number in the formula of an imported rule isn't seen. A right
-  module can be refused for this reason too: one that multiplies by the 12
-  months of a year where the row cites a section KF 12, one that takes an amount
-  from a helper rule for section 9 where the row cites section 9, or one whose
-  table has the keys 1, 2 and 3 where the row doesn't print them.
+  the rate by 12" asks for a division by 12. A word counts wherever it stands in
+  the clause, so "acquiring or increasing the interest" asks for an addition too.
+- A clause that states an operation in words that the check doesn't read has no
+  second reading, so only the printed one counts. Otherwise `a + b` would pass
+  for "a reduced by b". The words are one closed list, `_UNREAD_OPERATION` in
+  `harness/source_completeness.py`: the other forms of add, subtract, deduct,
+  reduce, increase, decrease and divide ("reduced by 40", "after deduction of
+  40", "division of ... by"), and such words as "less", "over", "the total of",
+  "net of", "excluding", "the amount by which", "3 times the", "for each", "per",
+  "the percentage of", "the average of" and "the lesser of". The list prefers to
+  refuse, so it also takes "the reduced amount" and "over 52 weeks". "Less"
+  counts except in "less than" and "less ... than" (but "40 less than the levy"
+  counts), "or less", "no less", "not less" and "if less", and before a stop.
+  "Over" counts except in "or over" and "and over". An adjective that only names
+  an amount ("total instalments", "average cost") doesn't count. The same goes
+  for a clause that divides by a number the check can't place or read whole: one
+  that doesn't directly follow the first "by" after "dividing" ("dividing the
+  levy by the weeks and reducing the result by 40"), or one such as "1.5%" or "2
+  million".
+- It is closed to a rule that a stray number touches. A number is stray if the
+  row prints it only inside its marks, and so is a 2 or 3 that the row doesn't
+  print ("half" and "twice" count as a printed 2, and 0 and 1 are never stray).
+  The whole rule counts, with every version, condition, branch and table, and so
+  does every named constant, imported or not. The number touches each rule that
+  reads the one that holds it, however many steps later, and each rule that
+  those read in turn. So `levy * 9` in a later rule closes the second reading to
+  `levy`. A rule reads the rules, constants and relations that it names. A
+  relation is also reached by its `member_relation` and its `entity`, and it
+  reads its source; one whose source the module doesn't declare counts as holding
+  a stray number. A number in the formula of an imported rule isn't seen, nor
+  one in another module that imports the rule. A right module can be refused for
+  this reason too: one that multiplies by the 12 months of a year where the row
+  cites a section KF 12, one that takes an amount from a helper rule for section
+  9 where the row cites section 9, one whose total adds a rule with such a
+  number, or one whose table has the keys 1, 2 and 3 where the row doesn't print
+  them.
 
 What still passes:
 
 - A formula with the clause's numbers and operations in the wrong order, or with
   an extra `+ 1`, as on a clause without a label. `b - a` meets "a minus b", and
   both `a * 365 / days` and `a * days / 365 + 1` meet "a × days ÷ 365".
-- Any formula without a stray number, where the clause without its marks states
-  no number and no operation, such as "the total of the amounts calculated under
-  sections KF 9 to KF 12".
+- Any formula that no stray number touches, where the clause without its marks
+  prints no number and states no operation in any words that the check knows,
+  such as "the amount calculated under sections KF 9 to KF 12".
 - A missing input: if a clause prints `a × b ÷ 365` and `a` is itself a product,
   `a / 365` passes.
 - A label's number, where the first reading counts it as an operand: under a

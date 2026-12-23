@@ -36900,11 +36900,83 @@ _MARKED_CLAUSE_OPERATIONS = {
     "subtract": re.compile(r"\b(?:subtracting|deducting|reducing)\b", re.IGNORECASE),
     "add": re.compile(r"\b(?:adding|increasing)\b", re.IGNORECASE),
 }
-_DIVIDING_BY_A_NUMBER = re.compile(
-    r"\bdividing\b(?:(?!\bmultiplying\b)[^.;\n])*?\bby\s+"
-    r"(?P<divisor>\d[\d,]*(?:\.\d+)?)(?![\d%])",
+# The words for an operation that neither `_formula_operation_kinds` nor the
+# table above reads. A clause with one of them gets no second reading: nothing
+# could tell `a + b` from "a reduced by b". The list is closed and prefers to
+# refuse, so it also takes "the reduced amount" and "over 52 weeks". Two words
+# often have another sense. "Less" counts except in "less than" and "less ...
+# than" (but "40 less than x" counts), "or less", "no less", "not less" and "if
+# less", and before a stop. "Over" counts except in "or over" and "and over". An
+# adjective that only names an amount ("total instalments", "average cost")
+# doesn't count.
+_UNREAD_OPERATION = re.compile(
+    r"""
+    \b(?:
+    # sums
+    add(?:s|ed)? | addition\s+of | (?<!\badding\s)together
+    | combin(?:e|es|ed|ing|ation\s+of) | total(?:s?\s+of|l?ed|l?ing)
+    | aggregat(?:es?\s+of|ed|ing) | sums\s+of | summ(?:ed|ing|ation)
+    | increase[sd]? | uplift(?:s|ed)?
+    # differences
+    | subtract(?:s|ed|ion)? | deduct(?:s|ed)? | deduction\s+(?:of|from)
+    | after\s+(?:\w+\s+){0,2}deductions?
+    | reduc(?:e|es|ed|tions?\s+(?:of|in|by|to)) | decreas(?:e|es|ed|ing)
+    | (?<!\bor\s)(?<!\bno\s)(?<!\bnot\s)(?<!\bif\s)
+      less\b(?!\s+(?:\w+\s+){0,3}than\b|\s*[.;:)])
+    | tak(?:e|es|en|ing)\b(?:[^.,;:\n]|[.,](?=\d))*\b(?:from|off|away)
+    | offset(?:s|ting)? | set\s+off | net\s+of | excluding | exclusive\s+of
+    | difference(?!\s+between\b) | differences | differential | remainder
+    | excess\s+of | amounts?\s+by\s+which
+    | extent\b(?:[^.;\n]|\.(?=\d))*\b(?:exceed\w*|(?:more|less|greater)\s+than)
+    # products
+    | (?<!\ball\s)times\s+(?:the|that|this|its|their|any|each|an?|\d+)
+    | double\s+(?:the|that|its|any) | doubl(?:ed|ing) | (?:treble|triple)[sd]?
+    | (?:for|in\s+respect\s+of)\s+(?:each|every) | per(?!\s*cent)
+    | per\s*cent\s+of | percentages?\s+of | (?:fraction|proportion)s?\s+of
+    | half\s+(?:the|that|this|its|an?)
+    | (?:third|quarter|(?:four|fif|six|seven|eigh|nin|ten|hundred)th)s?\s+of
+    | compound(?:ed|ing)
+    # quotients
+    | halv(?:e[sd]?|ing) | divides? | division | divisor | quotient | ratios?\s+of
+    | (?<!\bor\s)(?<!\band\s)over
+    | averag(?:es?\s+of|ed|ing) | pro[\s-]?rat(?:a|ed|ing)
+    | apportion(?:s|ed|ing)?
+    # a change in either direction, and a choice of amounts
+    | (?:abat|adjust|diminish|discount|lower|rais|scal)(?:e[sd]?|s|ing)?
+      \s+(?:\w+\s+){0,5}by
+    | \d+%?\s+(?:less|more|higher|lower|greater)\s+than
+    | (?:less|great|low|high|small|larg)(?:er|est)\s+of | least\s+of | whichever
+    )\b
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+_DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
+_WHOLE_NUMBER_AFTER_BY = re.compile(
+    r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
+    r"(?![\w./]|,\d|\s*(?:[-–−+*×÷%]|(?:per\s?cent|hundred|thousand|million|"
+    r"billion|plus|minus)\b))",
     re.IGNORECASE,
 )
+
+
+def _numbers_divided_by(text: str) -> list[float] | None:
+    """The N of each "dividing ... by N", or ``None`` where that isn't certain.
+
+    N is taken only right after the first "by", and only when it can be read
+    whole: not from "by 1.5%". A number after a later "by" can belong to
+    another operation ("and reducing the result by 40").
+    """
+
+    numbers = []
+    for dividing in _DIVIDING.finditer(text):
+        rest = dividing["rest"]
+        for place, by in enumerate(re.finditer(r"\bby\s+(?=(\S*))", rest)):
+            if re.search(r"\d", by[1]):
+                number = _WHOLE_NUMBER_AFTER_BY.match(rest, by.end())
+                if place or number is None:
+                    return None
+                numbers.append(float(number["number"].replace(",", "")))
+    return numbers
 
 
 def _formula_clause_readings(
@@ -36922,14 +36994,17 @@ def _formula_clause_readings(
     with the operations the formula must perform (``None``: those its text
     states). The clause as printed comes first, so a formula that satisfied it
     still does. The second reading exists only where a publisher's mark in the
-    clause holds a digit, and it is stricter in two ways, because the printed
+    clause holds a digit, and it is stricter in three ways, because the printed
     label no longer stops a wrong formula by accident:
 
     - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
       operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
       asks for a division by 12;
-    - a rule gets no second reading when it uses a stray number
-      (``_rules_without_stray_numbers``).
+    - a clause gets no second reading when it states an operation in words that
+      aren't read (``_UNREAD_OPERATION``), or divides by a number that can't be
+      read for certain;
+    - a rule gets no second reading when a stray number is used in it, before it
+      or after it (``_rules_without_stray_numbers``).
     """
 
     yield branch, operation_kinds
@@ -36968,11 +37043,14 @@ def _formula_clause_readings(
         ),
     )
     text = reading.computation_text
-    if not all(
-        _formula_has_numeric_divisor(
-            formula, environment, float(match["divisor"].replace(",", ""))
+    divisors = _numbers_divided_by(text)
+    if (
+        _UNREAD_OPERATION.search(text)
+        or divisors is None
+        or not all(
+            _formula_has_numeric_divisor(formula, environment, divisor)
+            for divisor in divisors
         )
-        for match in _DIVIDING_BY_A_NUMBER.finditer(text)
     ):
         return
     if stated := {
@@ -37003,16 +37081,21 @@ def _rules_without_stray_numbers(
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
 ) -> frozenset[str]:
-    """The names of the rules that use no stray number.
+    """The names of the rules that no stray number touches.
 
     A number is stray when the row prints it only inside the publisher's marks,
     such as a subsection's number or the number of a cited section, and also
     when it is a 2 or a 3 that the row doesn't print. The validator's own number
-    check lets both pass. A rule uses every number that any version of it
+    check lets both pass. A rule holds every number that any version of it
     writes, whatever its sign: in a condition, in a branch, or as a key or a
-    value of a table. It also uses the numbers of each rule of this module, and
-    of each of the ``constants`` (the module's and the imported ones), that it
-    names.
+    value of a table. ``constants`` are the module's and the imported ones.
+
+    A stray number in one rule touches each rule that reads it, however many
+    steps away, and each rule that those read in turn: ``levy * 9`` in a later
+    rule spoils ``levy``. A rule reads the rules, constants and relations that it
+    names. A relation has two more names, its ``member_relation`` and its
+    ``entity``, and one whose source this module doesn't declare can't be
+    followed, so it counts as holding a stray number.
     """
 
     row = marks.body.strip()
@@ -37044,12 +37127,12 @@ def _rules_without_stray_numbers(
         else:
             yield _WRITTEN_DATE.sub(" ", str(value))
 
-    refused = {
+    using = {
         _named_scalar_base_name(name)
         for name, value in constants
         if abs(value) in stray
     }
-    named: dict[str, set[str]] = {}
+    reads: dict[str, set[str]] = {name: set() for name in rules}
     for name, rule in rules.items():
         versions = rule.get("versions")
         parts = [rule.get(key) for key in ("formula", "default", "indexed_by")]
@@ -37057,15 +37140,28 @@ def _rules_without_stray_numbers(
             if isinstance(version, Mapping):
                 parts += [version.get("formula"), version.get("values")]
         text = "\n".join(written(parts))
-        named[name] = set(_FORMULA_IDENTIFIER.findall(text))
         if stray & {
             float(number.replace("_", "")) for number in _WRITTEN_NUMBER.findall(text)
         }:
-            refused.add(name)
-    # A rule that names a refused rule uses its number too.
+            using.add(name)
+        relation = rule.get("derived_relation")
+        links = [relation, rule.get("entity"), rule.get("source_relation")]
+        reads[name].update(
+            _FORMULA_IDENTIFIER.findall("\n".join([text, *written(links)]))
+        )
+        if isinstance(relation, Mapping):
+            for key in ("member_relation", "entity"):
+                if isinstance(relation.get(key), str):
+                    reads.setdefault(relation[key], set()).add(name)
+            source = str(relation.get("source_relation", relation.get("source")))
+            if source.rpartition("#")[2].removeprefix("relation.") not in rules:
+                using.add(name)
     while more := {
-        name for name, names in named.items() if name not in refused and names & refused
+        name for name, names in reads.items() if name not in using and names & using
     }:
+        using |= more
+    refused = set(using)
+    while more := {read for name in refused for read in reads.get(name, ())} - refused:
         refused |= more
     return frozenset(rules) - refused
 

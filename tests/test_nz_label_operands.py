@@ -5,6 +5,7 @@ The provisions, modules and cases are made up.
 
 import dataclasses
 import re
+from datetime import date
 
 import pytest
 import yaml
@@ -295,10 +296,99 @@ def test_a_number_of_a_helper_rule_counts(number, refused):
     assert (before, after) == ({"formula"}, refused)
 
 
+@pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])
+@pytest.mark.parametrize(
+    "rules, outputs",
+    [
+        (
+            {"levy_due": "kite_levy * {n}"},
+            lambda levy, weeks, n: {"levy_due": levy * n},
+        ),
+        (
+            {"levy_due": "if weeks_flown > {n}: kite_levy else: 0"},
+            lambda levy, weeks, n: {"levy_due": levy if weeks > n else 0},
+        ),
+        (
+            {"levy_kept": "kite_levy * 1", "levy_due": "levy_kept * {n}"},
+            lambda levy, weeks, n: {"levy_kept": levy, "levy_due": levy * n},
+        ),
+        (
+            {"fee": "weeks_flown * {n}", "levy_due": "kite_levy + fee"},
+            lambda levy, weeks, n: {"fee": weeks * n, "levy_due": levy + weeks * n},
+        ),
+    ],
+    ids=["product", "condition", "two steps later", "from a third rule"],
+)
+def test_a_number_used_after_the_rule_counts(rules, outputs, number, refused):
+    later = {name: text.format(n=number) for name, text in rules.items()}
+    cases = []
+    for given in (SEASON, OTHER_SEASON):
+        levy = right(**given)
+        expected = outputs(levy, given["weeks_flown"], number)
+        cases.append((given, {"kite_levy": levy, **expected}))
+    before, after = findings(LEVY, SHARE, cases, CITED, **later)
+    assert (before, after) == ({"formula"}, refused)
+
+
+def free_of_stray_numbers(rules, constants=()):
+    return sc._rules_without_stray_numbers(
+        rules,
+        marks_of(LEVY, CITED),
+        constants=constants,
+        extract_numeric_occurrences=(
+            vp.extract_typed_numeric_inventory_occurrences_from_text
+        ),
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+
+
+BIG_KITES = {
+    "kind": "derived_relation",
+    "derived_relation": {
+        "arity": 2,
+        "source_relation": "kites_of_keeper",
+        "member_relation": "big_ones",
+        "entity": "KiteUnit",
+    },
+    "versions": [{"formula": "kite_size > 9"}],
+}
+
+
+@pytest.mark.parametrize(
+    "rule, source, stray",
+    [
+        ({"formula": "len(big_kites)"}, "kites_of_keeper", True),
+        ({"formula": "len(big_ones)"}, "kites_of_keeper", True),
+        ({"formula": "x", "entity": "KiteUnit"}, "kites_of_keeper", True),
+        ({"formula": "x", "source_relation": {"value": "big_kites"}}, None, True),
+        ({"formula": "len(new_kites)"}, "big_kites", True),
+        ({"formula": "len(new_kites)"}, "nz:statutes/kites#relation.big_kites", True),
+        ({"formula": "len(new_kites)"}, "nz:statutes/kites#relation.their_kites", True),
+        ({"formula": "len(new_kites)"}, None, True),
+        ({"formula": "len(new_kites)"}, "kites_of_keeper", False),
+        ({"formula": "len(new_kites)"}, "nz:kites#relation.kites_of_keeper", False),
+        ({"formula": "x", "entity": "Person"}, "kites_of_keeper", False),
+    ],
+)
+def test_a_stray_number_is_followed_through_relations(rule, source, stray):
+    new_kites = {
+        "derived_relation": {"arity": 2, "source_relation": source},
+        "versions": [{"formula": "kite_is_new"}],
+    }
+    rules = {
+        "kite_levy": rule,
+        "kites_of_keeper": {"data_relation": {"arity": 2}},
+        "big_kites": BIG_KITES,
+        "new_kites": new_kites,
+    }
+    assert ("kite_levy" not in free_of_stray_numbers(rules)) is stray
+
+
 @pytest.mark.parametrize(
     "rule, constants, stray",
     [
         ({"versions": [{"formula": "x * 9"}, {"formula": "x"}]}, (), True),
+        ({"versions": [{"formula": "x"}, {"formula": "x * 9"}]}, (), True),
         ({"formula": "x * 9.0"}, (), True),
         ({"formula": "x * 90e-1"}, (), True),
         ({"default": 9}, (), True),
@@ -308,19 +398,13 @@ def test_a_number_of_a_helper_rule_counts(number, refused):
         ({"versions": [{"formula": "x * rate_9 * 19 * 0.9"}]}, (), False),
         ({"versions": [{"formula": "x", "effective_from": "2026-09-09"}]}, (), False),
         ({"versions": [{"formula": "if day > '2026-09-09': x else: 0"}]}, (), False),
+        ({"versions": [{"values": {1: date(2009, 9, 9)}}]}, (), False),
+        ({"versions": [{"formula": "x * .9"}]}, (), False),
     ],
 )
 def test_where_a_rule_can_hold_a_stray_number(rule, constants, stray):
-    names = sc._rules_without_stray_numbers(
-        {"kite_levy": rule, "other_rule": {"formula": 9}},
-        marks_of(LEVY, CITED),
-        constants=constants,
-        extract_numeric_occurrences=(
-            vp.extract_typed_numeric_inventory_occurrences_from_text
-        ),
-        numeric_value_is_grounded=vp.numeric_value_is_grounded,
-    )
-    assert names == (frozenset() if stray else {"kite_levy"})
+    rules = {"kite_levy": rule, "other_rule": {"formula": 9}}
+    assert ("kite_levy" not in free_of_stray_numbers(rules, constants)) is stray
 
 
 @pytest.mark.parametrize(
@@ -332,14 +416,20 @@ def test_where_a_rule_can_hold_a_stray_number(rule, constants, stray):
             ["full_levy * 52", "52 / full_levy", "full_levy - 52"],
         ),
         (
-            "dividing the full levy paid by the keeper by 1,040",
+            "dividing the full levy by 1,040",
             ["full_levy / 1040"],
             ["1040 / full_levy"],
         ),
         (
+            # The number may belong to either "by": the printed reading stays.
+            "dividing the full levy paid by the keeper by 1,040",
+            [],
+            ["full_levy / 1040", "1040 / full_levy"],
+        ),
+        (
             "dividing the full levy by the weeks flown and multiplying the result by 40",
-            ["full_levy / weeks_flown * 40"],
-            ["full_levy * weeks_flown * 40"],
+            [],
+            ["full_levy / weeks_flown * 40", "full_levy * weeks_flown * 40"],
         ),
         (
             "multiplying the full levy by the weeks flown and subtracting 40",
@@ -366,6 +456,158 @@ def test_an_operation_written_as_a_verb_must_be_performed(words, good, wrong):
         assert after == (set() if formula in good else {"formula"}), formula
 
 
+@pytest.mark.parametrize(
+    "text, numbers",
+    [
+        ("dividing the levy by 1,040.", [1040]),
+        ("dividing the levy by 52 weeks, and dividing the fee by the days", [52]),
+        ("dividing the levy by .9", [0.9]),
+        ("dividing the levy by 1.5; the fee is paid by 40 keepers", [1.5]),
+        ("dividing the levy by the weeks. The fee is paid by 40 keepers.", []),
+        ("dividing the levy by the weeks\nThe fee is paid by 40 keepers", []),
+        ("dividing the levy by 1.5%", None),
+        ("dividing the levy by 1,040%", None),
+        ("dividing the levy by 15 per cent", None),
+        ("dividing the levy by 2/3", None),
+        ("dividing the levy by $40", None),
+        ("dividing the levy by 2 million", None),
+        ("dividing the levy by 2½", None),
+        ("dividing the levy by 1 − the tax rate", None),
+        ("dividing the levy by 52 minus the weeks", None),
+        ("dividing the levy by the weeks and reducing the result by 40", None),
+    ],
+)
+def test_the_number_that_a_clause_divides_by(text, numbers):
+    assert sc._numbers_divided_by(text) == numbers
+
+
+@pytest.mark.parametrize(
+    "words, right_formula, wrong_formula",
+    [
+        ("the full levy reduced by 40", "full_levy - 40", "full_levy + 40"),
+        ("the full levy less 40", "full_levy - 40", "full_levy + 40"),
+        ("the full levy after deduction of 40", "full_levy - 40", "full_levy + 40"),
+        ("what is left on taking 40 from it", "full_levy - 40", "full_levy + 40"),
+        ("the full levy increased by 40", "full_levy + 40", "full_levy - 40"),
+        ("the full levy decreased by 40", "full_levy - 40", "full_levy + 40"),
+        ("the division of the full levy by 40", "full_levy / 40", "full_levy * 40"),
+        ("the full levy over 40", "full_levy / 40", "full_levy * 40"),
+    ],
+)
+def test_an_operation_in_unread_words_leaves_the_clause_as_printed(
+    words, right_formula, wrong_formula
+):
+    body = f"2\nThe kite levy is calculated as {words}.\n"
+    for formula in (right_formula, wrong_formula):
+        cases = [(given, eval(formula, {}, given)) for given in (SEASON, OTHER_SEASON)]
+        assert findings(body, formula, cases) == ({"formula"}, {"formula"}), formula
+    # The same clause without such words is read without its label.
+    body = "2\nThe kite levy is calculated as the full levy − 40.\n"
+    cases = [
+        (given, {"kite_levy": given["full_levy"] - 40})
+        for given in (SEASON, OTHER_SEASON)
+    ]
+    assert findings(body, "full_levy - 40", cases) == ({"formula"}, set())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        phrase.strip()
+        for phrase in """
+    the fee is added to the levy; add the fee; the keeper adds the fee
+    the addition of the fee; the levy together with the fee; the combined levies
+    the combination of levies; combine the levies; the levy combines both fees
+    combining the levies; the total of the levies; the totals of the levies
+    the levies totalled; the levies totaling 40; the aggregate of the levies
+    the aggregates of the levies; the levies are aggregated; aggregating the levies
+    the sums of the levies; the summed levies; summing the levies
+    a summation of the levies; increase the levy; the levy increases
+    the increased levy; uplift the levy; the fee uplifts the levy; uplifted by 5%
+    subtract the fee; the fee subtracts 40; the fee is subtracted
+    the subtraction of the fee; deduct the fee; the fee deducts 40
+    the fee is deducted; a deduction of 40; a deduction from the levy
+    the levy after all earlier deductions; reduce the levy; the fee reduces the levy
+    the reduced levy; a reduction of 40; a reduction in the levy; a reduction by 40
+    a reduction to 40; decrease the levy; the levy decreases; the decreased levy
+    decreasing the levy; the levy less 40; the levy less the fee; the levy less, 40
+    levy less capital; levy less any fee, if more than 40; take 40 from the levy
+    the fee takes 40 off the levy; the fee taken away; taking 1,040.50 from the levy
+    offset the fee; the fee offsets the levy; offsetting the fee; set off the fee
+    the levy net of the fee; the levy excluding the fee; the levy exclusive of tax
+    the difference; the percentage difference; the differences between the levies
+    the holding differential; the remainder; the excess of the levy
+    the amount by which the levy rises; the amounts by which the levies rise
+    the extent to which the levy exceeds 40; the extent that it is more than 40
+    the extent to which the levy, of $1.50, is less than 40
+    the extent to which it is greater than 40; 3 times the levy; times that levy
+    times this levy; times its levy; times their levy; times any levy
+    times each levy; 3 times a levy; 3 times an amount; times 40; double the levy
+    double that levy; double its levy; double any levy; the levy doubled
+    doubling the levy; the levy is trebled; triple the levy; 40 for each kite
+    40 for every kite; 40 in respect of each kite; 40 in respect of every kite
+    40 cents per kite; ten per cent of the levy; ten percent of the levy
+    the applicable percentage of the levy; the percentages of the levies
+    a fraction of the levy; the proportions of the levy; half the levy; half that levy
+    half this levy; half its levy; half a levy; half an hour; one-third of the levy
+    three quarters of the levy; one-fourth of it; one-fifth of it; one-sixth of it
+    one-seventh of it; one-eighth of it; one-ninth of it; four-tenths of it
+    one-hundredth of it; divide the levy; the keeper divides the levy
+    the division of the levy; the divisor; the quotient; the ratio of the levies
+    the levy over 40; the average of the levies; the averages of the levies
+    the averaged levies; averaging the levies; on a pro rata basis; pro-rated levies
+    prorating the levy; the keepers apportion the levy; the fee apportions the levy
+    the apportioned levy; apportioning the levy; abated by 40; abates by 40
+    adjusted by 40; diminished by 40; discounted by 40; lowering it by 40
+    adjust the levy by 40; the fee lowers the levy by 40; scaled by 40
+    raise it by 40; the fee raised by 40
+    the lesser of the levies
+    the least of the levies; the greatest of the levies; the lower of the levies
+    the highest of the levies; the smaller of the levies; the largest of the levies
+    the levy or the fee, whichever applies; interest compounding monthly at 5%
+    the compounded levy; halve the levy; a fee that halves it; the levy is halved
+    halving the levy; $40 less than the levy; $1.50 more than the levy
+    5% higher than the levy; 5% lower than the levy; an amount 40 greater than it
+    """.replace("\n", ";").split(";")
+        if phrase.strip()
+    ],
+)
+def test_words_for_an_operation_that_is_not_read(text):
+    assert sc._UNREAD_OPERATION.search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Read by the shared operation reader or by the second reading.
+        "the full levy plus the fee, multiplied by 40 and divided by 52",
+        "the sum of the levies minus the product of the fees",
+        "the difference between the levy and the fee",
+        "15% of the levy, twice the fee and half of the rest",
+        "a charge of 15 per cent on the levy",
+        "dividing the levy by 12, adding together the fees and subtracting 40",
+        "deducting 40, reducing it by 40, increasing it by 40, multiplying it by 40",
+        # Another sense.
+        "the levy is less than 40, and in total less in all than 40",
+        "a period of 4 weeks or less, no less notice, not less often",
+        "a period that is less or more than 1 year",
+        "keepers 18 years of age or over, and those aged 65 and over",
+        "if the levy is less: the fee",
+        "or, if less, the fee",
+        "at all times the keeper flies a kite",
+        "a double tax agreement; in addition to setting a rate",
+        "the keeper takes a kite. It came from the shop",
+        # Names of amounts, and formulas whose words are all names.
+        "total instalments, net income, average cost, full-year abatement",
+        "(residual income tax × instalment number ÷ total instalments) − tax",
+        "The extent to which the levy is paid is calculated using the formula—",
+        "the abating kite credit, adjusted when the Commissioner says so",
+    ],
+)
+def test_words_that_state_no_unread_operation(text):
+    assert sc._UNREAD_OPERATION.search(text) is None
+
+
 def test_a_number_that_the_row_also_prints_as_an_amount_can_be_used():
     body = LEVY + "2\nThe full levy is 9 dollars for each kite.\n"
     formula = "full_levy * nine * weeks_flown / weeks_in_year"
@@ -382,7 +624,7 @@ def test_a_number_that_the_row_also_prints_as_an_amount_can_be_used():
 @pytest.mark.parametrize(
     "words, formula, share",
     [
-        ("half", "full_levy / 2 + night_fee", 0.5),
+        ("half of", "full_levy / 2 + night_fee", 0.5),
         ("twice", "full_levy * 2 + night_fee", 2),
     ],
 )

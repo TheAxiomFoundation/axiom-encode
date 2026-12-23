@@ -1144,7 +1144,10 @@ def _complete_source_obligations(module, complete_source_module, outline):
         branch.setdefault("required_principal_output", None)
         branch.setdefault("schedule", None)
         branch.setdefault("publisher_spans", None)
-        branch.setdefault("rules_without_stray_numbers", frozenset())
+        # The worker answers in JSON, which has no sets.
+        branch["rules_without_stray_numbers"] = sorted(
+            branch.get("rules_without_stray_numbers", ())
+        )
     # The first numeric-recall issue carries a repair-context suffix (source
     # locations of every missing value) that the pinned baseline predates. It
     # describes demands and never changes them, so only that suffix is
@@ -1224,6 +1227,9 @@ def test_noncoverage_comparison_detects_the_us_sentence_branch(
         "structural_numeric_spans": [],
         "computation_chapeaux": [],
         "required_principal_output": None,
+        "schedule": None,
+        "publisher_spans": None,
+        "rules_without_stray_numbers": [],
     }
     sentence_finding = (
         "[complete-source-unit:structure] Source branch Satz 3 at "
