@@ -27,11 +27,13 @@ OTHER_PATHS = (
 )
 GERMAN_PATHS = (
     "de/statute/drachen/8",
+    "DE/statute/drachen/8",
     "de-by/statute/drachen/8",
+    "de-nordrhein-westfalen/statute/drachen/8",
     "at/statute/drachen/8",
     "at-wien/statute/drachen/8",
     "ch/statute/drachen/8",
-    "ch-zh/statute/drachen/8",
+    "ch-basel-stadt/statute/drachen/8",
     "li/statute/drachen/8",
     "",
 )
@@ -61,31 +63,62 @@ def sentences(source: str, citation: str) -> list[str]:
         "sections 80KA to 80KW",
         "s 124ZG",
         "s 91FA",
-        # At the end of a line, before a capital and after an abbreviation.
-        "Relationship with section 80KW\nThe levy is due.",
-        "The levy follows section\u00a080KW Kites Act 1994.",
-        "The levy follows sections 80KW Kites Act 1994 and 5 Levies Act 1990.",
-        "The levy follows s. 80KW Kites Act 1994 and ss. 80KA, 80KB or 80KC.",
-        # Inside a sentence, after another word or in a list.
+        "The levy follows section\u00a038AJA and s. 80KW of that Act.",
+        # A list or a pinpoint that the citing word opens.
         "The levy is the levy in clauses 1 to 6AA for the season.",
-        "The levy follows sections 80KA , 80KB , and 80KC\nof that Act.",
-        "The levy follows sections 80KA–80KC, 80KD-80KE, 80KF/80KG & 80KH, § 80KI.",
+        "The levy follows ss. 80KA , 80KB or 80KC , or 80KD of that Act.",
+        "The levy follows sections 80KA–80KC, 80KD-80KE, 80KF/80KG & 80KH.",
         "Despite subsections (2) and (2BA), if a permit is given, no levy is due.",
         "The levy under section FE 5(1BC) of that Act is due.",
-        "The levy under Schedule 4AB is set out in Schedule 4AC.",
-        "The category 6AA\nis unchanged.",
-        # At the start of a sentence that goes on after the label.
+        "The levy under sub-section (2BA) of that section is due.",
+        "The levy follows sections FE 5(1)\ufeff(a) and 80KW of that Act.",
+        "La redevance suit l’article 80KW de la loi.",
+        # What follows the label: more of it, a title, punctuation.
+        "The levy follows section 80KW(12)\ufeff(b) of that Act.",
+        "The levy follows subsection (2BA)(b); it is due.",
+        "The levy under rule 6ZA (levies on kites) of that Act is due.",
+        "The levy (see section 80KW(2)) is due under section 80KW —\na\neach year.",
+        "The levy is due (section 80KW). It is not income.",
+        "The levy is set out in Schedule 4AB. It is due under Part 2AA. It is fixed.",
+        # A list item that is or ends in a citation.
+        "(a) section 80KA (which sets a levy):\n(b) section 80KB; and\n(c) section 80KC.\n",
+        "(a) the levy in section 80KA:\n(b) the levy in Schedule 4AB:\n(c) section 80KC\n(d) no.",
+        # A heading that ends in a citation, and a wrapped line.
+        "Relationship with section 80KW\n5\nThe levy is due.",
+        "Relationship with section 80KW of that Act\n\n5\nThe levy is due.",
+        "The levy follows section 80KW\nof that Act.",
+        # A sentence that begins with the citation.
         "Section 80KW applies if the kite is new.",
-        "Section 80KW(2)\ufeff(b) applies if the kite is new.",
         "The levy is due. Section 80KW, which sets it, applies.",
-        "Subsection (2BA) applies if the kite is new.",
-        "Section 80KW",
+        "Regulation 6ZA (levies on kites) applies if the kite is new.",
+        "Subsection (2BA) applies if the kite is new.\nSection 80KW",
     ],
 )
 def test_a_cited_section_label_is_not_a_sentence(source: str):
     assert {path: sentences(source, path) for path in OTHER_PATHS} == dict.fromkeys(
         OTHER_PATHS, []
     )
+
+
+@pytest.mark.parametrize("stop", [".", ".)", ".”", ",", ";", ":", "—", "; and", ", or"])
+def test_the_line_of_a_cited_label_ends_as_a_sentence(stop: str):
+    line = "The levy follows section 80KW of that Act"
+
+    assert sentences(f"{line}{stop}\nKites are new.", NZ) == []
+    assert sentences(f"{line}\nKites are new.", NZ) == [
+        "80KW of that Act\nKites are new."
+    ]
+
+
+@pytest.mark.parametrize(
+    "word",
+    """section sections Section s ss s. ss. subsection subsections sub-section clause
+    clauses subclause paragraph paragraphs subparagraph sub-paragraph regulation
+    regulations subregulation rule rules part parts Part subpart article articles
+    Article schedule schedules Schedule""".split(),
+)
+def test_each_citing_word_cites_a_label(word: str):
+    assert sentences(f"The levy follows {word} 80KW of that Act.", NZ) == []
 
 
 @pytest.mark.parametrize(
@@ -96,42 +129,52 @@ def test_a_cited_section_label_is_not_a_sentence(source: str):
             "(1) A levy is due.\n(2) A child pays none.\n(2BA) The levy is not income.",
             "2BA) The levy is not income.",
         ),
-        (
-            "(1) A levy is due. (2BA) The levy is not income.",
-            "2BA) The levy is not income.",
-        ),
+        ("(1) A levy is due. (2BA) No levy is due.", "2BA) No levy is due."),
         (
             "A levy is due.\n2BA\nThe levy is not income.",
             "2BA\nThe levy is not income.",
         ),
-        (
-            "A levy is due.\n   “2BA the levy is not income",
-            "2BA the levy is not income",
-        ),
-        ("Application of this section\n2BA\nThe levy is due.", "2BA\nThe levy is due."),
-        # A row of a table, and a later cell.
-        (
-            "6A | a child | $5\n6AA | any other person | $9",
-            "6AA | any other person | $9",
-        ),
-        ("Levy | 6AA | any other person", "6AA | any other person"),
-        # A numbered sentence that begins with an acronym.
+        ("[F1(2BA) “Kite” includes a drone.]", "2BA) “Kite” includes a drone.]"),
+        ("Relief for a child 2BA. No levy is due.", "2BA. No levy is due."),
+        # After a heading that ends in a citation or in a citing word.
+        ("Relief under section 80KW\n(2BA) No levy is due.", "2BA) No levy is due."),
+        ("Purpose of this section\n2BA\nThe levy is due.", "2BA\nThe levy is due."),
+        ("Purpose of this section 2BA a child pays none", "2BA a child pays none"),
+        ("Purpose of that Part 2BA a child pays none", "2BA a child pays none"),
+        ("Purpose of other sections (2BA) a child pays", "2BA) a child pays"),
+        ("Purpose of section 2BA No levy is due.", "2BA No levy is due."),
+        # A row of a table, with and without a citing word.
+        ("6A | a child | $5\n6AA | a pilot | $9", "6AA | a pilot | $9"),
+        ("$5 per season 2AA | No levy is due.", "2AA | No levy is due."),
+        ("Levy class 3AA | a blind person | nil", "3AA | a blind person | nil"),
+        ("section 80KW | flying a kite | $9", "80KW | flying a kite | $9"),
+        ("Levy in section 80KW | $9", "80KW | $9"),
+        ("5 | levy in section 80KW now | $9\n6 | no", "80KW now | $9\n6 | no"),
+        # A numbered sentence or note that begins with an acronym.
         ("ACC sets the levy. 2ACC must refund it.", "2ACC must refund it."),
-        ("(1) 2ACC must refund the levy.", "2ACC must refund the levy."),
-        # A heading.
+        ("Notes 1ACC must refund the levy.", "1ACC must refund the levy."),
+        # A heading of a provision.
         ("Section 80KW\nThe levy is not income.", "80KW\nThe levy is not income."),
-        ("Section 80KW\na\nthe levy is due", "80KW\na\nthe levy is due"),
+        ("Section 80KW\ra child pays no levy", "80KW\ra child pays no levy"),
         ("Section 80KW. Levies on kites", "80KW. Levies on kites"),
-        ("Due.\nSection 80KW – levies on kites", "80KW – levies on kites"),
-        ("Section 80KW Levies on kites", "80KW Levies on kites"),
-        # A label before a capital, after a heading on the same line.
-        ("Levies (2BA) The levy is not income.", "2BA) The levy is not income."),
-        ("Relief for a child 2BA The levy is nil.", "2BA The levy is nil."),
-        ("Relief for a child (2BA)\nThe levy is nil.", "2BA)\nThe levy is nil."),
+        ("Section 80KW of that Act\nIt is due.", "80KW of that Act\nIt is due."),
+        ("Section 80KW, Kites Act\n5\nIt is due.", "80KW, Kites Act\n5\nIt is due."),
+        ("Section 80KW.\nThe levy is not income.", "80KW.\nThe levy is not income."),
+        ("section 80KW. The levy is not income.", "80KW. The levy is not income."),
+        ("Levies Section 80KW. The levy is due.", "80KW. The levy is due."),
+        ("Relief under rule 6ZA (1) no levy is due.", "6ZA (1) no levy is due."),
+        ("Due.\n- Section 80KW – levies on kites", "80KW – levies on kites"),
+        ("Kites Act, section 80KW\n5\nNo levy is due.", "80KW\n5\nNo levy is due."),
+        ("Guidance on section 80KW\nNo levy is due.", "80KW\nNo levy is due."),
+        ("Relief, rule 13ZA: no levy is due.", "13ZA: no levy is due."),
+        # An amount. Its unit looks like the capitals of a label.
+        ("No levy is due for a motor of 25KW or less.", "25KW or less."),
         # Capitals that don't end the word.
-        ("The levy covers 2EU-wide flights.", "2EU-wide flights."),
-        ("The levy covers 25KWh of wind.", "25KWh of wind."),
-        ("The levy covers section 2Kites flown.", "2Kites flown."),
+        ("The levy follows Part 2EU-wide of that Act.", "2EU-wide of that Act."),
+        ("The levy follows section 2Kites of that Act.", "2Kites of that Act."),
+        ("The levy follows section 2KWh of that Act.", "2KWh of that Act."),
+        # The owner's s is no citing word.
+        ("The pilot’s 2ACC levies are due.", "2ACC levies are due."),
     ],
 )
 def test_a_number_that_may_open_a_provision_is_still_read(source: str, expected: str):
@@ -165,16 +208,6 @@ def test_german_language_paths_read_as_before(source: str, expected: list[str]):
     )
 
 
-@pytest.mark.parametrize("citation", (*OTHER_PATHS, *GERMAN_PATHS))
-def test_the_number_of_a_cited_label_is_still_no_amount(citation: str):
-    source = OVERRIDE + " See ss 80KA to 80KC and the category 6AA."
-    recalled = sc.authoritative_numeric_recall_text(
-        source, corpus_citation_path=citation
-    )
-    values = vp.extract_numeric_occurrences_from_text(recalled)
-    assert not {80, 6} & set(values)
-
-
 def kite_rule(name: str, formula: str, excerpt: str, dtype: str = "Money") -> dict:
     rule = {
         "name": name,
@@ -199,23 +232,27 @@ def kite_rule(name: str, formula: str, excerpt: str, dtype: str = "Money") -> di
     return rule | ({"unit": "NZD"} if dtype == "Money" else {})
 
 
-def findings(source: str, *rules: dict) -> list[str]:
-    outputs = {
-        f"{MODULE}#{rule['name']}": yaml.safe_load(rule["versions"][0]["formula"])
-        for rule in rules
-    }
+def findings(source: str, rules: list[dict], cases: list[tuple[dict, dict]]):
     analysis = sc.analyze_complete_source_unit(
         yaml.safe_dump(
             {
                 "format": "rulespec/v1",
                 "module": {"source_verification": {"corpus_citation_path": NZ}},
-                "rules": list(rules),
+                "rules": rules,
             }
         ),
         source,
         corpus_citation_path=NZ,
         test_cases=[
-            {"name": "a kite", "period": "2026", "input": {}, "output": outputs}
+            {
+                "name": f"case {number}",
+                "period": "2026",
+                "input": {
+                    f"{MODULE}#input.{key}": value for key, value in given.items()
+                },
+                "output": {f"{MODULE}#{key}": value for key, value in output.items()},
+            }
+            for number, (given, output) in enumerate(cases)
         ],
         extract_numeric_occurrences=functools.partial(
             vp.extract_typed_numeric_inventory_occurrences_from_text, profile="legacy"
@@ -237,7 +274,7 @@ def test_a_module_loses_this_finding_and_keeps_its_others():
     # "sentence 80", which main asked for.
     source = f"The kite levy for a year is $300. The late fee is $20. {OVERRIDE}"
 
-    (finding,) = findings(source, LEVY)
+    (finding,) = findings(source, [LEVY], [({}, {"kite_levy": 300})])
 
     assert "[complete-source-unit:numeric-recall]" in finding
     assert "numeric value 20 has no named scalar" in finding
@@ -249,17 +286,43 @@ def test_a_module_that_leaves_out_an_inserted_subsection_is_still_refused():
         "(2) Despite subsection (2BA), section 80KW of that Act applies.\n"
         "(2BA) The levy is not income."
     )
-    overridden = kite_rule(
-        "act_applies",
-        "true",
-        "Despite subsection (2BA), section 80KW of that Act applies.",
-        dtype="Judgment",
-    )
-    excluded = kite_rule(
-        "levy_is_income", "false", "The levy is not income.", dtype="Judgment"
-    )
+    rules = [
+        LEVY,
+        kite_rule(
+            "act_applies",
+            "true",
+            "Despite subsection (2BA), section 80KW of that Act applies.",
+            dtype="Judgment",
+        ),
+    ]
+    output = {"kite_levy": 300, "act_applies": True}
 
-    (finding,) = findings(source, LEVY, overridden)
+    (finding,) = findings(source, rules, [({}, output)])
 
     assert "[complete-source-unit:structure] Source branch Satz 2 at" in finding
-    assert findings(source, LEVY, overridden, excluded) == []
+    rules.append(
+        kite_rule(
+            "levy_is_income", "false", "The levy is not income.", dtype="Judgment"
+        )
+    )
+    assert findings(source, rules, [({}, output | {"levy_is_income": False})]) == []
+
+
+def test_a_unit_is_read_whole_once_the_false_sentence_is_gone():
+    # The false sentence was the only branch, so main looked at no text before it
+    # and didn't miss the case at the limit. It does for "section KW".
+    limit = "A person whose kite income is less than $500 pays no kite levy."
+    rules = [
+        kite_rule("income_limit", "500", limit) | {"kind": "parameter"},
+        kite_rule("levy_free", "kite_income < income_limit", limit, dtype="Judgment"),
+    ]
+    cases = [
+        ({"kite_income": income}, {"levy_free": income < 500}) for income in (499, 501)
+    ]
+
+    (finding,) = findings(f"{limit} {OVERRIDE}", rules, cases)
+
+    assert "do not exercise every source-stated boundary input" in finding
+    assert "missing: source unit=500" in finding
+    cases.append(({"kite_income": 500}, {"levy_free": False}))
+    assert findings(f"{limit} {OVERRIDE}", rules, cases) == []

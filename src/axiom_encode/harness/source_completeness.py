@@ -671,20 +671,36 @@ _GLUED_SENTENCE_MARKER = re.compile(
 )
 # The capitals of a section label such as `80KW`, the way New Zealand and other
 # Commonwealth Acts number inserted provisions. The marker above matches the label
-# too. Numeric recall needs that, to drop the label's number. The source structure
-# leaves out a label that the text only cites (_cites_section_label).
+# too, and stays as it is because numeric recall reads it. The source structure
+# leaves out a label that the text cites (_cites_section_label).
 _SECTION_LABEL_CAPITALS = re.compile(r"[A-ZÄÖÜ]{2,}(?!\w|-[^\W\d_])")
-# What may stand between a label and the word before it.
-_SECTION_LABEL_LEAD = " \u00a0(–-"
-# The rest of a label and the space after it: `(2)(b)` of `80KW(2)(b)`, or the
-# bracket that closes `(2BA)`. New Zealand rows print U+FEFF between two brackets.
-_SECTION_LABEL_TAIL = re.compile(r"(?:\ufeff?\([^()\s]{1,8}\))*\)?\s*")
-_ENDS_IN_SECTION_WORD = re.compile(r"(?<!\w)(?:sections?|ss?)\.?\Z")
-_ENDS_IN_CAPITALIZED_WORD = re.compile(r"(?<!\w)[A-ZÄÖÜ][^\W\d_]*\Z")
+# `80KA`, `FE 5(1)` or `(2)(b)`. New Zealand rows print U+FEFF between two brackets.
+_CITED_LABEL = (
+    r"(?:(?:[A-Z]{1,3}[ \u00a0])?\d+[A-Z]*|\([0-9A-Za-z]{1,8}\))"
+    r"(?:\ufeff?\([0-9A-Za-z]{1,8}\))*"
+)
+# The words that cite the label after them, or the start of a list that they open:
+# `section`, `sections 80KA, 80KB or`, `subsections (2) and (`, `section FE 5(`.
+# `this section` and `that section` are complete, and `section (2BA)` cites nothing.
+_CITING_WORDS = re.compile(
+    r"(?<!\w)(?<!(?i:this|that)[ \u00a0])(?:"
+    r"(?:(?i:sections?)|(?<!['’])ss?)\.?[ \u00a0]*(?!\()|"
+    r"(?i:sub-?sections?|(?:sub-?)?(?:clause|paragraph|regulation|rule|part)s?|"
+    r"(?:article|schedule)s?)[ \u00a0]*)"
+    rf"(?:{_CITED_LABEL}[ \u00a0]*(?:(?:[,&/–-]|to\b|and\b|or\b)[ \u00a0]*)+)*"
+    rf"(?:{_CITED_LABEL})?\(?\Z"
+)
+# What belongs to a label after its capitals: a bracket, `(2)(b)`, a title such as
+# `(persons if absent)`, and the space after it.
+_CITED_LABEL_END = re.compile(
+    r"\)?(?:\ufeff?\([0-9A-Za-z]{1,8}\))*"
+    r"(?:[ \u00a0]+\([a-z]{2}[^()\n]{3,200}\))?[ \u00a0]*"
+)
+_NEXT_VISIBLE_CHARACTER = re.compile(r"\s*(\S?)")
 # Law written in German, with the states and cantons. A text without a citation
 # path may be German too.
 _GERMAN_LANGUAGE_CITATION_PATH = re.compile(
-    r"(?:de|at|ch|li)(?:-[a-z0-9]+)?/|\Z", flags=re.IGNORECASE
+    r"(?:de|at|ch|li)(?:-[a-z0-9]+)*/|\Z", flags=re.IGNORECASE
 )
 _GLUED_SECTION_SENTENCE_MARKER = re.compile(
     r"(?<![\w])(?P<label>[1-9]\d?)(?=§{1,2}[ \t]*[1-9]\d*)"
@@ -5167,37 +5183,50 @@ def _taiwan_source_structure(source_text: str) -> tuple[SourceStructureBranch, .
 def _cites_section_label(text: str, marker: re.Match[str]) -> bool:
     """Whether a glued number belongs to a section label that the text cites.
 
-    `80KW` does in "overridden by section 80KW of that Act", because it follows
-    `section`. So does a label inside a sentence ("clauses 1 to 6AA"), because a
-    numbered sentence doesn't begin there.
+    `80KW` does in "overridden by section 80KW of that Act.": a word that cites a
+    provision stands before it or its list, and its line reads on as a sentence.
 
-    A label that may head a provision of this unit keeps its marker. No other
-    reader finds one with two capitals, so nothing else would ask for its text:
-
-    - it opens a line, a table cell or a sentence (`(2BA) The levy ...`,
-      `6AA | ...`); a sentence that begins with an acronym looks the same;
-    - it follows a heading word that does (`Section 80KW`), and no sentence goes
-      on after it on that line;
-    - a capital letter comes next (`Relief for a child (2BA) The levy ...`).
+    Every other label keeps its marker, because it may head a provision of this unit:
+    `(2BA) The levy ...`, `6AA | any other person`, or the line `Section 80KW of that
+    Act` above its text. No other reader finds a label with two capitals, so nothing
+    else would ask for that text.
     """
 
     capitals = _SECTION_LABEL_CAPITALS.match(text, marker.end())
-    if capitals is None:
+    start = marker.start()
+    cited = capitals and _CITING_WORDS.search(text, max(0, start - 200), start)
+    if not cited:
         return False
+    before = text[max(0, cited.start() - 40) : cited.start()].rstrip(" \u00a0(")
+    lower = cited.group()[0].islower()
+    # Inside a sentence, this law capitalizes `Part` and `Schedule` but not `section`.
+    inside = before[-1:].isalnum() and (
+        lower or cited.group().startswith(("Part", "Schedule"))
+    )
 
-    def opens(lead: str) -> bool:
-        return not lead or not (lead[-1].isalnum() or lead[-1] in ",&/§")
-
-    before = text[: marker.start()].rstrip(_SECTION_LABEL_LEAD)
-    if _ENDS_IN_SECTION_WORD.search(before[-10:]):
+    after = _CITED_LABEL_END.match(text, capitals.end()).end()
+    line_end = text.find("\n", after, after + 400)
+    line = text[after : after + 400 if line_end < 0 else line_end].rstrip()
+    following = line[:1]
+    if "|" in line:
+        return False
+    if following and not (
+        following.islower()
+        or following in ",;"
+        or (inside and following in ".)–—-/&")
+        # A list item or a sentence that ends with the label.
+        or (line in (".", ":") and (inside or lower))
+    ):
+        return False
+    if line_end < 0 or line.rstrip(")”’").endswith(
+        (".", ",", ";", ":", "—", " and", " or")
+    ):
         return True
-    tail = _SECTION_LABEL_TAIL.match(text, capitals.end())
-    following = text[tail.end() : tail.end() + 1]
-    word = _ENDS_IN_CAPITALIZED_WORD.search(before, max(0, len(before) - 40))
-    if word and opens(before[: word.start()].rstrip(_SECTION_LABEL_LEAD)):
-        goes_on = not following or following == "," or following.islower()
-        return goes_on and "\n" not in tail.group()
-    return not opens(before) and not following.isupper()
+    # A heading or a wrapped line. The next one has a label of its own, or goes on.
+    following = _NEXT_VISIBLE_CHARACTER.match(text, line_end)[1]
+    return not following or (
+        inside and (following.islower() or following.isdigit() or following == "(")
+    )
 
 
 def recognize_source_structure(
