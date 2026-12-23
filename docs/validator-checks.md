@@ -1001,17 +1001,22 @@ A named commit does not always give a record. There is none when:
 - the module imports nothing and no check reads a record for its form;
 - the module imports something, but no check reads a record for the way it uses
   the import;
+- the check of a printed form reads the answers of one engine commit only, and
+  another commit is named. That holds for the Canadian forms T1170 and NS479 and
+  for Quebec's schedules N and Q. Quebec's schedule M gets records from every
+  engine, but its check counts those of that one commit only;
 - the module does not compile or a test case fails.
 
 A test case that asks only for parameters or for table rows has none either.
 
-A record supplies a missing amount and nothing else. With it, the module above
-gets the findings that it would get if it imported nothing and the household
-entered line 2. So a subtraction where the source prints a sum is refused, and
-so is a test that expects what the engine does not compute. What the formula
-check does not see without an import, it does not see with a record either: a
-term that the source does not print, such as an extra `+ 1`, passes. Without a
-record such a module is refused, but so is the right one.
+A record shows an amount; it does not show that the formula is right. With a
+record, the module above gets the findings that it would get if it imported
+nothing and the household entered the amount itself. So a subtraction where the
+source prints a sum is refused, and so is a test that expects what the engine
+does not compute. What the formula check does not see in a module without an
+import, it does not see here either: a formula with a term that the source does
+not print, such as an extra `+ 1`, passes with a record. Without a record it is
+refused, but so is the right formula.
 
 ## Keys the rules engine does not read
 
