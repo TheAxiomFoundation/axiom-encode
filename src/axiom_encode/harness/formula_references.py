@@ -232,43 +232,43 @@ def _meets(
         name: [target.partition("#")[0] for target, _output, _digest in targets]
         for rule in rules.values()
         for name, targets in sc._rule_external_imports(rule).items()
+        if name in read
     }
+
+    def followed(amounts: dict[str, float], trial: dict[str, float]) -> set[str]:
+        def result(name: str, change: float) -> Any:
+            held = trial | {name: amounts[name] + change}
+            return replay(rule_name, rules, case, environment, held)
+
+        return {
+            name
+            for name in amounts
+            for now in [result(name, 0)]
+            if any(
+                moves(now, result(name, step)) and moves(now, result(name, -step))
+                for step in _STEPS
+            )
+        }
+
+    def can_be(item: Reference, name: str) -> bool:
+        return item.is_named_by(name) and all(
+            _is_section(item.section, path) for path in imports.get(name, ())
+        )
+
     for trial in _trials(sorted(imports.keys() - given.keys())):
         outside = given | trial
-
-        def follows(name: str, amount: float) -> bool:
-            now, *others = (
-                replay(rule_name, rules, case, environment, trial | {name: changed})
-                for changed in [
-                    amount,
-                    *(amount + sign * step for step in _STEPS for sign in (1, -1)),
-                ]
-            )
-            pairs = zip(others[::2], others[1::2])
-            return any(moves(now, more) and moves(now, less) for more, less in pairs)
-
-        followed = {
-            name
-            for name, amount in (constants | outside).items()
-            if follows(name, amount)
-        }
-        own = {
-            item: {
-                name
-                for name in followed & outside.keys()
-                if item.is_named_by(name)
-                and all(
-                    _is_section(item.section, path) for path in imports.get(name, ())
-                )
-            }
+        names = followed(constants | outside, trial)
+        own_amounts = {
+            item: {name for name in names & outside.keys() if can_be(item, name)}
             for item in demand.items
         }
+        listed = {name for name in constants if constants[name] in demand.listed}
+        fixed = {name for name in constants if constants[name] in demand.printed}
         if (
-            not sc._unmatched_evidence_obligations(own)
-            and demand.listed & set(constants.values())
-            <= {constants[name] for name in followed & constants.keys()}
-            and sum(constants.get(name) not in demand.printed for name in followed)
-            >= demand.operands
+            not sc._unmatched_evidence_obligations(own_amounts)
+            and {constants[name] for name in listed}
+            == {constants[name] for name in listed & names}
+            and len(names - fixed) >= demand.operands
         ):
             return True
     return False

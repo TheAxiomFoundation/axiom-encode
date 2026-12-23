@@ -3,6 +3,7 @@
 The provisions, modules and cases are made up, in the words of a New Zealand Act.
 """
 
+import contextlib
 import math
 import re
 import time
@@ -14,6 +15,10 @@ from axiom_encode.harness import formula_references as fr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.publisher_spans import parse_publisher_spans
+from tests.test_evals import (
+    _canonical_rulespec_content_root,
+    _write_test_corpus_release,
+)
 
 NZ = "nz/statute/act/public/1999/0042/section/ke-1"
 ACT = "nz:statutes/act/public/1999/0042/section/"
@@ -57,7 +62,12 @@ def amount(rest="prescribed_amount - net_kite_income - gifts", low="net_kite_inc
 
 GIVEN = [
     dict(net_kite_income=income, gifts=10, weekly_periods=weeks, person_qualifies=met)
-    for income, weeks, met in [(20000, 26, True), (9000, 13, True), (20000, 26, False)]
+    for income, weeks, met in [
+        (20000, 26, True),
+        (9000, 13, True),
+        (40000, 26, True),
+        (20000, 26, False),
+    ]
 ]
 EITHER_INCOME = [
     dict(
@@ -75,15 +85,31 @@ def work_out(formula, values):
     return eval(formula, {"ceil": math.ceil, "max": max}, values)
 
 
-def analyse(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
-    """Analyse a module. ``rules`` maps each output to its formula.
+def amount_rule(name, kind, dtype, formula, atoms):
+    rule = dict(
+        name=name,
+        kind=kind,
+        dtype=dtype,
+        source="Kites Act 1999, section KE 1",
+        metadata=dict(proof=dict(atoms=atoms)),
+        versions=[dict(effective_from="2026-04-01", formula=formula)],
+    )
+    if dtype == "Money":
+        rule["unit"] = "NZD"
+    if kind == "derived":
+        rule.update(entity="Person", period="Year")
+    return rule
 
-    The first rule quotes subsections (2) and (3), and the last one subsection (1).
-    A formula paired with a text quotes that text. ``imports`` maps each imported
-    name to its section and to the value that the cases work with.
+
+def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
+    """A module, its cases and the publisher's marks of the text.
+
+    ``rules`` maps each output to its formula, or to a formula and its quotes. By
+    default the first one quotes subsections (2) and (3), and the last one (1).
+    ``imports`` maps a name to its section and to the value for the results.
     """
 
-    credit, formula_text, items = (
+    credit, printed, items = (
         re.search(pattern, text, re.DOTALL)[0]
         for pattern in (
             r"A person who.*?\.(?=\n)",
@@ -91,64 +117,65 @@ def analyse(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
             r"In the formula,.*?(?=;|:\nc\n)",
         )
     )
-    constants = {"prescribed_amount": 36000, "weeks_in_year": 52} | (constants or {})
+    rules = {
+        name: formula if isinstance(formula, tuple) else (formula, None)
+        for name, formula in rules.items()
+    }
+    first, last = next(iter(rules)), next(reversed(rules))
     imports = imports or {}
+    constants = {"prescribed_amount": 36000, "weeks_in_year": 52} | (constants or {})
+    read = set(re.findall(r"\w+", " ".join(formula for formula, _ in rules.values())))
+    given = [{key: case[key] for key in case if key in read} for case in given]
+
+    def quote(excerpt, kind="formula"):
+        source = dict(corpus_citation_path=NZ, excerpt=excerpt)
+        return dict(path="versions[0].formula", kind=kind, source=source)
+
+    parameters = [
+        amount_rule(
+            name,
+            "parameter",
+            "Money" if name == "prescribed_amount" else "Count",
+            str(value),
+            [quote(words, "amount")]
+            if (
+                words := {
+                    "prescribed_amount": PRESCRIBED,
+                    "weeks_in_year": "weekly periods ÷ 52",
+                }.get(name)
+            )
+            else [],
+        )
+        for name, value in constants.items()
+    ]
+    outputs = []
+    for name, (formula, quotes) in rules.items():
+        if quotes is None:
+            quotes = [printed, items] * (name == first) + [credit] * (name == last)
+        atoms = [quote(excerpt) for excerpt in quotes]
+        for imported in imports.keys() & set(re.findall(r"\w+", formula)):
+            target = f"{ACT}{imports[imported][0]}#{imported}"
+            proof = dict(target=target, output=imported, hash="sha256:" + "0" * 64)
+            atoms.append({"path": "versions[0].formula", "kind": "import"})
+            atoms[-1]["import"] = proof
+        outputs.append(amount_rule(name, "derived", "Money", formula, atoms))
     module = dict(
         format="rulespec/v1",
         module=dict(source_verification=dict(corpus_citation_path=NZ)),
+        units=[dict(name="NZD", kind="currency", minor_units=2)],
         imports=[f"{ACT}{place}#{name}" for name, (place, _) in imports.items()],
-        rules=[
-            dict(
-                name=name,
-                kind="parameter",
-                dtype="Money" if name == "prescribed_amount" else "Count",
-                source="Kites Act 1999, section KE 1",
-                versions=[dict(effective_from="2026-04-01", formula=str(value))],
+        inputs=[
+            dict(name=key, entity="Person", period="Year", dtype="Judgment")
+            if isinstance(value, bool)
+            else dict(name=key, entity="Person", period="Year", dtype="Count")
+            if key == "weekly_periods" or isinstance(value, str)
+            else dict(
+                name=key, entity="Person", period="Year", dtype="Money", unit="NZD"
             )
-            for name, value in constants.items()
+            for key, value in given[0].items()
         ],
+        rules=[*parameters, *outputs],
     )
-    names = list(rules)
-    for name, formula in rules.items():
-        formula, quotes = formula if isinstance(formula, tuple) else (formula, [])
-        quotes = quotes or (
-            ([formula_text, items] if name == names[0] else [])
-            + ([credit] if name == names[-1] else [])
-        )
-        atoms = [
-            dict(
-                path="versions[0].formula",
-                kind="formula",
-                source=dict(corpus_citation_path=NZ, excerpt=quote),
-            )
-            for quote in quotes
-        ]
-        atoms += [
-            {
-                "path": "versions[0].formula",
-                "kind": "import",
-                "import": dict(
-                    target=f"{ACT}{place}#{imported}",
-                    output=imported,
-                    hash="sha256:" + "0" * 64,
-                ),
-            }
-            for imported, (place, _) in imports.items()
-            if imported in formula
-        ]
-        rules[name] = formula
-        module["rules"].append(
-            dict(
-                name=name,
-                kind="derived",
-                entity="Person",
-                dtype="Money",
-                period="Year",
-                source="Kites Act 1999, section KE 1",
-                metadata=dict(proof=dict(atoms=atoms)),
-                versions=[dict(effective_from="2026-04-01", formula=formula)],
-            )
-        )
     cases = []
     for number, inputs in enumerate(given):
         values = (
@@ -156,28 +183,33 @@ def analyse(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
         )
         while missing := [name for name in rules if name not in values]:
             for name in missing:
-                try:
-                    values[name] = work_out(rules[name], values)
-                except NameError:
-                    continue
+                with contextlib.suppress(NameError):
+                    values[name] = work_out(rules[name][0], values)
         cases.append(
             dict(
                 name=f"case {number}",
-                period="2027",
+                period=dict(
+                    period_kind="tax_year", start="2026-04-01", end="2027-03-31"
+                ),
                 input={f"{ACT}ke-1#input.{key}": inputs[key] for key in inputs},
                 output={f"{ACT}ke-1#{name}": values[name] for name in rules},
             )
         )
-    marks = [
+    marks = sorted(
         [match.start(), match.end(), kind]
         for kind, pattern in [
             ("label", r"(?m)^(?:\d+|[a-z]|ii)(?=\n)"),
             ("citation", r"sections? K[CE] \d"),
         ]
         for match in re.finditer(pattern, text)
-    ]
-    analysis = sc.analyze_complete_source_unit(
-        yaml.safe_dump(module, allow_unicode=True),
+    )
+    return yaml.safe_dump(module, allow_unicode=True, sort_keys=False), cases, marks
+
+
+def analyse(*arguments, text=TEXT, **options):
+    module, cases, marks = build(*arguments, text=text, **options)
+    return sc.analyze_complete_source_unit(
+        module,
         text,
         corpus_citation_path=NZ,
         test_cases=cases,
@@ -186,25 +218,26 @@ def analyse(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
         ),
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
-        publisher_spans=parse_publisher_spans(
-            sorted(marks), body=text, citation_path=NZ
-        ),
-    )
-    return yaml.safe_dump(module, allow_unicode=True), analysis.issues
+        publisher_spans=parse_publisher_spans(marks, body=text, citation_path=NZ),
+    ).issues
 
 
-def found(rules, given=GIVEN, **options):
+def named(issues):
     """The check and the clause of each finding."""
 
     return {
         (
-            issue.check.removeprefix("complete-source-unit:"),
+            str(getattr(issue, "check", None)).removeprefix("complete-source-unit:"),
             int(clause[1])
             if (clause := re.search(r"formula clause (\d+)", issue))
             else None,
         )
-        for issue in analyse(rules, given, **options)[1]
+        for issue in issues
     }
+
+
+def found(*arguments, **options):
+    return named(analyse(*arguments, **options))
 
 
 def draft(text=TEXT, formula=None, **options):
@@ -290,15 +323,49 @@ def test_a_wrong_item_or_formula_stays_refused(rest, expected):
 
 
 def test_a_made_up_number_is_also_ungrounded():
-    module, _issues = analyse(
-        {"formula_amount": amount("prescribed_amount - 20000 - gifts")}, GIVEN
-    )
+    rest = "prescribed_amount - 20000 - gifts"
+    module, _cases, _marks = build({"formula_amount": amount(rest)})
     assert vp.find_ungrounded_numeric_issues(
         module, source_text=TEXT, source_citation_path=NZ
     ) == [
         "Ungrounded generated numeric literal: 20000 does not appear as a "
         "substantive numeric value in the source text."
     ]
+
+
+@pytest.mark.parametrize(
+    "rest, expected",
+    [
+        ("prescribed_amount - net_kite_income - gifts", set()),
+        ("prescribed_amount - gifts", {LIST_CLAUSE}),
+        ("top_income - net_kite_income - gifts", {LIST_CLAUSE}),
+        ("prescribed_amount - net_kite_income", {LIST_CLAUSE}),
+    ],
+    ids=["right", "item left out", "own amount only compared", "gifts left out"],
+)
+def test_no_other_check_refuses_an_omission(real_engine, tmp_path, rest, expected):
+    module, cases, marks = build(
+        {"formula_amount": amount(rest), "kite_credit": CREDIT},
+        [dict(inputs, top_income=40000) for inputs in GIVEN],
+    )
+    row = dict(citation_path=NZ, body=TEXT, metadata=dict(publisher_spans=marks))
+    release = _write_test_corpus_release(tmp_path, [row])
+    root = _canonical_rulespec_content_root(tmp_path, "nz")
+    file = root / "statutes/act/public/1999/0042/section/ke-1.yaml"
+    file.parent.mkdir(parents=True)
+    file.write_text(module)
+    file.with_name("ke-1.test.yaml").write_text(yaml.safe_dump(cases))
+    pipeline = vp.ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=real_engine.root,
+        local_corpus_release=release,
+        enable_oracles=False,
+        require_complete_source_unit=True,
+    )
+    with vp._authoritative_corpus_scope(release):
+        result = pipeline._run_ci(file)
+    assert named(result.issues) == expected
+    assert result.passed == (not expected)
 
 
 def test_the_lists_own_amount_must_be_read():
@@ -349,9 +416,9 @@ def test_an_input_that_is_no_amount_is_left_alone():
 def test_an_unquoted_item_is_refused_with_advice():
     printed = re.search(r"The formula is.*?52\.", TEXT, re.DOTALL)[0]
     rules = {"formula_amount": (amount(), [printed]), "kite_credit": CREDIT}
-    _module, issues = analyse(dict(rules))
-    assert found(rules) == {("formula-output/branch-without-output", 3)}
-    assert "takes `net kite income` from section KE 3" in issues[0]
+    [issue] = analyse(rules)
+    assert named([issue]) == {("formula-output/branch-without-output", 3)}
+    assert "takes `net kite income` from section KE 3" in issue
 
 
 @pytest.mark.parametrize(

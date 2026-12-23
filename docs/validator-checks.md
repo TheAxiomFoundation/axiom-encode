@@ -384,6 +384,35 @@ a record only by that digest, so a long issue keeps its check and fix when a
 (`scripts/extract_repair_candidate.py`) checks `typed_issues` but writes only
 the candidate pair, so a workflow repair replay has no prior issues to re-type.
 
+## An item that another section works out
+
+A list that explains a formula can define an item by another section: "net
+family scheme income is the net family scheme income, calculated using the
+formula in section ME 3". The word "calculated" makes the list a formula clause,
+but the arithmetic is in section ME 3.
+`complete-source-unit:tests/formula-branch-unwitnessed` still asks for the list.
+Either a case of its own shows it, as for any clause, or the case that shows the
+formula does ([`harness/formula_references.py`](../src/axiom_encode/harness/formula_references.py)).
+The second way needs all of this:
+
+- The list states no other computation that the check knows. The item is "the
+  <item>" again or "the amount", "calculated using the formula in section X" or
+  "calculated under section X". Only "for" a period and "of" a person may stand
+  around it. X is one section, and not this one. "Less $500", "treating losses
+  as zero", "if positive", "sections X to Y" and a formula of this section keep
+  the usual demand.
+- Exactly one other clause states an operation and names the item.
+- A rule quotes the item, as before.
+- In one case, the rule for that formula shows the formula and uses the numbers
+  that the list prints. Its result moves with a little more and a little less of
+  the item, of each number that the list prints and that the rule reads as a
+  constant, and of as many amounts as the formula names. The item is an input,
+  or an import from section X, whose name holds the item's words.
+
+So this check itself refuses a rule that leaves the item out, makes up its number
+or only compares it. No other check refuses all of these. The check trusts the
+name of an input and doesn't open the module that an import comes from.
+
 ## Allocation sentences
 
 For a formula clause like the last sentence of 26 USC 661(b) or 652(b), which
