@@ -232,6 +232,19 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("(a) {}; for the first 6 weeks.", 1),
         ("The fee is—\n(a) {}; or\n(b) for a pair, 40,—\nand is halved.", 1),
         ("The fee is—\n(a) {}; or\n(b) for a pair, 40. It is halved.", 1),
+        # What follows the last paragraph is about all of them.
+        ("The fee is—\n(a) {}; or\n(b) for a pair, 40,\nless 10 for a child.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a pair, 40, less 10 for a child.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a pair, 40\nand is halved at sea.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a pair, 1,040.5.", 0),
+        # Another paragraph is about some of the same people, or about no people.
+        ("The fee is—\n(a) {}; or\n(b) for a lone flyer under 20, 9.", 1),
+        ("The fee is—\n(a) for a lone flyer under 20, 9; or\n(b) {}.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for the first 6 weeks, half.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a further 6 weeks, half.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for any period at sea, half.", 1),
+        ("The fee is—\n(a) for the first 6 weeks, 9; or\n(b) {}.", 1),
+        ("The fee is—\n(a) in the case of any crew, 9; or\n(b) {}.", 0),
         # The sentence may say that the rate is not given.
         ("No fee is payable—\n(a) {}.", 1),
         ("No fee is payable—\na\n{}.", 1),
@@ -246,6 +259,13 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
             "The fee is not payable: (a) for a pair, at the rate in Part 2; or (b) {}.",
             1,
         ),
+        ("Nobody gets a fee—\n(a) {}.", 1),
+        ("None of the fees is due—\n(a) {}.", 1),
+        ("The fee is zero—\n(a) {}.", 1),
+        ("The fee stops—\n(a) {}.", 1),
+        ("The fee is withdrawn—\n(a) {}.", 1),
+        ("The fee is cancelled—\n(a) {}.", 1),
+        ("The fee is abolished—\n(a) {}.", 1),
         ("The fees are—\nno\n{}.", 1),
         ("For kites at sea, no fee is payable: (a) {}.", 1),
         ("(1) For kites at sea, no fee is payable: (a) {}.", 1),
@@ -314,6 +334,9 @@ def test_clauses_of_the_form(source):
     assert unpaired(source, rules, pair(fact)) == 0
     rules = {"kite_fee": f"if {fact}: usual_rate else: wind_test_3_rate"}
     assert unpaired(source, rules, pair(fact, (40, 70))) == 1
+    # A print may break the line or widen a space anywhere.
+    wide = re.sub(r"(?<!\.) ", " \n", source)
+    assert aw._form(clause(wide), wide, "nz/kites").who == fact
 
 
 @pytest.mark.parametrize(
@@ -411,7 +434,7 @@ def test_the_finding_names_a_fact_that_counts(who, fact):
     [
         (
             {
-                "kite_fee": "if blue_tail: usual_rate\n"
+                "kite_fee": "if is_pair: usual_rate\n"
                 "elif lone_flyer: wind_test_3_rate\nelse: usual_rate"
             },
             {},
@@ -434,7 +457,7 @@ def test_the_finding_names_a_fact_that_counts(who, fact):
         ),
         (
             {
-                "kite_fee": "if blue_tail: usual_rate\nelse:\n"
+                "kite_fee": "if pair: usual_rate\nelse:\n"
                 "  if lone_flyer: wind_test_3_rate\n  else: usual_rate"
             },
             {},
@@ -450,7 +473,7 @@ def test_the_finding_names_a_fact_that_counts(who, fact):
         ({"kite_fee": f"# Not blue_tail but lone_flyer.\n{FEE}"}, {}),
     ],
     ids=[
-        "after another case",
+        "after another paragraph's people",
         "two results",
         "through a rule",
         "in another branch",
@@ -460,8 +483,15 @@ def test_the_finding_names_a_fact_that_counts(who, fact):
     ],
 )
 def test_formulas_that_give_the_rate_to_the_fact_alone(rules, helpers):
-    cases = pair("lone_flyer", helpers=both(**helpers), blue_tail=False)
-    assert unpaired(LONE, rules, cases) == 0
+    more = dict.fromkeys(("blue_tail", "is_pair", "pair"), False)
+    cases = pair("lone_flyer", helpers=both(**helpers), **more)
+    before = f"The fee is—\n(a) for a pair, 40; or\n(b) {LONE}"
+    after = f"The fee is—\n(a) {LONE[:-1]}; or\n(b) for a pair, 40."
+    for source in (LONE, before, after):
+        # Without the paragraph on pairs, nothing says that a pair isn't a lone flyer.
+        missing = source == LONE and "pair" in rules["kite_fee"]
+        quotes = {"kite_fee": [LONE[:-1]]}
+        assert unpaired(source, rules, cases, quotes=quotes) == missing
 
 
 TURNED_ROUND = "if lone_flyer: usual_rate else: wind_test_3_rate"
@@ -499,6 +529,20 @@ WRONG = {
         (70, 40),
     ),
     # Some lone flyers get another result.
+    "blue tails first": (
+        {
+            "kite_fee": "if blue_tail: usual_rate\n"
+            "elif lone_flyer: wind_test_3_rate\nelse: usual_rate"
+        },
+        (70, 40),
+    ),
+    "blue tails first, in another branch": (
+        {
+            "kite_fee": "if blue_tail: usual_rate\nelse:\n"
+            "  if lone_flyer: wind_test_3_rate\n  else: usual_rate"
+        },
+        (70, 40),
+    ),
     "not for blue tails": (
         {
             "kite_fee": "if lone_flyer:\n  if blue_tail: usual_rate\n"
@@ -555,6 +599,10 @@ WRONG = {
         {"kite_fee": "if lone_flyer: rate_without_wind_test_3 else: usual_rate"},
         (70, 40),
     ),
+    "a name that says before": (
+        {"kite_fee": "if lone_flyer: rate_before_wind_test_3 else: usual_rate"},
+        (70, 40),
+    ),
     # Both tests at once, where the law says "instead of".
     "the greater of both": (
         {
@@ -593,6 +641,7 @@ def test_formulas_that_do_not_give_the_rate_to_the_fact_alone(rules, fees, helpe
         **RATES,
         "test_3_wind_rate": 70,
         "rate_without_wind_test_3": 70,
+        "rate_before_wind_test_3": 70,
         "both_rates": 110,
     }
     cases = pair("lone_flyer", fees, given, helpers, blue_tail=False)
@@ -641,15 +690,36 @@ def test_the_fee_takes_the_rate_from_its_rule(fee, results, more, missing):
     assert unpaired(PART, rules, cases, quotes=quotes) == missing
 
 
+@pytest.mark.parametrize("dtype", ["Money", "Integer"])
 @pytest.mark.parametrize(
-    ("levy", "missing"),
-    [("usual_rate", 0), ("wind_test_1_rate", 1), ("wind_test_3_rate - 30", 1)],
+    "levy",
+    [
+        "0 * kite_fee + 40",
+        "usual_rate",
+        "wind_test_1_rate",
+        "wind_test_3_rate - 30",
+    ],
 )
-def test_no_other_amount_works_the_rate_out_again(levy, missing):
+def test_no_other_amount_leaves_the_rate_out(dtype, levy):
     rules = {"kite_fee": FEE, "levy": levy}
     cases = pair("lone_flyer", helpers=both(levy=40))
     quotes = {"kite_fee": [RATE], "levy": ["A levy of 9 is due too."]}
-    assert unpaired(PART, rules, cases, quotes=quotes) == missing
+    more = dict(quotes=quotes, dtypes={"levy": dtype})
+    assert unpaired(PART, rules, cases, **more) == 1
+
+
+def test_a_whole_number_may_not_turn_the_rate_round():
+    rules = {
+        "level": FEE,
+        "kite_fee": "if lone_flyer: wind_test_1_rate else: wind_test_3_rate",
+    }
+    cases = pair("lone_flyer", (40, 70), helpers=({"level": 70}, {"level": 40}))
+    for dtype in ("Integer", "Count", "Money"):
+        assert unpaired(LONE, rules, cases, dtypes={"kite_fee": dtype}) == 1
+    rules = {"kite_fee": FEE}
+    for dtype, missing in (("Integer", 1), (None, 1), ("Money", 0)):
+        more = dict(dtypes={"kite_fee": dtype})
+        assert unpaired(LONE, rules, pair("lone_flyer"), **more) == missing
 
 
 @pytest.mark.parametrize("rows", [False, True])
@@ -678,33 +748,6 @@ def test_a_row_about_other_facts_states_no_fee(same_facts):
         dict(input={"lone_flyer": False, "usual_rate": 40}, output={"kite_fee": 40}),
     ]
     assert aw._changes("kite_fee", pair_of_cases, {"kite_fee": rule}) == same_facts
-
-
-@pytest.mark.parametrize(
-    ("quote", "missing"),
-    [
-        (PART, 1),
-        (RATE, 1),
-        (PAIR, 1),
-        ("The kite fee is—", 1),
-        ("(a) for a pair, at the rate in Part 2: or\n(b) for a lone flyer", 1),
-        # It overlaps the sentence, or the text doesn't have it.
-        ("instead of Wind Test 1. A levy of 9 is due too.", 1),
-        ("the fee of a kite", 1),
-        # The sentence has these words, and so has another one.
-        ("at the rate in Part 2", 1),
-        # It comes from elsewhere.
-        ("Pairs pay at the rate in Part 2 at sea.", 0),
-        ("A levy of 9 is due too.", 0),
-        (("nz/regulation/kites/section/5", RATE), 0),
-    ],
-)
-def test_an_amount_from_the_sentence_is_not_left_beside_the_rate(quote, missing):
-    rules = {"fee_part": FEE, "kite_fee": "usual_rate"}
-    helpers = ({"fee_part": 70}, {"fee_part": 40})
-    cases = pair("lone_flyer", (40, 40), helpers=helpers)
-    quotes = {"fee_part": [RATE], "kite_fee": [quote]}
-    assert unpaired(PART, rules, cases, quotes=quotes) == missing
 
 
 @pytest.mark.parametrize(
@@ -743,7 +786,8 @@ def test_other_rules_from_the_sentence(rules, helpers):
 
 
 @pytest.mark.parametrize(
-    ("dtype", "missing"), [("Money", 1), ("Rate", 1), ("Count", 0), (None, 0)]
+    ("dtype", "missing"),
+    [("Money", 1), ("Rate", 1), ("Integer", 1), ("Count", 0), (None, 1)],
 )
 def test_what_is_no_amount_may_stand_beside_the_rate(dtype, missing):
     rules = {"kite_fee": FEE, "kites": "2"}

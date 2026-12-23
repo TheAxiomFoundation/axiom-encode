@@ -803,7 +803,11 @@ The law must read like this:
   case of a ..."). It may add only a reference such as "in item 1(ba) or (c) of
   Schedule 9 of the Act", "to that rate" and "instead of Income Test 1".
 - In its sentence, which ends with the line, only paragraphs that start in the same
-  way or with "in any other case" follow it.
+  way or with "in any other case" follow it. Each is about somebody ("for a pair", not
+  "for the first 6 weeks"). After whom it is for, it has no comma and no new line, as
+  words about all paragraphs could follow there (", reduced by 10").
+- No other words of the sentence name the same people. "(b) for a sole parent under
+  20" would take some of them out.
 - The clause has no other condition word, and the sentence names Income Test 3 once.
 - The sentence has no word such as "no", "not" or "nothing", except in saying whom a
   paragraph is for or who somebody is ("a person who is not a beneficiary"). So "No
@@ -814,17 +818,20 @@ The module must work like this:
 - The fact is named with the words for whom the rate is, such as `sole_parent`. The
   name may add only "is", "person", "applicant" and an article.
 - One rule for an amount asks for the fact alone (`if sole_parent:`), once and with
-  nothing around that `if`, in each of its versions.
+  nothing around that `if`, in each of its versions. Before it, the rule may ask only
+  for the people of another paragraph of the sentence, by a name like theirs.
 - Each result that it then gives reads a name with the words of "Income Test 3" in a
   row, such as `income_test_3_abatement_rate`, if need be through a rule. A name with
-  a word such as "not" or "without" doesn't count. None of these results reads a name
+  a word such as "not", "without" or "before" doesn't count. None of these results reads a name
   of Income Test 1, and no other result reads one of Income Test 3.
 - No other amount reads a name of either test, unless this rule reads that amount.
+  Here a number of any type is an amount, also one without a type. The rule itself must
+  have a type for amounts, such as `Money`.
 - An amount that is worked out from this rule reads it in each of its versions and
   doesn't ask for the fact again. Both cases of the pair assert it, with different
   values.
-- Every other amount that quotes the sentence is read by this rule or enters one
-  result with it.
+- Every other amount of the module, except a `Count`, is read by this rule or enters
+  one result with it. So a supplement that never uses the rate is refused.
 
 Every pair that counted before still counts for the same condition, and every other
 clause is read as before.
@@ -837,15 +844,17 @@ What the check still can't judge:
   kind `hypothetical` can lift that demand.
 - A made-up input named after the "as if" words. A pair on it counts as before, also
   in a module that turns the result round, and also beside a stated condition.
-- In the one form: what everybody else gets, whether the rule asks for something else
-  first, and what a formula does with the rate that it reads. A name is trusted, and
+- In the one form: what everybody else gets, what a formula does with the rate that it
+  reads, and whether an amount worked out from the rule asks for something else first or
+  turns the rate round ("the sum of both levels less this one"). A name is trusted, and
   so is the rule behind the fact.
 - A condition that the sentence states without a condition word ("in winter, the fee
   is—"), and what another sentence says about the paragraph.
 
 Some right modules are refused there, as before. Examples are `if not sole_parent:`,
-a `match` on the fact, a sum around the `if`, and two rules that both ask for the
-fact, such as one for the base rate and one for the abatement rate.
+a `match` on the fact, a sum around the `if`, a rule that first asks for something from
+another sentence, a module that also has an unrelated amount, and two rules that both
+ask for the fact, such as one for the base rate and one for the abatement rate.
 
 ## Counts of weeks
 
