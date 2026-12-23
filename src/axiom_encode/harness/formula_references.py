@@ -98,7 +98,9 @@ class _Explained(NamedTuple):
     def is_name_of(self, operand: str, name: str) -> bool:
         """Whether a name holds an operand's words, and not those of a longer one."""
         words, held = _words(operand), _words(name)
-        return words <= held and not any(words < other <= held for other in self.names)
+        return frozenset() < words <= held and not any(
+            words < other <= held for other in self.names
+        )
 
     def names_an_operand(self, name: str) -> bool:
         return any(self.is_name_of(operand, name) for operand in self.formula.operands)
@@ -266,12 +268,12 @@ def _identifiers(rules: Iterable[dict]) -> set[str]:
 def _read_rules(name: str, rules: Mapping[str, dict]) -> dict[str, dict]:
     """A rule and the local rules that it reads, however many steps away."""
     read: dict[str, dict] = {}
-    names = {name}
+    names = [name]
     while names:
         if (name := names.pop()) in rules and name not in read:
             # A rule can round its result, and the formula prints no rounding.
             read[name] = {k: v for k, v in rules[name].items() if k != "rounding"}
-            names |= _identifiers([rules[name]])
+            names += sorted(_identifiers([rules[name]]))
     return read
 
 
@@ -318,7 +320,7 @@ class _Run:
             if not held.keys() & sc._input_key_names(key)
         }
         values = sc._case_dependency_environment(
-            {name: rule.rules[name] for name in rule.rules.keys() - held.keys()},
+            {name: body for name, body in rule.rules.items() if name not in held},
             case | {"input": inputs},
             formula_environment=rule.environment | held,
             require_asserted_value=False,
@@ -331,10 +333,7 @@ class _Run:
             if name in rule.read and _is_amount(value)
         }
         self.outside = {
-            name: value
-            for name, value in (given | held).items()
-            if name in rule.read - rule.rules.keys()
-            and (name in given or name in rule.imports)
+            name: value for name, value in (given | held).items() if name in rule.read
         }
 
     def can_be(self, operand: str, name: str) -> bool:
@@ -352,73 +351,75 @@ class _Run:
             _same(self.constants.get(name), number) for number in numbers
         )
 
+    def printed(self, names: tuple[str, ...]) -> Decimal | None:
+        """The value of the printed formula, with these names for its operands."""
+        from . import source_completeness as sc
+
+        values = {f"x{i}": self.amounts[name] for i, name in enumerate(names)}
+        expression = self.rule.explained.formula.expression
+        return sc._rulespec_runtime_decimal(
+            sc._evaluate_rulespec_formula(expression, environment=values)
+        )
+
     @functools.cached_property
     def matches(self) -> list[tuple[str, ...]]:
         """The names for the operands with which the formula gives the result."""
-        from . import source_completeness as sc
-
-        formula = self.rule.explained.formula
-
-        def printed(names: tuple[str, ...]) -> Any:
-            values = {f"x{i}": self.amounts[name] for i, name in enumerate(names)}
-            return sc._evaluate_rulespec_formula(formula.expression, environment=values)
-
         choices = [
             [name for name in self.amounts if self.can_be(operand, name)]
-            for operand in formula.operands
+            for operand in self.rule.explained.formula.operands
         ]
         return [
             names
             for names in itertools.islice(itertools.product(*choices), 200)
-            if len({*names}) == len(names) and _same(printed(names), self.result)
+            if len({*names}) == len(names) and _same(self.printed(names), self.result)
         ]
 
-    def is_right(self) -> bool:
-        """Whether the result is what the formula prints, or zero."""
-        return bool(self.matches) or _same(self.result, 0)
+    def is_zero(self) -> bool:
+        return _same(self.result, 0)
 
-    def changed(self, name: str, value: Any) -> "_Run":
-        return _Run(self.rule, self.case, self.held | {name: value})
+    def stays_right(self, names: tuple[str, ...]) -> bool:
+        """Whether the formula still gives the result when the case changes.
 
-    def follows(self, names: tuple[str, ...]) -> bool:
-        """Whether the result moves as the formula does with each of its amounts."""
-        near = [
-            self.changed(name, self.amounts[name] + step)
-            for name, step in itertools.product(names, (1, -1))
-        ]
-        return all(
-            names in run.matches and not _same(run.result, self.result) for run in near
-        )
+        A rule can give zero for a reason that the formula doesn't print. But when
+        an amount of the formula changes, zero only stands for a value below it.
+        """
 
-    def others(self) -> "Iterator[_Run]":
-        """The case with another answer, or with a small or a large amount."""
+        def changed(name: str, value: Any) -> _Run:
+            return _Run(self.rule, self.case, self.held | {name: value})
+
+        for name in names:
+            for value in (self.amounts[name] + 1, *_SIZES):
+                run = changed(name, value)
+                if names not in run.matches and not (
+                    run.is_zero() and (run.printed(names) or 0) <= 0
+                ):
+                    return False
         for name, value in self.outside.items():
-            if isinstance(value, bool):
-                yield self.changed(name, not value)
-            elif _is_amount(value):
-                yield from (self.changed(name, size) for size in _SIZES)
+            if name in names or not (isinstance(value, bool) or _is_amount(value)):
+                continue
+            for other in (not value,) if isinstance(value, bool) else _SIZES:
+                run = changed(name, other)
+                if not run.matches and not run.is_zero():
+                    return False
+        return True
 
 
 def _trials(rule: _Rule, case: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """Values for the imports of a rule.
+    """Values for the imports of a rule that can be amounts of the formula.
 
-    Each amount gets its own, in rising and in falling order: `max(0, a - b)`
-    gives nothing where `b` is the larger. An import that is no amount of the
-    formula can only be a condition, so it holds or it doesn't.
+    Each gets its own, in rising and in falling order: `max(0, a - b)` gives
+    nothing where `b` is the larger.
     """
     from . import source_completeness as sc
 
     given = sc._case_input_formula_environment(case) or {}
     imported = sorted((rule.imports.keys() & rule.read) - given.keys())
-    amounts = tuple(filter(rule.explained.names_an_operand, imported))
-    for size, names, holds in itertools.product(
-        _SIZES if amounts else _SIZES[:1],
-        dict.fromkeys((amounts, amounts[::-1])),
-        (True, False) if len(amounts) < len(imported) else (True,),
-    ):
-        yield dict.fromkeys(imported, holds) | {
-            name: size * place for place, name in enumerate(names, 1)
-        }
+    names = [name for name in imported if rule.explained.names_an_operand(name)]
+    if not names:
+        yield {}
+        return
+    for size, order in itertools.product(_SIZES, (names, names[::-1])):
+        yield {name: size * place for place, name in enumerate(order, 1)}
 
 
 def _gives_the_formula(
@@ -426,9 +427,8 @@ def _gives_the_formula(
 ) -> bool:
     """Whether a rule gives what the formula prints.
 
-    In every case it gives the value of the printed formula, or zero. In one of
-    them, the result also moves as the formula does with each of its amounts,
-    and stays right with every other answer and amount that is tried.
+    In every case it gives the value of the printed formula, or zero. In one case
+    that gives more, it stays right with other amounts and answers.
     """
     from . import source_completeness as sc
 
@@ -439,14 +439,13 @@ def _gives_the_formula(
     for case in cases:
         for held in _trials(rule, case):
             run = _Run(rule, case, held)
-            if not run.is_right():
+            if run.is_zero():
+                continue
+            if not run.matches:
                 return False
-            if run.matches:
-                runs.append(run)
+            runs.append(run)
     return any(
-        shows(run.case)
-        and any(map(run.follows, run.matches))
-        and all(other.is_right() for other in run.others())
+        shows(run.case) and any(map(run.stays_right, run.matches))
         for run in runs[:_ATTEMPTS]
     )
 
@@ -489,11 +488,9 @@ def shown(
                 imports,
                 citation_path,
             )
-
-            def shows_both(case: dict[str, Any], name: str = name) -> bool:
-                return shows(explained.clause, name, case) and shows(clause, name, case)
-
-            if _gives_the_formula(rule, cases.get(name, ()), shows_both):
+            if _gives_the_formula(
+                rule, cases.get(name, ()), functools.partial(shows, clause, name)
+            ):
                 yield clause
                 break
 

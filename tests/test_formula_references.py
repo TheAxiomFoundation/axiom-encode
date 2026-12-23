@@ -82,7 +82,11 @@ EITHER_INCOME = [
 
 def work_out(formula, values):
     formula = re.sub(r"^if (.+?): (.+) else: (.+)$", r"(\2) if \1 else \3", formula)
-    return eval(formula, {"ceil": math.ceil, "max": max}, values)
+    return eval(formula, {"ceil": math.ceil, "max": max, "min": min}, values)
+
+
+def without(name, given=GIVEN):
+    return [{key: case[key] for key in case if key != name} for case in given]
 
 
 def amount_rule(name, kind, dtype, formula, atoms):
@@ -106,7 +110,7 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
 
     ``rules`` maps each output to its formula, or to a formula and its quotes. By
     default the first one quotes subsections (2) and (3), and the last one (1).
-    ``imports`` maps a name to its section and to the value for the results.
+    ``imports`` maps a name to its module and to the value for the results.
     """
 
     credit, printed, items = (
@@ -154,7 +158,7 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
             quotes = [printed, items] * (name == first) + [credit] * (name == last)
         atoms = [quote(excerpt) for excerpt in quotes]
         for imported in imports.keys() & set(re.findall(r"\w+", formula)):
-            target = f"{ACT}{imports[imported][0]}#{imported}"
+            target = f"{imports[imported][0]}#{imported}"
             proof = dict(target=target, output=imported, hash="sha256:" + "0" * 64)
             atoms.append({"path": "versions[0].formula", "kind": "import"})
             atoms[-1]["import"] = proof
@@ -163,7 +167,7 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
         format="rulespec/v1",
         module=dict(source_verification=dict(corpus_citation_path=NZ)),
         units=[dict(name="NZD", kind="currency", minor_units=2)],
-        imports=[f"{ACT}{place}#{name}" for name, (place, _) in imports.items()],
+        imports=[f"{place}#{name}" for name, (place, _) in imports.items()],
         inputs=[
             dict(name=key, entity="Person", period="Year", dtype="Judgment")
             if isinstance(value, bool)
@@ -207,7 +211,10 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
 
 
 def analyse(*arguments, text=TEXT, **options):
-    module, cases, marks = build(*arguments, text=text, **options)
+    return check(*build(*arguments, text=text, **options), text=text)
+
+
+def check(module, cases, marks, text=TEXT):
     return sc.analyze_complete_source_unit(
         module,
         text,
@@ -247,9 +254,35 @@ def draft(text=TEXT, formula=None, **options):
     return found(rules, text=text, **options)
 
 
-def test_an_input_named_for_the_item_shows_the_list():
+def excerpts(text, *patterns):
+    return [re.search(pattern, text, re.DOTALL)[0] for pattern in patterns]
+
+
+def test_a_right_rule_shows_the_list():
     # On main, the list in subsection (3) asks for a test of its own.
     assert draft() == set()
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "max(0, prescribed_amount - net_kite_income - gifts) * weekly_periods "
+        "/ weeks_in_year",
+        "if person_qualifies: (prescribed_amount - gifts - net_kite_income) "
+        "/ weeks_in_year * weekly_periods else: 0",
+        "if share_of_year > 0: max(0, left_over) * share_of_year else: 0",
+    ],
+)
+def test_the_rule_can_be_written_in_other_ways(formula):
+    rules = {
+        "formula_amount": formula,
+        "left_over": ("prescribed_amount - net_kite_income - gifts", []),
+        "share_of_year": ("weekly_periods / weeks_in_year", []),
+        "kite_credit": CREDIT,
+    }
+    if "left_over" not in formula:
+        del rules["left_over"], rules["share_of_year"]
+    assert found(rules) == set()
 
 
 @pytest.mark.parametrize(
@@ -263,9 +296,8 @@ def test_a_rule_that_picks_the_item_may_quote_the_list(sign, expected):
         + sign
         + " weeks_in_year"
     )
-    listed, printed = (
-        re.search(pattern, TEXT, re.DOTALL)[0]
-        for pattern in (r"In the formula,.*?KE 3", r"The formula is.*?52\.")
+    listed, printed = excerpts(
+        TEXT, r"In the formula,.*?KE 3", r"The formula is.*?52\."
     )
     rules = {
         "picked": (pick, [listed]),
@@ -275,51 +307,155 @@ def test_a_rule_that_picks_the_item_may_quote_the_list(sign, expected):
     assert found(rules, EITHER_INCOME) == expected
 
 
-@pytest.mark.parametrize("place, expected", [("ke-3", set()), ("ke-4", {LIST_CLAUSE})])
-def test_an_import_counts_only_from_the_cited_section(place, expected):
-    given = [
-        {key: value for key, value in inputs.items() if key != "net_kite_income"}
-        for inputs in GIVEN
-    ]
-    imports = {"net_kite_income": (place, 20000)}
-    formula = amount().replace(
-        "net_kite_income < prescribed_amount", "person_qualifies"
+# Each of these gives something other than the printed formula. The formula's own
+# demand can't tell one subtraction from two, so without an `if` they pass.
+WRONG = {
+    "left out": "prescribed_amount - gifts",
+    "a label's number": "prescribed_amount - gifts - 2",
+    "another printed number": "prescribed_amount - gifts - weeks_in_year",
+    "a made-up constant": "prescribed_amount - gifts - net_kite_income_assumed",
+    "an input with another name": "prescribed_amount - gifts - net_income",
+    "no effect": "prescribed_amount - gifts - net_kite_income * 0",
+    "limited": "prescribed_amount - gifts - min(net_kite_income, top_income)",
+    "added": "prescribed_amount + net_kite_income - gifts",
+    "turned round": "net_kite_income - prescribed_amount - gifts",
+    "used twice": "prescribed_amount - net_kite_income - gifts - net_kite_income",
+    "own amount only compared": "top_income - net_kite_income - gifts",
+    "own amount as an input": "prescribed_amount_given - net_kite_income - gifts",
+    "another item left out": "prescribed_amount - net_kite_income",
+    "another item by another name": "prescribed_amount - net_kite_income - bonus",
+    "an extra amount": "prescribed_amount - net_kite_income - gifts - bonus",
+}
+
+
+@pytest.mark.parametrize("rest", WRONG.values(), ids=WRONG)
+def test_a_wrong_formula_stays_refused(rest):
+    others = dict(
+        net_income=300, top_income=50000, prescribed_amount_given=36000, bonus=0
     )
-    assert draft(formula=formula, given=given, imports=imports) == expected
+    constants = {"net_kite_income_assumed": 20000} if "assumed" in rest else {}
+    findings = draft(
+        formula=amount(rest),
+        given=[inputs | others for inputs in GIVEN],
+        constants=constants,
+    )
+    assert LIST_CLAUSE in findings
 
 
 @pytest.mark.parametrize(
-    "rest, expected",
+    "formula, incomes",
     [
-        ("prescribed_amount - gifts", {LIST_CLAUSE}),
-        ("prescribed_amount - gifts - 2", {LIST_CLAUSE}),
-        ("prescribed_amount - gifts - weeks_in_year", {LIST_CLAUSE}),
-        ("prescribed_amount - gifts - net_kite_income_assumed", {LIST_CLAUSE}),
-        ("prescribed_amount - gifts - net_income", {LIST_CLAUSE}),
-        ("prescribed_amount - gifts - net_kite_income * 0", {LIST_CLAUSE}),
-        ("top_income - net_kite_income - gifts", {LIST_CLAUSE}),
-        ("prescribed_amount - net_kite_income", {LIST_CLAUSE}),
-        ("prescribed_amount + net_kite_income", {FORMULA_CLAUSE}),
+        (
+            "if net_kite_income < prescribed_amount: prescribed_amount - "
+            "net_kite_income - gifts * weekly_periods / weeks_in_year else: 0",
+            (20000, 9000),
+        ),
+        (
+            "if net_kite_income == 0: (prescribed_amount - gifts) * weekly_periods "
+            "/ weeks_in_year else: 0",
+            (0, 9000),
+        ),
+        (
+            "if net_kite_income > 19999: (prescribed_amount - gifts - 20000) "
+            "* weekly_periods / weeks_in_year else: 0",
+            (20000, 9000),
+        ),
+        (
+            "if weekly_periods > 25: (prescribed_amount - net_kite_income - gifts) "
+            "* weekly_periods / weeks_in_year else: 0",
+            (20000, 9000),
+        ),
+        (
+            "if person_qualifies: ceil((prescribed_amount - net_kite_income - gifts) "
+            "* weekly_periods / weeks_in_year) else: 0",
+            (20000,),
+        ),
     ],
     ids=[
-        "left out",
-        "a label's number",
-        "another printed number",
-        "made-up constant",
-        "input with another name",
-        "without effect",
-        "the list's own amount only in the condition",
-        "another item left out",
-        "the formula itself wrong",
+        "no brackets",
+        "only compared with zero",
+        "only compared",
+        "zero too often",
+        "rounded up",
     ],
 )
-def test_a_wrong_item_or_formula_stays_refused(rest, expected):
-    # The formula's own demand can't tell one subtraction from two, so it lets
-    # all but the last pass. Only the list's demand refuses them.
-    given = [dict(inputs, net_income=300, top_income=40000) for inputs in GIVEN]
-    constants = {"net_kite_income_assumed": 20000} if "assumed" in rest else {}
-    findings = draft(formula=amount(rest), given=given, constants=constants)
-    assert findings & {FORMULA_CLAUSE, LIST_CLAUSE} == expected
+def test_a_wrong_formula_that_fits_one_case_stays_refused(formula, incomes):
+    given = [
+        dict(inputs, net_kite_income=income)
+        for income in incomes
+        for inputs in (GIVEN[0], GIVEN[3])
+    ]
+    assert LIST_CLAUSE in draft(formula=formula, given=given)
+
+
+@pytest.mark.parametrize(
+    "condition, partner",
+    [
+        ("has_partner", False),
+        ("net_kite_income > 30000", False),
+        ("has_partner and net_kite_income > 10000", True),
+    ],
+    ids=["an answer that no case gives", "an amount that no case has", "a case"],
+)
+def test_another_branch_must_be_right_too(condition, partner):
+    # The first case is right. Only another answer or amount shows the mistake.
+    given = [dict(inputs, has_partner=False) for inputs in (GIVEN[1], GIVEN[3])]
+    given.append(dict(GIVEN[0], has_partner=partner))
+    for other, expected in [("0", {LIST_CLAUSE}), ("net_kite_income", set())]:
+        rules = {
+            "formula_amount": "if person_qualifies: (prescribed_amount - income_used - "
+            "gifts) * weekly_periods / weeks_in_year else: 0",
+            "income_used": (f"if {condition}: {other} else: net_kite_income", []),
+            "kite_credit": CREDIT,
+        }
+        assert found(rules, given) == expected
+
+
+def test_an_item_that_a_rule_of_this_section_works_out_does_not_count():
+    rules = {
+        "formula_amount": amount(),
+        "net_kite_income": ("kite_wages - kite_costs", []),
+        "kite_credit": CREDIT,
+    }
+    given = [
+        dict(inputs, kite_wages=inputs["net_kite_income"] + 5, kite_costs=5)
+        for inputs in GIVEN
+    ]
+    assert found(rules, without("net_kite_income", given)) == {LIST_CLAUSE}
+
+
+def test_a_case_without_inputs_shows_nothing():
+    module, cases, marks = build({"formula_amount": amount(), "kite_credit": CREDIT})
+    del cases[0]["input"]
+    assert LIST_CLAUSE in named(check(module, cases, marks))
+
+
+@pytest.mark.parametrize("later", ["prescribed_amount - gifts", None])
+def test_a_formula_that_changes_over_time_stays_refused(later):
+    module, cases, marks = build({"formula_amount": amount(), "kite_credit": CREDIT})
+    module = yaml.safe_load(module)
+    [rule] = [rule for rule in module["rules"] if rule["name"] == "formula_amount"]
+    second = dict(
+        effective_from="2027-04-01", formula=amount(later) if later else amount()
+    )
+    rule["versions"].append(second)
+    for atom in list(rule["metadata"]["proof"]["atoms"]):
+        atoms = rule["metadata"]["proof"]["atoms"]
+        atoms.append(dict(atom, path="versions[1].formula"))
+    issues = check(yaml.safe_dump(module, allow_unicode=True), cases, marks)
+    assert (LIST_CLAUSE in named(issues)) == bool(later)
+
+
+def test_a_rule_can_round_its_result():
+    module, cases, marks = build({"formula_amount": amount(), "kite_credit": CREDIT})
+    module = yaml.safe_load(module)
+    for rule in module["rules"]:
+        if rule["kind"] == "derived":
+            rule["rounding"] = "half_up"
+    for case in cases:
+        case["output"] = {name: round(x, 2) for name, x in case["output"].items()}
+    issues = check(yaml.safe_dump(module, allow_unicode=True), cases, marks)
+    assert LIST_CLAUSE not in named(issues)
 
 
 def test_a_made_up_number_is_also_ungrounded():
@@ -368,43 +504,6 @@ def test_no_other_check_refuses_an_omission(real_engine, tmp_path, rest, expecte
     assert result.passed == (not expected)
 
 
-def test_the_lists_own_amount_must_be_read():
-    share = "(top_income - net_kite_income - gifts) * weekly_periods / weeks_in_year"
-    given = [dict(inputs, top_income=40000) for inputs in GIVEN]
-    formula = f"if person_qualifies: {share} else: 0"
-    assert draft(formula=formula, given=given) == {LIST_CLAUSE}
-
-
-@pytest.mark.parametrize(
-    "condition, constants",
-    [
-        ("income_limit > 1", {"income_limit": 36000}),
-        ("net_kite_income > 1", {"kites_in_a_box": 3}),
-    ],
-    ids=["read by the condition", "not read"],
-)
-def test_another_constant_with_a_listed_number_does_no_harm(condition, constants):
-    formula = amount().replace("net_kite_income < prescribed_amount", condition)
-    assert draft(formula=formula, constants=constants) == set()
-
-
-@pytest.mark.parametrize("limit", ["> 19999", "< 20001"])
-def test_an_amount_that_only_a_condition_reads_does_not_count(limit):
-    # The first case has an income of 20,000, at the edge of the condition.
-    share = "(prescribed_amount - gifts - extra) * weekly_periods / weeks_in_year"
-    formula = f"if net_kite_income {limit}: {share} else: 0"
-    given = [dict(inputs, extra=5) for inputs in GIVEN]
-    assert LIST_CLAUSE in draft(formula=formula, given=given)
-
-
-def test_a_result_in_whole_dollars_can_follow_the_item():
-    share = "(prescribed_amount - net_kite_income - gifts) * weekly_periods"
-    formula = (
-        f"if net_kite_income < prescribed_amount: ceil({share} / weeks_in_year) else: 0"
-    )
-    assert LIST_CLAUSE not in draft(formula=formula)
-
-
 def test_an_input_that_is_no_amount_is_left_alone():
     given = [dict(inputs, net_kite_income_source="wages") for inputs in GIVEN]
     formula = amount().replace(
@@ -414,11 +513,70 @@ def test_an_input_that_is_no_amount_is_left_alone():
 
 
 def test_an_unquoted_item_is_refused_with_advice():
-    printed = re.search(r"The formula is.*?52\.", TEXT, re.DOTALL)[0]
+    [printed] = excerpts(TEXT, r"The formula is.*?52\.")
     rules = {"formula_amount": (amount(), [printed]), "kite_credit": CREDIT}
     [issue] = analyse(rules)
     assert named([issue]) == {("formula-output/branch-without-output", 3)}
     assert "takes `net kite income` from section KE 3" in issue
+
+
+def test_the_second_way_is_only_for_what_is_missing(monkeypatch):
+    # Without an `if`, main finds a case for the formula and another for the list.
+    monkeypatch.setattr(fr, "shown", None)
+    share = "(prescribed_amount - net_kite_income - gifts) * weekly_periods"
+    assert draft(formula=f"{share} / weeks_in_year") == set()
+
+
+IMPORTED = without("net_kite_income", [*GIVEN[:2], GIVEN[3]])
+OTHER_ACT = "nz:statutes/act/public/1998/0042/section/ke-3"
+
+
+@pytest.mark.parametrize(
+    "module, expected",
+    [
+        (ACT + "ke-3", set()),
+        (ACT + "ke-3/2", set()),
+        (ACT + "ke-4", {LIST_CLAUSE}),
+        (OTHER_ACT, {LIST_CLAUSE}),
+    ],
+)
+def test_an_import_counts_only_from_the_cited_section(module, expected):
+    formula = amount().replace(
+        "net_kite_income < prescribed_amount", "person_qualifies"
+    )
+    imports = {"net_kite_income": (module, 20000)}
+    assert draft(formula=formula, given=IMPORTED, imports=imports) == expected
+
+
+def test_the_proof_does_not_say_where_an_import_comes_from():
+    formula = amount().replace(
+        "net_kite_income < prescribed_amount", "person_qualifies"
+    )
+    imports = {"net_kite_income": (ACT + "ke-3", 20000)}
+    rules = {"formula_amount": formula, "kite_credit": CREDIT}
+    module, cases, marks = build(rules, IMPORTED, imports=imports)
+    old = f"imports:\n- {ACT}ke-3#"
+    assert old in module
+    module = module.replace(old, old.replace("ke-3", "ke-4"))
+    assert LIST_CLAUSE in named(check(module, cases, marks))
+
+
+@pytest.mark.parametrize(
+    "section, citation_path, target, expected",
+    [
+        ("45", "us/statute/26/46", "us:statutes/26/45/a", True),
+        ("26", "us/statute/26/46", "us:statutes/26/45", False),
+        ("42", "us/statute/26/46", "us:statutes/42/45", False),
+        ("273.9", "us/regulation/7/273/7", "us:regulations/7-cfr/273/9", True),
+        ("273.9", "us/regulation/7/273/7", "us:regulations/7-cfr/273/10", False),
+        ("3", "uk/statute/ukpga/2007/3/46", "uk:statutes/ukpga/2007/3/45", False),
+        ("45", "uk/statute/ukpga/2007/3/46", "uk:statutes/ukpga/2007/3", False),
+    ],
+)
+def test_the_section_of_an_import_is_read_in_its_place(
+    section, citation_path, target, expected
+):
+    assert fr._is_from(section, target, citation_path) == expected
 
 
 @pytest.mark.parametrize(
@@ -445,13 +603,18 @@ def test_other_words_for_the_same_reference(item):
         f"{ITEM}, for the tax year ignoring losses",
         f"{ITEM}, for the tax year annualised",
         f"{ITEM}, for the tax year before",
+        f"{ITEM}, for each dependent child",
         f"{ITEM}, if positive",
         f"{ITEM} or, if less, the greatest prize",
         f"{ITEM} or KE 4",
         f"{ITEM}(2) or (3)",
-        f"{ITEM}, of—\ni\nthe person:\nii\nthe partner, ignoring losses",
+        f"{ITEM} of the Kites Act 1980",
+        f"{ITEM}\nignoring any losses",
+        f"{ITEM}. Losses count as zero",
         "net kite income is half the net kite income, calculated under section KE 3",
         "net kite income is the average net kite income, calculated under section KE 3",
+        "net kite income is the total of each partner’s net kite income, calculated "
+        "under section KE 3",
         "net kite income is the amount of losses calculated under section KE 3",
         "net kite income is the net kite income, calculated under sections KE 3 to KE 5",
         "net kite income is the net kite income, calculated under subsection (2)",
@@ -460,7 +623,9 @@ def test_other_words_for_the_same_reference(item):
     ],
 )
 def test_a_changed_or_own_computation_stays_demanded(item):
-    assert LIST_CLAUSE in draft(section(item=item))
+    text = section(item=item)
+    assert LIST_CLAUSE[1] in {clause for _check, clause in draft(text)}
+    assert read(text) == ()
 
 
 PERSON = PERSONS.partition(";")[0]
@@ -471,9 +636,12 @@ PERSON = PERSONS.partition(";")[0]
     [
         (PERSON + "; or\nii\ntheir partner, spouse, or de facto partner", False),
         (PERSON + "; or\nii\nthe person; or\niii\nthe person and partner", False),
+        (PERSON + "; and\nii\nthe person’s partner", True),
+        (PERSON + "; or\nii\nthe person and each dependent child", True),
         (PERSON + "; or\nii\nthe person and their partner, less $500", True),
         (PERSON + "; or\nii\nthe person, treating losses as zero", True),
         (PERSON + "; or\nii\nthe person; or\niii\nthe person, if in debt", True),
+        (PERSON + ":\nii\nthe partner, ignoring losses", True),
         (PERSON + "; but losses count as zero", True),
         ("; but losses count as zero", True),
         (": provided that losses count as zero", True),
@@ -481,12 +649,17 @@ PERSON = PERSONS.partition(";")[0]
 )
 def test_the_rest_of_the_item_is_read_too(rest, demanded):
     text = section(item=ITEM + rest)
-    printed, listed = (
-        re.search(pattern, text, re.DOTALL)[0]
-        for pattern in (r"The formula is.*?52\.", r"In the formula,.*?KE 3")
+    printed, listed = excerpts(
+        text, r"The formula is.*?52\.", r"In the formula,.*?KE 3"
     )
     rules = {"formula_amount": (amount(), [printed, listed]), "kite_credit": CREDIT}
     assert (LIST_CLAUSE in found(rules, text=text)) == demanded
+
+
+def read(text, citation_path=NZ):
+    """The items of a text that other sections work out."""
+    clause = sc.SourceStructureBranch((), "formula-clause", "", text, 0, len(text))
+    return fr.references(clause, text, citation_path)
 
 
 @pytest.mark.parametrize(
@@ -500,8 +673,29 @@ def test_the_rest_of_the_item_is_read_too(rest, demanded):
 )
 def test_an_operation_in_another_item_keeps_the_demand(gifts):
     assert LIST_CLAUSE in draft(section(before=f"{PRESCRIBED}:\naa\n{gifts}"))
-    assert fr.references(f"b\n{ITEM}:\nc\n{GIFTS}:", NZ)
-    assert not fr.references(f"b\n{ITEM}:\nc\n{gifts}:", NZ)
+    assert read(f"b\n{ITEM}:\nc\n{GIFTS}:")
+    assert not read(f"b\n{ITEM}:\nc\n{gifts}:")
+
+
+def test_a_label_in_brackets_opens_an_item():
+    text = "(b) net kite income is the net kite income, calculated under section 45;"
+    assert read(text, "uk/statute/kites/12") == (fr.Reference("net kite income", "45"),)
+    assert read(text, "uk/statute/kites/45") == ()
+    assert read(text.replace("45", "4.5"), "us/regulation/7/4/5") == ()
+
+
+@pytest.mark.parametrize(
+    "heading, expected",
+    [("KE 3 Net kite income", 0), ("Section KE 3", 0), ("under section\nKE 3, or", 1)],
+)
+def test_a_section_in_the_same_text_is_no_other_section(heading, expected):
+    assert len(read(f"b\n{ITEM}:\nc\n{GIFTS}.\n{heading}\n1\nKites fly.\n")) == expected
+
+
+def test_an_item_that_is_defined_twice_stays_refused():
+    text = section(item=f"{ITEM}, for a single person:\nbb\n{ITEM}, for a couple")
+    assert LIST_CLAUSE in draft(text)
+    assert read(text) == ()
 
 
 @pytest.mark.parametrize(
@@ -509,33 +703,95 @@ def test_an_operation_in_another_item_keeps_the_demand(gifts):
     [
         section(FORMULA.replace("net kite income", "kite income")),
         section(FORMULA.replace("net kite income", "total net kite income")),
+        section(f"{FORMULA}\nor\n{FORMULA}"),
         section() + "Bonus\n4\nThe bonus is—\nnet kite income × 2 ÷ 52.\n",
         section(
             FORMULA.replace("net kite income", "the income"),
             "The income is calculated using the formula in section KE 3",
         ),
     ],
-    ids=["no formula", "a longer operand", "two formulas", "one word"],
+    ids=["no formula", "a longer operand", "printed twice", "two formulas", "one word"],
 )
 def test_one_formula_must_have_the_item_as_an_operand(text):
     assert LIST_CLAUSE in draft(text)
 
 
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (" (the kite tax − Gifts) × 5% ÷ 1,000", "( x0 - x1 ) * (5 / 100) / 1000"),
+        ("kite tax + [kite tax − $2.50] * gifts / 2", "x0 + ( x0 - 2.50 ) * x1 / 2"),
+        ("kite tax", None),
+        ("kite tax (gifts − 2)", None),
+        ("(kite tax − gifts) weeks", None),
+        ("kite tax − gifts, or more", None),
+        ("kite tax × (gifts", None),
+    ],
+)
+def test_a_printed_formula_is_read_as_a_whole(text, expected):
+    formula = fr._read_formula(text)
+    assert (formula and formula.expression) == expected
+    assert formula is None or formula.operands == ("kite tax", "gifts")
+
+
+@pytest.mark.parametrize(
+    "word, item, expected", [("gifts", "gifts", set()), ("a", "gifts", {LIST_CLAUSE})]
+)
+def test_an_operand_needs_a_word_to_find_its_amount(word, item, expected):
+    text = section(FORMULA.replace("gifts", word))
+    assert draft(text) == expected
+
+
+def test_every_number_of_the_list_is_still_needed():
+    text = section(before=f"{PRESCRIBED}:\naa\nold kites are kites made before 1950")
+    assert LIST_CLAUSE in draft(text)
+
+
+@pytest.mark.parametrize(
+    "first, expected",
+    [("prescribed_amount", False), ("prescribed_amount_given", True)],
+)
+def test_an_amount_can_be_set_outside_the_list(first, expected):
+    # A semicolon ends the clause, so the $36,000 is no part of the list's own.
+    text = section().replace("$36,000:", "$36,000;")
+    listed, printed = excerpts(
+        text, r"net kite income is.*?KE 3", r"The formula is.*?52\."
+    )
+    share = amount(f"{first} - net_kite_income - gifts")
+    rules = {"formula_amount": (share, [printed, listed]), "kite_credit": CREDIT}
+    given = [dict(inputs, prescribed_amount_given=36000) for inputs in GIVEN]
+    findings = {check for check, _ in found(rules, given, text=text)}
+    assert (OUTPUT in findings) == expected
+
+
+def test_a_percentage_is_read_as_a_rate():
+    text = section(
+        "(prescribed amount − net kite income) × kite rate",
+        before=f"{PRESCRIBED}:\naa\nkite rate is 20%",
+    )
+    formula = (
+        "if person_qualifies: (prescribed_amount - net_kite_income) * kite_rate else: 0"
+    )
+    for rate, demanded in [(0.2, False), (0.3, True)]:
+        findings = draft(text, formula, constants={"kite_rate": rate})
+        assert (LIST_CLAUSE in findings) == demanded
+
+
 def test_a_bare_reference_is_no_formula():
-    text = "".join(
-        f"Section KE {place}\n{number}\nThe kite prize is calculated under section "
-        f"KE {place}.\n"
-        for number, place in [(1, 5), (2, 6)]
-    )
-    assert fr.references(text.splitlines()[2], NZ)
     first, second = (
-        sc.SourceStructureBranch((), "formula-clause", "", part, 0, 0)
-        for part in text.splitlines()[2::3]
+        sc.SourceStructureBranch((), "formula-clause", "", text, start, start + 58)
+        for text, start in [
+            ("The kite prize is calculated under section KE 5 and paid.", 0),
+            ("The kite prize is calculated under section KE 6 and paid.", 58),
+        ]
     )
+    text = "The kite prize is calculated under section KE 5."
+    first = sc.SourceStructureBranch((), "formula-clause", "", text, 0, len(text))
+    assert fr.references(first, text, NZ)
     assert fr.hint(first, (first, second), text, NZ) == ""
 
 
-LIMIT = "net kite income limit is set by the Minister"
+LIMIT = "net kite income limit is the limit that is set by the Minister"
 WITH_LIMIT = "(net kite income limit − net kite income − gifts) × weekly periods ÷ 52"
 
 
@@ -560,28 +816,30 @@ def test_an_input_for_a_longer_name_does_not_count(text, first, wrong):
         assert draft(text, formula, given=given) == expected
 
 
-TWO_ITEMS = section(
-    "(kite tax credit − credit abatement) × weekly periods ÷ 52",
-    "credit abatement is the person’s Kite Start credit abatement, calculated using "
-    "the formula in section KE 4",
-    before="kite tax credit is the person’s kite tax credit for the entitlement period "
-    "for the dependent child, calculated using the formula in section KE 3",
-)
+def two_items(sign="−"):
+    return section(
+        f"(kite tax credit {sign} credit abatement) × weekly periods ÷ 52",
+        "credit abatement is the person’s Kite Start credit abatement, calculated using "
+        "the formula in section KE 4",
+        before="kite tax credit is the person’s kite tax credit for the entitlement "
+        "period for the dependent child, calculated using the formula in section KE 3",
+    )
 
 
 @pytest.mark.parametrize(
-    "difference, expected",
+    "sign, amounts, expected",
     [
-        ("max(0, kite_tax_credit - credit_abatement)", set()),
-        ("(kite_tax_credit - gifts)", {LIST_CLAUSE}),
-        ("(kite_tax_credit_before_abatement - gifts)", {LIST_CLAUSE}),
+        ("−", "max(0, kite_tax_credit - credit_abatement)", set()),
+        ("−", "(kite_tax_credit - gifts)", {LIST_CLAUSE}),
+        ("+", "(kite_tax_credit + credit_abatement)", set()),
+        ("+", "(kite_tax_credit_abatement + kite_tax_credit_abatement)", {LIST_CLAUSE}),
     ],
 )
-def test_each_item_needs_an_amount_of_its_own(difference, expected):
+def test_each_item_needs_an_amount_of_its_own(sign, amounts, expected):
     given = [
         dict(
             kite_tax_credit=credit,
-            kite_tax_credit_before_abatement=credit,
+            kite_tax_credit_abatement=credit,
             credit_abatement=50,
             gifts=10,
             weekly_periods=26,
@@ -589,27 +847,22 @@ def test_each_item_needs_an_amount_of_its_own(difference, expected):
         )
         for credit, met in [(900, True), (700, True), (900, False)]
     ]
-    formula = (
-        f"if person_qualifies: {difference} * weekly_periods / weeks_in_year else: 0"
-    )
-    assert draft(TWO_ITEMS, formula, given=given) == expected
+    share = f"{amounts} * weekly_periods / weeks_in_year"
+    formula = f"if person_qualifies: {share} else: 0"
+    assert draft(two_items(sign), formula, given=given) == expected
 
 
 @pytest.mark.parametrize("abatement", ["credit abatement", "tax abatement"])
 @pytest.mark.parametrize("places", [("ke-3", "ke-4"), ("ke-4", "ke-3")])
 def test_two_imports_with_a_floor(places, abatement):
     names = ["kite_tax_credit", abatement.replace(" ", "_")]
-    imports = {name: (place, 900) for name, place in zip(names, places)}
-    given = [
-        dict(gifts=10, weekly_periods=weeks, person_qualifies=met)
-        for weeks, met in [(26, True), (13, True), (26, False)]
-    ]
+    imports = {name: (ACT + place, 900) for name, place in zip(names, places)}
     formula = (
         f"if person_qualifies: max(0, {' - '.join(names)}) "
         "* weekly_periods / weeks_in_year else: 0"
     )
-    text = TWO_ITEMS.replace("credit abatement", abatement)
-    findings = draft(text, formula, given=given, imports=imports)
+    text = two_items().replace("credit abatement", abatement)
+    findings = draft(text, formula, given=IMPORTED, imports=imports)
     assert (LIST_CLAUSE in findings) == (places != ("ke-3", "ke-4"))
 
 
@@ -625,35 +878,28 @@ def test_an_import_can_be_small_or_large(prescribed, formula):
         f"({formula}) × weekly periods ÷ 52",
         before=f"prescribed amount is ${prescribed:,}",
     )
-    given = [
-        dict(gifts=10, weekly_periods=weeks, person_qualifies=met)
-        for weeks, met in [(26, True), (13, True), (26, False)]
-    ]
     difference = formula.replace(" ", "_").replace("_−_", " - ")
     share = f"max(0, {difference}) * weekly_periods / weeks_in_year"
+    income = 200 if prescribed == 500 else 50000
     findings = draft(
         text,
         f"if person_qualifies: {share} else: 0",
-        given=given,
-        imports={"net_kite_income": ("ke-3", 200 if prescribed == 500 else 50000)},
+        given=IMPORTED,
+        imports={"net_kite_income": (ACT + "ke-3", income)},
         constants={"prescribed_amount": prescribed},
     )
     assert LIST_CLAUSE not in findings
 
 
-def test_a_label_in_brackets_opens_an_item():
-    text = "(b) net kite income is the net kite income, calculated under section 45;"
-    assert fr.references(text, "uk/statute/kites/12") == (
-        fr.Reference("net kite income", "45"),
-    )
-    assert fr.references(text, "uk/statute/kites/45") == ()
-
-
 def test_long_texts_are_read_quickly():
     start = time.perf_counter()
-    for words in ("net kite income is the ", "a: b c is the net kite income, for the "):
-        assert fr.references(words * 5000, NZ) == ()
-    assert (
-        fr._REST_OF_ITEM.match("; or\nii\n" + "the person and " * 5000 + "- ") is None
-    )
-    assert time.perf_counter() - start < 2
+    for words in (
+        "net kite income is the ",
+        "a: b c is the net kite income, for the ",
+        "net kite income is the kite ",
+        f"{ITEM}, for the tax year ",
+    ):
+        assert read(words * 4000) == ()
+    persons = f"b\n{ITEM}{PERSON}; or\nii\n" + "the person and " * 5000 + "- "
+    assert read(persons) == ()
+    assert time.perf_counter() - start < 3
