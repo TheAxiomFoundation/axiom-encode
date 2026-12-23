@@ -5,6 +5,7 @@ The provisions, modules and cases are made up.
 
 import dataclasses
 import re
+import time
 from datetime import date
 
 import pytest
@@ -474,6 +475,24 @@ def test_an_operation_written_as_a_verb_must_be_performed(words, good, wrong):
         ("dividing the levy by 2½", None),
         ("dividing the levy by 1 − the tax rate", None),
         ("dividing the levy by 52 minus the weeks", None),
+        ("dividing the levy by 52: the result is the fee", [52]),
+        ("(the result of dividing the levy by 52)", [52]),
+        ("dividing the levy by 52, being weeks", [52]),
+        ("dividing the levy by 1 000", None),
+        ("dividing the levy by 1\N{NO-BREAK SPACE}000", None),
+        ("dividing the levy by 1, 000", None),
+        ("dividing the levy by 2 and a half", None),
+        ("dividing the levy by 5 dozen", None),
+        ("dividing the levy by 2 thirds", None),
+        ("dividing the levy payable by 31 March among 4 keepers", None),
+        ("dividing the levy by 52 or 53", None),
+        ("dividing the levy by 52, or 53 in a long season", None),
+        ("dividing the levy by 52, plus the fee", None),
+        ("dividing the levy by 52, minus the fee", None),
+        ("dividing the levy by 52, − 40", None),
+        ("dividing the levy by 365 (or 366 in a leap year)", None),
+        ("dividing the levy by 10^2", None),
+        ("dividing the levy by 52 weeks plus the nights", None),
         ("dividing the levy by the weeks and reducing the result by 40", None),
     ],
 )
@@ -492,6 +511,28 @@ def test_the_number_that_a_clause_divides_by(text, numbers):
         ("the full levy decreased by 40", "full_levy - 40", "full_levy + 40"),
         ("the division of the full levy by 40", "full_levy / 40", "full_levy * 40"),
         ("the full levy over 40", "full_levy / 40", "full_levy * 40"),
+        ("the amount of the excess", "full_levy - 40", "full_levy + 40"),
+        (
+            "the amount (if any) by which the full levy is more than 40",
+            "full_levy - 40",
+            "full_levy + 40",
+        ),
+        ("the full levy with 40 withheld", "full_levy - 40", "full_levy + 40"),
+        ("the full levy −40", "full_levy - 40", "full_levy + 40"),
+        ("40 x the full levy", "full_levy * 40", "full_levy / 40"),
+        ("the full levy shared equally among 40", "full_levy / 40", "full_levy * 40"),
+        ("one-fortieth of the full levy", "full_levy / 40", "full_levy * 40"),
+        # A cap or a floor that the second formula leaves out.
+        (
+            "the full levy, which must not be more than the fee",
+            "min(full_levy, weeks_flown)",
+            "full_levy",
+        ),
+        (
+            "the full levy, but at least the amount of the fee",
+            "max(full_levy, weeks_flown)",
+            "full_levy",
+        ),
     ],
 )
 def test_an_operation_in_unread_words_leaves_the_clause_as_printed(
@@ -568,6 +609,71 @@ def test_an_operation_in_unread_words_leaves_the_clause_as_printed(
     the compounded levy; halve the levy; a fee that halves it; the levy is halved
     halving the levy; $40 less than the levy; $1.50 more than the levy
     5% higher than the levy; 5% lower than the levy; an amount 40 greater than it
+    a charge made up of two fees; a season calculated including any night flown
+    the total, for one season, of— a the levy; the total amount of rent, fees and tax
+    the total amounts of rent, fees and tax; the amount of the excess
+    the amounts of the excess; the amount of an excess; the amount of any excess
+    the amount of that excess; the amount of the deficiency; the amount of the surplus
+    the amount of the shortfall; the amount of the difference
+    the amount (if any) by which the levy is more than 40
+    the amounts, for the season, by which the levies are more than 40
+    a deduction equal to the fee; deductions equal to the fees
+    the levy before a deduction (if any) of the fee; a deduction (if any) from it
+    the levy after any fair apportionment; the levy excludes the fee; exclude the fee
+    with the exception of the fee; the levy with the fee withheld
+    the levy, not including the fee; the fee is not included in the levy
+    it does not include the amount; it does not include an amount
+    it does not include any value; it does not include a change in the fee
+    remove the fee; it removes the fee; the fee is removed; removing the fee
+    eliminate the fee; it eliminates the fee; the fee is eliminated
+    eliminating the fee; the surplus of the levy above 40; on a percentage basis
+    a proportion (worked out below) of the levy; the portion of the total levies
+    one-eleventh of it
+    a twelfth of the levy; one-thirteenth of it; one-fourteenth of it
+    one-fifteenth of it; one-sixteenth of it; one-seventeenth of it
+    one-eighteenth of it; one-nineteenth of it; one-twentieth of it
+    one-thirtieth of it; one-fortieth of it; one-fiftieth of it; one-sixtieth of it
+    one-seventieth of it; one-eightieth of it; one-ninetieth of it
+    one-thousandth of it; one twenty-first of it; one thirty-first of it
+    one forty-first of it; one fifty-second of the levy; one sixty-first of it
+    one seventy-first of it; one eighty-first of it; one ninety-first of it
+    a third part of the levy; three fourth parts of it
+    applying the rate to the levy; applying a low rate; applying an old rate
+    the fee calculated at the rate below; the fee is computed at the basic rate
+    the fee determined at the rate below; calculated using the exchange rates
+    calculated by reference to the rate; interest on the daily balance
+    interest with daily rests; weekly rests; monthly rests; yearly rests
+    the basis of apportionment; the basis for apportionment
+    equally between the 6 seasons; equally among them; equally amongst them
+    paid at a uniform rate; paid at a uniform daily rate
+    adjust the levy of that keeper for the season by 40
+    adjust its yearly levy for this and the next season by 40
+    adjust their yearly levy for this and the next season by 40
+    adjust that yearly levy for this and the next season by 40
+    adjusted, if the keeper asks for it, by 40; the absolute value of the result
+    the greatest fee is taken; the lowest fee is taken; the highest fee is taken
+    the smallest fee is taken; the largest fee is taken
+    it must not exceed 40; a fee not to exceed 40; it cannot exceed 40
+    a fee not exceeding 40; if it has not exceeded 40; it is not more than 40
+    it is no more than 40; it is not less than 40; it is no less than 40
+    it is not greater than 40; it is not higher than 40; it is not lower than 40
+    it will not be more than 40; it cannot be more than 40
+    a levy that must not, for one season, be more than 40
+    a levy that may not, for one season, be less than 40
+    a levy that shall not, for one season, be greater than 40
+    a levy that can not, for one season, be higher than 40
+    a levy that cannot, for one season, be lower than 40
+    limited to 40; limited by the fee; capped at 40; a maximum of 40; a minimum of 40
+    up to $40; up to a maximum fee; up to an overall limit; up to the maximum fee
+    subject to a maximum fee; subject to an overall minimum; subject to the limit
+    subject to a yearly fee cap; at least $40; at most $40; at least the amount set
+    at least an equal amount; at least the full yearly set amount
+    to the extent of the amount set; to the extent of an amount
+    the amount is zero; the amount is nil; it is treated as zero
+    it is treated as if it were zero
+    the levy −40; the levy −$40; levy−fee; the levy− 40; the levy –40; the levy –$40
+    the levy –.5; levy–40; the levy -40; the levy -$40; the levy -.5; (-40)
+    Σ(the levies); 40 x the levy; 40 x (the levy + the fee)
     """.replace("\n", ";").split(";")
         if phrase.strip()
     ],
@@ -602,10 +708,45 @@ def test_words_for_an_operation_that_is_not_read(text):
         "(residual income tax × instalment number ÷ total instalments) − tax",
         "The extent to which the levy is paid is calculated using the formula—",
         "the abating kite credit, adjusted when the Commissioner says so",
+        "the total value of the levies; an amount of excess levy; the surplus credit",
+        "the total amount of the levy, for a season; the portion of that levy",
+        "the amount of the levy. The day by which it is paid",
+        "a levy that accrued at a uniform daily rate",
+        "calculated using the kite rate of return method, applying the levy rate methods",
+        "each keeper equally; removal of a kite; it does not include a kite",
+        "the maximum levy; the minimum fee; rounded up to the next dollar",
+        "at least 1 keeper, for at least 35% of the season; subject to section 4",
+        "must not fly a kite; a levy of more than 40; a company limited by guarantee",
+        # A sign that joins two words or numbers.
+        "the pre-1993 levy − 40 for the 2010–11 season, a 90-day season, a class 4 x",
     ],
 )
 def test_words_that_state_no_unread_operation(text):
     assert sc._UNREAD_OPERATION.search(text) is None
+
+
+@pytest.mark.parametrize(
+    "words, unread",
+    [
+        ("take 4 ", False),
+        ("taking a kite and ", False),
+        ("extent ", False),
+        ("extent of more ", False),
+        ("amount of the ", False),
+        ("must not ", False),
+        ("must not be a ", False),
+        # The gap after the last such word still counts.
+        ("take a kite, taking 40 from it; ", True),
+        ("the extent, or the extent to which it exceeds 40; ", True),
+    ],
+)
+def test_long_gaps_are_read_in_one_pass(words, unread):
+    # A second reading of the whole gap at each word took 26 seconds for this
+    # length; one pass takes a hundredth of a second.
+    text = words * (100_000 // len(words))
+    start = time.process_time()
+    assert (sc._UNREAD_OPERATION.search(text) is not None) is unread
+    assert time.process_time() - start < 1
 
 
 def test_a_number_that_the_row_also_prints_as_an_amount_can_be_used():

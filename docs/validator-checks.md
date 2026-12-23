@@ -711,29 +711,41 @@ and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
 and then, where a mark in it holds a digit, once more without the marked
 numbers. A formula that meets either reading is enough, so it need not use the
 number of a subsection or of a cited section. The second reading is stricter in
-three ways:
+four ways:
 
 - The sign "÷" and the words "dividing", "subtracting", "deducting",
   "reducing", "adding" and "increasing" ask for their operation, and "dividing
   the rate by 12" asks for a division by 12. A word counts wherever it stands in
   the clause, so "acquiring or increasing the interest" asks for an addition too.
-- A clause that states an operation in words that the check doesn't read has no
+- A clause that states an operation in one of the ways on a closed list has no
   second reading, so only the printed one counts. Otherwise `a + b` would pass
-  for "a reduced by b". The words are one closed list, `_UNREAD_OPERATION` in
-  `harness/source_completeness.py`: the other forms of add, subtract, deduct,
-  reduce, increase, decrease and divide ("reduced by 40", "after deduction of
-  40", "division of ... by"), and such words as "less", "over", "the total of",
-  "net of", "excluding", "the amount by which", "3 times the", "for each", "per",
-  "the percentage of", "the average of" and "the lesser of". The list prefers to
-  refuse, so it also takes "the reduced amount" and "over 52 weeks". "Less"
-  counts except in "less than" and "less ... than" (but "40 less than the levy"
-  counts), "or less", "no less", "not less" and "if less", and before a stop.
-  "Over" counts except in "or over" and "and over". An adjective that only names
-  an amount ("total instalments", "average cost") doesn't count. The same goes
-  for a clause that divides by a number the check can't place or read whole: one
-  that doesn't directly follow the first "by" after "dividing" ("dividing the
-  levy by the weeks and reducing the result by 40"), or one such as "1.5%" or "2
-  million".
+  for "a reduced by b". The list, `_UNREAD_OPERATION` in
+  `harness/source_completeness.py`, holds ways that the check doesn't read: the
+  other forms of add, subtract, deduct, reduce, increase, decrease and divide
+  ("reduced by 40", "after deduction of 40", "division of ... by"); such words as
+  "less", "over", "the total of", "made up of", "net of", "excluding",
+  "withheld", "the amount (if any) by which", "the amount of the excess", "3
+  times the", "for each", "per", "the percentage of", "a twelfth of", "calculated
+  at the rate", "equally between", "the average of" and "the lesser of"; and the
+  signs "Σ", "x" after a number, and a minus sign without a space on both sides
+  ("the levy −40"). It also holds caps and floors ("must not be more than", "not
+  exceeding", "limited to", "capped at", "up to a maximum of", "not less than",
+  "at least $40", "the amount is zero"), since nothing would tell a formula that
+  leaves one out. An operation in words that aren't on the list goes unseen, and
+  the clause keeps its second reading. The list prefers to refuse, so it also
+  takes "the reduced amount", "over 52 weeks" and "not more than 12 months
+  after". "Less" counts except in "less than" and "less ... than" (but "40 less
+  than the levy" counts), "or less", "no less", "not less" and "if less", and
+  before a stop. "Over" counts except in "or over" and "and over". An adjective
+  that only names an amount ("total instalments", "average cost") doesn't count,
+  and neither does "at least" before a share or a count ("at least 35% of the
+  care").
+- A clause that divides by a number the check can't place or read whole has no
+  second reading either. The number must directly follow the first "by" after
+  "dividing" (not so in "dividing the levy by the weeks and reducing the result
+  by 40"), and the phrase must end after it or after a unit of time ("by 52
+  weeks,"). So "by 1.5%", "by 1 000", "by 2 and a half", "by 5 dozen" and "by 31
+  March" close it.
 - It is closed to a rule that a stray number touches. A number is stray if the
   row prints it only inside its marks, and so is a 2 or 3 that the row doesn't
   print ("half" and "twice" count as a printed 2, and 0 and 1 are never stray).
@@ -759,7 +771,14 @@ What still passes:
   both `a * 365 / days` and `a * days / 365 + 1` meet "a × days ÷ 365".
 - Any formula that no stray number touches, where the clause without its marks
   prints no number and states no operation in any words that the check knows,
-  such as "the amount calculated under sections KF 9 to KF 12".
+  such as "the amount calculated under sections KF 9 to KF 12". The same goes for
+  an operation in words that neither the check nor its list knows: `levy - 40`
+  passes for "the levy topped up by 40", and `levy` for "the levy, with a ceiling
+  at the fee".
+- A stray number in a second rule beside the right one that writes the formula
+  out again. Where `levy` holds the right formula, a rule `levy_due` that holds
+  the same formula `* 9` and doesn't read `levy` is not refused, as on a clause
+  without a mark. The printed reading refused it by accident.
 - A missing input: if a clause prints `a × b ÷ 365` and `a` is itself a product,
   `a / 365` passes.
 - A label's number, where the first reading counts it as an operand: under a
