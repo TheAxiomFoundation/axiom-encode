@@ -263,7 +263,7 @@ def local_relation_source_scope(
 
 
 def _case_observation(
-    bound: _Bound | None,
+    bound: _Bound,
     *,
     content: str,
     case: dict,
@@ -271,9 +271,12 @@ def _case_observation(
     citation: str,
     principal_rules: dict,
 ) -> tuple[frozenset[tuple], dict, dict, dict]:
-    """Give the one record of this very case, for the recorded file and source."""
-    if bound is None or not bound.fresh() or content != bound.content:
-        raise ValueError("no live record of this file")
+    """Give the one record of this very case, for the recorded file and source.
+
+    The caller checks that the record is still live.
+    """
+    if content != bound.content:
+        raise ValueError("record of another file")
     if bound.sources[citation].strip() != source_text:
         raise ValueError("record of another source")
     declarations = {r["name"]: r for r in bound.policy["rules"]}
@@ -299,6 +302,8 @@ def observed_dependencies(
     """Return a copy of reached ROOT values only; never flatten provider IDs."""
     try:
         bound = _contexts.get(token)
+        if bound is None or not bound.fresh():
+            return None
         _, request, response, values = _case_observation(
             bound,
             content=content,
