@@ -359,6 +359,9 @@ def stated_amounts(row, text, payload):
     that fixes the fact, inside its dates.
     """
     start, end = result_span(row)
+    whole = re.compile(PRINTED).match(text, start)
+    # A phrase that ends inside an amount, as in "$4,150" of "$4,150,000".
+    require(whole and whole.end() == end)
 
     def prints(source):
         quote = source.get("corpus_citation_path", ""), source.get("excerpt", "")
@@ -702,12 +705,17 @@ def explain(issues, failures):
             law = row["fixed_by"]
             hint = (
                 f" For `{row['text']}`, a law fixes the fact, so no pair can show it."
-                f" Hold {law['result']} in a parameter that quotes these words. Quote"
-                f" {law['citation_path']} in that parameter and in every rule that"
-                f" cites these words. Keep their versions and cases within"
-                f" {law['from']} to {law['to'] or 'any later date'}. For each"
-                f" version of such a rule for an amount, show a case whose result"
-                f" changes with {law['result']}. Read no value matching {words} there."
+                f" Hold {law['result']} in a parameter that quotes these words. That"
+                " parameter, and each rule that cites this clause or a part of it or"
+                f" quotes these words, must quote `{law['excerpt']}` of"
+                f" {law['citation_path']} in the formula proof of each version. Keep"
+                " the start of each version and case, and the end of each version if"
+                f" the law has one, within {law['from']} to"
+                f" {law['to'] or 'any later date'}. For each version of such a rule"
+                f" for Money, show a case whose result moves one way with half of"
+                f" {law['result']} and the other way with twice {law['result']}. One of"
+                " these rules must quote these words. None may read a value matching"
+                f" {words}, also not through other rules or parameters."
             )
         else:
             quote = (
@@ -735,6 +743,10 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
+        if "fixed_by" in row:
+            # A finding on another clause says nothing of this one.
+            head = " ".join(row["text"].split())[:40]
+            found = [i for i in found if head in " ".join(issues[i].split())]
         found = [i for i in found if row["text"] in issues[i]] or found
         if found:
             issues[found[0]] = sc.retype(issues[found[0]], issues[found[0]] + hint)

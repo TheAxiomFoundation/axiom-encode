@@ -1172,7 +1172,7 @@ def test_a_helper_can_t_bring_in_the_ordinary_amount(monkeypatch):
     )
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
     assert asks_for_a_pair(found)
-    assert "Read no value matching base amount" in str(found)
+    assert "None may read a value matching base amount" in str(found)
 
 
 def test_a_parameter_can_t_pass_on_the_ordinary_amount(monkeypatch):
@@ -1186,7 +1186,7 @@ def test_a_parameter_can_t_pass_on_the_ordinary_amount(monkeypatch):
         )
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
     assert asks_for_a_pair(found)
-    assert "Read no value matching base amount" in str(found)
+    assert "None may read a value matching base amount" in str(found)
 
 
 def test_a_fixed_fact_with_no_last_date(monkeypatch):
@@ -1257,3 +1257,28 @@ def test_a_fixed_phrase_holds_no_other_condition(text):
 def test_a_fixed_result_is_a_whole_dollar_amount(printed, result):
     with pytest.raises(ValueError):
         rr.parse(fixed_row(FIXED.replace("$4,150", printed), result=result))
+
+
+@pytest.mark.parametrize("rest", ["", ",000", " million", ".75"])
+def test_a_fixed_result_is_whole_in_the_source(monkeypatch, rest):
+    """The phrase may not end inside an amount that the source goes on to print."""
+    text, payload, cases = fixed_unit()
+    text = text.replace("$4,150", "$4,150" + rest)
+    payload = json.loads(json.dumps(payload).replace("$4,150", "$4,150" + rest))
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is bool(rest)
+
+
+@pytest.mark.parametrize("missing", [FIXED, JOINT])
+def test_a_finding_on_another_clause_gets_no_hint_on_a_fixed_fact(missing):
+    issues = [
+        sc.ValidationIssue(
+            f"missing: (b) [change]: `{missing} ... `",
+            check=sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING,
+            subject=sc.IssueSubject(citation=CITE),
+            expected="",
+            found="",
+        )
+    ]
+    rr.explain(issues, [(CITE, entry(FIXED, FIXED))])
+    assert ("a law fixes the fact" in issues[0]) is (missing == FIXED)

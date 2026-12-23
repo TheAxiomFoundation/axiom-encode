@@ -79,11 +79,17 @@ rules that cite the unit. One covering rule is enough.
   rule that reads the fact under a name that `operand_words` don't match can use the
   amount the wrong way round, and passes.
 
-  Some right modules keep the demand for a pair: one with a rule for an item of the
-  clause that has an amount of its own, or with a version of a rule of the clause from
-  before the dates. So does each module where the heading with the condition word ends
-  with a period, or stands on a line of its own above a numbered item, because the
-  check reads such a heading as a clause of its own.
+  Some right modules keep the demand for a pair. They have one of these:
+  * a rule of the clause for another amount, such as the amount of one of its items or
+    of another sentence of a unit without numbered clauses;
+  * a version of a rule of the clause from before the dates;
+  * an amount that is the limit of a test, that stands in a table, or that a rule reads
+    through another parameter;
+  * a rule that reads an import or counts over a relation, since the check works out
+    each case itself;
+  * a clause with a second condition, since its own pair still has to show a zero;
+  * a heading with the condition word that ends with a period, or that stands on a line
+    of its own above a numbered item. The check reads it as a clause of its own.
 
 The operand must do its work in the clause that names it. In all five readings,
 a rule that cites another clause, and nothing in this one, keeps its value while
