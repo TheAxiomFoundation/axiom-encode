@@ -702,6 +702,37 @@ def test_inventory_leaves_replaced_numbers_to_the_check(monkeypatch):
     assert [i.start for i in items] == [text.index("40")]
 
 
+LEAD = "The award equals the sum of\u2014"
+
+
+def two_items(item):
+    """A unit with items (A) and (B), and a maker of rules for its places."""
+    text = f"(1) {LEAD}\n\n(A) {item}; and\n\n(B) the blue gain."
+    _text, payload, _cases = candidate(CLASS)
+    first = payload["rules"][0]
+
+    def rule(name, formula, place, *quotes):
+        cite = LAW["citation_path"] if place is None else CITE
+        atoms = [
+            dict(
+                path="versions[0].formula",
+                kind="formula",
+                source=dict(corpus_citation_path=cite, excerpt=quote),
+            )
+            for quote in quotes
+            if quote
+        ]
+        return dict(
+            first,
+            name=name,
+            source="99 USC 888" if place is None else "99 USC 777(a)" + place,
+            versions=[dict(formula=formula, effective_from="2020-01-01")],
+            metadata=dict(proof=dict(atoms=atoms)),
+        )
+
+    return text, rule, payload
+
+
 @pytest.mark.parametrize(
     "phrase,item,right",
     [
@@ -710,45 +741,27 @@ def test_inventory_leaves_replaced_numbers_to_the_check(monkeypatch):
         (JOINT, f"{JOINT}, the net cost", "if blue_gain > 0: net_cost else: 0"),
     ],
 )
+@pytest.mark.parametrize(
+    "place,quote",
+    [
+        ("(1)(B)", "the blue gain."),
+        # The whole unit, with and without a quote of item (B).
+        ("", "the blue gain."),
+        ("", None),
+        # Another law only.
+        (None, "the blue gain"),
+    ],
+)
 @pytest.mark.parametrize("ignored", [False, True])
 def test_another_item_cannot_do_the_operand_s_work(
-    monkeypatch, phrase, item, right, ignored
+    monkeypatch, phrase, item, right, place, quote, ignored
 ):
     """Item (B) is the operand itself, so the total moves with it in any module."""
-    text = f"(1) The award equals the sum of\u2014\n\n(A) {item}; and\n\n(B) the blue gain."
-    _text, payload, _cases = candidate(CLASS)
-
-    def rule(name, formula, quote, place):
-        source = dict(corpus_citation_path=CITE, excerpt=quote)
-        return dict(
-            payload["rules"][0],
-            name=name,
-            source="99 USC 777(a)(1)" + place,
-            versions=[dict(formula=formula, effective_from="2020-01-01")],
-            metadata=dict(
-                proof=dict(
-                    atoms=[
-                        dict(path="versions[0].formula", kind="formula", source=source)
-                    ]
-                )
-            ),
-        )
-
-    first = "net_cost" if ignored else right
-    whole = rule("award", "part + rest", "The award equals the sum of", "")
-    whole["metadata"]["proof"]["atoms"] += [
-        dict(
-            path="versions[0].formula",
-            kind="formula",
-            source=dict(corpus_citation_path=CITE, excerpt=quote),
-        )
-        for quote in (item, "the blue gain.")
-    ]
+    text, rule, payload = two_items(item)
     payload["rules"] = [
-        rule("part", first, item, "(A)"),
-        # It cites the whole unit and quotes only item (B).
-        rule("rest", "blue_gain", "the blue gain.", ""),
-        whole,
+        rule("part", "net_cost" if ignored else right, "(1)(A)", item),
+        rule("rest", "blue_gain", place, quote),
+        rule("award", "part + rest", "(1)", LEAD, item, "the blue gain."),
     ]
     cases = []
     for gain in (0, 10):
@@ -762,3 +775,43 @@ def test_another_item_cannot_do_the_operand_s_work(
         )
     found = str(findings(monkeypatch, text, payload, cases, entry(text, phrase)))
     assert ("matching blue gain" in found) is ignored
+
+
+OWN = "part + rest"
+DIRECT = "(if gain > 0: net_cost else: 0) + rest"
+
+
+@pytest.mark.parametrize(
+    "place,quotes,total,asserted,passes",
+    [
+        (None, ["the blue gain"], OWN, ["award"], True),
+        ("", [], OWN, ["award"], True),
+        # A helper for item (B) only. A quote of item (A) says whom it serves.
+        ("(1)(B)", ["the blue gain."], OWN, ["part", "award"], False),
+        ("(1)(B)", ["the blue gain.", JOINT], OWN, ["award"], True),
+        ("(A)(i)", ["the blue gain."], OWN, ["award"], True),
+        # The total uses the helper as item (B). The rule for (A) still counts.
+        (None, ["the blue gain"], "part + gain", ["part", "award"], True),
+        # Nothing says which item a helper serves that the total itself reads.
+        (None, ["the blue gain"], DIRECT, ["award"], False),
+        ("(A)(i)", [], DIRECT, ["award"], True),
+    ],
+)
+def test_a_helper_must_serve_the_item(
+    monkeypatch, place, quotes, total, asserted, passes
+):
+    item = f"{JOINT}, the net cost"
+    text, rule, payload = two_items(item)
+    payload["rules"] = [
+        rule("award", total, "(1)", LEAD, item, "the blue gain."),
+        rule("gain", "blue_gain", place, *quotes),
+        rule("part", "if gain > 0: net_cost else: 0", "(1)(A)", item),
+        rule("rest", "blue_gain", "(1)(B)", "the blue gain."),
+    ]
+    cases = pair_of(
+        (dict(blue_gain=0, net_cost=100, other=0), [0] * len(asserted)),
+        (dict(blue_gain=10, net_cost=100, other=0), [100, 110][-len(asserted) :]),
+        *asserted,
+    )
+    found = str(findings(monkeypatch, text, payload, cases, entry(text, JOINT)))
+    assert ("matching blue gain" not in found) is passes

@@ -280,13 +280,24 @@ def replacement(law, rules, cases):
     return True
 
 
-def witness(row, owners, rules, cases, inputs, env, elsewhere=frozenset()):
+def witness(
+    row,
+    owners,
+    rules,
+    cases,
+    inputs,
+    env,
+    elsewhere=frozenset(),
+    totals=frozenset(),
+    unplaced=frozenset(),
+):
     from . import source_completeness as sc
 
     if "replaced_by" in row and not replacement(row["replaced_by"], owners, cases):
         return False
     for name in owners:
         evidence = []
+        held = set(elsewhere)
         for c in cases:
             data = sc._case_input_formula_environment(c)
             if (
@@ -314,13 +325,17 @@ def witness(row, owners, rules, cases, inputs, env, elsewhere=frozenset()):
             while todo:
                 current = todo.pop()
                 seen.add(current)
+                read = set()
                 sc._case_formula_execution(
                     rules[current],
                     c,
                     formula_environment=env,
                     dependency_environment=values,
-                    read_names=reads,
+                    read_names=read,
                 )
+                reads |= read
+                if current in totals:
+                    held |= read & unplaced
                 todo.update((reads & values.keys()) - seen)
             evidence.append((c, asserted, reads, values))
         for (a, x, ra, va), (b, y, rb, vb) in combinations(evidence, 2):
@@ -343,7 +358,7 @@ def witness(row, owners, rules, cases, inputs, env, elsewhere=frozenset()):
                         if not (left, right)[on][n] > 0:
                             continue
                         case, values, _ = sides[on]
-                        kept = {m: values[m] for m in elsewhere & values.keys()}
+                        kept = {m: values[m] for m in held & values.keys()}
                         without = replay(name, rules, case, env, kept | facts)
                         if moves(values[name], without) and (
                             values[name] > without
@@ -373,7 +388,7 @@ def witness(row, owners, rules, cases, inputs, env, elsewhere=frozenset()):
                             rules,
                             case,
                             env,
-                            {m: values[m] for m in elsewhere & values.keys()}
+                            {m: values[m] for m in held & values.keys()}
                             | {n: given[1 - on][n]},
                         ),
                     )
@@ -433,18 +448,26 @@ def evaluate(
         containing = [b for b in branches if holds(b)]
         if numeric([row]):
             containing = [b for b in clauses if holds(b)] or containing
-        owners = elsewhere = set()
+        owners = elsewhere = totals = unplaced = set()
         if containing:
             branch = min(containing, key=lambda b: len(b.text))
             owners = clauses.get(branch, sc._rules_covering_branch(branch, paths))
+
+            def cites(test):
+                return {n for n, cited in paths.items() if any(map(test, cited))}
+
+            def apart(p):
+                return any(x != y for x, y in zip(p, branch.path))
+
+            here = cites(lambda p: p[: len(branch.path)] == branch.path)
+            siblings = {b.path for b in branches if apart(b.path)}
             # A rule that cites another paragraph, and nothing in this one, works
-            # for another item, with or without a formula clause of its own.
-            elsewhere = {
-                name
-                for name, cited in paths.items()
-                if not any(p[: len(branch.path)] == branch.path for p in cited)
-                and any(x != y for p in cited for x, y in zip(p, branch.path))
-            }
+            # for another item, with or without a formula clause of its own. A
+            # total cites both. What it reads may be the other item too, unless
+            # that rule cites this paragraph.
+            elsewhere = cites(apart) - here
+            totals = here & cites(siblings.__contains__)
+            unplaced = paths.keys() - here
         elif not any(
             b.start <= span(row)[0] < b.end
             for b in sc.recognize_source_structure(text, corpus_citation_path=cite)
@@ -467,6 +490,8 @@ def evaluate(
                 env,
                 elsewhere.union(*(clauses.values() if numeric([row]) else ()))
                 - set(owners),
+                totals,
+                unplaced,
             ):
                 accepted.append(row)
                 continue
@@ -506,7 +531,8 @@ def explain(issues, failures):
         )
         hint = (
             f" For `{row['text']}`, show different results in two same-period"
-            f" cases changing a read operand matching {words}{quote}."
+            f" cases changing a read operand matching {words}, through rules that"
+            f" cite these words{quote}."
         )
         checks = (
             (

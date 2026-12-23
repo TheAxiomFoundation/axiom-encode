@@ -52,14 +52,18 @@ rules that cite the unit. One covering rule is enough.
 
 The operand must do its work in the clause that names it. In all four readings,
 a rule that cites another clause, and nothing in this one, keeps its value while
-the operand or the facts are put back. So a total can't pass because the rule for
-a different item reads the operand.
+the operand or the facts are put back. A total cites both clauses. A rule that it
+reads and that cites neither keeps its value too. So a total can't pass because the
+rule for a different item reads the operand. A helper of this clause that cites only
+another clause, or that cites neither and is read by the total itself, is held as
+well: quote words of this clause in its proof.
 
 The check trusts a name. A rule named for a class that holds another amount
 passes, and so does an output that uses the operand in a wrong way, such as a
 total that computes another item inside its own formula and reads the operand
 only there, or an output between a floor and a cap that both use the operand and
-never bind. State both under `reviewer_must_verify`.
+never bind. A rule for another item that also cites this clause passes too. State
+these under `reviewer_must_verify`.
 
 The encoder's own count of named numbers doesn't see the cases. It leaves the numbers
 of both numeric readings to the complete-source check.
