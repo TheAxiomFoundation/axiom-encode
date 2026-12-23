@@ -7,9 +7,9 @@ paired cases takes the "if" for a condition word. Two of its answers change here
 - Beside a stated condition ("If the flyer is a pupil, the fee is set as if the kite
   were tethered"), a pair stops counting when it switches an input that only the "as
   if" names.
-- In the one form "for a ..., at the rate in ... as if ... applied", a pair on exactly
-  that fact counts too, when the formula gives the "as if" result for the fact and only
-  for it.
+- In a paragraph of the one form "for a ..., at the rate in ... as if ... applied", a
+  pair on exactly that fact counts too, when the formula gives the "as if" result for
+  the fact and only for it.
 
 Every other clause is read as before.
 """
@@ -33,18 +33,28 @@ _LABEL = r"(?:\d[\w()]*|\(\w+\))"
 _PLACE = rf"{_UNIT}{_LABEL}(?:\s+(?:(?:and|or)\s+(?:{_UNIT})?|of\s+{_UNIT}){_LABEL})*"
 # "Income Test 3", "section 5".
 _NAMED = r"(?:[a-z]+\s+){1,4}\d+[a-z]*"
-# The one form in which the clause itself says whom the result is for. It leaves no room
-# for other words, since those could add a condition or say the opposite ("the usual
-# rate instead of the rate as if ...").
+# A paragraph opens the clause or follows "—", ":" or ";". Its label may stand before it:
+# "(b)", or "b" on its own line.
+_MARK = r"(?:\(\w{1,4}\)|(?:[a-z]{1,2}|[ivx]+|\d+[a-z]*)[ \t]*\n)\s*"
+_OPENS = rf"(?:\A|[;:—])\s*(?:(?:and|or)\s+)?(?:{_MARK})?"
+_CLOSES = (
+    rf"\s*(?:[;:]\s*(?:(?:and|or)\s+)?(?={_MARK})"
+    r"|(?:[.,;:]\s*)?(?:(?:and|or)\s*)?\Z)"
+)
+_FOR = r"(?:for|in\s+the\s+case\s+of)"
+# The one form in which the law itself says whom the result is for: a paragraph that says
+# nothing else. Other words could add a condition or say the opposite ("the usual rate
+# instead of the rate as if ...").
 _RESULT_FOR = re.compile(
-    r"(?:for|in\s+the\s+case\s+of)\s+an?\s+(?P<who>[^,;:.()]+),\s+"
+    rf"{_OPENS}(?P<start>{_FOR})\s+an?\s+(?P<who>[^,;:.()]+),\s+"
     r"at\s+the\s+(?:[a-z]+\s+){0,3}rate\s+"
     rf"(?:(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE}\s+)?"
     rf"as\s+if\s+(?P<test>{_NAMED})\s+appl(?:ied|ies)"
-    rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+{_NAMED})?"
-    r"[\s.,;:]*(?:and|or)?\s*",
+    rf"(?:\s+to\s+that\s+rate)?(?:\s+instead\s+of\s+{_NAMED})?{_CLOSES}",
     re.I,
 )
+# The paragraphs beside it, "(a) for a single person without a child, at the rate in ...:".
+_BESIDE_IT = re.compile(rf"{_OPENS}{_FOR}\b[^;:]*(?=[;:])", re.I)
 # A name may add these to the words for whom the result is: `applicant_is_sole_parent`.
 _ABOUT = _LEFT_OUT_WORDS | {"is", "person", "applicant"}
 
@@ -104,10 +114,15 @@ def _is_about(stated, witness, rules, numbers):
     )
 
 
-def _result_for(clause):
+def _result_for(branch, source_text):
     """Whom the result is for and the test it is worked out under, as lists of words."""
-    match = _RESULT_FOR.fullmatch(clause)
-    if match is None:
+    match = _RESULT_FOR.search(branch.text)
+    if match is None or len(_as_if_spans(branch.text)) != 1:
+        return None
+    before = source_text[: branch.start] + branch.text[: match.start("start")]
+    opening = re.split(r"\.(?=\s+[A-Z(]|\s*\n)", before)[-1]
+    # "No benefit is payable— (a) for ..." says that the result is not given.
+    if sc._states_negative_effect(_BESIDE_IT.sub("", opening)):
         return None
     who, test = (
         [word for word in _word_list(match[part]) if word not in left_out]
@@ -183,12 +198,12 @@ def _gives_the_result(witness, who, test, rules, cases):
     )
 
 
-def reread(text, found, candidates, *, rules, asserted, numbers):
+def reread(branch, found, candidates, *, source_text, rules, asserted, numbers):
     """The pairs that count for a clause with an "as if", from those that count now.
 
     ``candidates`` are all pairs of the rules that the clause may concern.
     """
-    clause = sc._strip_source_clause_marker(text)
+    clause = sc._strip_source_clause_marker(branch.text)
     spans = _as_if_spans(clause)
     if not spans:
         return found
@@ -197,7 +212,7 @@ def reread(text, found, candidates, *, rules, asserted, numbers):
         return {
             witness for witness in found if _is_about(stated, witness, rules, numbers)
         }
-    result = _result_for(clause)
+    result = _result_for(branch, source_text)
     if result is None:
         return found
     return found | {
@@ -209,11 +224,11 @@ def reread(text, found, candidates, *, rules, asserted, numbers):
     }
 
 
-def feedback(branches):
+def feedback(branches, source_text):
     """What a clause of the one form asks for, to end the finding with."""
     said = {}
     for branch in branches:
-        result = _result_for(sc._strip_source_clause_marker(branch.text))
+        result = _result_for(branch, source_text)
         if result is not None:
             who, test = map("_".join, result)
             said[branch] = (

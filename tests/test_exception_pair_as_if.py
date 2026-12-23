@@ -11,6 +11,8 @@ Security Regulations 2018; the clause numbers in it are made up. So are all othe
 provisions, modules and cases.
 """
 
+import time
+
 import pytest
 import yaml
 
@@ -117,6 +119,10 @@ def unpaired(*arguments, **more):
     return int(issue.found.split()[0]) if issue else 0
 
 
+def clause(text):
+    return sc.SourceStructureBranch((), "exception-clause", "", text, 0, len(text))
+
+
 def pair(fact, fees=(70, 40), given=RATES, helpers=None, **more):
     """A case with the fact and one without, the kite fee of each and helper results."""
     return [
@@ -179,7 +185,29 @@ def test_a_pair_on_whom_the_result_is_for_counts(citation):
     assert unpaired(LONE, rules, pair("lone_flyer")[:1], citation) == 1
 
 
-@pytest.mark.parametrize("source", [SCHEDULE_18, REGULATION_18])
+# The whole provision, in the ways in which a row may print it. The opening words are
+# those of the 1964 Act.
+OPENING = (
+    "The supplement shall be reduced by 25 cents for every $1 of income in excess of the "
+    "amount of income that would prevent payment of jobseeker support—"
+)
+SINGLE = (
+    "for a single person without a child, at the maximum rate in clause 1(c) of Part 1"
+)
+SOLE = REGULATION_18.removeprefix("(b) ").removesuffix(":")
+OTHER = "for any other person, at the appropriate maximum rate in Part 1"
+PROVISIONS = [
+    f"1\n{OPENING}\na\n{SINGLE}:\nb\n{SOLE}:\nc\n{OTHER}.",
+    f"1\n{OPENING}\na\n{SINGLE}; or\nb\n{SOLE}; or\nc\n{OTHER}.",
+    f"1\n{OPENING}\ni\n{SINGLE}: and\nia\n{SOLE}: and\nii\n{OTHER}.",
+    f"1\n{OPENING}\nii\n{SINGLE}: and\niii\n{SOLE}: and\niv\n{OTHER}.",
+    f"(1) {OPENING}\n(a) {SINGLE}:\n(b) {SOLE}:\n(c) {OTHER}.",
+    f"(1) {OPENING} (a) {SINGLE}; or (b) {SOLE}; or (c) {OTHER}.",
+    f"(1) {OPENING} (a) {SINGLE}: (b) {SOLE}: (c) {OTHER}.",
+]
+
+
+@pytest.mark.parametrize("source", [SCHEDULE_18, REGULATION_18, *PROVISIONS])
 @pytest.mark.parametrize("turned_round", [False, True])
 def test_the_law_that_the_form_comes_from(source, turned_round):
     results = [
@@ -199,7 +227,36 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
     }
     formula = "if sole_parent: {}\nelse: {}".format(*results)
     cases = pair("sole_parent", fees, given)
-    assert unpaired(source, {"kite_fee": formula}, cases) == turned_round
+    quotes = [SOLE] if SOLE in source else []
+    assert unpaired(source, {"kite_fee": formula}, cases, quotes=quotes) == turned_round
+
+
+@pytest.mark.parametrize(
+    ("source", "missing"),
+    [
+        ("A fee is payable—\n(a) {}", 0),
+        ("No fee is payable—\n(a) {}", 1),
+        ("No fee is payable—\na\n{}", 1),
+        ("The fee is not payable: (a) for a pair, at the rate in Part 2; or (b) {}", 1),
+        # What stands before the sentence, or beside the paragraph, doesn't matter.
+        ("No fee is payable at sea. A fee is payable—\n(a) {}", 0),
+        ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}", 0),
+        ("The fees are—\nno\n{}", 1),
+        ("The fees are paid to\n{}", 1),
+    ],
+)
+def test_the_opening_words_may_turn_the_result_away(source, missing):
+    paragraph = "for a lone flyer, at the rate as if Wind Test 3 applied."
+    cases = pair("lone_flyer")
+    source = source.format(paragraph)
+    assert unpaired(source, {"kite_fee": FEE}, cases, quotes=[paragraph]) == missing
+
+
+def test_a_long_run_of_spaces_takes_no_time():
+    for text in (LONE.replace("applied", "applied" + " " * 20_000), ";" + " " * 20_000):
+        started = time.perf_counter()
+        aw._result_for(clause(text), text)
+        assert time.perf_counter() - started < 1
 
 
 # In a plain condition the check accepts each of the pairs below, so what refuses them
@@ -468,6 +525,8 @@ def test_clauses_of_the_form(source):
         "For a lone flyer, at sea, at the rate as if Wind Test 3 applied.",
         "For a lone flyer, at the rate as if Wind Test 3 applied during a storm.",
         "For a lone flyer, at the rate as if Wind Test 3 applied, at sea.",
+        "For a lone flyer, at the rate as if Wind Test 3 applied: but not at sea.",
+        "It is cold: so for a lone flyer, at the rate as if Wind Test 3 applied.",
         # The opposite, or a second result.
         "For a lone flyer, at the usual rate instead of the rate as if Wind Test 3 applied.",
         "For a lone flyer, the levy excluding the part set as if Wind Test 3 applied.",
@@ -479,6 +538,8 @@ def test_clauses_of_the_form(source):
         # A second condition word.
         "For a lone flyer, at the rate (if any) as if Wind Test 3 applied.",
         "For a lone flyer, at the rate as if new as if Wind Test 3 applied.",
+        "(a) for a lone flyer, at the rate as if Wind Test 3 applied: (b) for a pair, at "
+        "the rate as if Wind Test 1 applied.",
         # The test has no number, so its name could be another one's too.
         "For a lone flyer, at the rate as if the test applied.",
     ],
@@ -490,12 +551,9 @@ def test_a_clause_that_says_more_is_read_as_before(source):
 
 
 def test_the_finding_says_what_the_form_asks_for():
-    (branch,) = sc._source_exception_branches(
-        REGULATION_18, branches=(), active_branches=(), deferred_paths=set()
-    )
-    (said,) = aw.feedback([branch]).values()
+    (said,) = aw.feedback([clause(REGULATION_18)], REGULATION_18).values()
     assert "`if sole_parent:`" in said and "`income_test_3`" in said
-    assert aw.feedback([sc.replace(branch, text=PLAIN)]) == {}
+    assert aw.feedback([clause(PLAIN)], PLAIN) == {}
     rules = {"kite_fee": "if lone_flyer: usual_rate else: wind_test_3_rate"}
     cases = pair("lone_flyer", (40, 70))
     assert "`if lone_flyer:`" in finding(LONE, rules, cases)
@@ -635,4 +693,5 @@ def test_the_number_must_be_the_one_that_the_pair_crosses():
 
 def test_a_clause_without_an_as_if_is_left_alone():
     found = {"any pair"}
-    assert aw.reread(PLAIN, found, (), rules={}, asserted={}, numbers=None) is found
+    context = dict(source_text=PLAIN, rules={}, asserted={}, numbers=None)
+    assert aw.reread(clause(PLAIN), found, (), **context) is found

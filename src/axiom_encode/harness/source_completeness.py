@@ -48399,7 +48399,7 @@ def _unwitnessed_exception_branches(
     if missing and list_feedback is not None:
         from .as_if_witness import feedback
 
-        list_feedback.update(feedback(missing))
+        list_feedback.update(feedback(missing, source_text))
     return missing
 
 
@@ -50568,13 +50568,14 @@ def _exception_witnesses_for_branch(
     from . import as_if_witness
 
     return as_if_witness.reread(
-        branch.text,
+        branch,
         found,
         (
             witness
             for witness in toggled_exception_selectors
             if witness.rule_name in affecting_rules
         ),
+        source_text=source_text,
         rules=principal_rules,
         asserted=asserted_by_rule,
         numbers=extract_numeric_occurrences,

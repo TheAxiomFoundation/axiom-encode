@@ -803,8 +803,9 @@ word all the same, so the clause needs its pair of cases. Two answers differ
 - In the one form "for a ..., at the ... rate in ... as if ... applied" (also "in
   the case of a ..."), a pair on whom the result is for counts, when all of these
   hold:
-  - The clause says nothing else. Only a reference such as "in item 1(ba) or (c) of
-    Schedule 9", "to that rate" and "instead of Income Test 1" may be added.
+  - Its paragraph says nothing else. Only a reference such as "in item 1(ba) or (c)
+    of Schedule 9", "to that rate" and "instead of Income Test 1" may be added. The
+    opening words of the list don't turn it round, as in "No benefit is payable—".
   - The fact is named with the words for whom the result is, and no others:
     `sole_parent`, `is_sole_parent`.
   - The formula asks for the fact once, and alone: `if sole_parent:`.
