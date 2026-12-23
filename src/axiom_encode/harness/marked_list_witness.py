@@ -30,11 +30,12 @@ _QUALIFIERS = frozenset(
     "on by from and or not no both either neither nor if when whenever any all "
     "every also must may other than for to of each per".split()
 )
-# So can these in an item. The last ones, and letters as in "Māori", add nothing, but
-# no name is read for them, so the finding must not ask for one. In "a few" and "in
-# the charge of" the small word that a name leaves out turns the meaning round.
+# So can these in an item, and any sign ("&", "/", "<"). The last words, and letters as
+# in "Māori", add nothing, but no name is read for them, so the finding must not ask for
+# one. In "a few" and "in the charge of" the small word that a name leaves out turns the
+# meaning round.
 _JOINED_FACTS = re.compile(
-    r"[.;:,?!\d]|(?![a-z])[^\W\d_]|"
+    r"[^a-z\s'’-]|"
     r"\b(?:and|or|unless|except|if|when|where|while|who|which|that|"
     r"following|neither|nor|either|both|only|subject to|provided|but|"
     r"no|non|without|never|a few|a little|in the (?:charge|control|possession) of)\b"
@@ -54,9 +55,12 @@ _FILLER = frozenset("p a an the of to in on for is are has have be person".split
 _LEFT_OUT = frozenset("a an the".split())
 # Every fact is about the person, so an item and a name may start with "P".
 _ABOUT_P = re.compile(r"^(?:p|(?:the )?person)\b")
+# In "category A" the letter is no article, and a name would leave it out.
+_LETTER_A = re.compile(r"\w.*\bA\b")
 # Under "not excluded on either of the following grounds" a name may also say that
-# the ground applies.
-_GROUND_ADDED = frozenset("applies apply excluded by under ground grounds".split())
+# the ground applies. Elsewhere in a name these words can turn a ground into another
+# one, as in "the exclusion is excluded" or "a member of an excluded household".
+_GROUND_APPLIES = re.compile(r"^excluded (?:by|under) | appl(?:ies|y)$")
 _ROMAN = "i ii iii iv v vi vii viii ix x".split()
 _MOST_FACTS = 10
 
@@ -74,7 +78,6 @@ def _words(text):
 
 _FILLER_WORDS = _words(" ".join(_FILLER))
 _LEFT_OUT_WORDS = _words(" ".join(_LEFT_OUT))
-_GROUND_ADDED_WORDS = _words(" ".join(_GROUND_ADDED))
 
 
 def _in_order(words, text):
@@ -91,6 +94,7 @@ def _is_bare_opening(head):
     given = re.findall(r"[a-z]+", match["verb"].lower())[3:] if match else ()
     return bool(
         match
+        and not _LETTER_A.search(head)
         and not _QUALIFIERS & set(given)
         and not re.search(rf"\b{sc._ENGLISH_NUMBER_WORD}\b", match["verb"], re.I)
         and [m.span() for m in sc._source_exception_or_applicability_matches(head)]
@@ -158,7 +162,7 @@ def _read(body, labels):
         if someone_else.match(text):
             return None
         if not parent and re.fullmatch(
-            rf"(?:{_SUBJECT} is not excluded on (?:either|any)|none) of the following"
+            r"(?:(?:p|the person) is not excluded on (?:either|any)|none) of the following"
             r"(?: grounds?| exclusions?)?[:—]",
             text,
         ):
@@ -174,7 +178,7 @@ def _read(body, labels):
         plain = re.sub(r"\([^()]*\)", " ", fact)
         if (
             not _words(plain) - _FILLER_WORDS
-            or re.search(r"[()]", plain)
+            or _LETTER_A.search(line.group())
             or _JOINED_FACTS.search(plain)
             or not all(_NOTE.fullmatch(note.strip()) for note in notes)
         ):
@@ -203,16 +207,15 @@ def _met_value(name, fact, plain, nested):
     it round ("lacks income", `income`), and so could another order ("the parent
     supports the child", `child_supports_parent`).
     """
-    words, item, whole = (
-        _word_list(_ABOUT_P.sub("", text))
-        for text in (name.replace("_", " "), plain, fact)
-    )
+    name = name.replace("_", " ")
+    item, whole = (_word_list(_ABOUT_P.sub("", text)) for text in (plain, fact))
     needed = [w for w in item if w not in _LEFT_OUT_WORDS]
-    kept = [w for w in words if not nested or w not in _GROUND_ADDED_WORDS]
-    if not _in_order(needed, words) or not _in_order(kept, whole):
-        return None
-    # An item under "not excluded on either of" is met when it doesn't apply.
-    return not nested
+    for text in (name, _GROUND_APPLIES.sub("", name)) if nested else (name,):
+        words = _word_list(_ABOUT_P.sub("", text))
+        if _in_order(needed, words) and _in_order(words, whole):
+            # An item under "not excluded on either of" is met when it doesn't apply.
+            return not nested
+    return None
 
 
 def _evaluate(node, values):
@@ -381,6 +384,7 @@ def proven_openings(
         versions = rule.get("versions")
         if (
             rule.get("kind") != "derived"
+            or rule.get("entity") != "Person"
             or rule.get("dtype") not in {"Boolean", "Judgment"}
             or not isinstance(versions, list)
             # The check finds no case pairs for a plain rule with two versions.
@@ -419,8 +423,9 @@ def proven_openings(
         state = f"Still without a pair of cases: {needed}."
     feedback[targets[0]] = (
         " This line only introduces a list, so show the list instead: one yes-or-no "
-        "rule with one version, named with all the line's words for what it gives "
-        "(`..._entitlement`), that quotes the line, reads one input for each item, "
+        "rule with one version, for the entity `Person`, named with all the line's "
+        "words for what it gives (`..._entitlement`), that quotes the line, reads one "
+        "input for each item, "
         "named with all the item's own words in their order, and joins them with "
         f"`{'and' if conjunction else 'or'}` as the list does. No other derived rule "
         "may cite this text, in its `source` or in a proof, or read those inputs. "

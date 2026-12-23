@@ -650,18 +650,22 @@ of cases can switch it. In a New Zealand row with publisher labels, the list bel
 the line can stand for it. The line must say nothing but that a person or an
 applicant "is entitled to" or "is eligible for" something, named in up to four words
 and a word such as "payment", "card" or "support". The row must hold nothing but
-that list. One yes-or-no rule with one version must quote the line, be named with
-all the line's words for what it gives, read one input for each item, and join them
-as the list does. An input's name holds the item's words in their order, "not"
-included. It may leave out only "a", "an" and "the", the person at the start, and a
-note in parentheses. An item that starts with "the person" where the line names "P"
-is about somebody else, so its row isn't read as such a list. The check compares the
+that list. One yes-or-no rule about a person, with one version, must quote the line,
+be named with all the line's words for what it gives, read one input for each item,
+and join them as the list does. An input's name holds the item's words in their
+order, "not" included. It may leave out only "a", "an" and "the", the person at the
+start, and a note in parentheses. A word with and without a final "s" counts as the
+same word. A row isn't read as such a list when an item starts with "the person"
+where the line names "P" (that is somebody else), or when an item has a sign such as
+"&" or "<", or the letter in "category A". The check compares the
 formula with the list for every combination of inputs. Each item also needs its own
 pair of cases of one period, in which every other item is met (for "and") or unmet
 (for "or"). No other derived rule may cite the row, in its `source` (also by number,
 as in "section 65(1)" or "sections 64 to 66") or in a proof atom, or read those
-inputs. The last item can introduce grounds that must not apply. The finding names
-the items that still lack a pair, or says that no rule is the list yet.
+inputs. The last item can introduce grounds that must not apply. The name of such a
+ground may also start with "excluded_by" or "excluded_under", or end with "applies".
+The finding names the items that still lack a pair, or says that no rule is the list
+yet.
 
 ## Keys the rules engine does not read
 

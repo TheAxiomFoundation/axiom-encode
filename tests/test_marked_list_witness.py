@@ -211,8 +211,9 @@ def test_every_item_needs_its_pair(fact):
         f"({FORMULA}) or (not {COSTS} and not {ASSETS})",
         f"{COSTS} and {ASSETS} and (not {HOUSING} or not {FUNDING})",
         FORMULA.replace(COSTS, "holds(has_accommodation_costs)"),
+        f"{FORMULA}\nand 1 > 2",
     ],
-    ids="or turned dropped extra override corner nested call".split(),
+    ids="or turned dropped extra override corner nested call constant".split(),
 )
 def test_the_formula_is_the_list(formula):
     # The cases follow the right rule, so only the formula is wrong.
@@ -279,6 +280,25 @@ def test_direction(line, name, met):
     assert ml._met_value(name, line, line, False) is met
     if met is not None:
         assert ml._met_value(name, line, line, True) is not met
+
+
+@pytest.mark.parametrize(
+    ("line", "name", "fits"),
+    [
+        ("the housing exclusion", "housing_exclusion", True),
+        ("the housing exclusion", "housing_exclusion_applies", True),
+        ("the housing exclusion", "excluded_by_housing_exclusion", True),
+        ("the housing exclusion applies", "housing_exclusion_applies", True),
+        ("the housing exclusion", "housing_exclusion_excluded", False),
+        ("the housing exclusion", "excluded_housing_exclusion", False),
+        ("the housing exclusion", "housing_exclusion_applies_by", False),
+        ("p is a member of a family", "is_member_of_excluded_family", False),
+    ],
+)
+def test_a_ground_may_only_be_said_to_apply(line, name, fits):
+    assert ml._met_value(name, line, line, True) is (False if fits else None)
+    if not line.endswith("applies") and name.endswith("applies"):
+        assert ml._met_value(name, line, line, False) is None
 
 
 @pytest.mark.parametrize(
@@ -424,14 +444,19 @@ def test_the_quote_is_from_this_row_and_for_the_formula(change):
     assert check(rules=[right])
 
 
-@pytest.mark.parametrize("change", [{"kind": "derived_relation"}, {"dtype": "Money"}])
-def test_only_a_yes_or_no_derived_rule_counts(change):
+@pytest.mark.parametrize(
+    "change",
+    [{"kind": "derived_relation"}, {"dtype": "Money"}, {"entity": "Household"}],
+)
+def test_only_a_yes_or_no_derived_rule_about_a_person_counts(change):
     assert check(rules=[{**rule(quote=QUOTE), **change}])
 
 
 def test_an_odd_file_gets_the_same_finding():
     other = _other("nz/x", {"corpus_citation_path": "nz/x"})
     assert check(rules=[rule(quote=QUOTE), {**other, "versions": 5}])
+    assert check(rules=[{**rule(quote=QUOTE), "versions": ["x"]}])
+    assert check(cases=[{k: v for k, v in c.items() if k != "period"} for c in pairs()])
 
 
 def test_pairs_of_two_rules_do_not_add_up():
@@ -514,6 +539,9 @@ def test_the_same_words_in_a_united_states_row():
         ("P has accommodation costs", "P has a little income"),
         ("P has accommodation costs", "P is without support"),
         ("P has accommodation costs", "P is a non-resident"),
+        ("P has accommodation costs", "P is married & employed"),
+        ("P has accommodation costs", "P’s income < P’s costs"),
+        ("P has accommodation costs", "P is in category A"),
         ("P has accommodation costs", "P has never worked"),
         ("P has accommodation costs", "P has a partner (P)"),
         ("P has accommodation costs", "the person has accommodation costs"),
@@ -524,6 +552,18 @@ def test_the_same_words_in_a_united_states_row():
         ("on either", "on both"),
         ("not excluded on either", "excluded on any"),
         ("on either of the following grounds", "on neither of the following grounds"),
+        ("P is not excluded", "the applicant is not excluded"),
+        ("P is not excluded", "a person is not excluded"),
+        ("an accommodation supplement", "a class A payment"),
+        ("an accommodation supplement", "an exception payment"),
+        ("P has accommodation costs", "P is a person"),
+        ("exclusion.", "exclusion"),
+        ("the social housing exclusion:\nii\n", ""),
+        (
+            "the other funding exclusion.",
+            "P is not excluded on either of the following grounds:\n"
+            "i\nthe third exclusion:\nii\nthe fourth exclusion.",
+        ),
     ],
 )
 def test_other_texts_are_not_read_as_a_list(old, new):
@@ -542,6 +582,8 @@ def test_other_payments_are_read(what):
 
 
 def test_the_person_is_the_one_of_the_line():
+    body = OR_BODY.replace("A person", "P")
+    assert ml._read(body, labels(body))
     body = OR_BODY.replace("P ", "the person ")
     assert ml._read(body, labels(body))
     body = body.replace("A person", "An applicant")
@@ -569,6 +611,24 @@ def test_a_ninth_letter_could_open_a_new_level():
     eight = body[: body.index("; and\ni\n")] + "."
     assert ml._read(eight, labels(eight))
     assert ml._read(body + ".", labels(body + ".")) is None
+    grounds = BODY[BODY.index("P is not excluded") :]
+    seventh, eighth = (
+        body[: body.index(f"\n{letter}\n")] + f"\n{letter}\n{grounds}"
+        for letter in "gh"
+    )
+    assert ml._read(seventh, labels(seventh))
+    assert ml._read(eighth, labels(eighth)) is None
+
+
+def test_a_list_holds_at_most_ten_facts():
+    words = "social travel student health carer visitor foster respite rural".split()
+    grounds = ":\n".join(
+        f"{number}\nthe {word} exclusion" for number, word in zip(ml._ROMAN, words)
+    )
+    eleven = BODY[: BODY.index("i\nthe social")] + grounds + "."
+    ten = eleven[: eleven.index(":\nix\n")] + "."
+    assert ml._read(ten, labels(ten))
+    assert ml._read(eleven, labels(eleven)) is None
 
 
 @pytest.mark.parametrize("change", ["relaxed", "bounds", "path", "none", "reserved"])
