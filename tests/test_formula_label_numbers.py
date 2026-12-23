@@ -199,17 +199,21 @@ CASES = """\
 """
 
 
-def test_encoder_output():
-    module = yaml.safe_load(MODULE)["module"]
-    analysis = sc.analyze_complete_source_unit(
-        MODULE,
+def encoder_analysis(candidate, cases):
+    module = yaml.safe_load(candidate)["module"]
+    return sc.analyze_complete_source_unit(
+        candidate,
         module["summary"],
         corpus_citation_path=module["source_verification"]["corpus_citation_path"],
-        test_cases=yaml.safe_load(CASES),
+        test_cases=cases,
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
     )
+
+
+def test_encoder_output():
+    analysis = encoder_analysis(MODULE, yaml.safe_load(CASES))
     assert not analysis.issues, analysis.issues
 
 
@@ -304,6 +308,7 @@ def matches(
             allow_verified_operations=True,
             path=path,
             trace=trace,
+            rule_formula=(f"if {selectors[0]}: {formula} else: 0" if selectors else ""),
             extract=vp.extract_typed_numeric_inventory_occurrences_from_text,
             rule_name="levy",
             formula=formula,
@@ -321,8 +326,8 @@ def test_rate_times_excess(suffix):
 @pytest.mark.parametrize(
     "wrong",
     [
-        "(income - 160) * 70",
-        "(income - 160) * 0.35",
+        "max(0, income - 160) * 70",
+        "max(0, income - 160) * 0.35",
         "income * 0.70",
         "(income + 160) * 0.70",
         "(income - 160) + 0.70",
@@ -363,6 +368,10 @@ def test_publisher_quarter_and_cap():
     text = "2\nThe levy is equal to quarter of the income up to a maximum amount of $260.72."
     marks = marks_of(text)
     good = "min(income * 0.25, 260.72)"
+    # Isolate the cap proof from the ordinary demand for the printed amount.
+    assert sc._nz_reads_quarter(text[2:], good, {})
+    assert not sc._nz_reads_quarter(text[2:], "income * 0.25", {})
+    assert not sc._nz_reads_quarter(text[2:], "min(income * 0.25, 260)", {})
     assert not matches(text, good, path=KITES)
     assert matches(text, good, marks=marks, path=KITES)
     for wrong in (
@@ -385,7 +394,7 @@ def test_publisher_reduction():
     text = "3\n" + RATE + REFERENCE
     marks = marks_of(text, "clause 1 of Part 2 of Schedule 1")
     assert matches(text, GOOD, marks=marks, path=KITES)
-    assert not matches(text, "(income - 160) * 70", marks=marks, path=KITES)
+    assert not matches(text, "max(0, income - 160) * 70", marks=marks, path=KITES)
     extra = text + " The charge is doubled."
     assert not matches(
         extra,
@@ -411,7 +420,7 @@ def test_another_dollar_cannot_supply_the_unit():
 
 
 def test_threshold_must_be_subtracted():
-    assert not matches(RATE, "(income - 150) * 0.70", selectors=("income > 160",))
+    assert not matches(RATE, "max(0, income - 150) * 0.70")
 
 
 def test_publisher_cannot_excuse_an_extra_operation():
@@ -424,12 +433,13 @@ def test_shared_rate_with_a_cited_threshold_paragraph():
     child = "(a) $160" + REFERENCE
     assert matches(child, GOOD, cue=cue)
     assert not matches(child, "income * 0.70", cue=cue)
-    assert not matches(child, "(income - 160) * 0.35", cue=cue)
-    assert not matches(child, "(income - 160) * 70", cue=cue)
+    assert not matches(child, "max(0, income - 160) * 0.35", cue=cue)
+    assert not matches(child, "max(0, income - 160) * 70", cue=cue)
 
 
 def test_selector_one_does_not_convert_cents():
-    assert not matches(RATE, "(income - 160) * 70", selectors=("band == 1",))
+    assert matches(RATE, GOOD, selectors=("band == 1",))
+    assert not matches(RATE, "max(0, income - 160) * 70", selectors=("band == 1",))
 
 
 def test_citation_does_not_hide_unread_subtraction():
@@ -452,7 +462,7 @@ def test_made_up_levy_modules_need_the_mark_and_the_arithmetic():
         set(),
     )
     assert findings(
-        reduction, "(income - 160) * 70", [({"income": 260}, 7000)], citation
+        reduction, "max(0, income - 160) * 70", [({"income": 260}, 7000)], citation
     ) == ({"formula"}, {"formula"})
 
     quarter = (
@@ -537,7 +547,9 @@ def test_stray_two():
     ],
 )
 def test_incomplete_reduction(text, formula):
-    assert not matches(text, formula)
+    assert not matches(
+        text, formula, selectors=("income > 160",) if formula == BARE else ()
+    )
 
 
 @pytest.mark.parametrize(
@@ -545,11 +557,15 @@ def test_incomplete_reduction(text, formula):
     [
         " multiplied by the share of the year",
         " minus the family credit",
+        " less the family credit",
+        " and the allowance",
         " above $1,000",
     ],
 )
 def test_incomplete_quarter(tail):
     text = "2\nThe levy is equal to quarter of the income" + tail + "."
+    # Check the proof itself, even when a separate sign check also refuses.
+    assert not sc._nz_reads_quarter(text[2:], "income * 0.25", {})
     assert not matches(
         text,
         "income * 0.25",
@@ -564,7 +580,7 @@ def test_incomplete_quarter(tail):
     [" and 70 cents for every $1 of income", " and income that is more than $160"],
 )
 def test_ambiguous_rate_or_threshold(extra):
-    assert sc._nz_rate_and_threshold(RATE + extra) is None
+    assert not sc._NZ_REDUCTION.fullmatch(RATE + extra)
     assert not matches(RATE + extra, GOOD)
 
 
@@ -612,12 +628,7 @@ def test_unmarked_citation_in_analysis():
     assert analyse(body, formula + " * 2", [(inputs, 104)], None, {}) == {"formula"}
 
 
-def test_publisher_offsets_are_not_textual_citations():
-    marks = marks_of(SIGN, "section MK 2")
-    branch = sc.SourceStructureBranch(
-        (), "formula-clause", "levy", SIGN, 0, len(SIGN), publisher_spans=marks
-    )
-    assert not sc._nz_unmarked_labels(branch, KITES)
+def test_shortened_lead_in_keeps_its_numbers():
     cue = "Under section MK 2,"
     shortened = sc.SourceStructureBranch(
         (),
@@ -628,7 +639,7 @@ def test_publisher_offsets_are_not_textual_citations():
         57,
         computation_chapeaux=((0, 40, cue),),
     )
-    assert not sc._nz_unmarked_labels(shortened, KITES)
+    assert not sc._nz_textual_labels(shortened, KITES)
 
 
 @pytest.mark.parametrize(
@@ -643,14 +654,19 @@ def test_invalid_floor(formula):
     assert not matches(RATE, formula)
 
 
-def test_no_other_amount_or_verb():
-    assert not matches(RATE + " and a fee of $160.", GOOD)
-    assert not matches(RATE + " and reducing the result by the credit.", GOOD)
-    assert not matches(RATE + " and a fee of one dollar.", GOOD)
-    assert not matches(
+@pytest.mark.parametrize(
+    "text",
+    [
+        RATE + " and a fee of $160.",
+        RATE + " and reducing the result by the credit.",
+        RATE + " and a fee of ten dollars.",
         RATE.replace("income that", "income if the savings balance is the amount that"),
-        GOOD,
-    )
+    ],
+)
+def test_no_other_amount_or_verb(text):
+    # Numeric recall can independently reject an unmatched worded amount.
+    assert not sc._NZ_REDUCTION.fullmatch(text)
+    assert not matches(text, GOOD)
 
 
 def test_uncapped_quarter():
@@ -662,3 +678,92 @@ def test_reduction_without_a_label():
     text = RATE.removeprefix("Income Test 3 means ")
     assert matches(text, GOOD)
     assert not matches(text, BARE)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "total_income * 0.35",
+        "160",
+        "(total_income - 160) * 0.35",
+        "total_income",
+        "if total_income > 0: 160 else: 0",
+    ],
+)
+def test_encoder_unreached_branch(other):
+    # Mutate only the in-memory candidate. The sole witness takes the product.
+    name = "beneficiary_and_spouse_or_partner_total_weekly_income"
+    candidate = MODULE.replace(
+        "else: 0", "else: " + other.replace("total_income", name)
+    )
+    analysis = encoder_analysis(candidate, yaml.safe_load(CASES)[-1:])
+    assert sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id in {
+        issue.check for issue in analysis.issues
+    }
+
+
+@pytest.mark.parametrize(
+    "prefix,cents,tail",
+    [
+        ("the fee reduced by ", 70, ""),
+        ("the base fee and ", 20, ""),
+        ("", 70, " but less than the cut-out amount"),
+        ("", 70, " up to the cut-out amount"),
+    ],
+)
+def test_unread_reduction_words(prefix, cents, tail):
+    text = (
+        f"The levy is {prefix}{cents} cents for every $1 of income "
+        f"that is more than $160{tail}."
+    )
+    assert not matches(text, f"max(0, income - 160) * 0.{cents}")
+
+
+def test_quarter_of_excess():
+    text = "2\nThe levy is equal to quarter of the income above the threshold."
+    assert not matches(text, "income * 0.25", marks=marks_of(text), path=KITES)
+
+
+def test_dependency_cannot_supply_guard():
+    text = "3\n" + RATE.replace(
+        "the levy is", "the kite levy is calculated as the amount"
+    )
+    cases = [({"income": 260}, {"kite_levy": 70, "excess": 100, "category": 1})]
+    helpers = {"category": "if income > 160: 1 else: 1", "excess": "income - 160"}
+    assert "formula" in analyse(
+        text, "if category == 1: excess * 0.70 else: 0", cases, marks_of(text), helpers
+    )
+
+
+def test_income_test_three_wording():
+    text = (
+        "Income Test 3 means that the applicable rate of benefit must be reduced "
+        "by 70 cents for every $1 of the income of the beneficiary that is more than $160 a week."
+    )
+    assert matches(text, BARE, selectors=("income > 160",))
+    assert matches(text, GOOD)
+    assert matches(text, f"max(0, {BARE})")
+
+
+def test_unlabelled_rate():
+    text = "The levy is 70 cents for every $1 of income that is more than $160."
+    assert matches(text, GOOD)
+    assert not matches(text.replace("is 70", "is the fee reduced by 70"), GOOD)
+
+
+def test_even_a_floored_product_needs_a_zero_alternative():
+    text = "3\n" + RATE.replace(
+        "the levy is", "the kite levy is calculated as the amount"
+    )
+    cases = [({"income": 260}, 70)]
+    formula = f"if income > 160: {GOOD} else: "
+    assert analyse(text, formula + "0", cases, marks_of(text), {}) == set()
+    assert analyse(text, formula + "160", cases, marks_of(text), {}) == {"formula"}
+
+
+def test_unproven_number_matching_the_threshold():
+    # The formula already supplies 160, so ordinary number recall cannot
+    # distinguish this leading number from a proven subsection label.
+    text = "160\n" + RATE
+    assert matches(text, GOOD, marks=marks_of(text), path=KITES)
+    assert not matches(text, GOOD, path=KITES)
