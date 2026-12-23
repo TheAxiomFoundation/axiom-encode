@@ -10,6 +10,7 @@ else. Every pair that counted before still counts.
 
 import re
 from collections import Counter
+from dataclasses import replace
 from typing import NamedTuple
 
 from . import source_completeness as sc
@@ -29,7 +30,7 @@ _NAMED = r"(?:[a-z]+\s+){1,4}\d+[a-z]*"
 _MARK = r"(?:\(\w{1,4}\)|(?:[a-z]{1,2}|[ivx]+|\d+[a-z]*)[ \t]*\n)\s*"
 _OPENS = rf"(?:\A|[;:—])\s*(?:(?:and|or)\s+)?(?:{_MARK})?"
 _CLOSES = (
-    rf"\s*(?:[;:]\s*(?:(?:and|or)\s+)?(?={_MARK})"
+    rf"\s*(?::\s*(?:(?:and|or)\s+)?(?={_MARK})"
     r"|(?:[.,;:]\s*)?(?:(?:and|or)\s*)?\Z)"
 )
 _FOR = r"(?:for|in\s+the\s+case\s+of)"
@@ -37,7 +38,7 @@ _FOR = r"(?:for|in\s+the\s+case\s+of)"
 # nothing else. Other words could add a condition or say the opposite ("the usual rate
 # instead of the rate as if ...").
 _FORM = re.compile(
-    rf"{_OPENS}(?P<paragraph>{_FOR}\s+an?\s+(?P<who>[^,;:.()]+),\s+"
+    rf"{_OPENS}(?P<paragraph>{_FOR}\s+an?\s+(?P<who>[^;:.]+),\s+"
     r"at\s+the\s+(?:[a-z]+\s+){0,3}rate"
     rf"(?:\s+(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE})?"
     rf",?\s+as\s+if\s+(?P<test>{_NAMED})\s+appl(?:ied|ies)"
@@ -216,7 +217,6 @@ def _nothing_goes_past(name, fact, form, citation, rules, reads):
         elif (
             str(rule.get("dtype")).lower() not in sc._NON_NUMERIC_INPUT_DTYPES
             and _quotes(rule, form, citation)
-            and other not in read[name]
             and not any({name, other} <= names for names in read.values())
         ):
             return False
@@ -224,8 +224,11 @@ def _nothing_goes_past(name, fact, form, citation, rules, reads):
 
 
 def witnesses(branch, candidates, *, source_text, citation, rules):
-    """The candidates that show whom the rate is for."""
-    form = _form(branch, source_text) if candidates else None
+    """The candidates that show whom the rate is for.
+
+    The mark lets them add a match, but never take a pair from another condition.
+    """
+    form = _form(branch, source_text)
     if form is None:
         return set()
     reads = {
@@ -233,7 +236,7 @@ def witnesses(branch, candidates, *, source_text, citation, rules):
         for name, rule in rules.items()
     }
     return {
-        witness
+        replace(witness, one_version=True)
         for witness in candidates
         if witness.active_value
         # A rate is an amount, so a yes-or-no output doesn't show it.

@@ -50470,25 +50470,12 @@ def _exception_witnesses_for_branch(
             )
         }
     )
-    from . import as_if_witness
-
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
-    return (
+    found = (
         equality_witnesses
         | residence_witnesses
         | clause_comparison_witnesses
-        | as_if_witness.witnesses(
-            branch,
-            {
-                witness
-                for witness in toggled_exception_selectors - residence_candidates
-                if witness.rule_name in affecting_rules
-            },
-            source_text=source_text,
-            citation=corpus_citation_path,
-            rules=principal_rules,
-        )
         | {
             witness
             for witness in toggled_exception_selectors
@@ -50577,6 +50564,20 @@ def _exception_witnesses_for_branch(
                 rule=principal_rules[witness.rule_name],
             )
         }
+    )
+    from . import as_if_witness
+
+    # An equal pair in `found` stays as it is.
+    return found | as_if_witness.witnesses(
+        branch,
+        {
+            witness
+            for witness in toggled_exception_selectors - residence_candidates
+            if witness.rule_name in affecting_rules
+        },
+        source_text=source_text,
+        citation=corpus_citation_path,
+        rules=principal_rules,
     )
 
 

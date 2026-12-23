@@ -172,10 +172,11 @@ PROVISIONS = [
     f"1\n{OPENING}\na\n{SINGLE}:\nb\n{SOLE}:\nc\n{OTHER}.",
     f"1\n{OPENING}\na\n{SINGLE}; or\nb\n{SOLE}; or\nc\n{OTHER}.",
     f"1\n{OPENING}\ni\n{SINGLE}: and\nia\n{SOLE}: and\nii\n{OTHER}.",
-    f"1\n{OPENING}\nii\n{SINGLE}: and\niii\n{SOLE}: and\niv\n{OTHER}.",
+    f"1\n{OPENING}\nii\n{SINGLE}: or\niii\n{SOLE}: or\niv\n{OTHER}.",
     f"(1) {OPENING}\n(a) {SINGLE}:\n(b) {SOLE}:\n(c) {OTHER}.",
     f"(1) {OPENING} (a) {SINGLE}; or (b) {SOLE}; or (c) {OTHER}.",
     f"(1) {OPENING} (a) {SINGLE}: (b) {SOLE}: (c) {OTHER}.",
+    f"(1) {OPENING} (a) {SINGLE}: or (b) {SOLE}: or (c) {OTHER}.",
 ]
 
 
@@ -206,23 +207,32 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
 @pytest.mark.parametrize(
     ("source", "missing"),
     [
-        ("A fee is payable—\n(a) {}", 0),
-        ("No fee is payable—\n(a) {}", 1),
-        ("No fee is payable—\na\n{}", 1),
-        ("The fee is not payable: (a) for a pair, at the rate in Part 2; or (b) {}", 1),
-        # What stands before the sentence, or beside the paragraph, doesn't matter.
-        ("No fee is payable at sea. A fee is payable—\n(a) {}", 0),
-        ("No fee is payable at sea.\n\nfee\n1\nA fee is payable—\na\n{}", 0),
-        ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}", 0),
-        ("The fees are—\nno\n{}", 1),
-        ("The fees are paid to\n{}", 1),
+        ("A fee is payable—\n(a) {}.", 0),
+        ("1\nFor a pair, 40.\n2\n{}.", 0),
+        ("The fees are paid to\n{}.", 1),
+        # The opening words may turn it round.
+        ("No fee is payable—\n(a) {}.", 1),
+        ("No fee is payable—\na\n{}.", 1),
+        ("No fee of $1.50 is payable—\n(a) {}.", 1),
+        (
+            "The fee is not payable: (a) for a pair, at the rate in Part 2; or (b) {}.",
+            1,
+        ),
+        ("The fees are—\nno\n{}.", 1),
+        # What stands before the sentence, or beside the paragraph, doesn't.
+        ("No fee is payable at sea. A fee is payable—\n(a) {}.", 0),
+        ("No fee is payable at sea.\n\nfee\n1\nA fee is payable—\na\n{}.", 0),
+        ("A fee is payable—\n(a) for a pair without kites, 40; or\n(b) {}.", 0),
+        ("A fee is due—\n(a) for a crew, 9; or\n(b) for a pair, not 9; or\n(c) {}.", 0),
         # Another paragraph gives the rate to somebody else too.
-        ("The fee is—\n(a) for a pair, the Wind Test 3 rate; or\n(b) {}", 1),
-        ("(a) Pairs pay the Wind Test 3 rate.\n(b) {}", 0),
+        ("The fee is—\n(a) for a pair, the Wind Test 3 rate; or\n(b) {}.", 1),
+        ("The fee is—\n(a) {}; or\n(b) for a pair, the Wind Test 3 rate.", 1),
+        ("(a) Pairs pay the Wind Test 3 rate.\n(b) {}.", 0),
+        ("(a) {}.\n(b) Pairs pay the Wind Test 3 rate.", 0),
     ],
 )
 def test_the_words_around_the_paragraph(source, missing):
-    paragraph = "for a lone flyer, at the rate as if Wind Test 3 applied."
+    paragraph = "for a lone flyer, at the rate as if Wind Test 3 applied"
     source = source.format(paragraph)
     cases = pair("lone_flyer")
     quotes = {"kite_fee": [paragraph]}
@@ -234,6 +244,7 @@ def test_the_words_around_the_paragraph(source, missing):
     [
         "(b) for a lone flyer, at the rate as if Wind Test 3 applied; or",
         "For a lone flyer, at the rate as if Wind Test 3 applied, and",
+        "For a lone flyer, at the rate as if Wind Test 3 applied, or",
         "For a lone flyer, at the rate as if Wind Test 3 applied:",
         "For a lone flyer, at the rate, as if the Wind Test 3 applies.",
         "For a lone flyer, at the rate as if Wind Test 3 applied to that rate.",
@@ -519,8 +530,9 @@ def test_formulas_that_do_not_give_the_rate_to_the_fact_alone(rules, fees, helpe
 
 
 PART = (
-    "The kite fee is—\n(a) for a pair, at the rate in Part 2: or\n(b) for a lone flyer, "
-    "at the rate in Part 1 as if Wind Test 3 applied.\n\nA levy of 9 is due too."
+    "Pairs pay at the rate in Part 2 at sea.\n\nThe kite fee is—\n(a) for a pair, at the "
+    "rate in Part 2: or\n(b) for a lone flyer, at the rate in Part 1 as if Wind Test 3 "
+    "applied.\n\nA levy of 9 is due too."
 )
 PAIR = "for a pair, at the rate in Part 2"
 RATE = "for a lone flyer, at the rate in Part 1 as if Wind Test 3 applied"
@@ -561,7 +573,10 @@ def test_the_fee_takes_the_rate_from_its_rule(fee, results, more, missing):
         # It overlaps the sentence, or the text doesn't have it.
         ("as if Wind Test 3 applied. A levy of 9 is due too.", 1),
         ("the fee of a kite", 1),
+        # The sentence has these words, and so has another one.
+        ("at the rate in Part 2", 1),
         # It comes from elsewhere.
+        ("Pairs pay at the rate in Part 2 at sea.", 0),
         ("A levy of 9 is due too.", 0),
         (("nz/regulation/kites/section/5", RATE), 0),
     ],
@@ -667,6 +682,11 @@ def test_a_yes_or_no_output_does_not_show_a_rate():
     assert unpaired(LONE, rules, cases) == 1
 
 
+def test_a_version_without_a_formula_reads_nothing():
+    versions = [None, {}, {"formula": None}, {"formula": "wind_test_3_rate"}]
+    assert aw._formulas({"versions": versions}) == ["", "", "wind_test_3_rate"]
+
+
 def test_one_pair_shows_one_clause():
     rate = "at the rate as if Wind Test 3 applied"
     source = f"(a) For a lone flyer, {rate}.\n(b) For a lone flyer, {rate}."
@@ -681,6 +701,52 @@ def test_one_pair_shows_one_clause():
 
 
 # All that counted before still counts, and nothing else changes.
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "left_over"),
+    [
+        ("For a lone flyer, at the rate as if Wind Test 3 applied.", PLAIN, 0),
+        (PLAIN, "For a lone flyer, at the rate as if Wind Test 3 applied.", 1),
+        # The name shares "test" with the words after "as if", so the pair counted here.
+        (
+            "For a test flyer, at the rate as if Wind Test 3 applied.",
+            PLAIN.replace("lone", "test"),
+            1,
+        ),
+    ],
+)
+def test_the_pair_is_not_taken_from_another_condition(first, second, left_over):
+    source = f"(a) {first}\n(b) {second}"
+    fact = "test_flyer" if "test flyer" in source else "lone_flyer"
+    rules = {"kite_fee": FEE.replace("lone_flyer", fact)}
+    quotes = {"kite_fee": source.splitlines()}
+    twice = {name: 2 * rate for name, rate in RATES.items()}
+    pairs = pair(fact), pair(fact, (140, 80), twice)
+    said = str(check(source, rules, pairs[0], quotes=quotes))
+    assert [text[:-1] in said for text in (first, second)] == [not left_over, left_over]
+    assert unpaired(source, rules, [*pairs[0], *pairs[1]], quotes=quotes) == 0
+
+
+def test_a_pair_that_counted_leaves_room_for_the_new_one():
+    source = (
+        "(a) For a lone flyer, at the rate as if Wind Test 3 applied.\n"
+        "(b) If Wind Test 3 applied at the gate, the flyer is exempt."
+    )
+    rules = {"kite_fee": FEE, "is_exempt": "wind_test_3_applied_at_gate"}
+    lines = source.splitlines()
+    cases = [
+        ({"lone_flyer": lone, "wind_test_3_applied_at_gate": gate, **RATES}, results)
+        for lone, gate, results in (
+            (True, False, {"kite_fee": 70, "is_exempt": False}),
+            (False, False, {"kite_fee": 40, "is_exempt": False}),
+            (False, True, {"kite_fee": 40, "is_exempt": True}),
+        )
+    ]
+    quotes = {"kite_fee": lines[:1], "is_exempt": lines}
+    assert unpaired(source, rules, cases, quotes=quotes) == 0
+    # The pair on the gate counts for either condition, but for one of them only.
+    assert unpaired(source, rules, cases[1:], quotes=quotes) == 1
 
 
 def test_a_rule_named_after_the_test_counts_as_before():
