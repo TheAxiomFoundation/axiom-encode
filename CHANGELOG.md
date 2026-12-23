@@ -1,3 +1,8 @@
+## 0.2.2507
+
+- Read a page number between dashes as a page number (#2830)
+- Give the Codex stub time to record its interrupt before SIGKILL (#2833)
+
 ## 0.2.2506
 
 - Refuse generated YAML that a review can't be tied to (#2810)
