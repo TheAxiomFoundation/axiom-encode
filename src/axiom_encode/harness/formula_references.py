@@ -70,7 +70,7 @@ _FILLERS = frozenset("a an and for in of on or s the to".split())
 _SUBSECTION = re.compile(
     r"^[ \t]*(?:\d{1,3}[A-Z]{0,2}[ \t]*$|\(\d{1,3}[A-Z]{0,2}\))", re.M
 )
-_NOTHING = re.compile(r"\b(?:nil|zero)\b", re.I)
+_NOTHING = re.compile(r"\b(?:nil|zero)\b(?!-)", re.I)
 # Both sides of a comparison in a rule: "income * 2 > limit".
 _SIDE = r"(?:[^<>=!:,()\n]|\([^()\n]*\))+"
 _COMPARISON = re.compile(rf"({_SIDE})(?:[<>]=?|[=!]=)(?={_SIDE})")
@@ -599,6 +599,18 @@ def _comparisons(formulas: str) -> list[tuple[str, str]]:
         if right:
             left = _JOINT.split(match[1])[-1].strip()
             found.append((left, _JOINT.split(right[1])[0].strip()))
+    # `max(0, a - b)` turns where its two arguments are the same.
+    for match in re.finditer(r"\b(?:max|min)\(", formulas):
+        depth, start, arguments = 0, match.end(), []
+        for place in range(start, len(formulas)):
+            sign = formulas[place]
+            if sign in ",)" and not depth:
+                arguments.append(formulas[start:place].strip())
+                start = place + 1
+                if sign == ")":
+                    break
+            depth += (sign == "(") - (sign == ")")
+        found += itertools.combinations(arguments, 2)
     return found
 
 
@@ -631,17 +643,25 @@ def _rule_for(
     )
 
 
-def _works_it_out_again(rule: _Rule, rules: Mapping[str, dict]) -> Iterator[str]:
-    """The other rules that take an operand of the formula for an amount.
+def _works_it_out_again(
+    rule: _Rule, rules: Mapping[str, dict], bound: Iterable[str]
+) -> Iterator[str]:
+    """The other rules that take the place of a rule for the formula.
 
     A credit that is worked out next to the right rule, and not from it, can be
-    wrong. A rule that the right one reads is a part of it.
+    wrong. Such a rule takes two operands of the formula for amounts, or takes one
+    and is ``bound`` to the formula or to a clause that refers to it.
     """
+    operands = rule.explained.formula.operands
+    others = {k: v for k, v in rules.items() if k != rule.name}
+    amounts = {k: v for k, v in others.items() if v.get("dtype") != "Judgment"}
     for name in sorted(rules.keys() - rule.rules.keys()):
-        others = {k: v for k, v in rules.items() if k != rule.name}
-        amounts = {k: v for k, v in others.items() if v.get("dtype") != "Judgment"}
         read = _identifiers(_read_rules(name, amounts).values())
-        if any(map(rule.explained.names_an_operand, read)):
+        taken = sum(
+            any(rule.explained.is_name_of(operand, held) for held in read)
+            for operand in operands
+        )
+        if taken > (name not in bound):
             yield name
 
 
@@ -680,13 +700,22 @@ def shown(
             imports=imports,
             citation_path=citation_path,
         )
+        # The rules for the formula, and for "calculated using the formula in (2)".
+        for_formula = set().union(
+            *(
+                names
+                for other, names in clauses.items()
+                if other is explained.clause
+                or (other is not clause and re.search(r"\bformula\b", other.text))
+            )
+        )
         for name in sorted(clauses[explained.clause]):
             rule = prepare(name)
             if _gives_the_formula(
                 rule, cases.get(name, ()), functools.partial(shows, clause, name)
             ) and all(
                 _gives_the_formula(prepare(again), cases.get(again, ()), bool)
-                for again in _works_it_out_again(rule, rules)
+                for again in _works_it_out_again(rule, rules, for_formula)
             ):
                 yield clause
                 break
@@ -707,7 +736,7 @@ def hint(
         f"{explained.clause.label} gives what that formula prints, or zero, with any "
         "amounts and answers, and a case of it gives more than zero. For that, quote "
         "the item in a formula proof, name each amount with the formula's own words, "
-        "let every other rule take the result from that one, "
+        "don't work the formula out again in another rule, "
         "read the item as an input or as an import from the section named here, and "
         "keep a number that this section sets as a constant."
     )

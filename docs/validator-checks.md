@@ -396,44 +396,49 @@ formula does ([`harness/formula_references.py`](../src/axiom_encode/harness/form
 The second way needs all of this:
 
 - The list states no other computation that the check knows, in any of its items.
-  The item is "the
-  <item>" again or "the amount", "calculated using the formula in section X" or
-  "calculated under section X". Only "for" a period and "of" a person, or of one
-  person or another, may follow. X is one section, and not this one. "Less
-  $500", "treating losses as zero", "for each child", "sections X to Y", an item
-  that is defined twice and a formula of this section keep the usual demand.
-- Exactly one other formula clause names the item. It prints one formula in
-  signs, with the item as an operand.
+  The item is "the <item>" again or "the amount", "calculated using the formula in
+  section X" or "calculated under section X". Only "for" a period and "of" a
+  person, or of one person or another, may follow. X is one section, and not this
+  one. "Less $500", "treating losses as zero", "for each child", "sections X to
+  Y", an item that is defined twice and a formula of this section keep the usual
+  demand.
+- Exactly one other formula clause names the item. It prints one formula in signs,
+  with the item as an operand.
 - A rule quotes the item, as before.
 - A rule for that formula gives what the formula prints. The check works the
   printed formula out with the amounts of each case, and the rule must give that
   value, or zero. Where a case gives more than zero, the check then tries other
   answers (yes or no, and each text that the rule holds) and other amounts, one
-  amount at a time: minus one, 1, a billion, and each number that the rule reads or
-  at which one of its comparisons turns, and that number plus one. When an amount of the formula changes, zero only counts where the printed
-  formula gives no more than zero. A rule has at most 4,000 tries, which is enough
-  for about seven answers in its amounts. A local yes/no rule for the conditions
-  counts as one answer. A rule that reads a date as an input isn't accepted.
-- Every other rule that takes an amount of the formula for an amount, and not from
-  that rule, gives what the formula prints too.
+  amount at a time: minus one, 1, a billion, and each number that the rule reads
+  or at which one of its comparisons turns, and that number plus one. When an
+  amount of the formula changes, zero only counts where the printed formula gives
+  no more than zero. A rule has at most 4,000 tries, which is enough for about
+  seven answers in its amounts. A local yes/no rule for the conditions counts as
+  one answer. A rule that reads a date as an input isn't accepted.
+- No other rule works the formula out in another way. A rule must give what the
+  formula prints too when it takes two operands for amounts, or takes one and is
+  the rule for the formula or for a clause that refers to it. What it reads from
+  the first rule doesn't count. So a credit that is the lesser of the result and
+  an operand isn't accepted.
 - The name of each amount holds the words of its operand, and not those of a
   longer one. The item is an input, or an import from section X. An operand that
   the section sets at a number is a constant with that number.
 
-So a rule that leaves the item out, makes up its number, only compares it or
-works out another formula stays refused, apart from the limits below. No other
-check refuses all of these, so the demand stays.
+So a rule that leaves the item out, makes up its number, only compares it or works
+out another formula stays refused, apart from the limits below. No other check
+refuses all of these, so the demand stays.
 
-The first way is as before. A formula without an `if` can have a case to spare
-for the list, and there a rule that leaves the item out still passes. The second
-way trusts the names of inputs and local rules, and doesn't open the module that
-an import comes from. It can't tell whether a rule has a good reason to give
-zero. It tries values and proves nothing about the others: it can miss a wrong
-branch that only several other amounts together reach, or that hides in a
-comparison it can't read, such as one with a function or a product of two changed
-amounts. It doesn't accept a formula in words, a rule that rounds inside its
-formula, a formula that changes over time, or an amount that the list sets at one
-of two numbers.
+The first way is as before. A formula without an `if` can have a case to spare for
+the list, and there a rule that leaves the item out still passes. The second way
+trusts names: an amount with another name than the operand's isn't seen as one, in
+a second rule either. It also doesn't open the module that an import comes from.
+It can't tell whether a rule has a good reason to give zero. It tries values and
+proves nothing about the others: it can miss a wrong branch that only several
+other amounts together reach, or that hides in a comparison it can't read, such as
+one with a function in it. It tries negative amounts, so a rule that gives nothing
+for a negative income isn't accepted. It doesn't accept a formula in words, a rule
+that rounds inside its formula, a formula that changes over time, or an amount
+that the list sets at one of two numbers.
 
 ## Allocation sentences
 

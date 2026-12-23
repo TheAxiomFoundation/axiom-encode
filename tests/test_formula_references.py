@@ -484,6 +484,9 @@ ONE_VALUE = {
     "a loss": "max(net_kite_income, 0)",
     "a share of an amount": "if net_kite_income > prescribed_amount * share: "
     "net_kite_income + bonus else: net_kite_income",
+    "a taper": "net_kite_income + max(0, net_kite_income - prescribed_amount * share)",
+    "a taper with brackets": "net_kite_income + max((net_kite_income - (bonus)) - "
+    "prescribed_amount * share, 0)",
     "a sum": "if net_kite_income * weekly_periods + bonus == limit: 0 "
     "else: net_kite_income",
 }
@@ -572,6 +575,33 @@ def test_another_rule_can_do_something_else(credit):
     given = [dict(inputs, bonus=5) for inputs in GIVEN]
     answers = low if "low" in credit else {}
     assert LIST_CLAUSE not in found(rules, given, answers=answers)
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ("if weekly_periods > 0: formula_amount / weekly_periods else: 0", False),
+        ("net_kite_income + formula_amount", False),
+        ("gifts * 2", False),
+        ("(prescribed_amount - gifts) * 2", True),
+    ],
+)
+def test_a_rule_for_something_else_can_use_an_operand(extra, expected):
+    rules = {
+        "formula_amount": amount(),
+        "extra_amount": (extra, []),
+        "kite_credit": CREDIT,
+    }
+    assert (LIST_CLAUSE in found(rules)) == expected
+
+
+@pytest.mark.parametrize("credit", ["prescribed_amount", "formula_amount + gifts"])
+def test_a_credit_with_one_operand_of_its_own_is_refused(credit):
+    rules = {
+        "formula_amount": amount(),
+        "kite_credit": f"if person_qualifies: {credit} else: 0",
+    }
+    assert LIST_CLAUSE in found(rules)
 
 
 def test_an_amount_can_divide():
@@ -983,6 +1013,7 @@ def test_an_operation_in_another_item_keeps_the_demand(gifts):
         ("gifts is half the value of the kites", True),
         ("gifts is the number of kites times the kite price", True),
         ("gifts is nil if the person has no partner", True),
+        ("gifts is the value of the zero-rated kites", False),
     ],
 )
 @pytest.mark.parametrize("place", ["after", "before"])
