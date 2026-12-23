@@ -31560,9 +31560,10 @@ _NON_NUMERIC_INPUT_DTYPES = frozenset(
 
 _ZERO_FLOOR = re.compile(r"\bnot\s+(?:be\s+)?(?:below|less\s+than)\s+zero\b", re.I)
 _ZERO_FLOOR_HINT = (
-    " This check reads a floor of zero from a comparison, not from `max`. Give the "
-    "amount before the floor a rule of its own, write the floor as `if amount < 0: "
-    "0 else: amount`, and assert both rules with that amount below, at and above zero."
+    " If this zero is a floor, this check reads it from a comparison, not from `max`. "
+    "Give the amount before the floor a rule of its own, write the floor as `if amount "
+    "< 0: 0 else: amount`, and assert both rules with that amount below, at and above "
+    "zero."
 )
 
 

@@ -112,6 +112,14 @@ def test_no_floor_hint_when_only_another_boundary_is_missing():
     assert MAX_HINT not in findings[BOUNDARY]
 
 
+def test_no_hint_when_the_text_states_no_floor():
+    text = "If the income is more than zero, the credit is the greater of the two."
+    branch = sc.SourceStructureBranch(("A",), "", "(A)", text, 0, len(text))
+    rules = {"credit": {"versions": [{"formula": "max(wages, rent)"}]}}
+    given = {"principal_rules": rules, "principal_rule_paths": {"credit": {("A",)}}}
+    assert sc._zero_floor_hint([branch], **given) == ""
+
+
 def test_no_hint_from_a_rule_of_another_paragraph():
     branch = sc.SourceStructureBranch(("A",), "", "(A)", FLOOR, 0, len(FLOOR))
     rules = {
