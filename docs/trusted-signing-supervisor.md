@@ -281,7 +281,9 @@ in ordered chunks, so the reviewer still sees the whole content:
   line, a rule, a recorded reading or a test case.
 - When those cuts give no plan, the module may also be cut at the start of an
   item of `module.interpretations`. Each item is one recorded reading of the
-  law. A module with an alias, a merge key or a repeated key gets no such cut.
+  law. A module with an alias, a merge key or the same key written twice gets no
+  such cut. Two spellings of one key, such as `1` and `0x1`, are not caught here:
+  the calls are made, and the record is then `unavailable`.
   When a module is cut this way, each call says which readings it shows, by
   number, and that the outline does not list them. A module that has a plan
   without these cuts keeps its chunks, calls and prompts.
@@ -351,10 +353,13 @@ binds the reviewed file to the applied file, as described below.
 
 Limits of a chunked review, to weigh before a lane requires it. A call judges
 what it shows, so a defect that needs two parts at once can pass every call:
-a test case against a rule body in another chunk, or, when the source excerpt
-itself is split, a rule that no part of the source supports. The measured
-effect of chunking on review verdicts is unknown: no model call was made to
-build or test this.
+a test case against a rule body in another chunk, a rule against its recorded
+reading in another chunk, or, when the source excerpt itself is split, a rule
+that no part of the source supports. The second case is common in a module cut
+between readings: the readings can fill the first chunks and the rules the later
+ones, so that no call shows a rule beside its reading. The measured effect of
+chunking on review verdicts is unknown: no model call was made to build or test
+this.
 
 A verdict is exactly one JSON object that is the whole reviewer reply. Two
 shapes are read: the object alone, or one code fence (plain or marked `json`,
