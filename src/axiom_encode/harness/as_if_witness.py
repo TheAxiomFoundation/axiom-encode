@@ -72,7 +72,7 @@ _FORM = re.compile(
 )
 # Whom the sentence is about: "(a) for a single person without a child,", "a person who is
 # not a beneficiary".
-_WHOM = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,|\bwho\s+\w+\s+not\b", re.I)
+_WHOM = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,|who\s+\w+\s+not\b", re.I)
 _GIVES_NOTHING = re.compile(
     r"\b(?:nothing|nobody|none|nil|zero|exempt|waiv|ceas|stop|withdr|cancel|abolish"
     # A sum of paragraphs gives more than this one.
@@ -247,7 +247,7 @@ def _always_reads(test, formula, rules, known):
         if (
             _holds(name, test)
             and not sc._selector_identifier_negation_count(name)
-            and _TURNS_AWAY.isdisjoint(name.lower().split("_"))
+            and _TURNS_AWAY.isdisjoint(name.split("_"))
         ):
             return True
         if name not in known:

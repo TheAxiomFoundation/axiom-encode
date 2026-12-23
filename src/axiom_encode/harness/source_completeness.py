@@ -48549,7 +48549,7 @@ def _unwitnessed_exception_branches(
             list_feedback if list_feedback is not None else {},
         )
         missing = tuple(branch for branch in missing if branch not in proven)
-    if missing and list_feedback is not None:
+    if list_feedback is not None:
         from .as_if_witness import feedback
 
         list_feedback.update(feedback(missing, source_text, corpus_citation_path))

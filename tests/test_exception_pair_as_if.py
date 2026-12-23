@@ -160,7 +160,12 @@ def both(**results):
 
 
 @pytest.mark.parametrize(
-    "citation", ["nz/regulation/kites/section/4", "us/regulation/99/9999/4"]
+    "citation",
+    [
+        "nz/regulation/kites/section/4",
+        "us/regulation/99/9999/4",
+        "ca/regulation/kites/section/4",
+    ],
 )
 def test_a_pair_on_whom_the_rate_is_for_counts(citation):
     rules = {"kite_fee": FEE}
@@ -276,6 +281,7 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("A lone flyer under 20 pays 9:\n(a) {}.", 1),
         ("Pairs pay the Wind Test 3 rate:\n(a) {}.", 1),
         # The sentence may say that the rate is not given.
+        ("Flyers who pay nothing—\n(a) {}.", 1),
         ("Former pupils pay no fee, and others—\n(a) {}.", 1),
         ("The fee, for no flyer due, is—\n(a) {}.", 1),
         ("No fee, however set, is payable—\n(a) {}.", 1),
@@ -989,6 +995,8 @@ def test_a_rule_reads_the_test_in_every_version_and_every_result():
     test = "wind_test_3"
     names = [name for name in rules if aw._always_reads(test, name, rules, {})]
     assert names == ["good"]
+    formula = "(if blue_tail: 1 else: 2) * wind_test_3_rate"
+    assert aw._always_reads(test, formula, rules, {})
 
 
 @pytest.mark.parametrize(
@@ -1085,6 +1093,12 @@ def test_a_pair_that_counted_leaves_room_for_the_new_one():
     assert unpaired(source, rules, cases, quotes=quotes) == 0
     # The pair on the gate counts for either condition, but for one of them only.
     assert unpaired(source, rules, cases[1:], quotes=quotes) == 1
+
+
+def test_the_condition_that_was_left_over_stays_so():
+    open_ones = sc._unmatched_exception_branches
+    assert open_ones({"a": {1}, "b": {1}}) == ("b",)
+    assert open_ones({"a": {1}, "b": {1}}, previously_missing=("a",)) == ("a",)
 
 
 def test_a_rule_named_after_the_test_counts_as_before():
