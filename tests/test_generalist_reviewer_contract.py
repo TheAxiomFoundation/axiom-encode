@@ -83,8 +83,8 @@ def test_the_contract_reaches_the_reviewer(tmp_path, monkeypatch):
         # An unused condition, a copied result, a part out of sight, a duty with
         # an unsupported result, a condition written as a duty: each stays blocking.
         "but that the result does not use, is missing from that result",
-        "takes that result itself as an input, the module does not decide it",
-        "name the part and the value that you assume for it, and keep the issue",
+        "only by passing on an input that already is that result, the module does",
+        "name it, take it to give what its name says, and keep the issue blocking",
         "with a result that the source contradicts or does not give",
         "is a condition on the household, also when the text writes it as a duty",
     ],
