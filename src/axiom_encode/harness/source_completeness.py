@@ -37503,7 +37503,9 @@ def _formula_clause_readings(
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
+        # A placeholder is no word, so it could hide "abated under section MK 2 by".
         _UNREAD_OPERATION.search(text)
+        or _UNREAD_OPERATION.search(text.replace("#", " "))
         or divisors is None
         or not all(
             _formula_has_numeric_divisor(formula, environment, divisor)
@@ -37531,8 +37533,10 @@ _WRITTEN_NUMBER = re.compile(
 _WRITTEN_DATE = re.compile(r"(?:\A|(?<=[\"']))\d{4}-\d\d-\d\d(?=[\"']|\Z)")
 
 
+# A number that opens a line, alone on it or before a capital, an opening
+# quotation mark or the next cell of a table.
 _LINE_OPENING_NUMBER = re.compile(
-    r"^[ \t]*\(?(\d+)[A-Z]*\)?[ \t]*(?=$|[A-Z])", re.MULTILINE
+    r"^[^\S\n]*\(?(\d+)[A-Z]*\)?[^\S\n]*(?=$|[A-ZĀĒĪŌŪ|\"“‘])", re.MULTILINE
 )
 
 

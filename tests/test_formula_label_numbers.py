@@ -555,16 +555,40 @@ def test_unmarked_citation_in_analysis():
     assert analyse(body, formula + " * 2", [(inputs, 104)], None, {}) == {"formula"}
 
 
-@pytest.mark.parametrize("opening", ["2\n", "2 ", "(2) ", "2B\n"])
-def test_a_subsection_number_is_no_operand_without_marks(opening):
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "4\n",
+        "4 ",
+        "4\r\n",
+        "4\N{NO-BREAK SPACE}",
+        "4 | ",
+        "4 “Kite levy”: ",
+        "(4) ",
+        "4B\n",
+    ],
+)
+def test_a_subsection_number_is_stray_without_marks(opening):
     body = opening + (
         "Under section MK 3, the kite levy is calculated using the formula—\n"
         "full levy × weeks flown ÷ 52."
     )
     inputs = {"full_levy": 104, "weeks_flown": 26}
+    wrong = "full_levy * weeks_flown / 52 * 4"
+    assert analyse(body, wrong, [(inputs, 208)], None, {}) == {"formula"}
+
+
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("reference", ["section MK 2", "sections MK 2 and MK 3"])
+def test_a_reference_does_not_hide_an_unread_reduction(reference, marked):
+    body = (
+        "The kite levy is calculated using the formula—\n"
+        f"full levy × weeks flown ÷ 52, abated under {reference} by the relief."
+    )
+    marks = marks_of(body, *reference.split(" and ")) if marked else None
+    inputs = {"full_levy": 104, "weeks_flown": 26}
     formula = "full_levy * weeks_flown / 52"
-    assert analyse(body, formula, [(inputs, 52)], None, {}) == set()
-    assert analyse(body, formula + " * 2", [(inputs, 104)], None, {}) == {"formula"}
+    assert analyse(body, formula, [(inputs, 52)], marks, {}) == {"formula"}
 
 
 @pytest.mark.parametrize(
