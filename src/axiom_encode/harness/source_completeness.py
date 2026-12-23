@@ -32400,6 +32400,7 @@ def _companion_test_issues(
         dependency_cache=formula_dependency_cache,
         execution_cache=formula_execution_cache,
         local_module=local_module,
+        module_payload=module_payload,
     )
     if student_loan is not None:
         missing_formula_branches = (
@@ -35173,6 +35174,7 @@ def _unwitnessed_formula_branches(
     local_relation_context: object | None = None,
     execution_content: str | None = None,
     local_module: str | None = None,
+    module_payload: Mapping[str, Any] | None = None,
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
@@ -35311,20 +35313,23 @@ def _unwitnessed_formula_branches(
             )
         )
 
-    # A list that takes an item from another section states no computation of its
-    # own. The case that shows the formula with that item shows the list too.
-    for branch in formula_references.shown(
-        {branch: principal_formula_clause_rules[branch] for branch in branches},
-        asserted_by_rule,
-        shows,
-        rules=principal_rules,
-        environment=formula_environment,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-        source_text=source_text,
-        citation_path=corpus_citation_path,
-    ):
-        del candidate_witnesses[branch]
-    return _unmatched_evidence_obligations(candidate_witnesses)
+    missing = _unmatched_evidence_obligations(candidate_witnesses)
+    if missing:
+        # A list that takes an item from another section states no computation of
+        # its own. The case that shows the formula with it can show the list too.
+        for branch in formula_references.shown(
+            {branch: principal_formula_clause_rules[branch] for branch in branches},
+            asserted_by_rule,
+            shows,
+            rules=principal_rules,
+            environment=formula_environment,
+            payload=module_payload,
+            source_text=source_text,
+            citation_path=corpus_citation_path,
+        ):
+            del candidate_witnesses[branch]
+        missing = _unmatched_evidence_obligations(candidate_witnesses)
+    return missing
 
 
 def _unmatched_evidence_obligations(

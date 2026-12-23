@@ -3,77 +3,105 @@
 A list that explains a formula can say "net kite income is the net kite income,
 calculated using the formula in section KE 3". The word "calculated" makes the
 list a computation of its own, but the arithmetic is in section KE 3. Here the
-item is one amount that comes in from outside. So the list needs no evidence of
-its own when the rule for the formula that names the item shows it: in one case,
-that rule shows the formula, and its result follows every amount that the formula
-names, the item as an outside amount and the numbers that the list prints.
+item is one amount that comes in from outside. So the case that shows the formula
+shows the list too, when its rule gives what the formula prints: the formula is
+worked out with the case's own amounts, the item among them, and compared.
 """
 
+import ast
 import functools
 import itertools
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, NamedTuple
 
 # A word of a plain noun phrase. The words left out can join, change or limit an
 # amount, and so can a word in -ing, -ed or -ly ("ignoring", "reduced").
 _NOUN = (
-    r"(?!(?:an?|and|as|at|before|after|but|by|except|for|from|if|in|into|less|"
-    r"minus|not|of|on|only|or|over|per|plus|than|that|the|times|to|under|unless|"
-    r"until|up|when|where|which|while|who|with|without)\b|[\w’'-]*(?:ing|ed|ly)\b)"
-    r"[^\W\d_][\w’'-]*"
+    r"(?!(?:after|all|an?|and|any|as|at|average|before|both|but|by|each|either|every|"
+    r"except|for|from|greater|half|if|in|into|less|lesser|minus|not|of|on|only|or|"
+    r"over|per|plus|than|that|the|times|to|total|under|unless|until|up|when|where|"
+    r"which|while|who|with|without)\b|[\w’'-]*(?:ing|ed|ly)\b)[^\W\d_][\w’'-]*"
 )
 _NOUNS = rf"{_NOUN}(?:\s+{_NOUN}){{0,3}}"
-# "for a relationship period containing the entitlement period".
+# "for a relationship period containing the entitlement period". Not "for each".
 _FOR = (
-    rf"(?:\s*,?\s*\bfor\s+(?:an?|each|that|the|this)\s+{_NOUNS}"
+    rf"(?:\s*,?\s*\bfor\s+(?:an?|that|the|this)\s+{_NOUNS}"
     rf"(?:\s+containing\s+(?:an?|the)\s+{_NOUNS})?)*"
 )
 # An item's name opens a line, or follows a colon, a dash or a label.
-_ITEM = (
+_DEFINITION = re.compile(
     r"(?:^|[—:;]|\([0-9A-Za-z]{1,4}\))[ \t]*"
-    r"(?P<item>[^\W\d_][\w’'-]*(?:[ \t]+[\w’'-]+){1,7})\s+(?:is|means)\b"
-)
-_DEFINITION = re.compile(_ITEM, re.MULTILINE)
-_REFERENCE = re.compile(
-    # It is "the amount", or is named once more: "the person's net kite income".
-    rf"{_ITEM}\s+(?:(?:an?|the)\s+(?:amount|(?:(?:[\w-]+\s+){{0,3}}[\w-]+[’']s\s+)?"
-    rf"(?:[A-Z][\w-]*\s+)*(?P=item)){_FOR}\s*,?\s*)?"
-    r"\b(?:as\s+)?(?:calculated|computed)\s+(?:using\s+the\s+formula\s+in|under)\s+"
-    # One section, with its subsections and its heading in brackets.
-    r"section\s+(?P<section>(?:[A-Z]{1,3}\s?)?\d+[A-Z]{0,3}(?:[.–-]\d+[A-Z]{0,3})*)"
-    r"(?:[\s\ufeff]*\([0-9A-Za-z]{1,5}\))*+(?:\s*\([A-Z][^()\d]{2,160}\))?"
-    # For which period, and whose amount it is. Then the item ends.
-    rf"{_FOR}(?:(?=\s*[:;.]?\s*(?:\n|\([0-9A-Za-z]{{1,4}}\)|\Z))"
-    rf"|\s*,?\s*\bof\s*—\s*[a-z]{{1,4}}\n(?:an?|the)\s+{_NOUNS}\s*[;.]?\s*\Z)",
+    r"(?P<item>[^\W\d_][\w’'-]*(?:[ \t]+[\w’'-]+){0,7}?)\s+(?:is|means)\b",
     re.MULTILINE,
 )
-# A clause ends at a semicolon, and the item can go on: "of— i the person; or ii
-# the person and their partner:". Only more persons may follow, or a new item.
-_PERSONS = rf"(?:(?:an?|and|or|the|their|{_NOUN}),?(?:\s+|(?=[;:.]|\Z)))+"
-_REST_OF_ITEM = re.compile(
-    rf"(?:\s*(?:and|or)?\s*[a-z]{{1,4}}\n{_PERSONS};?)*\s*"
-    r"(?:[.:]|\Z|(?:and\s+|or\s+)?(?:[0-9A-Za-z]{1,4}\n|\([0-9A-Za-z]{1,4}\))[ \t]*"
-    r"[^\n—:;()]{2,80}?\s(?:is|means)\b)"
+_REFERENCE = re.compile(
+    # It is "the amount", or is named once more: "the person's net kite income".
+    rf"{_DEFINITION.pattern}\s+(?:(?:an?|the)\s+(?:amount|"
+    rf"(?:(?:{_NOUN}\s+){{0,3}}{_NOUN}[’']s\s+)?(?:[A-Z][\w-]*\s+)*(?P=item))"
+    rf"{_FOR}\s*,?\s*)?(?P<reference>\b(?:as\s+)?(?:calculated|computed)\s+"
+    r"(?:using\s+the\s+formula\s+in|under)\s+"
+    # One section, with its subsections and its heading in brackets.
+    r"section\s+(?P<section>(?:[A-Z]{1,3}\s?)?\d+[A-Z]{0,3}(?:[.–-]\d+[A-Z]{0,3})*)"
+    r"(?:[\s\ufeff]*\([0-9A-Za-z]{1,5}\))*+(?:\s*\([A-Z][^()\d]{2,160}\))?)"
+    rf"{_FOR}",
+    re.MULTILINE,
 )
+_LABEL = r"(?:[0-9A-Za-z]{1,4}\n|\([0-9A-Za-z]{1,4}\))[ \t]*"
+_PERSONS = rf"(?:(?:an?|and|or|the|their|{_NOUN}),?(?:\s+|(?=[;:.]|\Z)))++"
+# What may follow a reference: whose amount it is ("of— i the person; or ii the
+# person and their partner"), and then the end of the text or the next item. A
+# full stop can also end the list, before a new label or a heading with one.
+_END = re.compile(
+    rf"(?:\s*,?\s*of\s*—\s*{_LABEL}{_PERSONS}(?:;\s*or\s+{_LABEL}{_PERSONS})*)?\s*"
+    rf"(?:[.:;]?\s*\Z|\.\s*(?:[^\n]*[^\n.:;]\n)?{_LABEL}"
+    rf"|[:;]\s*(?:and\s+)?{_LABEL}[^\n—:;()]{{2,80}}?\s(?:is|means)\b)"
+)
+_SIGNS = dict(zip("−–-+×*÷/", "---+**//"))
+_TOKEN = re.compile(
+    r"\s*(?:(?P<sign>[-−–+×*÷/])(?=\s)|(?P<bracket>[()\[\]])"
+    r"|\$?(?P<number>\d[\d,]*(?:\.\d+)?)(?P<percent>%?)"
+    r"|(?P<name>[^\W\d_][\w’'-]*(?:[ \t]+\w[\w’'-]*)*))"
+)
+_AROUND_A_FORMULA = re.compile(r"[\n—:;=]|[.,](?!\d)|\b(?:is|equals?(?:\s+to)?)\b")
 _FILLERS = frozenset("a an and for in of on or s the to".split())
-# A little more or less of an amount. A result in whole dollars needs the second.
-_STEPS = (1, 100)
-# An import has no value here, so a small and a large one are tried.
-_TRIAL_AMOUNTS = (10, 100_000)
+# A small and a large amount, to try a rule with.
+_SIZES = (10, 100_000)
+# How many cases, at most, to try a rule with other amounts in.
+_ATTEMPTS = 16
 
 
 class Reference(NamedTuple):
     item: str
     section: str
-    # Longer names, in the list or the formula, that hold this item's words.
-    longer_names: tuple[frozenset[str], ...] = ()
 
-    def is_named_by(self, name: str) -> bool:
-        words = _words(name)
-        return _words(self.item) <= words and not any(
-            longer <= words for longer in self.longer_names
-        )
+
+class _Formula(NamedTuple):
+    """A printed formula: "(x0 - x1) * x2 / 52", and what x0, x1 and x2 are."""
+
+    expression: str
+    operands: tuple[str, ...]
+
+
+class _Explained(NamedTuple):
+    """What a list with such items explains."""
+
+    clause: Any
+    formula: _Formula
+    # The section that works out an item, and the number that this one sets.
+    sections: dict[str, str]
+    numbers: dict[str, list[Decimal]]
+    # The words of every amount that the formula or the list names.
+    names: set[frozenset[str]]
+
+    def is_name_of(self, operand: str, name: str) -> bool:
+        """Whether a name holds an operand's words, and not those of a longer one."""
+        words, held = _words(operand), _words(name)
+        return words <= held and not any(words < other <= held for other in self.names)
+
+    def names_an_operand(self, name: str) -> bool:
+        return any(self.is_name_of(operand, name) for operand in self.formula.operands)
 
 
 def _words(text: str) -> frozenset[str]:
@@ -81,205 +109,346 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(word.removesuffix("s") for word in words if word not in _FILLERS)
 
 
-def _is_section(section: str, path: str) -> bool:
-    """Whether the path of a law or a module can be that of a section."""
-    parts = [re.sub(r"[\W_]", "", part) for part in path.lower().split("/")]
-    number = re.sub(r"[\W_]", "", section.lower())
-    return number in parts or number in map("".join, zip(parts, parts[1:]))
+def _plain(text: str) -> str:
+    return re.sub(r"^(?:an?|the) ", "", " ".join(text.lower().split()))
 
 
-def references(text: str, citation_path: str) -> tuple[Reference, ...]:
+def _parts(path: str) -> list[str]:
+    return [re.sub(r"[\W_]", "", part) for part in re.split("[:/]", path.lower())]
+
+
+def _is_here(section: str, source_text: str, citation_path: str) -> bool:
+    """Whether a section can be the one being encoded, or a part of its text."""
+    parts, [number] = _parts(citation_path), _parts(section)
+    name = r"\s*".join(map(re.escape, section.split()))
+    heading = rf"^[ \t]*(?:(?i:section|sec\.)|§+)?[ \t]*{name}\.?[ \t]*(?:[A-Z]|$)"
+    return (
+        number in {*parts, *map("".join, itertools.pairwise(parts))}
+        or re.search(heading, source_text, re.MULTILINE) is not None
+    )
+
+
+def _is_from(section: str, target: str, citation_path: str) -> bool:
+    """Whether an import comes from another section of the same law."""
+    from . import source_completeness as sc
+
+    [number], parts = _parts(section), _parts(target)
+    for own in sc._own_unit_targets(citation_path):
+        *law, _ = _parts(own)
+        if parts[: len(law)] == law and len(parts) > len(law):
+            place = parts[len(law)]
+            if number in (place, law[-1] + place):
+                return True
+    return False
+
+
+def _states_operation(text: str) -> bool:
+    from . import source_completeness as sc
+
+    return bool(
+        sc.source_states_explicit_computation(text)
+        or sc._UNREAD_OPERATION.search(text)
+        or sc._formula_operation_kinds(text)
+        or any(sign.search(text) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
+    )
+
+
+def references(
+    clause: Any, source_text: str, citation_path: str
+) -> tuple[Reference, ...]:
     """Each item of a clause that another section works out.
 
     Empty when the clause also states anything that can be a computation: an
     operation, a change to the other section's amount, or a reference to a
     formula of this section.
     """
+    defined = [_words(match["item"]) for match in _DEFINITION.finditer(source_text)]
+    found, rest = [], clause.text
+    for match in _REFERENCE.finditer(clause.text):
+        item, section = match["item"], match["section"]
+        if (
+            len(_words(item)) < 2
+            or defined.count(_words(item)) > 1
+            or _is_here(section, source_text, citation_path)
+            or not _END.match(clause.text[match.end() :] + source_text[clause.end :])
+        ):
+            return ()
+        found.append(Reference(item, section))
+        start, end = match.span("reference")
+        rest = rest[:start] + " " * (end - start) + rest[end:]
+    return () if _states_operation(rest) else tuple(found)
+
+
+def _read_formula(text: str) -> _Formula | None:
+    """Read a text that is nothing but a printed formula."""
     from . import source_completeness as sc
 
-    found = tuple(
-        Reference(match["item"], match["section"])
-        for match in _REFERENCE.finditer(text)
-    )
-    rest = _REFERENCE.sub(lambda match: " " * len(match[0]), text)
-    if (
-        any(
-            _is_section(reference.section, citation_path)
-            or len(_words(reference.item)) < 2
-            for reference in found
-        )
-        or sc.source_states_explicit_computation(rest)
-        or sc._UNREAD_OPERATION.search(rest)
-        or sc._formula_operation_kinds(rest)
-        or any(sign.search(rest) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
+    text, place = text.strip(), 0
+    parts: list[str] = []
+    operands: list[str] = []
+    while place < len(text):
+        token = _TOKEN.match(text, place)
+        if token is None:
+            return None
+        place = token.end()
+        if token["sign"]:
+            parts.append(_SIGNS[token["sign"]])
+        elif token["bracket"]:
+            parts.append("(" if token["bracket"] in "([" else ")")
+        elif token["number"]:
+            number = token["number"].replace(",", "")
+            parts.append(f"({number} / 100)" if token["percent"] else number)
+        else:
+            name = _plain(token["name"])
+            if name not in operands:
+                operands.append(name)
+            parts.append(f"x{operands.index(name)}")
+    expression = " ".join(parts)
+    tree = sc._parse_formula_expression(expression)
+    arithmetic = (ast.BinOp, ast.operator, ast.Name, ast.Load, ast.Constant)
+    if not isinstance(tree, ast.BinOp) or not all(
+        isinstance(node, arithmetic) for node in ast.walk(tree)
     ):
-        return ()
-    return found
+        return None
+    return _Formula(expression, tuple(operands))
 
 
-def _operands(formula: str) -> list[str]:
-    """The operands of a printed formula: a, b c and 52 for "(a − b c) ÷ 52"."""
-    first, *others = re.split(r"\s[-−–+×÷*/]\s", formula)
-    if not others:
-        return []
-    *middle, last = others
-    # Other words can open the clause, and can follow the formula.
-    parts = [re.split(r"[\n—:]", first)[-1], *middle, re.split(r"[\n.,;:]", last)[0]]
-    return [" ".join(part.strip("()[] \n").split()) for part in parts]
-
-
-def _explained_formula(
+def _explained(
     clause: Any, clauses: Iterable[Any], source_text: str, citation_path: str
-) -> tuple[tuple[Reference, ...], Any]:
-    """The items that a list takes from elsewhere, and the formula using them.
+) -> _Explained | None:
+    """The formula that a list explains, when the list has items from elsewhere.
 
-    The formula is ``None`` unless exactly one other clause names every such item,
-    and prints each of them as an operand.
+    One other clause must name them all, and print one formula with each of them.
     """
-    items = references(clause.text, citation_path)
-    if not items or (
-        clause.text[-1:] in (";", ":")
-        and not _REST_OF_ITEM.match(source_text, clause.end)
-    ):
-        return (), None
-    names = [r"\b" + r"\s+".join(map(re.escape, i.item.split())) + r"\b" for i in items]
+    sections = {
+        _plain(item): section
+        for item, section in references(clause, source_text, citation_path)
+    }
     naming = [
         other
         for other in clauses
         if other is not clause
-        and all(re.search(name, other.text, re.IGNORECASE) for name in names)
+        and all(re.search(rf"\b{re.escape(i)}\b", _plain(other.text)) for i in sections)
     ]
-    if len(naming) != 1:
-        return items, None
-    [formula] = naming
-    operands = [operand.lower() for operand in _operands(formula.text)]
-    if not all(" ".join(i.item.lower().split()) in operands for i in items):
-        return items, None
-    listed = [match["item"] for match in _DEFINITION.finditer(clause.text)]
-    known = {_words(name) for name in (*listed, *operands)}
-    return tuple(
-        i._replace(longer_names=tuple(name for name in known if name > _words(i.item)))
-        for i in items
-    ), formula
+    if not sections or len(naming) != 1:
+        return None
+    formulas = [
+        formula
+        for text in _AROUND_A_FORMULA.split(naming[0].text)
+        if (formula := _read_formula(text)) and sections.keys() <= {*formula.operands}
+    ]
+    if len(formulas) != 1:
+        return None
+    [formula] = formulas
+    numbers = {
+        operand: [
+            Decimal(number.replace(",", "")) / (100 if percent else 1)
+            for number, percent in re.findall(
+                rf"\b{re.escape(operand)} (?:is|means|equals) \$?(\d[\d,]*(?:\.\d+)?)"
+                r"( ?%| per ?cent\b)?",
+                _plain(source_text),
+            )
+        ]
+        for operand in formula.operands
+    }
+    listed = (match["item"] for match in _DEFINITION.finditer(clause.text))
+    names = {_words(name) for name in (*listed, *formula.operands)}
+    return _Explained(naming[0], formula, sections, numbers, names)
 
 
-class _Demand(NamedTuple):
-    """What the result of a formula's rule has to follow."""
+def _identifiers(rules: Iterable[dict]) -> set[str]:
+    from . import source_completeness as sc
 
-    items: tuple[Reference, ...]
-    # The numbers that the list prints, and those that the formula prints.
-    listed: set[float]
-    printed: set[float]
-    # How many operands of the formula are words, not numbers.
-    operands: int
+    formulas = "\n".join(map(sc._rule_formula_text, rules))
+    return set(sc._FORMULA_IDENTIFIER.findall(formulas))
 
 
 def _read_rules(name: str, rules: Mapping[str, dict]) -> dict[str, dict]:
     """A rule and the local rules that it reads, however many steps away."""
-    from . import source_completeness as sc
-
     read: dict[str, dict] = {}
-    names = [name]
+    names = {name}
     while names:
         if (name := names.pop()) in rules and name not in read:
-            read[name] = rules[name]
-            names += sc._FORMULA_IDENTIFIER.findall(sc._rule_formula_text(rules[name]))
+            # A rule can round its result, and the formula prints no rounding.
+            read[name] = {k: v for k, v in rules[name].items() if k != "rounding"}
+            names |= _identifiers([rules[name]])
     return read
 
 
-def _trials(imports: Sequence[str]) -> Iterator[dict[str, float]]:
-    """Amounts for imports, which have no value here.
-
-    Each gets its own amount, once in rising and once in falling order:
-    `max(0, a - b)` follows neither amount where `b` is the larger.
-    """
-    if not imports:
-        yield {}
-        return
-    for amount in _TRIAL_AMOUNTS:
-        for names in (imports, imports[::-1]):
-            yield {name: amount * place for place, name in enumerate(names, 1)}
+def _is_amount(value: Any) -> bool:
+    return type(value) in (int, float, Decimal)
 
 
-def _meets(
-    demand: _Demand,
-    rule_name: str,
-    case: dict[str, Any],
-    rules: Mapping[str, dict],
-    environment: dict[str, Any],
-) -> bool:
-    """Whether a rule's result follows the amounts that it has to, in one case.
-
-    The result follows an amount when a little more and a little less both move
-    it. So an amount that only a condition reads doesn't count. It must follow:
-
-    - an outside amount of its own for each item: an input of the case, or an
-      import from the section that works the item out, whose name holds the
-      item's words;
-    - a constant for each number that the list prints, where the rule reads one;
-    - as many amounts as the formula names, besides the numbers that it prints.
-    """
+def _same(left: Any, right: Any) -> bool:
+    """Whether two results are one amount, but for the last digits of a division."""
     from . import source_completeness as sc
-    from .reviewed_readings import moves, replay
 
-    rules = _read_rules(rule_name, rules)
-    formulas = "\n".join(map(sc._rule_formula_text, rules.values()))
-    read = set(sc._FORMULA_IDENTIFIER.findall(formulas))
+    a, b = map(sc._rulespec_runtime_decimal, (left, right))
+    return a is not None and b is not None and abs(a - b) < Decimal("1e-9")
 
-    def numbers(values: Mapping[str, Any]) -> dict[str, float]:
-        return {
+
+class _Rule(NamedTuple):
+    """A rule for a printed formula, with all that it reads."""
+
+    explained: _Explained
+    name: str
+    rules: dict[str, dict]
+    read: set[str]
+    environment: dict[str, Any]
+    # The module that each import comes from.
+    imports: dict[str, str]
+    citation_path: str
+
+
+class _Run:
+    """One case of a rule, worked out next to the formula that the text prints.
+
+    ``held`` has the values of imports, which have none here, and of anything
+    else that shall differ from the case.
+    """
+
+    def __init__(self, rule: _Rule, case: dict[str, Any], held: dict[str, Any]) -> None:
+        from . import source_completeness as sc
+
+        self.rule, self.case, self.held = rule, case, held
+        given = sc._case_input_formula_environment(case) or {}
+        inputs = {
+            key: value
+            for key, value in (case["input"] if given else {}).items()
+            if not held.keys() & sc._input_key_names(key)
+        }
+        values = sc._case_dependency_environment(
+            {name: rule.rules[name] for name in rule.rules.keys() - held.keys()},
+            case | {"input": inputs},
+            formula_environment=rule.environment | held,
+            require_asserted_value=False,
+        )
+        self.result = values.pop(rule.name, None)
+        self.constants = sc._formula_environment_for_case(rule.environment, case)
+        self.amounts = {
             name: value
-            for name, value in values.items()
-            if name in read and type(value) in (int, float)
+            for name, value in (self.constants | values | given | held).items()
+            if name in rule.read and _is_amount(value)
+        }
+        self.outside = {
+            name: value
+            for name, value in (given | held).items()
+            if name in rule.read - rule.rules.keys()
+            and (name in given or name in rule.imports)
         }
 
-    given = numbers(sc._case_input_formula_environment(case) or {})
-    constants = numbers(sc._formula_environment_for_case(environment, case))
-    imports = {
-        name: [target.partition("#")[0] for target, _output, _digest in targets]
-        for rule in rules.values()
-        for name, targets in sc._rule_external_imports(rule).items()
-        if name in read
-    }
-
-    def can_be(item: Reference, name: str) -> bool:
-        return item.is_named_by(name) and all(
-            _is_section(item.section, path) for path in imports.get(name, ())
+    def can_be(self, operand: str, name: str) -> bool:
+        """Whether an amount can stand for an operand of the formula."""
+        explained = self.rule.explained
+        if not explained.is_name_of(operand, name):
+            return False
+        if section := explained.sections.get(operand):
+            target = self.rule.imports.get(name)
+            return name in self.outside and (
+                target is None or _is_from(section, target, self.rule.citation_path)
+            )
+        numbers = explained.numbers[operand]
+        return not numbers or any(
+            _same(self.constants.get(name), number) for number in numbers
         )
 
-    for trial in _trials(sorted(imports.keys() - given.keys())):
-        outside = given | trial
-        amounts = constants | outside
+    @functools.cached_property
+    def matches(self) -> list[tuple[str, ...]]:
+        """The names for the operands with which the formula gives the result."""
+        from . import source_completeness as sc
 
-        @functools.cache
-        def follows(name: str) -> bool:
-            def result(change: float) -> Any:
-                held = trial | {name: amounts[name] + change}
-                return replay(rule_name, rules, case, environment, held)
+        formula = self.rule.explained.formula
 
-            now = result(0)
-            return any(
-                moves(now, result(step)) and moves(now, result(-step))
-                for step in _STEPS
-            )
+        def printed(names: tuple[str, ...]) -> Any:
+            values = {f"x{i}": self.amounts[name] for i, name in enumerate(names)}
+            return sc._evaluate_rulespec_formula(formula.expression, environment=values)
 
-        # A replay costs time, so the conditions that need the fewest come first.
-        own_amounts = {
-            item: {name for name in outside if can_be(item, name) and follows(name)}
-            for item in demand.items
+        choices = [
+            [name for name in self.amounts if self.can_be(operand, name)]
+            for operand in formula.operands
+        ]
+        return [
+            names
+            for names in itertools.islice(itertools.product(*choices), 200)
+            if len({*names}) == len(names) and _same(printed(names), self.result)
+        ]
+
+    def is_right(self) -> bool:
+        """Whether the result is what the formula prints, or zero."""
+        return bool(self.matches) or _same(self.result, 0)
+
+    def changed(self, name: str, value: Any) -> "_Run":
+        return _Run(self.rule, self.case, self.held | {name: value})
+
+    def follows(self, names: tuple[str, ...]) -> bool:
+        """Whether the result moves as the formula does with each of its amounts."""
+        near = [
+            self.changed(name, self.amounts[name] + step)
+            for name, step in itertools.product(names, (1, -1))
+        ]
+        return all(
+            names in run.matches and not _same(run.result, self.result) for run in near
+        )
+
+    def others(self) -> "Iterator[_Run]":
+        """The case with another answer, or with a small or a large amount."""
+        for name, value in self.outside.items():
+            if isinstance(value, bool):
+                yield self.changed(name, not value)
+            elif _is_amount(value):
+                yield from (self.changed(name, size) for size in _SIZES)
+
+
+def _trials(rule: _Rule, case: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Values for the imports of a rule.
+
+    Each amount gets its own, in rising and in falling order: `max(0, a - b)`
+    gives nothing where `b` is the larger. An import that is no amount of the
+    formula can only be a condition, so it holds or it doesn't.
+    """
+    from . import source_completeness as sc
+
+    given = sc._case_input_formula_environment(case) or {}
+    imported = sorted((rule.imports.keys() & rule.read) - given.keys())
+    amounts = tuple(filter(rule.explained.names_an_operand, imported))
+    for size, names, holds in itertools.product(
+        _SIZES if amounts else _SIZES[:1],
+        dict.fromkeys((amounts, amounts[::-1])),
+        (True, False) if len(amounts) < len(imported) else (True,),
+    ):
+        yield dict.fromkeys(imported, holds) | {
+            name: size * place for place, name in enumerate(names, 1)
         }
-        named = (name for name in amounts if constants.get(name) not in demand.printed)
-        if (
-            not sc._unmatched_evidence_obligations(own_amounts)
-            and all(
-                any(follows(name) for name in constants if constants[name] == number)
-                for number in demand.listed & set(constants.values())
-            )
-            and len(list(itertools.islice(filter(follows, named), demand.operands)))
-            == demand.operands
-        ):
-            return True
-    return False
+
+
+def _gives_the_formula(
+    rule: _Rule, cases: Iterable[dict[str, Any]], shows: Callable[[dict], bool]
+) -> bool:
+    """Whether a rule gives what the formula prints.
+
+    In every case it gives the value of the printed formula, or zero. In one of
+    them, the result also moves as the formula does with each of its amounts,
+    and stays right with every other answer and amount that is tried.
+    """
+    from . import source_completeness as sc
+
+    # A formula that changes over time would need a case for each version.
+    if any(sc._unambiguous_rule_formula_text(r) is None for r in rule.rules.values()):
+        return False
+    runs = []
+    for case in cases:
+        for held in _trials(rule, case):
+            run = _Run(rule, case, held)
+            if not run.is_right():
+                return False
+            if run.matches:
+                runs.append(run)
+    return any(
+        shows(run.case)
+        and any(map(run.follows, run.matches))
+        and all(other.is_right() for other in run.others())
+        for run in runs[:_ATTEMPTS]
+    )
 
 
 def shown(
@@ -289,7 +458,7 @@ def shown(
     *,
     rules: Mapping[str, dict],
     environment: dict[str, Any],
-    extract_numeric_occurrences: Callable[[str], Iterable[Any]],
+    payload: Any,
     source_text: str,
     citation_path: str,
 ) -> Iterator[Any]:
@@ -299,41 +468,50 @@ def shown(
     still quote the item. ``shows`` tells whether one case of a rule shows a
     clause, as for any other formula.
     """
+    from .import_load_guard import import_items
+
+    imports = {}
+    for item in import_items(payload):
+        target, _, name = item.partition("#")
+        imports[name] = target
     for clause, bound in clauses.items():
-        items, formula = _explained_formula(clause, clauses, source_text, citation_path)
-        if not bound or formula is None:
+        explained = _explained(clause, clauses, source_text, citation_path)
+        if not bound or explained is None:
             continue
-        listed, printed = (
-            {number.value for number in extract_numeric_occurrences(part.text)}
-            for part in (clause, formula)
-        )
-        words = [
-            name for name in _operands(formula.text) if re.search("[^\\W\\d_]", name)
-        ]
-        demand = _Demand(items, listed, printed, len(words))
-        if any(
-            shows(formula, name, case)
-            and shows(clause, name, case)
-            and _meets(demand, name, case, rules, environment)
-            for name in sorted(clauses[formula])
-            for case in cases.get(name, ())
-        ):
-            yield clause
+        for name in sorted(clauses[explained.clause]):
+            read = _read_rules(name, rules)
+            rule = _Rule(
+                explained,
+                name,
+                read,
+                _identifiers(read.values()),
+                environment,
+                imports,
+                citation_path,
+            )
+
+            def shows_both(case: dict[str, Any], name: str = name) -> bool:
+                return shows(explained.clause, name, case) and shows(clause, name, case)
+
+            if _gives_the_formula(rule, cases.get(name, ()), shows_both):
+                yield clause
+                break
 
 
 def hint(
     clause: Any, clauses: Iterable[Any], source_text: str, citation_path: str
 ) -> str:
     """What else meets the demand of a list with such an item."""
-    items, formula = _explained_formula(clause, clauses, source_text, citation_path)
-    if formula is None:
+    explained = _explained(clause, clauses, source_text, citation_path)
+    if explained is None:
         return ""
-    names = " and ".join(f"`{i.item}` from section {i.section}" for i in items)
+    items = " and ".join(
+        f"`{i}` from section {s}" for i, s in explained.sections.items()
+    )
     return (
-        f" This clause takes {names}. It needs no test of its own when "
-        f"{formula.label} shows it. For that, quote the item in a formula proof, and "
-        "let the rule for that formula read the item as an input, or as an import "
-        "from the section named here, whose name holds the item's words. One case "
-        "must then show the formula with a result that moves with every amount that "
-        "the formula names and with each number that this clause prints."
+        f" This clause takes {items}. It needs no test of its own when a rule for "
+        f"{explained.clause.label} gives what that formula prints, or zero, in each "
+        "case. For that, quote the item in a formula proof, name each amount with "
+        "the formula's own words, and read the item as an input or as an import from "
+        "the section named here."
     )
