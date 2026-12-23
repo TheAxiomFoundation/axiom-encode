@@ -48396,6 +48396,10 @@ def _unwitnessed_exception_branches(
             list_feedback if list_feedback is not None else {},
         )
         missing = tuple(branch for branch in missing if branch not in proven)
+    if missing and list_feedback is not None:
+        from .as_if_witness import feedback
+
+        list_feedback.update(feedback(missing))
     return missing
 
 
@@ -50468,7 +50472,7 @@ def _exception_witnesses_for_branch(
     )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
-    return (
+    found = (
         equality_witnesses
         | residence_witnesses
         | clause_comparison_witnesses
@@ -50560,6 +50564,23 @@ def _exception_witnesses_for_branch(
                 rule=principal_rules[witness.rule_name],
             )
         }
+    )
+    from . import as_if_witness
+
+    return as_if_witness.reread(
+        branch.text,
+        found,
+        (
+            witness
+            for witness in toggled_exception_selectors
+            if witness.rule_name in affecting_rules
+            and _exception_witness_satisfies_requirement(
+                witness, requirement, rule=principal_rules[witness.rule_name]
+            )
+        ),
+        rules=principal_rules,
+        asserted=asserted_by_rule,
+        numbers=extract_numeric_occurrences,
     )
 
 
@@ -51849,8 +51870,7 @@ def _source_exception_condition_text(text: str) -> str:
     notwithstanding_tail = _louisiana_notwithstanding_reference_tail(clause)
     if notwithstanding_tail is not None:
         return notwithstanding_tail
-    as_if_spans = _as_if_spans(clause)
-    non_conditional_spans = (*_non_conditional_if_spans(clause), *as_if_spans)
+    non_conditional_spans = _non_conditional_if_spans(clause)
     markers = tuple(
         match
         for match in _source_exception_or_applicability_matches(clause)
@@ -51859,12 +51879,9 @@ def _source_exception_condition_text(text: str) -> str:
     marker = next(iter(markers), None)
     if marker is None:
         # Every cue lies in an "if" that states no condition of its own
-        # (`_non_conditional_if_spans`, `_as_if_spans`): the whole clause stays
-        # the condition region, as for an isolated ``(or, if greater, ...)``.
+        # (`_non_conditional_if_spans`): the whole clause stays the
+        # condition region, as for an isolated ``(or, if greater, ...)``.
         return clause
-    for start, end in as_if_spans:
-        # Beside a stated condition, the words of the result can't stand for it.
-        clause = clause[:start] + " " * (end - start) + clause[end:]
     suffix = clause[marker.start() :]
     if _source_qualification_exception_idiom(clause, marker):
         return clause
@@ -52007,36 +52024,6 @@ def _non_conditional_if_spans(text: str) -> tuple[tuple[int, int], ...]:
                 text, cue.end() + counterfactual.end()
             )
             spans.append((cue.start(), clause_end.start() if clause_end else len(text)))
-    return tuple(spans)
-
-
-# "as if" says how a result is worked out, not when: "for a sole parent, at the
-# rate that applies as if Income Test 3 applied". "such as if" and "as well as
-# if" name a case, so their "if" keeps its cue.
-_AS_IF = re.compile(
-    r"\b(?P<names_a_case>(?:such|well)\s+)?as\s+if\b", flags=re.IGNORECASE
-)
-# It ends at a comma, a condition word or the main verb. "(if any)" is part of it.
-_AS_IF_END = re.compile(
-    r"[,;:!?]|\.(?:\s|$)|"
-    r"\b(?:if(?!\s+any\))|unless|when|provided|except)\b|"
-    r"\s(?=(?:is|are|was|shall|must|may|will|does|do|has|have)\b)",
-    flags=re.IGNORECASE,
-)
-
-
-def _as_if_spans(text: str) -> tuple[tuple[int, int], ...]:
-    """Spans of the "as if" phrases in ``text``, each up to its clause's end.
-
-    Only `_source_exception_condition_text` reads them, so a clause with an "as
-    if" still needs its pair. They decide which words the pair must be about.
-    """
-
-    spans: list[tuple[int, int]] = []
-    for phrase in _AS_IF.finditer(text):
-        if phrase["names_a_case"] is None:
-            end = _AS_IF_END.search(text, phrase.end())
-            spans.append((phrase.start(), end.start() if end else len(text)))
     return tuple(spans)
 
 

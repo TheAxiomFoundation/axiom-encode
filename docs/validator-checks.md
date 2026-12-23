@@ -791,20 +791,30 @@ yet.
 
 "As if" says how a result is worked out, not when it applies. In "for a sole
 parent, at the maximum rate as if Income Test 3 applied", being a sole parent is
-the condition, and the words after "as if" describe the rate. A clause with an
-"as if" still needs its pair of cases
-(`complete-source-unit:tests/exception-pair-missing`). The words of the "as if"
-decide which fact the pair may switch:
+the condition, and the words after "as if" describe the rate.
+`complete-source-unit:tests/exception-pair-missing` takes the "if" for a condition
+word all the same, so the clause needs its pair of cases. Two answers differ
+([`harness/as_if_witness.py`](../src/axiom_encode/harness/as_if_witness.py)):
 
-- Where the clause has no other condition word, the pair may switch a fact that
-  any words of the clause name, such as `sole_parent`.
-- Where it has one ("if", "when", "unless", "except", "subject to"), the pair
-  must switch a fact that the text from that word on names. The words of the
-  "as if" don't count there.
+- Beside a stated condition, a pair doesn't count when only the words of the "as
+  if" name what it switches. In "If the flyer is a pupil, the fee is set as if the
+  kite were tethered", the pair must be about the pupil.
+- In the one form "for a ..., ... as if ... applied" (also "in the case of a ..."),
+  a pair on whom the result is for counts, when all of these hold:
+  - The fact is named with those words and no others: `sole_parent`,
+    `is_sole_parent`.
+  - The formula asks for the fact once, and alone: `if sole_parent:`.
+  - Every result that it gives then reads a name with all the words of "Income Test
+    3" in a row, such as `income_test_3_abatement_rate`, if need be through a rule
+    of the module. No other result does. So a module that gives the "as if" rate to
+    everybody but sole parents is refused.
+  - The clause says nothing else: no second "as if" or condition word, and no word
+    such as "while", "other than" or "with" that could add a condition or a group.
 
-The "as if" ends at a comma, semicolon or colon, at the end of the sentence, at
-the next condition word or at the main verb. "(if any)" inside it belongs to it.
-"Such as if" and "as well as if" name a case, so they count as conditions.
+Every other clause is read as before. The "as if" ends at a comma, semicolon or
+colon, at the end of the sentence or at the next condition word. "(if any)" inside
+it belongs to it. "Such as if" and "as well as if" name a case, so they count as
+conditions.
 
 What the check still can't judge:
 
@@ -812,13 +822,16 @@ What the check still can't judge:
   "The rate is worked out as if the person were single" asks for a pair, though
   no fact turns it on or off. A [reviewed reading](reviewed-readings.md) of the
   kind `hypothetical` can lift that demand.
-- Whether the pair switches the right fact in a clause with no condition word.
-  A made-up input named `income_test_3_applies` or `part_1_rate` can pass.
-- Which of the two results belongs to the condition. A module that gives the
-  "as if" rate to everybody except sole parents can pass.
-- An uncued condition beside an unrelated condition word: in "for a sole parent,
-  at the rate (if any) as if Income Test 3 applied", the pair must be about the
-  text after "if any".
+- A made-up fact, or a rule, named after the "as if" words where no condition stands
+  beside them. A pair on it counts as before, also in a module that turns the result
+  round.
+- "Except for a pupil, ... as if ...", and the same with "subject to" or
+  "notwithstanding". The check reads only the "as if" there, so a pair on the pupil
+  doesn't count, as before.
+- In the one form, what everybody else gets, whether the formula asks for something
+  else before it asks for the fact, and a further condition in plain words, such as
+  "the rate at sea". A name is trusted: a rate of Income Test 1 that is named after
+  Income Test 3 passes.
 
 ## Counts of weeks
 

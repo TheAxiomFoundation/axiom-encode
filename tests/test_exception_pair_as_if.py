@@ -1,139 +1,77 @@
 """An "as if" says how a result is worked out, not when it applies.
 
-"For a lone flyer, the fee is the rate that applies as if Wind Test 3 applied"
-sets a fee for lone flyers. The pair of cases must switch the lone flyer, not
-Wind Test 3. A clause with an "as if" still needs its pair. The provisions,
-modules and cases are made up.
-"""
+"For a lone flyer, the fee is the rate that applies as if Wind Test 3 applied" sets a
+fee for lone flyers. A pair of cases on the lone flyer counts when the formula gives
+the Wind Test 3 rate to lone flyers and to nobody else. Beside a stated condition, a
+pair on a fact that only the "as if" names doesn't count.
 
-import re
+Two clauses are real: clause 2(b)(ia) of Schedule 18 of New Zealand's Social Security
+Act 1964, and the form that regulation 18 of the Social Security Regulations 2018 gives
+it. All other provisions, and all modules and cases, are made up.
+"""
 
 import pytest
 import yaml
 
+from axiom_encode.harness import as_if_witness as aw
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
+from tests import test_exception_pair_clause_comparison as comparison
 
 LONE = (
     "For a lone flyer, the kite fee is the rate in Part 1 as if Wind Test 3 "
     "applied to that rate instead of Wind Test 1."
 )
-STATED = "If the flyer is a pupil, the kite fee is set as if the kite were tethered."
-
-
-@pytest.mark.parametrize(
-    ("text", "phrase"),
-    [
-        ("The fee is set as if the kite were new.", "as if the kite were new"),
-        ("The fee is set AS\nIF the kite were new.", "AS\nIF the kite were new"),
-        ("It is as if the kite were new, or old", "as if the kite were new"),
-        ("It is as if the kite were new except at sea", "as if the kite were new "),
-        ("It is as if the kite were new if it flies", "as if the kite were new "),
-        ("It is as if the kite were new UNLESS it is lost", "as if the kite were new "),
-        ("It is as if the kite were new when it flies", "as if the kite were new "),
-        ("It is as if the kite were new provided it flies", "as if the kite were new "),
-        (
-            "Paid as if 1.5 kites (if any) flew. It is due",
-            "as if 1.5 kites (if any) flew",
-        ),
-        ("A fee set as if the kite were new is due", "as if the kite were new"),
-        ("The fee is the same as if the kite were new", "as if the kite were new"),
-    ],
+SCHEDULE_18 = (
+    "in the case of a sole parent, at the appropriate maximum rate in item 1(ba) or "
+    "(c) of Schedule 9 as if Income Test 3 applied to that rate instead of Income "
+    "Test 1; or"
 )
-def test_as_if_span_ends_with_its_clause(text, phrase):
-    ((start, end),) = sc._as_if_spans(text)
-    assert text[start:end] == phrase
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "The fee is due in a case such as if the kite is lost.",
-        "The fee is due for a new kite as well as if the kite is lost.",
-        "The fee is due as, if the kite is lost, it can't be returned.",
-        "The fee is due if the kite is lost.",
-    ],
+REGULATION_18 = (
+    "(b) for a sole parent, at the appropriate maximum rate in clause 1(e) or (f) of "
+    "Part 1 of Schedule 4 as if Income Test 3 applied to that rate instead of Income "
+    "Test 1:"
 )
-def test_an_if_that_names_a_case_is_no_as_if(text):
-    assert sc._as_if_spans(text) == ()
-    assert sc._source_exception_condition_text(text).startswith("if the kite is lost")
+RATES = {"wind_test_3_rate": 70, "wind_test_1_rate": 40, "usual_rate": 40, "base": 5}
+FEE = "if lone_flyer: wind_test_3_rate\nelse: wind_test_1_rate"
 
 
-@pytest.mark.parametrize(
-    ("text", "words"),
-    [
-        # Nothing else is a condition word: the pair may be about any word.
-        (LONE, LONE),
-        (
-            "For a pupil, the fee is set as if the kite were not subject to the levy.",
-            "For a pupil, the fee is set as if the kite were not subject to the levy.",
-        ),
-        (
-            "For a pupil, the fee is set as if a kite (if any) were tethered",
-            "For a pupil, the fee is set as if a kite (if any) were tethered",
-        ),
-        # A stated condition: the pair must be about its words.
-        (STATED, "If the flyer is a pupil, the kite fee is set ."),
-        (
-            "Subject to section 5, a pupil pays the fee as if the kite were tethered.",
-            "Subject to section 5, a pupil pays the fee .",
-        ),
-        (
-            "The fee is set as if the kite were tethered if the flyer is a pupil.",
-            "if the flyer is a pupil.",
-        ),
-        (
-            "The fee is set as if the kite were tethered, unless it is a gift.",
-            "unless it is a gift.",
-        ),
-        (
-            "The fee is set as if the kite were tethered except for a gift.",
-            "except for a gift.",
-        ),
-        (
-            "A fee set as if the kite were tethered is subject to a remission.",
-            "subject to a remission.",
-        ),
-    ],
-)
-def test_words_that_the_pair_must_be_about(text, words):
-    region = sc._source_exception_condition_text(text)
-    assert re.sub(r"\s+", " ", region) == words
+def check(source, rules, cases, citation="nz/regulation/kites/section/4"):
+    """The finding about conditions of the source that lack a pair of cases.
 
+    ``rules`` maps a name to its formula, and a case is its inputs and its outputs.
+    """
 
-def unpaired(source, formula, inputs, cases, citation="nz/regulation/kites/section/4"):
-    """How many stated conditions lack a pair of cases."""
+    def dtype(value):
+        kinds = {bool: "Judgment", str: "String"}
+        return kinds.get(type(value), "Money")
 
     module = citation.replace("/", ":", 1).replace("regulation", "regulations") + "#"
+    inputs = {name: value for given, _ in cases for name, value in given.items()}
+    outputs = {name: value for _, given in cases for name, value in given.items()}
+    atom = dict(
+        path="versions[0].formula",
+        kind="formula",
+        source=dict(corpus_citation_path=citation, excerpt=source),
+    )
     payload = dict(
         format="rulespec/v1",
         inputs=[
-            dict(name=name, entity="Person", dtype=dtype, period="Year")
-            for name, dtype in inputs.items()
+            dict(name=name, entity="Person", dtype=dtype(value), period="Year")
+            for name, value in inputs.items()
         ],
         rules=[
             dict(
-                name="kite_fee",
+                name=name,
                 kind="derived",
                 entity="Person",
-                dtype="Money",
+                dtype=dtype(outputs.get(name, 0)),
                 period="Year",
                 source="Kites Regulations, regulation 4",
-                metadata=dict(
-                    proof=dict(
-                        atoms=[
-                            dict(
-                                path="versions[0].formula",
-                                kind="formula",
-                                source=dict(
-                                    corpus_citation_path=citation, excerpt=source
-                                ),
-                            )
-                        ]
-                    )
-                ),
+                metadata=dict(proof=dict(atoms=[atom])),
                 versions=[dict(effective_from="2020-01-01", formula=formula)],
             )
+            for name, formula in rules.items()
         ],
     )
     issues = sc.analyze_complete_source_unit(
@@ -145,9 +83,9 @@ def unpaired(source, formula, inputs, cases, citation="nz/regulation/kites/secti
                 name=f"case {number}",
                 period="2026",
                 input={f"{module}input.{key}": value for key, value in given.items()},
-                output={f"{module}kite_fee": fee},
+                output={f"{module}{key}": value for key, value in results.items()},
             )
-            for number, (given, fee) in enumerate(cases)
+            for number, (given, results) in enumerate(cases)
         ],
         extract_numeric_occurrences=(
             vp.extract_typed_numeric_inventory_occurrences_from_text
@@ -155,71 +93,410 @@ def unpaired(source, formula, inputs, cases, citation="nz/regulation/kites/secti
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
     ).issues
-    found = [
-        issue.found
-        for issue in issues
-        if getattr(issue, "check", None) == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
-    ]
-    return int(found[0].split()[0]) if found else 0
+    return next(
+        (
+            issue
+            for issue in issues
+            if getattr(issue, "check", None) == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+        ),
+        None,
+    )
 
 
-RATES = {"wind_test_3_rate": "Money", "usual_rate": "Money"}
-GIVEN = {"wind_test_3_rate": 70, "usual_rate": 40}
+def finding(*arguments):
+    return str(check(*arguments))
 
 
-def fees(fact, true_fee=70, false_fee=40):
+def unpaired(*arguments):
+    """How many conditions of the source lack a pair of cases."""
+    issue = check(*arguments)
+    return int(issue.found.split()[0]) if issue else 0
+
+
+def pair(fact, fees=(70, 40), given=RATES, helpers=None, **more):
+    """A case with the fact and one without, the kite fee of each and helper results."""
     return [
-        ({fact: True, **GIVEN}, true_fee),
-        ({fact: False, **GIVEN}, false_fee),
+        ({fact: value, **given, **more}, {"kite_fee": fee, **(helpers or {})})
+        for value, fee in zip((True, False), fees)
     ]
+
+
+# Where the "as if" phrase starts and ends.
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase"),
+    [
+        ("The fee is set as if the kite were new", "as if the kite were new"),
+        ("The fee is set AS\nIF the kite were new.", "AS\nIF the kite were new"),
+        ("It is as if the kite were new, or old", "as if the kite were new"),
+        ("It is as if the kite were new; or old", "as if the kite were new"),
+        ("It is as if the kite were new: or old", "as if the kite were new"),
+        ("It is as if the kite were new except at sea", "as if the kite were new "),
+        ("It is as if the kite were new if it flies", "as if the kite were new "),
+        ("It is as if the kite were new UNLESS it is lost", "as if the kite were new "),
+        ("It is as if the kite were new when it flies", "as if the kite were new "),
+        ("It is as if the kite were new provided it flies", "as if the kite were new "),
+        ("It is as if one if any kite flies", "as if one "),
+        ("Paid as if 1.5 kites flew. It is due", "as if 1.5 kites flew"),
+        ("Paid as if a kite (if any) flew", "as if a kite (if any) flew"),
+        ("Paid as if section 5 does not apply", "as if section 5 does not apply"),
+        ("Paid as if the kite was new and light", "as if the kite was new and light"),
+        ("The fee is the same as if the kite were new", "as if the kite were new"),
+        ("Paid as if whenever, or not", "as if whenever"),
+        ("The gas if lit is due", None),
+        ("The fee is due as iffy kites fly", None),
+        ("The fee is due in a case such as if the kite is lost", None),
+        ("The fee is due for a kite as well as if the kite is lost", None),
+        ("The fee is due as, if the kite is lost, it can't be returned", None),
+        ("The fee is due if the kite is lost", None),
+    ],
+)
+def test_where_the_as_if_starts_and_ends(text, phrase):
+    spans = aw._as_if_spans(text)
+    assert [text[start:end] for start, end in spans] == [phrase] * bool(phrase)
+
+
+def test_every_as_if_of_a_text_is_found():
+    text = "It is as if new, and as if lent"
+    assert [text[a:b] for a, b in aw._as_if_spans(text)] == ["as if new", "as if lent"]
+
+
+# The one form in which the clause says whom the "as if" result is for.
 
 
 @pytest.mark.parametrize(
     "citation", ["nz/regulation/kites/section/4", "us/regulation/99/9999/4"]
 )
-def test_a_pair_on_who_the_as_if_result_is_for_passes(citation):
-    fact = "lone_flyer"
-    formula = f"if {fact}: wind_test_3_rate else: usual_rate"
-    inputs = {fact: "Boolean", **RATES}
-    assert unpaired(LONE, formula, inputs, fees(fact), citation) == 0
-    assert unpaired(LONE, formula, inputs, fees(fact)[:1], citation) == 1
+def test_a_pair_on_whom_the_result_is_for_counts(citation):
+    rules = {"kite_fee": FEE}
+    assert unpaired(LONE, rules, pair("lone_flyer"), citation) == 0
+    assert unpaired(LONE, rules, pair("lone_flyer")[:1], citation) == 1
 
 
-def test_the_as_if_result_for_everyone_is_refused():
-    inputs = {"lone_flyer": "Boolean", **RATES}
-    cases = fees("lone_flyer", false_fee=70)
-    assert unpaired(LONE, "wind_test_3_rate", inputs, cases) == 1
-    # Reading the fact without using it is the same mistake.
-    formula = "if lone_flyer: wind_test_3_rate else: wind_test_3_rate"
-    assert unpaired(LONE, formula, inputs, cases) == 1
+@pytest.mark.parametrize("source", [SCHEDULE_18, REGULATION_18])
+@pytest.mark.parametrize("turned_round", [False, True])
+def test_the_law_that_the_form_comes_from(source, turned_round):
+    results = [
+        "income_test_threshold + sole_parent_weekly_rate / income_test_3_abatement_rate",
+        "income_test_threshold + single_weekly_rate / income_test_1_abatement_rate",
+    ]
+    fees = [160 + 500 / 0.4, 160 + 350 / 0.7]
+    if turned_round:
+        results.reverse()
+        fees.reverse()
+    given = {
+        "income_test_threshold": 160,
+        "sole_parent_weekly_rate": 500,
+        "single_weekly_rate": 350,
+        "income_test_3_abatement_rate": 0.4,
+        "income_test_1_abatement_rate": 0.7,
+    }
+    formula = "if sole_parent: {}\nelse: {}".format(*results)
+    cases = pair("sole_parent", fees, given)
+    assert unpaired(source, {"kite_fee": formula}, cases) == turned_round
 
 
-def test_a_pair_on_a_fact_that_the_clause_does_not_name_is_refused():
-    formula = "if blue_tail: wind_test_3_rate else: usual_rate"
-    inputs = {"blue_tail": "Boolean", **RATES}
-    assert unpaired(LONE, formula, inputs, fees("blue_tail")) == 1
+# In a plain condition the check accepts each of the pairs below, so what refuses them
+# is the "as if".
+PLAIN = "If the person is a lone flyer, the kite fee is another rate."
 
 
-BEFORE = "The kite fee is set as if the kite were tethered if the flyer is a pupil."
-UNLESS = BEFORE.replace(" if the flyer", ", unless the flyer")
+@pytest.mark.parametrize(
+    ("rules", "helpers"),
+    [
+        ({"kite_fee": "5 + (if lone_flyer: wind_test_3_rate - 5 else: 35)"}, {}),
+        (
+            {
+                "kite_fee": "if blue_tail: usual_rate\n"
+                "elif lone_flyer: wind_test_3_rate\nelse: usual_rate"
+            },
+            {},
+        ),
+        (
+            {
+                "kite_fee": "if lone_flyer:\n"
+                "  if blue_tail: 2 * wind_test_3_rate\n  else: wind_test_3_rate\n"
+                "else: usual_rate"
+            },
+            {},
+        ),
+        (
+            {
+                "kite_fee": "if lone_flyer: fee_1 else: fee_2",
+                "fee_1": "if blue_tail: 2 * wind_test_3_rate else: wind_test_3_rate",
+                "fee_2": "usual_rate",
+            },
+            {"fee_1": 70, "fee_2": 40},
+        ),
+    ],
+    ids=["inside a sum", "after another case", "two results", "through a rule"],
+)
+def test_formulas_that_give_the_result_to_the_fact_alone(rules, helpers):
+    cases = pair("lone_flyer", helpers=helpers, blue_tail=False)
+    assert unpaired(LONE, rules, cases) == 0
 
 
-@pytest.mark.parametrize("source", [STATED, BEFORE, UNLESS])
-def test_a_condition_beside_an_as_if_keeps_its_demand(source):
-    wind, usual = GIVEN.values()
-    if source == UNLESS:
-        wind, usual = usual, wind
-    cases = fees("flyer_is_pupil", wind, usual)
-    names = ["wind_test_3_rate", "usual_rate"]
-    if source == UNLESS:
-        names.reverse()
-    formula = f"if flyer_is_pupil: {names[0]} else: {names[1]}"
-    inputs = {"flyer_is_pupil": "Boolean", **RATES}
-    assert unpaired(source, formula, inputs, cases) == 0
-    # The same result for everyone.
-    everyone = [(given, GIVEN["wind_test_3_rate"]) for given, _fee in cases]
-    assert unpaired(source, "wind_test_3_rate", inputs, everyone) == 1
-    # A switch named after the words of the "as if" says nothing about pupils.
-    formula = "if is_tethered: wind_test_3_rate else: usual_rate"
-    inputs = {"is_tethered": "Boolean", **RATES}
-    assert unpaired(source, formula, inputs, fees("is_tethered")) == 1
+@pytest.mark.parametrize(
+    ("rules", "helpers"),
+    [
+        # Everybody else gets a result of the test too.
+        (
+            {"kite_fee": "if lone_flyer: wind_test_3_rate else: wind_test_3_rate - 30"},
+            {},
+        ),
+        (
+            {
+                "kite_fee": "if lone_flyer: wind_test_3_rate else: fee_2",
+                "fee_2": "wind_test_3_rate - 30",
+            },
+            {"fee_2": 40},
+        ),
+        (
+            {
+                "kite_fee": "if blue_tail: wind_test_3_rate\n"
+                "elif lone_flyer: wind_test_3_rate\nelse: usual_rate"
+            },
+            {},
+        ),
+        ({"kite_fee": "wind_test_3_rate - (if lone_flyer: 0 else: 30)"}, {}),
+        # Some lone flyers get another result.
+        (
+            {
+                "kite_fee": "if lone_flyer:\n  if blue_tail: usual_rate\n"
+                "  else: wind_test_3_rate\nelse: usual_rate"
+            },
+            {},
+        ),
+        (
+            {
+                "kite_fee": "if lone_flyer: fee_1 else: usual_rate",
+                "fee_1": "if blue_tail: usual_rate else: wind_test_3_rate",
+            },
+            {"fee_1": 70},
+        ),
+        (
+            {
+                "kite_fee": "if lone_flyer and not blue_tail: wind_test_3_rate\n"
+                "else: usual_rate"
+            },
+            {},
+        ),
+        (
+            {
+                "kite_fee": "if blue_tail and lone_flyer: usual_rate\n"
+                "elif lone_flyer: wind_test_3_rate\nelse: usual_rate"
+            },
+            {},
+        ),
+        # Nothing says that the result is worked out under Wind Test 3.
+        ({"kite_fee": "if lone_flyer: 70 else: wind_test_1_rate"}, {}),
+        ({"kite_fee": "if lone_flyer: wind_test_1_rate + 30 else: 40"}, {}),
+        (
+            {"kite_fee": "if lone_flyer: fee_1 else: usual_rate", "fee_1": "70"},
+            {"fee_1": 70},
+        ),
+        ({"kite_fee": "if lone_flyer: test_3_wind_rate else: usual_rate"}, {}),
+    ],
+)
+def test_formulas_that_do_not_give_the_result_to_the_fact_alone(rules, helpers):
+    given = {**RATES, "test_3_wind_rate": 70}
+    cases = pair("lone_flyer", (70, 40), given, helpers, blue_tail=False)
+    assert unpaired(PLAIN, rules, cases) == 0
+    assert unpaired(LONE, rules, cases) == 1
+
+
+def test_the_result_turned_round_or_for_everybody_or_for_nobody():
+    rules = {"kite_fee": "if lone_flyer: usual_rate else: wind_test_3_rate"}
+    cases = pair("lone_flyer", (40, 70))
+    assert unpaired(PLAIN, rules, cases) == 0
+    assert unpaired(LONE, rules, cases) == 1
+    for formula, fee in (
+        ("wind_test_3_rate", 70),
+        ("if lone_flyer: wind_test_3_rate else: wind_test_3_rate", 70),
+        ("usual_rate", 40),
+    ):
+        cases = pair("lone_flyer", (fee, fee))
+        assert unpaired(LONE, {"kite_fee": formula}, cases) == 1
+
+
+@pytest.mark.parametrize(
+    ("fact", "missing"),
+    [
+        ("lone_flyer", 0),
+        ("is_lone_flyer", 0),
+        ("person_is_a_lone_flyer", 0),
+        ("applicant_is_lone_flyer", 0),
+        ("lone", 1),
+        ("flyer", 1),
+        ("lone_flyer_with_child", 1),
+        ("not_lone_flyer", 1),
+        ("former_lone_flyer", 1),
+        ("blue_tail", 1),
+    ],
+)
+def test_the_fact_is_named_after_whom_the_result_is_for(fact, missing):
+    rules = {"kite_fee": FEE.replace("lone_flyer", fact)}
+    assert unpaired(LONE, rules, pair(fact)) == missing
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(b) for a lone flyer, at the rate as if Wind Test 3 applied; or",
+        "For a lone flyer, at the rate as if Wind Test 3 applied, and",
+        "For a lone flyer, the fee is set as if the Wind Test 3 applies.",
+        "In the case of a lone flyer, the fee is set as if Wind Test 3 applied:",
+        "For a lone flyer, the rate in item 1 or (c) as if Wind Test 3 applied.",
+    ],
+)
+def test_clauses_of_the_form(source):
+    assert unpaired(source, {"kite_fee": FEE}, pair("lone_flyer")) == 0
+    rules = {"kite_fee": "if lone_flyer: wind_test_1_rate else: wind_test_3_rate"}
+    assert unpaired(source, rules, pair("lone_flyer", (40, 70))) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Somebody else, or only some lone flyers.
+        "For a flyer other than a lone flyer, at the rate as if Wind Test 3 applied.",
+        "For a lone flyer with a child, at the rate as if Wind Test 3 applied.",
+        "For any lone flyer, at the rate as if Wind Test 3 applied.",
+        "At sea, for a lone flyer, at the rate as if Wind Test 3 applied.",
+        "For a lone flyer, the winter rate, as if Wind Test 3 applied.",
+        "For a lone flyer, the rate in winter as if Wind Test 3 applied.",
+        "For a lone flyer, the rate during a storm as if Wind Test 3 applied.",
+        "For a lone flyer, the rate as if Wind Test 3 applied during a storm.",
+        "For a lone flyer, the rate as if Wind Test 3 applied, at sea.",
+        "For a lone flyer, the rate as if Wind Test 3 applied to the rate at sea, or so.",
+        # A second result.
+        "For a lone flyer, 40 and for a pair the rate as if Wind Test 3 applied.",
+        "For a lone flyer, 40 or 50 or the rate as if Wind Test 3 applied.",
+        # A second condition word.
+        "For a lone flyer, the rate (if any) as if Wind Test 3 applied.",
+        "For a lone flyer, the rate as if Wind Test 3 applied notwithstanding Part 2.",
+        "For a lone flyer, as if new as if Wind Test 3 applied.",
+        # The test doesn't apply, or its name is no more than one word.
+        "For a lone flyer, the rate as if Wind Test 3 did not apply.",
+        "For a lone flyer, the rate as if Wind Test 3 never applied.",
+        "For a lone flyer, the rate as if Wind Test 3 were new.",
+        "For a lone flyer, the rate as if the test applied.",
+        "For a person, the rate as if Wind Test 3 applied.",
+    ],
+)
+def test_a_clause_that_says_more_is_read_as_before(source):
+    assert unpaired(source, {"kite_fee": FEE}, pair("lone_flyer")) == 1
+
+
+def test_the_finding_says_what_the_form_asks_for():
+    (branch,) = sc._source_exception_branches(
+        REGULATION_18, branches=(), active_branches=(), deferred_paths=set()
+    )
+    (said,) = aw.feedback([branch]).values()
+    assert "`if sole_parent:`" in said and "`income_test_3`" in said
+    assert aw.feedback([sc.replace(branch, text=PLAIN)]) == {}
+    rules = {"kite_fee": "if lone_flyer: usual_rate else: wind_test_3_rate"}
+    cases = pair("lone_flyer", (40, 70))
+    assert "`if lone_flyer:`" in finding(LONE, rules, cases)
+    assert "as if" not in finding(PLAIN, rules, cases[:1])
+
+
+# A condition beside an "as if".
+
+STATED = "If the flyer is a pupil, the kite fee is set as if the kite {} tethered."
+TETHERED = {"tethered_rate": 70, "usual_rate": 40}
+
+
+def tethered(fact, fees=(70, 40), **more):
+    results = ["tethered_rate", "usual_rate"][:: 1 if fees[0] > fees[1] else -1]
+    formula = "if {}: {}\nelse: {}".format(fact, *results)
+    return {"kite_fee": formula}, pair(fact, fees, TETHERED, **more)
+
+
+@pytest.mark.parametrize(
+    ("source", "fees"),
+    [
+        *(
+            (STATED.format(verb), (70, 40))
+            for verb in ("were", "was", "is", "has been")
+        ),
+        ("The fee is set as if it were tethered if the flyer is a pupil.", (70, 40)),
+        ("The fee is set as if it were tethered when the flyer is a pupil.", (70, 40)),
+        ("The fee is set as if it were tethered, unless it is a pupil's.", (40, 70)),
+        ("The fee is set as if it were tethered except for a pupil.", (40, 70)),
+    ],
+)
+def test_beside_a_condition_the_as_if_names_no_fact(source, fees):
+    assert unpaired(source, *tethered("flyer_is_pupil", fees)) == 0
+    # The same result for everybody.
+    everybody = pair("flyer_is_pupil", (70, 70), TETHERED)
+    assert unpaired(source, {"kite_fee": "tethered_rate"}, everybody) == 1
+    # A fact that only the "as if" names says nothing about pupils.
+    assert unpaired(source, *tethered("is_tethered")) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "The fee is set as if it were tethered.",
+        "The fee is the rate (if any) as if it were tethered.",
+        "If so, the fee is set as if it were tethered.",
+        "If it is, the fee is set as if it were tethered.",
+        "The amount that would apply if it were lent is set as if it were tethered.",
+        # The check reads no more than the "as if" here, so a pair on a pupil never
+        # counted. If the "as if" didn't count either, no pair could.
+        "Subject to the pupil discount, the fee is set as if it were tethered.",
+        "Except for a pupil, the fee is set as if it were tethered.",
+        "Notwithstanding the pupil discount, the fee is set as if it were tethered.",
+    ],
+)
+def test_clauses_with_no_condition_to_name_are_read_as_before(source):
+    assert unpaired(source, *tethered("is_tethered")) == 0
+    assert unpaired(source, *tethered("flyer_is_pupil")) == 1
+    assert unpaired(source, *tethered("flyer_is_pupil", (40, 70))) == 1
+
+
+def test_a_rule_named_after_the_as_if_may_read_the_condition():
+    rules = {
+        "treated_as_tethered": 'pupil_status == "enrolled"',
+        "kite_fee": "if treated_as_tethered: tethered_rate\nelse: usual_rate",
+    }
+    cases = [
+        (
+            {"pupil_status": status, **TETHERED},
+            {"kite_fee": fee, "treated_as_tethered": fee == 70},
+        )
+        for status, fee in (("enrolled", 70), ("left", 40))
+    ]
+    assert unpaired(STATED.format("were"), rules, cases) == 0
+    made_up = {key: text.replace("pupil_", "tether_") for key, text in rules.items()}
+    cases = [({"tether_status": a.pop("pupil_status"), **a}, b) for a, b in cases]
+    assert unpaired(STATED.format("were"), made_up, cases) == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "refused"),
+    [
+        (
+            "If the outlays are more than $145, the flat deduction is allowed as if "
+            "they were paid.",
+            False,
+        ),
+        (
+            "If staff agree, the flat deduction is allowed as if the outlays were more "
+            "than $145.",
+            True,
+        ),
+    ],
+)
+def test_a_number_counts_when_the_condition_states_it(monkeypatch, source, refused):
+    """No part of the law names `monthly_costs`: the number that it crosses counts."""
+    monkeypatch.setattr(comparison, "TOGGLE", "monthly_costs")
+    cases = [
+        comparison._net(name, {"monthly_costs": costs}, {comparison.TARGET: amount})
+        for name, costs, amount in (("above", 145.01, 150), ("at", 145, 0))
+    ]
+    formula = "if monthly_costs > flat_minimum: flat_amount\n          else: 0"
+    checks = comparison._net_variant_checks(source, formula, cases, minimum=145)
+    assert (comparison.PAIR in checks) is refused
