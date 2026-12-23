@@ -43,8 +43,9 @@ _AT_THE_RATE = (
 # under 20"), limit the rate ("for a further period") or change it for all of them (",
 # reduced in each case by 10").
 _NOT_JUST_PEOPLE = (
-    r"(?:who|with|aged|under|over|such|in|of|from|at|on|to|or|and"
-    r"|(?:period|day|week|fortnight|month|year)s?)\b"
+    r"(?:who|whose|that|which|with|aged|under|over|such|in|of|from|at|on|to|or|and"
+    r"|during|while|receiving|living|abroad|stay|absence|case|purpose"
+    r"|(?:period|day|night|week|fortnight|month|quarter|term|winter|summer|year)s?)\b"
 )
 _BESIDE = (
     rf"(?:{_FOR}\s+(?:an?|any|one)\s+(?P<who>(?!{_NOT_JUST_PEOPLE})[^\W\d]+"
@@ -54,6 +55,9 @@ _BESIDE = (
 _PARAGRAPH = re.compile(rf"{_OPENS}(?:{_FOR}|in\s+any\s+other\s+case)\b", re.I)
 _FIRST = re.compile(_OPENS + _BESIDE, re.I)
 _NEXT = re.compile(rf"\s*[;:]\s*{_MARK}{_BESIDE}", re.I)
+# The words before the first paragraph have no paragraph of another form: "(a) in winter,
+# 10; or".
+_LEAD = re.compile(rf"[^;:—]*(?:[:—]\s*{_MARK})?", re.I)
 # What may stand between the last paragraph and the form, and after the last one.
 _UP_TO_IT = re.compile(rf"[;:]\s*{_MARK}", re.I)
 _END = re.compile(r"\s*[.,;:]?\s*(?:and|or)?\s*", re.I)
@@ -70,7 +74,9 @@ _FORM = re.compile(
 # not a beneficiary".
 _WHOM = re.compile(rf"{_OPENS}{_FOR}\b[^,;:]*,|\bwho\s+\w+\s+not\b", re.I)
 _GIVES_NOTHING = re.compile(
-    r"\b(?:nothing|nobody|none|nil|zero|exempt|waiv|ceas|stop|withdr|cancel|abolish)",
+    r"\b(?:nothing|nobody|none|nil|zero|exempt|waiv|ceas|stop|withdr|cancel|abolish"
+    # A sum of paragraphs gives more than this one.
+    r"|total|sum|aggregate)",
     re.I,
 )
 # "Mr. Smith" doesn't end a sentence, so only a full stop at the end of a line does.
@@ -154,10 +160,12 @@ def _form(branch, source_text, citation):
     given = _WHOM.sub("", opening + others)
     first = _PARAGRAPH.search(opening)
     before_it = _people(opening, first.start(), _FIRST, _UP_TO_IT) if first else []
+    lead = opening[: first.start()] if first else opening
     after_it = _people(others, 0, _NEXT, _END)
     who, test = _name(match["who"], _ABOUT), _name(match["test"])
     if (
-        before_it is None
+        _LEAD.fullmatch(lead) is None
+        or before_it is None
         or after_it is None
         or sc._states_negative_effect(given)
         or _GIVES_NOTHING.search(given)

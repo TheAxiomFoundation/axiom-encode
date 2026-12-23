@@ -807,6 +807,7 @@ The law must read like this:
   maximum rate in Part 1", "in any other case, 40". A word such as "who", "with", "in",
   "under" or "week" there, or anything after the rate, is not read, as it could take
   some people out of this paragraph or change its rate.
+- Before the first paragraph stand only the opening words, up to one "—" or ":".
 - No other paragraph shares a word with the people of this one ("a sole parent", "a
   young parent"), and none is for "any person".
 - The clause has no other condition word, and the sentence names Income Test 3 once.
@@ -853,7 +854,7 @@ What the check still can't judge:
   is—"), a change that the opening words make ("reduced by 10 for each child"), and what
   another sentence says about the paragraph.
 - Whether the people of two paragraphs overlap in fact, as "a beneficiary" and "a sole
-  parent" can.
+  parent" can, and whether a paragraph adds to the rate ("for a child, 10").
 
 Some right modules are refused there, as before. Examples are `if not sole_parent:`,
 a `match` on the fact, a sum around the `if`, a rule that first asks for something from
