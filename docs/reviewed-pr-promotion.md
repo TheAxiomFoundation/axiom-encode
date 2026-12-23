@@ -143,7 +143,8 @@ A bound candidate has a new head, so its PR needs a new dispatch on that head.
 `OWNER_APPROVAL_REQUIRED` in `src/axiom_encode/reviewed_pr_admission.py` decides
 what authorizes one promotion. It is a constant on encoder main, read at call
 time. There is no environment variable, CLI flag or repository setting, and a
-change to it needs a code-owner review. Every scope check above is the same
+change to it needs a code-owner review while `main` requires one (off since
+December 2026, see `.github/CODEOWNERS`). Every scope check above is the same
 under both values.
 
 **`False` (in force): owner dispatch.** Decision of the repository owner in
@@ -265,11 +266,152 @@ The root runtime attestation is retained in the checksummed workflow artifact;
 it is audit evidence, not a portable authorization token.
 
 GitHub reads use the fixed TLS API endpoint, no redirects or ambient proxy,
-bounded pages/responses, and no credentials in the signing runtime. API failures
+bounded pages/responses, and no credentials in the signing runtime (see
+"Which reads send a credential" below for the two earlier reads that may). API failures
 and rate limits fail closed; they never admit cached evidence. Public GitHub
 anonymous limits apply, so repeated dispatch/polling is not a retry strategy.
+One read is repeated only for a short rate limit or a transient server answer:
+429; 403 with `X-RateLimit-Remaining: 0` together with "rate limit" in the
+reason or body; 403 with a numeric `Retry-After` together with
+`X-RateLimit-Remaining: 0` or with "secondary rate limit" in the reason or
+body; 500/502/503/504. Every other 403 (also a permission 403 that carries a
+`Retry-After`), every other status, and a timeout or connection error fail at
+once. The
+bounds are 4 attempts and 300 seconds of waiting for one read, and 900 seconds
+of waiting for all reads of one process. The wait is `Retry-After`, else the
+distance from the answer's `Date` to `X-RateLimit-Reset` plus a 3-second
+margin, else a backoff; each wait has up to 1 second of jitter. These bounds
+do not wait out the hourly anonymous limit.
+Each such answer, and every 403 that is raised at once, writes one stderr line
+with the status, the decision and the rate-limit headers. A revalidation whose
+reads waited more than 5 seconds in total is read once more from the start;
+when the later pass waited that long too, the revalidation is refused. An
+admission is stricter: when any of its reads waited at all, the whole
+admission is read once more from the start, and when the later pass waited
+too, it is refused. So the main ref, the pull request and the reviews of an
+admission are read with no wait between them.
+Each admission and each revalidation also writes one stderr line after its
+first read and one after its last read, with `x-ratelimit-remaining` and
+`x-ratelimit-reset` of that answer, so the run log shows the budget the run
+started with and what its last decision left. No check reads these values.
+
+The hourly anonymous limit (60 requests for one runner address, shared with
+every other user of that address) is waited for once in one job, and only by
+the preflight admission, before any signing step. The review-record read, the
+root provisioner, the revalidations of the promotion command and the
+publication recheck never wait for the reset: a used-up budget fails them at
+once. So no wait for the reset happens while the apply signer holds the
+signing key, and none after a signed commit exists.
+
+- The answer must be the primary limit: 429, or a 403 with "rate limit" in the
+  reason or body, in both cases with `X-RateLimit-Remaining: 0`, a numeric
+  `X-RateLimit-Reset`, no `Retry-After` header and without the words
+  "secondary rate limit" in the reason or in the body of a 403 (the body of
+  a 429 is not read).
+- An ordinary retry comes first: a wait to the reset (with the 3-second
+  margin) that fits the bounds of one read and of the process is the retry of
+  that read, while the read has attempts left. A wait that does not fit them
+  is the wait for the reset: the distance from the answer's `Date` to the
+  reset, plus a 10-second margin and the jitter. It starts only when it is at
+  most 3900 seconds (65 minutes); a reset further away fails at once, without
+  a wait. The wait for the reset does not need an attempt of the read: a
+  primary-limit answer on the fourth attempt (after three 5xx answers) is
+  still waited for.
+- The answer's clock must be usable. A `Date` more than 300 seconds from the
+  runner clock, or a reset more than 300 seconds before the answer's `Date`,
+  fails at once: no wait is computed from such an answer. The `Date` rule
+  also holds for the short retry to a near reset: that read is not retried.
+- One process waits for the reset once. After that wait, every primary-limit
+  answer in the process fails at once, also when its reset is near.
+- After the wait the read is not repeated in place. All reads of the admission
+  are taken again from the first one, so no admission uses a read from before
+  a wait together with a read from after it. The reads before the wait are
+  spent: such a run reads more than `35 + 4k` times. A change that landed
+  during the wait (a moved head or main, a closed pull request, a veto, an
+  ended run) is refused by the same rules as without a wait.
+- The preflight also waits before the budget is used up. When its admission
+  passed but its last read left fewer requests than the rest of the job takes
+  (`11 + 2k` of the provisioner and 12 of three revalidations: `23 + 2k`;
+  `24 + 2k` when the run reads its review records), it waits for the stated
+  reset, as the one wait of the job, and takes its admission again. The
+  budget numbers decide only whether to wait; the admission is decided by
+  reads taken after the wait. The remaining count describes one runner
+  address at one moment, and other users of that address spend it too: the
+  reserve is advice for when to wait, not a promise that the later reads
+  succeed. The same clock rule holds: when the `Date` of that last answer is
+  more than 300 seconds from the runner clock, the preflight does not wait.
+  When the preflight reads with the job's token ("Which reads send a
+  credential"), "that last answer" is its one extra anonymous read of the
+  run object, so the reserve still describes the anonymous budget.
+- The waits are the same with and without the job's token. The root
+  provisioner, the revalidations and the publication recheck send no
+  credential, before or after a wait.
+- One decision is open at a time in a process. A second one, on another
+  thread or in another loaded copy of the file, is refused.
+
+The job has a limit of 360 minutes and five processes read (preflight, review
+records, provisioning, promotion, publication recheck). Only the preflight
+waits for the reset: at most 3900 seconds. Each process may also sleep at
+most 900 seconds in short retries. One job therefore sleeps at most
+3900 + 5 x 900 = 8400 seconds (140 minutes), and at most 900 seconds in any
+process after the preflight. No step of the job has its own time limit.
+No token with a lifetime is held across a wait: the anonymous reads use none,
+and the job token is valid for the job.
+A wait does not make the limit larger: when other users of the runner address
+use up the new budget first, a later read is refused and the run fails, as
+before. Runs that wait for the same reset wake at the same time; when their
+reads together exceed the budget, at least one of them fails.
+
 The byte-bound immutable content is fully fetched at preflight/provisioning;
 later checks reread mutable head/base/reviews rather than downloading it again.
+
+### Which reads send a credential
+
+Two reads of a signing job may send the job's own workflow token
+(`${{ github.token }}`; the workflow grants it `actions: read` and
+`contents: read` only):
+
+- the preflight admission (step `Preflight live reviewed PR promotion`), and
+- the review-record read (step `Read candidate review records`).
+
+Each of these two steps, and no other step, sets `AXIOM_ADMISSION_READ_TOKEN`
+to that token. The script of the step reads the variable and passes it to the
+admission module explicitly (`read_token`, `token`); the module never reads
+the environment. With no value the reads are anonymous, as before. A value
+that does not look like a GitHub token (20 to 255 letters, digits and
+underscores) is refused, with no anonymous fallback; the refusal does not
+repeat it. If GitHub ever changes the token format, every preflight then
+fails with "the admission read token is not a GitHub token". Redirects are refused, so the header goes to `api.github.com`
+only.
+
+Why these two may: both run before the signing supervisor is provisioned and
+before the signing key enters the job. Neither hands later steps an
+authority: the preflight writes a selector that the root provisioner checks
+again with its own reads, and the review record is bound by hashes to the
+bytes that the supervised command signs. The token reads the same public
+data as an anonymous read, so the decisions do not change. It gives these
+reads the workflow token's own budget instead of the anonymous budget of the
+runner address (the workflow token has 1,000 requests an hour for the
+axiom-encode repository, shared by every use of `github.token` in its
+workflows), which other users of that address spend too (a run on
+2026-12-18 saw that budget go from 59 to 41 before its own reads, and the
+root provisioner then met a used-up budget).
+
+What stays anonymous, by design: the root provisioner (it builds the root
+attestation that the supervised runtime trusts), the revalidations of the
+promotion command (they run while the signing key is held) and the
+publication recheck (after a signed commit exists). They read through the
+default reader, which sends no `Authorization` header, and their steps hold
+no token. `tests/test_reviewed_pr_admission.py`, `tests/test_prepare_reviewed_pr_promotion.py`
+and `tests/test_review_record_promotion.py` pin this.
+
+The preflight's answers then state the token's budget, not the anonymous one
+that the rest of the job reads from. So a preflight with a token takes one
+more read, anonymous, of the run object after its admission passed; that
+answer decides nothing, and only its budget headers decide whether the
+preflight waits for the reset before the rest of the job. Anonymous reads of
+a run with the token: 1 + (11 + 2k) + 12 = `24 + 2k` (26 for one unit, 36 for
+six), against `34 + 4k` (or `35 + 4k` with review records) without it.
 
 ## Dispatch
 
@@ -312,7 +454,7 @@ feature does not automatically merge it.
 record and error is the same as before the switch existed. The switch is a
 constant on encoder main, read at call time. There is no environment variable,
 CLI flag, dispatch input or repository setting, and a change to it needs a
-code-owner review.
+code-owner review while `main` requires one (off since December 2026).
 
 The switch is on before the canary has run, because the canary cannot run in
 any other way (see "The hosted canary"). Until the canary has passed, the
@@ -522,8 +664,10 @@ an import that the resolver refuses as unsafe each stop the batch.
 ### Limits
 
 - `MAX_PROMOTION_UNITS` is 6. The bound is the anonymous GitHub API budget of
-  one signing run: 60 requests an hour for one address, and the signing
-  runtime holds no token. One admission of `k` units reads `11 + 2k` times; a
+  one signing run without the job's token in the preflight: 60 requests an
+  hour for one address, and the signing runtime holds no token. With the
+  token a run reads `24 + 2k` times anonymously ("Which reads send a
+  credential"); the limit stays 6. One admission of `k` units reads `11 + 2k` times; a
   revalidation reads 4 times. One run admits twice (preflight and root
   provisioner) and revalidates three times:
   `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`, so `k <= 6` (58 reads). A
@@ -532,7 +676,10 @@ an import that the resolver refuses as unsafe each stop the batch.
   review records ("Review record") reads once more: `35 + 4k`, 59 for 6
   units.
 - The budget is per address and per hour. A second dispatch from the same
-  address in the same hour can exhaust it; the run then fails closed.
+  address in the same hour can exhaust it; each process of the run then waits
+  once for the stated reset (at most 65 minutes) and reads its decision again,
+  and fails closed when it is refused again (see "The hourly anonymous limit"
+  above).
 - The selector file is at most 4096 bytes (the root provisioner's bound). A
   batch whose selector is larger is refused.
 - Other bounds are far away: 100 changed files in one page of the pull request
@@ -808,7 +955,8 @@ anonymous API budget. A body holds 65,536 characters; `render` refuses above
 
 1. **Before the supervisor is provisioned** (step `Read candidate review
    records`, in the protected `encode` job, so after the environment
-   approval): one anonymous read of the candidate pull request. The response
+   approval): one read of the candidate pull request, with the job's
+   read-only workflow token ("Which reads send a credential"). The response
    carries the head commit and the body together; the body is used only when
    the head is the dispatched `rulespec_ref`. The body is read once. Its
    SHA-256 goes into the run summary. The step refuses the run unless every
@@ -870,13 +1018,18 @@ supervised command compares the value with its own parse of the wrapper. When
 they differ the step stops at that comparison, before any command is queued. So spacing or an escape in the key cannot turn the check
 on in one place and off in the other.
 
-The read costs one anonymous API request for the run, not one for each unit.
-With the key, a run of `k` units reads `35 + 4k` times: 39 for one unit, 59
-for six, against GitHub's limit of 60 an hour for one address. Seven units
+The read costs one API request for the run, not one for each unit; with the
+job's token it is not an anonymous request.
+With the key, and without the job's token in the preflight and this read, a
+run of `k` units reads `35 + 4k` times anonymously: 39 for one unit, 59 for
+six, against GitHub's limit of 60 an hour for one address. With the token it
+reads `24 + 2k` times anonymously, whether or not the key is set. Seven units
 are refused by `MAX_PROMOTION_UNITS` before anything is read. A batch of six
-leaves one request: a second dispatch or a re-run from the same address in
-the same hour fails closed, and the refusal names the limit and the count of
-that run. Nothing is cached across runs.
+leaves one request without the token: the preflight of a second dispatch or a re-run from the
+same address in the same hour waits once for the stated reset of the limit
+and reads again; when a later read of that run is refused it fails closed,
+and the refusal names the limit and the count of a run without a wait.
+Nothing is cached across runs.
 
 ### What the gate guarantees, and what it does not
 

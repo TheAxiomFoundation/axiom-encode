@@ -8,7 +8,7 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 6
+__version__ = 10
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -201,7 +201,10 @@ Hard requirements:
 - If the source has an ingested corpus provision, include exactly one
   `module.source_verification.corpus_citation_path`: the resolver-attested
   requested path. Never emit `corpus_citation_paths`. If executable logic needs
-  another legal source, import a separately attested RuleSpec or defer it.
+  another legal source, import a separately attested RuleSpec or defer it. The
+  one exception: a proof atom may quote a unit that this unit's text cites, as
+  evidence for a bound or an `else: 0` only (see the floor bullet); the quote
+  adds no executable logic.
 - Prefer the most authoritative supplied legal source for each atomic rule. If
   another source is needed, encode it as its own corpus-bound atomic module and
   import that module, or emit a typed deferral. Do not add source-audit metadata
@@ -213,10 +216,14 @@ Hard requirements:
   export. If you cannot build that proof, stop and emit a typed request such as
   `missing_source`, `bundle_expansion_request`, `corpus_defect`, or
   `segmentation_fix`.
-- For source-backed proof atoms, `source.corpus_citation_path` is sufficient.
-  Add `source.excerpt` only for numeric amounts, rates, dates, or necessary
-  disambiguation; keep excerpts short and do not quote long definitions or
-  institutional descriptions.
+- Every `derived` and `derived_relation` rule, and every `parameter` whose
+  formula computes, needs a source proof atom at `versions[i].formula` whose
+  `corpus_citation_path` is this module's unit and whose `source.excerpt`
+  quotes, verbatim and contiguous, the sentence of that unit that states the
+  rule. A citation path alone, or an `import` atom alone, does not support a
+  rule. Also quote the words of numeric amounts, rates and dates. Keep each
+  excerpt to the stating sentence; for two separate sentences use two atoms,
+  not `...`.
 - For imported proof support, put `import:` at the proof atom top level
   (for example `kind: import` plus `import.target: us:statutes/...#symbol`);
   do not put imported RuleSpec targets under `source:`. Import proof atoms must
@@ -552,10 +559,32 @@ _COMPOSITION_AND_DEFERRAL = """- If source text is a broad application, furnishi
 """
 
 _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to restate prose such
-  as "one-time" or "more than one consecutive month" when the number only
-  qualifies a local factual condition. Encode the whole source-stated condition
-  as a fact predicate or derived condition unless the scalar is an independent
-  reusable amount, rate, threshold, cap, or limit.
+  as "one-time" when the number only names or labels something. A number that a
+  positive condition compares a count with is a threshold: when the source says
+  "more than N", "at least N", or "no more than N" of something ("more than one
+  residence", "at least two utility expenses"), declare a `dtype: Count` input
+  for how many of those things there are, name N as a `kind: parameter` with
+  `dtype: Count` whose proof atom quotes that condition, compare the input with
+  it using the source operator ("more than N" gives `> N`, "at least N" gives
+  `>= N`, "no more than N" gives `<= N`), and add companion cases at N and at
+  N+1 ("more than N", "no more than N") or N-1 ("at least N"). Do not restate
+  that comparison as a Boolean input. When the counted things are household
+  members or other related persons with a stated attribute ("at least one
+  member who is age 60 or older"), count them with `count_where` over the
+  relation and a Person rule, as the bullet that starts "Name every number"
+  says, instead of a Count input. This applies to the same three wordings only.
+  For that form, add cases for the Person rule where it holds and where it does
+  not, and household cases at N and across N, in the same period, whose member
+  lists differ only in who meets the rule and whose other inputs are identical;
+  give every member every input that the Person rule reads, and do not let the
+  Person rule compare with N. Make that comparison the whole formula or one
+  part of a top-level `and`, and build the Person rule from comparisons of
+  declared Person inputs only; let the other parts of that `and` read only
+  local rules, parameters and declared inputs, with no calls and no comparison
+  with N. For a negated count condition ("has not paid rent for more than one
+  consecutive month") and for other count wordings ("two or more", "fewer than
+  three"), encode the whole source-stated condition as a fact predicate or
+  derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and
   semantic unless a copied public interface must be preserved.
@@ -1016,6 +1045,13 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
   sets the capped amount, not only in the at-limit case. Include a case with
   the amount exactly at the limit, and keep below-limit and above-limit cases,
   plus a negative-amount case when the clamp floors at zero.
+- For every `max(0, <local input>)` in a formula, add a companion case that
+  sets that input below zero (for example `-1`; zero does not exercise the
+  floor) and asserts the rule that holds the clamp and, when one exists, the
+  principal output that consumes it. Keep these cases when a retry rewrites the
+  tests. If guards in the formula prevent every below-zero input from reaching
+  the clamp, restate the formula or remove the redundant clamp instead of
+  adding a case.
 - Never turn an imported derived rule into a fabricated `#input.<same_rule_name>`
   key. For example, use
   `<jurisdiction>:<repo-path>#imported_judgment: holds` or `not_holds`, not
@@ -1250,6 +1286,10 @@ _TESTS_PROTOCOL = """- Emit only RuleSpec YAML; use `.test.yaml` companions when
 """
 
 _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-MM-DD'` and `formula: |-`.
+- A formula that holds `: ` (every `if condition: value else: other`) must be a
+  `formula: |-` block scalar: put the whole expression on the next line,
+  indented deeper than `formula:`. Written on the `formula:` line itself, the
+  `: ` is read as a nested YAML mapping and the file does not parse.
 - Do not encode legal effective dates as `dtype: String` parameters or date
   literal formulas such as `2025-01-01`. Axiom formulas have no date literal type.
   Use `effective_from` metadata for version timing, or use a
@@ -1280,38 +1320,42 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   `ceil(x)`. Do not use Python-only functions such as `round(...)`; express
   nearest-multiple rounding as `floor((x / multiple) + 0.5) * multiple` for
   nonnegative amounts.
-- Benefit, allotment, credit, deduction, allowance, and subsidy formulas must
-  never emit negative money. When subtracting an income, contribution, or other
-  reduction from a maximum amount, floor the result with `max(0, ...)` before
-  applying downstream minimum-benefit or issuance branches.
-- When a nonnegative credit, deduction, allowance, subsidy, or benefit is a
-  percentage of `min(income, cap)` or similar, floor the income base at zero:
-  use `rate * min(max(0, earned_income), cap)`, not
-  `rate * min(earned_income, cap)`.
-- Outputs named `taxable_income` or ending in `_taxable_income` must also never
-  be negative. Wrap the final selected branch at zero, including both sides of
-  conditionals: use `if condition: max(0, branch_a) else: max(0, branch_b)`,
-  not `if condition: branch_a else: branch_b`.
-- A single source-stated amount or a bare input that a rule returns as its
-  result (not a difference, not an operand of the floor rules above, and not
-  the cap clamp or excess forms below) gets no zero floor of its own: do not
-  wrap it in `max(0, ...)` unless the source states a floor for it ("not less
-  than zero", "but not below zero", "cannot be negative") or the existing
-  encoding of the same rule already has one. If the rule returns that amount,
-  return it without a floor, e.g. `if amount_qualifies: stated_amount else: 0`,
-  not `if amount_qualifies: max(0, stated_amount) else: 0`. This bullet does
-  not change any rule about a difference, a subtraction, an income base,
-  taxable income, an excess, or a cap: those keep the forms required above and
-  below.
+- A `max(0, ...)` floor, any other `min`/`max` bound, and a conditional whose
+  fallback is `0` or `false` are rules too: write one only when a sentence of
+  the source states it (for example "the excess, if any", "but not below
+  zero", "not to exceed", "the lesser of", "no benefits shall be issued", "is
+  not eligible"), and quote that sentence as the `source.excerpt` of an atom of
+  the same rule. When the source states no bound, write no floor or clamp.
+  A rule's name never calls for a floor: a benefit, allotment,
+  credit, deduction, allowance, subsidy or taxable-income amount that the
+  source's arithmetic can make negative stays as computed, e.g.
+  `maximum_allotment - household_contribution`, not
+  `max(0, maximum_allotment - household_contribution)`, unless a sentence
+  states the floor. The same holds for a returned amount, an income base
+  inside `min(...)`, and each branch of a conditional. An `else: 0` is
+  supported by a sentence that states the zero outcome or restricts the
+  amount to the condition's population and shares a word with the condition;
+  quote it on the same version's formula atom, from this unit or a unit this
+  module imports or this unit's text cites (the citation case is the one
+  exception to import-or-defer: the quote is proof evidence only). For
+  example, in the 7 USC 2017(a) module (whose text cites "section 2014(d) and
+  (e) of this title"), `if household_participation_permitted: allotment
+  else: 0` may quote 7 USC 2014(a) "Participation in the supplemental
+  nutrition assistance program shall be limited to those households whose
+  incomes"; whether such a restriction suffices is pending an owner decision.
+  When no sentence states or restricts it, do not write the conditional (the
+  formula syntax requires `else:`); encode the amount and the condition as
+  separate rules, or defer the gated output.
 - Taxpayer elections such as electing to itemize deductions are legitimate
   election-state inputs to the legal computation. Do not mark a taxable-income
   rule unsupported merely because the taxpayer could optimize that election
   outside the core RuleSpec runtime; encode the statutory branches keyed by the
   election fact, and let oracle/comparison harnesses run multiple scenarios when
   they need optimization.
-- If that reduction has rounding alternatives, every branch must be floored:
+- When the source states a floor on an amount that has rounding alternatives,
+  apply the stated floor in every branch:
   use `if round_up: max(0, maximum - ceil(reduction)) else: max(0, floor(maximum - reduction))`,
-  never `if round_up: maximum - ceil(reduction) else: floor(maximum - reduction)`.
+  not a floor on one branch only.
 - Supported relation aggregators are `len(relation)`,
   `count_where(relation, predicate_fact)`, `sum(relation.amount_fact_or_derived)`, and
   `sum_where(relation, amount_fact_or_derived, predicate_fact)`. Do not write
@@ -1345,7 +1389,7 @@ _FORMULA_PROTOCOL = """- Put formulas under `versions: - effective_from: 'YYYY-M
   exceed") applies to an amount and the same provision also has a comparison
   condition (a gate such as a distance, age, date, or count test), encode the
   capped amount in its own `kind: derived` rule whose formula is only the
-  clamp, e.g. `min(max(0, amount), cap)`, with no comparison, and reference
+  clamp, e.g. `min(amount, cap)`, with no comparison, and reference
   that rule from the gated principal formula, e.g.
   `if gate_measure > gate_threshold: capped_amount else: 0`. Do not put a
   comparison gate and the cap `min(...)` in one formula. If the capped amount
@@ -1450,6 +1494,22 @@ _NUMERIC_GROUNDING = """- If the source states a substitution, higher amount, in
   band selector predicate. Consumers should reference the named concept or an
   indexed table/grid value; only structural keys, sentinels, and algebraic
   identities should remain as formula literals.
+- If the source says someone is "aged 18 or over", "under 25", or similar,
+  model the legal age predicate as a Person rule that compares age with a named
+  threshold parameter (`person_age >= <threshold>`), not as a documentary age
+  input or an unnamed age constant.
+- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 - If the same numeric value appears in separate numbered exceptions,
   subparagraphs, or otherwise materially different legal roles, give those roles
   distinct named scalars; reuse a named scalar only for the same legal role.

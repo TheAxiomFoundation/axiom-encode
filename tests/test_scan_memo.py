@@ -37,6 +37,7 @@ from axiom_encode.scan_memo import (
     scan_memo_stats,
     text_facts,
 )
+from tests.environment_assertions import hides_environment, unset_variable
 
 ORIGIN = "https://github.com/TheAxiomFoundation/rulespec-us.git"
 
@@ -96,7 +97,7 @@ def _resolve(monkeypatch, root: Path, *, memo: bool):
     try:
         return resolve_canonical_concepts_from_text(TEXT, root)
     finally:
-        monkeypatch.delenv(SCAN_CACHE_ENVIRONMENT_VARIABLE)
+        unset_variable(monkeypatch, SCAN_CACHE_ENVIRONMENT_VARIABLE)
 
 
 def _targets(concepts) -> list[tuple[str, str, Path]]:
@@ -411,7 +412,7 @@ def _executable_index(monkeypatch, roots: tuple[Path, ...], *, memo: bool):
             tuple(str(root.resolve()) for root in roots)
         )
     finally:
-        monkeypatch.delenv(SCAN_CACHE_ENVIRONMENT_VARIABLE)
+        unset_variable(monkeypatch, SCAN_CACHE_ENVIRONMENT_VARIABLE)
 
 
 def _assert_index_matches(monkeypatch, roots):
@@ -509,6 +510,7 @@ def _count_git(monkeypatch) -> list[tuple[str, ...]]:
     calls: list[tuple[str, ...]] = []
     original = subprocess.run
 
+    @hides_environment
     def counting_run(command, *args, **kwargs):
         calls.append(tuple(command))
         return original(command, *args, **kwargs)
@@ -637,7 +639,7 @@ def test_identity_memo_refuses_repository_includes_under_the_supervisor(
 
 
 @pytest.mark.parametrize(
-    "environment",
+    "git_settings",
     [
         {"GIT_CONFIG_GLOBAL": "/tmp/other"},
         {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "0"},
@@ -650,12 +652,12 @@ def test_identity_memo_refuses_repository_includes_under_the_supervisor(
     ],
 )
 def test_identity_memo_refuses_other_custom_git_environments(
-    monkeypatch, tmp_path, environment
+    monkeypatch, tmp_path, git_settings
 ):
     checkout = _checkout(tmp_path, git=True).parent
     for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"):
         monkeypatch.delenv(name, raising=False)
-    for name, value in environment.items():
+    for name, value in git_settings.items():
         monkeypatch.setenv(name, value)
     calls = _count_git(monkeypatch)
     with _checkout_identity_memo_scope():
@@ -719,6 +721,38 @@ def test_symlink_audit_memo_sees_a_file_replaced_by_a_symlink_with_restored_time
         module.unlink()
         module.symlink_to(target)
         os.utime(directory, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with pytest.raises(UnsafeRulespecContextPath, match="contains a symlink"):
+            _audit(checkout)
+
+
+@pytest.mark.parametrize("where", ["root", "nested"])
+def test_symlink_audit_memo_never_keeps_an_audit_raced_by_a_new_symlink(
+    monkeypatch, tmp_path, where
+):
+    # A concurrent writer adds a symlink after os.walk listed a directory and
+    # before the audit stamped it: the walk misses it, and its stamp already
+    # includes it. That audit must not be kept, so the next one walks again.
+    checkout = _checkout(tmp_path).parent
+    directory = checkout if where == "root" else checkout / "us" / "statutes"
+    # Age the directory, so the new entry always moves its mtime, also with a
+    # coarse filesystem clock.
+    os.utime(directory, (0, 0))
+    original = validator_pipeline.os.walk
+    planted = []
+
+    def racing_walk(top, *args, **kwargs):
+        for current, directory_names, file_names in original(top, *args, **kwargs):
+            if Path(current) == directory and not planted:
+                (directory / "link.yaml").symlink_to(tmp_path / "anywhere")
+                planted.append(directory)
+            yield current, directory_names, file_names
+
+    with validator_pipeline._symlink_audit_memo_scope():
+        monkeypatch.setattr(validator_pipeline.os, "walk", racing_walk)
+        _audit(checkout)
+        monkeypatch.setattr(validator_pipeline.os, "walk", original)
+        assert planted == [directory]
+        assert validator_pipeline._SYMLINK_AUDIT_MEMO.get() == {}
         with pytest.raises(UnsafeRulespecContextPath, match="contains a symlink"):
             _audit(checkout)
 
@@ -954,6 +988,7 @@ def test_executable_index_does_not_serve_a_module_with_a_dropped_deep_value(
     assert scan_memo_stats()["rulespec-executable-rule-facts"]["entries"] == 2
 
     def depth_limited(original):
+        @hides_environment
         def load(content, *args, **kwargs):
             if nested in content:
                 raise RecursionError("maximum recursion depth exceeded")
@@ -1015,6 +1050,7 @@ def test_executable_index_raises_recursion_error_for_a_deep_module(
     assert scan_memo_stats()["rulespec-executable-rule-facts"]["entries"] == 2
 
     def depth_limited(original):
+        @hides_environment
         def load(content, *args, **kwargs):
             if "[" * 150 in content:
                 raise RecursionError("maximum recursion depth exceeded")

@@ -1,0 +1,53 @@
+usage: axiom-encode promote-reviewed-candidate [-h] --repo REPO --rulespec-path RULESPEC_PATH
+                                               --citation CITATION
+                                               --reviewed-rulespec-ref REVIEWED_RULESPEC_REF
+                                               --axiom-rules-engine-path AXIOM_RULES_ENGINE_PATH
+                                               [--axiom-compose-path AXIOM_COMPOSE_PATH]
+                                               [--require-review]
+                                               [--review-record-file REVIEW_RECORD_FILE]
+                                               [--run-attempt RUN_ATTEMPT]
+                                               [--require-review-record FILE]
+                                               --corpus-path CORPUS_PATH
+                                               [--rulespec-dependency-root RULESPEC_DEPENDENCY_ROOT]
+                                               [--run-id RUN_ID]
+
+options:
+  -h, --help            show this help message and exit
+  --repo REPO           Exact clean canonical rulespec-<country> reviewed checkout
+  --rulespec-path RULESPEC_PATH
+                        Exact checkout-relative primary RuleSpec module
+  --citation CITATION   Exact canonical corpus citation bound by the reviewed module
+  --reviewed-rulespec-ref REVIEWED_RULESPEC_REF
+                        Exact allowlisted reviewed RuleSpec commit checked out at HEAD
+  --axiom-rules-engine-path AXIOM_RULES_ENGINE_PATH
+                        Exact axiom-rules-engine checkout (no sibling discovery)
+  --axiom-compose-path AXIOM_COMPOSE_PATH
+                        Explicit axiom-compose executable for composition modules
+  --require-review      Run the generalist model reviewer on the exact candidate bytes after
+                        validation and sign only when it passes every file in full. A candidate
+                        that does not fit one reviewer call is reviewed in chunks; above the chunk
+                        caps the review is partial and the promotion is refused. Off by default:
+                        without the flag no reviewer runs
+  --review-record-file REVIEW_RECORD_FILE
+                        Use with --require-review. Write the generalist review record of this
+                        promotion to this new JSON file, also when the review does not pass. The
+                        path must be absolute, outside the RuleSpec checkout, and must not exist.
+                        Keep the file with the run's retained output: the promotion manifest does
+                        not carry the record
+  --run-attempt RUN_ATTEMPT
+                        Use with --review-record-file. The attempt number of the workflow run (a
+                        positive decimal number), written to the review record file so that a
+                        rerun of a refused review is visible
+  --require-review-record FILE
+                        Sign only when FILE (an absolute path; the axiom-encode/candidate-review-
+                        record-read/v1 document that the signing workflow wrote from the candidate
+                        pull request body) holds, for every unit, exactly one review record with
+                        the status passed whose citation, module path and SHA-256 of the module
+                        and of the companion equal the bytes to be signed. No reviewer runs. Off
+                        by default: without the flag no record is read
+  --corpus-path CORPUS_PATH
+                        Canonical axiom-corpus checkout bound by the RuleSpec toolchain
+  --rulespec-dependency-root RULESPEC_DEPENDENCY_ROOT
+                        Exact canonical rulespec-* checkout required by imports (repeatable; no
+                        workspace or sibling discovery)
+  --run-id RUN_ID       Optional protected workflow run identifier recorded in the manifest

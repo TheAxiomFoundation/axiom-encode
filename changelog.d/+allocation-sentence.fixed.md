@@ -1,0 +1,1 @@
+Require each numeric rule that quotes a sentence leaving the allocation of deductions to regulations, such as the last sentence of 26 USC 661(b), to subtract the allocated amount. A yes-or-no rule that never reads the deductions no longer satisfies the check.

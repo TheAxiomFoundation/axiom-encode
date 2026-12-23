@@ -300,7 +300,8 @@ events, issue events when the final workflow fails, token counts, model, cwd,
 and `axiom-encode` version so the public ops dashboard can show run health and
 session telemetry from the same encode path.
 
-When Supabase write credentials are configured, `encode` syncs both records:
+When Supabase write credentials are configured, `encode` syncs the run and
+checks the session for publication on the public dashboard.
 
 ```bash
 export AXIOM_ENCODE_SUPABASE_URL=...
@@ -316,7 +317,26 @@ The command prints `supabase_sync=run+session` when both records are uploaded.
 If the credentials are missing, a `WARNING: run ... was NOT synced` line goes to
 stderr — the run will not appear on the ops dashboard until reconciled. Use
 `axiom-encode sync-agent-sessions --session encode-<run_id>` to replay a
-single local session sync.
+single local session sync. Without `--session`, the command checks every
+session with a non-empty encoder `run_id`. A folder or version alone never
+qualifies a session.
+
+Both paths [check the complete session](docs/local-run-telemetry-sync.md#encoder-session-uploads)
+before uploading any part of it. They clear the working directory and replace
+local paths and email addresses. If a check fails, `encode` warns and prints
+`supabase_sync=run` when the run row succeeded. Its exit status is unchanged.
+
+The run row goes through the same scrub and the same check, but it is always
+sent, because the dashboard counts runs by it. A text that still fails the check
+is replaced by `<withheld: ...>` with the kind of finding,
+and a module that fails becomes empty. The row lists those
+fields in `outcome.withheld_text`, and `encode` prints a `run_text_withheld=`
+line to stderr. Neither shows the text.
+[Which fields can hold free text](docs/local-run-telemetry-sync.md#run-rows)
+is documented with the check.
+
+`sync-transcripts` and the `sync-agent-sessions --all` option have been removed.
+`transcript-stats` still reads the local transcript database.
 
 Because automation often runs in throwaway checkouts (where the local encoding
 DB is deleted with the workspace), the signed apply manifests committed under
@@ -646,6 +666,76 @@ validation, proof checking, staleness, and oracle corpus inspection all use the
 same release-aware resolver. Metadata-only parent nodes are composed from their
 unambiguous active descendants; child requests resolved from a stored parent
 pin the complete parent body so any parent-body change flips staleness red.
+
+Modules without a `source_sha256` pin can be checked by their proof-atom
+excerpts instead. This is a report mode; it changes no gate:
+
+```bash
+axiom-encode check-source-staleness \
+  --rulespec-root ~/TheAxiomFoundation/rulespec-us \
+  --corpus-path ~/TheAxiomFoundation/axiom-corpus \
+  --excerpts --report-json staleness.json
+```
+
+Pinned modules still get the hash check. For every unpinned module, each
+rule proof-atom `excerpt`/`quote` is tested against the text the pinned
+release serves for its `corpus_citation_path`, with the resolver and excerpt
+test that proof validation uses:
+
+- `found`: the validator would accept the excerpt today.
+- `not_found`: it would not. The report adds `nearest_text` (the closest
+  stretch of current text, at most 40 words, searched around the excerpt's
+  rarest words, with a full scan when that finds nothing close) and these labels:
+  - `number_changed`: a piece of the excerpt (split at `;` and `...`)
+    aligns with the source on its words, and one of its amounts is absent,
+    at the same place, from every occurrence of the piece's words
+    (`number_changes` lists the excerpt and source amounts). An amount
+    printed elsewhere in the unit (another row, a history sentence, another
+    limit) does not count. Amounts are typed: money (`$132`; a bare number in a table
+    cell counts as money), percent (`185%` equals `185 percent`) and other
+    quantities. Dates, years, times, citations, section references
+    (`3211(a)`, `273.10`), list markers (`(1)`), codes and labels (`U-5`,
+    `Fee Level 6 (L6)`) and numbers after words such as "section" or
+    "heading" are never compared. Numbers between source words (PDF line
+    numbers, footnote marks) do not break the alignment, up to three leading
+    label words may be dropped, and at the edges of a piece amounts are read
+    in order from the words, so no value comes from the next column.
+  - `number_changed_low_confidence`: the same, for an excerpt with a `...`
+    gap.
+  - `loose_match`: the excerpt is present once case, quotation marks,
+    dashes, soft hyphens, line structure and `...` gaps are ignored, so the
+    finding is about quoting, not text that is gone.
+- `unresolved`: the citation path no longer resolves in the release.
+
+For `found` excerpts the report lists, under `found_annotations`, amounts
+printed elsewhere in the same record with the excerpt's words
+(`other_amounts`) and the amount that directly follows an excerpt that ends
+on a word (`following_number`).
+
+Not detected: a unit that keeps the old sentence and states the new limit in
+other words ("Effective March 1, 2026, the limit is 200 percent"); an excerpt
+that ends before a number that changed (the report shows that number as
+`following_number` but does not compare it with the rule's value); a change in
+a date, year or citation; and an old amount that another occurrence of the
+same words still prints at the same place.
+
+How to read a flag: `number_changed` means the quoted text and the corpus
+text disagree, not that the rule is wrong. Check the official source and
+place each flag in one class:
+
+- rule value wrong: the source changed or was always different; re-encode.
+- missing dated version: the old value was right until a date; add a dated
+  version.
+- corpus text wrong: the corpus serves an old or wrong document; fix the
+  corpus, keep the rule.
+- report mismatch: the texts agree; the report aligned the wrong place.
+
+A candidate file the scan refuses is listed under `scan_refusals` and the scan
+continues. The command exits `0` when the report was produced, `1` with
+`--strict` when there is any stale pin, excerpt finding or refused file, and
+`2` when no report could be produced. Without a signing broker, pass the
+verification-only release key with `--corpus-release-public-key` (and any
+`--corpus-release-retired-public-key`).
 
 `axiom_encode.source_hash` exposes release-bound building blocks for stamping
 at encode time:

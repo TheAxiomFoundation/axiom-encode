@@ -53,6 +53,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from tests import workflow_shell
+from tests.environment_assertions import Names
 from tests.workflow_shell import Command, UnanalyzableScript
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,9 +72,16 @@ TEST_ENVIRONMENTS = {
 FULL_RUN_CONDITION = (
     "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 )
+# They also skip on a pull request that the bump-proof job proved to be exactly
+# a version bump; the merge queue runs them on the tree that lands.
+SUITE_RUN_CONDITION = (
+    f"${{{{ !cancelled() && ({FULL_RUN_CONDITION}) && "
+    "!(needs.bump-proof.result == 'success' && "
+    "needs.bump-proof.outputs.short == 'true') }}"
+)
 TEST_JOB_CONDITIONS = {
-    ("ci.yml", "test"): FULL_RUN_CONDITION,
-    ("ci.yml", "real-engine"): FULL_RUN_CONDITION,
+    ("ci.yml", "test"): SUITE_RUN_CONDITION,
+    ("ci.yml", "real-engine"): SUITE_RUN_CONDITION,
     ("ci.yml", "quick-tests"): (
         "github.event_name == 'pull_request' && github.event.pull_request.draft"
     ),
@@ -1653,7 +1661,7 @@ def test_the_test_environment_is_exactly_the_locked_set():
         ["uv", "export", "--project", str(ROOT), "--locked", "--extra", "dev"]
         + ["--no-hashes", "--no-header", "--no-annotate", "--no-emit-project"],
         cwd=ROOT,
-        env={k: v for k, v in os.environ.items() if not k.startswith("UV_")},
+        env=Names({k: v for k, v in os.environ.items() if not k.startswith("UV_")}),
         capture_output=True,
         text=True,
         check=True,

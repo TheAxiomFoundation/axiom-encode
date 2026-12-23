@@ -1,0 +1,63 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usc-42-1396a-xx-outline-67eb657c",
+  "citation": "us/statute/42/1396a/xx",
+  "module_path": "us/statutes/42/1396a/xx.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "813cfb3818574c0b884c5dfc2c074b86d528c373",
+  "encoder_tree": "4cc7614e432b7da42958b8da4d1637be5573a090",
+  "encoder_version": "0.2.2409",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures work/usc-1396a-xx/fixtures --jobs 1 --out work/usc-1396a-xx/main-result.json",
+  "input_origins": {
+    "candidate.yaml": "us/statutes/42/1396a/xx.yaml",
+    "candidate.test.yaml": "us/statutes/42/1396a/xx.test.yaml",
+    "source.txt": "tests/fixtures/source_completeness/usc_42_1396a_xx_body.txt"
+  },
+  "input_git_blob_sha1": {
+    "candidate.yaml": "ed0bf80a83de2a7f4d2a832223c63ba2f14e06e2",
+    "candidate.test.yaml": "859fef70bfad3007f939c795472bd839de9c93ea",
+    "source.txt": "0dfbc6b43968ce518015ac5ae7afacb681892765"
+  },
+  "rulespec_ref": "475bff3308d583be03062c924f75e1f0bae01281",
+  "source_origin": {
+    "repository": "TheAxiomFoundation/axiom-encode",
+    "commit": "67eb657cb36def7715f26876c8a86839af220350",
+    "path": "tests/fixtures/source_completeness/usc_42_1396a_xx_body.txt",
+    "url": "https://github.com/TheAxiomFoundation/axiom-encode/blob/67eb657cb36def7715f26876c8a86839af220350/tests/fixtures/source_completeness/usc_42_1396a_xx_body.txt",
+    "statute_url": "https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title42-section1396a",
+    "retrieved_on": "2026-11-30",
+    "corpus_lock": "https://github.com/TheAxiomFoundation/axiom-corpus/pull/1017",
+    "corpus_version": "2026-06-29-pl-119-21-medicaid-community-engagement-r2026-07-15-self-contained-r2026-11-26-line-structure"
+  },
+  "candidate_history": "The apply manifest records backend manual, runner manual-attestation, and generated_at 2026-07-20T17:29:04.484275+00:00. It binds the candidate and companion SHA-256 digests and records null run_id and generation_prompt_sha256 fields. No supervised generation run is recorded for these bytes. This offline diagnostic pairs them with the later signed line-structure body.",
+  "candidate_apply_manifest": ".axiom/encoding-manifests/us/statutes/42/1396a/xx.json",
+  "candidate_apply_manifest_git_blob_sha1": "88eded10f90008c5dc43678f04fe2b979e8c97a5",
+  "context_imports": {
+    "us:statutes/26/3304": "providers/us/statutes/26/3304.yaml"
+  },
+  "context_origins": {
+    "us:statutes/26/3304": "rulespec_ref"
+  },
+  "provider_git_blob_sha1": {
+    "providers/us/statutes/26/3304.yaml": "42738de963f9ba4dd2f3e07f3de824f2d3095c1a"
+  },
+  "recorded_rules": [
+    "complete-source-unit:deferral",
+    "complete-source-unit:formula-output",
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:structure",
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.yaml": "b387ca2b62e96b93cb4e7c2f6277a2c83b2dc311327c318e10142d281c4ea047",
+    "candidate.test.yaml": "15d9056fb28e894ce391d0fb5bd101ef8bceb476acd5288bdc7e49d7a2115f89",
+    "source.txt": "960a127405906a059cc725ff853780b2a13c385d8c4bc7f0279f2a70afd17dae",
+    "providers/us/statutes/26/3304.yaml": "86fc1e04b86968a3fea7737fce53a8297bc20be9c7896e4527512caed95bff86",
+    "issues.json": "4102677505a983975ae8af3437c91f5af1713e029fa940124dad8c4a5336ff8f"
+  },
+  "rulespec_repository": "TheAxiomFoundation/rulespec-us",
+  "diagnostic_runtime": "CPython 3.13.5 with system PyYAML 6.0.2. The replay CLI loaded the unused oracle bridge imports from earlier axiom-encode Git history because the locked axiom-oracles dependency was unavailable offline."
+}

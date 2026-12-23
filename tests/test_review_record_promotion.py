@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ from axiom_encode import candidate_review_record as crr
 from axiom_encode import cli
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode.cli import main
+from tests.environment_assertions import unset_variable
 from tests.test_candidate_review_record import CLEAN, FAIL, PASS, make_record
 from tests.test_generalist_review_promotion import RULE_PATH, _Promotion
 from tests.test_multi_unit_promotion_cli import (
@@ -408,6 +410,35 @@ def create(tmp_path, repo, out, *, output=CLEAN, extra=()):
         )
 
 
+@pytest.mark.parametrize(
+    "raw,problem",
+    [
+        (b"a: &v []\nb: *v", "line 2, column 4: YAML alias"),
+        (b"a: 1\nb: [", "line 2, column 5: while parsing a flow node"),
+    ],
+)
+@pytest.mark.parametrize("bad", ["demo.yaml", "demo.test.yaml", "both"])
+def test_create_requires_digests_before_review(tmp_path, capsys, bad, raw, problem):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    out = tmp_path / "record.json"
+    names = ("demo.yaml", "demo.test.yaml")
+    files = [raw if bad in (name, "both") else b"{}" for name in names]
+    unit = CITATION, Path(names[0]), *files, "a" * 40
+    with (
+        patch.object(cli, "_review_record_unit_bytes", return_value=unit),
+        patch.object(
+            cli, "_promotion_generalist_review", side_effect=lambda **kw: pytest.fail()
+        ),
+    ):
+        assert create(tmp_path, repo, out) == 2
+    printed = capsys.readouterr().out
+    for name in names:
+        assert (f"{name} {problem}" in printed) == (bad in (name, "both"))
+    assert not out.exists()
+    assert not out.with_suffix(".json.raw.txt").exists()
+
+
 def test_create_render_and_verify_round_trip(tmp_path, capsys):
     promotion = _Promotion(tmp_path / "p")
     out = tmp_path / "record.json"
@@ -742,6 +773,37 @@ def test_the_reader_entry_point_writes_the_summary_of_an_admitted_run(
     assert "attempt 2" in summary
 
 
+def test_the_reader_entry_point_reads_again_after_a_wait_for_the_reset(
+    tmp_path, monkeypatch, capsys
+):
+    """The one read of the reader is a decision that may wait for the reset.
+
+    The fake stands for ``github_json`` after its wait: inside a decision it
+    ends the pass, outside one it fails with the limit answer.
+    """
+    import urllib.error
+
+    promotion = _Promotion(tmp_path / "p")
+    body = crr.render_block(unit_record(tmp_path, promotion))
+    answered = Pull(body, promotion.ref)
+    calls = []
+
+    def pull(path):
+        calls.append(path)
+        if len(calls) > 1:
+            return answered(path)
+        if admission._reset_waits.thread is not None:
+            raise admission._ReadsRestart
+        raise urllib.error.HTTPError(path, 403, "rate limit exceeded", None, None)
+
+    status, summary = run_reader_main(tmp_path, monkeypatch, promotion, pull)
+    assert status == 0 and "- Status: **passed**" in summary
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert "single read: a read waited for the rate-limit reset" in (
+        capsys.readouterr().err
+    )
+
+
 def test_the_reader_entry_point_fails_and_says_why(tmp_path, monkeypatch, capsys):
     promotion = _Promotion(tmp_path / "p")
     status, summary = run_reader_main(
@@ -798,3 +860,32 @@ def test_the_dispatch_record_states_the_switch():
         )
         is None
     )
+
+
+class _TokenPull(Pull):
+    """A pull that also keeps how each read was asked for."""
+
+    def __init__(self, body, head):
+        super().__init__(body, head)
+        self.tokens: list[object] = []
+
+    def __call__(self, path, token="<none>"):
+        self.tokens.append(token)
+        return super().__call__(path)
+
+
+@pytest.mark.parametrize("token", ["", "ghs_" + "T" * 36], ids=["none", "job"])
+def test_the_reader_sends_the_step_token_only_when_the_step_sets_it(
+    tmp_path, monkeypatch, token
+):
+    promotion = _Promotion(tmp_path / "p")
+    body = crr.render_block(unit_record(tmp_path, promotion))
+    pull = _TokenPull(body, promotion.ref)
+    if token:
+        monkeypatch.setenv("AXIOM_ADMISSION_READ_TOKEN", token)
+    elif "AXIOM_ADMISSION_READ_TOKEN" in os.environ:
+        unset_variable(monkeypatch, "AXIOM_ADMISSION_READ_TOKEN")
+    status, _summary = run_reader_main(tmp_path, monkeypatch, promotion, pull)
+    assert status == 0
+    # Without the variable the read is exactly the anonymous read of before.
+    assert pull.tokens == [token or "<none>"]

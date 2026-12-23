@@ -261,24 +261,42 @@ def _apply_event_from_outcome(outcome: dict[str, Any]) -> Optional[dict[str, Any
         return None
     final_success = outcome.get("final_success")
     status = outcome.get("status")
-    if final_success is True:
+    non_computational = outcome.get("outcome") == "non_computational"
+    deferred_only = outcome.get("outcome") == "deferred_only"
+    if non_computational or status == "standalone_deferred_only":
+        # Its own outcome: nothing applied, and not a failure.
+        stage_status = StageStatus.skipped
+    elif final_success is True:
         stage_status = StageStatus.passed
     elif final_success is False:
         stage_status = StageStatus.failed
     else:
         stage_status = StageStatus.skipped
+    attrs: dict[str, Any] = {
+        "status": status,
+        "applied_files": outcome.get("applied_files"),
+        "standalone_validation_success": outcome.get("standalone_validation_success"),
+    }
+    if non_computational:
+        attrs["outcome"] = "non_computational"
+        attrs["non_computational"] = outcome.get("non_computational")
+    if deferred_only:
+        # Validated and possibly applied, but never an encoded rule.
+        attrs["outcome"] = "deferred_only"
     return {
         "stage": "apply",
         "status": stage_status,
-        "reason_code": status if stage_status is not StageStatus.passed else None,
+        "reason_code": (
+            "non_computational"
+            if non_computational
+            else "deferred_only"
+            if status == "standalone_deferred_only"
+            else status
+            if stage_status is not StageStatus.passed
+            else None
+        ),
         "reason": outcome.get("apply_error"),
-        "attrs": {
-            "status": status,
-            "applied_files": outcome.get("applied_files"),
-            "standalone_validation_success": outcome.get(
-                "standalone_validation_success"
-            ),
-        },
+        "attrs": attrs,
     }
 
 

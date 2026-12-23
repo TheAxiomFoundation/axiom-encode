@@ -497,6 +497,11 @@ def cmd_judge_grid(args: argparse.Namespace) -> int:
     event = ga.run(source.body, case_grid, suite_name=args.suite_name)
     event.extra["source_attestation"] = source.to_attestation()
     if args.emit_cells and not args.json:
+        _write_run_log(event, args)
+        if event.judge_error:
+            error = event.judge_error
+            print(f"judge_error: {error.type}: {error.message}", file=sys.stderr)
+            return 1
         for cell in ga.gaps_to_cells(event):
             print(json.dumps(cell, default=str))
         return 0

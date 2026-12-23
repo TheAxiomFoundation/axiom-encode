@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,9 +13,15 @@ from unittest.mock import patch
 import pytest
 
 from axiom_encode import cli
+from tests.environment_assertions import hides_environment
 from tests.release_object_fixtures import bind_test_corpus_release
 
 TEST_CORPUS_RELEASE = "validation-waiver-test-release"
+
+
+# A waiver expiry that stays in the future whenever the suite runs (a fixed
+# date expired on 2026-12-21 and turned every run red).
+_FUTURE_EXPIRY = (date.today() + timedelta(days=60)).isoformat()
 
 
 def _validator(*, passed: bool, issues=(), error=None):
@@ -405,6 +412,7 @@ def test_independent_companion_matches_shared_test_command_root(tmp_path: Path):
     engine = _engine(tmp_path)
     companion_policy_roots = []
 
+    @hides_environment
     def execute(*args, **kwargs):
         companion_policy_roots.append(kwargs["policy_repo_path"])
         return {"cases": 0, "compiled": 1, "failures": []}
@@ -457,6 +465,7 @@ def test_companion_parse_failure_is_deterministic_and_paths_are_normalized(
     engine = _engine(tmp_path)
     _FakePipeline.result = _pipeline_result(passed=True)
 
+    @hides_environment
     def fail_parse(*args, **kwargs):
         raise ValueError(
             f"bad test under {root}; engine={engine}; tmp={kwargs['tmp_path']}"
@@ -1006,7 +1015,7 @@ def _restate_audit(tmp_path: Path, *, observed: str, changed: str, **overrides):
             fingerprint=fingerprint,
             owner="@owner",
             issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1",
-            expires="2026-12-21",
+            expires=_FUTURE_EXPIRY,
         )
 
     head = ValidationWaiverSet(
@@ -1094,6 +1103,123 @@ def test_verifier_restate_audit_requires_the_observed_fingerprint(tmp_path, caps
     assert "must exactly consume" in capsys.readouterr().out
 
 
+def _activation_audit(
+    tmp_path: Path,
+    *,
+    observed: str,
+    passed: bool = False,
+    expires: str = _FUTURE_EXPIRY,
+    **overrides,
+):
+    # The protected base holds only an owner-approved pending record for a
+    # module; the head activates exactly that record.
+    root = tmp_path / "rulespec-us"
+    root.mkdir(parents=True)
+    (root / "known-validation-gaps.yaml").write_text("validate_failures: {}\n")
+    (root / "approved.yaml").write_text("format: rulespec/v1\n")
+    base_file = tmp_path / "base.yaml"
+    base_file.write_text("validate_failures: {}\n")
+    changed_file = tmp_path / "changed.txt"
+    changed_file.write_text(_RESTATE_CHANGED)
+    from axiom_encode.validation_waivers import (
+        ValidationWaiverSet,
+        WaiverEntry,
+        WaiverMetadata,
+    )
+
+    approval = WaiverMetadata(
+        fingerprint="sha256:approved",
+        owner="@owner",
+        issue="https://github.com/TheAxiomFoundation/rulespec-us/issues/1",
+        expires=expires,
+    )
+    head = ValidationWaiverSet(
+        {"approved.yaml": WaiverEntry("approved.yaml", active=approval)}
+    )
+    base = ValidationWaiverSet(
+        {"approved.yaml": WaiverEntry("approved.yaml", pending=approval)}
+    )
+    executed = [
+        {
+            "path": "approved.yaml",
+            "passed": passed,
+            "fingerprint": observed,
+            "outcome": {},
+        }
+    ]
+    args = _audit_args(root, base_file, changed_file, _bound_corpus(tmp_path, root))
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    with (
+        patch.object(
+            cli._validation_waivers, "load_validation_waivers", side_effect=[head, base]
+        ),
+        patch.object(
+            cli, "_fingerprint_validation_waiver_modules", return_value=executed
+        ),
+    ):
+        return cli._cmd_validation_waivers_audit(args)
+
+
+@pytest.mark.parametrize("days", [0, -1], ids=["today", "yesterday"])
+def test_activation_refuses_an_expired_pending_approval(tmp_path, capsys, days):
+    # The fixtures' expiry moves with the clock; an approval that expires today
+    # or earlier is still refused.
+    expired = (date.today() + timedelta(days=days)).isoformat()
+    assert (
+        _activation_audit(
+            tmp_path,
+            observed="sha256:approved",
+            verifier_restate=True,
+            expires=expired,
+        )
+        == 1
+    )
+    assert "pending approval expired" in capsys.readouterr().out
+
+
+def test_verifier_restate_activation_requires_the_observed_finding_set(
+    tmp_path, capsys
+):
+    # Exactly the approved fingerprint: the activation passes.
+    assert (
+        _activation_audit(
+            tmp_path / "ok", observed="sha256:approved", verifier_restate=True
+        )
+        == 0
+    ) or pytest.fail(capsys.readouterr().out)
+    capsys.readouterr()
+    # A superset or a subset of the approved findings has another fingerprint.
+    for name in ("superset", "subset"):
+        assert (
+            _activation_audit(
+                tmp_path / name, observed=f"sha256:{name}", verifier_restate=True
+            )
+            == 1
+        )
+        assert "failure fingerprint drifted" in capsys.readouterr().out
+    # The module passes under the running verifier (an empty finding set):
+    # nothing to waive, so the activation is refused, not taken.
+    assert (
+        _activation_audit(
+            tmp_path / "passes",
+            observed="sha256:approved",
+            passed=True,
+            verifier_restate=True,
+        )
+        == 1
+    )
+    assert "stale; module now passes" in capsys.readouterr().out
+    # Outside a verifier switch the activation is an ordinary consumption,
+    # and a module that passes is still refused.
+    assert (
+        _activation_audit(
+            tmp_path / "no-switch", observed="sha256:approved", passed=True
+        )
+        == 1
+    )
+
+
 def test_verifier_restate_audit_needs_a_mode_change_and_the_full_scope(tmp_path):
     with pytest.raises(ValueError, match="requires a change of"):
         _restate_audit(
@@ -1110,3 +1236,87 @@ def test_verifier_restate_audit_needs_a_mode_change_and_the_full_scope(tmp_path)
             verifier_restate=True,
             scope="incremental",
         )
+
+
+def test_the_crash_report_is_opt_in_and_leaves_the_fingerprint_alone(tmp_path):
+    """Only the waiver migration lane asks which validators crashed.
+
+    The list comes from the structural detail, never from the message, and it
+    is no part of the outcome: the fingerprint is the same with and without it.
+    """
+
+    from axiom_encode.harness.validator_pipeline import VALIDATOR_CRASHED_DETAIL
+
+    root = tmp_path / "rulespec-us"
+    content_root = root / "us/statutes"
+    content_root.mkdir(parents=True)
+    (content_root / "a.yaml").write_text("format: rulespec/v1\n")
+    engine = _engine(tmp_path)
+    corpus = _bound_corpus(tmp_path, root)
+    crashed_ci = _validator(passed=False, issues=("raised",), error="raised")
+    crashed_ci.details = {VALIDATOR_CRASHED_DETAIL: True}
+    finding_compile = _validator(passed=False, issues=("raised",), error="raised")
+    finding_compile.details = {VALIDATOR_CRASHED_DETAIL: "yes"}
+    _FakePipeline.result = SimpleNamespace(
+        all_passed=False,
+        results={
+            "ci": crashed_ci,
+            "compile": finding_compile,
+            "oracle": _validator(passed=True),
+        },
+    )
+
+    def rows(**flag):
+        with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+            return cli._fingerprint_validation_waiver_modules(
+                [Path("us/statutes/a.yaml")],
+                root=root,
+                corpus_path=corpus,
+                axiom_rules_path=engine,
+                **flag,
+            )
+
+    (plain,) = rows()
+    (reported,) = rows(report_crashed_validators=True)
+    assert "crashed_validators" not in plain
+    # Only a detail that is exactly ``True`` marks a crash.
+    assert reported.pop("crashed_validators") == ["ci"]
+    assert reported == plain
+
+
+def test_an_engine_that_could_not_run_inside_ci_is_reported_as_a_crash(tmp_path):
+    """The CI step reports its own engine crash as one CI issue (error ==
+    issues[0], no detail). The typed check marks it, never the message."""
+
+    from axiom_encode.checks import ValidationIssue
+    from axiom_encode.harness.validator_pipeline import (
+        CHECK_RULES_ENGINE_COMPILE_CRASHED,
+        _rules_engine_compile_crashed_issue,
+    )
+
+    root = tmp_path / "rulespec-us"
+    content_root = root / "us/statutes"
+    content_root.mkdir(parents=True)
+    (content_root / "a.yaml").write_text("format: rulespec/v1\n")
+    engine = _engine(tmp_path)
+    corpus = _bound_corpus(tmp_path, root)
+    crashed = _rules_engine_compile_crashed_issue(
+        TimeoutError("engine timed out"), "us/statutes/a"
+    )
+    assert crashed.check == CHECK_RULES_ENGINE_COMPILE_CRASHED.id
+    same_text = ValidationIssue(str(crashed), check="ci:some-other-check")
+    for issue, expected in ((crashed, ["ci"]), (same_text, []), (str(crashed), [])):
+        ci = _validator(passed=False, issues=(issue,), error=str(issue))
+        ci.details = {}
+        _FakePipeline.result = SimpleNamespace(
+            all_passed=False, results={"ci": ci, "compile": _validator(passed=True)}
+        )
+        with patch.object(cli, "ValidatorPipeline", _FakePipeline):
+            (row,) = cli._fingerprint_validation_waiver_modules(
+                [Path("us/statutes/a.yaml")],
+                root=root,
+                corpus_path=corpus,
+                axiom_rules_path=engine,
+                report_crashed_validators=True,
+            )
+        assert row["crashed_validators"] == expected, issue

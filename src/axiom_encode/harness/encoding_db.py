@@ -211,6 +211,14 @@ class Iteration:
     ``{name, started_at, finished_at, duration_ms[, breakdown_ms]}`` whose
     durations sum to ``wall_duration_ms`` (see :mod:`axiom_encode.encode_timing`).
     ``None`` means the try was not timed (other commands, older runs).
+
+    A failed try of the encode loop also records ``untyped_messages`` (the
+    validator messages that carry no check id, which the errors' typed
+    ``issue_document`` does not cover) and ``rejected_files`` (where its exact
+    module and companion test are kept, with digests); see
+    :mod:`axiom_encode.try_records`. ``None`` means an older run, or a try that
+    did not fail. Both stay in the local database: they can quote source text
+    that is not public, so no sync or export may carry them.
     """
 
     attempt: int
@@ -228,6 +236,12 @@ class Iteration:
     finished_at: Optional[str] = None
     wall_duration_ms: Optional[int] = None
     phases: Optional[list[dict[str, Any]]] = None
+    untyped_messages: Optional[dict[str, Any]] = None
+    rejected_files: Optional[dict[str, Any]] = None
+
+
+#: The fields of a failed try that never leave this machine.
+ITERATION_LOCAL_ONLY_FIELDS = ("untyped_messages", "rejected_files")
 
 
 ITERATION_USAGE_FIELDS = (
@@ -267,6 +281,11 @@ def iteration_payload(iteration: Iteration) -> dict[str, Any]:
             if getattr(iteration, name) is not None
         },
         **iteration_timing_payload(iteration),
+        **{
+            name: getattr(iteration, name)
+            for name in ITERATION_LOCAL_ONLY_FIELDS
+            if getattr(iteration, name) is not None
+        },
     }
 
 
@@ -597,6 +616,7 @@ class EncodingDB:
 
     def log_run(self, run: EncodingRun) -> str:
         """Log a completed encoding run. Returns the run ID."""
+        _stamp_replacement_trial_identity(self.db_path, run)
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
@@ -701,6 +721,7 @@ class EncodingDB:
 
     def update_run_outcome(self, run_id: str, outcome: dict) -> None:
         """Update final encode/apply outcome metadata for a run."""
+        outcome = _with_replacement_trial_identity(self.db_path, outcome)
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
@@ -921,6 +942,11 @@ class EncodingDB:
                         reasoning_output_tokens=it_data.get("reasoning_output_tokens"),
                         estimated_cost_usd=it_data.get("estimated_cost_usd"),
                         **iteration_timing_payload(it_data),
+                        **{
+                            name: it_data[name]
+                            for name in ITERATION_LOCAL_ONLY_FIELDS
+                            if isinstance(it_data.get(name), dict)
+                        },
                     )
                 )
 
@@ -1331,3 +1357,29 @@ class EncodingDB:
 
         conn.commit()
         conn.close()
+
+
+def _with_replacement_trial_identity(db_path: object, outcome: object) -> dict:
+    """Add the trial identity of a trial database to an outcome (else as is)."""
+
+    from axiom_encode.replacement_trial import (
+        replacement_trial_identity_for_database,
+    )
+
+    identity = replacement_trial_identity_for_database(db_path)
+    if identity is None:
+        return outcome  # type: ignore[return-value]
+    merged = dict(outcome) if isinstance(outcome, dict) else {}
+    merged.setdefault("replacement_trial", identity)
+    return merged
+
+
+def _stamp_replacement_trial_identity(db_path: object, run: EncodingRun) -> None:
+    """Make a trial run carry its identity from its first insert on."""
+
+    from axiom_encode.replacement_trial import (
+        replacement_trial_identity_for_database,
+    )
+
+    if replacement_trial_identity_for_database(db_path) is not None:
+        run.outcome = _with_replacement_trial_identity(db_path, run.outcome)

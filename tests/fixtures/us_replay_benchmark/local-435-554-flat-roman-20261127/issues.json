@@ -1,0 +1,25 @@
+{
+  "id": "local-435-554-flat-roman-20261127",
+  "run_id": "local-435-554-flat-roman-20261127",
+  "citation": "us/regulation/42/435/554",
+  "module": "regulations/42-cfr/435/554.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: (ii)=1. Boundary details: (ii)=1 at paragraph (c)(3)(ii) of us/regulation/42/435/554; source `(ii) In residences with more than one parent, guardian, caretaker relative, or family...`; covering principal output(s) `multiple_caregivers_in_same_residence`; formula-derived candidate input(s) compared directly with 1 `residence_caregiver_count`. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant.",
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: paragraph (c) of us/regulation/42/435/554 [exclude]: `(c) An individual is a specified excluded individual if he or she meets one of the following:`; paragraph (c)(3)(i) of us/regulation/42/435/554 [exclude]: `(i) An individual who is a family caregiver as defined in this section is a specified excluded individual if he or she meets one of the following criteria:`. The evaluator recognized 106 directional formula-toggle witnesses from 43 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage."
+  ],
+  "advisory": [
+    "[complete-source-unit:source-explicit-conditions] Derived formula version(s) delegate multiple conjunctive factual gates stated in their exact authoritative source clause to too few terminal local inputs or canonical imports: `state_unlisted_condition_request_requirement_met` versions[0] (`individual_has_condition_absent_from_state_list` for 2 source gates) [source clause \"(C) If an individual does not have a disease, diagnosis, disorder, or health condition on this list, the State must have reasonabl ... who are medically frail or otherwise have special medical needs.\" states 2 facts by their source words: fact 1 (condition, diagnosi, disease, disorder, does, health, list, must); fact 2 (consideration, criteria, exclusion, frail, medical, medically, need, place). The least-supported formula path gives 1 of 2 facts its own input; no input name matches the source words of fact 2]. Encode the source-stated facts as distinct local inputs or canonical imports, declare every local fact in the RuleSpec document-root `inputs` list (a sibling of `module` and `rules`, never nested under `module`), combine them in a source-proved derived Judgment, and test each gate. For each fact that a bracket names without an input, declare one input or canonical import whose name uses that fact's source words, and use it on every formula path that the quoted clause governs. Reserve aggregate boundary statuses for source-atomic or externally determined conditions."
+  ],
+  "rules": {
+    "complete-source-unit:tests": 2
+  },
+  "error": null
+}

@@ -80,3 +80,40 @@ Social Security (Jobseeker Support and Accommodation Supplement) Amendment Act
 SHA-256 (with the trailing newline) is `82263c4886395f02eda335092c6a530dabbdd73d6dd35ad4eaa18d4a9c71163e`. Its
 "(and their other circumstances were unchanged)" holds a counterfactual rate
 fixed and is not a fact the encoder must prove.
+
+## NZ numeric recall round 2
+
+`nz_numeric_recall_round2_receipts.json` records the complete-source-unit
+replay for NZ provision references and programme titles. Each unit includes
+its corpus citation, body hash, candidate ref and module, counts by registered
+check, and the values and source code-point offsets of dropped findings. The
+first offset is the location reported by the analyzer. A second offset, where
+present, records another occurrence of the dropped value in the base inventory.
+An additional proven span identifies a citation already absent from that
+inventory. The head commit is `null` because the replay ran on an uncommitted
+worktree. Its validator source SHA-256 identifies the code tested. The corpus
+bodies are held outside this repository, so no test replays this receipt.
+Synthetic tests cover the same evidence and fail-closed cases.
+
+## NZ paired cases round 2
+
+`nz_paired_cases_round2_receipts.json` records the complete-source-unit replay
+for NZ external provision reservations and cited-provision counterfactuals.
+It lists the corpus and candidate provenance,
+the replayed body SHA-256, and before and after counts by registered check for
+each available unit. It also records the source code-point offsets of each
+dropped finding or removed condition. The encoder head is `null` because the
+replay used an uncommitted worktree, identified by its validator source SHA-256.
+No test replays this receipt because its source bodies are held outside the
+repository. Synthetic tests cover the corresponding evidence and refusal cases.
+
+## NZ sole-row companion witnesses
+
+`nz_sole_row_witness_round2_receipts.json` records the before and after
+complete-source-unit replay for sole-row companion cases. It lists the corpus
+and candidate provenance, body hashes, counts by registered check, and
+source code-point offsets for the removed condition entries. The encoder head
+is `null` because the replay used an uncommitted worktree. Its validator source
+SHA-256 identifies the code tested. The source bodies live outside the
+repository, so no test replays the receipt. Synthetic tests exercise the row
+shape and its flat-case equivalent.

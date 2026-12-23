@@ -1192,6 +1192,72 @@ def test_formula_text_cannot_certify_loss_of_a_tests_condition():
     assert not retained
 
 
+_EXCEPTED_ITEM_CITATION = "nz/statute/act/public/2025/0101/section/17"
+_EXCEPTED_ITEM_SOURCE = (
+    "Each registrar shall file every record other than the "
+    "owner's deed and the parcel map subject to the lease."
+)
+# Pinned from main d50b0016: probe H has one cue and the same full-sentence
+# exception branch in both the tests-condition and control inventories.
+_EXCEPTED_ITEM_CUE = {"start": 86, "end": 96, "text": "subject to"}
+_EXCEPTED_ITEM_BRANCH = SourceStructureBranch(
+    (), "exception-clause", "source unit", _EXCEPTED_ITEM_SOURCE, 0, 107
+)
+
+
+def test_nz_excepted_item_audit_preserves_main_gates():
+    baseline = SimpleNamespace(
+        _source_exception_or_applicability_matches=lambda text: re.finditer(
+            "subject to", text
+        )
+    )
+    old = {"tests_conditions": (_EXCEPTED_ITEM_BRANCH,)}
+    new = AUDIT.gates(
+        AUDIT.current,
+        _EXCEPTED_ITEM_SOURCE,
+        _EXCEPTED_ITEM_CITATION,
+        AUDIT.current_validator.extract_typed_numeric_occurrences_from_text,
+    )
+
+    assert (
+        AUDIT.missing_test_condition_cues(
+            baseline, _EXCEPTED_ITEM_SOURCE, old, new, citation=_EXCEPTED_ITEM_CITATION
+        )
+        == []
+    )
+    assert new["_condition_cues"] == (_EXCEPTED_ITEM_CUE,)
+    assert new["tests_conditions"] == (_EXCEPTED_ITEM_BRANCH,)
+    assert new["control"] == (_EXCEPTED_ITEM_BRANCH,)
+
+
+def test_nz_excepted_item_missing_cues_scopes_baseline_read():
+    # A baseline may itself have the citation-dependent cue reader.
+    assert AUDIT.missing_test_condition_cues(
+        AUDIT.current,
+        _EXCEPTED_ITEM_SOURCE,
+        {"tests_conditions": (_EXCEPTED_ITEM_BRANCH,)},
+        {"tests_conditions": ()},
+        citation=_EXCEPTED_ITEM_CITATION,
+    ) == [_EXCEPTED_ITEM_CUE]
+
+
+def test_nz_excepted_item_removal_evidence_scopes_fallback_read():
+    proof = AUDIT.structural_removal_evidence(
+        _EXCEPTED_ITEM_BRANCH,
+        (_EXCEPTED_ITEM_BRANCH,),
+        (),
+        _EXCEPTED_ITEM_SOURCE,
+        (),
+        "tests_conditions",
+        citation=_EXCEPTED_ITEM_CITATION,
+    )["condition_identity_proof"]
+
+    assert proof["physical_fragments"] == [
+        {"start": 0, "end": 107, "text": _EXCEPTED_ITEM_SOURCE}
+    ]
+    assert proof["all_conditions_retained"]
+
+
 def test_formula_physical_cues_are_recorded_and_never_replace_control_conditions():
     source = (
         "a\nThe amount is at least 450.\n"

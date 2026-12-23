@@ -24,6 +24,7 @@ from axiom_encode.live_run_telemetry import (
     runner_identity,
     telemetry_mode,
 )
+from tests.environment_assertions import unset_variable
 
 _GITHUB_ENV_VARS = (
     "GITHUB_ACTIONS",
@@ -226,7 +227,7 @@ class TestTelemetryMode:
         # Without the explicit "on" override, in-process test detection wins
         # even when hermetic tests have scrubbed every env marker: the
         # pytest module itself is the signal.
-        monkeypatch.delenv("AXIOM_ENCODE_TELEMETRY")
+        unset_variable(monkeypatch, "AXIOM_ENCODE_TELEMETRY")
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
         assert telemetry_mode() == "off"
 
@@ -265,6 +266,45 @@ class TestLiveRunTelemetry:
         assert payloads[-1]["run_id"] == "abc12345"
         request = urlopen_mock.call_args_list[0].args[0]
         assert request.full_url.startswith("https://axiom.org/")
+
+    @pytest.mark.parametrize("transport", ["ingest", "direct"])
+    def test_what_the_user_typed_is_sent_without_private_text(
+        self, monkeypatch, transport
+    ):
+        citation = "/home/quillfeather/laws/act.txt"
+        model = "Bearer " + "a1" * 12
+        client, table = _mock_client()
+        configure = _ingest_env if transport == "ingest" else _configured_env
+        configure(monkeypatch)
+        with (
+            _mock_urlopen() as urlopen_mock,
+            patch(
+                "axiom_encode.supabase_sync.get_supabase_client", return_value=client
+            ),
+        ):
+            with LiveRunTelemetry(
+                citation=citation,
+                backend="codex",
+                model=model,
+                encoder_version="0.0.0",
+            ) as live:
+                live.finish("failed")
+
+        sent = (
+            _ingest_payloads(urlopen_mock)
+            if transport == "ingest"
+            else [
+                table.insert.call_args.args[0],
+                *(call.args[0] for call in table.update.call_args_list),
+            ]
+        )
+        assert sent[0]["citation"] == "<local-path>"
+        assert sent[0]["runner"]["hostname"] == runner_identity()["hostname"]
+        assert sent[-1]["status"] == "failed"
+        # The model is repeated by later updates.
+        assert {fields["model"] for fields in (sent[0], sent[-1])} == {
+            "<withheld: auth_material:bearer>"
+        }
 
     def test_ingest_url_override(self, monkeypatch):
         _ingest_env(monkeypatch)

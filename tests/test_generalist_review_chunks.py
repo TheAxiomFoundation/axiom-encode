@@ -50,6 +50,7 @@ from axiom_encode.harness.validator_pipeline import (
     GENERALIST_REVIEWER_PROMPT,
     run_generalist_review,
 )
+from tests.environment_assertions import hides_environment
 
 PASS = '{"score": 9.0, "passed": true, "blocking_issues": []}'
 FAIL = '{"score": 3.0, "passed": false, "blocking_issues": ["a defect"]}'
@@ -790,6 +791,7 @@ class _Reviewer:
         self.outputs = list(outputs)
         self.prompts: list[str] = []
 
+    @hides_environment
     def __call__(self, prompt, **_kwargs):
         self.prompts.append(prompt)
         output = self.outputs[min(len(self.prompts), len(self.outputs)) - 1]
@@ -1099,6 +1101,39 @@ def test_a_prompt_above_the_byte_cap_is_no_chunked_review(tmp_path, monkeypatch)
 
     assert len(reviewer.prompts) == 1
     assert _record(result, rule)["status"] == "partial"
+
+
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [(PASS, "partial"), (FAIL, "failed"), ("no verdict", "unavailable")],
+)
+def test_the_one_call_on_cut_files_never_admits_a_required_review(
+    tmp_path, monkeypatch, output, status
+):
+    """That call can show a formula beside a test that sets its input.
+
+    No call does when the module is cut into several chunks. This one can, but
+    it gives no record that a lane which requires the review accepts.
+    """
+    module, _rules = _module([40] * 50)
+    formula = "        formula: |\n"
+    module = module.replace(formula, f"{formula}          household_size +\n", 1)
+    case = "- name: case\n"
+    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
+    tests += case * (MAX_CHUNKS_PER_FILE * CHUNK_TEST_CHARS // len(case) + 1)
+    source = _source(3)
+    assert plan_chunked_review(module, tests, source) is None
+
+    result, reviewer, rule = _review(
+        tmp_path, monkeypatch, [output], module=module, companion=tests, source=source
+    )
+
+    assert len(reviewer.prompts) == 1
+    assert "household_size +" in reviewer.prompts[0]
+    assert "us:x#input.household_size: 1" in reviewer.prompts[0]
+    record = _record(result, rule)
+    assert record["status"] == status
+    assert review_requirement_refusal(record) is not None
 
 
 # --- the unchanged single call ----------------------------------------------
@@ -1605,6 +1640,34 @@ def test_a_call_where_only_the_module_is_split():
     ) in _notice(prompts[-1])
 
 
+def test_calls_with_an_outline_say_which_facts_it_cannot_list():
+    """RuleSpec needs no entry for a fact that the caller supplies.
+
+    Here the first rule reads `household_size`, and a test sets it. No entry
+    declares it, so the call that judges the test sees neither the formula nor
+    an entry with that name.
+    """
+    module, _rules = _module([40] * 50)
+    formula = "        formula: |\n"
+    module = module.replace(formula, f"{formula}          household_size +\n", 1)
+    assert "household_size" in module
+    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
+    source = _source(3)
+    plan = plan_chunked_review(module, tests, source)
+    assert plan.outline is not None and "household_size" not in plan.outline
+
+    prompts = _prompts(plan, source)
+
+    assert tests in prompts[-1] and "household_size +" not in prompts[-1]
+    for prompt in prompts:
+        notice = _notice(prompt)
+        assert "lists every import, unit, input entry and rule of" in notice
+        assert "RuleSpec needs no entry for a fact that the caller supplies" in notice
+        assert "a name is not a defect only because the outline lacks it" in notice
+        assert "It can still be a mistake, such as a slip for a listed name" in notice
+        assert "a test that sets it does not show that it is right" in notice
+
+
 def test_split_source_and_absent_source_in_a_call():
     module, _rules = _module([40] * 50)
     source = _source(paragraphs=120, lines=6)
@@ -1966,6 +2029,7 @@ def _codex_chunked_review(tmp_path, monkeypatch, streams):
 
     processes = []
 
+    @hides_environment
     def run(cmd, **_kwargs):
         processes.append(cmd[-1])
         stdout = streams[min(len(processes), len(streams)) - 1] + "\n"
