@@ -50,7 +50,7 @@ _NOT_JUST_PEOPLE = (
 _BESIDE = (
     rf"(?:{_FOR}\s+(?:an?|any|one)\s+(?P<who>(?!{_NOT_JUST_PEOPLE})[^\W\d]+"
     rf"(?:\s+(?!{_NOT_JUST_PEOPLE})[^\W\d]+)*+)"
-    rf"|in\s+any\s+other\s+case),\s+(?:{_AT_THE_RATE}|\$?\d(?:[\d,.]*\d)?+)\s*"
+    rf"|in\s+any\s+other\s+case),\s+(?:{_AT_THE_RATE}|\$?\d[\d,.]*)\s*"
 )
 _PARAGRAPH = re.compile(rf"{_OPENS}(?:{_FOR}|in\s+any\s+other\s+case)\b", re.I)
 _FIRST = re.compile(_OPENS + _BESIDE, re.I)
@@ -60,7 +60,7 @@ _NEXT = re.compile(rf"\s*[;:]\s*{_MARK}{_BESIDE}", re.I)
 _LEAD = re.compile(rf"[^;:—]*(?:[:—]\s*{_MARK})?", re.I)
 # What may stand between the last paragraph and the form, and after the last one.
 _UP_TO_IT = re.compile(rf"[;:]\s*{_MARK}", re.I)
-_END = re.compile(r"\s*[.,;:]?\s*(?:and|or)?\s*", re.I)
+_END = re.compile(r"\s*[.,;:]?\s*(?:and|or)?", re.I)
 # The one form in which the law itself says whom the rate is for: a paragraph that says
 # nothing else. Other words could add a condition or say the opposite ("the usual rate
 # instead of the rate as if ...").
@@ -157,7 +157,7 @@ def _form(branch, source_text, citation):
     opening, rest = _SENTENCE_END.split(before)[-1], _SENTENCE_END.split(after)[0]
     others = rest.removeprefix(match["paragraph"])
     # "No benefit is payable— (a) for ..." says that the rate is not given.
-    given = _WHOM.sub("", opening + others)
+    given = _WHOM.sub("", opening)
     first = _PARAGRAPH.search(opening)
     before_it = _people(opening, first.start(), _FIRST, _UP_TO_IT) if first else []
     lead = opening[: first.start()] if first else opening
@@ -169,7 +169,6 @@ def _form(branch, source_text, citation):
         or after_it is None
         or sc._states_negative_effect(given)
         or _GIVES_NOTHING.search(given)
-        or not who
         # "(b) for a young parent, ..." could take some of them out.
         or _times(_name(opening + rest, _ABOUT), who) != 1
         or any(set(_words(who)) & set(words) for words in before_it + after_it)

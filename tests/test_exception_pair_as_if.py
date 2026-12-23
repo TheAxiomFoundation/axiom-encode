@@ -268,7 +268,18 @@ def test_the_law_that_the_form_comes_from(source, turned_round):
         ("The fee is—\n(a) {} ; or\n", 0),
         ("The fee is—\n(viii) {}.", 0),
         ("The fee is—\n12a\n{}.", 0),
+        ("The fee is—\n(a) {} ; or\n(b) for a pair, 40.", 0),
+        ("The fee is—\n(a) {};\n\n(b) for a pair, 40.", 0),
+        ("The fee is—\n\n(a) {}.", 0),
+        ("Foreign flyers pay—\n(a) {}.", 0),
+        # The opening words are about the same people, or name the test.
+        ("A lone flyer under 20 pays 9:\n(a) {}.", 1),
+        ("Pairs pay the Wind Test 3 rate:\n(a) {}.", 1),
         # The sentence may say that the rate is not given.
+        ("Former pupils pay no fee, and others—\n(a) {}.", 1),
+        ("The fee, for no flyer due, is—\n(a) {}.", 1),
+        ("No fee, however set, is payable—\n(a) {}.", 1),
+        ("The fee of a flyer who  is  not a pupil is—\n(a) {}.", 0),
         ("No fee is payable—\n(a) {}.", 1),
         ("No fee is payable—\na\n{}.", 1),
         ("No fee of $1.50 is payable—\n(a) {}.", 1),
@@ -356,6 +367,8 @@ def test_the_words_around_the_paragraph(source, missing):
                 "person over twenty",
                 "holder of kites",
                 "stay in hospital",
+                "pupil in hospital",
+                "pupil during class",
                 "flight from home",
                 "pupil at school",
                 "pupil on leave",
@@ -428,6 +441,7 @@ def words_around_the_paragraph(source, missing):
         "For a lone flyer, at the rate in item 1 or (c) as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in item 12(ab) as if Wind Test 12 applied.",
         "For a lone flyer, at the rate in items 1 and 2 as if Wind Test 3 applied.",
+        "For a lone flyer, at the rate in item 1 or (ba) as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 or Part 2 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 of Schedule 4 as if Wind Test 3 applied.",
         "For a lone flyer, at the rate in Part 1 of the Act, as if Wind Test 3 applied.",
@@ -945,6 +959,23 @@ def test_every_version_gives_the_rate_to_the_fact():
         assert unpaired(LONE, rules, pair("lone_flyer", fees)) == 1
     rules = {"kite_fee": {"2020-01-01": FEE + " + 1", "2025-01-01": FEE}}
     assert unpaired(LONE, rules, pair("lone_flyer")) == 0
+
+
+def test_only_a_bare_fact_may_be_asked_for_first():
+    for first, given in (("is_pair", "2"), ("is_pair != person", None)):
+        formula = f"if {first}: 1\nelif lone_flyer: 2\nelse: 3"
+        assert aw._given_for("lone_flyer", formula, (["pair"],)) == given
+
+
+def test_rules_that_read_each_other_are_read_once():
+    assert aw._read(["a"], {"a": {"b"}, "b": {"a"}}) == {"a", "b"}
+
+
+def test_the_test_may_have_a_letter_and_the_clause_no_other_condition():
+    source = "For a lone flyer, at the rate as if Wind Test 3a applied."
+    assert aw._form(clause(source), source, "nz/kites").test == "wind_test_3a"
+    source = source.replace("flyer,", "flyer, if new,")
+    assert aw._form(clause(source), source, "nz/kites") is None
 
 
 def test_a_rule_reads_the_test_in_every_version_and_every_result():
