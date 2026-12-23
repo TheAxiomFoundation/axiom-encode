@@ -1,3 +1,11 @@
+## 0.2.2510
+
+- Remove the temporary folders that three tests leave behind (#2855)
+- Name the accepted form when a floor of zero is written with max (#2848)
+- Keep a module's readings when a retry leaves them out (#2847)
+- Let a marked New Zealand list stand for its opening line (#2843)
+- Run companion formulas behind imported gates and to their last bracket (#2842)
+
 ## 0.2.2509
 
 - Read each version of a plain yes-or-no rule by itself (#2846)
