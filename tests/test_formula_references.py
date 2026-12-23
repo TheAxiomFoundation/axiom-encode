@@ -535,23 +535,29 @@ def test_a_bare_reference_is_no_formula():
     assert fr.hint(first, (first, second), text, NZ) == ""
 
 
+LIMIT = "net kite income limit is set by the Minister"
+WITH_LIMIT = "(net kite income limit − net kite income − gifts) × weekly periods ÷ 52"
+
+
 @pytest.mark.parametrize(
-    "before",
-    ["net kite income limit is set by the Minister", "prizes is what the person won"],
-    ids=["in the list", "only in the formula"],
+    "text, first, wrong",
+    [
+        (section(WITH_LIMIT, before=LIMIT), "net_kite_income_limit", "prizes"),
+        (section(WITH_LIMIT, before=GIFTS), "net_kite_income_limit", "prizes"),
+        (
+            section(before=f"{PRESCRIBED}:\naa\n{LIMIT}"),
+            "prescribed_amount",
+            "net_kite_income_limit",
+        ),
+    ],
+    ids=["in the list and the formula", "only in the formula", "only in the list"],
 )
-def test_an_input_for_a_longer_item_does_not_count(before):
-    text = section(
-        "(net kite income limit − net kite income − gifts) × weekly periods ÷ 52",
-        before=before,
-    )
+def test_an_input_for_a_longer_name_does_not_count(text, first, wrong):
     given = [dict(inputs, net_kite_income_limit=36000, prizes=7) for inputs in GIVEN]
-    share = "* weekly_periods / weeks_in_year"
-    right = f"(net_kite_income_limit - net_kite_income - gifts) {share}"
-    wrong = f"(net_kite_income_limit - prizes - gifts) {share}"
-    for formula, expected in [(right, set()), (wrong, {LIST_CLAUSE})]:
-        formula = f"if person_qualifies: {formula} else: 0"
-        assert draft(text, formula, given=given, constants={}) == expected
+    for item, expected in [("net_kite_income", set()), (wrong, {LIST_CLAUSE})]:
+        share = f"({first} - {item} - gifts) * weekly_periods / weeks_in_year"
+        formula = f"if person_qualifies: {share} else: 0"
+        assert draft(text, formula, given=given) == expected
 
 
 TWO_ITEMS = section(

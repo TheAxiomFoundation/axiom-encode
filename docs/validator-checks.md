@@ -398,20 +398,25 @@ The second way needs all of this:
 - The list states no other computation that the check knows. The item is "the
   <item>" again or "the amount", "calculated using the formula in section X" or
   "calculated under section X". Only "for" a period and "of" a person may stand
-  around it. X is one section, and not this one. "Less $500", "treating losses
-  as zero", "if positive", "sections X to Y" and a formula of this section keep
-  the usual demand.
-- Exactly one other clause states an operation and names the item.
+  around it, up to the next item. X is one section, and not this one. "Less
+  $500", "treating losses as zero", "if positive", "sections X to Y" and a
+  formula of this section keep the usual demand.
+- Exactly one other clause states an operation and names the item, and its
+  printed formula has the item as an operand.
 - A rule quotes the item, as before.
 - In one case, the rule for that formula shows the formula and uses the numbers
   that the list prints. Its result moves with a little more and a little less of
   the item, of each number that the list prints and that the rule reads as a
-  constant, and of as many amounts as the formula names. The item is an input,
-  or an import from section X, whose name holds the item's words.
+  constant, and of as many amounts as the formula has operands in words. The
+  item is an input, or an import from section X, whose name holds the item's
+  words but not those of a longer operand.
 
-So this check itself refuses a rule that leaves the item out, makes up its number
-or only compares it. No other check refuses all of these. The check trusts the
-name of an input and doesn't open the module that an import comes from.
+The second way never passes a rule that leaves the item out, makes up its number
+or only compares it. No other check refuses all of these, so the demand stays.
+The first way is as before. A formula without an `if` can have a case to spare
+for the list, and there a rule that leaves the item out still passes. The check
+trusts the name of an input and doesn't open the module that an import comes
+from.
 
 ## Allocation sentences
 
