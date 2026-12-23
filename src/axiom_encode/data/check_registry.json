@@ -206,6 +206,30 @@
     },
     {
       "category": "complete-source-unit:effective-date",
+      "cause": "source_corpus",
+      "fix": "Repair the row in the corpus and pin a release that holds it. No change to the encoding resolves this finding.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/notes-unreadable",
+      "requires": "`publisher_history_notes` of the unit's row and of the parts above it is a list of mappings, each with a `text` and, where it has an `amendment_date`, a YYYY-MM-DD date.",
+      "severity": "important",
+      "site": "axiom_encode/harness/publisher_history_notes.py:as_at_start_issues",
+      "title": "The publisher's amendment notes in the corpus can't be read",
+      "why": "Without the notes neither the drafter nor the check can tell a start date from the as-at date of the document."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
+      "cause": "encoder_output",
+      "fix": "Start the rule on the latest start that an amendment note on the quoted words gives: the day from which its remark applies the change, else the date `with effect on`, else the amendment date. When neither `./source.txt` nor a note gives a date, use the `0001-01-01` scaffold. Move the companion test periods with the start.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/start-is-as-at-date",
+      "requires": "In a statute or regulation row that carries the publisher's amendment notes, a rule starts on the row's `version_date`, `expression_date` or `source_as_of` only if the unit text, an `effective_period` proof excerpt of the same rule, an amendment note of the row or of a part above it, or a note of another row that a proof atom of the same rule cites gives that date, if a rule of the module that it uses, directly or through others, starts on that date for one of these reasons, or if it is the document's first valid date, on which the document may have commenced. A note on the document's own row, on a heading, a list of defined terms or a compare note, and one of an editorial change or a renumbering, doesn't count.",
+      "severity": "important",
+      "site": "axiom_encode/harness/publisher_history_notes.py:as_at_start_issues",
+      "title": "Start date is only the date of the document or of the corpus's copy",
+      "why": "Those dates say which version of the whole document the corpus holds and when it was read. A rule that starts there gives no answer for the time before, although the wording was already law."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
       "cause": "encoder_output",
       "fix": "Change `rules[].versions[].effective_from` (and the companion test periods that depend on it) to a date the unit's own evidence supports: a date printed in `./source.txt`, a date printed in the evidence text of a proof atom of the same rule with `kind: effective_period`, the corpus `expression_date` or `source_as_of`, the evidence floor, or the `0001-01-01` scaffold. A date quoted by any other proof atom is not support. Do not copy the start date of a neighbouring module. The evidence floor is a proposed calendar convention, not a claimed legal commencement date. The same rule applies to a `from` alias and to the start on a rule with absent or empty `versions`.",
       "gate": "ci",
