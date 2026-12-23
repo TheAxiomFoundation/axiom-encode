@@ -128,6 +128,10 @@ from axiom_encode.harness.proof_validator import (
     _normalize_atom_path,
     _source_proof_evidence_spans,
 )
+from axiom_encode.harness.publisher_history_notes import (
+    PublisherHistoryNotes,
+    as_at_start_issues,
+)
 from axiom_encode.harness.publisher_spans import PublisherSpans
 from axiom_encode.harness.repayment_alternative_evidence import (
     RepaymentAlternativeCoverage,
@@ -10114,6 +10118,7 @@ def analyze_complete_source_unit(
     local_relation_context: object | None = None,
     referral_context: Any = None,
     start_date_evidence: StartDateEvidence | None = None,
+    history_notes: PublisherHistoryNotes | None = None,
     publisher_spans: PublisherSpans | None = None,
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
@@ -10124,6 +10129,9 @@ def analyze_complete_source_unit(
     A caller that resolves the unit from the corpus passes it, also when the
     corpus dates are missing; ``None`` means the caller holds no corpus
     metadata channel at all, and the check does not run.
+
+    ``history_notes`` are the publisher's amendment notes of the unit; they
+    turn on the check of a start that is only an as-at date.
 
     ``publisher_spans`` are the publisher's marks of one New Zealand row. They
     count only for the exact unit and stored body they were read from,
@@ -10245,6 +10253,14 @@ def analyze_complete_source_unit(
             )
             if list_issues:
                 analysis = replace(analysis, issues=(*analysis.issues, *list_issues))
+            if history_notes is not None:
+                as_at_issues = as_at_start_issues(
+                    content,
+                    source_text,
+                    corpus_citation_path=corpus_citation_path,
+                    notes=history_notes,
+                )
+                analysis = replace(analysis, issues=(*analysis.issues, *as_at_issues))
             if start_date_evidence is None:
                 return analysis
             start_issues = date_silent_start_issues(

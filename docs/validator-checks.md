@@ -644,6 +644,74 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Start on an as-at date
+
+`complete-source-unit:effective-date/start-is-as-at-date`
+([`harness/publisher_history_notes.py`](../src/axiom_encode/harness/publisher_history_notes.py))
+refuses a rule version that starts on the row's `version_date`,
+`expression_date` or `source_as_of`. Those are dates of the whole document, or
+of the corpus's copy of it, and say nothing about when a provision began. It
+reads statute and regulation rows that carry the publisher's amendment notes in
+their metadata (`publisher_history_notes`, so far New Zealand only). Every other
+row, and every other document class, is left alone. The check runs in the
+complete-source analysis and takes the notes and the dates from the bound corpus
+release, never from the module: the source attestation has no metadata.
+
+Such a start is accepted when one of these prints the date, in any spelling that
+the check above reads:
+
+- the unit text;
+- an `effective_period` proof excerpt of the same rule, which can quote the
+  Act's commencement section;
+- a note of the row, the remark in it included ("with effect on ...");
+- a note of a row above it, such as the schedule of a clause, but not of the
+  document's own row; for a unit composed from the rows inside it, their notes;
+- a note of another row that a proof atom of the same rule cites, for example
+  the schedule that holds the rate. If that row can't be read, the start stays
+  refused. The notes on the document's own row don't count here either.
+
+A rule may also start on such a date together with a rule of the same module that
+it uses, directly or through others, if that rule's start is accepted for one of
+these reasons: `temporal-dependency-coverage` refuses a rule that starts before a
+rule it uses, and both checks read "uses" the same way. Rules that only use each
+other don't support each other.
+
+A note also gives the first day of the income year that it names (1 April 2026
+for "the 2026-27 income year") and the day after one on whose close it takes
+effect. The start is accepted, too, when it equals the row's
+`document_first_valid_date`, because the document may have commenced that day.
+
+Some notes don't count, because they change no words that a rule quotes: those on
+a heading, a list of defined terms or a compare note, and those of an editorial
+change or a renumbering. Nor does a note on a row above that names another row,
+such as another definition of the same schedule.
+
+The encoder prompt shows the notes that count as plain text and says how to read
+a start from them. It takes up to 12,000 characters of notes: first the newest one
+on each part, then older ones. If a part's newest note doesn't fit, the prompt
+names the part, and tells the drafter to stop there rather than to use the
+`0001-01-01` scaffold.
+
+The check compares dates only, and leaves these gaps:
+
+- It doesn't tell which words a note changed, or why a note prints a date. If a
+  note on subsection (2) prints the date, the check accepts it for a rule on
+  subsection (1) as well.
+- It doesn't refuse a wrong start that is no as-at date.
+- A start that only an imported module supports is refused when it is also an
+  as-at date.
+- It can only be as right as the place of the notes. A note stored on a
+  neighbouring row doesn't count for this one.
+- It takes a note on a former provision with the same number for one on this
+  provision, and an order that only extends a deadline for a change.
+- It looks for the income year alone, and doesn't notice "not applying for" or
+  "before" in front of it.
+
+`complete-source-unit:effective-date/notes-unreadable` reports a row whose notes
+don't have the documented shape: no list, a note without a text, or an amendment
+date that is no date. It names the row and the note. No start date of the unit is
+checked then, and only a repaired corpus row resolves the finding.
+
 ## A list lead-in joined to its items
 
 `complete-source-unit:list/lead-in-unjoined`
