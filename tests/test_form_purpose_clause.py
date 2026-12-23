@@ -184,6 +184,7 @@ def test_a_condition_keeps_its_demand_below_the_marking(line):
     [
         TITLE.replace("Federal", "Ontario Residents") + MARKING,
         TITLE + MARKING + "Tax Credit for Seniors\n",
+        TITLE + MARKING + "Foreign Residents\n",
         # Titles of real forms.
         TITLE.replace("Federal Tax Credit", "Nova Scotia Credits") + MARKING,
         MARKING + "New Brunswick Seniors' Home Renovation Tax Credit\n",
