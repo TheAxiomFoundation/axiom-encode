@@ -37061,12 +37061,17 @@ _MARKED_CLAUSE_OPERATIONS = {
 # The words for an operation that neither `_formula_operation_kinds` nor the
 # table above reads. A clause with one of them gets no second reading: nothing
 # could tell `a + b` from "a reduced by b". The list is closed and prefers to
-# refuse, so it also takes "the reduced amount" and "over 52 weeks". Two words
-# often have another sense. "Less" counts except in "less than" and "less ...
-# than" (but "40 less than x" counts), "or less", "no less", "not less" and "if
-# less", and before a stop. "Over" counts except in "or over" and "and over". An
-# adjective that only names an amount ("total instalments", "average cost")
-# doesn't count.
+# refuse, so it also takes "the reduced amount" and "over 52 weeks". Words that
+# aren't on it leave the second reading open. Two words often have another
+# sense. "Less" counts except in "less than" and "less ... than" (but "40 less
+# than x" counts), "or less", "no less", "not less" and "if less", and before a
+# stop. "Over" counts except in "or over" and "and over". An adjective that only
+# names an amount ("total instalments", "average cost") doesn't count. A cap or a
+# floor counts ("must not be more than", "not less than"), because nothing could
+# tell a formula that leaves it out. The gaps after "take" and "extent" end at
+# the next such word, so a long text costs one pass. The last two lines take
+# signs that `_formula_operation_kinds` doesn't read: "Σ", the letter x after a
+# number ("40 x the levy"), and a minus sign without a space on both sides.
 _UNREAD_OPERATION = re.compile(
     r"""
     \b(?:
@@ -37074,45 +37079,81 @@ _UNREAD_OPERATION = re.compile(
     add(?:s|ed)? | addition\s+of | (?<!\badding\s)together
     | combin(?:e|es|ed|ing|ation\s+of) | total(?:s?\s+of|l?ed|l?ing)
     | aggregat(?:es?\s+of|ed|ing) | sums\s+of | summ(?:ed|ing|ation)
-    | increase[sd]? | uplift(?:s|ed)?
+    | increase[sd]? | uplift(?:s|ed)? | made\s+up\s+of | calculated\s+including
+    | total\b[^.;]{0,80}\bof(?=\s*—)
+    | total\s+amounts?\s+of\s[^.;:—]{0,60},\s[^.;:—]{0,60}\band
     # differences
-    | subtract(?:s|ed|ion)? | deduct(?:s|ed)? | deduction\s+(?:of|from)
-    | after\s+(?:\w+\s+){0,2}deductions?
+    | subtract(?:s|ed|ion)? | deduct(?:s|ed)? | deductions?\s+equal\s+to
+    | deduction\s+(?:\([^()]*\)\s+)?(?:of|from)
+    | after\s+(?:\w+\s+){0,2}(?:deduction|apportionment)s?
     | reduc(?:e|es|ed|tions?\s+(?:of|in|by|to)) | decreas(?:e|es|ed|ing)
     | (?<!\bor\s)(?<!\bno\s)(?<!\bnot\s)(?<!\bif\s)
       less\b(?!\s+(?:\w+\s+){0,3}than\b|\s*[.;:)])
-    | tak(?:e|es|en|ing)\b(?:[^.,;:\n]|[.,](?=\d))*\b(?:from|off|away)
-    | offset(?:s|ting)? | set\s+off | net\s+of | excluding | exclusive\s+of
+    | tak(?:e|es|en|ing)\b
+      (?:(?!\btak(?:e|es|en|ing)\b)(?:[^.,;:\n]|[.,](?=\d)))*
+      \b(?:from|off|away)
+    | offset(?:s|ting)? | set\s+off | net\s+of | exclud(?:es?|ing)
+    | exclusive\s+of | with\s+the\s+exception\s+of | withheld
+    | not\s+(?:including|included\s+in
+      |include\s+(?:the|an?|any)\s+(?:amount|value|change))
+    | remov(?:e[sd]?|ing) | eliminat(?:e[sd]?|ing)
     | difference(?!\s+between\b) | differences | differential | remainder
-    | excess\s+of | amounts?\s+by\s+which
-    | extent\b(?:[^.;\n]|\.(?=\d))*\b(?:exceed\w*|(?:more|less|greater)\s+than)
+    | excess\s+of | amounts?\b[^.;]{0,120}\bby\s+which | surplus\b[^.;]{0,60}\babove
+    | amounts?\s+of\s+(?:the|an|any|that)\s+(?:excess|deficiency|shortfall|surplus)
+    | extent\b(?:(?!\bextent\b)(?:[^.;\n]|\.(?=\d)))*
+      \b(?:exceed\w*|(?:more|less|greater)\s+than)
     # products
     | (?<!\ball\s)times\s+(?:the|that|this|its|their|any|each|an?|\d+)
     | double\s+(?:the|that|its|any) | doubl(?:ed|ing) | (?:treble|triple)[sd]?
     | (?:for|in\s+respect\s+of)\s+(?:each|every) | per(?!\s*cent)
-    | per\s*cent\s+of | percentages?\s+of | (?:fraction|proportion)s?\s+of
+    | per\s*cent\s+of | percentages?\s+of | percentage\s+basis
+    | (?:fraction|proportion)s?\s+(?:\([^()]*\)\s+)?of | portion\s+of\s+the\s+total
     | half\s+(?:the|that|this|its|an?)
-    | (?:third|quarter|(?:four|fif|six|seven|eigh|nin|ten|hundred)th)s?\s+of
+    | (?:third|quarter|(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf|hundred
+      |thousand|(?:thir|four|fif|six|seven|eigh|nine)teen
+      |(?:twen|thir|for|fif|six|seven|eigh|nine)tie)th
+      |(?:twen|thir|for|fif|six|seven|eigh|nine)ty[\s-](?:first|second)
+      )s?\s+(?:parts?\s+)?of
+    | (?:applying|(?:calculat|comput|determin)ed\s+(?:at|using|by\s+reference\s+to))
+      \s+(?:the|an?)\s+(?:[\w-]+\s+){0,6}rates?\b(?!\s+(?:\w+\s+){0,2}methods?\b)
+    | on\s+the\s+daily\s+balance | (?:dai|week|month|year)ly\s+rests
     | compound(?:ed|ing)
     # quotients
     | halv(?:e[sd]?|ing) | divides? | division | divisor | quotient | ratios?\s+of
     | (?<!\bor\s)(?<!\band\s)over
     | averag(?:es?\s+of|ed|ing) | pro[\s-]?rat(?:a|ed|ing)
-    | apportion(?:s|ed|ing)?
+    | apportion(?:s|ed|ing)? | basis\s+(?:of|for)\s+apportionment
+    | equally\s+(?:between|among(?:st)?)
+    | (?<!\baccrued\sat\sa\s)uniform\s+(?:\w+\s+)?rate
     # a change in either direction, and a choice of amounts
     | (?:abat|adjust|diminish|discount|lower|rais|scal)(?:e[sd]?|s|ing)?
-      \s+(?:\w+\s+){0,5}by
+      (?:\s+(?:\w+\s+){0,5}|(?:,|\s+(?:the|its|their|that)\b)[^.;]{0,80}\s)by
+    | absolute\s+value
     | \d+%?\s+(?:less|more|higher|lower|greater)\s+than
     | (?:less|great|low|high|small|larg)(?:er|est)\s+of | least\s+of | whichever
+    | (?:great|low|high|small|larg)est\s+\w+\s+is\s+taken
+    # a cap or a floor
+    | (?:can)?not\s+(?:to\s+)?exceed(?:ed|ing)?
+    | not?\s+(?:be\s+)?(?:more|less|greater|higher|lower)\s+than
+    | (?:must|may|shall|can)\s*not\b[^.;]{0,160}
+      \b(?:more|less|greater|higher|lower)\s+than
+    | limited\s+(?:to|by\s+the) | capped\s+at | (?:maximum|minimum)\s+of
+    | up\s+to\s+(?:\$|(?:an?|the)\s+(?:\w+\s+)?(?:maximum|limit))
+    | subject\s+to\s+(?:an?|the)\s+(?:\w+\s+){0,2}(?:maximum|minimum|limit|cap)
+    | at\s+(?:least|most)\s+(?:\$|(?:the|an)\s+(?:\w+\s+){0,3}amount)
+    | to\s+the\s+extent\s+of\s+(?:the|an)\s+amount
+    | (?:amount\s+is|treated\s+as(?:\s+if\s+it\s+were)?)\s+(?:zero|nil)
     )\b
+    | Σ | \d\s*x\s+(?=[\w(])
+    | (?<!\s)− | −(?!\s) | (?<!\d)–(?=\$?\.?\d) | (?<=[\s(])-(?=\$?\.?\d)
     """,
     re.IGNORECASE | re.VERBOSE,
 )
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
-    r"(?![\w./]|,\d|\s*(?:[-–−+*×÷%]|(?:per\s?cent|hundred|thousand|million|"
-    r"billion|plus|minus)\b))",
+    r"(?:\s+(?:hour|day|week|month|year|period|instalment)s?)?"
+    r"\s*(?:$|[:)]|,(?!\s*(?:\d|[-–−+*×÷]|(?:or|plus|minus)\b)))",
     re.IGNORECASE,
 )
 
@@ -37121,8 +37162,10 @@ def _numbers_divided_by(text: str) -> list[float] | None:
     """The N of each "dividing ... by N", or ``None`` where that isn't certain.
 
     N is taken only right after the first "by", and only when it can be read
-    whole: not from "by 1.5%". A number after a later "by" can belong to
-    another operation ("and reducing the result by 40").
+    whole. So the phrase must end after the number, or after a unit of time
+    ("by 52 weeks,"): "by 1.5%", "by 1 000", "by 2 and a half", "by 5 dozen" and
+    "by 31 March" give no N. A number after a later "by" can belong to another
+    operation ("and reducing the result by 40").
     """
 
     numbers = []
@@ -37158,9 +37201,10 @@ def _formula_clause_readings(
     - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
       operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
       asks for a division by 12;
-    - a clause gets no second reading when it states an operation in words that
-      aren't read (``_UNREAD_OPERATION``), or divides by a number that can't be
-      read for certain;
+    - a clause gets no second reading when it states an operation in one of the
+      ways that ``_UNREAD_OPERATION`` lists, or divides by a number that can't
+      be read for certain (an operation in other words that aren't read goes
+      unseen);
     - a rule gets no second reading when a stray number is used in it, before it
       or after it (``_rules_without_stray_numbers``).
     """
