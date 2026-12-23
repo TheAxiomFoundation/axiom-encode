@@ -1780,13 +1780,12 @@ def test_the_parallel_runner_refuses_a_runtime_that_lacks_an_encode_flag(
     runner.pins = {"engine_ref": "ref"}
     runner.root = tmp_path
     for name, text in helps.items():
-        monkeypatch.setattr(
-            parallel.subprocess,
-            "run",
-            lambda *a, _text=text, **k: types.SimpleNamespace(
-                returncode=0, stdout=_text, stderr=""
-            ),
-        )
+
+        @hides_environment
+        def run(command, _text=text, **kwargs):
+            return types.SimpleNamespace(returncode=0, stdout=_text, stderr="")
+
+        monkeypatch.setattr(parallel.subprocess, "run", run)
         if name == "full":
             runner.help_preflight()
         else:
