@@ -350,6 +350,7 @@ def test_the_words_around_the_paragraph(source, missing):
         ("for a pair, at the usual rate set out in Part 2", 0),
         ("for a pair without kites, at the rate", 0),
         ("for a referee, 40", 0),
+        ("for a pair, at the official rate", 0),
         ("in any other case, 40", 0),
         ("in  any  other  case,  40 ", 0),
         ("for  a  pair  without  kites,  at the rate", 0),
