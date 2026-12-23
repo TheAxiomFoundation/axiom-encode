@@ -793,31 +793,31 @@ yet.
 parent, at the maximum rate as if Income Test 3 applied", being a sole parent is
 the condition, and the words after "as if" describe the rate.
 `complete-source-unit:tests/exception-pair-missing` takes the "if" for a condition
-word all the same, so the clause needs its pair of cases. Two answers differ
-([`harness/as_if_witness.py`](../src/axiom_encode/harness/as_if_witness.py)):
+word all the same, so it asks for a pair about Income Test 3. In one form of
+paragraph it also takes a pair on the sole parent
+([`harness/as_if_witness.py`](../src/axiom_encode/harness/as_if_witness.py)). All of
+this must hold:
 
-- Beside a stated condition, a pair doesn't count when it switches an input that
-  only the words of the "as if" name. In "If the flyer is a pupil, the fee is set
-  as if the kite were tethered", a pair on the input `is_tethered` says nothing
-  about pupils.
-- In the one form "for a ..., at the ... rate in ... as if ... applied" (also "in
-  the case of a ..."), a pair on whom the result is for counts, when all of these
-  hold:
-  - Its paragraph says nothing else. Only a reference such as "in item 1(ba) or (c)
-    of Schedule 9", "to that rate" and "instead of Income Test 1" may be added. The
-    opening words of the list don't turn it round, as in "No benefit is payable—".
-  - The fact is named with the words for whom the result is, and no others:
-    `sole_parent`, `is_sole_parent`.
-  - The formula asks for the fact once, and alone: `if sole_parent:`.
-  - Every result that it gives then reads a name with all the words of "Income Test
-    3" in a row, such as `income_test_3_abatement_rate`, if need be through a rule
-    of the module. No other result does. So a module that gives the "as if" rate to
-    everybody but sole parents is refused.
+- The paragraph reads "for a ..., at the ... rate in ... as if ... applied" (or "in
+  the case of a ...") and says nothing else. Only a reference such as "in item 1(ba)
+  or (c) of Schedule 9 of the Act", "to that rate" and "instead of Income Test 1" may
+  be added. The clause has no other condition word, and its sentence names Income
+  Test 3 once. The opening words don't turn it round, as in "No benefit is payable—".
+- The fact is named with the words for whom the rate is, and no others:
+  `sole_parent`, `is_sole_parent`.
+- One rule asks for the fact alone (`if sole_parent:`), once and with nothing around
+  that `if`, in each of its versions.
+- Each result that it then gives reads a name with all the words of "Income Test 3"
+  in a row, such as `income_test_3_abatement_rate`, if need be through a rule of the
+  module, and no name of "Income Test 1". No other result reads a name of Income
+  Test 3. So a module that gives the "as if" rate to everybody but sole parents is
+  refused.
+- The rest of the module takes the rate from this rule. A rule that reads it gets
+  the fact and Income Test 3 in no other way. Every other amount that quotes the
+  sentence is read by this rule, reads it, or enters one result with it.
 
-Every other clause is read as before. The "as if" ends at a comma, semicolon or
-colon, at the end of the sentence or at the next condition word. "(if any)" inside
-it belongs to it. "Such as if" and "as well as if" name a case, so they count as
-conditions.
+Every pair that counted before still counts, and every other clause is read as
+before.
 
 What the check still can't judge:
 
@@ -825,17 +825,15 @@ What the check still can't judge:
   "The rate is worked out as if the person were single" asks for a pair, though
   no fact turns it on or off. A [reviewed reading](reviewed-readings.md) of the
   kind `hypothetical` can lift that demand.
-- A made-up input named after the "as if" words where no condition stands beside
-  them, and anywhere a rule of the module that is named after them. A pair on
-  either counts as before, also in a module that turns the result round.
-- A condition that this check can't read beside an "as if". It reads only the "as
-  if" of "except for a pupil, ... as if ..." (the same with "subject to" and
-  "notwithstanding"), and it mixes up the numbers of "as if section 5 applied if
-  the costs are more than $500". A pair on the pupil or the costs doesn't count
-  there, as before.
-- In the one form, what everybody else gets, and whether the formula asks for
-  something else before it asks for the fact. A name is trusted: a rate of Income
-  Test 1 that is named after Income Test 3 passes.
+- A made-up input named after the "as if" words. A pair on it counts as before, also
+  in a module that turns the result round, and also beside a stated condition.
+- In the one form: what everybody else gets, whether the rule asks for something else
+  first, and what a formula does with the rate that it reads. A name is trusted: a
+  rate of Income Test 1 that is named after Income Test 3 passes.
+
+Some right modules are refused there, as before. Examples are `if not sole_parent:`,
+a `match` on the fact, a sum around the `if`, and two rules that both ask for the
+fact, such as one for the base rate and one for the abatement rate.
 
 ## Counts of weeks
 
