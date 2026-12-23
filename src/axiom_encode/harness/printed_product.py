@@ -74,10 +74,11 @@ def _printed_product(clause: str) -> _Product | None:
     from . import source_completeness as sc
 
     # Brackets change nothing in a product, unless one follows a division.
-    if _DIVIDED_BRACKET.search(clause):
+    text = " ".join(re.sub(r"[()]", " ", clause).split())
+    # Without a full stop, a list can follow that takes something off the product.
+    if _DIVIDED_BRACKET.search(clause) or not text.endswith("."):
         return None
-    text = " ".join(re.sub(r"[()]", " ", clause).split()).removesuffix(".").rstrip()
-    head, *signed = _SIGN.split(text)
+    head, *signed = _SIGN.split(text[:-1].rstrip())
     result, *first = _IS.split(head)
     result = result[_PREFACE.match(result).end() :]
     if (

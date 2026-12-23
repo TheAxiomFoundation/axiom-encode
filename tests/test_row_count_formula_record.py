@@ -670,6 +670,12 @@ def test_a_clause_that_says_more_than_a_product_is_not_read(clause):
     assert not is_product(f"{clause.replace('@', PRODUCT)}.", PLAIN)
 
 
+def test_a_clause_without_a_full_stop_is_not_read():
+    """The clause of "... ÷ 365 (a) reduced by the offset" ends before the list."""
+    assert is_product(f"The share is ({PRODUCT}.)", PLAIN)
+    assert not is_product(f"The share is {PRODUCT}", PLAIN)
+
+
 @pytest.mark.parametrize(
     ("product", "formula"),
     [
