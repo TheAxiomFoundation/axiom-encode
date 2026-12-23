@@ -527,6 +527,7 @@ def tethered(fact, fees=(70, 40), **more):
             (70, 40),
         ),
         ("The fee is set as if it were tethered if the flyer is a pupil.", (70, 40)),
+        ("The fee is set as if rule 5 tethered it if the flyer is a pupil.", (70, 40)),
         ("The fee is set as if it were tethered when the flyer is a pupil.", (70, 40)),
         ("The fee is set as if it were tethered, unless it is a pupil's.", (40, 70)),
         ("The fee is set as if it were tethered except for a pupil.", (40, 70)),
@@ -547,11 +548,13 @@ def test_words_before_the_condition_name_no_fact():
     assert unpaired(source, *tethered("kite_is_tethered")) == 1
 
 
-def test_a_rule_named_after_the_condition_may_read_any_input():
-    rules, cases = tethered("flyer_is_pupil")
-    rules["flyer_is_pupil"] = "enrolled"
-    for given, results in cases:
-        given["enrolled"] = results["flyer_is_pupil"] = given.pop("flyer_is_pupil")
+@pytest.mark.parametrize("name", ["flyer_is_pupil", "treated_as_tethered"])
+def test_a_rule_of_the_module_may_have_either_name_and_read_any_input(name):
+    rules = {name: 'school == "primary"', **tethered(name)[0]}
+    cases = [
+        ({"school": school, **TETHERED}, {"kite_fee": fee, name: fee == 70})
+        for school, fee in (("primary", 70), ("none", 40))
+    ]
     assert unpaired(STATED.format("were"), rules, cases) == 0
 
 
@@ -569,30 +572,14 @@ def test_a_rule_named_after_the_condition_may_read_any_input():
         "Subject to the pupil discount, the fee is set as if it were tethered.",
         "Except for a pupil, the fee is set as if it were tethered.",
         "Notwithstanding the pupil discount, the fee is set as if it were tethered.",
+        # The check mixes up the two numbers, so a pair on the costs never counted.
+        "The fee is set as if clause 5 tethered it if the costs are more than $500.",
     ],
 )
 def test_clauses_with_no_condition_to_name_are_read_as_before(source):
     assert unpaired(source, *tethered("is_tethered")) == 0
     assert unpaired(source, *tethered("flyer_is_pupil")) == 1
     assert unpaired(source, *tethered("flyer_is_pupil", (40, 70))) == 1
-
-
-def test_a_rule_named_after_the_as_if_may_read_the_condition():
-    rules = {
-        "treated_as_tethered": 'pupil_status == "enrolled"',
-        "kite_fee": "if treated_as_tethered: tethered_rate\nelse: usual_rate",
-    }
-    cases = [
-        (
-            {"pupil_status": status, **TETHERED},
-            {"kite_fee": fee, "treated_as_tethered": fee == 70},
-        )
-        for status, fee in (("enrolled", 70), ("left", 40))
-    ]
-    assert unpaired(STATED.format("were"), rules, cases) == 0
-    made_up = {key: text.replace("pupil_", "tether_") for key, text in rules.items()}
-    cases = [({"tether_status": a.pop("pupil_status"), **a}, b) for a, b in cases]
-    assert unpaired(STATED.format("were"), made_up, cases) == 1
 
 
 @pytest.mark.parametrize(
@@ -620,6 +607,18 @@ def test_a_number_counts_when_the_condition_states_it(monkeypatch, source, refus
     formula = "if monthly_costs > flat_minimum: flat_amount\n          else: 0"
     checks = comparison._net_variant_checks(source, formula, cases, minimum=145)
     assert (comparison.PAIR in checks) is refused
+
+
+def test_a_number_before_the_as_if_changes_nothing():
+    source = "A fee of $40 is set as if tethered if the costs are more than $500."
+    citation = "us/regulation/99/9999/4"
+    assert unpaired(source, *tethered("is_tethered"), citation) == 1
+    rules = {"kite_fee": "if costs_total > 500: tethered_rate\nelse: usual_rate"}
+    cases = [
+        ({"costs_total": costs, **TETHERED}, {"kite_fee": fee})
+        for costs, fee in ((500, 40), (501, 70))
+    ]
+    assert unpaired(source, rules, cases, citation) == 0
 
 
 def test_the_number_must_be_the_one_that_the_pair_crosses():

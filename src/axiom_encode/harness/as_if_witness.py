@@ -5,7 +5,8 @@ parent is the condition, and the words after "as if" describe the rate. The chec
 paired cases takes the "if" for a condition word. Two of its answers change here:
 
 - Beside a stated condition ("If the flyer is a pupil, the fee is set as if the kite
-  were tethered"), a pair stops counting when only the "as if" names what it switches.
+  were tethered"), a pair stops counting when it switches an input that only the "as
+  if" names.
 - In the one form "for a ..., at the rate in ... as if ... applied", a pair on exactly
   that fact counts too, when the formula gives the "as if" result for the fact and only
   for it.
@@ -58,12 +59,13 @@ def _as_if_spans(text):
     return spans
 
 
-def _stated_condition(clause, spans):
-    """The check's reading of the clause from its first stated condition on.
+def _stated_condition(clause, spans, numbers):
+    """The clause from its first stated condition on, with the "as if" phrases blanked.
 
-    The "as if" phrases are blanked. A condition word that names nothing states no
-    condition: "(if any)", "if so", "if it is". In "except for a pupil, ... as if ...",
-    the check reads no more than the "as if", so no pair on a pupil could count.
+    A condition word that names nothing states no condition: "(if any)", "if so", "if it
+    is". There is none either where a pair on the condition never counted, since then no
+    pair could: the check reads only the "as if" of "except for a pupil, ... as if ...",
+    and it mixes up the numbers of "as if section 5 applied if costs are over $500".
     """
     read_from = len(clause) - len(sc._source_exception_condition_text(clause))
     text = clause
@@ -72,6 +74,7 @@ def _stated_condition(clause, spans):
     silent = (*spans, *sc._non_conditional_if_spans(clause))
     for cue in sc._source_exception_or_applicability_matches(clause):
         own = re.split(r"[,;:]", text[cue.end() :])[0].lower()
+        stated = text[cue.start() :]
         if (
             cue.start() >= read_from
             and not sc._inside_spans(cue.start(), silent)
@@ -79,30 +82,25 @@ def _stated_condition(clause, spans):
                 "_".join(sc._condition_content_words(own))
             )
         ):
-            return text[cue.start() :]
+            mixed = numbers(clause[read_from : cue.start()]) and numbers(stated)
+            return None if mixed else stated
     return None
 
 
-def _is_about(stated, witness, cases, numbers):
-    """The condition names what the pair switches, or states a number that it crosses."""
-    pair = [
-        case.get("input") or {}
-        for case in cases
-        if id(case) in witness.case_pair_identity
-    ]
-    # The formula may ask for a rule of the module that reads the switched input.
-    names = {witness.selector_name} | {
-        str(key).rsplit("#", 1)[-1].rsplit(".", 1)[-1]
-        for facts in pair
-        for key, value in facts.items()
-        if any(other.get(key) != value for other in pair)
-    }
+def _is_about(stated, witness, rules, numbers):
+    """The condition names what the pair switches, or states a number that it crosses.
+
+    A rule of the module that is named after the "as if" reads other facts, so a pair
+    that switches it counts as before.
+    """
     crossed = sorted(witness.numeric_transition or ())
-    return any(
-        sc._source_exception_selector_is_relevant(stated, name) for name in names
-    ) or any(
-        crossed and crossed[0] <= number.value <= crossed[1]
-        for number in numbers(stated)
+    return (
+        witness.selector_name in rules
+        or sc._source_exception_selector_is_relevant(stated, witness.selector_name)
+        or any(
+            crossed and crossed[0] <= number.value <= crossed[1]
+            for number in numbers(stated)
+        )
     )
 
 
@@ -194,12 +192,10 @@ def reread(text, found, candidates, *, rules, asserted, numbers):
     spans = _as_if_spans(clause)
     if not spans:
         return found
-    stated = _stated_condition(clause, spans)
+    stated = _stated_condition(clause, spans, numbers)
     if stated is not None:
         return {
-            witness
-            for witness in found
-            if _is_about(stated, witness, asserted.get(witness.rule_name, ()), numbers)
+            witness for witness in found if _is_about(stated, witness, rules, numbers)
         }
     result = _result_for(clause)
     if result is None:
