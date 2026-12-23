@@ -37242,9 +37242,9 @@ _MARKED_CLAUSE_OPERATIONS = {
     "add": re.compile(r"\b(?:adding|increasing)\b", re.IGNORECASE),
 }
 # The words for an operation that neither `_formula_operation_kinds` nor the
-# table above reads. Except for the two NZ shapes below, refuse a second
-# reading for these words. Nothing could tell `a + b` from "a reduced by b".
-# The list also takes "the reduced amount" and "over 52 weeks". Words that
+# table above reads. A clause with one of them gets no second reading: nothing
+# could tell `a + b` from "a reduced by b". The list is closed and prefers to
+# refuse, so it also takes "the reduced amount" and "over 52 weeks". Words that
 # aren't on it leave the second reading open. Two words often have another
 # sense. "Less" counts except in "less than" and "less ... than" (but "40 less
 # than x" counts), "or less" (but "80% or less of x" counts), "no less", "not
@@ -37366,179 +37366,6 @@ def _numbers_divided_by(text: str) -> list[float] | None:
     return numbers
 
 
-# Match the printed reduction and then verify that every label number
-# was actually discharged by a publisher mark or the citation parser.
-_NZ_CENTS_PER_DOLLAR = r"(?P<cents>[1-9]\d?) cents for every \$(?P<unit>1) of"
-_NZ_REDUCTION = re.compile(
-    r"\s*(?:\d+\s+)?(?:Income Test \d+ means (?:that )?)?"
-    r"the (?:(?:kite )?levy|applicable rate of benefit) "
-    r"(?:is(?: reduced by| calculated as the amount reduced by)?|must be reduced by) "
-    + _NZ_CENTS_PER_DOLLAR
-    + r" (?:the )?(?:total )?income"
-    r"(?: of the beneficiary(?: and the beneficiary[’']s spouse or partner)?)?"
-    r" that is more than(?:,?—\s*(?:\([a-z]\)\s*)?| )\$(?P<threshold>\d+(?:\.\d+)?)"
-    r"(?: a (?:day|week|month|year))?"
-    r"(?: under clause \d+ of Part \d+ of Schedule \d+)?\.?\s*",
-    re.I,
-)
-_NZ_QUARTER = re.compile(
-    r"\s*the (?:kite )?levy is (?:calculated as an amount equal to |equal to )?"
-    r"quarter of (?:the )?(?:total )?income"
-    r"(?: up to a maximum amount of \$(?P<cap>\d+(?:\.\d+)?))?\.?\s*",
-    re.I,
-)
-
-
-def _nz_zero_floor(value: ast.expr, environment: dict[str, Any]) -> ast.expr | None:
-    if (
-        isinstance(value, ast.Call)
-        and isinstance(value.func, ast.Name)
-        and value.func.id == "max"
-        and len(value.args) == 2
-        and not value.keywords
-    ):
-        left, right = value.args
-        for zero, amount in ((left, right), (right, left)):
-            if _known_numeric_formula_value(zero, environment) == 0:
-                return amount
-    return None
-
-
-def _nz_guard_selector(
-    trace: tuple[_FormulaTraceStep, ...], rule_formula: str
-) -> str | None:
-    """Require one local guard and a literal zero on the unused path."""
-    node = _first_formula_branch_node(rule_formula)
-    if not (
-        node
-        and node.kind == "if"
-        and node.start == 0
-        and node.end == len(rule_formula)
-        and len(node.selectors) == 1
-        and len(node.choices) == 2
-        and node.choices[1].strip() == "0"
-        and trace == (_FormulaTraceStep("if", node.selectors, 0),)
-    ):
-        return None
-    return node.selectors[0]
-
-
-def _nz_above_threshold(
-    selector: str | None, name: str, threshold: Decimal, environment: dict[str, Any]
-) -> bool:
-    if selector is None:
-        return False
-    test = _parse_formula_expression(selector)
-    if not isinstance(test, ast.Compare) or len(test.ops) != 1:
-        return False
-    subject, bound = test.left, test.comparators[0]
-    if isinstance(test.ops[0], (ast.Lt, ast.LtE)):
-        subject, bound = bound, subject
-    elif not isinstance(test.ops[0], (ast.Gt, ast.GtE)):
-        return False
-    return (
-        isinstance(subject, ast.Name)
-        and subject.id == name
-        and _rulespec_runtime_decimal(_known_numeric_formula_value(bound, environment))
-        == threshold
-    )
-
-
-def _nz_rate_times_excess(
-    printed: str,
-    text: str,
-    formula: str,
-    environment: dict[str, Any],
-    trace: tuple[_FormulaTraceStep, ...],
-    rule_formula: str,
-) -> re.Match[str] | None:
-    """Match a complete reduction clause and check its rate, threshold and floor."""
-    rate = _NZ_REDUCTION.fullmatch(printed)
-    if not rate or re.search(
-        r"\d", text[: rate.start("cents")] + text[rate.end("threshold") :]
-    ):
-        return None
-    selector = None
-    if trace or rule_formula:
-        selector = _nz_guard_selector(trace, rule_formula)
-        if selector is None:
-            return None
-    threshold = Decimal(rate["threshold"])
-    value = _parse_formula_expression(formula)
-    if value is None:
-        return None
-    floored = _nz_zero_floor(value, environment)
-    product = floored or value
-    if not isinstance(product, ast.BinOp) or not isinstance(product.op, ast.Mult):
-        return None
-    for factor, amount in (
-        (product.left, product.right),
-        (product.right, product.left),
-    ):
-        clamped = _nz_zero_floor(amount, environment)
-        excess = clamped or amount
-        if (
-            isinstance(excess, ast.BinOp)
-            and isinstance(excess.op, ast.Sub)
-            and isinstance(excess.left, ast.Name)
-            and excess.left.id not in environment
-            and _rulespec_runtime_decimal(
-                _known_numeric_formula_value(excess.right, environment)
-            )
-            == threshold
-            and _rulespec_runtime_decimal(
-                _known_numeric_formula_value(factor, environment)
-            )
-            == Decimal(rate["cents"]) / 100
-            and (
-                floored
-                or clamped
-                or _nz_above_threshold(selector, excess.left.id, threshold, environment)
-            )
-        ):
-            return rate
-    return None
-
-
-def _nz_reads_quarter(
-    text: str,
-    formula: str,
-    environment: dict[str, Any],
-) -> bool:
-    """Match a quarter of income and require the printed cap, if any."""
-    quarter = _NZ_QUARTER.fullmatch(text)
-    if not quarter:
-        return False
-    value = _parse_formula_expression(formula)
-    if cap := quarter["cap"]:
-        if not (
-            isinstance(value, ast.Call)
-            and isinstance(value.func, ast.Name)
-            and value.func.id == "min"
-            and len(value.args) == 2
-            and not value.keywords
-            and _rulespec_runtime_decimal(
-                _known_numeric_formula_value(value.args[1], environment)
-            )
-            == Decimal(cap)
-        ):
-            return False
-        value = value.args[0]
-    return (
-        isinstance(value, ast.BinOp)
-        and isinstance(value.op, ast.Mult)
-        and any(
-            isinstance(base, ast.Name)
-            and base.id not in environment
-            and _rulespec_runtime_decimal(
-                _known_numeric_formula_value(factor, environment)
-            )
-            == Decimal("0.25")
-            for base, factor in ((value.left, value.right), (value.right, value.left))
-        )
-    )
-
-
 def _nz_formula_labels(part: str, path: str) -> set[tuple[int, int]]:
     spans = set(_nz_numeric_recall_discharge_spans(part, corpus_citation_path=path))
     spans.difference_update(
@@ -37593,25 +37420,34 @@ def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
     *,
-    allow_verified_operations: bool = False,
     path: str = "",
-    trace: tuple[_FormulaTraceStep, ...] = (),
-    rule_formula: str = "",
-    extract: NumericOccurrenceExtractor | None = None,
     rule_name: str,
     formula: str,
     environment: dict[str, Any],
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
-    """Try the printed clause first, then guard every removal of a label.
+    """Read a formula clause as printed, then without its labels.
 
-    Defined names, textual citations and publisher numbers require a rule
-    without stray numbers, matching operations and the named divisors.
-    Callers opting into verified operations may also omit the $1 unit
-    for a floored cents-per-dollar reduction or recognise a quarter
-    (with or without a cap) for the specific wording and shapes above.
-    The base name is unchecked. Other clauses may still contain an
-    operation expressed in words the checker does not recognise.
+    The number of a subsection, and a number inside a reference to another
+    section, is no operand, so a formula need not use it. Nor is the number in a
+    New Zealand defined name ("Income Test 4 means"). Each reading comes
+    with the operations the formula must perform (``None``: those its text
+    states). The clause as printed comes first, so a formula that satisfied it
+    still does. The second reading exists only where a publisher's mark in the
+    clause holds a digit, or where a New Zealand clause prints such a name or
+    reference (``_nz_textual_labels``), and it is stricter in three ways, because
+    the printed label no longer stops a wrong formula by accident:
+
+    - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
+      operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
+      asks for a division by 12;
+    - a clause gets no second reading when it states an operation in one of the
+      ways that ``_UNREAD_OPERATION`` lists, or divides by a number that can't
+      be read for certain (an operation in other words that aren't read goes
+      unseen);
+    - a rule gets no second reading when a stray number is used in it, before it
+      or after it (``_rules_without_stray_numbers``).
     """
+
     yield branch, operation_kinds
     marks = branch.publisher_spans
     if rule_name not in branch.rules_without_stray_numbers:
@@ -37629,14 +37465,7 @@ def _formula_clause_readings(
             )
         ]
     labels = _nz_textual_labels(branch, path) if path.startswith("nz/") else set()
-    if (
-        not numbered_marks
-        and not labels
-        and not (
-            path.startswith("nz/")
-            and re.search(_NZ_CENTS_PER_DOLLAR, branch.computation_text, re.I)
-        )
-    ):
+    if not numbered_marks and not labels:
         return
 
     def unmarked(start: int, end: int, text: str) -> str:
@@ -37662,22 +37491,14 @@ def _formula_clause_readings(
     if labels:
         reading = _nz_mask_operands(reading, labels)
     text = reading.computation_text
-    if _UNREAD_OPERATION.search(text):
-        if not allow_verified_operations or extract is None:
-            return
-        if rate := _nz_rate_times_excess(
-            branch.computation_text, text, formula, environment, trace, rule_formula
-        ):
-            unit = rate.span("unit")
-            if any(o.value == 1 and (o.start, o.end) != unit for o in extract(text)):
-                return
-            reading = _nz_mask_operands(reading, {rate.span("cents"), unit})
-        elif not _nz_reads_quarter(text, formula, environment):
-            return
     divisors = _numbers_divided_by(text)
-    if divisors is None or not all(
-        _formula_has_numeric_divisor(formula, environment, divisor)
-        for divisor in divisors
+    if (
+        _UNREAD_OPERATION.search(text)
+        or divisors is None
+        or not all(
+            _formula_has_numeric_divisor(formula, environment, divisor)
+            for divisor in divisors
+        )
     ):
         return
     if stated := {
@@ -37929,20 +37750,9 @@ def _formula_execution_is_source_branch_witness(
                 branch,
                 printed_kinds if printed_kinds is not None else replacement_kinds,
                 rule_name=str(rule.get("name") or "").strip(),
-                # A joined trace cannot show which rule guarded a subtraction.
-                allow_verified_operations=binding_execution is execution
-                or not binding_execution.trace,
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
                 path=corpus_citation_path or "",
-                trace=execution.trace[: execution.unproven_trace_start],
-                rule_formula=(
-                    (_rule_formula_text_for_case(rule, case) or "").strip()
-                    if execution.trace
-                    and (corpus_citation_path or "").startswith("nz/")
-                    else ""
-                ),
-                extract=extract_numeric_occurrences,
             )
         )
 
