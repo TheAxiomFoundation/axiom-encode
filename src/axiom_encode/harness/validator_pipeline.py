@@ -42493,6 +42493,10 @@ class ValidatorPipeline:
             execution_file = (
                 execution_capture.snapshot_root / execution_capture.root_relative
             )
+            # An engine error names the copied file; its folder is a random one.
+            self._register_validation_temporary_root(
+                execution_capture.snapshot_root.parent
+            )
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))

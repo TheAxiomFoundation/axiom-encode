@@ -1,9 +1,10 @@
 """A named engine commit gives the candidate checks the engine's own answers.
 
-The module here is made up: it adds an amount that a second module computes and
-an amount from the household. The second amount is only known when the engine
-runs, so the check that a test case works the printed sum needs the engine's
-record. With a named commit the module passes; without one it is refused.
+The module here is made up. Its line 2 holds an amount that a second module
+works out from an input, and its line 3 adds an amount from the household. What
+line 2 holds is only known when the engine runs, so the check that a test case
+works the printed sum needs the engine's record. With a named commit the module
+passes; without one it is refused.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import json
 import subprocess
 import sys
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -27,6 +29,7 @@ from axiom_encode.harness.admission_cli import (
     run_admission_score,
 )
 from axiom_encode.toolchain import load_rulespec_local_corpus_release
+from tests.real_engine import binding_receipt
 from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
@@ -34,10 +37,13 @@ from tests.release_object_fixtures import (
 
 CITATION = "ca/policy/test/consumer"
 MODULE = "policies/test/consumer.yaml"
-BODY = "Add: reported + local_amount."
-PROVIDER_BODY = "Reported amount is 5 CAD."
+LINE_2 = "Line 2: enter reported."
+LINE_3 = "Line 3: Line 2 plus local_amount."
+BODY = f"{LINE_2} {LINE_3}"
+PROVIDER_CITATION = "ca/policy/test/provider"
+PROVIDER_BODY = "Reported amount: enter the gross amount."
 RELEASE = "engine-ref-test"
-FORMULA_CHECK = "source-stated formula"
+FORMULA_CHECK = "Companion tests do not demonstrate formula branch"
 OTHER_COMMIT = "b" * 40
 
 
@@ -59,13 +65,18 @@ def git(root, *arguments):
     ).stdout.strip()
 
 
-def module_text(citation, body, name, formula, **extra):
-    """One made-up module with one yearly money rule."""
-    atom = {
-        "path": "versions[0].formula",
-        "kind": "formula",
-        "source": {"corpus_citation_path": citation, "excerpt": body},
+def money(name):
+    return {
+        "name": name,
+        "entity": "Person",
+        "period": "Year",
+        "dtype": "Money",
+        "unit": "CAD",
     }
+
+
+def module_text(citation, body, rules, inputs, **extra):
+    """A made-up module of yearly money rules: (name, formula, printed line)."""
     payload = {
         "format": "rulespec/v1",
         "module": {
@@ -76,15 +87,12 @@ def module_text(citation, body, name, formula, **extra):
         },
         "units": [{"name": "CAD", "kind": "currency", "minor_units": 2}],
         **extra,
+        "inputs": [money(name) for name in inputs],
         "rules": [
             {
-                "name": name,
+                **money(name),
                 "kind": "derived",
-                "entity": "Person",
-                "period": "Year",
-                "dtype": "Money",
-                "unit": "CAD",
-                "source": body,
+                "source": line,
                 "versions": [
                     {
                         "effective_from": "2031-01-01",
@@ -92,41 +100,49 @@ def module_text(citation, body, name, formula, **extra):
                         "formula": formula,
                     }
                 ],
-                "metadata": {"proof": {"atoms": [atom]}},
+                "metadata": {
+                    "proof": {
+                        "atoms": [
+                            {
+                                "path": "versions[0].formula",
+                                "kind": "formula",
+                                "source": {
+                                    "corpus_citation_path": citation,
+                                    "excerpt": line,
+                                },
+                            }
+                        ]
+                    }
+                },
             }
+            for name, formula, line in rules
         ],
     }
     return yaml.safe_dump(payload, sort_keys=False)
 
 
 PROVIDER = module_text(
-    "ca/policy/test/provider",
-    PROVIDER_BODY,
-    "reported",
-    "5",
+    PROVIDER_CITATION, PROVIDER_BODY, [("reported", "gross", PROVIDER_BODY)], ["gross"]
 )
+SUM = "line_2 + local_amount"
 
 
-def consumer(formula="reported + local_amount"):
-    return module_text(
-        CITATION,
-        BODY,
-        "out",
-        formula,
-        imports=["ca:policies/test/provider#reported"],
-        inputs=[
-            {
-                "name": "local_amount",
-                "entity": "Person",
-                "period": "Year",
-                "dtype": "Money",
-                "unit": "CAD",
-            }
-        ],
-    )
+def consumer(out=SUM, line_2="reported", *, imported=True):
+    """The module; with ``imported`` false the household enters ``reported``."""
+    rules = [("line_2", line_2, LINE_2), ("out", out, LINE_3)]
+    if imported:
+        return module_text(
+            CITATION,
+            BODY,
+            rules,
+            ["local_amount"],
+            imports=["ca:policies/test/provider#reported"],
+        )
+    return module_text(CITATION, BODY, rules, ["reported", "local_amount"])
 
 
-def companion(expected=12):
+def companion(out=12, line_2=5, *, imported=True):
+    amount = "provider#input.gross" if imported else "consumer#input.reported"
     return yaml.safe_dump(
         [
             {
@@ -136,17 +152,22 @@ def companion(expected=12):
                     "start": "2031-01-01",
                     "end": "2031-12-31",
                 },
-                "input": {"ca:policies/test/consumer#input.local_amount": 7},
-                "output": {"ca:policies/test/consumer#out": expected},
+                "input": {
+                    f"ca:policies/test/{amount}": 5,
+                    "ca:policies/test/consumer#input.local_amount": 7,
+                },
+                "output": {
+                    "ca:policies/test/consumer#line_2": line_2,
+                    "ca:policies/test/consumer#out": out,
+                },
             }
         ],
         sort_keys=False,
     )
 
 
-@pytest.fixture
-def world(tmp_path):
-    """A signed test corpus, a law checkout and a candidate beside them."""
+def make_world(tmp_path, bodies, name="consumer.yaml"):
+    """A signed test corpus, a law checkout and a place for a candidate."""
     tmp_path = tmp_path.resolve()
     corpus = tmp_path / "axiom-corpus"
     provisions = corpus / f"data/corpus/provisions/ca/policy/{RELEASE}.jsonl"
@@ -163,14 +184,11 @@ def world(tmp_path):
                     "version": RELEASE,
                     "source_path": f"sources/ca/policy/{RELEASE}/fixture-source.txt",
                     "source_as_of": "2031-01-01",
-                    "expression_date": "2031-01-01",
+                    "expression_date": "2025-01-01",
                 }
             )
             + "\n"
-            for citation, body in (
-                (CITATION, BODY),
-                ("ca/policy/test/provider", PROVIDER_BODY),
-            )
+            for citation, body in bodies.items()
         )
     )
     release_sha256 = write_test_release_object(
@@ -193,20 +211,27 @@ def world(tmp_path):
     git(checkout, "init", "-q")
     git(checkout, "add", ".")
     git(checkout, "commit", "-qm", "law")
-    candidate = tmp_path / "generated/consumer.yaml"
+    candidate = tmp_path / "generated" / name
     candidate.parent.mkdir()
-    candidate.write_text(consumer())
-    candidate.with_name("consumer.test.yaml").write_text(companion())
     return SimpleNamespace(
         root=tmp_path, corpus=corpus, checkout=checkout, candidate=candidate
     )
+
+
+@pytest.fixture
+def world(tmp_path):
+    """The made-up module and its test as a candidate beside the law checkout."""
+    world = make_world(tmp_path, {CITATION: BODY, PROVIDER_CITATION: PROVIDER_BODY})
+    world.candidate.write_text(consumer())
+    world.candidate.with_name("consumer.test.yaml").write_text(companion())
+    return world
 
 
 def head(engine_root):
     return git(engine_root, "rev-parse", "HEAD")
 
 
-def score(world, engine_root, ref, capsys):
+def score(world, engine_root, ref, capsys, citation=CITATION):
     """Run ``admission-score``; return its status, its JSON and its last line."""
     parser = argparse.ArgumentParser()
     register_admission_score_parser(parser.add_subparsers())
@@ -214,7 +239,7 @@ def score(world, engine_root, ref, capsys):
         "admission-score",
         str(world.candidate),
         "--citation",
-        CITATION,
+        citation,
         "--backend",
         "codex",
         "--policy-repo",
@@ -236,16 +261,21 @@ def score(world, engine_root, ref, capsys):
 # --- The candidate check, with the real engine --------------------------------
 
 
+@pytest.fixture
+def engine_commit(real_engine):
+    """The commit that the real engine's receipt names."""
+    return binding_receipt(real_engine)["engine_commit"]
+
+
 def test_a_candidate_that_needs_the_record_passes_with_a_named_engine_only(
-    world, real_engine, capsys
+    world, real_engine, engine_commit, capsys
 ):
-    ref = head(real_engine.root)
-    status, result, said = score(world, real_engine.root, ref, capsys)
+    status, result, said = score(world, real_engine.root, engine_commit, capsys)
     assert status == 0, result["issues"]
     assert result["admitted"] is True and result["issues"] == []
-    assert result["identity"]["engine"]["declared_ref"] == ref
+    assert result["identity"]["engine"]["declared_ref"] == engine_commit
     assert result["engine_record"] == {
-        "engine_ref": ref,
+        "engine_ref": engine_commit,
         "cases_with_record": 1,
         "reason": None,
     }
@@ -266,56 +296,107 @@ def test_a_candidate_that_needs_the_record_passes_with_a_named_engine_only(
 
 
 @pytest.mark.parametrize(
-    "formula, expected, recorded",
+    "module, outputs, recorded",
     [
         # Works out, but is not the printed sum.
-        ("reported - local_amount", -2, 1),
-        ("reported + local_amount + 1", 13, 1),
-        ("local_amount + 5", 12, 0),
+        ({"out": "line_2 - local_amount"}, {"out": -2}, 1),
+        ({"out": "line_2 * local_amount"}, {"out": 35}, 1),
         # The test expects what the engine does not compute.
-        ("reported + local_amount", 13, 0),
-        # Does not compile.
-        ("reported + missing_amount", 12, 0),
+        ({}, {"out": 13}, 0),
+        ({}, {"line_2": 6}, 0),
+        # Does not run, does not compile.
+        ({"out": "line_2 + missing_amount"}, {}, 0),
+        ({"out": SUM + " + unknown_function(line_2)"}, {}, 0),
     ],
 )
 def test_a_wrong_candidate_is_refused_with_a_named_engine_too(
-    world, real_engine, capsys, formula, expected, recorded
+    world, real_engine, engine_commit, capsys, module, outputs, recorded
 ):
-    world.candidate.write_text(consumer(formula))
-    world.candidate.with_name("consumer.test.yaml").write_text(companion(expected))
-    status, result, _said = score(
-        world, real_engine.root, head(real_engine.root), capsys
-    )
+    world.candidate.write_text(consumer(**module))
+    world.candidate.with_name("consumer.test.yaml").write_text(companion(**outputs))
+    status, result, _said = score(world, real_engine.root, engine_commit, capsys)
     assert status == 1 and result["admitted"] is False
     assert result["failure_kind"] == "candidate" and result["issues"]
     assert result["engine_record"]["cases_with_record"] == recorded
     assert (result["engine_record"]["reason"] is None) is (recorded == 1)
+    # The JSON names no temporary folder, so two runs print the same.
+    assert "axiom-execution-snapshot" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    "module, outputs, admitted",
+    [
+        ({}, {}, True),
+        ({"out": "line_2 - local_amount"}, {"out": -2}, False),
+        # The formula check asks for the printed operation. It does not see a
+        # term that the source does not print, with or without an import.
+        ({"out": SUM + " + 1"}, {"out": 13}, True),
+        ({"out": SUM + " + local_amount"}, {"out": 19}, True),
+        ({"line_2": "reported - local_amount"}, {"line_2": -2, "out": 5}, True),
+    ],
+)
+def test_a_record_gives_the_verdict_of_a_module_whose_household_enters_the_amount(
+    world, real_engine, engine_commit, capsys, module, outputs, admitted
+):
+    test_file = world.candidate.with_name("consumer.test.yaml")
+
+    def scored(named, imported):
+        world.candidate.write_text(consumer(**module, imported=imported))
+        test_file.write_text(companion(**outputs, imported=imported))
+        status, result, _said = score(world, real_engine.root, named, capsys)
+        return status, result["issues"]
+
+    recorded = scored(engine_commit, True)
+    assert recorded == scored(None, False)
+    assert recorded[0] == (0 if admitted else 1)
+    # Without the record each of them is refused.
+    assert scored(None, True)[0] == 1
 
 
 def test_a_case_without_a_record_beside_one_with_a_record_is_counted(
-    world, real_engine, capsys
+    world, real_engine, engine_commit, capsys
 ):
     # The second case asks for two rows; only the first has a record.
     test_file = world.candidate.with_name("consumer.test.yaml")
     cases = yaml.safe_load(test_file.read_text())
-    amount = "ca:policies/test/consumer#input.local_amount"
+    gross, amount = cases[0]["input"]
     cases.append(
         {
             "name": "two_rows",
             "period": cases[0]["period"],
-            "tables": {"Person": [{amount: 1}, {amount: 2}]},
+            "tables": {"Person": [{gross: 5, amount: 1}, {gross: 6, amount: 2}]},
             "input": {},
-            "output": {"ca:policies/test/consumer#out": [6, 7]},
+            "output": dict(zip(cases[0]["output"], ([5, 6], [6, 8]), strict=True)),
         }
     )
     test_file.write_text(yaml.safe_dump(cases, sort_keys=False))
-    status, result, said = score(
-        world, real_engine.root, head(real_engine.root), capsys
-    )
+    status, result, said = score(world, real_engine.root, engine_commit, capsys)
     assert status == 0, result["issues"]
     assert result["engine_record"]["cases_with_record"] == 1
     assert result["engine_record"]["reason"].startswith("cases without one: 1; ")
     assert "engine record: 1 (cases without one: 1; " in said[0]
+
+
+def test_a_printed_form_that_needs_the_record_passes_with_a_named_engine_only(
+    tmp_path, real_engine, engine_commit, capsys
+):
+    """The captured NL479 credits of tests/test_bound_form_real_engine.py."""
+    from tests.test_bound_form_real_engine import CITATION, FIXTURE, ROOT
+
+    form = json.loads(FIXTURE.read_text())
+    world = make_world(tmp_path, {CITATION: form["source"]}, name=Path(ROOT).name)
+    world.candidate.write_text(form["content"])
+    world.candidate.with_suffix(".test.yaml").write_text(
+        yaml.safe_dump(form["cases"], sort_keys=False)
+    )
+    status, result, _said = score(
+        world, real_engine.root, engine_commit, capsys, CITATION
+    )
+    assert status == 0, result["issues"]
+    assert result["engine_record"]["cases_with_record"] == len(form["cases"]) == 13
+    status, result, _said = score(world, real_engine.root, None, capsys, CITATION)
+    assert status == 1
+    assert sum(FORMULA_CHECK in issue for issue in result["issues"]) == 4
 
 
 # --- An engine that is not the named one --------------------------------------
@@ -434,7 +515,7 @@ def promote(world, engine_root, ref):
 
 
 def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engine_only(
-    world, real_engine, monkeypatch, capsys
+    world, real_engine, engine_commit, monkeypatch, capsys
 ):
     from axiom_encode.toolchain import local_corpus_release_verification
 
@@ -450,10 +531,11 @@ def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engin
         )
 
     monkeypatch.setattr(cli, "_record_successful_apply_validation", record)
-    ref = head(real_engine.root)
     with local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY):
-        _attestation, executed, _source = promote(world, real_engine.root, ref)
-        assert executed == {"schema": "test"} and recorded == [ref]
+        _attestation, executed, _source = promote(
+            world, real_engine.root, engine_commit
+        )
+        assert executed == {"schema": "test"} and recorded == [engine_commit]
         assert capsys.readouterr().err.splitlines()[-1] == (
             f"ca/{MODULE}: test cases with an engine record: 1"
         )
@@ -469,12 +551,12 @@ def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engin
         )
 
         # With one, the refusal says whether the cases had a record.
-        world.candidate.write_text(consumer("reported - local_amount"))
+        world.candidate.write_text(consumer("line_2 - local_amount"))
         world.candidate.with_name("consumer.test.yaml").write_text(companion(-2))
         with pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused:
-            promote(world, real_engine.root, ref)
+            promote(world, real_engine.root, engine_commit)
         assert str(refused.value).endswith("; test cases with an engine record: 1")
-    assert recorded == [ref]
+    assert recorded == [engine_commit]
 
 
 class _Seen(Exception):
@@ -521,10 +603,17 @@ def test_the_promotion_command_hands_the_named_engine_to_the_check(
 def test_the_replacement_promotion_hands_the_named_engine_to_the_check(
     tmp_path, monkeypatch
 ):
+    from axiom_encode import reviewed_replacement_universe as universe
     from tests.test_reviewed_replacement_promotion import Writer
 
     run = Writer(tmp_path, "v1-manual")
     run.args.axiom_rules_engine_ref = "c" * 40
+    # The whole-tree validation comes first; it has its own tests.
+    run.tools = object()
+    monkeypatch.setattr(
+        universe, "validate_replacement", lambda *_a, **_k: {"passed": True}
+    )
+    monkeypatch.setattr(universe, "binding_field", lambda *_a, **_k: {})
     seen = []
     monkeypatch.setattr(cli, "_validate_reviewed_candidate_unit", _stop(seen))
     with pytest.raises(_Seen):

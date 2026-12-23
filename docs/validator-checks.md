@@ -968,15 +968,14 @@ Some checks need to know what the engine worked out inside a test case, such as
 the amount that an imported rule gave or each step of a printed form. They read
 the engine's own explain trace of that case, its *engine record*
 ([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
-A module whose sum adds an imported amount to a household amount passes with a
-record and is refused without one, because no other evidence shows the imported
-amount.
+For example, line 2 holds an amount that another module works out from an input,
+and line 3 is printed as "Line 2 plus line 1". A test case of this module shows
+the printed sum only with a record, because nothing else shows what line 2 held.
 
-The checks get a record only when the engine commit is named.
-`--axiom-rules-engine-ref` names it for `encode`, `validate`, `admission-score`
-and `promote-reviewed-candidate`. A policy repository can also declare it as
-`axiom_rules_engine_ref` in `.axiom/toolchain.toml`; the option takes precedence.
-An eval suite names no commit when it scores a candidate.
+The checks get a record only when the engine commit is named:
+`--axiom-rules-engine-ref` on `encode`, `validate`, `admission-score` and
+`promote-reviewed-candidate`. An eval suite names no commit when it scores a
+candidate, and neither does the signing workflow when it promotes one.
 
 `admission-score` and `promote-reviewed-candidate` accept only the engine that
 was named:
@@ -1006,8 +1005,13 @@ A named commit does not always give a record. There is none when:
 
 A test case that asks only for parameters or for table rows has none either.
 
-A record only adds evidence. A wrong formula is refused with a record too, for
-example a subtraction where the source prints a sum.
+A record supplies a missing amount and nothing else. With it, the module above
+gets the findings that it would get if it imported nothing and the household
+entered line 2. So a subtraction where the source prints a sum is refused, and
+so is a test that expects what the engine does not compute. What the formula
+check does not see without an import, it does not see with a record either: a
+term that the source does not print, such as an extra `+ 1`, passes. Without a
+record such a module is refused, but so is the right one.
 
 ## Keys the rules engine does not read
 
