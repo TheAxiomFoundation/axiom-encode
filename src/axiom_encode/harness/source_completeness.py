@@ -31558,6 +31558,38 @@ _NON_NUMERIC_INPUT_DTYPES = frozenset(
 )
 
 
+_ZERO_FLOOR = re.compile(r"\bnot\s+(?:be\s+)?(?:below|less\s+than)\s+zero\b", re.I)
+_ZERO_FLOOR_HINT = (
+    " This check reads a floor of zero from a comparison, not from `max`. Give the "
+    "amount before the floor a rule of its own, write the floor as `if amount < 0: "
+    "0 else: amount`, and assert both rules with that amount below, at and above zero."
+)
+
+
+def _zero_floor_hint(
+    branches: Iterable[SourceStructureBranch],
+    *,
+    principal_rules: Mapping[str, dict[str, Any]],
+    principal_rule_paths: dict[str, set[tuple[str, ...]]],
+) -> str:
+    """Name the form this check reads when a refused floor is written with `max`."""
+
+    return (
+        _ZERO_FLOOR_HINT
+        if any(
+            _ZERO_FLOOR.search(_collapse_text(branch.text))
+            and any(
+                re.search(
+                    r"\bmax\s*\(", _rule_formula_text(principal_rules.get(name, {}))
+                )
+                for name in _rules_covering_branch(branch, principal_rule_paths)
+            )
+            for branch in branches
+        )
+        else ""
+    )
+
+
 def _boundary_selector_input_names(
     rule_names: Sequence[str],
     *,
@@ -32544,6 +32576,15 @@ def _companion_test_issues(
                     text=source_text,
                     extract=extract_numeric_occurrences,
                     citation=corpus_citation_path,
+                )
+                + _zero_floor_hint(
+                    (
+                        branch
+                        for branch, boundary in missing_boundaries
+                        if boundary.value == 0
+                    ),
+                    principal_rules=principal_rules,
+                    principal_rule_paths=principal_rule_paths,
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
                 subject=_branch_subject(corpus_citation_path, subject_branch),
