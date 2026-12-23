@@ -261,7 +261,7 @@ def test_an_import_counts_only_from_the_cited_section(place, expected):
         ("prescribed_amount - gifts", {LIST_CLAUSE}),
         ("prescribed_amount - gifts - 2", {LIST_CLAUSE}),
         ("prescribed_amount - gifts - weeks_in_year", {LIST_CLAUSE}),
-        ("prescribed_amount - gifts - made_up_income", {LIST_CLAUSE}),
+        ("prescribed_amount - gifts - net_kite_income_assumed", {LIST_CLAUSE}),
         ("prescribed_amount - gifts - net_income", {LIST_CLAUSE}),
         ("prescribed_amount - gifts - net_kite_income * 0", {LIST_CLAUSE}),
         ("top_income - net_kite_income - gifts", {LIST_CLAUSE}),
@@ -284,7 +284,7 @@ def test_a_wrong_item_or_formula_stays_refused(rest, expected):
     # The formula's own demand can't tell one subtraction from two, so it lets
     # all but the last pass. Only the list's demand refuses them.
     given = [dict(inputs, net_income=300, top_income=40000) for inputs in GIVEN]
-    constants = {"made_up_income": 20000} if "made_up" in rest else {}
+    constants = {"net_kite_income_assumed": 20000} if "assumed" in rest else {}
     findings = draft(formula=amount(rest), given=given, constants=constants)
     assert findings & {FORMULA_CLAUSE, LIST_CLAUSE} == expected
 
@@ -308,10 +308,17 @@ def test_the_lists_own_amount_must_be_read():
     assert draft(formula=formula, given=given) == {LIST_CLAUSE}
 
 
-@pytest.mark.parametrize("condition", ["income_limit > 1", "net_kite_income > 1"])
-def test_another_constant_with_the_same_number_does_no_harm(condition):
+@pytest.mark.parametrize(
+    "condition, constants",
+    [
+        ("income_limit > 1", {"income_limit": 36000}),
+        ("net_kite_income > 1", {"kites_in_a_box": 3}),
+    ],
+    ids=["read by the condition", "not read"],
+)
+def test_another_constant_with_a_listed_number_does_no_harm(condition, constants):
     formula = amount().replace("net_kite_income < prescribed_amount", condition)
-    assert draft(formula=formula, constants={"income_limit": 36000}) == set()
+    assert draft(formula=formula, constants=constants) == set()
 
 
 @pytest.mark.parametrize("limit", ["> 19999", "< 20001"])
@@ -333,7 +340,10 @@ def test_a_result_in_whole_dollars_can_follow_the_item():
 
 def test_an_input_that_is_no_amount_is_left_alone():
     given = [dict(inputs, net_kite_income_source="wages") for inputs in GIVEN]
-    assert draft(given=given) == set()
+    formula = amount().replace(
+        "net_kite_income < prescribed_amount", "net_kite_income_source == 'wages'"
+    )
+    assert draft(formula=formula, given=given) == set()
 
 
 def test_an_unquoted_item_is_refused_with_advice():
@@ -436,10 +446,10 @@ def test_an_input_for_a_longer_item_does_not_count():
         "(net kite income limit − net kite income − gifts) × weekly periods ÷ 52",
         before="net kite income limit is the limit that the Minister sets",
     )
-    given = [dict(inputs, net_kite_income_limit=36000) for inputs in GIVEN]
+    given = [dict(inputs, net_kite_income_limit=36000, prizes=7) for inputs in GIVEN]
     share = "* weekly_periods / weeks_in_year"
     right = f"(net_kite_income_limit - net_kite_income - gifts) {share}"
-    wrong = f"(net_kite_income_limit - gifts) {share}"
+    wrong = f"(net_kite_income_limit - prizes - gifts) {share}"
     for formula, expected in [(right, set()), (wrong, {LIST_CLAUSE})]:
         formula = f"if person_qualifies: {formula} else: 0"
         assert draft(text, formula, given=given, constants={}) == expected
