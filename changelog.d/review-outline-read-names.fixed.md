@@ -1,0 +1,1 @@
+The encoder's own review now tells the reviewer of a large module that its outline can't list the facts a caller supplies, because RuleSpec needs no entry for them. A call that sees only the outline could take a test's `input.household_size` for an undeclared name and fail a correct module.

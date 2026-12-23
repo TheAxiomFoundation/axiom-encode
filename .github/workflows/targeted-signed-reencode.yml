@@ -156,6 +156,30 @@ jobs:
           # Full history: the version check below walks back to the latest bump.
           fetch-depth: 0
 
+      # GitHub refuses dispatch inputs over about 65 KB, and a migration plan
+      # with a waiver transition is larger. The source bundle input is read
+      # here, once, before any step that holds a credential: a plain input is
+      # copied byte for byte, and a compact migration plan (gzip+base64 bound
+      # to the sha256 of the expanded bytes) is expanded or refused
+      # (scripts/expand_source_bundle_input.py). Later steps read only this
+      # file. They receive its path and sha256 from this step's outputs, which
+      # no later step can change, and verify the bytes they read.
+      - name: Expand source bundle input
+        id: source_bundle_input
+        env:
+          RAW_SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+        run: |
+          set -euo pipefail
+          source_file="$RUNNER_TEMP/source-bundle-input.json"
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/expand_source_bundle_input.py" \
+            --out "$source_file"
+          source_sha256="$(sha256sum "$source_file" | cut -d ' ' -f 1)"
+          test "${#source_sha256}" -eq 64
+          {
+            echo "path=$source_file"
+            echo "sha256=$source_sha256"
+          } >> "$GITHUB_OUTPUT"
+
       # The encoder version is assigned after merge (axiom-encode#2048), so
       # main can briefly hold encoder changes that no bump covers yet. The
       # encode job then signs from the newest versioned commit of main's
@@ -202,7 +226,8 @@ jobs:
           COUNTRY: ${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
-          SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
           python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/check_candidate_source_pin.py"
 
@@ -227,7 +252,8 @@ jobs:
           CITATION: ${{ inputs.citation }}
           QUEUE_ID: ${{ inputs.queue_id }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
-          SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           ATTEMPT_BUDGET: ${{ vars.ATTEMPT_BUDGET }}
           ATTEMPT_BUDGET_OVERRIDE: ${{ vars.ATTEMPT_BUDGET_OVERRIDE }}
           ATTEMPT_BUDGET_BY_CITATION_JSON: ${{ vars.ATTEMPT_BUDGET_BY_CITATION_JSON }}
@@ -311,8 +337,12 @@ jobs:
     # A replacement with a composed source bundle performs a target preflight,
     # each source lane, and the final target validation serially. Keep the
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
-    # those bounded retries to finish.
-    timeout-minutes: 240
+    # those bounded retries to finish. A retired source metadata migration
+    # with a waiver transition measures every changed file and every waived
+    # importer serially after the transaction; on the 2026-12 SNAP plan (53
+    # modules) two composed benefit-calculation modules each took more than
+    # two hours in a local rehearsal. 360 is the hosted-runner maximum.
+    timeout-minutes: 360
     env:
       # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
       # compiles the programs that rulespec-us publishes. ON only for a lane
@@ -428,6 +458,32 @@ jobs:
           if [ "$encoder_commit" != "$GITHUB_SHA" ]; then
             echo "::notice::Signing from versioned encoder commit $encoder_commit; main head $GITHUB_SHA waits for its version bump."
           fi
+
+      # GitHub refuses dispatch inputs over about 65 KB, and a migration plan
+      # with a waiver transition is larger. The source bundle input is read
+      # here, once: after the versioned encoder commit is selected (so the
+      # selected commit's script runs, never the head's) and before any step
+      # that holds a credential. A plain input is
+      # copied byte for byte, and a compact migration plan (gzip+base64 bound
+      # to the sha256 of the expanded bytes) is expanded or refused
+      # (scripts/expand_source_bundle_input.py). Later steps read only this
+      # file. They receive its path and sha256 from this step's outputs, which
+      # no later step can change, and verify the bytes they read.
+      - name: Expand source bundle input
+        id: source_bundle_input
+        env:
+          RAW_SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+        run: |
+          set -euo pipefail
+          source_file="$RUNNER_TEMP/source-bundle-input.json"
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/expand_source_bundle_input.py" \
+            --out "$source_file"
+          source_sha256="$(sha256sum "$source_file" | cut -d ' ' -f 1)"
+          test "${#source_sha256}" -eq 64
+          {
+            echo "path=$source_file"
+            echo "sha256=$source_sha256"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Validate country routing input
         env:
@@ -1151,7 +1207,8 @@ jobs:
       - name: Resolve registered reviewed repair request
         id: reviewed_repair_request
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           COUNTRY: ${{ inputs.country }}
           CITATION: ${{ inputs.citation }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
@@ -1185,7 +1242,8 @@ jobs:
       - name: Validate optional authenticated corpus transport request
         id: corpus_artifact_transport
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
@@ -1213,7 +1271,8 @@ jobs:
       - name: Resolve retired source metadata migration request
         id: retired_source_metadata_request
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -1236,7 +1295,8 @@ jobs:
           set -euo pipefail
           axiom-encode/.venv/bin/python \
             axiom-encode/scripts/prepare_retired_source_metadata.py \
-            resolve-request "${ATOMIC_SOURCE_JSON:-[]}" --base-ref "$RULESPEC_REF" \
+            resolve-request --input-file "$ATOMIC_SOURCE_JSON_FILE" \
+            --input-sha256 "$ATOMIC_SOURCE_JSON_SHA256" --base-ref "$RULESPEC_REF" \
             > "$RUNNER_TEMP/retired-source-metadata-plan.json"
           if [ ! -s "$RUNNER_TEMP/retired-source-metadata-plan.json" ]; then
             rm -f "$RUNNER_TEMP/retired-source-metadata-plan.json"
@@ -1249,7 +1309,8 @@ jobs:
         id: repair_candidate
         if: ${{ inputs.repair_run_id != '' }}
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -1272,6 +1333,12 @@ jobs:
           SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH: ${{ inputs.second_legacy_exact_dependent_rulespec_path }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           atomic_source_payload="$(
             axiom-encode/.venv/bin/python \
               axiom-encode/scripts/prepare_signed_backfill.py \
@@ -1562,7 +1629,8 @@ jobs:
           REPAIR_TESTS_ONLY: ${{ steps.repair_candidate.outputs.tests_only }}
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -1580,6 +1648,12 @@ jobs:
           SECOND_DEPENDENT_CITATION: ${{ inputs.second_dependent_citation }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           atomic_source_payload="$(
             axiom-encode/.venv/bin/python \
               axiom-encode/scripts/prepare_signed_backfill.py \
@@ -1796,7 +1870,8 @@ jobs:
         id: corpus_export_archive
         if: steps.corpus_artifact_transport.outputs.run_id != ''
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
@@ -1849,7 +1924,8 @@ jobs:
         id: pinned_corpus_release
         shell: bash
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           REPAIR_RUN_ID: ${{ inputs.repair_run_id }}
@@ -1929,7 +2005,8 @@ jobs:
 
       - name: Select authenticated signed provision export runs
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
           set -euo pipefail
           axiom-encode/.venv/bin/python -m axiom_encode.corpus_artifact_transport \
@@ -2011,7 +2088,8 @@ jobs:
 
       - name: Validate authenticated provision export metadata
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
         run: |
           set -euo pipefail
           : > "$RUNNER_TEMP/corpus-provision-artifact-ids.txt"
@@ -2091,7 +2169,8 @@ jobs:
 
       - name: Prefetch authenticated signed provision members
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
           RELEASE_OBJECT: ${{ steps.pinned_corpus_release.outputs.release_object }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
@@ -2434,7 +2513,8 @@ jobs:
           CORPUS_EXPORT_RUN_ID: ${{ steps.corpus_artifact_transport.outputs.run_id }}
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -2453,6 +2533,12 @@ jobs:
           SECOND_DEPENDENT_CITATION: ${{ inputs.second_dependent_citation }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           workflow_python=/opt/axiom-verification/python/bin/python
           backfill_helper=axiom-encode/scripts/prepare_signed_backfill.py
           atomic_source_payload="$(
@@ -2645,6 +2731,33 @@ jobs:
           PY
           fi
 
+      # A plan with a waiver transition is measured in the lane with the inputs
+      # that validation-waivers audit takes: the rules engine checkout (pinned
+      # to inputs.rules_engine_ref, built and bound above; the command refuses
+      # it unless it is the base's workflow_toolchain.axiom_rules_engine_ref)
+      # and the verified composer when the base pins one. A plan without a
+      # transition ignores them. The key-bearing step below holds only simple
+      # commands, so this step without the key writes them as NUL-separated
+      # arguments.
+      - name: Prepare retired source metadata measurement arguments
+        id: retired_source_metadata_measurement_arguments
+        if: steps.retired_source_metadata_request.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          arguments="$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          rm -f "$arguments"
+          printf '%s\0' --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
+            > "$arguments"
+          if [ -x /opt/axiom-compose-verification/axiom-compose ]; then
+            printf '%s\0' --axiom-compose-path /opt/axiom-compose-verification/axiom-compose \
+              >> "$arguments"
+          fi
+          # Measure the migrated files and their waived importers in up to
+          # four worker processes, capped by the runner's CPUs; the
+          # fingerprints are the one-process ones, and every module logs
+          # start, heartbeat and end.
+          printf '%s\0' --waiver-measurement-workers 4 >> "$arguments"
+
       - name: Migrate retired source metadata
         id: retired_source_metadata_migration
         if: steps.retired_source_metadata_request.outputs.enabled == 'true'
@@ -2658,6 +2771,13 @@ jobs:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          [ ! -L "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          [ -f "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          args=()
+          while IFS= read -r -d '' argument; do
+            args+=("$argument")
+          done < "$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          test "${#args[@]}" -gt 0
           # The workflow-bound signer is the same apply authority used by the
           # model lane. This step carries no model or telemetry credential.
           exec /opt/axiom-verification/axiom-encode-apply-signer run \
@@ -2675,6 +2795,7 @@ jobs:
             --plan "$RUNNER_TEMP/retired-source-metadata-plan.json" \
             --policy-repo-path "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
+            "${args[@]}" \
             > "$RUNNER_TEMP/retired-source-metadata-report.json"
 
       - name: Encode, review, validate, and apply
@@ -2685,7 +2806,8 @@ jobs:
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           PYTHONUNBUFFERED: "1"
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -2716,6 +2838,12 @@ jobs:
           RULES_ENGINE_REF: ${{ inputs.rules_engine_ref }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           : "${REPAIR_TESTS_ONLY:=false}"
           : "${PRESERVE_REPAIR_COMPANION:=false}"
           : "${REPAIR_RUN_LANE:=target}"
@@ -4192,7 +4320,8 @@ jobs:
         id: package_retired_source_metadata_changes
         if: steps.retired_source_metadata_request.outputs.enabled == 'true'
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
         run: |
@@ -4202,9 +4331,14 @@ jobs:
           artifact="$RUNNER_TEMP/targeted-reencode"
           mkdir -p "$artifact"
           # The early resolver selects a lane before the protected runtime is
-          # provisioned. Bind publication to the raw dispatch input instead.
+          # provisioned. Bind publication to the dispatch input as expanded
+          # before any credential step, verified against that step's sha256.
           dispatched_plan="$RUNNER_TEMP/retired-source-metadata-dispatched-plan.json"
-          printf '%s\n' "$ATOMIC_SOURCE_JSON" > "$dispatched_plan"
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' dispatched_input < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$dispatched_input" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          printf '%s\n' "$dispatched_input" > "$dispatched_plan"
           "${workflow_python[@]}" \
             axiom-encode/scripts/prepare_retired_source_metadata.py changes \
             --repo "$RULESPEC_CHECKOUT" --base-ref "$RULESPEC_REF" \
@@ -4255,7 +4389,8 @@ jobs:
           REPAIR_MODE: ${{ steps.repair_candidate.outputs.mode }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           REPAIR_TESTS_ONLY: ${{ steps.repair_candidate.outputs.tests_only }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           DEPENDENT_CITATION: ${{ inputs.dependent_citation }}
           DEPENDENT_REVIEW_FINDING: ${{ inputs.dependent_review_finding }}
@@ -4286,6 +4421,12 @@ jobs:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
           if [ ! -x "${workflow_python[0]}" ]; then
             workflow_python=("${AXIOM_TEST_PYTHON:-python}")
@@ -6074,12 +6215,19 @@ jobs:
         id: commit_reviewed_lane_changes
         if: ${{ inputs.open_pr && steps.retired_source_metadata_request.outputs.enabled != 'true' }}
         env:
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           COUNTRY: ${{ inputs.country }}
           CITATION: ${{ inputs.citation }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           workflow_python=(/opt/axiom-verification/python/bin/python -I)
           if [ ! -x "${workflow_python[0]}" ]; then
             workflow_python=("${AXIOM_TEST_PYTHON:-python}")
@@ -6162,10 +6310,17 @@ jobs:
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
           PR_BASE_BRANCH: ${{ inputs.pr_base_branch }}
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
         run: |
           set -euo pipefail
+          # The expanded source bundle input, verified against its sha256.
+          test -r "${ATOMIC_SOURCE_JSON_FILE:?}"
+          IFS= read -r -d '' ATOMIC_SOURCE_JSON < "$ATOMIC_SOURCE_JSON_FILE" || true
+          test "$(printf '%s' "$ATOMIC_SOURCE_JSON" | sha256sum | cut -d ' ' -f 1)" \
+            = "${ATOMIC_SOURCE_JSON_SHA256:?}"
+          export ATOMIC_SOURCE_JSON
           # The review record text of the lane pull request body, written
           # here without a token: the publication step holds the repository
           # token and reads this file as data only.
@@ -6587,7 +6742,8 @@ jobs:
         if: ${{ failure() && !cancelled() }}
         env:
           REPAIR_EXECUTION_JSON: ${{ steps.repair_candidate.outputs.execution }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           CITATION: ${{ inputs.citation }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
           COUNTRY: ${{ inputs.country }}
@@ -6665,6 +6821,21 @@ jobs:
           import stat
           import sys
           from pathlib import Path
+
+          def dispatched_source_input():
+              # The expanded input file, byte for byte and verified against
+              # the expansion step's sha256 (repair replays bind this field).
+              # "[]" only when the expansion step produced no file.
+              path = os.environ.get("ATOMIC_SOURCE_JSON_FILE") or ""
+              if not path or not Path(path).is_file():
+                  return "[]"
+              data = Path(path).read_bytes()
+              expected = os.environ.get("ATOMIC_SOURCE_JSON_SHA256") or ""
+              if hashlib.sha256(data).hexdigest() != expected:
+                  raise SystemExit(
+                      "expanded source bundle differs from its recorded sha256"
+                  )
+              return data.decode("utf-8")
 
           def recorded_repair_selection():
               # Resolve emits this only after validating the request. Keep setup
@@ -7139,7 +7310,8 @@ jobs:
                   "SECOND_LEGACY_EXACT_DEPENDENT_RULESPEC_PATH"
               )
               or None,
-              "atomic_source_input": os.environ.get("ATOMIC_SOURCE_JSON", "[]"),
+              # The expanded input file (absent when the expansion refused it).
+              "atomic_source_input": dispatched_source_input(),
               "step_outcomes": step_outcomes,
               "workflow_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
               "workflow_run_id": os.environ["GITHUB_RUN_ID"],

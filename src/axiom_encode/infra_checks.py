@@ -262,6 +262,18 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "again from the new main head.",
     ),
     (
+        "Expand source bundle input",
+        "The source bundle input could not be read",
+        "`source_bundle_json` is either a plain input, written byte for byte, "
+        "or one compact object (gzip+base64 of a retired source metadata "
+        "migration plan) whose key set, sha256 of the expanded bytes, single "
+        "gzip member and 8 MiB limit all hold.",
+        _INPUT_WHY,
+        "Build the compact form with `python3 -I "
+        "scripts/expand_source_bundle_input.py compact <plan.json>` and "
+        "dispatch that text unchanged, or send a plain input under 65 KB.",
+    ),
+    (
         "Refuse a reviewed candidate without a source pin",
         "The reviewed candidate has no source pin",
         "For a reviewed-candidate promotion, the candidate primary at the "
@@ -698,6 +710,16 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _REQUEST_WHY,
         "Read the step's message. Correct the input that it names, or split "
         "the dispatch as it says.",
+    ),
+    (
+        "Prepare retired source metadata measurement arguments",
+        "The migration measurement arguments could not be written",
+        "The runner temp directory takes the NUL-separated engine checkout "
+        "path, the verified composer path when one is provisioned, and the "
+        "measurement worker count.",
+        "This step only writes the arguments that the migration step reads. "
+        "No model ran, so the encoder output is not at fault.",
+        "Read the step's log; this is a runner fault, so dispatch again.",
     ),
     (
         "Migrate retired source metadata",

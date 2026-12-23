@@ -502,7 +502,51 @@ A later tree can therefore pass `--all` with any protected base at or after the
 landing commit. Editing or removing a historical receipt is still refused, and
 so is a changed replacement manifest that does not introduce a new receipt. A
 second migration planned on a landed one is admitted as its own exact
-transaction against its own pre-migration base.
+transaction against its own pre-migration base. It cannot rewrite a module that
+the first one owns once the pin or the waiver ledger has moved: the lane then
+cannot verify that owner.
+
+A receipt binds the toolchain and the waiver ledger of its own transaction, and
+a later change may move either file: a corpus re-pin, or a waiver landing. The
+guard then verifies the settled receipt in the tree in which it landed, instead
+of against the live files. It finds that tree itself, and refuses the receipt
+unless all of these hold:
+
+- The first-parent history of the protected base changes the receipt path in
+  exactly one commit, and that commit holds the receipt's present bytes. The
+  receipt and the change under review do not name the commit.
+- The first parent of that commit is the receipt's `base_commit`, and its diff
+  is exactly the transaction's change set.
+- The migrated files, `.axiom/toolchain.toml` and `known-validation-gaps.yaml`
+  in that commit are the replayed bytes: the plan's postimage, or the base bytes
+  when the plan has no waiver transition.
+- The change under review touches no file, companion, manifest or deleted owner
+  record of the migration.
+
+A new receipt, a receipt in a change that touches the migration's own files, and
+every use outside `guard-generated` keep the comparison with the live files. The
+checkout needs the history back to the landing commit; a shallow clone is
+refused. The migration must land as one first-parent commit (a merge commit or a
+squash): a landing spread over several commits never settles after a later pin or
+ledger change.
+
+The landing tree says nothing about a corpus release that the pin names later. So
+after a re-pin the guard also asks the new release, for each migration manifest:
+
+- A receipt binds the corpus row of each primary that it promoted from a plural
+  list. The new release must hold that exact row with the same body. This also
+  holds for a module that a later migration rewrote. If the text changed, the
+  module needs a new encoding before the re-pin. A module whose first owner state
+  is `legacy` is locked (see "What may change a migrated module"), so it blocks
+  the re-pin until a lane that replaces a v1 owner can take it.
+- A prior generator owner attests the text that it was encoded from. The
+  attestation carry does not decide on a nested manifest, so the guard refuses the
+  re-pin. Encode the module again on the present release and land that before the
+  re-pin: the module then has an ordinary attestation, which the carry can decide
+  on. A re-pin that also changes the module is refused.
+
+An owner without an attestation (a legacy, old-layout or absent one) made no such
+statement.
 
 This rests on the `--base-ref` contract above. The guard settles every receipt
 already in the base the caller names, so the base must be the protected
