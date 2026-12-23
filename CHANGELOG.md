@@ -1,3 +1,7 @@
+## 0.2.2517
+
+- Release closed citation, form code, address and list-label numbers from numeric recall (#2887)
+
 ## 0.2.2516
 
 - Accept a contributor runtime between a declared floor and main's version (#2872)
