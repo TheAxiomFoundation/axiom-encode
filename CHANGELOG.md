@@ -1,3 +1,7 @@
+## 0.2.2515
+
+- Keep sibling-section references and chart labels of the Georgia SNAP manual out of numeric recall (#2384)
+
 ## 0.2.2514
 
 - Split a long module section between its recorded readings for review (#2870)
