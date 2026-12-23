@@ -1,0 +1,47 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-usc-26-661-imported-gate-20261222",
+  "citation": "us/statute/26/661",
+  "module_path": "statutes/26/661.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "3295256c89ac16d1556529424bac81a3b5ee613c",
+  "encoder_tree": "f76d980ed49c41517197818410e45a7dddbba0a4",
+  "encoder_version": "0.2.2503",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "capture_entrypoint": "scripts.replay_us_failure_bundles.replay_case (offline Python API)",
+  "candidate_origin": {
+    "encoder_version": "0.2.2492",
+    "recorded_refusal": "local run 310c377d",
+    "kind": "refused local encode, unsigned",
+    "metadata_change": "source-metadata.json: rulespec_root replaced by <local-run-root>/rulespec-us/us"
+  },
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/usc-26-661-imported-gate/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/usc-26-661-imported-gate/candidate.test.yaml",
+    "source.txt": "tests/fixtures/usc-26-661-imported-gate/source.txt"
+  },
+  "context_imports": {
+    "us:statutes/26/643/a": "context/statutes/26/643/a.yaml",
+    "us:statutes/26/651": "context/statutes/26/651.yaml"
+  },
+  "context_origins": {
+    "us:statutes/26/643/a": "workspace",
+    "us:statutes/26/651": "workspace"
+  },
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "3a5e873e854a5891d90e086ed119c25968d7ccaa6b8e7cb91ce0cbaef3892d7a",
+    "candidate.yaml": "c89d877123ab245bdd2a099c49ea7b0ac4f3928c7774e886648bd24bc67b4c04",
+    "context/statutes/26/643/a.yaml": "e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195",
+    "context/statutes/26/651.yaml": "cebb2fcd9ed5cf5d72b5f0ccd47b6ee1a65fbf0ddb6d7a63ee50540b8cb400fe",
+    "issues.json": "04ef21d1d4786146e69ddf30a3d49ae19fe386628fc019d4900c4ba0c982683e",
+    "source-metadata.json": "dce4ef01302f1310b057b4c60cab1305cbe0fa3c359a0862e0848da3fc143a50",
+    "source.txt": "ef5e7faaa9f026f9dd00b03dae25e62c51df2a5e14e2112b6ccc3e5acfd88a0a"
+  }
+}

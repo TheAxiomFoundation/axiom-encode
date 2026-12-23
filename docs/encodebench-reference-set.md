@@ -102,7 +102,7 @@ One row per runtime version and origin (`run` or `stored`):
 
 | Field | Meaning |
 |---|---|
-| `attempts`, `infra_attempts` | measured encoder invocations; rate or auth failures (not measurements) |
+| `attempts`, `infra_attempts` | measured encoder invocations; rate or auth failures, and stops because the Codex login could not be used (not measurements) |
 | `gate_passes` | validator accepted the module |
 | `substantive_passes` | gate passes whose module has a substantive rule |
 | `reviewer_yes` | gate passes with reviewer yes |
@@ -204,9 +204,10 @@ failure in the queue). A rate limit also costs the queue a pause (30
 minutes, doubling). The standing rule for A/B runs (no A/B shares the login
 while the queue runs) applies here too. So run the set in an idle queue or
 a held PAUSE window; `--share-login` exists for an explicit owner decision
-and prints the risk. A reference attempt with a rate or auth signal is moved
-to `attempts-infra/`, retried on resume, and stops new attempts; it is never
-an outcome.
+and prints the risk. A reference attempt with a rate or auth signal, or one
+whose encode stopped with `Codex was not started:` because it could not use
+the login, is moved to `attempts-infra/`, retried on resume, and stops new
+attempts; it is never an outcome.
 
 Time: queue attempts at these pins take a median of 128 s; cold A/B
 attempts about 240 s. 40 units are about 1.5 to 2.5 hours at concurrency 1,
