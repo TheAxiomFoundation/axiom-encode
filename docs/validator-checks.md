@@ -988,8 +988,7 @@ and T2209 have such a clause.
 
 The clause still asks for an output
 (`complete-source-unit:formula-output/control-without-output`). An output that cites
-the form as a whole meets that, whatever it computes. One that cites only a numbered
-note doesn't.
+the form as a whole meets that, whatever it computes.
 
 Limits:
 
@@ -998,16 +997,20 @@ Limits:
 - No check asks how a module uses the year or "the province or territory you resided
   in at the end of the tax year" in this clause. The year only needs a named value, as
   any number does.
-- Apart from the output, such a form is now checked as if it had no marking. The false
-  demand had refused right and wrong modules alike, unless one of their pairs happened
-  to fit the heading's words. So a wrong module that no other check refuses passes now.
-  Examples are a module that leaves out "Only residents of Ontario can claim it." or
-  "whichever amount is less" in a sentence below the clause, and one that applies a
-  condition to only one of two outputs.
+- For pairs, such a form is now checked as if it had no marking. The false demand had
+  refused right and wrong modules alike, unless one of their pairs happened to fit the
+  heading's words. So a wrong module that no other check refuses passes now. Examples
+  are a module that leaves out "Only residents of Ontario can claim it." or "whichever
+  amount is less" in a sentence below the clause, and one that applies a condition to
+  only one of two outputs.
 - A pair that was counted for the heading is now free for another condition, even for
   one with which it only shares a word. On form T2036, a pair about minimum tax counts
   for "If you must pay minimum tax and you were a resident of Manitoba" though nobody
-  in it lives in Manitoba. Before, that took two such pairs.
+  in it lives in Manitoba.
+- The advisory check `complete-source-unit:source-explicit-conditions/gates-collapsed`
+  still reads the marking's "when" as a condition if an output quotes this clause of
+  form T2036 as proof of its formula. Its finding also withholds the evidence for the
+  form's worksheet, which can bring back blocking findings.
 
 ## Keys the rules engine does not read
 

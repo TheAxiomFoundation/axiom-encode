@@ -85,7 +85,7 @@ def test_only_the_heading_of_a_real_form_loses_its_demand(form, heading):
 
 
 def test_the_marking_of_form_td1_keeps_its_demand():
-    """The form has no sentence on what it calculates."""
+    """The form has no "Use this form to calculate" sentence."""
 
     top = TD1[: TD1.index("Fill out this form based on")]
     [asked] = clauses(top)
@@ -231,6 +231,15 @@ def test_a_condition_keeps_its_demand_below_the_marking(line):
 )
 def test_another_heading_keeps_the_demand(top):
     assert keeps_its_demands(f"{top}{PURPOSE}.{NEXT}")
+
+
+@pytest.mark.parametrize("word", ["Ontario", "refundable", "child", "residents'"])
+@pytest.mark.parametrize("place", [TITLE, "\n" + NAME, PURPOSE])
+def test_another_word_in_the_credits_name_keeps_the_demand(place, word):
+    text = f"{HEADING}{PURPOSE}.{NEXT}"
+    assert text.count(place) == 1
+    longer = re.sub("(?i)(?=tax credit)", f"{word} ", place)
+    assert keeps_its_demands(text.replace(place, longer))
 
 
 @pytest.mark.parametrize("top", [TITLE, FOOT])
