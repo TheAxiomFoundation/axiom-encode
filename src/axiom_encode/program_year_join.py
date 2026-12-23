@@ -101,7 +101,10 @@ def stage_joined_checkout(
 
     _require_same_rule_as_the_build(checkout)
     _require_every_module_is_read(scope, modules)
-    join = dated_rule_join.join_dated_rules(series, scope, modules)
+    try:
+        join = dated_rule_join.join_dated_rules(series, scope, modules)
+    except TypeError as error:
+        raise DatedRuleJoinError(f"a module has a malformed rule: {error}") from error
     if join is None:  # pragma: no cover - two periods are always joined or refused
         return None
 
@@ -185,9 +188,17 @@ def composed_program_roots(
 
 
 def _is_module_target(target: str) -> bool:
+    """True for the one spelling of a target that the engine reads as written.
+
+    The engine drops a file suffix and outer spaces, so such a target names
+    another file for it than for the join.
+    """
     jurisdiction, _, path = target.partition(":")
     return bool(_JURISDICTION.fullmatch(jurisdiction)) and all(
-        _PATH_PART.fullmatch(part) for part in path.split("/")
+        _PATH_PART.fullmatch(part)
+        and part == part.strip()
+        and not part.lower().endswith((".yaml", ".yml"))
+        for part in path.split("/")
     )
 
 
@@ -330,15 +341,23 @@ def _require_same_rule_as_the_build(checkout: Path) -> None:
 
 
 def _copy_yaml_tree(checkout: Path, root: Path) -> None:
-    """Copy each YAML file of the checkout but the companion tests, byte for byte.
+    """Copy the program specs and the modules of each jurisdiction, byte for byte.
 
+    Nothing else at the top of the checkout is copied: the engine also looks for
+    a module there, before it looks in the jurisdiction. Companion tests stay out.
     Hidden directories and directories whose name starts with ``_`` hold no
     RuleSpec module of this checkout; CI puts its tools and dependency checkouts
-    there. A symbolic link is refused, as in every other RuleSpec tree.
+    there. A symbolic link in a copied directory is refused, as in every other
+    RuleSpec tree.
     """
     for directory, names, file_names in os.walk(checkout):
         source = Path(directory)
         names[:] = sorted(name for name in names if not name.startswith((".", "_")))
+        if source == checkout:
+            names[:] = [
+                n for n in names if n == "programs" or _JURISDICTION.fullmatch(n)
+            ]
+            file_names = []
         for name in (*names, *file_names):
             if name.endswith((".yaml", ".yml")) or name in names:
                 if (source / name).is_symlink():

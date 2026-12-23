@@ -295,6 +295,16 @@ def _other_rate(root):
     _write(root / "us/policies/b.yaml", {"rules": [RATE]})
 
 
+def _decoy(relative, target):
+    """A harmless file with the path that the join would read for ``target``."""
+
+    def change(root):
+        _write(root / relative, {"rules": []})
+        _statute(imports=["us:policies/a/y1", target])(root)
+
+    return change
+
+
 def _statute(**fields):
     def change(root):
         _other_rate(root)
@@ -317,6 +327,9 @@ def _statute(**fields):
         (_statute(imports=["us:policies/b.yaml"]), "b.yaml has no readable module"),
         (_statute(imports=['"us:policies/b"']), "has no readable module"),
         (_statute(imports=["us:policies//b"]), "has no readable module"),
+        (_decoy("us/policies/b.yaml.yaml", "us:policies/b.yaml"), "no readable module"),
+        (_decoy("us/ policies/b.yaml", "us: policies/b"), "has no readable module"),
+        (_edit("us/policies/a/y2.yaml", rules=5), "a module has a malformed rule"),
         (_statute(extends="b.yaml"), "us:statutes/1 has extends"),
         (_statute(imports={"b": "us:policies/b"}), "imports that are not a list"),
         (_statute(imports=["us:policies/b"]), "rate is defined in series"),
@@ -381,6 +394,17 @@ def test_a_module_below_a_directory_that_the_copy_leaves_out_is_staged(corpus, w
     _statute(imports=["us:policies/a/y1", "us:policies/_b/c"])(corpus)
     joined = stage_joined_checkout(corpus, corpus / SPEC, work)
     assert (joined.root / "us/policies/_b/c.yaml").is_file()
+
+
+def test_a_module_at_the_top_of_the_checkout_is_not_staged(corpus, work):
+    """The engine would load it before the module that the join checked."""
+    _write(corpus / "us/policies/b.yaml", {"rules": []})
+    _write(corpus / "policies/b.yaml", {"rules": [RATE]})
+    _write(corpus / "top.yaml", {"rules": []})
+    imports = ["us:policies/a/y1", "us:policies/b"]
+    _edit("us/statutes/1.yaml", imports=imports)(corpus)
+    joined = stage_joined_checkout(corpus, corpus / SPEC, work)
+    assert sorted(path.name for path in joined.root.iterdir()) == ["programs", "us"]
 
 
 def test_a_module_of_a_dependency_checkout_is_not_joined(corpus, work, tmp_path):
