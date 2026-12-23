@@ -267,10 +267,14 @@ class SourceStructureBranch:
         default=None, compare=False, repr=False
     )
 
-    # The publisher's marks of a New Zealand row, on its formula clauses
+    # The publisher's marks of a New Zealand row, on its formula clauses, and
+    # the rules that may be held against a clause without its marked numbers
     # (`_formula_clause_readings`). Like `schedule`, no part of the identity.
     publisher_spans: PublisherSpans | None = dataclass_field(
         default=None, compare=False, repr=False
+    )
+    rules_without_stray_numbers: frozenset[str] = dataclass_field(
+        default=frozenset(), compare=False, repr=False
     )
 
     @property
@@ -10798,8 +10802,19 @@ def _analyze_rulespec_payload(
     )
     application_heading = None
     if publisher_spans is not None:
+        rules_without_stray_numbers = _rules_without_stray_numbers(
+            named_rules,
+            publisher_spans,
+            constants=artifact_numeric_bindings or (),
+            extract_numeric_occurrences=extract_numeric_grounding_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+        )
         formula_branches = tuple(
-            replace(branch, publisher_spans=publisher_spans)
+            replace(
+                branch,
+                publisher_spans=publisher_spans,
+                rules_without_stray_numbers=rules_without_stray_numbers,
+            )
             for branch in formula_branches
         )
         application_heading = publisher_spans.application_heading()
@@ -36878,14 +36893,27 @@ def _source_fractional_percentage_occurrences(
     return tuple(occurrences)
 
 
+# Operations that the second reading of a marked clause asks for, and that
+# `_formula_operation_kinds` doesn't read: the sign "÷", and six verbs.
+_MARKED_CLAUSE_OPERATIONS = {
+    "divide": re.compile(r"÷|\bdividing\b", re.IGNORECASE),
+    "subtract": re.compile(r"\b(?:subtracting|deducting|reducing)\b", re.IGNORECASE),
+    "add": re.compile(r"\b(?:adding|increasing)\b", re.IGNORECASE),
+}
+_DIVIDING_BY_A_NUMBER = re.compile(
+    r"\bdividing\b(?:(?!\bmultiplying\b)[^.;\n])*?\bby\s+"
+    r"(?P<divisor>\d[\d,]*(?:\.\d+)?)(?![\d%])",
+    re.IGNORECASE,
+)
+
+
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
     *,
-    execution: _FormulaExecution,
-    formula_environment: Mapping[str, Any],
-    extract_numeric_occurrences: NumericOccurrenceExtractor,
-    numeric_value_is_grounded: NumericGroundingPredicate,
+    rule_name: str,
+    formula: str,
+    environment: dict[str, Any],
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
     """Read a formula clause as printed, then without the publisher's marks.
 
@@ -36897,16 +36925,16 @@ def _formula_clause_readings(
     clause holds a digit, and it is stricter in two ways, because the printed
     label no longer stops a wrong formula by accident:
 
-    - the printed sign "÷" asks for a division, so ``x * 52`` doesn't meet
-      "÷ 52";
-    - a formula gets no second reading when it uses a number that the row
-      prints only inside its marks, such as a subsection's number as a rate,
-      or a 2 or 3 that the row doesn't print.
+    - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
+      operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
+      asks for a division by 12;
+    - a rule gets no second reading when it uses a stray number
+      (``_rules_without_stray_numbers``).
     """
 
     yield branch, operation_kinds
     marks = branch.publisher_spans
-    if marks is None:
+    if marks is None or rule_name not in branch.rules_without_stray_numbers:
         return
     row = marks.body.strip()
     parts = ((branch.start, branch.end, branch.text), *branch.computation_chapeaux)
@@ -36918,26 +36946,6 @@ def _formula_clause_readings(
     ]
     if not numbered_marks:
         return
-    # The validator's number check lets 2 and 3 pass unprinted, and reads the
-    # number of a subsection or of a cited section as printed.
-    suspect_numbers = {2.0, 3.0} | {
-        float(number)
-        for mark_start, mark_end in marks.ranges
-        for number in re.findall(r"\d+(?:\.\d+)?", row[mark_start:mark_end])
-    }
-    # Times 1 changes nothing, and `1 - share` and `max(0, x)` need no source.
-    suspect_numbers -= {0.0, 1.0}
-    if used := _formula_leaf_numbers(execution, formula_environment) & suspect_numbers:
-        unmarked_row = _mask_numeric_spans(row, marks.ranges)
-        printed = extract_numeric_occurrences(unmarked_row)
-        worded = _source_named_multiplier(unmarked_row)
-        if not all(
-            numeric_value_is_grounded(value, printed)
-            or (value == 2.0 and _source_describes_half(unmarked_row))
-            or (worded is not None and worded.value == value)
-            for value in used
-        ):
-            return
 
     def unmarked(start: int, end: int, text: str) -> str:
         # A clause of a proven outline has its labels blanked already.
@@ -36959,32 +36967,107 @@ def _formula_clause_readings(
             (start, end, unmarked(start, end, text)) for start, end, text in parts[1:]
         ),
     )
-    if "÷" in reading.computation_text:
-        operation_kinds = frozenset(
-            {"divide"}
-            | (
-                _formula_operation_kinds(reading.computation_text)
-                if operation_kinds is None
-                else operation_kinds
-            )
+    text = reading.computation_text
+    if not all(
+        _formula_has_numeric_divisor(
+            formula, environment, float(match["divisor"].replace(",", ""))
         )
+        for match in _DIVIDING_BY_A_NUMBER.finditer(text)
+    ):
+        return
+    if stated := {
+        operation
+        for operation, pattern in _MARKED_CLAUSE_OPERATIONS.items()
+        if pattern.search(text)
+    }:
+        if operation_kinds is None:
+            operation_kinds = frozenset(_formula_operation_kinds(text))
+        operation_kinds |= stated
     yield reading, operation_kinds
 
 
-def _formula_leaf_numbers(
-    execution: _FormulaExecution, formula_environment: Mapping[str, Any]
-) -> set[float]:
-    """The numbers a reached formula computes with, written or named."""
+# A number as a formula or a table writes it, without its sign. A digit in a
+# name (`rate_9`) is no number, and neither is one in a quoted date.
+_WRITTEN_NUMBER = re.compile(
+    r"(?<!\w)(?:\d[\d_]*(?:\.\d[\d_]*)?|(?<!\.)\.\d[\d_]*)(?:e[+-]?\d+)?",
+    re.IGNORECASE,
+)
+_WRITTEN_DATE = re.compile(r"(?:\A|(?<=[\"']))\d{4}-\d\d-\d\d(?=[\"']|\Z)")
 
-    numbers = {
-        float(number)
-        for number in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", execution.leaf)
+
+def _rules_without_stray_numbers(
+    rules: Mapping[str, Mapping[str, Any]],
+    marks: PublisherSpans,
+    *,
+    constants: Iterable[tuple[str, float]],
+    extract_numeric_occurrences: NumericOccurrenceExtractor,
+    numeric_value_is_grounded: NumericGroundingPredicate,
+) -> frozenset[str]:
+    """The names of the rules that use no stray number.
+
+    A number is stray when the row prints it only inside the publisher's marks,
+    such as a subsection's number or the number of a cited section, and also
+    when it is a 2 or a 3 that the row doesn't print. The validator's own number
+    check lets both pass. A rule uses every number that any version of it
+    writes, whatever its sign: in a condition, in a branch, or as a key or a
+    value of a table. It also uses the numbers of each rule of this module, and
+    of each of the ``constants`` (the module's and the imported ones), that it
+    names.
+    """
+
+    row = marks.body.strip()
+    unmarked_row = _mask_numeric_spans(row, marks.ranges)
+    printed = extract_numeric_occurrences(unmarked_row)
+    worded = _source_named_multiplier(unmarked_row)
+    stray = {
+        value
+        for value in {2.0, 3.0}.union(
+            float(number)
+            for start, end in marks.ranges
+            for number in re.findall(r"\d+(?:\.\d+)?", row[start:end])
+        )
+        # Times 1 changes nothing, and `1 - share` and `max(0, x)` need no source.
+        - {0.0, 1.0}
+        if not (
+            numeric_value_is_grounded(value, printed)
+            or (value == 2.0 and _source_describes_half(unmarked_row))
+            or (worded is not None and worded.value == value)
+        )
     }
-    for name in _FORMULA_IDENTIFIER.findall(execution.leaf):
-        value = execution.constant_environment.get(name, formula_environment.get(name))
-        if (number := _rulespec_runtime_decimal(value)) is not None:
-            numbers.add(float(number))
-    return numbers
+
+    def written(value: object) -> Iterator[str]:
+        if isinstance(value, Mapping):
+            value = [*value, *value.values()]
+        if isinstance(value, list):
+            for item in value:
+                yield from written(item)
+        else:
+            yield _WRITTEN_DATE.sub(" ", str(value))
+
+    refused = {
+        _named_scalar_base_name(name)
+        for name, value in constants
+        if abs(value) in stray
+    }
+    named: dict[str, set[str]] = {}
+    for name, rule in rules.items():
+        versions = rule.get("versions")
+        parts = [rule.get(key) for key in ("formula", "default", "indexed_by")]
+        for version in versions if isinstance(versions, list) else ():
+            if isinstance(version, Mapping):
+                parts += [version.get("formula"), version.get("values")]
+        text = "\n".join(written(parts))
+        named[name] = set(_FORMULA_IDENTIFIER.findall(text))
+        if stray & {
+            float(number.replace("_", "")) for number in _WRITTEN_NUMBER.findall(text)
+        }:
+            refused.add(name)
+    # A rule that names a refused rule uses its number too.
+    while more := {
+        name for name, names in named.items() if name not in refused and names & refused
+    }:
+        refused |= more
+    return frozenset(rules) - refused
 
 
 def _formula_execution_is_source_branch_witness(
@@ -37121,10 +37204,9 @@ def _formula_execution_is_source_branch_witness(
             for reading, operation_kinds in _formula_clause_readings(
                 branch,
                 printed_kinds if printed_kinds is not None else replacement_kinds,
-                execution=binding_execution,
-                formula_environment=formula_environment,
-                extract_numeric_occurrences=extract_numeric_occurrences,
-                numeric_value_is_grounded=numeric_value_is_grounded,
+                rule_name=str(rule.get("name") or "").strip(),
+                formula=binding_execution.leaf,
+                environment=binding_execution.constant_environment,
             )
         )
 
@@ -56100,10 +56182,9 @@ def _fractional_rounding_case_witnesses(
                 for source_formula_branch in source_formula_branches
                 for reading, operation_kinds in _formula_clause_readings(
                     source_formula_branch,
-                    execution=source_binding_execution,
-                    formula_environment=case_formula_environment,
-                    extract_numeric_occurrences=extract_numeric_occurrences,
-                    numeric_value_is_grounded=numeric_value_is_grounded,
+                    rule_name=rule_name,
+                    formula=source_binding_operand,
+                    environment=execution.constant_environment,
                 )
             ):
                 continue

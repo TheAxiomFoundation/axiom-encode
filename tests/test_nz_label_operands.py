@@ -54,7 +54,25 @@ def marks_of(body, *citations):
     return parse_publisher_spans(sorted(spans), body=body, citation_path=NZ)
 
 
-def analyse(body, formula, cases, marks, constants):
+def helper_rule(name, value):
+    """A table for a mapping, a derived rule for a text, else a parameter."""
+
+    rule = dict(name=name, dtype="Count", source="Kites Act, section 8")
+    version = dict(effective_from="2020-01-01")
+    if isinstance(value, dict):
+        rule.update(kind="parameter", indexed_by="band")
+        version["values"] = value
+    elif isinstance(value, str):
+        rule.update(kind="derived", entity="Person", dtype="Money", unit="NZD")
+        rule["period"] = "Year"
+        version["formula"] = value
+    else:
+        rule["kind"] = "parameter"
+        version["formula"] = str(value)
+    return dict(rule, versions=[version])
+
+
+def analyse(body, formula, cases, marks, constants, imported=()):
     # Quote each subsection without its label, and no heading above the first.
     quotes = re.split(r"(?m)^\d+\n", body)
     quotes = quotes[1:] or quotes
@@ -80,22 +98,13 @@ def analyse(body, formula, cases, marks, constants):
         ),
         versions=[dict(effective_from="2020-01-01", formula=formula)],
     )
-    parameters = [
-        dict(
-            name=name,
-            kind="parameter",
-            dtype="Count",
-            source="Kites Act, section 8",
-            versions=[dict(effective_from="2020-01-01", formula=str(value))],
-        )
-        for name, value in constants.items()
-    ]
+    helpers = [helper_rule(*item) for item in constants.items()]
     analysis = sc.analyze_complete_source_unit(
         yaml.safe_dump(
             dict(
                 format="rulespec/v1",
                 module=dict(source_verification=dict(corpus_citation_path=NZ)),
-                rules=[*parameters, output] if formula else [],
+                rules=[*helpers, output] if formula else [],
             ),
             allow_unicode=True,
         ),
@@ -106,7 +115,14 @@ def analyse(body, formula, cases, marks, constants):
                 name=f"case {number}",
                 period="2026",
                 input={f"{MODULE}input.{key}": value for key, value in given.items()},
-                output={f"{MODULE}kite_levy": expected},
+                output={
+                    f"{MODULE}{key}": value
+                    for key, value in (
+                        expected
+                        if isinstance(expected, dict)
+                        else {"kite_levy": expected}
+                    ).items()
+                },
             )
             for number, (given, expected) in enumerate(cases)
         ],
@@ -115,13 +131,14 @@ def analyse(body, formula, cases, marks, constants):
         ),
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        artifact_numeric_bindings=imported,
         publisher_spans=marks,
     )
     return {KINDS[issue.check] for issue in analysis.issues if issue.check in KINDS}
 
 
 def findings(body, formula, cases, *citations, **constants):
-    """The findings without and with the marks, which can only remove some."""
+    """The findings without and with the marks, which add none in these cases."""
 
     before = analyse(body, formula, cases, None, constants)
     after = analyse(body, formula, cases, marks_of(body, *citations), constants)
@@ -192,6 +209,162 @@ def test_wrong_formulas_stay_refused(formula, constants):
     assert levy(formula, as_computed, **constants) == ({"formula"}, {"formula"})
 
 
+SHARE = "full_levy * weeks_flown / 52"
+
+
+@pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])
+@pytest.mark.parametrize(
+    "formula, helpers, factor",
+    [
+        ("if weeks_flown > {n}: " + SHARE + " else: 0", lambda n: {}, lambda n: 1),
+        (
+            "if weeks_flown > least_weeks: " + SHARE + " else: 0",
+            lambda n: {"least_weeks": n},
+            lambda n: 1,
+        ),
+        ("if weeks_flown > 1: " + SHARE + " else: {n}", lambda n: {}, lambda n: 1),
+        (
+            "match weeks_flown >= {n}:\n    true => " + SHARE + "\n    false => 0",
+            lambda n: {},
+            lambda n: 1,
+        ),
+        (
+            SHARE + " * band_rate[band]",
+            lambda n: {"band_rate": {1: n, 4: 5}},
+            lambda n: n,
+        ),
+        (
+            SHARE + " * band_rate[band]",
+            lambda n: {"band_rate": {1: 5, n: 6}},
+            lambda n: 5,
+        ),
+        (SHARE + " * rate", lambda n: {"rate": -n}, lambda n: -n),
+    ],
+    ids=[
+        "condition",
+        "named in a condition",
+        "branch not reached",
+        "match",
+        "table value",
+        "table key",
+        "negative constant",
+    ],
+)
+def test_a_number_of_a_cited_section_is_seen_wherever_the_rule_uses_it(
+    formula, helpers, factor, number, refused
+):
+    # The row prints no 8 either: it is no number of a label or a citation.
+    cases = [
+        (dict(given, band=1), right(**given) * factor(number))
+        for given in (SEASON, OTHER_SEASON)
+    ]
+    before, after = findings(
+        LEVY, formula.replace("{n}", str(number)), cases, CITED, **helpers(number)
+    )
+    assert (before, after) == ({"formula"}, refused)
+
+
+@pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])
+def test_a_number_of_an_imported_constant_counts(number, refused):
+    cases = [(given, right(**given) * number) for given in (SEASON, OTHER_SEASON)]
+    marks = marks_of(LEVY, CITED)
+    imported = [("their_rate", number)]
+    found = analyse(LEVY, SHARE + " * their_rate", cases, marks, {}, imported)
+    assert found == refused
+
+
+@pytest.mark.parametrize("number, refused", [(9, {"formula"}), (8, set())])
+def test_a_number_of_a_helper_rule_counts(number, refused):
+    helpers = {
+        "levy_per_season": f"full_levy * {number}",
+        "scaled_levy": "levy_per_season * 1",
+    }
+    cases = [
+        (
+            given,
+            {
+                "kite_levy": right(**given) * number,
+                **dict.fromkeys(helpers, given["full_levy"] * number),
+            },
+        )
+        for given in (SEASON, OTHER_SEASON)
+    ]
+    formula = "scaled_levy * weeks_flown / 52"
+    before, after = findings(LEVY, formula, cases, CITED, **helpers)
+    assert (before, after) == ({"formula"}, refused)
+
+
+@pytest.mark.parametrize(
+    "rule, constants, stray",
+    [
+        ({"versions": [{"formula": "x * 9"}, {"formula": "x"}]}, (), True),
+        ({"formula": "x * 9.0"}, (), True),
+        ({"formula": "x * 90e-1"}, (), True),
+        ({"default": 9}, (), True),
+        ({"indexed_by": "other_rule"}, (), True),
+        ({"versions": [{"formula": "x * their_rate"}]}, [("their_rate", -9.0)], True),
+        ({"versions": [{"formula": "x * their[1]"}]}, [("their[1]", 9.0)], True),
+        ({"versions": [{"formula": "x * rate_9 * 19 * 0.9"}]}, (), False),
+        ({"versions": [{"formula": "x", "effective_from": "2026-09-09"}]}, (), False),
+        ({"versions": [{"formula": "if day > '2026-09-09': x else: 0"}]}, (), False),
+    ],
+)
+def test_where_a_rule_can_hold_a_stray_number(rule, constants, stray):
+    names = sc._rules_without_stray_numbers(
+        {"kite_levy": rule, "other_rule": {"formula": 9}},
+        marks_of(LEVY, CITED),
+        constants=constants,
+        extract_numeric_occurrences=(
+            vp.extract_typed_numeric_inventory_occurrences_from_text
+        ),
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    assert names == (frozenset() if stray else {"kite_levy"})
+
+
+@pytest.mark.parametrize(
+    "words, good, wrong",
+    [
+        (
+            "dividing the full levy by 52",
+            ["full_levy / 52", "full_levy / weeks"],
+            ["full_levy * 52", "52 / full_levy", "full_levy - 52"],
+        ),
+        (
+            "dividing the full levy paid by the keeper by 1,040",
+            ["full_levy / 1040"],
+            ["1040 / full_levy"],
+        ),
+        (
+            "dividing the full levy by the weeks flown and multiplying the result by 40",
+            ["full_levy / weeks_flown * 40"],
+            ["full_levy * weeks_flown * 40"],
+        ),
+        (
+            "multiplying the full levy by the weeks flown and subtracting 40",
+            ["full_levy * weeks_flown - 40"],
+            ["full_levy - 40", "full_levy * weeks_flown + 40"],
+        ),
+        ("subtracting 40 from the full levy", ["full_levy - 40"], ["full_levy + 40"]),
+        ("deducting 40 from the full levy", ["full_levy - 40"], ["full_levy * 40"]),
+        ("reducing the full levy by 40", ["full_levy - 40"], ["full_levy + 40"]),
+        ("adding 40 to the full levy", ["full_levy + 40"], ["full_levy - 40"]),
+        ("increasing the full levy by 40", ["full_levy + 40"], ["full_levy - 40"]),
+    ],
+)
+def test_an_operation_written_as_a_verb_must_be_performed(words, good, wrong):
+    body = f"2\nThe kite levy is calculated by {words}.\n"
+    for formula in [*good, *wrong]:
+        cases = [
+            (given, eval(formula, {}, {**given, "weeks": 52}))
+            for given in (SEASON, OTHER_SEASON)
+        ]
+        constants = {"weeks": 52} if "weeks" in formula.split() else {}
+        before, after = findings(body, formula, cases, **constants)
+        assert before == {"formula"}, formula
+        assert after == (set() if formula in good else {"formula"}), formula
+
+
 def test_a_number_that_the_row_also_prints_as_an_amount_can_be_used():
     body = LEVY + "2\nThe full levy is 9 dollars for each kite.\n"
     formula = "full_levy * nine * weeks_flown / weeks_in_year"
@@ -237,15 +410,9 @@ def test_a_blanked_label_and_a_shared_lead_in_lose_their_cited_numbers():
         start + len("the night fee."),
         computation_chapeaux=((0, len(lead_in), lead_in),),
         publisher_spans=marks_of(row, CITED),
+        rules_without_stray_numbers=frozenset({"kite_levy"}),
     )
-    options = dict(
-        execution=sc._FormulaExecution((), "night_fee", None, False, {}),
-        formula_environment={},
-        extract_numeric_occurrences=(
-            vp.extract_typed_numeric_inventory_occurrences_from_text
-        ),
-        numeric_value_is_grounded=vp.numeric_value_is_grounded,
-    )
+    options = dict(rule_name="kite_levy", formula="night_fee", environment={})
     # A clause that no mark's number touches has one reading.
     plain = dataclasses.replace(clause, computation_chapeaux=())
     assert list(sc._formula_clause_readings(plain, **options)) == [(plain, None)]
@@ -280,6 +447,54 @@ def test_rounding_sentence_with_a_label_needs_no_two():
 def test_wrong_rounding_stays_refused(formula, expected):
     before, after = rounded(formula, expected)
     assert "rounding" in before & after
+
+
+@pytest.mark.parametrize("number, refused", [(7, True), (6, False)])
+@pytest.mark.parametrize(
+    "formula, expected",
+    [
+        ("if {x} > {n}: ceil({x}) else: {x}", lambda up, n: up),
+        ("ceil({x}) * rate", lambda up, n: -n * up),
+    ],
+    ids=["condition", "negative constant"],
+)
+def test_rounding_sees_a_number_of_a_cited_part(formula, expected, number, refused):
+    name = "kite_levy_before_rounding"
+    cases = [
+        ({name: value}, expected(int(value) + 1, number)) for value in (100.25, 99.75)
+    ]
+    before, after = findings(
+        ROUNDED,
+        formula.replace("{x}", name).replace("{n}", str(number)),
+        cases,
+        "Part 7 of Schedule 4",
+        **({"rate": -number} if "rate" in formula else {}),
+    )
+    assert "rounding" in before and ("rounding" in after) is refused
+
+
+@pytest.mark.parametrize(
+    "helper, refused",
+    [("full_levy / 4", False), ("4 / full_levy", True)],
+)
+def test_a_rounded_result_of_dividing_divides_by_the_number(helper, refused):
+    body = (
+        "2\nThe kite levy is calculated by dividing the full levy by 4, "
+        "rounded up to the complete dollar.\n"
+    )
+    cases = []
+    for full_levy in (401, 399):
+        share = eval(helper, {}, {"full_levy": full_levy})
+        cases.append(
+            (
+                {"full_levy": full_levy},
+                {"kite_levy_share": share, "kite_levy": int(share) + 1},
+            )
+        )
+    before, after = findings(
+        body, "ceil(kite_levy_share)", cases, kite_levy_share=helper
+    )
+    assert "rounding" in before and ("rounding" in after) is refused
 
 
 @pytest.mark.parametrize(

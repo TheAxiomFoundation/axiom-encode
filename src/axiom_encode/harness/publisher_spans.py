@@ -68,9 +68,9 @@ class PublisherSpans:
 
         Such a heading says that the numbered text tells when the provision
         applies, and states no condition itself. The publisher's kind
-        `heading` marks the headings of worked examples and never one like
-        this, so the first label mark places it: a number alone on its line,
-        right below the heading.
+        `heading` marks examples and some other headings, but none of this form
+        in the release of 22 December 2026, so the first label mark places it:
+        a number alone on its line, right below the heading.
         """
 
         if not self.labels:

@@ -701,21 +701,45 @@ the local reading may not reach all of its items.
 A New Zealand corpus row can carry the publisher's marks for its labels and
 its references to other provisions. The number recall already leaves marked
 numbers out. The checks below read the same marks. A row without marks, and
-every other jurisdiction, is read as before, and each change can only remove a
-finding.
+every other jurisdiction, is read as before. In a marked row a formula can
+satisfy more clauses than before and none fewer, but each result that a test case
+asserts still counts for one clause only. So a finding can disappear, and it can
+also move to another clause of the row.
 
 **Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
 and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
 and then, where a mark in it holds a digit, once more without the marked
 numbers. A formula that meets either reading is enough, so it need not use the
-number of a subsection or of a cited section. In the second reading the sign
-"÷" asks for a division. A formula gets no second reading when it uses a number
-that the row prints only inside its marks, or a 2 or 3 that the row doesn't
-print. The first reading can still count a label's number as an operand: under
-a subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before. The
-checks also don't notice a missing input: if a clause prints `a × b ÷ 365` and
-`a` is itself a product, `a / 365` passes. And they judge the numbers of the
-formula itself, not those of a helper rule that it calls.
+number of a subsection or of a cited section. The second reading is stricter in
+two ways:
+
+- The sign "÷" and the words "dividing", "subtracting", "deducting",
+  "reducing", "adding" and "increasing" ask for their operation, and "dividing
+  ... by 12" asks for a division by 12. A word counts wherever it stands in the
+  clause, so "acquiring or increasing the interest" asks for an addition too.
+- It is closed to a rule that uses a stray number: one that the row prints only
+  inside its marks, or a 2 or 3 that the row doesn't print ("half" and "twice"
+  count as a printed 2, and 0 and 1 are never stray). The whole rule
+  counts, with every version, condition, branch and table, and so does every
+  named constant, imported or not, and every other rule of the module that it
+  names. A number in the formula of an imported rule isn't seen. A right
+  module can be refused for this reason too: one that multiplies by the 12
+  months of a year where the row cites a section KF 12, one that takes an amount
+  from a helper rule for section 9 where the row cites section 9, or one whose
+  table has the keys 1, 2 and 3 where the row doesn't print them.
+
+What still passes:
+
+- A formula with the clause's numbers and operations in the wrong order, or with
+  an extra `+ 1`, as on a clause without a label. `b - a` meets "a minus b", and
+  both `a * 365 / days` and `a * days / 365 + 1` meet "a × days ÷ 365".
+- Any formula without a stray number, where the clause without its marks states
+  no number and no operation, such as "the total of the amounts calculated under
+  sections KF 9 to KF 12".
+- A missing input: if a clause prints `a × b ÷ 365` and `a` is itself a product,
+  `a / 365` passes.
+- A label's number, where the first reading counts it as an operand: under a
+  subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
@@ -727,7 +751,9 @@ the provision applies to ("This section applies to a person who ..."). A bare
 purpose ("This section applies for the purposes of section 4") is no limit.
 What a reader loses: where the numbered text limits the provision in other
 words, such as "A person who ... is entitled", and only the heading says
-"when", no finding asks for a case outside that limit. Any other heading with a
+"when", no finding asks for a case outside that limit. The same holds for a
+limit that a bare purpose hides ("applies for the purposes of calculating the
+levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
