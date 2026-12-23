@@ -8,8 +8,9 @@ machine with the installed runtime and a subscription login:
 
 Per batch it
 
-1. checks the preconditions (:func:`preflight`): the installed runtime is the
-   version of this checkout; no API key, provider, R2 or Supabase variable is
+1. checks the preconditions (:func:`preflight`): the installed runtime is
+   from ``CONTRIBUTOR_RUNTIME_FLOOR`` up to the signing version, and this
+   checkout is the signing version; no API key, provider, R2 or Supabase variable is
    set; the Codex subscription login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
@@ -85,12 +86,16 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # with CONTRIBUTOR_RUNTIME_FLOOR <= R <= the signing version (main's latest
 # bump), so a version bump on main does not force a new install. Landing does
 # not depend on R: the signing run validates and signs the candidate files with
-# main's encoder. Raise the floor, in the pull request that needs it, when a
-# change must reach contributors before their next run: a validator or gate
-# false-positive fix (a refusal under one_attempt blocks the unit), a tightened
-# gate, a prompt fix or a security fix. Never above the signing version.
+# main's encoder. The floor never moves with a version bump. Raise it only
+# when a merged change makes the output of an older runtime invalid or unsafe:
+# a validator or gate false-positive fix (a refusal under one_attempt blocks
+# the unit), a tightened gate that signing applies, a prompt fix, a change to
+# the runner's encode command or to the runtime output it reads, or a security
+# fix. The version is assigned after merge, so raise it in a follow-up pull
+# request, to the version of the bump that carries the change.
 CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2507"
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
+VERSION_RX = re.compile(r"\d+(?:\.\d+)+")
 # The names the live runner refuses (values are never read).
 _FORBIDDEN_PREFIXES = ("ANTHROPIC_", "OPENAI_", "R2_", "AWS_", "CLOUDFLARE_")
 _FORBIDDEN_NAMES = ("CODEX_HOME", "CODEX_API_KEY")
@@ -395,7 +400,7 @@ def _git_out(repo: Path, *argv: str) -> str | None:
 def _signing_version(repo: Path) -> str | None:
     _git_out(repo, "fetch", "--quiet", "origin", "main")
     text = _git_out(repo, "show", "origin/main:src/axiom_encode/__init__.py") or ""
-    match = re.search(r'__version__\s*=\s*"([0-9.]+)"', text)
+    match = re.search(r'__version__\s*=\s*"(\d+(?:\.\d+)+)"', text)
     return match.group(1) if match else None
 
 
@@ -440,7 +445,7 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         "main's latest bump commit)"
     )
     report["runtime_floor"] = CONTRIBUTOR_RUNTIME_FLOOR
-    if runtime and signing is None:
+    if runtime and (signing is None or not VERSION_RX.fullmatch(signing)):
         problems.append("the signing version cannot be read: fetch origin main")
     elif runtime and cfg.runtime_prefix.is_dir():
         if version_tuple(runtime) < version_tuple(CONTRIBUTOR_RUNTIME_FLOOR):

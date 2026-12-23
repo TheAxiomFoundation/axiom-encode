@@ -523,6 +523,8 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
         ({"checkout_version": "0.2.2436"}, "pull main"),
         ({"signing_version": "0.2.2434"}, "newer than the signing version"),
         ({"signing_version": None}, "signing version cannot be read"),
+        ({"signing_version": "0.2."}, "signing version cannot be read"),
+        ({"signing_version": "0..2"}, "signing version cannot be read"),
         ({"environ": {"OPENAI_API_KEY": "x"}}, "OPENAI_API_KEY"),
         (
             {
@@ -1691,3 +1693,43 @@ def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
     with pytest.raises(kit.KitError, match="extra.txt"):
         kit._record(cfg, args)  # noqa: SLF001
     assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
+
+
+def _runner_module():
+    import importlib.util
+
+    path = Path(kit.RUNNER_DIR) / "runner.py"
+    spec = importlib.util.spec_from_file_location("contributor_kit_runner", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _sample_encode_command(runner) -> list[str]:
+    cfg = {
+        "runtime_prefix": "/opt/axiom-verification-0.2.2440",
+        "auth": {"codex_auth_file": "auth", "codex_auth_outbox": "outbox"},
+        "model": "model",
+        "corpus_path": "corpus",
+        "engine_path": "engine",
+        "policy_repo_path": "rulespec",
+        "output_root": "out",
+    }
+    return runner.build_command(cfg, "x", Path("attempt"), "ref", ["findings"])
+
+
+def test_the_runner_names_an_encode_flag_an_older_runtime_lacks() -> None:
+    runner = _runner_module()
+    cmd = _sample_encode_command(runner)
+    flags = sorted({a for a in cmd[cmd.index("encode") + 1 :] if a.startswith("--")})
+    full_help = "usage: axiom-encode encode CITATION\n" + "\n".join(
+        f"  {flag} VALUE  help text" for flag in flags
+    )
+    assert runner.missing_encode_flags(cmd, full_help) == []
+    older = full_help.replace("--emit-final-rejected-candidate", "--emit-other")
+    assert runner.missing_encode_flags(cmd, older) == [
+        "--emit-final-rejected-candidate"
+    ]
+    # A flag that only appears inside a longer flag name is not known.
+    prefix_only = full_help.replace("--no-sync ", "--no-sync-later ")
+    assert runner.missing_encode_flags(cmd, prefix_only) == ["--no-sync"]

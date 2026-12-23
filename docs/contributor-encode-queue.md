@@ -32,9 +32,13 @@ the `COMMIT` command in step 4 are the source of truth. Example only: on
 A version bump on main does not force a new install. Preflight accepts an
 installed runtime from the contributor runtime floor (`runtime_floor`,
 `CONTRIBUTOR_RUNTIME_FLOOR` in `src/axiom_encode/encode_queue/kit.py`) up to
-the signing version, and refuses a runtime outside that range. Maintainers
-raise the floor when a change must reach contributors before their next run,
-for example a validator false-positive fix. When preflight refuses your
+the signing version, and refuses a runtime outside that range. The floor does
+not move with a version bump. Maintainers raise it only when a merged change
+makes the output of an older runtime invalid or unsafe (for example a
+validator false-positive fix, or a change to the runner's encode command), in
+a follow-up pull request set to the version of the bump that carries the
+change. The runner also refuses to start when the installed runtime's
+`encode` does not know a flag that the runner passes. When preflight refuses your
 runtime as older than the floor, install the runtime of main. Landing does not
 depend on your runtime version: the signing run validates and signs the
 candidate files with main's encoder, and your claims record the version of
