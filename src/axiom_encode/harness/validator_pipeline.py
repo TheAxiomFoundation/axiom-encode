@@ -36500,10 +36500,17 @@ _PARAGRAPH_WORD = (
     r"(?:sub)?(?:sections?|secs?\.|paragraphs?|paras?\.|pars?\.|clauses?|cls?\.)"
 )
 # What the source must not hold beside the exact citations: a word that can
-# name the section or a paragraph of it again, without its number.
-_SECTION_BACK_REFERENCE = re.compile(
+# name the section or a paragraph of it again without its number, a range, or
+# an exclusion that turns the cited paragraph into every other one.
+_UNREAD_CITATION_SCOPE = re.compile(
     r"\b(?:thereof|therein|seq|following|preceding|foregoing|remainder|remaining"
-    r"|provisions?)\b",
+    r"|rest|provisions?|parts?"
+    r"|through|thru|throughout|beginning|ending|up to"
+    r"|except|excepting|excluding|exclusive|other|apart|aside|save|outside"
+    r"|besides|but|not)\b"
+    # A bare paragraph as the object of a preposition or of a unit word.
+    r"|\b(?:under|in|by|of|within|to|from|with|para|par|item|subdivision|subd"
+    r"|division|subpart) \(\s*[^()\s]+\s*\)",
     flags=re.IGNORECASE,
 )
 
@@ -36514,29 +36521,29 @@ def _exact_paragraph_citations_of_section(
 ) -> frozenset[tuple[str, ...]] | None:
     """Return the paragraphs of ``section`` that the source cites, or ``None``.
 
-    The reader accounts for the whole text, or it returns ``None``, which a
-    caller must read as a citation of the whole section. An exact citation is
-    ``section 2024(b)``, ``section 2024(b) or (c)`` or ``subsection (b) or (c)
-    of section 2024``, directly behind a preposition; a list has only
-    first-level paragraphs, because ``(b)(1) or (2)`` has two readings. Beside
-    the exact citations the text may hold:
+    A caller must read ``None`` as a citation of the whole section. An exact
+    citation stands directly behind "under", "in", "by", "of" or "within" and
+    is ``section 2024(b)``, ``section 2024(b) or (c)`` or ``subsection (b) or
+    (c) of section 2024``. "paragraph (1) of" in front of it is read as the
+    wider paragraph. A list has only first-level paragraphs, because ``(b)(1)
+    or (2)`` has two readings. ``None`` results when, beside the exact
+    citations, the text holds one of these:
 
-    - no other mention of the section number;
-    - no other section, paragraph or clause word, except a numbered other
-      section and "this section", "this paragraph" and so on;
-    - no word of ``_SECTION_BACK_REFERENCE``;
-    - no parenthesised single token between a citation and the end of its
-      sentence or clause (it can be one more list item).
+    - another mention of the section number;
+    - another section, paragraph or clause word, except the singular
+      "section <other number>" and "this section", "this paragraph" and so on;
+    - a match of ``_UNREAD_CITATION_SCOPE``;
+    - a parenthesised single token anywhere behind a citation (it can be one
+      more list item).
     """
     text = re.sub(r"\s+", " ", source_text)
     number = rf"(?<![0-9A-Za-z]){re.escape(section)}(?![0-9A-Za-z])"
+    chain = rf"(?:(?:sub)?(?:paragraphs?|clauses?) {_PARAGRAPH_GROUP_LIST} of )*"
     citation = re.compile(
-        r"\b(?P<preposition>under|in|by|to|of|with|within|from) "
+        rf"\b(?:under|in|by|of|within) {chain}"
         r"(?:"
-        rf"(?:{_PARAGRAPH_WORD} {_PARAGRAPH_GROUP_LIST} of )*"
         rf"section {number}(?P<trailing>{_PARAGRAPH_GROUP_LIST})"
         r"|"
-        rf"(?:{_PARAGRAPH_WORD} {_PARAGRAPH_GROUP_LIST} of )*"
         rf"subsections? (?P<leading>{_PARAGRAPH_GROUP_LIST}) of section {number}"
         r"(?!\()"
         r")",
@@ -36554,28 +36561,28 @@ def _exact_paragraph_citations_of_section(
         ]
         if len(groups) > 1 and any(len(group) > 1 for group in groups):
             return None
-        before = re.findall(r"[a-z]+", text[: match.start()].lower())[-5:]
-        if {"except", "excepting", "excluding", "other", "but", "not"} & set(before):
-            return None
-        remainder = re.split(r";|\. ", text[match.end() :], maxsplit=1)[0]
-        if re.search(r"\(\s*[^()\s]+\s*\)", citation.sub(" ", remainder)):
-            return None
         cited.update(groups)
         rest.append(text[position : match.start()])
         position = match.end()
+    if not cited:
+        return None
     rest.append(text[position:])
     others = " \N{SECTION SIGN} ".join(rest)
+    behind = " ".join(rest[1:])
     if (
         re.search(number, others, flags=re.IGNORECASE)
-        or _SECTION_BACK_REFERENCE.search(others)
+        or _UNREAD_CITATION_SCOPE.search(others)
+        or re.search(r"\(\s*[^()\s]+\s*\)", behind)
         or re.search(
-            rf"(?<!\bthis )\b(?!sections? [0-9]){_PARAGRAPH_WORD}(?![A-Za-z])",
+            r"(?<!\bthis )\b(?!section [0-9][0-9A-Za-z]*(?![0-9A-Za-z]"
+            r"| ?[-\N{HYPHEN}-\N{HORIZONTAL BAR}]))"
+            rf"{_PARAGRAPH_WORD}(?![A-Za-z])",
             others,
             flags=re.IGNORECASE,
         )
     ):
         return None
-    return frozenset(cited) or None
+    return frozenset(cited)
 
 
 def _section_reference_to_named_act_without_title(
