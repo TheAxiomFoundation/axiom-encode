@@ -522,6 +522,7 @@ def test_the_number_that_a_clause_divides_by(text, numbers):
         ("40 x the full levy", "full_levy * 40", "full_levy / 40"),
         ("the full levy shared equally among 40", "full_levy / 40", "full_levy * 40"),
         ("one-fortieth of the full levy", "full_levy / 40", "full_levy * 40"),
+        ("80% or less of the full levy", "full_levy * 0.8", "full_levy / 0.8"),
         # A cap or a floor that the second formula leaves out.
         (
             "the full levy, which must not be more than the fee",
@@ -671,12 +672,16 @@ def test_an_operation_in_unread_words_leaves_the_clause_as_printed(
     to the extent of the amount set; to the extent of an amount
     the amount is zero; the amount is nil; it is treated as zero
     it is treated as if it were zero
+    80% or less of the levy; 80 % or more of the levy; 80 per cent or less of the levy
+    80 percent or more of the levy
     the levy −40; the levy −$40; levy−fee; the levy− 40; the levy –40; the levy –$40
     the levy –.5; levy–40; the levy -40; the levy -$40; the levy -.5; (-40)
     Σ(the levies); 40 x the levy; 40 x (the levy + the fee)
     """.replace("\n", ";").split(";")
         if phrase.strip()
-    ],
+    ]
+    # A run of spaces longer than the gap that other words may fill.
+    + ["the amount" + " " * 200 + "by which it grows"],
 )
 def test_words_for_an_operation_that_is_not_read(text):
     assert sc._UNREAD_OPERATION.search(text)
@@ -716,6 +721,7 @@ def test_words_for_an_operation_that_is_not_read(text):
         "each keeper equally; removal of a kite; it does not include a kite",
         "the maximum levy; the minimum fee; rounded up to the next dollar",
         "at least 1 keeper, for at least 35% of the season; subject to section 4",
+        "a share of 10% or more, or 50% or less in the club; 4 or more of the kites",
         "must not fly a kite; a levy of more than 40; a company limited by guarantee",
         # A sign that joins two words or numbers.
         "the pre-1993 levy − 40 for the 2010–11 season, a 90-day season, a class 4 x",
