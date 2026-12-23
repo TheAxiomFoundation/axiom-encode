@@ -1,3 +1,7 @@
+## 0.2.2511
+
+- Require a rule that quotes an allocation sentence to subtract the allocated amount (#2850)
+
 ## 0.2.2510
 
 - Remove the temporary folders that three tests leave behind (#2855)
