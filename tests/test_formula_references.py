@@ -117,7 +117,7 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
         re.search(pattern, text, re.DOTALL)[0]
         for pattern in (
             r"A person who.*?\.(?=\n)",
-            r"The formula is.*?\.(?=\n)",
+            r"The formula\b.*?\.(?=\n)",
             r"In the formula,.*?(?=;|:\nc\n)",
         )
     )
@@ -317,6 +317,8 @@ WRONG = {
     "an input with another name": "prescribed_amount - gifts - net_income",
     "no effect": "prescribed_amount - gifts - net_kite_income * 0",
     "limited": "prescribed_amount - gifts - min(net_kite_income, top_income)",
+    "the lesser of two": "prescribed_amount - gifts - min(net_kite_income, "
+    "net_kite_income_of_partner)",
     "added": "prescribed_amount + net_kite_income - gifts",
     "turned round": "net_kite_income - prescribed_amount - gifts",
     "used twice": "prescribed_amount - net_kite_income - gifts - net_kite_income",
@@ -331,7 +333,11 @@ WRONG = {
 @pytest.mark.parametrize("rest", WRONG.values(), ids=WRONG)
 def test_a_wrong_formula_stays_refused(rest):
     others = dict(
-        net_income=300, top_income=50000, prescribed_amount_given=36000, bonus=0
+        net_income=300,
+        net_kite_income_of_partner=50000,
+        top_income=50000,
+        prescribed_amount_given=36000,
+        bonus=0,
     )
     constants = {"net_kite_income_assumed": 20000} if "assumed" in rest else {}
     findings = draft(
@@ -611,6 +617,7 @@ def test_other_words_for_the_same_reference(item):
         f"{ITEM} of the Kites Act 1980",
         f"{ITEM}\nignoring any losses",
         f"{ITEM}. Losses count as zero",
+        f"{ITEM}. Only wages count",
         "net kite income is half the net kite income, calculated under section KE 3",
         "net kite income is the average net kite income, calculated under section KE 3",
         "net kite income is the total of each partner’s net kite income, calculated "
@@ -716,6 +723,14 @@ def test_one_formula_must_have_the_item_as_an_operand(text):
     assert LIST_CLAUSE in draft(text)
 
 
+def test_an_item_that_the_formula_does_not_print_keeps_the_demand():
+    text = section(FORMULA.replace("net kite income", "kite sales"))
+    text = text.replace("The formula is", "The formula for a net kite income is")
+    given = [dict(inputs, kite_sales=inputs["net_kite_income"]) for inputs in GIVEN]
+    share = amount("prescribed_amount - kite_sales - gifts", low="kite_sales")
+    assert draft(text, share, given=given) == {LIST_CLAUSE}
+
+
 @pytest.mark.parametrize(
     "text, expected",
     [
@@ -723,6 +738,7 @@ def test_one_formula_must_have_the_item_as_an_operand(text):
         ("kite tax + [kite tax − $2.50] * gifts / 2", "x0 + ( x0 - 2.50 ) * x1 / 2"),
         ("kite tax", None),
         ("kite tax (gifts − 2)", None),
+        ("gifts + kite tax (gifts − 2)", None),
         ("(kite tax − gifts) weeks", None),
         ("kite tax − gifts, or more", None),
         ("kite tax × (gifts", None),
@@ -799,7 +815,11 @@ WITH_LIMIT = "(net kite income limit − net kite income − gifts) × weekly pe
     "text, first, wrong",
     [
         (section(WITH_LIMIT, before=LIMIT), "net_kite_income_limit", "prizes"),
-        (section(WITH_LIMIT, before=GIFTS), "net_kite_income_limit", "prizes"),
+        (
+            section(WITH_LIMIT, before=GIFTS),
+            "net_kite_income_limit",
+            "old_net_kite_income_limit",
+        ),
         (
             section(before=f"{PRESCRIBED}:\naa\n{LIMIT}"),
             "prescribed_amount",
@@ -809,7 +829,8 @@ WITH_LIMIT = "(net kite income limit − net kite income − gifts) × weekly pe
     ids=["in the list and the formula", "only in the formula", "only in the list"],
 )
 def test_an_input_for_a_longer_name_does_not_count(text, first, wrong):
-    given = [dict(inputs, net_kite_income_limit=36000, prizes=7) for inputs in GIVEN]
+    others = dict(net_kite_income_limit=36000, old_net_kite_income_limit=7, prizes=7)
+    given = [inputs | others for inputs in GIVEN]
     for item, expected in [("net_kite_income", set()), (wrong, {LIST_CLAUSE})]:
         share = f"({first} - {item} - gifts) * weekly_periods / weeks_in_year"
         formula = f"if person_qualifies: {share} else: 0"

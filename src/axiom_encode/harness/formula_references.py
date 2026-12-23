@@ -25,7 +25,7 @@ _NOUN = (
     r"which|while|who|with|without)\b|[\w’'-]*(?:ing|ed|ly)\b)[^\W\d_][\w’'-]*"
 )
 _NOUNS = rf"{_NOUN}(?:\s+{_NOUN}){{0,3}}"
-# "for a relationship period containing the entitlement period". Not "for each".
+# "for a relationship period containing the entitlement period".
 _FOR = (
     rf"(?:\s*,?\s*\bfor\s+(?:an?|that|the|this)\s+{_NOUNS}"
     rf"(?:\s+containing\s+(?:an?|the)\s+{_NOUNS})?)*"
@@ -44,7 +44,7 @@ _REFERENCE = re.compile(
     r"(?:using\s+the\s+formula\s+in|under)\s+"
     # One section, with its subsections and its heading in brackets.
     r"section\s+(?P<section>(?:[A-Z]{1,3}\s?)?\d+[A-Z]{0,3}(?:[.–-]\d+[A-Z]{0,3})*)"
-    r"(?:[\s\ufeff]*\([0-9A-Za-z]{1,5}\))*+(?:\s*\([A-Z][^()\d]{2,160}\))?)"
+    r"(?:[\s\ufeff]*\([0-9A-Za-z]{1,5}\))*(?:\s*\([A-Z][^()\d]{2,160}\))?)"
     rf"{_FOR}",
     re.MULTILINE,
 )
@@ -68,8 +68,8 @@ _AROUND_A_FORMULA = re.compile(r"[\n—:;=]|[.,](?!\d)|\b(?:is|equals?(?:\s+to)?
 _FILLERS = frozenset("a an and for in of on or s the to".split())
 # A small and a large amount, to try a rule with.
 _SIZES = (10, 100_000)
-# How many cases, at most, to try a rule with other amounts in.
-_ATTEMPTS = 16
+# How many cases, at most, to try them in.
+_ATTEMPTS = 8
 
 
 class Reference(NamedTuple):
@@ -139,7 +139,7 @@ def _is_from(section: str, target: str, citation_path: str) -> bool:
         *law, _ = _parts(own)
         if parts[: len(law)] == law and len(parts) > len(law):
             place = parts[len(law)]
-            if number in (place, law[-1] + place):
+            if number in (place, "".join(law[-1:]) + place):
                 return True
     return False
 
@@ -164,9 +164,12 @@ def references(
     operation, a change to the other section's amount, or a reference to a
     formula of this section.
     """
+    matches = [*_REFERENCE.finditer(clause.text)]
+    if not matches:
+        return ()
     defined = [_words(match["item"]) for match in _DEFINITION.finditer(source_text)]
     found, rest = [], clause.text
-    for match in _REFERENCE.finditer(clause.text):
+    for match in matches:
         item, section = match["item"], match["section"]
         if (
             len(_words(item)) < 2
@@ -226,13 +229,15 @@ def _explained(
         _plain(item): section
         for item, section in references(clause, source_text, citation_path)
     }
+    if not sections:
+        return None
     naming = [
         other
         for other in clauses
         if other is not clause
         and all(re.search(rf"\b{re.escape(i)}\b", _plain(other.text)) for i in sections)
     ]
-    if not sections or len(naming) != 1:
+    if len(naming) != 1:
         return None
     formulas = [
         formula
@@ -330,7 +335,7 @@ class _Run:
         self.amounts = {
             name: value
             for name, value in (self.constants | values | given | held).items()
-            if name in rule.read and _is_amount(value)
+            if name in rule.read
         }
         self.outside = {
             name: value for name, value in (given | held).items() if name in rule.read
@@ -355,7 +360,7 @@ class _Run:
         """The value of the printed formula, with these names for its operands."""
         from . import source_completeness as sc
 
-        values = {f"x{i}": self.amounts[name] for i, name in enumerate(names)}
+        values = {f"x{i}": self.amounts.get(name) for i, name in enumerate(names)}
         expression = self.rule.explained.formula.expression
         return sc._rulespec_runtime_decimal(
             sc._evaluate_rulespec_formula(expression, environment=values)
@@ -378,29 +383,27 @@ class _Run:
         return _same(self.result, 0)
 
     def stays_right(self, names: tuple[str, ...]) -> bool:
-        """Whether the formula still gives the result when the case changes.
-
-        A rule can give zero for a reason that the formula doesn't print. But when
-        an amount of the formula changes, zero only stands for a value below it.
-        """
-
-        def changed(name: str, value: Any) -> _Run:
-            return _Run(self.rule, self.case, self.held | {name: value})
-
-        for name in names:
-            for value in (self.amounts[name] + 1, *_SIZES):
-                run = changed(name, value)
-                if names not in run.matches and not (
-                    run.is_zero() and (run.printed(names) or 0) <= 0
-                ):
-                    return False
-        for name, value in self.outside.items():
-            if name in names or not (isinstance(value, bool) or _is_amount(value)):
-                continue
-            for other in (not value,) if isinstance(value, bool) else _SIZES:
-                run = changed(name, other)
+        """Whether the formula still gives the result when the case changes."""
+        for name in dict.fromkeys((*names, *self.outside)):
+            value = self.amounts[name]
+            if isinstance(value, bool):
+                # Another answer can pick another amount for an operand.
+                run = _Run(self.rule, self.case, self.held | {name: not value})
                 if not run.matches and not run.is_zero():
                     return False
+            elif _is_amount(value):
+                for other in (value + 1, *_SIZES):
+                    run = _Run(self.rule, self.case, self.held | {name: other})
+                    if names in run.matches:
+                        continue
+                    # A rule can give zero for a reason that the formula doesn't
+                    # print. But when an amount of the formula changes, zero only
+                    # stands for a value below it.
+                    printed = run.printed(names)
+                    if not run.is_zero() or (
+                        name in names and (printed is None or printed > 0)
+                    ):
+                        return False
         return True
 
 
@@ -444,9 +447,10 @@ def _gives_the_formula(
             if not run.matches:
                 return False
             runs.append(run)
+    showing = (run for run in runs if shows(run.case))
     return any(
-        shows(run.case) and any(map(run.stays_right, run.matches))
-        for run in runs[:_ATTEMPTS]
+        any(map(run.stays_right, run.matches))
+        for run in itertools.islice(showing, _ATTEMPTS)
     )
 
 
