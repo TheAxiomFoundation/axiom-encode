@@ -391,32 +391,39 @@ family scheme income is the net family scheme income, calculated using the
 formula in section ME 3". The word "calculated" makes the list a formula clause,
 but the arithmetic is in section ME 3.
 `complete-source-unit:tests/formula-branch-unwitnessed` still asks for the list.
-Either a case of its own shows it, as for any clause, or the case that shows the
+Either a case of its own shows it, as for any clause, or the rule for the
 formula does ([`harness/formula_references.py`](../src/axiom_encode/harness/formula_references.py)).
 The second way needs all of this:
 
 - The list states no other computation that the check knows. The item is "the
   <item>" again or "the amount", "calculated using the formula in section X" or
-  "calculated under section X". Only "for" a period and "of" a person may stand
-  around it, up to the next item. X is one section, and not this one. "Less
-  $500", "treating losses as zero", "if positive", "sections X to Y" and a
-  formula of this section keep the usual demand.
-- Exactly one other formula clause names the item, and it prints a formula with
-  the item as an operand.
+  "calculated under section X". Only "for" a period and "of" a person, or of one
+  person or another, may follow. X is one section, and not this one. "Less
+  $500", "treating losses as zero", "for each child", "sections X to Y", an item
+  that is defined twice and a formula of this section keep the usual demand.
+- Exactly one other formula clause names the item. It prints one formula in
+  signs, with the item as an operand.
 - A rule quotes the item, as before.
-- In one case, the rule for that formula shows the formula and uses the numbers
-  that the list prints. Its result moves with a little more and a little less of
-  the item, of each number that the list prints and that the rule reads as a
-  constant, and of as many amounts as the formula has operands in words. The
-  item is an input, or an import from section X, whose name holds the item's
-  words but not those of a longer operand.
+- A rule for that formula gives what the formula prints. The check works the
+  printed formula out with the amounts of each case, and the rule must give that
+  value, or zero. In one case that gives more than zero, this must also hold when
+  an amount is a little more, small or large, and when a yes/no answer is turned
+  round. When an amount of the formula changes, zero only counts where the
+  printed formula gives no more than zero.
+- The name of each amount holds the words of its operand, and not those of a
+  longer one. The item is an input, or an import from section X. An operand that
+  the section sets at a number is a constant with that number.
 
-The second way never passes a rule that leaves the item out, makes up its number
-or only compares it. No other check refuses all of these, so the demand stays.
+So the second way passes no rule that leaves the item out, makes up its number,
+only compares it or works out another formula. No other check refuses all of
+these, so the demand stays.
+
 The first way is as before. A formula without an `if` can have a case to spare
-for the list, and there a rule that leaves the item out still passes. The check
-trusts the name of an input and doesn't open the module that an import comes
-from.
+for the list, and there a rule that leaves the item out still passes. The second
+way trusts the names of inputs and local rules, and doesn't open the module that
+an import comes from. It can't tell whether a rule has a good reason to give
+zero. It doesn't accept a formula in words, a rule that rounds inside its
+formula, or a formula that changes over time.
 
 ## Allocation sentences
 

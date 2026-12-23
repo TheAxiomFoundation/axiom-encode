@@ -630,9 +630,9 @@ def test_other_words_for_the_same_reference(item):
     ],
 )
 def test_a_changed_or_own_computation_stays_demanded(item):
-    text = section(item=item)
-    assert LIST_CLAUSE[1] in {clause for _check, clause in draft(text)}
-    assert read(text) == ()
+    findings = draft(section(item=item))
+    assert LIST_CLAUSE[1] in {clause for _check, clause in findings}
+    assert read(f"b\n{item}:\nc\n{GIFTS}.\n") == ()
 
 
 PERSON = PERSONS.partition(";")[0]
@@ -700,9 +700,9 @@ def test_a_section_in_the_same_text_is_no_other_section(heading, expected):
 
 
 def test_an_item_that_is_defined_twice_stays_refused():
-    text = section(item=f"{ITEM}, for a single person:\nbb\n{ITEM}, for a couple")
-    assert LIST_CLAUSE in draft(text)
-    assert read(text) == ()
+    items = f"{ITEM}, for a single person:\nbb\n{ITEM}, for a couple"
+    assert LIST_CLAUSE in draft(section(item=items))
+    assert read(f"b\n{items}:\nc\n{GIFTS}.\n") == ()
 
 
 @pytest.mark.parametrize(

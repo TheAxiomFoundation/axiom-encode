@@ -384,8 +384,7 @@ class _Run:
 
     def stays_right(self, names: tuple[str, ...]) -> bool:
         """Whether the formula still gives the result when the case changes."""
-        for name in dict.fromkeys((*names, *self.outside)):
-            value = self.amounts[name]
+        for name, value in self.outside.items():
             if isinstance(value, bool):
                 # Another answer can pick another amount for an operand.
                 run = _Run(self.rule, self.case, self.held | {name: not value})
@@ -513,6 +512,7 @@ def hint(
         f" This clause takes {items}. It needs no test of its own when a rule for "
         f"{explained.clause.label} gives what that formula prints, or zero, in each "
         "case. For that, quote the item in a formula proof, name each amount with "
-        "the formula's own words, and read the item as an input or as an import from "
-        "the section named here."
+        "the formula's own words, read the item as an input or as an import from "
+        "the section named here, and keep a number that this section sets as a "
+        "constant."
     )
