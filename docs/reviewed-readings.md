@@ -31,8 +31,9 @@ rules that cite the unit. One covering rule is enough.
   `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
   (null for no end). Covering versions and asserted periods must fit, and every
   rule that covers the phrase needs a formula proof quoting the replacement. It
-  doesn't examine whether the replacement applies to the taxpayer, or any
-  transition rule.
+  doesn't examine whether the replacement applies to the taxpayer, any
+  transition rule, or whether the module uses the numbers of the replacing
+  words, which this check never asks for.
 * `hypothetical` drops the condition pair only where no other cue remains. The
   cues are those of today's check: a limit such as "but not for" or "provided
   that" isn't one. It doesn't examine whether the operand is the amount that
@@ -49,14 +50,16 @@ rules that cite the unit. One covering rule is enough.
   the output should be without the facts: a module that only adds the fact, and
   never tests it, passes.
 
-The operand must do its work in the clause that names it. A rule for another
-clause keeps its value while the operand is put back, so a total can't pass
-because a different item reads the operand.
+The operand must do its work in the clause that names it. In all four readings,
+a rule that cites another clause, and nothing in this one, keeps its value while
+the operand or the facts are put back. So a total can't pass because the rule for
+a different item reads the operand.
 
 The check trusts a name. A rule named for a class that holds another amount
 passes, and so does an output that uses the operand in a wrong way, such as a
 total that computes another item inside its own formula and reads the operand
-only there. State both under `reviewer_must_verify`.
+only there, or an output between a floor and a cap that both use the operand and
+never bind. State both under `reviewer_must_verify`.
 
 The encoder's own count of named numbers doesn't see the cases. It leaves the numbers
 of both numeric readings to the complete-source check.

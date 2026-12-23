@@ -343,7 +343,8 @@ def witness(row, owners, rules, cases, inputs, env, elsewhere=frozenset()):
                         if not (left, right)[on][n] > 0:
                             continue
                         case, values, _ = sides[on]
-                        without = replay(name, rules, case, env, facts)
+                        kept = {m: values[m] for m in elsewhere & values.keys()}
+                        without = replay(name, rules, case, env, kept | facts)
                         if moves(values[name], without) and (
                             values[name] > without
                             if row["pair"]["effect"] == "raises"
@@ -360,9 +361,10 @@ def witness(row, owners, rules, cases, inputs, env, elsewhere=frozenset()):
                 if same(given[0][n], given[1][n]):
                     continue
                 # Other inputs may move too. The operand's own value must move
-                # the result of both cases. A limit that binds in no case can
+                # the result of both cases. One limit that binds in no case can
                 # bind when a small case is given a large case's operand, but
-                # then it doesn't bind the other way round.
+                # then it doesn't bind the other way round. A floor and a cap
+                # that both use the operand can bind one each way.
                 if all(
                     moves(
                         values[name],
@@ -431,10 +433,18 @@ def evaluate(
         containing = [b for b in branches if holds(b)]
         if numeric([row]):
             containing = [b for b in clauses if holds(b)] or containing
-        owners = set()
+        owners = elsewhere = set()
         if containing:
             branch = min(containing, key=lambda b: len(b.text))
             owners = clauses.get(branch, sc._rules_covering_branch(branch, paths))
+            # A rule that cites another paragraph, and nothing in this one, works
+            # for another item, with or without a formula clause of its own.
+            elsewhere = {
+                name
+                for name, cited in paths.items()
+                if not any(p[: len(branch.path)] == branch.path for p in cited)
+                and any(x != y for p in cited for x, y in zip(p, branch.path))
+            }
         elif not any(
             b.start <= span(row)[0] < b.end
             for b in sc.recognize_source_structure(text, corpus_citation_path=cite)
@@ -455,9 +465,8 @@ def evaluate(
                 [c for c in cases or [] if isinstance(c, dict)],
                 inputs,
                 env,
-                set().union(*clauses.values()) - set(owners)
-                if numeric([row])
-                else set(),
+                elsewhere.union(*(clauses.values() if numeric([row]) else ()))
+                - set(owners),
             ):
                 accepted.append(row)
                 continue

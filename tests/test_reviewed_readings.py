@@ -700,3 +700,65 @@ def test_inventory_leaves_replaced_numbers_to_the_check(monkeypatch):
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
     )
     assert [i.start for i in items] == [text.index("40")]
+
+
+@pytest.mark.parametrize(
+    "phrase,item,right",
+    [
+        (CLASS, "the net cost up to the 25 percent gain", "min(net_cost, blue_gain)"),
+        (AS_IF, f"the net cost computed {AS_IF}", "blue_gain"),
+        (JOINT, f"{JOINT}, the net cost", "if blue_gain > 0: net_cost else: 0"),
+    ],
+)
+@pytest.mark.parametrize("ignored", [False, True])
+def test_another_item_cannot_do_the_operand_s_work(
+    monkeypatch, phrase, item, right, ignored
+):
+    """Item (B) is the operand itself, so the total moves with it in any module."""
+    text = f"(1) The award equals the sum of\u2014\n\n(A) {item}; and\n\n(B) the blue gain."
+    _text, payload, _cases = candidate(CLASS)
+
+    def rule(name, formula, quote, place):
+        source = dict(corpus_citation_path=CITE, excerpt=quote)
+        return dict(
+            payload["rules"][0],
+            name=name,
+            source="99 USC 777(a)(1)" + place,
+            versions=[dict(formula=formula, effective_from="2020-01-01")],
+            metadata=dict(
+                proof=dict(
+                    atoms=[
+                        dict(path="versions[0].formula", kind="formula", source=source)
+                    ]
+                )
+            ),
+        )
+
+    first = "net_cost" if ignored else right
+    whole = rule("award", "part + rest", "The award equals the sum of", "")
+    whole["metadata"]["proof"]["atoms"] += [
+        dict(
+            path="versions[0].formula",
+            kind="formula",
+            source=dict(corpus_citation_path=CITE, excerpt=quote),
+        )
+        for quote in (item, "the blue gain.")
+    ]
+    payload["rules"] = [
+        rule("part", first, item, "(A)"),
+        # It cites the whole unit and quotes only item (B).
+        rule("rest", "blue_gain", "the blue gain.", ""),
+        whole,
+    ]
+    cases = []
+    for gain in (0, 10):
+        part = 100 if ignored or (phrase == JOINT and gain) else gain
+        cases.append(
+            dict(
+                period="2021",
+                input=dict(blue_gain=gain, net_cost=100, other=0),
+                output=dict(part=part, rest=gain, award=part + gain),
+            )
+        )
+    found = str(findings(monkeypatch, text, payload, cases, entry(text, phrase)))
+    assert ("matching blue gain" in found) is ignored
