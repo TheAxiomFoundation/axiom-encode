@@ -429,6 +429,14 @@ def test_a_count_that_differs_from_its_rows_is_no_record(change):
         recorded_row_counts(module(), request, response)
 
 
+def test_a_row_that_is_there_twice_closes_a_count_of_none():
+    request, response = recorded(person_case(7300, [False]))
+    edges = request["dataset"]["relations"]
+    edges.append(copy.deepcopy(edges[0]))
+    with pytest.raises(ValueError, match="unsupported rows"):
+        recorded_row_counts(module(), request, response)
+
+
 def test_a_count_of_picked_rows_is_eligible_for_a_record():
     assert row_count_rules(module()) == {"counted_days"}
     assert local_relation_snapshot_eligible(module())
@@ -749,12 +757,16 @@ def test_a_product_in_signs_or_words_is_read(product, formula):
         ("5 days × counted days", "days_5 * counted_days"),
         # An operation in the words for a factor: the product binds first.
         ("income less offset × days", "income_less_offset * counted_days"),
-        ("income after offset × days", "income_after_offset * counted_days"),
-        ("income and offset × days", "income_and_offset * counted_days"),
+        ("income after costs × days", "income_after_costs * counted_days"),
+        ("income and costs × days", "income_and_costs * counted_days"),
         ("income net of offset × days", "income_net_of_offset * counted_days"),
         ("lesser of income × days", "lesser_of_income * counted_days"),
         ("lower of income × days", "lower_of_income * counted_days"),
         ("income minus offset × days", "income_minus_offset * counted_days"),
+        ("income without costs × days", "income_without_costs * counted_days"),
+        ("income over limit × days", "income_over_limit * counted_days"),
+        # No version of this rule is both of the printed numbers.
+        ("days × 365 ÷ 366", "counted_days * days_in_this_year / 366"),
     ],
 )
 def test_a_factor_that_is_not_understood_closes_the_product(product, formula):

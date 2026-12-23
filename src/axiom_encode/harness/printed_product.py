@@ -46,7 +46,6 @@ _PREFACE = re.compile(
     r"|rules?)[ ,]+)*)?",
     re.IGNORECASE,
 )
-_ONE_PHRASE = re.compile(r"[^.,:;—]+")
 # A second amount, a condition, another operation, or a verb of its own. None of
 # them can stand in the words for the result or for a factor.
 _MORE = re.compile(
@@ -120,7 +119,6 @@ def _printed_product(clause: str) -> tuple[frozenset[str], _Product] | None:
     if (
         not signed
         or len(first) != 1
-        or not _ONE_PHRASE.fullmatch(result)
         or _ROUNDS.search(result)
         or _MORE.search(result)
         or _operates(heading + result)
@@ -210,9 +208,8 @@ def _reads_rows(names: list[str], rules: Iterable[Mapping[str, Any]]) -> bool:
     """
     texts = {rule["name"]: str(rule.get("versions")) for rule in rules}
     counts = row_count_rules({"rules": list(rules)})
-    rows = counts | {
-        rule["name"] for rule in rules if "relation" in str(rule.get("kind"))
-    }
+    # A rule that counts rows names their relation.
+    rows = {rule["name"] for rule in rules if "relation" in str(rule.get("kind"))}
     pending, seen = [name for name in names if name not in counts], set()
     while pending:
         name = pending.pop()
