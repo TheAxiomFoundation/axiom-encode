@@ -19,7 +19,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import textwrap
 import tracemalloc
 import zlib
@@ -1009,7 +1008,7 @@ def test_workflow_lists_every_other_raw_input_reader() -> None:
     assert readers == set(RAW_INPUT_READERS)
 
 
-def test_failure_diagnostics_record_the_verified_input() -> None:
+def test_failure_diagnostics_record_the_verified_input(tmp_path) -> None:
     step = next(
         step
         for _, _, step in _all_steps()
@@ -1024,7 +1023,7 @@ def test_failure_diagnostics_record_the_verified_input() -> None:
     namespace = {"hashlib": hashlib, "os": os, "Path": Path}
     exec(textwrap.dedent(body), namespace)  # noqa: S102 - the step's own code
     read = namespace["dispatched_source_input"]
-    tmp = Path(tempfile.mkdtemp())
+    tmp = tmp_path
     data = '{"a":"\u00e9"}\r\n\n '.encode()
     (tmp / "in.json").write_bytes(data)
     good = {
