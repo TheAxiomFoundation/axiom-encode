@@ -178,7 +178,7 @@ def test_mask_needs_the_scope_and_a_whole_line():
         ]
         # A clause that holds the header text, but not as a whole line.
         assert sc._proven_running_header_line_spans(f"See {HEADER}.") == []
-    assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
+    assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
 
 
 def test_header_text_found_twice_proves_nothing():
@@ -186,7 +186,7 @@ def test_header_text_found_twice_proves_nothing():
 
     source = f"{TITLE}\n\n{HEADER}\n\nSee {HEADER} for the rule.\n\n{DUTY}"
     with sc._proven_running_header_scope(PAGE, source):
-        assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
+        assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
         assert sc._proven_running_header_line_spans(f"{TITLE}\n\n{HEADER}\n") == []
 
 
@@ -202,7 +202,7 @@ def test_header_after_three_text_lines_proves_nothing(switched_off):
 def test_crlf_unit_keeps_its_reading(switched_off):
     source = f"{TITLE}\r\n\r\n{HEADER}\r\n\r\n{DUTY}"
     with sc._proven_running_header_scope(PAGE, source):
-        assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
+        assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
     assert _readings(source, PAGE) == switched_off(source, PAGE)
 
 
@@ -211,9 +211,9 @@ def test_nested_scope_restores_the_outer_proof():
     inner = f"{TITLE}\n\n{DIVISION}"
     with sc._proven_running_header_scope(PAGE, outer):
         with sc._proven_running_header_scope(PAGE, inner):
-            assert sc._PROVEN_RUNNING_HEADER_LINE.get() is None
+            assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
             assert sc.source_states_explicit_computation(f"{TITLE}\n\n{HEADER}\n")
-        assert sc._PROVEN_RUNNING_HEADER_LINE.get() == HEADER
+        assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ((HEADER, "line"),)
         assert not sc.source_states_explicit_computation(f"{TITLE}\n\n{HEADER}\n")
 
 

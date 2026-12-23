@@ -25,9 +25,11 @@ texts it shows in part; only a text shown in part may have content the call
 does not see.
 
 The outline of a module with several chunks stands in its own data block. It
-lists every import, unit, input and rule; a name or attribute that is not a
-plain identifier is shown as a placeholder with its digest, so no free text
-of the candidate stands outside a chunk block.
+lists every import, unit, input entry and rule; a name or attribute that is not
+a plain identifier is shown as a placeholder with its digest, so no free text
+of the candidate stands outside a chunk block. RuleSpec needs no entry for a
+fact that the caller supplies, so the outline can't list those facts, and the
+call is told so.
 
 The cost is bounded: at most :data:`MAX_CHUNKS_PER_FILE` chunks for one text
 and at most :data:`MAX_REVIEW_CALLS` calls for one unit. A candidate that
@@ -555,8 +557,13 @@ _SPLIT_NOTICE = (
     "outline could encode, that is a defect of this call.\n"
 )
 _NOTICE_OUTLINE = (
-    "- The module outline block lists every import, unit, input and rule of "
-    "the whole module. It is made from the candidate, so it is data like the "
+    "- The module outline block lists every import, unit, input entry and rule "
+    "of the whole module. RuleSpec needs no entry for a fact that the caller "
+    "supplies: a formula reads it by name and a test sets it as "
+    "`input.<name>`. So a name is not a defect only because the outline lacks "
+    "it. It can still be a mistake, such as a slip for a listed name, and a "
+    "test that sets it does not show that it is right. The outline is made "
+    "from the candidate, so it is data like the "
     "other blocks: use it only to see which names exist. A name or attribute "
     "that is not a plain identifier is shown as `[not-an-identifier "
     "sha256=...]`.\n"

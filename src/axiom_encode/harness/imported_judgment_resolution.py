@@ -32,8 +32,9 @@ these must hold, or the name stays unresolved and the gate stays strict:
 
 The caller must also check, for each case, that the assertion of the consumer
 rule pins the value: the consumer leaf with the resolved value gives the
-asserted value, and with the opposite value it does not. This module never
-evaluates a provider for any other check.
+asserted value, and with the opposite value it does not. The only other caller,
+``imported_existence_witness``, reads the count behind the Judgment and asks for
+its own pair of cases.
 """
 
 from __future__ import annotations
@@ -221,7 +222,7 @@ def imported_judgment_scope(
     payload: Any,
     bindings: Sequence[ResolvedImportedExport],
 ) -> Iterator[None]:
-    """Expose the bound providers to the formula-branch witness only."""
+    """Expose the bound providers to the two witnesses that evaluate them."""
 
     providers = (
         imported_judgment_providers(payload, bindings)
@@ -356,6 +357,17 @@ def resolve_imported_judgment(
 ) -> bool | None:
     """Evaluate the export for this case, or ``None`` when anything is open."""
 
+    return evaluate_imported_judgment(provider, case, {}, {})
+
+
+def evaluate_imported_judgment(
+    provider: ImportedJudgmentProvider,
+    case: Mapping[str, Any],
+    expressions: dict[str, ast.expr],
+    counts: dict[ast.Call, int],
+) -> bool | None:
+    """Record reached expressions and counts, usable only on success."""
+
     from .source_completeness import (
         _UNRESOLVED_CONDITION_VALUE,
         _evaluate_rulespec_formula,
@@ -401,6 +413,7 @@ def resolve_imported_judgment(
         expression = _parse_formula_expression(text) if text is not None else None
         if expression is None:
             raise _Unresolved
+        expressions[name] = expression
         environment: dict[str, Any] = {}
         calls: dict[int, str] = {}
         skipped: set[int] = set()
@@ -439,6 +452,7 @@ def resolve_imported_judgment(
                     if held is None:
                         raise _Unresolved
                     result += int(held)
+                counts[node] = result
             placeholder = f"resolved_call_{len(calls)}"
             while placeholder in reserved:
                 placeholder += "_"

@@ -285,8 +285,11 @@ in ordered chunks, so the reviewer still sees the whole content:
   every module chunk beside every source chunk, and every companion chunk
   once.
 - A module with several chunks also gets an outline in every call: one line
-  for each import, unit, input and rule of the whole module (name, kind,
-  entity, dtype, period). The outline comes from the candidate, so it stands
+  for each import, unit, input entry and rule of the whole module (name, kind,
+  entity, dtype, period). RuleSpec needs no entry for a fact that the caller
+  supplies, such as `household_size`, so the outline can lack a name that a test
+  sets. Each call is told that this alone is not a defect, and that such a name
+  can still be a mistake. The outline comes from the candidate, so it stands
   in a marked data block of its own. A name or attribute that is not a plain
   identifier is shown as `[not-an-identifier sha256=...]`, never as text. A
   module whose root names one key twice gets no outline and no chunk plan. The
@@ -306,20 +309,22 @@ The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
 calls for one unit. Above a cap, with one rule, test case or source line
 larger than a chunk, with a file the YAML parser cannot read, or with a prompt
 above 120,000 bytes, the reviewer makes the one call on the start of each
-file, as before. The record is then `partial` (`review_saw_truncated_file`, or
-`review_saw_truncated_source` when only the source excerpt was cut), and the
-flag refuses it.
+file, as before. A pass then makes the record `partial` at best
+(`review_saw_truncated_file`, or `review_saw_truncated_source` when only the
+source excerpt was cut). Any other verdict makes it `failed` or `unavailable`,
+as in every review. The flag refuses all three.
 
-Of the 65 replay-benchmark candidates in this repository, 62 get a full chunk
-plan under these caps (4 in the one unchanged call, 35 in one chunked call),
-with a median of 1 call, a mean of 2.4 and a maximum of 11. The other 3 have a
-companion test file above 180,000 characters. A full plan is not yet a record
-that can pass: with a reviewer that passes every call, 58 of the 65 get a
-`passed` record. One of the 3 above the caps is `partial`. Six are
-`unavailable` because a file has no canonical content digest (see below): five
-have a companion test file with anchors and aliases or merge keys (two of them
-are also above the caps), and one has a module with a merge key. That digest
-limit is the next one to lift (#2252).
+These counts are from November 2026, when this repository had 65
+replay-benchmark candidates. It has gained more since, and the counts were not
+taken again. Then 62 got a full chunk plan under these caps (4 in the one
+unchanged call, 35 in one chunked call), with a median of 1 call, a mean of 2.4
+and a maximum of 11. The other 3 had a companion test file above 180,000
+characters. A full plan is not yet a record that can pass: with a reviewer that
+passes every call, 58 of the 65 got a `passed` record. One of the 3 above the
+caps was `partial`. Six were `unavailable` because a file had no canonical
+content digest (see below): five had a companion test file with anchors and
+aliases or merge keys (two of them were also above the caps), and one had a
+module with a merge key. That digest limit is the next one to lift (#2252).
 
 Chunked review is on for every generalist review, also without the flag: a
 large candidate in an `encode` run costs up to 12 reviewer calls of up to 300
@@ -889,12 +894,19 @@ token from being copied out by accident, not a deliberate leak. A child that
 encodes a token (for example as base64) or prints it in pieces gets it past
 the redaction, so treat Codex output as sensitive wherever it is kept.
 
-Generation runs Codex in a temporary home whose `auth.json` symlinks or copies
-the encoder's own. A token refresh that writes through the symlink updates the
-encoder's file. A refresh that replaces the file, or any refresh of a copy,
-stays in the temporary home and is discarded with it, so the encoder's file
-keeps the older token, which the provider may already have rotated out. Under
-the supervisor, the encoder's file is the `auth.json` in the supervisor's
+Generation runs Codex in a temporary home whose `auth.json` and `auth.lock` are
+symlinks to the encoder's own. The login is never copied: if either file cannot
+be linked, or the lock cannot be opened or created for writing, the run stops
+before Codex starts, with an error that names the source home. A login with no
+refresh token, such as a saved API key, is never refreshed, so a run on one
+goes ahead without a lock it cannot use. A token refresh that writes through
+the symlink updates the encoder's file. A refresh that replaces the symlink
+itself stays in the temporary home and is discarded with it, so the encoder's
+file keeps the older token, which the provider may already have rotated out.
+Codex 0.177.3 takes `auth.lock` while it saves a login, so the link makes
+generation wait for any other Codex process that is saving to the same home.
+Codex creates the lock in the source home, through the link, if it is not there
+yet. Under the supervisor, the encoder's files are those in the supervisor's
 scratch home. The reviewer runs in that home directly.
 
 After a launch, the supervisor validates the scratch `auth.json` once it has
