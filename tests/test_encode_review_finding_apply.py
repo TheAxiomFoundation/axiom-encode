@@ -1168,14 +1168,15 @@ def test_finding_noop_feedback_survives_retries_until_exhaustion(run_encode_appl
 
 
 def test_the_apply_review_reads_the_text_around_the_unit(run_encode_apply, monkeypatch):
-    seen = []
-    real = cli._review_validated_apply_pair
+    shown = []
 
-    def spy(*args, **kwargs):
-        seen.append(kwargs["surrounding_context"])
-        return real(*args, **kwargs)
+    def review(path, *, review_source, cwd):
+        shown.append(review_source)
+        return validator_pipeline.ValidationResult(
+            validator_name="generalist-reviewer", passed=False, score=3.0
+        )
 
-    monkeypatch.setattr(cli, "_review_validated_apply_pair", spy)
+    monkeypatch.setattr(validator_pipeline, "run_generalist_review", review)
     with stub_surrounding_context():
         attempt = run_encode_apply(
             _rulespec_with_summary("One. Two.", changed=True),
@@ -1188,8 +1189,10 @@ def test_the_apply_review_reads_the_text_around_the_unit(run_encode_apply, monke
             require_review=True,
         )
     assert attempt.run.outcome["summary_whitespace_restored"] is True
-    [context] = seen
-    assert ancestor_text_of(CITATION_PATH) in context.text
+    [source] = shown
+    text = ancestor_text_of(CITATION_PATH)
+    assert text in source.single_call_context()
+    assert text not in source.text
 
 
 def _rulespec_with_summary(summary, *, changed=False):
