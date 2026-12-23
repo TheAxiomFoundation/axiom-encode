@@ -441,6 +441,8 @@ HIDDEN = {
     "net_kite_income + debts",
     "the lesser of two": "min(net_kite_income, net_kite_income_of_couple)",
     "the greater of two": "max(net_kite_income, net_kite_income_of_couple)",
+    "an amount just above another": "if net_kite_income > weeks_in_year * 400: "
+    "max(net_kite_income, net_kite_income_of_couple) else: net_kite_income_of_couple",
     "an amount below the others": "if net_kite_income < gifts: 0 else: net_kite_income",
     "an amount above the others": "if net_kite_income > weeks_in_year * 1000: 0 "
     "else: net_kite_income",
