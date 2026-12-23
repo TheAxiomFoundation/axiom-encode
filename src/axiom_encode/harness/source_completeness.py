@@ -171,6 +171,7 @@ from axiom_encode.taiwan_article_structure import (
 
 from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
+from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
@@ -32585,6 +32586,9 @@ def _companion_test_issues(
                 )
             }
         )
+        row_count_detail = row_count_advice(
+            principal_formula_clause_rules[branch], principal_rules
+        )
         observed_period_detail = (
             " Observed asserted candidate-case periods: "
             + _bounded_period_feedback(observed_periods)
@@ -32599,8 +32603,8 @@ def _companion_test_issues(
                 f"{_branch_citation(corpus_citation_path, branch)}. Exact source "
                 f"computation ({source_location}): `{source_excerpt}`. "
                 f"{witness_requirement}{observed_period_detail}"
-                f"{source_binding_detail}{dependency_detail} Each formula branch "
-                "needs distinct executed "
+                f"{source_binding_detail}{dependency_detail}{row_count_detail} "
+                "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
                 "paragraph number.",
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
@@ -40141,7 +40145,6 @@ def _case_dependency_environment(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
     changed_input_names: set[str] | None = None,
-    recorded_counts: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Evaluate an acyclic reached subset of local principal outputs.
 
@@ -40151,8 +40154,6 @@ def _case_dependency_environment(
     changed input. The replay keeps one only while every name the rule's formula
     reads, reached or not, has the same value. An unresolved import also needs
     provider evidence that it cannot read the changed input.
-    ``recorded_counts`` gives the numbers of rows that the engine counted in this
-    very case. Nothing here can count related rows.
     """
 
     constants = _formula_environment_for_case(formula_environment, case)
@@ -40175,8 +40176,7 @@ def _case_dependency_environment(
             return {}
         environment[name] = value
 
-    resolved: dict[str, Any] = dict(recorded_counts or {})
-    environment.update(resolved)
+    resolved: dict[str, Any] = {}
     # Resolve Judgment bridges before admitting legacy Judgment assertions, so
     # a fallback cannot supply a resolved local read for another bridge.
     settle_legacy_judgments = bridged_judgments is None

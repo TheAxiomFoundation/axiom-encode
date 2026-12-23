@@ -108,24 +108,23 @@ _row_count_contexts: dict[object, _Bound] = {}
 _site_replacements: dict[object, tuple[object, Any, tuple, tuple]] = {}
 
 
-def _with_shown_counts(observations: list, row_counts: dict[str, set[str]]) -> list:
-    """Keep the counts whose row rule both takes a row and leaves one out.
+def _with_shown_counts(observations: list) -> list:
+    """Keep a count if a case of the same period has a row that it leaves out.
 
-    If no case shows that, the count can be the number of all rows.
+    Else it can be the number of all rows under the law of that period.
     """
-    outcomes = {
-        (node["name"], node.get("outcome"))
-        for _, _, response, _ in observations
-        for node in response["results"][0]["trace"].values()
-    }
+    periods = [
+        _typed(request["queries"][0]["period"]) for _, request, *_ in observations
+    ]
     shown = {
-        name
-        for name, row_rules in row_counts.items()
-        if outcomes >= {(r, o) for r in row_rules for o in ("holds", "not_holds")}
+        (period, name)
+        for period, (*_, counts) in zip(periods, observations, strict=True)
+        for name, (number, rows) in counts.items()
+        if number < rows
     }
     return [
-        (*observation, {name: n for name, n in counts.items() if name in shown})
-        for *observation, counts in observations
+        (*record, {n: counts[n][0] for n in counts if (period, n) in shown})
+        for period, (*record, counts) in zip(periods, observations, strict=True)
     ]
 
 
@@ -230,7 +229,7 @@ def local_relation_source_scope(
         if ordinals != set(expected):
             raise ValueError("incomplete ordinary suite")
         if row_counts:
-            observations = _with_shown_counts(observations, row_counts)
+            observations = _with_shown_counts(observations)
         bound = _Bound(
             owner,
             owner.generation,
@@ -559,10 +558,16 @@ def _row_count_witnesses(
 ) -> set[tuple[str, str]]:
     """Let the engine's numbers of rows stand for the counts in a formula clause.
 
-    A case without a usable record, or that can't be evaluated, shows nothing.
+    The rule must be the product that the clause prints, and nothing more. A case
+    without a usable record, or that can't be evaluated, shows nothing.
     """
+    from .printed_product import is_printed_product
+
     found = set()
     for name in sorted(kwargs["rule_names"]):
+        rule, rules = kwargs["principal_rules"][name], bound.policy["rules"]
+        if not is_printed_product(branch.computation_text, rule, rules):
+            continue
         for case in kwargs["asserted_by_rule"].get(name, ()):
             with suppress(*_DECLINE):
                 found |= _row_count_case_witnesses(bound, branch, name, case, **kwargs)
@@ -574,12 +579,11 @@ def _row_count_case_witnesses(
 ) -> set[tuple[str, str]]:
     """Judge one case, whose record gives the counts and nothing else.
 
-    The formula must be the product that the clause prints. With the recorded
-    counts it must also give the amount that the engine gave in this case.
+    With the recorded counts the formula must give the amount that the engine gave
+    in this case. No other factor may read a count, which could then act twice.
     """
     from . import source_completeness as source
     from .actual_local_relation_evidence import _wire_value
-    from .printed_product import is_printed_product
 
     principal_rules = kwargs["principal_rules"]
     _, request, response, counts = _case_observation(
@@ -590,12 +594,8 @@ def _row_count_case_witnesses(
         citation=kwargs["corpus_citation_path"],
         principal_rules=principal_rules,
     )
-    dependencies = source._case_dependency_environment(
-        principal_rules,
-        case,
-        formula_environment=kwargs["formula_environment"],
-        require_asserted_value=True,
-        recorded_counts=counts,
+    dependencies = counts | source._case_asserted_dependency_environment(
+        principal_rules, case, formula_environment=kwargs["formula_environment"]
     )
     execution = source._case_formula_execution(
         principal_rules[name],
@@ -605,12 +605,7 @@ def _row_count_case_witnesses(
     )
     module = request["queries"][0]["outputs"][0].split("#", 1)[0]
     node = response["results"][0]["trace"][f"{module}#{name}"]
-    if not is_printed_product(
-        branch.computation_text,
-        execution.leaf,
-        constants=execution.constant_environment,
-        counts=counts,
-    ) or not source._formula_runtime_values_equal(
+    if not source._formula_runtime_values_equal(
         source._formula_execution_runtime_value(execution), _wire_value(node["value"])
     ):
         return set()
@@ -623,10 +618,6 @@ def _row_count_case_witnesses(
             "dependency_cache": {id(case): dependencies},
             "execution_cache": {(name, id(case)): execution},
             "recorded_counts": counts,
-            # A count settles its clause. It covers no number of the source.
-            "represented_annual_spans": None,
-            "represented_measurement_spans": None,
-            "measurement_witnesses": None,
         },
     )
 

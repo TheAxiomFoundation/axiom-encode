@@ -614,31 +614,27 @@ def _replay_values(
     return replayed
 
 
-def _row_rule_of_count(
-    rules: dict[str, dict], rule: dict[str, Any], version: Any
-) -> str | None:
-    """Name the row rule of an exact ``count_where(relation, rule)``."""
+def _counts_rows(rules: dict[str, dict], rule: dict[str, Any], version: Any) -> bool:
+    """Whether a version is exactly ``count_where(relation, rule of the row)``."""
     formula = version.get("formula") if isinstance(version, dict) else None
     call = _ROW_COUNT.fullmatch(str(formula).strip())
     if call is None:
-        return None
+        return False
     relation, row_rule = rules.get(call[1], {}), rules.get(call[2], {})
     slots = relation.get("data_relation")
     entities = [row_rule.get("entity"), rule.get("entity")]
-    if (
+    return (
         relation.get("kind") == "data_relation"
         and isinstance(slots, dict)
         and slots.get("arity") == 2
         and slots.get("arguments") == entities
         and entities[0] != entities[1]
         and (row_rule.get("kind"), row_rule.get("dtype")) == ("derived", "Judgment")
-    ):
-        return call[2]
-    return None
+    )
 
 
-def row_count_rules(payload: dict[str, Any]) -> dict[str, set[str]]:
-    """Map each rule that only counts rows to the rules that pick those rows.
+def row_count_rules(payload: dict[str, Any]) -> set[str]:
+    """Name each rule that only counts rows.
 
     Such a rule gives, in every version, the number of related rows for which a
     Judgment of the row's own entity holds. ``len(relation)`` is left out. It
@@ -646,26 +642,24 @@ def row_count_rules(payload: dict[str, Any]) -> dict[str, set[str]]:
     the same.
     """
     rules = {r["name"]: r for r in payload.get("rules", [])}
-    found = {}
-    for name, rule in rules.items():
-        versions = rule.get("versions")
-        if (rule.get("kind"), rule.get("dtype")) != ("derived", "Integer") or not (
-            isinstance(versions, list)
-        ):
-            continue
-        row_rules = {_row_rule_of_count(rules, rule, v) for v in versions}
-        if row_rules and None not in row_rules:
-            found[name] = row_rules
-    return found
+    return {
+        name
+        for name, rule in rules.items()
+        if (rule.get("kind"), rule.get("dtype")) == ("derived", "Integer")
+        and isinstance(versions := rule.get("versions"), list)
+        and versions
+        and all(_counts_rows(rules, rule, version) for version in versions)
+    }
 
 
 def recorded_row_counts(
     payload: dict[str, Any], request: dict[str, Any], response: dict[str, Any]
-) -> dict[str, int]:
-    """Read the counts of one case from the engine's record of that case.
+) -> dict[str, tuple[int, int]]:
+    """Read from the engine's record of one case how many of its rows it counted.
 
     The caller ties the record to the case. Each count must be the number of the
-    case's own rows for which the record says that the row rule holds.
+    case's own rows for which the record says that the row rule holds. It comes
+    with the number of all those rows.
     """
     from . import source_completeness as sc
 
@@ -698,9 +692,9 @@ def recorded_row_counts(
             trace[f"{module}#{row_rule}@entity:{row.encode().hex()}"]["outcome"]
             for row in rows
         ]
-        counts[name] = _wire_value(node["value"])
-        if counts[name] != picked.count("holds"):
+        if _wire_value(node["value"]) != picked.count("holds"):
             raise ValueError("recorded count differs from its rows")
+        counts[name] = picked.count("holds"), len(rows)
     return counts
 
 
