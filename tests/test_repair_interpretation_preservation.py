@@ -33,7 +33,10 @@ def test_omission(tmp_path, new):
     assert repairs == ("interpretation:a",)
 
 
-@pytest.mark.parametrize("old", ["rules: []", "rules: []\nmodule: {}", document("[]")])
+@pytest.mark.parametrize(
+    "old",
+    ["rules: []", "rules: []\nmodule: x", "rules: []\nmodule: {}", document("[]")],
+)
 def test_no_entries(tmp_path, old):
     assert overlay(tmp_path, old, "{}") == ("rules: []\n", ())
 
@@ -142,7 +145,12 @@ UNUSABLE = [
     ("[x, {id: a}]", "[{id: b}]", ["b", "a"], None),
     ("[{id: 12}]", "[{id: b}]", ["b"], None),
     ("[{id: 2025-01-02}]", "[{id: b}]", ["b"], None),
-    ("[{id: a}, {id: a}, {id: c}]", "[{id: a}, {id: b}]", ["a", "b", "c"], None),
+    (
+        "[{id: a, reading: x}, {id: a, reading: y}, {id: c}]",
+        "[{id: a}, {id: b}]",
+        ["a", "b", "c"],
+        None,
+    ),
 ]
 
 
@@ -171,6 +179,69 @@ def test_unusable_entries_are_never_lost_in_silence(tmp_path, old, new):
     with pytest.raises(ValueError, match="send each of them again") as error:
         overlay(tmp_path, document(old), new)
     assert type(error.value) is ValueError
+
+
+TWICE = "[{id: a, reading: x}, {id: a, reading: y}, {id: c}]"
+
+
+# (earlier list, new list, ids kept, repairs)
+@pytest.mark.parametrize(
+    ("old", "new", "kept", "repairs"),
+    [
+        (
+            "[{id: 12}, {id: c}]",
+            "[{id: b}, {id: 12, repair_remove: true}]",
+            ["b", "c"],
+            ("removed_interpretation:12", "interpretation:c"),
+        ),
+        (
+            "[{id: 2025-01-02}]",
+            "[{id: '2025-01-02', repair_remove: true}]",
+            None,
+            ("removed_interpretation:2025-01-02",),
+        ),
+        (
+            TWICE,
+            "[{id: a-1}, {id: a-2}, {id: a, repair_remove: true}]",
+            ["a-1", "a-2", "c"],
+            ("removed_interpretation:a", "interpretation:c"),
+        ),
+        (
+            "[{id: 12}, {}]",
+            "[{id: b}, {id: 12, repair_remove: true}]",
+            ["b"],
+            ("replaced_interpretation:1", "removed_interpretation:12"),
+        ),
+        ("[{id: [q]}]", "[{id: b}]", ["b"], ("replaced_interpretation:0",)),
+        # An equal copy holds no second reading.
+        ("[{id: a}, {id: a}]", "[{id: a}]", ["a"], ()),
+        ("[{id: a}, {id: a}]", "[]", ["a"], ("interpretation:a",)),
+        ("{id: a}", "[]", ["a"], ("interpretation:a",)),
+    ],
+)
+def test_unusable_id_is_removed_with_a_marker(tmp_path, old, new, kept, repairs):
+    content, found = overlay(tmp_path, document(old), document(new))
+    entries = yaml.safe_load(content)["module"].get("interpretations")
+    assert (entries and [entry["id"] for entry in entries]) == kept
+    assert found == repairs
+    assert "repair_remove" not in content
+
+
+def test_marker_does_not_stand_for_another_unusable_entry(tmp_path):
+    marker = document("[{id: 12, repair_remove: true}]")
+    with pytest.raises(ValueError, match="^1 earlier .* send each of them again"):
+        overlay(tmp_path, document("[{}, {id: 12}]"), marker)
+    named_none = "[{}, {id: None}, {id: None, reading: x}]"
+    with pytest.raises(ValueError, match="^1 earlier .* send each of them again"):
+        overlay(tmp_path, document(named_none), marker.replace("12", "None"))
+    # A single earlier mapping without an id counts as one entry.
+    with pytest.raises(ValueError, match="^1 earlier .* send each of them again"):
+        overlay(tmp_path, document("{reading: x}"), "{}")
+    # A marker with another key or value removes nothing.
+    for wrong in ("true, reading: x", "false"):
+        new = document(f"[{{id: b}}, {{id: d}}, {{id: a, repair_remove: {wrong}}}]")
+        with pytest.raises(ValueError, match="only id and repair_remove: true"):
+            overlay(tmp_path, document(TWICE), new)
 
 
 @pytest.mark.parametrize("empty", ["null", "{}", "[{id: z, repair_remove: true}]"])
@@ -259,6 +330,10 @@ module: {interpretations: [{id: a, reading: Use net and not gross income.}]}
     summary = "module: {summary: Uses gross income.}\n"
     with pytest.raises(ValueError, match="remain referenced: `gross`"):
         overlay(tmp_path, old, marker + summary)
+    # A draft without a module mapping is checked too.
+    bare = "rules: []\ninputs: [{name: module}]\n"
+    marker = marker.replace("gross", "module")
+    assert overlay(tmp_path, bare, marker)[1] == ("removed_input:module",)
 
 
 @pytest.mark.parametrize("module", ["null", "broken"])
@@ -278,6 +353,7 @@ def test_prompt(role):
     text = " ".join(prompt.split())
     assert "under the new id and remove the old id" in text
     assert "re-emit or remove an entry that the rule no longer follows" in text
+    assert "entry whose `id` is missing, not text or shared by different" in text
 
 
 def test_tests_only(tmp_path):

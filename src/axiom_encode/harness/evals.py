@@ -14699,7 +14699,10 @@ Existing canonical replacement baseline (not a rejected generated candidate):
   `id: <existing id>` and `repair_remove: true`. To rename one, emit it under
   the new id and remove the old id. When you change a rule, check each entry
   whose `affects` names it, and re-emit or remove an entry that the rule no
-  longer follows.
+  longer follows. The encoder cannot restore an entry whose `id` is missing,
+  not text or shared by different entries: re-emit each such entry, complete
+  and with its own id, or remove it by its id; otherwise the repair is refused.
+  A marker for a shared id removes every entry that has it.
   Re-emitting a name replaces that entire object: preserve its other formulas,
   dates, proof atoms and expectations unless the requested repair requires it.
 - A retained `module.proof_validation.required: true` is preserved when omitted
@@ -14758,7 +14761,11 @@ companion test file required by the task and deterministic validation.
             "`id: <existing id>` and `repair_remove: true`. To rename one, emit it "
             "under the new id and remove the old id. When you change a rule, check "
             "each interpretation whose `affects` names it, and re-emit or remove an "
-            "entry that the rule no longer follows. "
+            "entry that the rule no longer follows. The encoder cannot restore an "
+            "entry whose `id` is missing, not text or shared by different entries: "
+            "re-emit each such entry, complete and with its own id, or remove it by "
+            "its id; otherwise the repair is refused. A marker for a shared id "
+            "removes every entry that has it. "
             "To remove an obsolete deferred output, emit an exact YAML item "
             "containing only `output: <existing output>` and "
             "`repair_remove: true`. Other deferred-output records may contain "
@@ -23428,20 +23435,23 @@ def _merge_named_yaml_items(
 def _restorable_interpretations(
     retained: object, generated: list[object]
 ) -> tuple[list[object], list[str]]:
-    """Return the earlier readings to merge by id, and labels of replaced ones.
+    """Return the earlier readings to merge by id, and labels of the others.
 
-    An earlier entry whose `id` is missing, repeated or not text cannot be
-    matched. The new output replaces it by sending a new id for each such
-    entry; otherwise the try is refused, so no reading is lost in silence. A
-    label names the entry's position in the earlier list.
+    An earlier entry whose `id` is missing, not text or shared by different
+    entries cannot be matched. The new output replaces it by sending a new id
+    for each such entry, or removes every entry with that id by a marker, which
+    is taken out of `generated` here. Otherwise the try is refused, so no
+    reading is lost in silence. The number in a replaced label counts the
+    earlier entries without equal copies and left-over markers.
     """
 
     entries = retained if isinstance(retained, list) else [retained] if retained else []
-    # A removal marker left in a kept draft holds no reading.
+    # An equal copy, or a removal marker left in a kept draft, adds no reading.
     entries = [
         entry
-        for entry in entries
-        if not _is_exact_repair_removal_marker(entry, key="id")
+        for index, entry in enumerate(entries)
+        if entry not in entries[:index]
+        and not _is_exact_repair_removal_marker(entry, key="id")
     ]
     ids = [entry.get("id") if isinstance(entry, dict) else None for entry in entries]
     matched = {
@@ -23451,6 +23461,19 @@ def _restorable_interpretations(
         and isinstance(entry.get("id"), str)
         and ids.count(entry["id"]) == 1
     }
+    unmatched = {str(entry_id) for entry_id in ids if entry_id is not None}
+    unmatched -= set(matched)
+
+    def removes_unmatched(item: object) -> bool:
+        return (
+            isinstance(item, dict)
+            and item.keys() == {"id", "repair_remove"}
+            and item["repair_remove"] is True
+            and str(item["id"]) in unmatched
+        )
+
+    removed = {str(item["id"]) for item in generated if removes_unmatched(item)}
+    generated[:] = [item for item in generated if not removes_unmatched(item)]
     new_ids = {
         item["id"]
         for item in generated
@@ -23462,13 +23485,17 @@ def _restorable_interpretations(
         f"replaced_interpretation:{index}"
         for index, entry_id in enumerate(ids)
         if not (isinstance(entry_id, str) and entry_id in matched)
+        and (entry_id is None or str(entry_id) not in removed)
     ]
     if len(new_ids) < len(replaced):
         raise ValueError(
             f"{len(replaced)} earlier module.interpretations entries cannot be "
             "matched by id; send each of them again, complete and with its own id"
         )
-    return list(matched.values()), replaced
+    return list(matched.values()), [
+        *replaced,
+        *(f"removed_interpretation:{entry_id}" for entry_id in sorted(removed)),
+    ]
 
 
 def _repair_overlay_removed_input_references(
@@ -23852,11 +23879,11 @@ def _overlay_validation_retry_candidate(
             raise ValueError(
                 "generated repair overlay module.interpretations must be a list"
             )
-        retained, replaced = _restorable_interpretations(retained, entries)
+        retained, gone = _restorable_interpretations(retained, entries)
         merged, restored, removed = _merge_named_yaml_items(
             entries, retained, label="interpretations", key="id"
         )
-        repairs.extend(replaced)
+        repairs.extend(gone)
         earlier = {entry["id"]: entry for entry in retained}
         repairs.extend(
             f"changed_interpretation:{entry['id']}:"
@@ -23866,7 +23893,7 @@ def _overlay_validation_retry_candidate(
         )
         if merged:
             generated_module["interpretations"] = merged
-        elif removed:
+        elif removed or gone:
             generated_module.pop("interpretations")
         repairs.extend(f"interpretation:{entry_id}" for entry_id in restored)
         repairs.extend(f"removed_interpretation:{entry_id}" for entry_id in removed)
@@ -24010,10 +24037,13 @@ def _overlay_validation_retry_candidate(
 
     if removed_inputs:
         # A reading's prose may name a removed input. Its `affects` names rules only.
+        checked = dict(generated)
         module = generated.get("module")
         if isinstance(module, dict):
-            module = {k: v for k, v in module.items() if k != "interpretations"}
-        reference_payload: list[object] = [{**generated, "module": module}]
+            checked["module"] = {
+                k: v for k, v in module.items() if k != "interpretations"
+            }
+        reference_payload: list[object] = [checked]
         if merged_test_payload is not None:
             reference_payload.append(merged_test_payload)
         elif test_file.exists():
