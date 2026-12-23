@@ -4071,6 +4071,7 @@ jobs:
         env:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          REVIEWED_REPLACEMENT: ${{ steps.reviewed_pr_admission.outputs.replacement }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           REVIEW_FINDING: ${{ inputs.review_finding }}
           CITATION: ${{ inputs.citation }}
@@ -4078,6 +4079,42 @@ jobs:
           REPAIR_CANDIDATE_TESTS_SHA256: ${{ steps.repair_candidate.outputs.tests_sha256 }}
         run: |
           set -euo pipefail
+          # A reviewed replacement is judged against its reviewed base commit,
+          # as the receiving repository's pull request guard judges it: its
+          # receipt records the predecessor's digests, and the candidate head
+          # ($RULESPEC_REF) already holds the new bytes. The base comes from
+          # the root-owned runtime attestation, never from the receipt that
+          # is under test. Every other run keeps the dispatched ref.
+          guard_base_ref="$RULESPEC_REF"
+          if [ "${REVIEWED_REPLACEMENT:-false}" = "true" ]; then
+            guard_base_ref="$(AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
+              /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import os
+          import re
+          import sys
+
+          from axiom_encode.runtime_attestation import (
+              load_reviewed_replacement_admission,
+          )
+
+          record = load_reviewed_replacement_admission()["record"]
+          base = record.get("base_commit")
+          if (
+              record.get("candidate_commit") != os.environ["RULESPEC_REF"]
+              or not isinstance(base, str)
+              or re.fullmatch(r"[0-9a-f]{40}", base) is None
+              or base == os.environ["RULESPEC_REF"]
+          ):
+              sys.exit(
+                  "reviewed replacement admission names no reviewed base for "
+                  "this candidate"
+              )
+          print(base)
+          PY
+            )"
+            git -C "$RULESPEC_CHECKOUT" merge-base --is-ancestor \
+              "$guard_base_ref" "$RULESPEC_REF"
+          fi
           guidance_guard_args=()
           case "$REVIEW_FINDING" in
             axiom-producer-review-guidance-ref:v1:*)
@@ -4102,7 +4139,7 @@ jobs:
             --repo "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
             --expected-encoder-checkout "$GITHUB_WORKSPACE/axiom-encode" \
-            --base-ref "$RULESPEC_REF" \
+            --base-ref "$guard_base_ref" \
             "${preservation_args[@]}" \
             --json "${guidance_guard_args[@]}" > "$RUNNER_TEMP/guard-generated.json"
           guard_status="$?"

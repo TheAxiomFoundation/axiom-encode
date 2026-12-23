@@ -1177,6 +1177,15 @@ attested generator and behaviour-change record, and the record's review.
 Missing, stale or other-bytes input refuses before signing. The manifest
 signs the binding as `replacement_review`.
 
+**Provenance guard.** The step "Verify generated provenance" runs
+`guard-generated` on the signed checkout. For a replacement its `--base-ref`
+is the reviewed base commit, read from the attested admission record
+(`record.base_commit`), because the receipt check compares the recorded
+predecessor digests with the bytes at that base; at the candidate head those
+bytes are already replaced. The step stops when the record is for another
+candidate or its base is not an ancestor of the candidate head. Every other
+run keeps the dispatched RuleSpec ref.
+
 **Activation preconditions.** Do not turn the lane on before both hold:
 
 - The writer rechecks the run authorization before it signs: the run is
