@@ -380,6 +380,7 @@ def test_the_eval_numeric_pass_refuses_instead_of_raising(
                 source_text=body,
                 local_corpus_release=release,
                 source_citation_path=SECTION,
+                skip_reviewers=True,
             )
 
     with monkeypatch.context() as disabled:
