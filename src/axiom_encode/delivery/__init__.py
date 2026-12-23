@@ -8,6 +8,8 @@ or a database.
 - :mod:`.dimensions` computes the dimension block of one unit.
 - :mod:`.scope` reads program-bundle membership (Tier 1) and the corpus units
   under it, at a chosen corpus revision.
+- :mod:`.units` is the one definition of an encode unit: the largest row
+  inside the size limits, with the long and the short rows reported apart.
 - :mod:`.landings` replays the first-parent history of a RuleSpec repository
   into "unit done" events (main merge committer time).
 - :mod:`.projection` turns weekly landed counts into P50/P80 dates, or into
