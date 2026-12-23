@@ -972,6 +972,7 @@ class ParallelRunner(R.Runner):
             raise R.StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                  f"(full text in {self.root}/preflight-encode-help.log; "
                                  f"--skip-help-preflight skips this check)")
+        R.refuse_missing_encode_flags(view.cfg, view.root, self.pins["engine_ref"] or "", text, self.root)
 
     def foreign_pids(self) -> list[int]:
         """The serial "no other supervisor alive" rule, made exact for N workers: no supervisor process that
