@@ -1733,3 +1733,84 @@ def test_the_runner_names_an_encode_flag_an_older_runtime_lacks() -> None:
     # A flag that only appears inside a longer flag name is not known.
     prefix_only = full_help.replace("--no-sync ", "--no-sync-later ")
     assert runner.missing_encode_flags(cmd, prefix_only) == ["--no-sync"]
+
+
+def _parallel_runner_module():
+    import importlib.util
+
+    path = Path(kit.RUNNER_DIR) / "runner_parallel.py"
+    spec = importlib.util.spec_from_file_location("contributor_kit_parallel", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_parallel_runner_refuses_a_runtime_that_lacks_an_encode_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The kit starts runner_parallel.py, whose help preflight is its own.
+    import types
+
+    parallel = _parallel_runner_module()
+    serial = parallel.R
+    cfg = {
+        "runtime_prefix": "/opt/axiom-verification-0.2.2440",
+        "auth": {"codex_auth_file": "auth", "codex_auth_outbox": "outbox"},
+        "model": "model",
+        "corpus_path": "corpus",
+        "engine_path": "engine",
+        "policy_repo_path": "rulespec",
+        "output_root": "out",
+    }
+    sample = serial.build_command(cfg, "x", tmp_path, "ref", ["findings"])
+    flags = sorted({a for a in sample[sample.index("encode") + 1 :] if a[:2] == "--"})
+    helps = {
+        "full": "\n".join(f"  {flag} VALUE" for flag in flags),
+        "older": "\n".join(f"  {f} VALUE" for f in flags if f != "--no-sync"),
+    }
+    monkeypatch.setattr(serial, "child_env", lambda cfg, tmpdir: {})
+    monkeypatch.setattr(serial, "assert_safe", lambda cmd, env, cfg: None)
+    monkeypatch.setattr(
+        serial.Runner, "make_tmpdir", lambda view, name: str(tmp_path / name)
+    )
+    runner = parallel.ParallelRunner.__new__(parallel.ParallelRunner)
+    runner.fake = False
+    runner.args = types.SimpleNamespace(skip_help_preflight=False)
+    runner.views = [types.SimpleNamespace(cfg=cfg, root=tmp_path)]
+    runner.pins = {"engine_ref": "ref"}
+    runner.root = tmp_path
+    for name, text in helps.items():
+        monkeypatch.setattr(
+            parallel.subprocess,
+            "run",
+            lambda *a, _text=text, **k: types.SimpleNamespace(
+                returncode=0, stdout=_text, stderr=""
+            ),
+        )
+        if name == "full":
+            runner.help_preflight()
+        else:
+            with pytest.raises(serial.StartRefused, match="--no-sync"):
+                runner.help_preflight()
+
+
+def test_the_real_encode_parser_names_every_flag_the_runner_passes(
+    tmp_path: Path,
+) -> None:
+    # A flag hidden from help (argparse.SUPPRESS) would refuse every start.
+    runner = _runner_module()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.argv = ['axiom-encode', 'encode', '--help'];"
+            " from axiom_encode.entrypoint import main; main()",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert (
+        runner.missing_encode_flags(_sample_encode_command(runner), result.stdout) == []
+    )

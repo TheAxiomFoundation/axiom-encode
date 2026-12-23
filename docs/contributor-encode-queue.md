@@ -37,8 +37,9 @@ not move with a version bump. Maintainers raise it only when a merged change
 makes the output of an older runtime invalid or unsafe (for example a
 validator false-positive fix, or a change to the runner's encode command), in
 a follow-up pull request set to the version of the bump that carries the
-change. The runner also refuses to start when the installed runtime's
-`encode` does not know a flag that the runner passes. When preflight refuses your
+change. Both local runners (the parallel runner that the kit starts, and the
+serial runner) also refuse to start, before any unit runs, when the installed
+runtime's `encode --help` does not name a flag that the runner passes. When preflight refuses your
 runtime as older than the floor, install the runtime of main. Landing does not
 depend on your runtime version: the signing run validates and signs the
 candidate files with main's encoder, and your claims record the version of

@@ -841,6 +841,20 @@ def missing_encode_flags(cmd: list[str], help_text: str) -> list[str]:
     return sorted({a for a in after if a.startswith("--") and a not in known})
 
 
+def refuse_missing_encode_flags(cfg: dict, root: Path, engine_ref: str, help_text: str, log_dir: Path) -> None:
+    """Refuse a start when the runtime's `encode --help` lacks a flag that build_command passes.
+
+    Both runners call this after a successful `encode --help`. A flag that the encode parser hides
+    (`help=argparse.SUPPRESS`) and that build_command passes would refuse every start; a test runs
+    this check against the real encode parser so that such a change fails in CI first."""
+    sample = build_command(cfg, "x", root, engine_ref, ["x"])
+    missing = missing_encode_flags(sample, help_text)
+    if missing:
+        raise StartRefused(f"preflight: the installed runtime's `encode` does not know {missing}, "
+                           f"which this runner passes; install a newer runtime "
+                           f"(full text in {log_dir}/preflight-encode-help.log)")
+
+
 def assert_safe(cmd: list[str], env: dict, cfg: dict) -> None:
     """Refuse a command that could apply, sync, sign or leak a key. Called before every start."""
     problems = []
@@ -1336,12 +1350,7 @@ class Runner:
             raise StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                f"(full text in {self.root}/preflight-encode-help.log; "
                                f"--skip-help-preflight skips this check)")
-        sample = build_command(self.cfg, "x", self.root, self.pins["engine_ref"] or "", ["x"])
-        missing = missing_encode_flags(sample, text)
-        if missing:
-            raise StartRefused(f"preflight: the installed runtime's `encode` does not know {missing}, "
-                               f"which this runner passes; install a newer runtime "
-                               f"(full text in {self.root}/preflight-encode-help.log)")
+        refuse_missing_encode_flags(self.cfg, self.root, self.pins["engine_ref"] or "", text, self.root)
 
     # -- results
     def load_rows(self) -> None:
