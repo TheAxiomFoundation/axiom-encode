@@ -338,6 +338,8 @@ def test_the_words_around_the_paragraph(source, missing):
         ("for  a  pair  without  kites,  at the rate", 0),
         ("for a pair, $", 1),
         ("for a pair, at that rate", 1),
+        ("for a pair, at the same rate", 1),
+        ("for a pair, at the half of that rate", 1),
         ("for a pair, half", 1),
         ("for a child, 10 more", 1),
         ("for a pair, at the rate in Part 2 reduced in each case by 10", 1),

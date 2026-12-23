@@ -33,9 +33,9 @@ _MARK = (
 )
 _OPENS = rf"(?:\A|[;:—])\s*{_MARK}"
 _FOR = r"(?:for|in\s+the\s+case\s+of)"
-# "At the maximum rate in Part 1".
+# "At the maximum rate in Part 1", but not "at the same rate" or "at the half of that rate".
 _AT_THE_RATE = (
-    r"at\s+the\s+(?:[a-z]+\s+){0,3}rate"
+    r"at\s+the\s+(?:(?!(?:same|of)\b)[a-z]+\s+){0,3}rate"
     rf"(?:\s+(?:(?:set\s+out|specified)\s+)?in\s+{_PLACE})?"
 )
 # A paragraph beside it: "for a single person without a child, at the maximum rate in Part
