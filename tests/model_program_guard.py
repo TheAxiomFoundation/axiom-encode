@@ -23,26 +23,28 @@ _refused: list[str] = []
 _installed = False
 
 
-def _is_stand_in(program: str, environment) -> bool:
+def _is_stand_in(program: str, search_path: str) -> bool:
     """Whether the start would run a file from a temporary folder."""
     if os.sep in program:
         found = program
     else:
-        variables = os.environ if environment is None else environment
-        found = shutil.which(program, path=variables.get("PATH", os.defpath))
+        found = shutil.which(program, path=search_path)
     if found is None:
         return False
     return Path(found).resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
 
 
 def _refuse_model_programs(event, arguments):
+    # `arguments` holds the environment of the start, which no traceback may print.
+    __tracebackhide__ = True
     if event != "subprocess.Popen":
         return
     program, _arguments, _folder, environment = arguments
     program = os.fsdecode(program)
     if os.path.basename(program) not in MODEL_PROGRAMS:
         return
-    if _is_stand_in(program, environment):
+    variables = os.environ if environment is None else environment
+    if _is_stand_in(program, variables.get("PATH", os.defpath)):
         return
     _refused.append(program)
     raise FileNotFoundError(
