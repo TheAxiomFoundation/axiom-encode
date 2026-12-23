@@ -616,7 +616,13 @@ the check above reads:
   document's own row; for a unit composed from the rows inside it, their notes;
 - a note of another row that a proof atom of the same rule cites, for example
   the schedule that holds the rate. If that row can't be read, the start stays
-  refused.
+  refused. The notes on the document's own row don't count here either.
+
+A rule may also start on such a date together with a rule of the same module that
+it uses, directly or through others, if that rule's start is accepted for one of
+these reasons: `temporal-dependency-coverage` refuses a rule that starts before a
+rule it uses, and both checks read "uses" the same way. Rules that only use each
+other don't support each other.
 
 A note also gives the first day of the income year that it names (1 April 2026
 for "the 2026-27 income year") and the day after one on whose close it takes
@@ -644,6 +650,10 @@ The check compares dates only, and leaves these gaps:
   as-at date.
 - It can only be as right as the place of the notes. A note stored on a
   neighbouring row doesn't count for this one.
+- It takes a note on a former provision with the same number for one on this
+  provision, and an order that only extends a deadline for a change.
+- It looks for the income year alone, and doesn't notice "not applying for" or
+  "before" in front of it.
 
 `complete-source-unit:effective-date/notes-unreadable` reports a row whose notes
 don't have the documented shape: no list, a note without a text, or an amendment

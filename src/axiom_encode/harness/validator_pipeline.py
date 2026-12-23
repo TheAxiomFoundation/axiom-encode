@@ -51,6 +51,7 @@ from typing import (
     Iterable,
     Iterator,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
 )
@@ -22572,22 +22573,29 @@ def find_versioned_derived_formula_issues(content: str) -> list[str]:
     return []
 
 
-def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
-    """Flag formula versions not covered by their direct local dependencies.
+class LocalRuleUse(NamedTuple):
+    """One dated version of a derived rule, and a local rule that it uses."""
 
-    This intentionally considers only direct, same-file rule references. It does
-    not infer coverage through imports or through arbitrary formula expressions.
-    """
+    rule: str
+    version_index: int
+    effective_from: date
+    effective_to: date | None
+    used: str
+    used_intervals: tuple[tuple[date, date | None], ...]
+
+
+def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
+    """Each direct, same-file rule reference in a derived formula version."""
 
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, TypeError, ValueError):
-        return []
+        return
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return
     raw_rules = payload.get("rules")
     if not isinstance(raw_rules, list):
-        return []
+        return
     rules = {
         str(rule.get("name") or "").strip(): rule
         for rule in raw_rules
@@ -22605,7 +22613,6 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
         if intervals:
             coverage_by_rule[name] = tuple(sorted(intervals))
 
-    issues: list[str] = []
     for name, rule in rules.items():
         if str(rule.get("kind") or "").strip().lower() not in {
             "derived",
@@ -22621,28 +22628,45 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             for dependency in sorted(
                 _formula_local_identifiers(formula) & coverage_by_rule.keys()
             ):
-                if _interval_is_covered(
+                yield LocalRuleUse(
+                    name,
+                    index,
                     effective_from,
                     effective_to,
+                    dependency,
                     coverage_by_rule[dependency],
-                ):
-                    continue
-                consumer_end = (
-                    effective_to.isoformat()
-                    if effective_to is not None
-                    else "unbounded"
                 )
-                issues.append(
-                    "[temporal-dependency-coverage] Derived rule "
-                    f"`{name}` version {index + 1} covers "
-                    f"{effective_from.isoformat()} through {consumer_end} but "
-                    f"directly references local rule `{dependency}`, whose "
-                    "version intervals "
-                    f"({_format_effective_intervals(coverage_by_rule[dependency])}) "
-                    "do not cover that entire period. Align "
-                    "the derived interval, extend the dependency with "
-                    "authoritative coverage, or add a later derived version."
-                )
+
+
+def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
+    """Flag formula versions not covered by their direct local dependencies.
+
+    This intentionally considers only direct, same-file rule references. It does
+    not infer coverage through imports or through arbitrary formula expressions.
+    """
+
+    issues: list[str] = []
+    for use in local_rule_uses(content):
+        if _interval_is_covered(
+            use.effective_from, use.effective_to, use.used_intervals
+        ):
+            continue
+        consumer_end = (
+            use.effective_to.isoformat()
+            if use.effective_to is not None
+            else "unbounded"
+        )
+        issues.append(
+            "[temporal-dependency-coverage] Derived rule "
+            f"`{use.rule}` version {use.version_index + 1} covers "
+            f"{use.effective_from.isoformat()} through {consumer_end} but "
+            f"directly references local rule `{use.used}`, whose "
+            "version intervals "
+            f"({_format_effective_intervals(use.used_intervals)}) "
+            "do not cover that entire period. Align "
+            "the derived interval, extend the dependency with "
+            "authoritative coverage, or add a later derived version."
+        )
     return issues
 
 
