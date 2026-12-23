@@ -1236,12 +1236,22 @@ def test_a_fixed_phrase_may_name_the_fact_twice():
         "If the base amount is zero and if the trust is foreign, the award is $4,150",
         "If the trust is foreign when the base amount is zero, the award is $4,150",
         "If the trust is foreign, and the base amount is zero, the award is $4,150",
+        "If the base amount is zero, the award (other than an award subject to tax) is"
+        " $4,150",
     ],
 )
-def test_a_fixed_phrase_holds_no_other_condition(text):
-    """A pair of cases can show the other condition, so an entry can't drop it."""
-    with pytest.raises(ValueError):
-        rr.parse(fixed_row(text))
+@pytest.mark.parametrize("cite", ["", "nz/statute/99"])
+def test_a_fixed_phrase_holds_no_other_condition(text, cite):
+    """A pair of cases can show the other condition, so an entry can't drop it.
+
+    The list is read once, so the answer can't depend on the law under analysis.
+    """
+    token = sc._CONDITION_CUE_CITATION_PATH.set(cite)
+    try:
+        with pytest.raises(ValueError):
+            rr.parse(fixed_row(text))
+    finally:
+        sc._CONDITION_CUE_CITATION_PATH.reset(token)
 
 
 @pytest.mark.parametrize(
@@ -1251,6 +1261,7 @@ def test_a_fixed_phrase_holds_no_other_condition(text):
         ("$1.5-million", "$1.5"),
         ("$1.5 million", "$1"),
         ("$4,150,000", "$4,150"),
+        ("$4’150", "$4"),
         ("25 percent", "25"),
     ],
 )

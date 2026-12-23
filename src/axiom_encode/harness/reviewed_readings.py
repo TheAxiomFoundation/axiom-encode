@@ -28,7 +28,7 @@ EXTRA = {
 # A whole dollar amount: "$1.5 million" doesn't print $1.5.
 PRINTED = (
     r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-    r"(?![\d,.]*\d|[\s-]*(?:hundred|thousand|million|billion|trillion)\b)"
+    r"(?![\d,.'’]*\d|[\s-]*(?:hundred|thousand|million|billion|trillion)\b)"
 )
 
 
@@ -70,15 +70,20 @@ def names_only_the_fact(row):
     """Whether each condition word of the phrase leads to the fact that a law fixes.
 
     An entry sets aside every condition in its phrase. One such as "unless it is a
-    foreign trust" is for a pair of cases to show, so no phrase may hold it.
+    foreign trust" is for a pair of cases to show, so no phrase may hold it. This reads
+    every condition word, whatever the pair check makes of it in one country's law.
     """
     from . import source_completeness as sc
 
     text = row["text"]
-    cues = sc._source_exception_or_applicability_matches(text)
-    ends = [cue.start() for cue in cues[1:]] + [len(text)]
-    for cue, end in zip(cues, ends):
-        said = re.split(r"[,;.:(—]", text[cue.end() : end])[0].lower().split()
+    cues = sorted(
+        cue.span()
+        for words in (sc._EXCEPTION_LANGUAGE, sc._APPLICABILITY_LANGUAGE)
+        for cue in words.finditer(text)
+    )
+    ends = [start for start, _end in cues[1:]] + [len(text)]
+    for (_start, start), end in zip(cues, ends):
+        said = re.split(r"[,;.:(—]", text[start:end])[0].lower().split()
         if not any({w.lower() for w in g} <= set(said) for g in row["operand_words"]):
             return False
     return True
