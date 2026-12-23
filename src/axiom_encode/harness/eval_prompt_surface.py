@@ -171,15 +171,14 @@ The publisher prints these amendment notes under the provision; `./source.txt` l
 {notes}
 === END Publisher's amendment notes ===
 How to choose `effective_from` for this unit:
-- `./source.txt` is today's wording. A rule starts on the date from which the note that last changed the words it quotes says they apply. When several of its words were changed, take the latest of those dates. A note on the whole provision covers all its words.
-- The amendment date alone is that date only when the note adds no remark. "(with effect on 1 April 2008), on 21 December 2010" gives 2008-04-01. "(applying for the 2026-27 and later income years)" gives 2026-04-01, the first day of a standard income year. A remark that only points to another provision for application gives no date; then use the amendment date.
-- A note on another subsection, on the heading or on the list of defined terms does not move the start of a rule that quotes none of its words. But a rule cannot start before a rule of this module that it uses: give it the later start.
-- The earlier wording is not here. Write no version for it and do not guess it.
-- The absence of a note on a schedule's clause or definition does not prove that its wording is old: a note on the schedule or part above it that names it, or that inserted or replaced the whole schedule or part, counts for it too.
-- `version_date`, `expression_date` and `source_as_of` are never a start: they say which version of the document the corpus holds and when it was read. The first version of the document that the publisher holds is not a commencement date either.
-- When neither `./source.txt` nor a note gives a start, use `effective_from: '0001-01-01'`. That neutral scaffold only satisfies RuleSpec syntax; it makes no claim about the true date, and numeric grounding rules do not apply to it.
-- Do not quote a note in a proof excerpt: the stored source text does not contain it.
-- Put every companion test period on or after the start you choose.
+1. `./source.txt` is the wording as at the row's `version_date`. Where it dates an amount or a branch itself, start there.
+2. Otherwise a rule starts on the latest start among the notes on the words it quotes: on their own paragraph, subsection or definition, on a repealed part between them, and on the whole provision, schedule or part that holds them.
+3. The start that a note gives is the day from which its remark applies the change, be it earlier or later than the note's other dates: "applying for the 2008–09 and later income years" gives 2008-04-01, the first day of a standard income year. Without such a remark it is the date "with effect on", and without that the amendment date. "On the close of" a day means the next day. A remark that only names a section for application gives no day.
+4. A rule never starts before a rule of this module that it uses.
+5. Write no rule for words that a note calls "not yet in force", even where the branch rules ask for one. Write no version for wording from before the last note, and do not guess it.
+6. When neither `./source.txt` nor a note gives a start, use `effective_from: '0001-01-01'`: a neutral scaffold that makes no claim about the true date, and to which numeric grounding rules do not apply. But where the newest note on the quoted words was left out for lack of room, stop with an explicit unresolved-context blocker that names it.
+7. `version_date`, `expression_date` and `source_as_of` are never a start: they say which version of the document the corpus holds and when it was read. Nor is the date of the document's first version, unless `./source.txt` or the metadata says that the document commenced that day.
+8. Do not quote a note in a proof excerpt: the stored source text does not contain it. Put every companion test period on or after the start.
 """
 
 

@@ -7489,11 +7489,10 @@ def prepare_eval_workspace(
         provision_metadata_file.write_text(provision_metadata_text + "\n")
         workspace_inputs.append(("provision-metadata.txt", "required"))
     publisher_history_notes_text = (provision_metadata or {}).get(HISTORY_NOTES_KEY)
+    history_notes_file = workspace_root / "publisher-history-notes.txt"
     if publisher_history_notes_text:
-        (workspace_root / "publisher-history-notes.txt").write_text(
-            f"{publisher_history_notes_text}\n"
-        )
-        workspace_inputs.append(("publisher-history-notes.txt", "required"))
+        history_notes_file.write_text(f"{publisher_history_notes_text}\n")
+        workspace_inputs.append((history_notes_file.name, "required"))
 
     review_findings_files: list[EvalContextFile] = []
     review_findings_evidence: list[dict[str, object]] = []
@@ -7818,6 +7817,11 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if publisher_history_notes_text:
+            manifest_payload["publisher_history_notes_file"] = history_notes_file.name
+            manifest_payload["publisher_history_notes_sha256"] = hashlib.sha256(
+                history_notes_file.read_bytes()
+            ).hexdigest()
         if excluded_import_text is not None:
             manifest_payload["excluded_import_modules"] = {
                 base: reason for base, (reason, _names) in excluded_imports.items()
@@ -15406,12 +15410,17 @@ Return ONLY raw RuleSpec YAML for `{target_file_name}`. Do not include fences or
         )
         # The start-date rule for a date-silent manual unit (#2212) puts every
         # companion period on or after the chosen start, which can follow the
-        # example oracle periods. Other prompts keep the earlier text.
+        # example oracle periods. So can a start from the publisher's amendment
+        # notes. Other prompts keep the earlier text.
         oracle_period_start_note = (
             "\n  When the start-date rule for a date-silent unit applies, it "
             "comes first: keep every such period on or after the start date "
             "you choose, also when that start is later than these examples."
             if manual_start_date_rule
+            else "\n  The start from the publisher's amendment notes comes first: "
+            "keep every such period on or after it, also when it is later than "
+            "these examples."
+            if history_notes_text
             else ""
         )
         target_hint = f"""
@@ -15556,10 +15565,11 @@ Preferred principal output:
     if amendment_section or (has_injected_context and not history_notes_text):
         # An amendment note names a change and its date, but not the words that
         # it changed, so it is no ground for a version of the earlier wording.
-        shown_in = (
-            "amendment context"
+        # The neutral date stays for a start that no note gives.
+        shown_in, unresolved = (
+            ("amendment context", "the amendment's commencement")
             if history_notes_text
-            else "provision metadata or amendment context"
+            else ("provision metadata or amendment context", "applicable commencement")
         )
         dated_parameter_instruction = f"""
 - When {shown_in} shows a textual change to the
@@ -15570,7 +15580,7 @@ Preferred principal output:
   commencement. Cite the commencement provision as well as the amending
   provision. Preserve the principal rule's supported precommencement behavior
   and test immediately before and at commencement; amendment-rate cases must
-  use periods on or after commencement. If applicable commencement or the
+  use periods on or after commencement. If {unresolved} or the
   principal target is unresolved, stop with an explicit unresolved-context
   blocker rather than using a neutral date or guessing a rate.
 """
@@ -15722,7 +15732,16 @@ Complete-source-unit mode is enabled for this request:
   the later alternative; use effective-dated parameter/helper guards in the
   single derived formula so every historical companion case executes an
   applicable path.
-- A genuinely scalar-only source unit may remain parameter-only.
+"""
+            + (
+                """  That holds for dates that `./source.txt` or a supplied amending act states.
+  When only a publisher's amendment note dates the later path, the whole
+  output starts with it, because the earlier wording is not here.
+"""
+                if history_notes_text
+                else ""
+            )
+            + """- A genuinely scalar-only source unit may remain parameter-only.
 """
         )
 

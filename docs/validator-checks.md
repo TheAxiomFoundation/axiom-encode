@@ -609,26 +609,46 @@ Such a start is accepted when one of these prints the date, in any spelling that
 the check above reads:
 
 - the unit text;
+- an `effective_period` proof excerpt of the same rule, which can quote the
+  Act's commencement section;
 - a note of the row, the remark in it included ("with effect on ...");
 - a note of a row above it, such as the schedule of a clause, but not of the
   document's own row; for a unit composed from the rows inside it, their notes;
-- an `effective_period` proof excerpt of the same rule, which can quote the
-  Act's commencement section.
+- a note of another row that a proof atom of the same rule cites, for example
+  the schedule that holds the rate. If that row can't be read, the start stays
+  refused.
 
-It is also accepted when it equals the row's `document_first_valid_date`.
+A note also gives the first day of the income year that it names (1 April 2026
+for "the 2026-27 income year") and the day after one on whose close it takes
+effect. The start is accepted, too, when it equals the row's
+`document_first_valid_date`, because the document may have commenced that day.
 
-The encoder prompt shows the same notes as plain text, up to 6,000 characters,
-the newest first, and says how to read a start from them. The check compares
-dates only, and leaves these gaps:
+Some notes don't count, because they change no words that a rule quotes: those on
+a heading, a list of defined terms or a compare note, and those of an editorial
+change or a renumbering. Nor does a note on a row above that names another row,
+such as another definition of the same schedule.
 
-- It doesn't tell which words a note changed. If a note on subsection (2) prints
-  the date, the check accepts it for a rule on subsection (1) as well.
+The encoder prompt shows the notes that count as plain text and says how to read
+a start from them. It takes up to 12,000 characters of notes: first the newest one
+on each part, then older ones. If a part's newest note doesn't fit, the prompt
+names the part, and tells the drafter to stop there rather than to use the
+`0001-01-01` scaffold.
+
+The check compares dates only, and leaves these gaps:
+
+- It doesn't tell which words a note changed, or why a note prints a date. If a
+  note on subsection (2) prints the date, the check accepts it for a rule on
+  subsection (1) as well.
 - It doesn't refuse a wrong start that is no as-at date.
-- A start that only an imported module or another quoted row supports, or that a
-  note gives only as a year ("the 2026-27 income year"), is refused when it is
-  also an as-at date.
+- A start that only an imported module supports is refused when it is also an
+  as-at date.
 - It can only be as right as the place of the notes. A note stored on a
   neighbouring row doesn't count for this one.
+
+`complete-source-unit:effective-date/notes-unreadable` reports a row whose notes
+don't have the documented shape: no list, a note without a text, or an amendment
+date that is no date. It names the row and the note. No start date of the unit is
+checked then, and only a repaired corpus row resolves the finding.
 
 ## A list lead-in joined to its items
 

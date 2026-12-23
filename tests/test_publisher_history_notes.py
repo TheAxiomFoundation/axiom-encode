@@ -7,7 +7,11 @@ a test shows which one it is about.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import json
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +23,7 @@ from axiom_encode.corpus_resolver import (
     CorpusRowIdentity,
     resolve_local_corpus_source,
 )
-from axiom_encode.harness import evals
+from axiom_encode.harness import admission, evals
 from axiom_encode.harness import publisher_history_notes as phn
 from axiom_encode.harness import validator_pipeline as vp
 from tests.test_evals import (
@@ -28,6 +32,7 @@ from tests.test_evals import (
 )
 
 CHECK_ID = "complete-source-unit:effective-date/start-is-as-at-date"
+UNREADABLE_ID = "complete-source-unit:effective-date/notes-unreadable"
 ACT = "nz/statute/act/public/2007/0097"
 UNIT = f"{ACT}/section/mk-1"
 VERSION, EXPRESSION, READ = "2026-05-07", "2026-06-15", "2026-06-16"
@@ -42,6 +47,11 @@ NEW = (
     "clause 5(2) for application) of the Kites Order 2025 (SL 2025/260).",
     "2026-04-01",
 )
+
+
+SCHEDULE = f"{ACT}/schedule/4"
+CLAUSE = f"{SCHEDULE}/part/6/clause/2"
+ON_THE_DAY = ("Schedule 4: replaced, on 7 May 2026, by section 9 of an Act.", VERSION)
 
 
 def _raw(path=UNIT, body: str | None = BODY, notes=(), *, heading="Kites", **extra):
@@ -63,6 +73,9 @@ def _raw(path=UNIT, body: str | None = BODY, notes=(), *, heading="Kites", **ext
         "source_as_of": READ,
         "metadata": metadata | extra,
     }
+
+
+OWN = _raw(notes=[NEW], version_date="2026-04-01")
 
 
 def _document(notes=(), path=ACT):
@@ -94,15 +107,21 @@ def _record(raw) -> ActiveCorpusBodyRow:
 def _notes(*rows) -> phn.PublisherHistoryNotes | None:
     """The notes of the last row, among all of them."""
 
-    records = [_record(raw) for raw in rows]
-    return phn.publisher_history_notes(records[-1], lambda: records)
+    records = {raw["citation_path"]: _record(raw) for raw in rows}
+
+    def notes_of(path):
+        return phn.publisher_history_notes(
+            records.get(path), records.values, load_notes=notes_of
+        )
+
+    return notes_of(rows[-1]["citation_path"])
 
 
-def _rule(start, name="credit", proof=None, **version):
+def _rule(start, name="credit", proof=None, cites=f"{ACT}/section/mk-2", **version):
     rule = {"name": name, "kind": "parameter", "dtype": "Money"}
     if proof:
         kind, excerpt = proof
-        source = {"corpus_citation_path": f"{ACT}/section/mk-2", "excerpt": excerpt}
+        source = {"corpus_citation_path": cites, "excerpt": excerpt}
         rule["metadata"] = {"proof": {"atoms": [{"kind": kind, "source": source}]}}
     return rule | {"versions": [version or {"effective_from": start, "formula": "77"}]}
 
@@ -148,8 +167,9 @@ def _pipeline_issues(tmp_path, release, content, *, attested=True, unit=UNIT):
         analysis = pipeline._complete_source_unit_analysis(
             content, validation_source_texts=None, test_cases=[]
         )
-    mine = [issue for issue in analysis.issues if issue.check == CHECK_ID]
-    return mine, [issue for issue in analysis.issues if issue.check != CHECK_ID]
+    ours = (CHECK_ID, UNREADABLE_ID)
+    mine = [issue for issue in analysis.issues if issue.check in ours]
+    return mine, [issue for issue in analysis.issues if issue.check not in ours]
 
 
 # --------------------------------------------------------------------------
@@ -200,7 +220,7 @@ def test_the_message_names_five_rules_and_quotes_five_notes():
     assert "repealed, on 1 April 2015 (not applying" in long
     assert len(long) < 800
     (bare,) = _refused(_raw(notes=[]))
-    assert "The publisher prints no amendment note for this unit. Start" in bare
+    assert "The publisher prints no amendment note on this unit's words. St" in bare
 
 
 @pytest.mark.parametrize("field", ["effective_from", "from"])
@@ -223,6 +243,137 @@ def test_a_printed_date_is_accepted(day):
     assert len(_refused(_raw(body="Kites fly from 8 May 2026.", notes=[NEW]))) == 1
 
 
+def test_a_start_that_a_remark_gives_without_printing_it_is_accepted():
+    """The prompt tells the drafter to use these days, so the check takes them."""
+
+    def refused(remark, day="2026-04-01"):
+        note = (f"Section MK 1(1): amended, on {remark}, by an Act.", "2025-12-01")
+        return _refused(_raw(notes=[note], version_date=day), start=day)
+
+    for income_year in (
+        "1 May 2025 (applying for the 2026\u201327 and later income years)",
+        "1 May 2025 (effective for 2026-27 tax year and later tax years)",
+    ):
+        assert refused(income_year) == []
+        assert len(refused(income_year, "2026-04-02")) == 1
+        assert len(refused(income_year, "2026-05-01")) == 1
+    assert len(refused("1 May 2025 (for the 2025\u201326 and later income years)")) == 1
+    for no_income_year in (
+        "2026\u201327 levels",
+        "2026\u201327 levels, 2030 income year",
+    ):
+        assert len(refused(f"1 May 2025 (applying to the {no_income_year})")) == 1
+    assert refused("the close of 31 March 2026") == []
+    assert len(refused("31 March 2026")) == 1
+
+
+NO_WORDS = [
+    "Section MK 1(1) heading: amended, on 7 May 2026, by section 8 of an Act.",
+    "Heading: inserted, on 7 May 2026, by section 8 of an Act.",
+    "Section MK 1 list of defined terms kite: inserted, on 7 May 2026, by an Act.",
+    "Section MK 1 compare note: repealed, on 7 May 2026, by section 8 of an Act.",
+    "Section MK 1(1): editorial change made by the PCO, on 7 May 2026, under an Act.",
+    "Section MK 1(1): renumbered, on 7 May 2026, by the Kites and Reels Act 2026.",
+]
+WORDS = [
+    "Section MK 1(1): amended, on 7 May 2026, by section 8 of an Act (see heading: 2).",
+    "Section MK 1(1) headings: amended, on 7 May 2026, by section 8 of an Act.",
+    "Section MK 1(1): renumbered and amended, on 7 May 2026, by section 8 of an Act.",
+    "Section MK 1(1): inserted, on 7 May 2026, by an Act: renumbered later.",
+]
+
+
+@pytest.mark.parametrize("above", [False, True], ids=["own", "above"])
+@pytest.mark.parametrize("text", NO_WORDS + WORDS)
+def test_a_note_that_changes_no_words_gives_no_start(text, above):
+    row = _raw(CLAUSE, notes=[] if above else [(text, VERSION)])
+    schedule = _raw(SCHEDULE, None, [(text, VERSION)] if above else [])
+    counts = text in WORDS
+    assert len(_refused(schedule, row)) == (not counts)
+    shown = _notes(schedule, row).render()
+    assert (f"- {text}" in shown) == counts
+    assert ("change none of these words: 1 (on a heading" in shown) == (not counts)
+
+
+def test_a_note_of_a_row_that_the_same_rule_quotes_counts():
+    other = f"{ACT}/section/mk-2"
+    amount = ("amount", "The rate is $77.")
+    quoting = _rule(VERSION, proof=amount)
+    on_the_day = ("Section MK 2: amended, on 7 May 2026, by an Act.", VERSION)
+    quoted, unit = _raw(other, notes=[on_the_day]), _raw(notes=[NEW])
+    assert _refused(quoted, unit, rules=[quoting]) == []
+    (issue,) = _refused(quoted, unit, rules=[quoting, _rule(VERSION, "other")])
+    assert "(rules `other`)" in issue
+    elsewhere = _rule(VERSION, proof=amount, cites=f"{ACT}/section/mk-3")
+    nowhere = _rule(VERSION, proof=amount, cites=["mk-2"])
+    for rule in (elsewhere, nowhere):
+        assert len(_refused(quoted, unit, rules=[rule])) == 1
+    for unhelpful in (
+        _raw(other, notes=[NEW]),
+        _raw(other, notes=None),
+        _raw(other, publisher_history_notes=[{}]),
+    ):
+        assert len(_refused(unhelpful, unit, rules=[quoting])) == 1
+
+
+UNREADABLE = [
+    (None, "they are no list."),
+    ("amended, on 7 May 2026", "they are no list."),
+    ({"text": "amended"}, "they are no list."),
+    (["amended"], "note 1 has no text."),
+    ([{"text": "x"}, {"spans": []}], "note 2 has no text."),
+    ([{"text": None}], "note 1 has no text."),
+    ([{"text": ["amended"]}], "note 1 has no text."),
+    ([{"text": " \ufeff\n"}], "note 1 has no text."),
+    ([{"text": "x", "amendment_date": 20260507}], "`amendment_date` of note 1 is no"),
+    ([{"text": "x", "amendment_date": "7 May"}], "`amendment_date` of note 1 is no"),
+    ([{"text": "x", "amendment_date": None}], "`amendment_date` of note 1 is no"),
+]
+
+
+@pytest.mark.parametrize(("stored", "problem"), UNREADABLE)
+def test_notes_of_another_shape_give_one_clear_finding(stored, problem):
+    bad = _raw(publisher_history_notes=stored)
+    for start in (VERSION, "2020-02-02"):
+        (issue,) = _refused(bad, start=start)
+        assert issue.check == UNREADABLE_ID
+        assert issue.subject == checks.IssueSubject(citation=UNIT)
+        assert f"notes of corpus row `{UNIT}` can't be read: " in issue
+        assert problem in issue
+    shown = _notes(bad).render()
+    assert problem in shown
+    assert "\n" not in shown
+    assert "Stop with an explicit unresolved-context blocker" in shown
+    schedule = _raw(SCHEDULE, None, publisher_history_notes=stored)
+    (issue,) = _refused(schedule, _raw(CLAUSE, notes=[NEW]))
+    assert f"row `{SCHEDULE}` can't" in issue
+    assert (
+        _refused(_raw(f"{ACT}/section/zz", publisher_history_notes=stored), OWN) == []
+    )
+
+
+@pytest.mark.parametrize("attested", [True, False], ids=["encode", "validate"])
+def test_unreadable_notes_leave_neither_encode_nor_validate_with_an_error(
+    tmp_path, attested
+):
+    rows = [_raw(publisher_history_notes=[{"spans": []}])]
+    release = _write_test_corpus_release(tmp_path, rows)
+    content = _module(_rule(VERSION))
+    ((issue,), others) = _pipeline_issues(tmp_path, release, content, attested=attested)
+    assert issue.check == UNREADABLE_ID
+    assert not checks.issue_is_advisory(issue)
+    assert others
+    prompt = _prompt(tmp_path / "out", rows)
+    assert prompt.text.count("note 1 has no text. Stop with an explicit") == 1
+
+
+@pytest.mark.parametrize("value", [None, ["2026-05-07"], 20260507, "May 2026"])
+def test_a_row_date_that_is_no_date_is_no_as_at_date(value):
+    row = _raw(notes=[], version_date=value, document_first_valid_date=value)
+    assert _refused(row) == []
+    assert len(_refused(row, start=READ)) == 1
+
+
 def test_the_first_valid_date_is_accepted():
     row = _raw(notes=[], document_first_valid_date=VERSION)
     assert _refused(row) == []
@@ -239,11 +390,6 @@ def test_only_a_start_date_proof_of_the_same_rule_counts():
     assert "(rules `other`)" in issue
 
 
-SCHEDULE = f"{ACT}/schedule/4"
-CLAUSE = f"{SCHEDULE}/part/6/clause/2"
-ON_THE_DAY = ("Schedule 4: replaced, on 7 May 2026, by section 9 of an Act.", VERSION)
-
-
 def test_the_notes_of_the_rows_above_count_but_not_the_documents():
     clause = _raw(CLAUSE, notes=[])
     accepted = _raw(SCHEDULE, None, [ON_THE_DAY])
@@ -257,6 +403,8 @@ def test_the_notes_of_the_rows_above_count_but_not_the_documents():
         assert len(_refused(elsewhere, clause)) == 1
     of_another_schedule = _raw(f"{SCHEDULE}0/clause/1", notes=[])
     assert len(_refused(accepted, of_another_schedule)) == 1
+    without_the_keys = _raw(f"{SCHEDULE}/part/6", None, notes=None)
+    assert _refused(accepted, without_the_keys, clause) == []
 
 
 def test_a_composed_unit_has_the_notes_of_the_rows_inside_it():
@@ -293,6 +441,16 @@ def test_the_pipeline_reads_the_signed_row_and_blocks(tmp_path, attested):
     assert _pipeline_issues(tmp_path, release, good, attested=attested) == ([], others)
 
 
+def test_the_pipeline_reads_the_notes_of_a_quoted_row(tmp_path):
+    quoted = _raw(CLAUSE, "The rate is $77.", [])
+    rows = [_document(), _raw(SCHEDULE, None, [ON_THE_DAY]), quoted, _raw(notes=[NEW])]
+    release = _write_test_corpus_release(tmp_path, rows)
+    proof = ("amount", "The rate is $77.")
+    for cites, count in ((CLAUSE, 0), (f"{ACT}/section/zz-9", 1)):
+        content = _module(_rule(VERSION, proof=proof, cites=cites))
+        assert len(_pipeline_issues(tmp_path, release, content)[0]) == count
+
+
 def test_the_pipeline_reads_the_rows_above_without_a_text(tmp_path):
     rows = [_document(), _raw(SCHEDULE, None, [ON_THE_DAY]), _raw(CLAUSE, notes=[])]
     release = _write_test_corpus_release(tmp_path, rows)
@@ -314,10 +472,13 @@ def test_without_a_release_or_a_row_there_are_no_notes(tmp_path):
     assert phn.corpus_publisher_history_notes(f"{ACT}/section/zz-9", release) is None
 
 
-def test_the_check_is_declared_and_blocks():
+def test_the_checks_are_declared_and_block():
     check = checks.get_check(CHECK_ID)
     assert check is phn.CHECK_START_IS_AS_AT_DATE
-    assert check.enforcement == "blocking"
+    unreadable = checks.get_check(UNREADABLE_ID)
+    assert unreadable is phn.CHECK_NOTES_UNREADABLE
+    assert (check.cause, unreadable.cause) == ("encoder_output", "source_corpus")
+    assert check.enforcement == unreadable.enforcement == "blocking"
     assert "axiom_encode.harness.publisher_history_notes" in checks.CHECK_MODULES
 
 
@@ -328,9 +489,37 @@ def test_the_check_is_declared_and_blocks():
 ERAS = "encode the affected value\n  as a dated parameter with one version for each era"
 COPIED_DATE_FIRST = "Prefer the earliest scaffold date"
 STOP = "This fallback never applies to behavior derived from an amending provision"
+NEUTRAL = "If applicable commencement or the\n  principal target is unresolved, stop"
+EARLIEST = (
+    "keep that output executable from the earliest\n  source-stated path date. Do not "
+    "move the whole output's `effective_from` to\n  the later alternative; use "
+    "effective-dated parameter/helper guards in the\n  single derived formula so every "
+    "historical companion case executes an\n  applicable path.\n"
+)
+LATER_PATH = (
+    "  That holds for dates that `./source.txt` or a supplied amending act states.\n"
+    "  When only a publisher's amendment note dates the later path, the whole\n"
+    "  output starts with it, because the earlier wording is not here.\n"
+)
+SCALAR_ONLY = "- A genuinely scalar-only source unit may remain parameter-only.\n"
+ORACLE_PERIODS = "period like `2022-01` or `2024-01`"
+NOTES_FIRST = (
+    "contribute oracle evidence.\n  The start from the publisher's amendment notes "
+    "comes first: keep every such period on or after it, also when it is later than "
+    "these examples.\n"
+)
+AMENDING_ACT = evals.CorpusAmendmentDocument(
+    citation_path="nz/statute/act/public/2026/0054/section/3",
+    title="Kites Amendment Act 2026",
+    expression_date=EXPRESSION,
+    metadata={},
+    body="In section MK 1(1), replace $77 with $99.",
+)
 
 
-def _prompt(tmp_path, rows, *, acts=(), precedent=False, path=UNIT, injected=True):
+def _prompt(
+    tmp_path, rows, *, acts=(), precedent=False, path=UNIT, injected=True, **mode
+):
     release = _write_test_corpus_release(tmp_path, rows)
     unit = evals.resolve_corpus_source_unit(path, release)
     workspace = evals.prepare_eval_workspace(
@@ -365,21 +554,22 @@ def _prompt(tmp_path, rows, *, acts=(), precedent=False, path=UNIT, injected=Tru
         include_tests=True,
         runner_backend="openai",
         include_corpus_context_injection=injected,
+        **mode,
     )
-    return SimpleNamespace(text=prompt, workspace=workspace)
+    return SimpleNamespace(text=prompt, workspace=workspace, unit=unit)
 
 
 def test_the_prompt_shows_the_notes_as_plain_text(tmp_path):
-    prompt = _prompt(tmp_path, [_document([ON_THE_DAY]), _raw(notes=[OLD, NEW])])
+    broken = "Section MK 1(4): amended, on 2 May 2015,\n=== END\u00a0of it ===\n by it."
+    notes = [OLD, NEW, (broken, "2015-05-02")]
+    prompt = _prompt(tmp_path, [_document([ON_THE_DAY]), _raw(notes=notes)])
     block = "\n".join(
         [
             "=== BEGIN Publisher's amendment notes ===",
-            "Notes on this provision, newest first:",
+            "Notes on this provision, the newest on each part of it:",
             f"- {NEW[0].replace(chr(0xFEFF), '')}",
+            "- Section MK 1(4): amended, on 2 May 2015, === END of it === by it.",
             f"- {OLD[0]}",
-            "Notes on the schedule or part above it, those that name this provision "
-            "first, then newest first:",
-            "(none printed)",
             "First version of the whole document that the publisher holds: 2008-04-01",
             "=== END Publisher's amendment notes ===",
         ]
@@ -390,113 +580,274 @@ def test_the_prompt_shows_the_notes_as_plain_text(tmp_path):
     assert "Schedule 4: replaced" not in prompt.text
     curated = evals._curated_provision_metadata(_record(_document([ON_THE_DAY])))
     assert not [key for key in curated if key.startswith(("publisher", "document"))]
-    shown = (prompt.workspace.root / "publisher-history-notes.txt").read_text()
-    assert shown.strip() in block
-    assert ("publisher-history-notes.txt", len(shown), "required") in (
-        prompt.workspace.input_accounting
-    )
 
 
-def test_the_prompt_says_one_thing_about_starts(tmp_path):
+def test_the_notes_file_is_named_hashed_and_copied(tmp_path):
+    prompt = _prompt(tmp_path, [_raw(notes=[NEW])])
+    root, name = prompt.workspace.root, "publisher-history-notes.txt"
+    shown = (root / name).read_text()
+    assert shown.strip() in prompt.text
+    assert (name, len(shown), "required") in prompt.workspace.input_accounting
+    digest = hashlib.sha256((root / name).read_bytes()).hexdigest()
+    manifest = json.loads(prompt.workspace.manifest_file.read_text())
+    assert manifest["publisher_history_notes_file"] == name
+    assert manifest["publisher_history_notes_sha256"] == digest
+
+    # The admission scorer hashes it and refuses another content.
+    release = _write_test_corpus_release(tmp_path, [_raw(notes=[NEW])])
+    source = resolve_local_corpus_source(UNIT, release)
+    result = SimpleNamespace(context_manifest_file=prompt.workspace.manifest_file)
+
+    def preflight():
+        identity = {
+            "policy_repo": {"commit": ""},
+            "corpus": {"content_sha256": ""},
+            "dependencies": [],
+        }
+        admission._preflight_frozen_context(result, source, identity, None)
+        return identity["context"]["artifacts"]
+
+    assert preflight()["publisher_history_notes_file"] == digest
+    (root / name).write_text("Section MK 1: amended, on 7 May 2026, by nobody.\n")
+    with pytest.raises(ValueError, match="publisher_history_notes_file sha256 mism"):
+        preflight()
+    changed = manifest | {"publisher_history_notes_file": 7}
+    prompt.workspace.manifest_file.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="publisher_history_notes_file must name a"):
+        preflight()
+
+    # The local runner keeps it beside the other evidence of a try.
+    path = Path(__file__).parents[1] / "scripts" / "local_encode_runner" / "runner.py"
+    spec = importlib.util.spec_from_file_location("notes_local_runner", path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    kept = tmp_path / "try" / "generated" / "_eval_workspaces" / "a" / "b" / "workspace"
+    kept.mkdir(parents=True)
+    (kept / name).write_text(shown)
+    verdict = {"candidate_file": "", "tests_file": ""}
+    runner.Runner.copy_evidence(tmp_path / "try", verdict, "x.yaml")
+    assert (tmp_path / "try" / "evidence" / "source" / name).read_text() == shown
+
+
+GUIDANCE = (
+    "1. `./source.txt` is the wording as at the row's `version_date`. Where it dates",
+    "2. Otherwise a rule starts on the latest start among the notes on the words it",
+    "on a repealed part between them, and on the whole provision, schedule or part",
+    "3. The start that a note gives is the day from which its remark applies the change",
+    '"applying for the 2008\u201309 and later income years" gives 2008-04-01',
+    'it is the date "with effect on", and without that the amendment date.',
+    '"On the close of" a day means the next day.',
+    "4. A rule never starts before a rule of this module that it uses.",
+    '5. Write no rule for words that a note calls "not yet in force", even where',
+    "Write no version for wording from before the last note, and do not guess it.",
+    "6. When neither `./source.txt` nor a note gives a start, use `effective_from: '0",
+    "was left out for lack of room, stop with an explicit unresolved-context blocker",
+    "7. `version_date`, `expression_date` and `source_as_of` are never a start",
+    "Nor is the date of the document's first version, unless `./source.txt` or the",
+    "8. Do not quote a note in a proof excerpt",
+    "Put every companion test period on or after the start.",
+)
+HINT = {"policyengine_rule_hint": "kite_credit"}
+COMPLETE = {"require_complete_source_unit": True}
+RETRY = {
+    "validation_retry_feedback": ("[complete-source-unit:tests] No case.",),
+    "validation_retry_candidate": evals.ValidationRetryCandidate("rules: []"),
+}
+MODES = {
+    "plain": {},
+    "hint": HINT,
+    "complete": COMPLETE,
+    "complete with a hint": COMPLETE | HINT,
+    "a second try": COMPLETE | HINT | RETRY,
+}
+
+
+@pytest.mark.parametrize("precedent", [False, True], ids=["", "copied file"])
+@pytest.mark.parametrize("acts", [(), (AMENDING_ACT,)], ids=["", "amending act"])
+@pytest.mark.parametrize("mode", MODES.values(), ids=MODES)
+def test_the_prompt_says_one_thing_about_starts(tmp_path, mode, acts, precedent):
     rows = [_document(), _raw(notes=[NEW])]
-    plain = _prompt(tmp_path / "a", rows).text
-    for needle in (
-        "`./source.txt` is today's wording.",
-        '"(with effect on 1 April 2008), on 21 December 2010" gives 2008-04-01.',
-        "Write no version for it and do not guess it.",
-        "a note on the schedule or part above it that names it",
-        "does not move the start of a rule that quotes none of its words",
-        "`version_date`, `expression_date` and `source_as_of` are never a start",
-        "is not a commencement date either",
-        "use `effective_from: '0001-01-01'`",
-        "Do not quote a note in a proof excerpt",
-        "Put every companion test period on or after the start you choose.",
-    ):
-        assert plain.count(needle) == 1, needle
-    copied = _prompt(tmp_path / "b", rows, precedent=True).text
-    assert "`2019-01-01`" in copied
-    assert "effective date, follow the publisher's amendment notes." in copied
-    for text in (plain, copied):
-        for opposite in (ERAS, COPIED_DATE_FIRST, STOP):
-            assert opposite not in text, opposite
-
-
-def test_an_amending_act_in_the_prompt_keeps_its_own_instructions(tmp_path):
-    act = evals.CorpusAmendmentDocument(
-        citation_path="nz/statute/act/public/2026/0054/section/3",
-        title="Kites Amendment Act 2026",
-        expression_date=EXPRESSION,
-        metadata={},
-        body="In section MK 1(1), replace $77 with $99.",
-    )
-    text = _prompt(tmp_path, [_raw(notes=[NEW])], acts=[act]).text
-    assert "=== BEGIN Post-consolidation amendment acts" in text
-    assert "- When amendment context shows a textual change to the\n" in text
-    assert ERAS in text
+    text = _prompt(tmp_path, rows, acts=acts, precedent=precedent, **mode).text
+    for needle in GUIDANCE:
+        assert text.count(needle) == 1, needle
+    for opposite in (COPIED_DATE_FIRST, STOP, NEUTRAL, EARLIEST + SCALAR_ONLY):
+        assert opposite not in text, opposite
+    complete, hinted = COMPLETE.items() <= mode.items(), HINT.items() <= mode.items()
+    assert text.count(EARLIEST + LATER_PATH + SCALAR_ONLY) == complete
+    assert text.count(ORACLE_PERIODS) == text.count(NOTES_FIRST) == hinted
+    assert ("`2019-01-01`" in text) == precedent
+    assert (
+        "effective date, follow the publisher's amendment notes." in text
+    ) == precedent
+    assert (ERAS in text) == bool(acts)
     assert "provision metadata or amendment context" not in text
-    assert "=== BEGIN Publisher's amendment notes ===" in text
+    if acts:
+        assert "=== BEGIN Post-consolidation amendment acts" in text
+        assert "- When amendment context shows a textual change to the\n" in text
+        assert (
+            "If the amendment's commencement or the\n  principal target is "
+            "unresolved, stop with an explicit unresolved-context\n"
+        ) in text
 
 
 @pytest.mark.parametrize("notes", [None, [NEW]], ids=["no keys", "a manual"])
 def test_other_rows_keep_the_earlier_prompt(tmp_path, notes):
     path = UNIT if notes is None else "nz/manual/kites/page-1"
-    for precedent in (False, True):
-        rows = [_raw(path, notes=notes)]
+    rows = [_raw(path, notes=notes)]
+    for index, (precedent, acts, mode) in enumerate(
+        [
+            (False, (), {}),
+            (True, (), COMPLETE),
+            (False, (AMENDING_ACT,), COMPLETE | HINT),
+        ]
+    ):
         prompt = _prompt(
-            tmp_path / str(precedent), rows, path=path, precedent=precedent
+            tmp_path / str(index),
+            rows,
+            path=path,
+            precedent=precedent,
+            acts=acts,
+            **mode,
         )
-        assert "amendment notes" not in prompt.text
+        assert "amendment note" not in prompt.text
         assert "publisher_history_notes" not in prompt.text
         assert "provision metadata or amendment context" in prompt.text
+        assert NEUTRAL in prompt.text
         assert not (prompt.workspace.root / "publisher-history-notes.txt").exists()
-        if notes is None:
+        assert "publisher_history" not in prompt.workspace.manifest_file.read_text()
+        assert (EARLIEST + SCALAR_ONLY in prompt.text) == bool(mode)
+        assert (ORACLE_PERIODS in prompt.text) == (HINT.items() <= mode.items())
+        if notes is None and not acts:
             assert (COPIED_DATE_FIRST if precedent else STOP) in prompt.text
 
 
 def test_the_notes_go_where_the_other_corpus_context_goes(tmp_path):
-    prompt = _prompt(tmp_path, [_raw(notes=[NEW])], injected=False)
-    assert "amendment notes" not in prompt.text
+    mode = COMPLETE | HINT
+    prompt = _prompt(tmp_path, [_raw(notes=[NEW])], injected=False, **mode)
+    assert "amendment note" not in prompt.text
     assert STOP in prompt.text
 
 
-def test_the_limit_keeps_the_newest_and_counts_the_rest():
-    long = [
-        (f"Section MK 1({n}): amended, on x, by {'y' * 600}.", f"20{n}-01-01")
-        for n in range(10, 30)
+def _numbered(numbers, size, day="20{n}-01-01", target="Section MK 1({n})"):
+    """One note of ``size`` characters for each number, on a target of its own."""
+
+    notes = []
+    for number in numbers:
+        start = target.format(n=number) + ": amended, by "
+        notes.append((start.ljust(size, "y"), day.format(n=number)))
+    return notes
+
+
+def test_the_newest_note_on_each_part_goes_first():
+    size = phn.NOTES_TEXT_LIMIT // 10
+    newest = _numbered(range(10, 16), size)
+    older = _numbered(range(10, 16), size, day="19{n}-01-01")
+    above = _numbered("4", size, day="2001-01-01", target="Schedule {n}")
+    above_older = _numbered("4", size, day="2000-01-01", target="Schedule {n}")
+    schedule = _raw(SCHEDULE, None, above_older + above)
+    text = _notes(schedule, _raw(CLAUSE, notes=older + newest)).render()
+    assert text.splitlines() == [
+        "Notes on this provision, the newest on each part of it:",
+        *[f"- {note}" for note, _ in reversed(newest)],
+        "Newest notes on the schedule or part above it:",
+        f"- {above[0][0]}",
+        "Older notes on the same parts:",
+        *[f"- {note}" for note, _ in reversed(older[3:])],
+        "Older notes left out for lack of room: 4.",
+        "First version of the whole document that the publisher holds: 2008-04-01",
     ]
-    undated = ("Section MK 1(99): amended, by an undated Act.", None)
-    above = _raw(SCHEDULE, None, [ON_THE_DAY, OLD])
-    text = _notes(above, _raw(CLAUSE, notes=[*long, undated])).render()
-    lines = text.splitlines()
-    assert lines[1] == f"- {undated[0]}"
-    assert [line[15:17] for line in lines[2:11]] == [str(n) for n in range(29, 20, -1)]
-    assert lines[11] == "(11 more don't fit and are left out here.)"
-    assert lines[13] == "(2 more don't fit and are left out here.)"
-    assert sum(len(line) - 2 for line in lines[1:11]) <= phn.NOTES_TEXT_LIMIT
-    exact = [("n" * (phn.NOTES_TEXT_LIMIT - 1), "2020-01-01"), ("m", "2019-01-01")]
+
+
+def test_a_part_whose_newest_note_does_not_fit_is_named():
+    size = phn.NOTES_TEXT_LIMIT // 4
+    notes = _numbered(range(10, 16), size)
+    old = [("Section MK 1(15): inserted, on 1 May 1999, by it.", "1999-05-01")]
+    short = [("Section MK 1(9): inserted, on 1 May 1998, by it.", "1998-05-01")]
+    above = _numbered("4", size, day="2001-01-01", target="Schedule {n}")
+    unit = _raw(CLAUSE, notes=notes + old)
+    lines = _notes(_raw(SCHEDULE, None, above), unit).render().splitlines()
+    assert lines[1:5] == [f"- {note}" for note, _ in reversed(notes[2:])]
+    assert lines[5:7] == [
+        "Newest note left out for lack of room, on: Section MK 1(11); Section MK 1(10); "
+        "Schedule 4.",
+        "Older notes left out for lack of room: 1.",
+    ]
+    # A shorter note after one that doesn't fit is still shown.
+    # An older one is not, though there is room: it could pass for the newest.
+    older = [("section MK 1(9): inserted, on 1 May 1997, by it.", "1997-05-01")]
+    fewer = [*notes[3:], *_numbered(["08"], size + 1), *short, *older]
+    lines = _notes(_raw(CLAUSE, notes=fewer)).render().splitlines()
+    assert lines[4:7] == [
+        f"- {short[0][0]}",
+        "Newest note left out for lack of room, on: Section MK 1(08).",
+        "Older notes left out for lack of room: 1.",
+    ]
+    exact = _numbered(("16", "17"), phn.NOTES_TEXT_LIMIT // 2)
     assert "left out" not in _notes(_raw(notes=exact)).render()
-    assert "(1 more " in _notes(_raw(notes=[*exact, ("k", "2018-01-01")])).render()
+    assert "left out" in _notes(_raw(notes=[*exact, *short])).render()
 
 
-def test_a_note_above_that_names_the_unit_comes_first():
-    named = "Schedule 4 Kite string: inserted, on 1 July 2023, by the Reel Act 2023."
-    schedule = _raw(SCHEDULE, None, [(named, "2023-07-01"), ON_THE_DAY])
-    unit = _raw(f"{SCHEDULE}/definition/kite-string", notes=[], heading="Kite string")
-    notes = _notes(_document(), schedule, unit)
-    assert notes.notes == ([], [named, ON_THE_DAY[0]])
-    assert notes.render().splitlines()[:2] == [
-        "Notes on this provision, newest first:",
-        "(none printed)",
+def test_an_undated_note_hides_no_dated_one():
+    undated = "Section MK 1(1): amended, on 1 April 2008 (as printed), by it."
+    dated = "Section MK 1(1): amended, on 1 April 2019, by it."
+    older = "Section MK 1(1): amended, on 1 April 2009, by it."
+    row = _raw(notes=[(older, "2009-04-01"), (dated, "2019-04-01"), (undated, None)])
+    assert _notes(row).render().splitlines()[1:5] == [
+        f"- {undated}",
+        f"- {dated}",
+        "Older notes on the same parts:",
+        f"- {older}",
     ]
-    # The amending Act's name doesn't count, and a unit's own notes keep their order.
-    other = _raw(f"{SCHEDULE}/definition/reel", notes=[], heading="Reel")
-    assert _notes(schedule, other).notes == ([], [ON_THE_DAY[0], named])
-    own = _raw(notes=[(named, "2023-07-01"), NEW], heading="Kite string")
-    assert _notes(own).notes[0][1] == named
+
+
+def test_a_note_above_that_names_another_row_is_left_out():
+    def note(target):
+        return (f"{target}: replaced, on 7 May 2026, by the Reel Act 2026.", VERSION)
+
+    string = _raw(f"{SCHEDULE}/definition/string", notes=[], heading="Kite string")
+    reel = _raw(f"{SCHEDULE}/definition/reel", notes=[], heading="Reel")
+    long_reel = _raw(f"{SCHEDULE}/definition/long", notes=[], heading="Long reel")
+    part = _raw(f"{SCHEDULE}/part/6", None, notes=[], heading="Part 6")
+    clause = _raw(CLAUSE, notes=[], heading="Tails")
+    bare = _raw(f"{SCHEDULE}/clause/9", notes=[], heading=None)
+    outside = _raw(f"{ACT}/section/zz", notes=[], heading="Schedule 4")
+    everything = [_document(), outside, string, reel, long_reel, part, clause, bare]
+
+    def counted(target, unit):
+        rows = [row for row in everything if row is not unit]
+        schedule = _raw(SCHEDULE, None, [note(target)], heading="Terms")
+        shown = _notes(schedule, *rows, unit)
+        assert bool(shown.texts) == ("change none of these" not in shown.render())
+        assert bool(shown.texts) != bool(_refused(schedule, *rows, unit))
+        return bool(shown.texts)
+
+    assert counted("Schedule 4 KITE  STRING", string)
+    for unit in (reel, long_reel, clause, bare):
+        assert not counted("Schedule 4 kite string", unit)
+    # The whole schedule, a term without a row, and a part of a word name no row.
+    for target in ("Schedule 4", "Schedule 4 spool", "Schedule 4 reeling"):
+        assert counted(target, string)
+    # The longest heading decides; the part that holds a clause is no other row.
+    assert counted("Schedule 4 long reel", long_reel)
+    assert not counted("Schedule 4 long reel", reel)
+    assert counted("Schedule 4 Part 6", clause)
+    assert not counted("Schedule 4 Part 6", reel)
+    assert not counted("Schedule 4 Part 6 tails", string)
+    # A unit composed from the rows inside it keeps the notes that name them.
+    on_tails = _raw(SCHEDULE, None, [note("Schedule 4 tails")], heading="Terms")
+    assert _notes(on_tails, reel, clause, part).texts
+    assert not _notes(on_tails, clause, reel).texts
+    # A unit's own note names it, whatever else it mentions.
+    own = _raw(f"{SCHEDULE}/definition/kite", notes=[note("Schedule 4 reel")])
+    assert _notes(on_tails, reel, own).texts
 
 
 def test_the_first_valid_date_can_be_missing():
     row = _raw(notes=[], document_first_valid_date=None)
     assert _notes(row).first_valid_date is None
-    assert _notes(row).render().endswith("the publisher holds: not known")
+    assert _notes(row).render().splitlines() == [
+        "Notes on this provision, the newest on each part of it:",
+        "(none)",
+        "First version of the whole document that the publisher holds: not known",
+    ]
     assert _notes(_raw(notes=[])).first_valid_date == date(2008, 4, 1)
