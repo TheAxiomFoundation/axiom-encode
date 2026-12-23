@@ -203,8 +203,9 @@ def test_a_citation_that_the_publisher_did_not_mark_stays_an_operand():
     ],
 )
 def test_wrong_formulas_stay_refused(formula, constants):
-    def as_computed(**given):
-        return eval(formula, {}, {**given, **constants})
+    def as_computed(full_levy, weeks_flown):
+        season = {"full_levy": full_levy, "weeks_flown": weeks_flown}
+        return eval(formula, {}, {**season, **constants})
 
     assert levy(formula, as_computed, **constants) == ({"formula"}, {"formula"})
 
@@ -412,7 +413,7 @@ def test_a_blanked_label_and_a_shared_lead_in_lose_their_cited_numbers():
         publisher_spans=marks_of(row, CITED),
         rules_without_stray_numbers=frozenset({"kite_levy"}),
     )
-    options = dict(rule_name="kite_levy", formula="night_fee", environment={})
+    options = {"rule_name": "kite_levy", "formula": "night_fee", "environment": {}}
     # A clause that no mark's number touches has one reading.
     plain = dataclasses.replace(clause, computation_chapeaux=())
     assert list(sc._formula_clause_readings(plain, **options)) == [(plain, None)]
