@@ -386,6 +386,9 @@ class ExecutionCapture:
     # Cases in the test file, and cases whose record the checks received.
     test_cases: int = field(default=0, init=False)
     handed_cases: int = field(default=0, init=False)
+    # The same for a page with a total over people or items, whose checks read
+    # their own records (`local_relation_source_evidence.py`).
+    relation_cases: int = field(default=0, init=False)
     # Why no case has a record: how far the run got.
     stopped: str | None = field(default="the module did not compile", init=False)
     _capital_gift_owned: bool = field(default=False, init=False, repr=False)
@@ -835,7 +838,15 @@ def engine_record_status(
     """
     recorded = 0
     if capture is not None:
-        if not capture.records:
+        recorded = max(
+            getattr(capture, "handed_cases", 0), getattr(capture, "relation_cases", 0)
+        )
+        if recorded:
+            others = capture.test_cases - recorded
+            reason = (
+                f"cases without one: {others}; {_UNRECORDED_CASE}" if others else None
+            )
+        elif not capture.records:
             commit = _form_engine_commit(capture)
             reason = (
                 getattr(capture, "stopped", None)
@@ -844,16 +855,10 @@ def engine_record_status(
                 else "the check of this printed form reads only the answers of "
                 f"engine commit {commit}"
             )
-        elif not capture.handed_cases:
+        else:
             reason = (
                 "the recorded answers could not be tied to the module and the "
                 "engine, so no check used them"
-            )
-        else:
-            recorded = capture.handed_cases
-            others = capture.test_cases - recorded
-            reason = (
-                f"cases without one: {others}; {_UNRECORDED_CASE}" if others else None
             )
     return {"cases_with_record": recorded, "reason": reason}
 

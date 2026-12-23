@@ -409,6 +409,77 @@ def test_a_case_without_a_record_beside_one_with_a_record_is_counted(
     assert "engine record: 1 (cases without one: 1; " in said[0]
 
 
+def test_the_records_of_a_total_over_several_people_are_counted(
+    tmp_path, real_engine, engine_commit, capsys
+):
+    """The check of such a page reads its own set of records."""
+    lines = (
+        "Line 1: Enter the claim for each child.",
+        "Line 2: Enter the total of line 1 for all children.",
+        "Line 3: Line 2 minus local amount.",
+    )
+    formulas = ("claim", "sum(children.line_1)", "line_2 - local_amount")
+    rules = list(zip(("line_1", "line_2", "line_3"), formulas, lines, strict=True))
+    body = " ".join(lines)
+    module = yaml.safe_load(
+        module_text(CITATION, body, rules, ["claim", "local_amount"], imports=[])
+    )
+    module["inputs"][0]["entity"] = module["rules"][0]["entity"] = "Child"
+    source = {"corpus_citation_path": CITATION, "excerpt": lines[1]}
+    module["rules"].insert(
+        0,
+        {
+            "name": "children",
+            "kind": "data_relation",
+            "source": lines[1],
+            "data_relation": {"arity": 2, "arguments": ["Child", "Person"]},
+            "metadata": {
+                "proof": {
+                    "atoms": [
+                        {
+                            "path": "data_relation",
+                            "kind": "definition",
+                            "source": source,
+                        }
+                    ]
+                }
+            },
+        },
+    )
+    here = "ca:policies/test/consumer#"
+    period = yaml.safe_load(companion())[0]["period"]
+    claims = [{f"{here}input.claim": 9}, {f"{here}input.claim": 10}]
+    cases = [
+        {
+            "name": "one_child",
+            "entity_id": "child-a",
+            "period": period,
+            "input": claims[0],
+            "output": {f"{here}line_1": 9},
+        },
+        {
+            "name": "two_children",
+            "entity_id": "family",
+            "period": period,
+            "input": {
+                f"{here}input.local_amount": 3,
+                f"{here}relation.children": claims,
+            },
+            "output": {f"{here}line_2": 19, f"{here}line_3": 16},
+        },
+    ]
+    world = make_world(tmp_path, {CITATION: body})
+    world.candidate.write_text(yaml.safe_dump(module, sort_keys=False))
+    world.candidate.with_name("consumer.test.yaml").write_text(
+        yaml.safe_dump(cases, sort_keys=False)
+    )
+    status, result, said = score(world, real_engine.root, engine_commit, capsys)
+    assert status == 0, result["issues"]
+    assert said == ["admission-score: test cases with an engine record: 2"]
+    status, result, _said = score(world, real_engine.root, None, capsys)
+    assert status == 1 and FORMULA_CHECK in result["issues"][0]
+
+
 def test_a_printed_form_that_needs_the_record_passes_with_a_named_engine_only(
     tmp_path, real_engine, engine_commit, capsys
 ):

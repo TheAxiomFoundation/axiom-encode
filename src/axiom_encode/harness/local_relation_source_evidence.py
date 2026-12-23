@@ -230,6 +230,12 @@ def local_relation_source_scope(
                     _site_replacements.pop(replacement, None)
 
 
+def observed_case_count(token: object | None) -> int:
+    """How many test cases the open source invocation holds an answer for."""
+    bound = _contexts.get(token)
+    return 0 if bound is None else len(bound.observations)
+
+
 def observed_dependencies(
     token: object | None,
     *,

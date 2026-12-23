@@ -42938,7 +42938,10 @@ class ValidatorPipeline:
         elif not issues and not self._is_nonassertable_rulespec_artifact(rules_file):
             issues.append("No tests found.")
 
-        from .local_relation_source_evidence import local_relation_source_scope
+        from .local_relation_source_evidence import (
+            local_relation_source_scope,
+            observed_case_count,
+        )
 
         with local_relation_source_scope(
             execution_capture,
@@ -42947,6 +42950,8 @@ class ValidatorPipeline:
             complete_source_unit_test_cases,
             proof_source_texts,
         ) as local_context:
+            if execution_capture is not None:
+                execution_capture.relation_cases = observed_case_count(local_context)
             issues.extend(
                 self._complete_source_unit_issues(
                     content,
