@@ -266,9 +266,7 @@ def test_a_replacement_without_its_reviewed_base_stops_the_step(tmp_path, defect
             text=True,
         ).stdout.strip()
     attestation = (
-        None
-        if defect == "no-attestation"
-        else attest(tmp_path, base=base, head=head)
+        None if defect == "no-attestation" else attest(tmp_path, base=base, head=head)
     )
     completed, arguments = run_step(
         tmp_path, case, replacement="true", attestation=attestation
