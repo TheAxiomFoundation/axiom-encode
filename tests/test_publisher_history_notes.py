@@ -126,6 +126,13 @@ def _rule(start, name="credit", proof=None, cites=f"{ACT}/section/mk-2", **versi
     return rule | {"versions": [version or {"effective_from": start, "formula": "77"}]}
 
 
+def _using(formula, name="payment", *starts):
+    """A derived rule with one version of ``formula`` for each start."""
+
+    versions = [{"effective_from": day, "formula": formula} for day in starts]
+    return {"name": name, "kind": "derived", "dtype": "Money", "versions": versions}
+
+
 def _module(*rules, path=UNIT) -> str:
     return yaml.safe_dump(
         {
@@ -314,6 +321,72 @@ def test_a_note_of_a_row_that_the_same_rule_quotes_counts():
         _raw(other, publisher_history_notes=[{}]),
     ):
         assert len(_refused(unhelpful, unit, rules=[quoting])) == 1
+
+
+def test_a_proof_that_cites_the_documents_own_row_gives_no_start():
+    """That row holds notes on other provisions, for example of a whole Part."""
+
+    quoting = _rule(VERSION, proof=("amount", "The rate is $77."), cites=ACT)
+    rows = _document([ON_THE_DAY]), _raw(notes=[NEW])
+    assert len(_refused(*rows, rules=[quoting])) == 1
+
+
+RATE = _rule(VERSION, "kite_rate", ("amount", "The rate is $77."), CLAUSE)
+QUOTED = (_document(), _raw(SCHEDULE, None, [ON_THE_DAY]), _raw(CLAUSE, notes=[]))
+
+
+def _both_gates(*rules):
+    """The issues of this check, and of the one on starts before a used rule."""
+
+    refused = _refused(*QUOTED, _raw(notes=[NEW]), rules=rules)
+    earlier = vp.find_local_dependency_temporal_coverage_issues(_module(*rules))
+    return refused, earlier
+
+
+def test_a_rule_may_start_with_a_rule_that_it_uses():
+    """A payment whose rate stands in a schedule can't start before the rate."""
+
+    formula = "kite_rate * kites"
+    assert _both_gates(RATE, _using(formula, "payment", VERSION)) == ([], [])
+    for early in ("0001-01-01", "2026-04-01"):
+        refused, earlier = _both_gates(RATE, _using(formula, "payment", early))
+        assert (len(refused), len(earlier)) == (0, 1)
+    for late in (EXPRESSION, READ):
+        (issue,), earlier = _both_gates(RATE, _using(formula, "payment", late))
+        assert (issue.found, earlier) == (late, [])
+    dated = _rule(READ, "other", ("effective_period", "Kites fly from 16 June 2026."))
+    assert len(_both_gates(RATE, dated, _using(formula, "payment", READ))[0]) == 1
+
+    in_two_steps = [_using(formula, "gross", VERSION), _using("gross", "net", VERSION)]
+    assert _both_gates(RATE, *in_two_steps) == ([], [])
+    assert _both_gates(*reversed(in_two_steps), RATE) == ([], [])
+
+
+def test_a_rule_that_uses_no_supported_rule_stays_refused():
+    def refused(*rules):
+        issues, _ = _both_gates(*rules)
+        return [issue.partition("(rules ")[2].partition(")")[0] for issue in issues]
+
+    circle = _using("two + kites", "one", VERSION), _using("one", "two", VERSION)
+    assert refused(*circle) == refused(RATE, *circle) == ["`one`, `two`"]
+    unsupported = RATE | {"metadata": {}}
+    payment = _using("kite_rate", "payment", VERSION)
+    assert refused(unsupported, payment) == ["`kite_rate`, `payment`"]
+    assert refused(RATE, _using("77", "payment", VERSION)) == ["`payment`"]
+    assert refused(RATE, _using("'kite_rate'", "payment", VERSION)) == ["`payment`"]
+    # Only what is in force on the day counts.
+    before = _using("kite_rate", "payment", "2020-01-01", VERSION)
+    before["versions"][1]["formula"] = "77"
+    assert refused(RATE, before) == ["`payment`"]
+    later = _using("kite_rate", "gross", "2020-01-01", EXPRESSION)
+    later["versions"][0]["formula"] = "77"
+    net = _using("gross", "net", VERSION)
+    assert refused(RATE, later, net) == ["`net`", "`gross`"]
+    ended = _using("kite_rate", "gross", "2020-01-01")
+    ended["versions"][0]["effective_to"] = "2026-05-06"
+    assert refused(RATE, ended, net) == ["`net`"]
+    ended["versions"][0]["effective_to"] = VERSION
+    assert refused(RATE, ended, net) == []
 
 
 UNREADABLE = [
@@ -630,13 +703,17 @@ def test_the_notes_file_is_named_hashed_and_copied(tmp_path):
 
 
 GUIDANCE = (
-    "1. `./source.txt` is the wording as at the row's `version_date`. Where it dates",
+    "1. Where `./source.txt` itself says from which day an amount or a branch applies "
+    '("3.5% from 1 April 2026"), start that version there. A day that a person, birth, '
+    'payment, benefit, item or pay period must meet ("a benefit that commenced on or '
+    'after 1 July 1998") is a condition of the rule, not a start.\n',
     "2. Otherwise a rule starts on the latest start among the notes on the words it",
-    "on a repealed part between them, and on the whole provision, schedule or part",
+    "on a repealed item of the same list, and on the whole provision, schedule or part",
     "3. The start that a note gives is the day from which its remark applies the change",
     '"applying for the 2008\u201309 and later income years" gives 2008-04-01',
     'it is the date "with effect on", and without that the amendment date.',
     '"On the close of" a day means the next day.',
+    "When a remark gives different days for different cases, take the latest.\n",
     "4. A rule never starts before a rule of this module that it uses.",
     '5. Write no rule for words that a note calls "not yet in force", even where',
     "Write no version for wording from before the last note, and do not guess it.",

@@ -26,7 +26,8 @@ has no notes here, and then nothing changes.
 
 The check compares dates only. It doesn't tell which words a note changed, so a
 date that any of these notes gives is accepted for every rule of the unit. A rule
-that quotes another row may start on a date that the notes of that row give.
+that quotes another row may start on a date that the notes of that row give, and
+a rule may start with a rule that it uses: it can't start before that one.
 """
 
 from __future__ import annotations
@@ -85,8 +86,10 @@ CHECK_START_IS_AS_AT_DATE = declare_check(
         "`source_as_of` only if the unit text, an `effective_period` proof excerpt "
         "of the same rule, an amendment note of the row or of a part above it, or "
         "a note of another row that a proof atom of the same rule cites gives that "
-        "date, or if it is the document's first valid date, on which the document "
-        "may have commenced. A note on a heading, a list of defined terms or a compare "
+        "date, if a rule of the module that it uses, directly or through others, "
+        "starts on that date for one of these reasons, or if it is the document's "
+        "first valid date, on which the document may have commenced. A note on the "
+        "document's own row, on a heading, a list of defined terms or a compare "
         "note, and one of an editorial change or a renumbering, doesn't count."
     ),
     why=(
@@ -394,20 +397,28 @@ def as_at_start_issues(
             )
         ]
     as_at = notes.as_at_dates
+    accepted: dict[date, set[str]] = {}
     refused: dict[date, list[_StatedStart]] = {}
     for stated in _stated_starts(_engine_start_payload(content)):
         start = stated.start
         if start not in as_at or start == notes.first_valid_date:
             continue
         printed = (source_text, *start_date_proof_texts(stated.rule))
-        if not (
+        if (
             any(text_prints_date(text, start) for text in printed)
             or any(_gives_start(text, start) for text in texts)
             or any(
                 _gives_start(text, start) for text in _cited_texts(stated.rule, notes)
             )
         ):
+            accepted.setdefault(start, set()).add(stated.rule_name)
+        else:
             refused.setdefault(start, []).append(stated)
+    for start in accepted.keys() & refused.keys():
+        users = _rules_that_use(accepted[start], start, content)
+        sites = [site for site in refused.pop(start) if site.rule_name not in users]
+        if sites:
+            refused[start] = sites
     return [
         ValidationIssue(
             f"[complete-source-unit:effective-date] `{_START_FIELD}` is `{start}` "
@@ -452,19 +463,41 @@ def _gives_start(note: str, day: date) -> bool:
     )
 
 
+def _rules_that_use(names: set[str], day: date, content: str) -> set[str]:
+    """The rules that on ``day`` use one of ``names``, directly or through others.
+
+    The check that refuses a rule for starting before a rule it uses says what
+    "uses" means.
+    """
+
+    from .validator_pipeline import local_rule_uses
+
+    in_force = [
+        use
+        for use in local_rule_uses(content)
+        if use.effective_from <= day
+        and (use.effective_to is None or day <= use.effective_to)
+    ]
+    users: set[str] = set()
+    while found := {u.rule for u in in_force if u.used in names | users} - users:
+        users |= found
+    return users
+
+
 def _cited_texts(
     rule: Mapping[str, Any], notes: PublisherHistoryNotes
 ) -> Iterator[str]:
     """The notes of each row that a proof atom of ``rule`` cites, where readable.
 
     A rule can quote an amount from another row, such as a rate from a schedule.
+    The document's own row holds notes on other provisions: they don't count.
     """
 
     for atom in rule_proof_atoms(rule):
         source = atom.get("source")
         path = source.get("corpus_citation_path") if isinstance(source, dict) else None
         cited = notes.load_notes(path) if isinstance(path, str) else None
-        if cited is not None:
+        if cited is not None and _LEFT_OUT_KEY not in cited.unit.metadata:
             try:
                 yield from cited.texts
             except UnreadableNotesError:
