@@ -5,7 +5,9 @@ Tests all CLI commands using subprocess invocation and direct function calls.
 All external dependencies are mocked.
 """
 
+import atexit
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -14472,6 +14474,14 @@ class TestCmdRuns:
 # =========================================================================
 
 
+@functools.cache
+def _result_contexts() -> str:
+    """One folder for all result contexts of this test process, removed at exit."""
+    directory = tempfile.TemporaryDirectory(prefix="axiom-test-context-")
+    atexit.register(directory.cleanup)
+    return directory.name
+
+
 class TestCmdEncode:
     def test_binds_explicit_dependency_roots_for_entire_encode_command(self, tmp_path):
         active_root = tmp_path / "rulespec-us"
@@ -15191,7 +15201,7 @@ rules:
         result.trace_file = "/tmp/trace.json"
         result.context_manifest_file = "/tmp/context.json"
         result.source_attestation = _complete_source_attestation()
-        context_root = Path(tempfile.mkdtemp(prefix="axiom-test-context-"))
+        context_root = Path(tempfile.mkdtemp(dir=_result_contexts()))
         result.context_manifest_file = str(context_root / "context.json")
         self._write_result_context(result, context_root)
         return result
