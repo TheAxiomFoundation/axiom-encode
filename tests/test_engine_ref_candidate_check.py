@@ -622,9 +622,11 @@ def wrong_engine(engine, wrong):
 
 @pytest.mark.parametrize("wrong", WRONG_ENGINE)
 def test_the_candidate_check_refuses_an_engine_that_is_not_the_named_one(
-    world, engine, capsys, wrong
+    world, engine, monkeypatch, capsys, wrong
 ):
     ref = wrong_engine(engine, wrong)
+    # The refusal comes before the validation, not from the look after it.
+    monkeypatch.setattr(cli, OVERLAY_VALIDATION, None)
     status, result, said = score(world, engine.root, ref, capsys)
     assert status == 2 and result["admitted"] is False
     assert result["prerequisite_categories"] == ["unresolvable-ref"]
@@ -644,6 +646,12 @@ def test_a_promotion_refuses_an_engine_that_is_not_the_named_one(
         promote(world, engine.root, ref)
 
 
+# What the candidate check and the promotion both run.
+OVERLAY_VALIDATION = (
+    "_validate_generated_encoding_candidate_in_policy_overlay_with_release"
+)
+
+
 @pytest.fixture
 def losing_receipt(engine, real_engine, monkeypatch):
     """A working engine whose receipt is gone when the validation begins."""
@@ -655,15 +663,14 @@ def losing_receipt(engine, real_engine, monkeypatch):
         engine.built.append(engine.commit)
         raise engine_binding.EngineBindingError("a build was started")
 
-    overlay = "_validate_generated_encoding_candidate_in_policy_overlay_with_release"
-    validate = getattr(cli, overlay)
+    validate = getattr(cli, OVERLAY_VALIDATION)
 
     def lose_and_validate(*arguments, **options):
         engine_binding.engine_binding_receipt_path(engine.binary).unlink()
         return validate(*arguments, **options)
 
     monkeypatch.setattr(engine_binding, "_build_pinned_release_binary", build)
-    monkeypatch.setattr(cli, overlay, lose_and_validate)
+    monkeypatch.setattr(cli, OVERLAY_VALIDATION, lose_and_validate)
     monkeypatch.delenv(engine_binding._REFUSE_BUILD_ENV, raising=False)
     return engine
 
