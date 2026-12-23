@@ -215,8 +215,11 @@ _STREET_ADDRESS = re.compile(
     r"Ln\.?|Parkway|Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
     r"(?:,?[ \t]+[NS]\.?[ \t]?[EW]\.?(?![\w'’-]))?"
     r"(?:,?[ \t]*(?:Suite|Ste\.?|Room|Rm\.?)[ \t]+[A-Z]?[0-9]{1,5}[A-Z]?(?![\w'’-]))?"
-    rf",?\s+{_CITY_STATE_ZIP}"
+    # The city is on the same line or on one of the next two.
+    rf",?(?:[ \t]+|[ \t]*\r?\n[ \t]*(?:\r?\n[ \t]*)?){_CITY_STATE_ZIP}"
 )
+
+_CURRENCY_CODE_BEFORE = re.compile(r"(?<![A-Za-z])USD\s*\Z", re.IGNORECASE)
 
 
 def _is_free(text: str, start: int, end: int) -> bool:
@@ -254,6 +257,9 @@ def citation_and_address_spans(
         if (
             _is_free(text, match.start("zip"), match.end())
             and not _us_letterhead_continues_amount(text, match.start())
+            and not _CURRENCY_CODE_BEFORE.search(
+                text[max(0, match.start() - 200) : match.start()]
+            )
             and _US_LOCATOR_QUANTITY_WORD.search(match.group(0)) is None
         ):
             yield RULE_STATE_ZIP, match.span(), match.span()

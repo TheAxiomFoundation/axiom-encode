@@ -383,6 +383,9 @@ def test_a_whole_postal_address_leaves_recall(source):
         ("Persons over 60 Senior Center Exampleton, MA 02127 are served.", 60.0),
         ("Capacity is 40 Beds. Hope Street Exampleton, MA 02108", 40.0),
         ("Rent standard: 900 East St. Louis, IL 62201", 900.0),
+        ("Pay USD\n410 Main Street Exampleton, MA 02108", 410.0),
+        ("Pay USD 410 Main Street, Exampleton, MA 02108", 410.0),
+        ("410 Main Street\n\n\nExampleton, MA 02108", 410.0),
         ("Rent standard: 1000 Port St. Lucie, FL 34952", 1000.0),
     ],
 )
