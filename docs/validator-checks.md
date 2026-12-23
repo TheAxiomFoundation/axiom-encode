@@ -592,6 +592,44 @@ other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
 
+## Start on an as-at date
+
+`complete-source-unit:effective-date/start-is-as-at-date`
+([`harness/publisher_history_notes.py`](../src/axiom_encode/harness/publisher_history_notes.py))
+refuses a rule version that starts on the row's `version_date`,
+`expression_date` or `source_as_of`. Those are dates of the whole document, or
+of the corpus's copy of it, and say nothing about when a provision began. It
+reads statute and regulation rows that carry the publisher's amendment notes in
+their metadata (`publisher_history_notes`, so far New Zealand only). Every other
+row, and every other document class, is left alone. The check runs in the
+complete-source analysis and takes the notes and the dates from the bound corpus
+release, never from the module: the source attestation has no metadata.
+
+Such a start is accepted when one of these prints the date, in any spelling that
+the check above reads:
+
+- the unit text;
+- a note of the row, the remark in it included ("with effect on ...");
+- a note of a row above it, such as the schedule of a clause, but not of the
+  document's own row; for a unit composed from the rows inside it, their notes;
+- an `effective_period` proof excerpt of the same rule, which can quote the
+  Act's commencement section.
+
+It is also accepted when it equals the row's `document_first_valid_date`.
+
+The encoder prompt shows the same notes as plain text, up to 6,000 characters,
+the newest first, and says how to read a start from them. The check compares
+dates only, and leaves these gaps:
+
+- It doesn't tell which words a note changed. If a note on subsection (2) prints
+  the date, the check accepts it for a rule on subsection (1) as well.
+- It doesn't refuse a wrong start that is no as-at date.
+- A start that only an imported module or another quoted row supports, or that a
+  note gives only as a year ("the 2026-27 income year"), is refused when it is
+  also an as-at date.
+- It can only be as right as the place of the notes. A note stored on a
+  neighbouring row doesn't count for this one.
+
 ## A list lead-in joined to its items
 
 `complete-source-unit:list/lead-in-unjoined`

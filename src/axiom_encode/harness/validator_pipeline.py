@@ -242,6 +242,7 @@ from .proof_validator import (
     interpretation_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .publisher_history_notes import corpus_publisher_history_notes
 from .publisher_spans import corpus_publisher_spans
 from .same_case_execution import (
     ExecutionCapture,
@@ -39687,6 +39688,9 @@ class ValidatorPipeline:
             ),
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
+            ),
+            history_notes=corpus_publisher_history_notes(
+                corpus_citation_path, self.local_corpus_release
             ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
             publisher_spans=corpus_publisher_spans(
