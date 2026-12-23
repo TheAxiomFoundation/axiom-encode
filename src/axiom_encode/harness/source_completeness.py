@@ -169,6 +169,7 @@ from axiom_encode.taiwan_article_structure import (
     taiwan_source_citations,
 )
 
+from . import formula_references
 from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .same_case_execution import SameCaseEvidence, formula_witnesses
@@ -32480,7 +32481,7 @@ def _companion_test_issues(
         source_binding_detail = _unbound_formula_binding_feedback(
             unbound_diagnostic,
             corpus_citation_path=corpus_citation_path,
-        )
+        ) + formula_references.hint(branch, formula_branches, corpus_citation_path)
         if branch.schedule:
             words = brackets.proof_text(source_text, branch.schedule)
             source_binding_detail += (
@@ -35284,6 +35285,41 @@ def _unwitnessed_formula_branches(
             # A case that shows the subtraction may be used up by another sentence.
             if allocation_gaps is not None and not witnesses:
                 allocation_gaps[branch] = missing
+
+    def shows(
+        branch: SourceStructureBranch, rule_name: str, case: dict[str, Any]
+    ) -> bool:
+        return bool(
+            _formula_branch_test_witnesses(
+                branch,
+                printed_operations=printed_operations,
+                operand_declarations=operand_declarations,
+                certified_replacement=certified_replacement,
+                source_text=source_text,
+                corpus_citation_path=corpus_citation_path,
+                principal_rules=principal_rules,
+                rule_names={rule_name},
+                asserted_by_rule={rule_name: [case]},
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+                formula_environment=formula_environment,
+                dependency_cache=dependency_cache,
+                execution_cache=execution_cache,
+                local_module=local_module,
+            )
+        )
+
+    # A list that takes an item from another section states no computation of its
+    # own. The case that shows the formula with that item shows the list too.
+    for branch in formula_references.shown(
+        {branch: principal_formula_clause_rules[branch] for branch in branches},
+        asserted_by_rule,
+        shows,
+        rules=principal_rules,
+        environment=formula_environment,
+        citation_path=corpus_citation_path,
+    ):
+        del candidate_witnesses[branch]
     return _unmatched_evidence_obligations(candidate_witnesses)
 
 
