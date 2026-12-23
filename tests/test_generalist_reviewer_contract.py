@@ -81,12 +81,16 @@ def test_the_contract_reaches_the_reviewer(tmp_path, monkeypatch):
     "strict",
     [
         # An unused condition, a copied result, a part out of sight, a duty with
-        # an unsupported result, a condition written as a duty: each stays blocking.
+        # an unsupported result, a condition written as a duty, a named category that
+        # only a silent catch-all could hold, an agency mandate made into a rule:
+        # each stays blocking.
         "but that the result does not use, is missing from that result",
         "only by passing on an input that already is that result, the module does",
         "name it, take it to give what its name says, and keep the issue blocking",
         "with a result that the source contradicts or does not give",
         "is a condition on the household, also when the text writes it as a duty",
+        "when the input's name or description names that category. Otherwise the module has no place",
+        "A module that turns it into a rule, an amount, a limit or a condition has a blocking defect",
     ],
 )
 def test_the_strict_sides_of_the_contract_stay_in_the_prompt(strict):

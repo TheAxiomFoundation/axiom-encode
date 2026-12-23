@@ -1,1 +1,1 @@
-Tell the generalist reviewer what makes an issue blocking: a concrete counterexample, inputs taken as the facts they state, and no refusal for an omitted staff duty that changes no result.
+Tell the generalist reviewer what makes an issue blocking: a concrete counterexample, inputs taken as the facts they state, a named category that no input names counted as missing, no refusal for an omitted staff duty that changes no result, and a refusal when a module turns an agency mandate into a rule.
