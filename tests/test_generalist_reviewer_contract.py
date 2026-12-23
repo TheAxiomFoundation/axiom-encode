@@ -104,6 +104,7 @@ def test_the_strict_sides_of_the_contract_stay_in_the_prompt(strict):
         "A module that leaves it out, or lists it as deferred, is correct in this respect",
         "A rule that only says when a worker must act in a case is not this defect",
         "An amount or a condition that the text itself sets for a person or household is a rule",
+        "one that the text only tells an agency to set is not",
     ],
 )
 def test_the_repair_and_the_limits_of_the_new_rules_stay_in_the_prompt(lenient):
