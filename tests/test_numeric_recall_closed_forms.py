@@ -198,6 +198,14 @@ def test_a_run_of_labels_that_open_paragraphs_is_a_list(source, citation):
         # The number counts or keys the item.
         ("PAGE 4\n\n6) Persons pay.\n\n7) Persons wait.\n\n8) Persons go.", VA, None),
         ("PAGE 4\n\n6) Days late.\n\n7) Months late.\n\n8) Years late.", VA, None),
+        ("PAGE 4\n\n6) Adults pay.\n\n7) Children wait.\n\n8) Cases go.", VA, None),
+        (
+            "PAGE 4\n\n6) Business days pass.\n\n7) Calendar days pass.\n\n"
+            "8) Working days pass.",
+            VA,
+            None,
+        ),
+        ("PAGE 4\n\n6) the rule.\n\n7) a rule.\n\n8) no rule.", VA, None),
         (
             "PAGE 4\n\n6) Rooms cost $500.\n\n7) Rooms cost $600.\n\n8) Rooms cost $700.",
             VA,
