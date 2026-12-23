@@ -979,6 +979,11 @@ def parameter_named_for_the_fact(payload, cases):
     )
 
 
+def early_parameter(payload, cases):
+    add_rule("9999", name="other_award", kind="parameter")(payload, cases)
+    payload["rules"][-1]["versions"][0]["effective_from"] = "2010-01-01"
+
+
 def second_version(payload, cases):
     award = payload["rules"][0]
     award["versions"].append(dict(award["versions"][0], effective_from="2022-01-01"))
@@ -1031,6 +1036,8 @@ def later_amount(payload, cases):
         (second_version, False),
         (later_case, True),
         (later_amount, False),
+        # A second parameter that quotes the clause, from before the dates.
+        (early_parameter, False),
         # A second rule for the clause.
         (second_rule("net_cost", (0, 10)), False),
         (second_rule("stated_award", (4150, 4150)), True),
@@ -1358,7 +1365,14 @@ def test_a_fixed_phrase_has_the_one_form(text):
         "If the base amount under section 5(d)(foreign) is zero, the award is $4,150.",
         "If the base amount is zero, a widow’s award is $4,150.",
         "If the base amount is zero, the foreign award is $4,150.",
-        # A limit gives no one the amount.
+        "If the nonresident base amount is zero, the award is $4,150.",
+        "If the base amount never is zero, the award is $4,150.",
+        "If the base amount abroad is zero, the award is $4,150.",
+        HEADED.replace("when base", "when foreign base"),
+        "If the base amount under section 5(alien) is zero, the award is $4,150.",
+        # A limit or a loss gives no one the amount.
+        "If the base amount is zero, the most is $4,150.",
+        "If the base amount is zero, the forfeiture is $4,150.",
         "If the base amount is zero, the minimum is $4,150.",
         "If the base amount is zero, the maximum award is $4,150.",
         # Another fact, and another result.

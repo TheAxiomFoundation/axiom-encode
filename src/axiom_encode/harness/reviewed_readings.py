@@ -63,7 +63,7 @@ _WORD = (
     rf"(?!{_ARTICLE}|(?:are|were|be|been|have|had|do|did|shall|must|may|"
     r"might|can|could|will|would|should|and|or|but|nor|not|no|only|if|when|where|"
     r"unless|until|except|which|who|whom|whose|than|of|for|in|under|to|by|from|with|"
-    r"without|on|at) )[a-z-]+"
+    r"without|on|at|never|rarely|seldom|hardly) )[a-z-]+"
 )
 # A word before the last can be a verb if it ends in "-s" ("is", "files"), and a word
 # after the first if it ends in "-ed" ("filed").
@@ -71,13 +71,16 @@ _NAME = (
     rf"(?:{_WORD}|{_WORD}(?<![^s]s) "
     rf"(?:{_WORD}(?<![^s]s)(?<!ed) )?{_WORD}(?<!ed))"
 )
-# "The minimum is $500" gives no one $500.
-_RESULT = r"(?!(?:minimum|maximum|limit|cap|ceiling|floor|threshold) )[a-z-]+"
-_LABELS = r"(?:\(\w{1,5}\))"
+# Words for what a person gets. "The minimum is $500" gives no one $500.
+_RESULT = (
+    "(?:allowance|amount|award|benefit|credit|deduction|exemption|grant|payment|"
+    "rebate|refund|supplement)"
+)
+_LABELS = r"(?:\((?:\d{1,3}|[A-Za-z]{1,2}|[ivx]{1,5}|[IVX]{1,5})\))"
 _ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
 _ZERO_ONLY_IN_CONDITION = re.compile(
     rf"(?:{_LABELS} )*"
-    rf"(?:Years when (?:[a-z-]+ )?(?P<same>(?:[a-z-]+ ){{1,3}})is zero (?:{_LABELS} )*)?"
+    rf"(?:Years when (?:personal )?(?P<same>(?:[a-z-]+ ){{1,3}})is zero (?:{_LABELS} )*)?"
     r"(?:In general )?"
     r"(?:In the case of any (?:(?:taxable|calendar|fiscal) )?(?:year|month) in which|If) "
     rf"(?(same)(?={_ARTICLE}(?P=same)(?:under|is) ))"
@@ -133,7 +136,7 @@ def names_the_fact_alone(row):
     named, printed = zero_form(row["text"]) or ((), None)
     return (
         printed == law["result"]
-        and any(set(group) <= named for group in row["operand_words"])
+        and any(set(group) == named for group in row["operand_words"])
         and not (
             related(law["citation_path"], row["citation_path"])
             and " ".join(law["excerpt"].split()) in " ".join(row["text"].split())
@@ -720,8 +723,13 @@ def evaluate(
             if "fixed_by" in row:
                 amounts = stated_amounts(row, text, payload)
                 named = {rule["name"]: rule for rule in payload["rules"]}
+                parameters = {
+                    n: r for n, r in named.items() if r.get("kind") == "parameter"
+                }
+                held = {n: named[n] for n in quoting(row, text, parameters)}
                 require(
                     amounts
+                    and replacement(row["fixed_by"], held, [])
                     and any(is_money(rules[n]) for n in quoted)
                     and not reads_the_fact(row, covering, amounts, named | read)
                 )
@@ -774,8 +782,8 @@ def explain(issues, failures):
                 f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
                 " dates can show it."
                 f" Hold {law['result']} in a parameter that quotes these words. That"
-                " parameter, and each rule that cites this clause or a part of it or"
-                f" quotes these words, must quote `{law['excerpt']}` of"
+                " parameter, each other parameter that quotes these words, and each rule"
+                " that cites this clause or a part of it or quotes these words, must quote `{law['excerpt']}` of"
                 f" {law['citation_path']} in the formula proof of each version. Keep"
                 " the start of each version and case, and the end of each version if"
                 f" the law has one, within {law['from']} to"
