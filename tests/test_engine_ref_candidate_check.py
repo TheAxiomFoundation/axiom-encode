@@ -673,8 +673,11 @@ def test_a_receipt_lost_during_the_candidate_check_starts_no_build(
 ):
     engine = losing_receipt
     status, result, _said = score(world, engine.root, engine.commit, capsys)
-    assert status != 0 and result["admitted"] is False
-    assert "building is disabled" in json.dumps(result)
+    # The engine is at fault, not the candidate and not the scorer.
+    assert status == 2 and result["admitted"] is False
+    assert result["prerequisite_categories"] == ["unresolvable-ref"]
+    assert "changed during the validation" in result["issues"][0]
+    assert "building is disabled" in result["issues"][0]
     assert engine.built == []
     assert engine_binding._REFUSE_BUILD_ENV not in os.environ
 
@@ -691,10 +694,58 @@ def test_a_receipt_lost_during_a_promotion_starts_no_build(world, losing_receipt
     assert engine.built == []
 
 
+@pytest.fixture
+def replaced_engine(engine, real_engine, monkeypatch):
+    """A working engine that another process replaces once the cases have run."""
+    engine.binary.write_bytes(real_engine.binary.read_bytes())
+    receipt(engine, engine.commit)
+    engine.passed = []
+    validate = cli._validate_overlay_files
+
+    def validate_and_replace(*arguments, **options):
+        validations = validate(*arguments, **options)
+        engine.passed.append(all(item.all_passed for _path, item in validations))
+        engine.binary.write_bytes(b"another engine")
+        receipt(engine, engine.commit)
+        return validations
+
+    monkeypatch.setattr(cli, "_validate_overlay_files", validate_and_replace)
+    return engine
+
+
+def test_an_engine_replaced_during_the_candidate_check_gives_no_verdict(
+    world, replaced_engine, capsys
+):
+    engine = replaced_engine
+    status, result, _said = score(world, engine.root, engine.commit, capsys)
+    assert engine.passed == [True]
+    assert status == 2 and result["admitted"] is False
+    assert result["prerequisite_categories"] == ["unresolvable-ref"]
+    assert result["issues"] == [
+        "The named engine changed during the validation: its binary is another one"
+    ]
+
+
+def test_an_engine_replaced_during_a_promotion_gives_no_pass(
+    world, replaced_engine, monkeypatch
+):
+    from axiom_encode.toolchain import local_corpus_release_verification
+
+    engine = replaced_engine
+    # Signing provenance needs a clean official encoder checkout.
+    monkeypatch.setattr(cli, "_apply_encoder_execution_identity", dict)
+    with (
+        local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY),
+        pytest.raises(RuntimeError, match="Engine binding changed during overlay"),
+    ):
+        promote(world, engine.root, engine.commit)
+    assert engine.passed == [True]
+
+
 # --- The check of a reviewed candidate before signing ---------------------------
 
 
-def promote(world, engine_root, ref):
+def promote(world, engine_root, ref, **options):
     """Validate the candidate as a unit of the law checkout, as a promotion does."""
     module = world.checkout / "ca" / MODULE
     test_file = module.with_name("consumer.test.yaml")
@@ -719,6 +770,7 @@ def promote(world, engine_root, ref):
         axiom_compose_path=None,
         dependency_roots=(),
         **named,
+        **options,
     )
 
 
@@ -744,9 +796,22 @@ def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engin
             world, real_engine.root, engine_commit
         )
         assert executed == {"schema": "test"} and recorded == [engine_commit]
-        assert capsys.readouterr().err.splitlines()[-1] == (
-            f"ca/{MODULE}: test cases with an engine record: 1"
+        line = f"ca/{MODULE}: test cases with an engine record: 1"
+        assert capsys.readouterr().err.splitlines()[-1] == line
+
+        # A unit of a batch is validated twice, and each pass says its count.
+        sibling = world.checkout / "ca/policies/test/sibling.yaml"
+        sibling.write_text(PROVIDER)
+        world.candidate.write_text(consumer() + "# in a batch\n")
+        promote(
+            world,
+            real_engine.root,
+            engine_commit,
+            isolate_from=(sibling.relative_to(world.checkout),),
         )
+        said = capsys.readouterr().err.splitlines()
+        assert [text for text in said if "engine record" in text] == [line, line]
+        recorded.clear()
 
         world.candidate.write_text(consumer() + "\n")
         with pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused:
@@ -764,7 +829,25 @@ def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engin
         with pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused:
             promote(world, real_engine.root, engine_commit)
         assert str(refused.value).endswith("; test cases with an engine record: 1")
-    assert recorded == [engine_commit]
+    assert recorded == []
+
+
+def test_records_that_the_checks_cannot_use_are_not_counted(
+    world, real_engine, engine_commit
+):
+    """A promotion keeps the module's bytes; the checks read it with LF ends."""
+    from axiom_encode.toolchain import local_corpus_release_verification
+
+    world.candidate.write_bytes(consumer().replace("\n", "\r\n").encode())
+    with (
+        local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY),
+        pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused,
+    ):
+        promote(world, real_engine.root, engine_commit)
+    assert str(refused.value).endswith(
+        "; test cases with an engine record: 0 (the recorded answers could not be "
+        "tied to the module and the engine, so no check used them)"
+    )
 
 
 class _Seen(Exception):
@@ -808,28 +891,67 @@ def test_the_promotion_command_hands_the_named_engine_to_the_check(
     assert seen == [ref]
 
 
-def test_the_replacement_promotion_hands_the_named_engine_to_the_check(
-    tmp_path, monkeypatch
-):
+@pytest.fixture
+def replacement(tmp_path, engine, monkeypatch):
+    """A replacement run, switched on, that stops at the check of its module."""
     from axiom_encode import reviewed_replacement_universe as universe
     from tests.test_reviewed_replacement_promotion import Writer
 
+    receipt(engine, engine.commit)
     run = Writer(tmp_path, "v1-manual")
-    run.args.axiom_rules_engine_ref = "c" * 40
-    # The whole-tree validation comes first; it has its own tests.
-    run.tools = object()
-    monkeypatch.setattr(
-        universe, "validate_replacement", lambda *_a, **_k: {"passed": True}
-    )
+    run.args.axiom_rules_path = engine.root
+    run.args.axiom_rules_engine_ref = engine.commit
+    # The whole-tree stage comes first and has its own tests. Here only the
+    # engine counts that it says it binds.
+    bound = {
+        "commit": engine.commit,
+        "sha256": hashlib.sha256(engine.binary.read_bytes()).hexdigest(),
+    }
+    run.tools = SimpleNamespace(identities={"validation_engine": bound})
+    run.stages = []
+
+    def whole_tree(*_arguments, **_options):
+        builds_refused = os.environ.get(engine_binding._REFUSE_BUILD_ENV)
+        run.stages.append(("whole tree", builds_refused))
+        return {"passed": True}
+
+    monkeypatch.delenv(engine_binding._REFUSE_BUILD_ENV, raising=False)
+    monkeypatch.setattr(universe, "validate_replacement", whole_tree)
     monkeypatch.setattr(universe, "binding_field", lambda *_a, **_k: {})
-    seen = []
-    monkeypatch.setattr(cli, "_validate_reviewed_candidate_unit", _stop(seen))
+    monkeypatch.setattr(cli, "_validate_reviewed_candidate_unit", _stop(run.stages))
+    return run
+
+
+def test_the_replacement_promotion_hands_the_named_engine_to_the_check(
+    replacement, engine, monkeypatch
+):
     with pytest.raises(_Seen):
-        run.run(monkeypatch)
-    assert seen == ["c" * 40]
+        replacement.run(monkeypatch)
+    assert replacement.stages == [("whole tree", "1"), engine.commit]
+    assert engine_binding._REFUSE_BUILD_ENV not in os.environ
 
 
-def test_both_commands_have_the_option(monkeypatch):
+@pytest.mark.parametrize("field, value", [("commit", OTHER_COMMIT), ("sha256", "0")])
+def test_the_replacement_promotion_refuses_another_engine_for_the_whole_tree(
+    replacement, monkeypatch, field, value
+):
+    replacement.tools.identities["validation_engine"][field] = value
+    with pytest.raises(ValueError, match="another engine than the named one"):
+        replacement.run(monkeypatch)
+    assert replacement.stages == []
+
+
+def test_the_replacement_promotion_checks_the_named_engine_first(
+    replacement, engine, monkeypatch
+):
+    engine_binding.engine_binding_receipt_path(engine.binary).unlink()
+    with pytest.raises(engine_binding.EngineBindingError, match="is disabled"):
+        replacement.run(monkeypatch)
+    assert replacement.stages == [] and replacement.tool_requests == []
+
+
+def test_the_promotion_command_has_the_option(monkeypatch):
+    """`score` above gives `admission-score` its option through its own parser."""
     seen = []
     monkeypatch.setattr(cli, "cmd_promote_reviewed_candidate", seen.append)
     arguments = [
@@ -910,6 +1032,7 @@ NO_READER = "no single check reads an engine record for this form of module"
         ("two owners", NO_READER),
         ("owner and form", NO_READER),
         ("import without consumer", NO_READER),
+        ("other jurisdiction", "the module imports a rule of another jurisdiction"),
         ("stale copy", "the staged copy could not be tied to its git checkout"),
         (
             "unreadable",
@@ -946,6 +1069,20 @@ def test_the_reason_for_no_record_is_named(local, monkeypatch, case, reason):
         local.rules.write_text(
             "format: rulespec/v1\nmodule: {}\nimports: ['ca:policies/x#y']\nrules: []\n"
         )
+    elif case == "other jurisdiction":
+        provider = (
+            "format: rulespec/v1\nmodule: {}\nrules: [{name: y, kind: derived}]\n"
+        )
+        other = pipe.policy_repo_path.with_name("ca-on") / "policies/x.yaml"
+        other.parent.mkdir(parents=True)
+        other.write_text(provider)
+        local.rules.write_text(
+            "format: rulespec/v1\nmodule: {}\nimports: ['ca-on:policies/x#y']\n"
+            "rules: []\n"
+        )
+        export = SimpleNamespace(content=provider, export_name="y")
+        pipe._complete_source_unit_import_bindings = lambda _: (export,)
+        monkeypatch.setattr(execution, "_has_consumer", lambda *_a: True)
     elif case == "unreadable":
         local.rules.write_text(
             "format: rulespec/v1\nmodule: &a {}\nimports: []\nrules: [*a]\n"

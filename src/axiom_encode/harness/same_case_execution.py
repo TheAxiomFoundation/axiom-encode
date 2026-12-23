@@ -976,7 +976,10 @@ def _snapshot_plan(
                 )
                 if target is None:
                     raise ValueError("unresolved import")
-                target.relative_to(pipe.policy_repo_path)
+                if not target.is_relative_to(pipe.policy_repo_path):
+                    return _no_record(
+                        why, "the module imports a rule of another jurisdiction"
+                    )
                 pending.append(target)
         companion = v.validate_rulespec_context_file(companion, pipe.policy_repo_path)
         files[companion] = ClosureFile(

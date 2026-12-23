@@ -42950,17 +42950,22 @@ class ValidatorPipeline:
             complete_source_unit_test_cases,
             proof_source_texts,
         ) as local_context:
+            execution_evidence = None
             if execution_capture is not None:
                 execution_capture.relation_cases = observed_case_count(local_context)
+                execution_evidence = execution_capture.evidence()
+                if execution_evidence is not None and not execution_evidence.bound(
+                    content, ()
+                ):
+                    # The analysis below drops it, so no check reads a record.
+                    execution_capture.handed_cases = 0
             issues.extend(
                 self._complete_source_unit_issues(
                     content,
                     validation_source_texts=validation_source_texts,
                     proof_source_texts=proof_source_texts,
                     test_cases=complete_source_unit_test_cases,
-                    execution_evidence=execution_capture.evidence()
-                    if execution_capture
-                    else None,
+                    execution_evidence=execution_evidence,
                     rules_file=rules_file,
                     **(
                         {"local_relation_context": local_context}

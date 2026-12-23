@@ -12248,7 +12248,9 @@ def cmd_promote_reviewed_candidate(args):
     if getattr(args, "replace", False) is True:
         # The reviewed replacement mode (switched off); the branch below is
         # the new-module promotion, unchanged.
-        return _cmd_promote_reviewed_replacement(args)
+        engine_ref = getattr(args, "axiom_rules_engine_ref", None)
+        with engine_builds_refused(engine_ref is not None):
+            return _cmd_promote_reviewed_replacement(args)
 
     from .prepare_signed_backfill import (
         UNBOUND_PROMOTION_REVIEWED_RULESPEC_REFS,
@@ -13233,6 +13235,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
     )
+    engine_binding = _pinned_apply_engine_binding(
+        axiom_rules_path,
+        getattr(args, "axiom_rules_engine_ref", None),
+        allow_build=False,
+    )
     axiom_compose_path = _resolve_optional_axiom_compose_path(
         getattr(args, "axiom_compose_path", None)
     )
@@ -13687,6 +13694,16 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             axiom_rules_path=axiom_rules_path,
             axiom_compose_path=axiom_compose_path,
         )
+        if engine_binding is not None and tools.identities["validation_engine"] != {
+            "commit": engine_binding["ref"],
+            "sha256": engine_binding["sha256"],
+        }:
+            # This stage picks its engine from the checkout by itself. A second
+            # binary there can be another commit's.
+            raise ValueError(
+                "whole-tree validation refused: it binds another engine than the "
+                "named one"
+            )
         if cascade is not None:
             # The engine gate means what the pinned validation engine means.
             engine_refusals = _pin_cascade.engine_commit_issues(

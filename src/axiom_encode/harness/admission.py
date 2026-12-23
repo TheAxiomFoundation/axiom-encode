@@ -1097,7 +1097,7 @@ def score_admission(
             # Runtime receipt verification reads binary bytes. A refused
             # artifact can occupy that path, so only enrich frozen metadata.
             return artifact_failure()
-        cli._pinned_apply_engine_binding(
+        engine_binding = cli._pinned_apply_engine_binding(
             axiom_rules_path, axiom_rules_engine_ref, allow_build=False
         )
         if pin is not None:
@@ -1155,6 +1155,28 @@ def score_admission(
             )
         # Every prerequisite held, so the absence is the chain's own outcome.
         return artifact_failure()
+
+    def engine_moved() -> AdmissionResult | None:
+        """The prerequisite failure when the named engine is another one by now.
+
+        Another process can replace the engine while the cases run. Part of the
+        answers is then not the named engine's, so no verdict counts.
+        """
+
+        try:
+            if engine_binding == cli._pinned_apply_engine_binding(
+                axiom_rules_path, axiom_rules_engine_ref, allow_build=False
+            ):
+                return None
+            issue = "its binary is another one"
+        except (OSError, ValueError, RuntimeError) as exc:
+            issue = str(exc)
+        return prerequisite_admission_result(
+            [f"The named engine changed during the validation: {issue}"],
+            identity=identity,
+            categories=["unresolvable-ref"],
+        )
+
     latest: dict[str, object] = {}
 
     def observe(validations: Sequence[tuple[Path, object]]) -> None:
@@ -1215,7 +1237,11 @@ def score_admission(
             # Early production refusals can name the disposable candidate root.
             issues = [normalize(issue) for issue in issues]
     except Exception as exc:
-        return _scorer_error_result(exc, identity=identity, message=normalize(str(exc)))
+        return engine_moved() or _scorer_error_result(
+            exc, identity=identity, message=normalize(str(exc))
+        )
+    if (moved := engine_moved()) is not None:
+        return moved
     if not ok and not issues:
         issues = [f"{relative}: candidate validation refused without a diagnostic"]
     categories = [issue_category(issue) for issue in issues]
