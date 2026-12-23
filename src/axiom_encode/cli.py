@@ -360,8 +360,11 @@ from .harness.proof_validator import (
     validate_rulespec_proofs,
 )
 from .harness.same_case_execution import (
+    NO_ENGINE_RECORD,
     bind_execution_overlay_origin,
     capture_execution_git_origin,
+    engine_record_of,
+    engine_record_sentence,
 )
 from .harness.source_completeness import (
     MISSING_BOUNDARY_DETAIL_MARKER,
@@ -3466,6 +3469,15 @@ def main():
         type=Path,
         required=True,
         help="Exact axiom-rules-engine checkout (no sibling discovery)",
+    )
+    promote_reviewed_candidate_parser.add_argument(
+        "--axiom-rules-engine-ref",
+        default=None,
+        help=(
+            "Full 40-hex commit of the engine checkout. The checks then get the "
+            "engine's own answer to each test case. The checkout must be at this "
+            "commit and its binary must have a receipt for it; nothing is built"
+        ),
     )
     promote_reviewed_candidate_parser.add_argument(
         "--axiom-compose-path",
@@ -12527,6 +12539,9 @@ def cmd_promote_reviewed_candidate(args):
                         before=unit["before"],
                         local_corpus_release=local_corpus_release,
                         axiom_rules_path=axiom_rules_path,
+                        axiom_rules_engine_ref=getattr(
+                            args, "axiom_rules_engine_ref", None
+                        ),
                         axiom_compose_path=axiom_compose_path,
                         dependency_roots=dependency_roots,
                         # A unit of a batch is validated without the files
@@ -13721,6 +13736,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         before=new,
                         local_corpus_release=local_corpus_release,
                         axiom_rules_path=axiom_rules_path,
+                        axiom_rules_engine_ref=getattr(
+                            args, "axiom_rules_engine_ref", None
+                        ),
                         axiom_compose_path=axiom_compose_path,
                         dependency_roots=dependency_roots,
                         replacement_baseline_root=base_tree / jurisdiction,
@@ -14088,6 +14106,7 @@ def _validate_reviewed_candidate_unit(
     before: Mapping[Path, bytes],
     local_corpus_release,
     axiom_rules_path: Path,
+    axiom_rules_engine_ref: str | None = None,
     axiom_compose_path: Path | None,
     dependency_roots,
     isolate_from: Sequence[Path] = (),
@@ -14115,6 +14134,12 @@ def _validate_reviewed_candidate_unit(
 
     With an empty ``isolate_from`` (a single-unit promotion, or a batch of
     one) it runs one pass, as before.
+
+    ``axiom_rules_engine_ref`` names the engine commit, so that the checks get
+    the engine's answer to each test case. The engine must already carry a
+    receipt for that commit: a promotion never builds one. Each pass prints on
+    standard error how many cases had such a record; with a named commit a
+    refusal says it too.
     """
 
     refusal = zero_rule_admission_refusal(before[rulespec_relative])
@@ -14123,6 +14148,9 @@ def _validate_reviewed_candidate_unit(
         # rules (non_computational or deferred_only) never enters either
         # promotion lane, new module or replacement.
         raise ValueError(refusal)
+    _pinned_apply_engine_binding(
+        axiom_rules_path, axiom_rules_engine_ref, allow_build=False
+    )
     rulespec_file = repo_path / rulespec_relative
     companion_file = repo_path / companion_relative
     _verifications, rulespec_root = _manifest_primary_source_verifications(
@@ -14213,6 +14241,7 @@ def _validate_reviewed_candidate_unit(
                     output_root=output_root,
                     policy_repo_path=content_root,
                     axiom_rules_path=axiom_rules_path,
+                    axiom_rules_engine_ref=axiom_rules_engine_ref,
                     axiom_compose_path=axiom_compose_path,
                     local_corpus_release=local_corpus_release,
                     rulespec_dependency_roots=dependency_roots,
@@ -14224,7 +14253,13 @@ def _validate_reviewed_candidate_unit(
                     require_complete_source_unit=True,
                 )
             )
+            engine_record = engine_record_sentence(
+                getattr(result, _ENGINE_RECORD_ATTR, NO_ENGINE_RECORD)
+            )
+            print(f"{rulespec_relative.as_posix()}: {engine_record}", file=sys.stderr)
             if not valid:
+                if axiom_rules_engine_ref is not None:
+                    validation_issues = [*validation_issues, engine_record]
                 raise RuntimeError(failure + "; ".join(validation_issues))
             reviewed_artifact_bytes = {
                 relative_output: generated_file.read_bytes(),
@@ -69485,6 +69520,8 @@ def _stamp_matching_supplemental_source_attestations(
 
 
 _APPLY_VALIDATION_SNAPSHOT_ATTR = "_axiom_apply_validation_snapshot"
+# How many test cases of the last overlay validation had an engine record.
+_ENGINE_RECORD_ATTR = "_axiom_engine_record"
 _APPLY_VALIDATED_RETAINED_COMPANION_ATTR = "_axiom_apply_validated_retained_companion"
 
 
@@ -69654,7 +69691,7 @@ def _apply_policy_content_files(content_root: Path) -> dict[str, str]:
 
 
 def _pinned_apply_engine_binding(
-    axiom_rules_path: Path, engine_ref: str | None
+    axiom_rules_path: Path, engine_ref: str | None, *, allow_build: bool = True
 ) -> dict[str, str] | None:
     """Bind explicit apply validation to the verified engine's exact bytes."""
     if engine_ref is None:
@@ -69669,7 +69706,9 @@ def _pinned_apply_engine_binding(
             "Apply engine binding revision must match engine checkout HEAD: "
             f"pin {pin.sha}, checkout {checkout.get('commit')!r}"
         )
-    binary = resolve_pinned_engine_binary(Path(axiom_rules_path), pin)
+    binary = resolve_pinned_engine_binary(
+        Path(axiom_rules_path), pin, allow_build=allow_build
+    )
     return {
         "ref": pin.sha,
         "binary": str(binary.resolve()),
@@ -74647,12 +74686,18 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                         synthesized_companion = None
                     if not synthesized_companion and overlay_test.is_file():
                         validated_retained_companion = overlay_test.read_bytes()
-            return _validate_overlay_files(
+            validations = _validate_overlay_files(
                 pipeline,
                 dependent_pipeline=dependent_pipeline,
                 overlay_target=overlay_target,
                 dependents=dependents,
             )
+            setattr(
+                result,
+                _ENGINE_RECORD_ATTR,
+                engine_record_of(getattr(validations[0][1], "results", {})),
+            )
+            return validations
 
         validations = validate_overlay()
         for _ in range(_APPLY_OVERLAY_VALIDATION_REPAIR_LIMIT):

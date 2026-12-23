@@ -962,6 +962,53 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+## The engine's record of a test case
+
+Some checks need to know what the engine worked out inside a test case, such as
+the amount that an imported rule gave or each step of a printed form. They read
+the engine's own explain trace of that case, its *engine record*
+([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
+A module whose sum adds an imported amount to a household amount passes with a
+record and is refused without one, because no other evidence shows the imported
+amount.
+
+The checks get a record only when the engine commit is named.
+`--axiom-rules-engine-ref` names it for `encode`, `validate`, `admission-score`
+and `promote-reviewed-candidate`. A policy repository can also declare it as
+`axiom_rules_engine_ref` in `.axiom/toolchain.toml`; the option takes precedence.
+An eval suite names no commit when it scores a candidate.
+
+`admission-score` and `promote-reviewed-candidate` accept only the engine that
+was named:
+
+- the option is a full commit id: 40 lowercase hex digits;
+- the engine checkout is at that commit;
+- the binary has a receipt that names that commit and matches its bytes. These
+  two commands never build an engine.
+
+Otherwise nothing is checked. `admission-score` ends with status 2 and the
+category `unresolvable-ref`; a promotion stops with an error.
+
+The result says how many test cases had a record and, if some had none, why:
+
+| Command | Where |
+| --- | --- |
+| `admission-score` | a line on standard error; with the option also `engine_record` in the JSON |
+| `promote-reviewed-candidate` | a line on standard error for each validation of a unit; with the option also at the end of a refusal |
+
+A named commit does not always give a record. There is none when:
+
+- a dependency checkout is in use, or the module has no test file;
+- the module imports nothing and no check reads a record for its form;
+- the module imports something, but no check reads a record for the way it uses
+  the import;
+- the module does not compile or a test case fails.
+
+A test case that asks only for parameters or for table rows has none either.
+
+A record only adds evidence. A wrong formula is refused with a record too, for
+example a subtraction where the source prints a sum.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step

@@ -197,9 +197,15 @@ class AdmissionResult:
     scorer_error: dict[str, str] | None = None
     applicable: bool = True
     not_applicable_reason: str | None = None
+    # Whether the test cases had an engine record: the engine commit that the
+    # caller named, the number of cases and the reason for the others.
+    engine_record: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
+        # A caller that names no engine commit gets the same payload as before.
+        if not (self.engine_record or {}).get("engine_ref"):
+            payload.pop("engine_record")
         if self.applicable:
             payload.pop("applicable")
             payload.pop("not_applicable_reason")
@@ -872,6 +878,7 @@ def score_admission(
     validate_dependents: bool = True,
     expected_context: Mapping[str, object] | None = None,
     generation_infrastructure_failure: str | None = None,
+    axiom_rules_engine_ref: str | None = None,
 ) -> AdmissionResult:
     """Run signed apply's repairs and validation on disposable candidate bytes.
 
@@ -901,6 +908,12 @@ def score_admission(
     ``policy_repo_commit``, the ordered ``dependency_content_sha256`` list and
     ``corpus_release_content_sha256`` from a suite manifest. Resolved identities
     are recorded even when these expected values are not supplied.
+
+    ``axiom_rules_engine_ref`` names the engine commit, as
+    ``encode --axiom-rules-engine-ref`` does, so that the checks get the
+    engine's own answer to each test case. The engine checkout must be at that
+    commit and its binary must carry a receipt for it; the scorer never builds
+    one. Anything else is the ``unresolvable-ref`` prerequisite failure.
     """
 
     if str(getattr(result, "backend", "") or "").strip().lower() == "claude-api":
@@ -908,8 +921,10 @@ def score_admission(
 
     from .. import cli
     from ..engine_binding import (
+        EnginePin,
         _engine_binary_candidates,
         load_declared_engine_pin,
+        require_engine_ref_sha,
         resolve_pinned_engine_binary,
     )
     from .evals import (
@@ -917,6 +932,7 @@ def score_admission(
         _resolve_eval_output_path,
         resolve_corpus_source_unit,
     )
+    from .same_case_execution import engine_record_of
     from .validator_pipeline import _rulespec_dependencies_for_active_root
 
     if (
@@ -1065,13 +1081,24 @@ def score_admission(
         )
         _rulespec_dependencies_for_active_root(content_root, dependencies)
         prerequisite = "unresolvable-ref"
-        pin = load_declared_engine_pin(content_root)
+        if axiom_rules_engine_ref is None:
+            pin = load_declared_engine_pin(content_root)
+        else:
+            pin = EnginePin(
+                require_engine_ref_sha(
+                    axiom_rules_engine_ref, description="axiom_rules_engine_ref"
+                ),
+                Path("<admission-score>"),
+            )
         if pin is not None:
             identity["engine"]["declared_ref"] = pin.sha
         if artifact_issue is not None:
             # Runtime receipt verification reads binary bytes. A refused
             # artifact can occupy that path, so only enrich frozen metadata.
             return artifact_failure()
+        cli._pinned_apply_engine_binding(
+            axiom_rules_path, axiom_rules_engine_ref, allow_build=False
+        )
         if pin is not None:
             binary = resolve_pinned_engine_binary(
                 axiom_rules_path, pin, allow_build=False
@@ -1169,6 +1196,7 @@ def score_admission(
                     output_root=staged_root,
                     policy_repo_path=policy_repo_path,
                     axiom_rules_path=axiom_rules_path,
+                    axiom_rules_engine_ref=axiom_rules_engine_ref,
                     axiom_compose_path=axiom_compose_path,
                     local_corpus_release=local_corpus_release,
                     rulespec_dependency_roots=rulespec_dependency_roots,
@@ -1214,4 +1242,8 @@ def score_admission(
             if category
             in {"unknown-prefix", "ci-other", "compile-other", "overlay-other"}
         ],
+        engine_record={
+            "engine_ref": axiom_rules_engine_ref,
+            **engine_record_of(latest),
+        },
     )

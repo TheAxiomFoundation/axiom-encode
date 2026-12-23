@@ -250,6 +250,7 @@ from .same_case_execution import (
     ExecutionOverlayOrigin,
     SameCaseEvidence,
     compilation_snapshot,
+    engine_record_status,
 )
 from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
@@ -42452,7 +42453,8 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
-        with compilation_snapshot(self, rules_file) as capture:
+        why: list[str] = []
+        with compilation_snapshot(self, rules_file, why) as capture:
             result = self._run_rulespec_ci_impl(rules_file, execution_capture=capture)
             if capture is not None:
                 result.details["same_case_snapshot"] = {
@@ -42460,6 +42462,12 @@ class ValidatorPipeline:
                     "closure_files": len(capture.files),
                     "executed_cases": len(capture.records),
                 }
+            result.details["engine_record"] = engine_record_status(
+                capture,
+                _normalize_validation_staging_text(
+                    "; ".join(why), self.policy_repo_path.parent.parent
+                ),
+            )
             return result
 
     def _run_rulespec_ci_impl(
@@ -42861,6 +42869,8 @@ class ValidatorPipeline:
                         payload = None
                 if isinstance(payload, list):
                     complete_source_unit_test_cases = payload
+                    if execution_capture is not None:
+                        execution_capture.test_cases = len(payload)
                 if isinstance(payload, list) and compiled_payload and compiled_path:
                     pre_test_issue_count = len(issues)
                     issues.extend(

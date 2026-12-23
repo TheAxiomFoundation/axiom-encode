@@ -56,6 +56,15 @@ def register_admission_score_parser(subparsers) -> None:
         type=Path,
         required=True,
     )
+    parser.add_argument(
+        "--axiom-rules-engine-ref",
+        help=(
+            "Full 40-hex commit of the engine checkout. The checks then get the "
+            "engine's own answer to each test case, and the result says how many "
+            "cases had one. The checkout must be at this commit and its binary "
+            "must have a receipt for it; nothing is built"
+        ),
+    )
     parser.add_argument("--axiom-compose-path", type=Path)
     parser.add_argument(
         "--rulespec-dependency-root",
@@ -256,6 +265,7 @@ def run_admission_score(args: argparse.Namespace) -> int:
                 local_corpus_release=release,
                 rulespec_dependency_roots=tuple(args.rulespec_dependency_roots),
                 expected_context=expected_context or None,
+                axiom_rules_engine_ref=getattr(args, "axiom_rules_engine_ref", None),
             )
     except (OSError, ValueError, RuntimeError) as exc:
         result = prerequisite_admission_result([str(exc)], identity=identity_or_empty())
@@ -263,8 +273,16 @@ def run_admission_score(args: argparse.Namespace) -> int:
 
 
 def _emit(result) -> int:
+    from axiom_encode.harness.same_case_execution import engine_record_sentence
+
     payload = result.to_dict()
     print(json.dumps(payload, indent=2, sort_keys=True))
+    engine_record = getattr(result, "engine_record", None)
+    if engine_record is not None:
+        print(
+            f"admission-score: {engine_record_sentence(engine_record)}",
+            file=sys.stderr,
+        )
     if payload["prerequisite_failure"]:
         return 2
     return 0 if result.admitted else 1

@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import weakref
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -382,6 +383,9 @@ class ExecutionCapture:
     artifact_sha256: str | None = None
     records: list[CaseExecution] = field(default_factory=list)
     overlay_origin: ExecutionOverlayOrigin | None = None
+    # Cases in the test file, and cases whose record the checks received.
+    test_cases: int = field(default=0, init=False)
+    handed_cases: int = field(default=0, init=False)
     _capital_gift_owned: bool = field(default=False, init=False, repr=False)
     _capital_gift_context: Any = field(default=None, init=False, repr=False)
     _capital_gift_refusals: list = field(default_factory=list, init=False, repr=False)
@@ -612,6 +616,7 @@ class ExecutionCapture:
         )
 
     def evidence(self) -> SameCaseEvidence | None:
+        self.handed_cases = 0
         if not self.records or not self.fresh() or self.artifact is None:
             return None
         evidence = SameCaseEvidence(
@@ -636,6 +641,7 @@ class ExecutionCapture:
                 getattr(self, prefix + "_context"), self, evidence
             ):
                 return None
+        self.handed_cases = len(self.records)
         return evidence
 
 
@@ -789,19 +795,84 @@ class SameCaseEvidence:
         return jurisdiction + ":" + path
 
 
-def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
+def _no_record(why: list[str] | None, reason: str) -> None:
+    """Note in ``why`` the reason that the test cases get no engine record."""
+    if why is not None:
+        why.append(reason)
+
+
+def engine_record_status(
+    capture: ExecutionCapture | None, reason: str | None
+) -> dict[str, Any]:
+    """How many test cases have an engine record and why the others have none.
+
+    ``reason`` says why there is no capture. ``reason`` is None in the result
+    when every case has a record.
+    """
+    recorded = 0
+    if capture is not None:
+        if not capture.records:
+            reason = (
+                "the module did not compile, a test case failed, or no answer of "
+                "the engine is in a form that is recorded"
+            )
+        elif not capture.handed_cases:
+            reason = (
+                "the recorded answers could not be tied to the module and the "
+                "engine, so no check used them"
+            )
+        else:
+            recorded = capture.handed_cases
+            others = capture.test_cases - recorded
+            reason = (
+                f"cases without one: {others}; such a case asks only for parameters "
+                "or for table rows, expects a refusal, or got an answer in a form "
+                "that is not recorded"
+                if others
+                else None
+            )
+    return {"cases_with_record": recorded, "reason": reason}
+
+
+# The status of a candidate that never got as far as its test cases.
+NO_ENGINE_RECORD = {
+    "cases_with_record": 0,
+    "reason": "the candidate was refused before its test cases ran",
+}
+
+
+def engine_record_of(results: Mapping[str, Any]) -> dict[str, Any]:
+    """The status that one validation's results hold."""
+    details = getattr(results.get("ci"), "details", {})
+    return details.get("engine_record", NO_ENGINE_RECORD)
+
+
+def engine_record_sentence(status: dict[str, Any]) -> str:
+    """The status as one line for a person."""
+    line = f"test cases with an engine record: {status['cases_with_record']}"
+    return f"{line} ({status['reason']})" if status["reason"] else line
+
+
+def _snapshot_plan(
+    pipe: Any, rules_file: Path, why: list[str] | None = None
+) -> tuple | None:
     from . import validator_pipeline as v
 
-    if not pipe.require_complete_source_unit or pipe._declared_engine_pin() is None:
-        return None
+    no_reader = "no single check reads an engine record for this form of module"
+    if not pipe.require_complete_source_unit:
+        return _no_record(why, "the complete-source checks are off")
+    if pipe._declared_engine_pin() is None:
+        return _no_record(why, "no engine commit was named")
     try:
         root = pipe._rulespec_compile_roots()[0]
         content = rules_file.read_text()
         payload = _payload(content.encode())
         imports = payload.get("imports", [])
         companion = pipe._rulespec_test_path(rules_file)
-        if pipe.rulespec_dependency_roots or not companion.is_file():
-            return None
+        if pipe.rulespec_dependency_roots:
+            return _no_record(why, "a dependency checkout is in use")
+        if not companion.is_file():
+            return _no_record(why, "the module has no test file")
         if imports == []:
             from .actual_floor_evidence import bind_same_page_floors
             from .actual_local_relation_evidence import local_relation_snapshot_eligible
@@ -814,7 +885,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
 
             owners = eligible_adapters(pipe, content)
             if len(owners) > 1:
-                return None
+                return _no_record(why, no_reader)
             sources = (
                 pipe._proof_source_texts_for_rulespec_content(
                     content,
@@ -829,7 +900,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 sum((bool(owners), child_seed is not None, transfer_seed is not None))
                 > 1
             ):
-                return None
+                return _no_record(why, no_reader)
             if not owners and not (
                 child_seed is not None
                 or transfer_seed is not None
@@ -837,7 +908,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 or bind_same_page_floors(content, sources)
                 or local_relation_snapshot_eligible(payload)
             ):
-                return None
+                return _no_record(why, no_reader)
         else:
             exports = pipe._complete_source_unit_import_bindings(rules_file)
             derived = set()
@@ -851,7 +922,7 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 ):
                     derived.add(export.export_name)
             if not derived or not _has_consumer(pipe, content, payload, derived):
-                return None
+                return _no_record(why, no_reader)
         pending = [rules_file]
         files: dict[Path, ClosureFile] = {}
         while pending:
@@ -889,7 +960,9 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
                 or not origin.fresh(root)
                 or pipe.policy_repo_path != origin.overlay_content_root
             ):
-                return None
+                return _no_record(
+                    why, "the staged copy could not be tied to its git checkout"
+                )
             clone_root, head = origin.source_content_root.parent, origin.git_head
         else:
             clone_root, head = root, _checkout_head(root)
@@ -902,8 +975,12 @@ def _snapshot_plan(pipe: Any, rules_file: Path) -> tuple | None:
         AttributeError,
         yaml.YAMLError,
         subprocess.SubprocessError,
-    ):
-        return None
+    ) as exc:
+        return _no_record(
+            why,
+            "the module, its imports, its git checkout or the engine could not be "
+            f"read ({exc})",
+        )
     return root, files, head, binary, binary_sha, clone_root, origin
 
 
@@ -1034,9 +1111,10 @@ def _materialize_snapshot(
 
 @contextmanager
 def compilation_snapshot(
-    pipe: Any, rules_file: Path
+    pipe: Any, rules_file: Path, why: list[str] | None = None
 ) -> Iterator[ExecutionCapture | None]:
-    plan = _snapshot_plan(pipe, rules_file)
+    """Yield the capture, or None after noting the reason in ``why``."""
+    plan = _snapshot_plan(pipe, rules_file, why)
     if plan is None:
         yield None
         return
@@ -1047,6 +1125,8 @@ def compilation_snapshot(
             capture = _materialize_registered(pipe, rules_file, plan, directory)
         except (OSError, ValueError, subprocess.SubprocessError):
             capture = None
+        if capture is None:
+            _no_record(why, "the module could not be copied for the engine run")
         # Never catch exceptions raised by the caller's validation body.
         try:
             yield capture
