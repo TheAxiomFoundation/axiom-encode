@@ -58,9 +58,17 @@ from axiom_encode.bound_schedule_structure import (
     BoundScheduleStructure,
     recognize_bound_schedule_structure,
 )
-from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check, retype
+from axiom_encode.checks import (
+    IssueSubject,
+    ValidationIssue,
+    declare_check,
+    partition_by_enforcement,
+    retype,
+)
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
+from axiom_encode.harness import bracket_schedule_rows as brackets
+from axiom_encode.harness import reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -252,6 +260,11 @@ class SourceStructureBranch:
     # lowercased `("a", "6", "i", "a")`). Display only: excluded from equality
     # and hashing, and ignored unless it still spells `path`.
     display_path: tuple[str, ...] | None = dataclass_field(
+        default=None, compare=False, repr=False
+    )
+
+    # The printed tax schedule whose row this clause is.
+    schedule: brackets.Schedule | None = dataclass_field(
         default=None, compare=False, repr=False
     )
 
@@ -3779,6 +3792,9 @@ def complete_source_numeric_recall_occurrences(
             rulespec_content,
             corpus_citation_path=corpus_citation_path,
         )
+    exempt.update(
+        reviewed_readings.inventory_positions(corpus_citation_path, source_text)
+    )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
     with (
@@ -10166,7 +10182,8 @@ def analyze_complete_source_unit(
                 extract_numeric_grounding_occurrences or extract_numeric_occurrences
             )
             with imported_judgment_scope(payload, imported_export_bindings):
-                analysis = _analyze_rulespec_payload(
+                read = functools.partial(
+                    _analyze_rulespec_payload,
                     payload,
                     content=content,
                     execution_evidence=execution_evidence,
@@ -10201,6 +10218,15 @@ def analyze_complete_source_unit(
                     resolved_dependency_outputs=resolved_dependency_outputs,
                     source_context=source_context,
                 )
+                analysis = None
+                if brackets.schedules(source_text):
+                    # What the ordinary reading accepts stays accepted, also with
+                    # an advisory finding: on a page with one table a formula can
+                    # carry every printed number.
+                    with brackets.ordinary_reading():
+                        analysis = read()
+                if analysis is None or partition_by_enforcement(analysis.issues)[0]:
+                    analysis = read()
             empty_claim_issues, non_computational = non_computational_unit_issues(
                 payload,
                 source_text,
@@ -10968,6 +10994,8 @@ def _analyze_rulespec_payload(
     absorbed_companion_demands: list[
         tuple[SourceStructureBranch | None, tuple[str, ...] | None]
     ] = []
+    reading_failures = []
+    formula_environment = {}
     if principal_rules:
         imported_parameters = _resolved_imported_parameter_rules(
             payload, imported_symbol_contents=imported_symbol_contents
@@ -10990,6 +11018,23 @@ def _analyze_rulespec_payload(
                 formula_environment,
                 artifact_numeric_bindings,
             )
+    readings, principal_formula_clause_rules = reviewed_readings.evaluate(
+        source_text,
+        corpus_citation_path,
+        payload,
+        test_cases,
+        principal_rules,
+        principal_rule_paths,
+        principal_formula_clause_rules,
+        active_branches,
+        formula_environment,
+        reading_failures,
+        imported_export_bindings,
+        extract_numeric_occurrences,
+    )
+    if readings:
+        formula_branches = tuple(principal_formula_clause_rules)
+    if principal_rules:
         companion_issues.extend(
             _companion_test_issues(
                 principal_rules,
@@ -11038,6 +11083,7 @@ def _analyze_rulespec_payload(
                 raw_source_text=raw_source_text,
                 corpus_citation_path=corpus_citation_path,
                 example_spans=example_spans,
+                readings=readings,
                 deferred_paths=deferred_paths,
                 deferred_clauses=deferred_clauses,
                 test_cases=test_cases,
@@ -11289,10 +11335,10 @@ def _analyze_rulespec_payload(
             )
             if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
             and not (
-                example_spans
+                (example_spans or readings)
                 and _in_example_span(
                     mapping.source_span(occurrence.start, occurrence.end),
-                    example_spans,
+                    (*example_spans, *reviewed_readings.numeric(readings)),
                 )
             )
         )
@@ -11443,6 +11489,7 @@ def _analyze_rulespec_payload(
         )
 
     issues.extend(companion_issues)
+    reviewed_readings.explain(issues, reading_failures)
 
     return CompleteSourceUnitAnalysis(
         tuple(dict.fromkeys(issues)),
@@ -12179,6 +12226,11 @@ def _principal_formula_clause_rules(
 
     for clause in formula_branches:
         path_rules = set(_rules_covering_branch(clause, principal_rule_paths))
+        # A schedule needs version-specific proof even with one path owner.
+        # Keep candidate outputs here and decide credit on executed cases.
+        if clause.schedule:
+            clause_rules[clause] = path_rules
+            continue
         if clause_count_by_path[clause.path] == 1:
             if path_rules:
                 clause_rules[clause] = path_rules
@@ -32040,6 +32092,7 @@ def _companion_test_issues(
     source_text: str,
     corpus_citation_path: str,
     example_spans: Sequence[tuple[int, int]] = (),
+    readings: tuple[dict, ...] = (),
     deferred_paths: set[tuple[str, ...]],
     test_cases: Sequence[object] | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -32235,12 +32288,30 @@ def _companion_test_issues(
         for b in formula_branches
         if retirement_transfer is not None and retirement_transfer.formula_owned(b)
     )
+    schedule_branches = [b for b in formula_branches if b.schedule]
+    schedule_incomes, schedule_reasons = (
+        brackets.shown_incomes(
+            source_text,
+            corpus_citation_path,
+            principal_rules,
+            parameter_rules,
+            asserted_by_rule,
+            formula_environment,
+        )
+        if schedule_branches
+        else ({}, {})
+    )
+
+    def bracket_inputs(branch):
+        return schedule_incomes.get((branch.start, branch.end), ())
+
     allocation_gaps = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
             for branch in formula_branches
-            if branch not in student_formula_branches
+            if not branch.schedule
+            and branch not in student_formula_branches
             and branch not in child_formula_branches
             and branch not in retirement_formula_branches
             # A percent-of-poverty caption over a table the candidate encodes
@@ -32339,6 +32410,12 @@ def _companion_test_issues(
                     **(input_declarations or {}),
                 },
             )
+    for branch in schedule_branches:
+        row = next(
+            r for r in branch.schedule.rows if r.span == (branch.start, branch.end)
+        )
+        if not any(row.lower is None or x > row.lower for x in bracket_inputs(branch)):
+            missing_formula_branches = (*missing_formula_branches, branch)
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -32357,6 +32434,18 @@ def _companion_test_issues(
             unbound_diagnostic,
             corpus_citation_path=corpus_citation_path,
         )
+        if branch.schedule:
+            words = brackets.proof_text(source_text, branch.schedule)
+            source_binding_detail += (
+                " Write one rule for this schedule, named as the tax and reading "
+                "`taxable_income`, test every row and bound, and on the formula "
+                "version in use quote words that only this schedule has"
+                + (f", such as `{words}`." if words else "; it has none.")
+                + "".join(
+                    f" {reason[:1].upper()}{reason[1:]}."
+                    for reason in schedule_reasons.get(branch.schedule.span, ())[:3]
+                )
+            )
         if branch in allocation_gaps:
             names = ", ".join(sorted(allocation_gaps[branch]))
             item = {"loss": "losses"}.get(
@@ -32496,7 +32585,7 @@ def _companion_test_issues(
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
-        example_spans=example_spans,
+        example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
     )
     # A fragment that states several thresholds composes them into one
     # interval, which keeps only the tighter of two same-direction bounds
@@ -32509,7 +32598,7 @@ def _companion_test_issues(
         existing=boundary_obligations,
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
-        example_spans=example_spans,
+        example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
     )
     # Keyed by the branch object: a narrative formula clause can share its
     # paragraph's path while its offsets are in its own first-line frame.
@@ -32534,6 +32623,11 @@ def _companion_test_issues(
             for branch, boundary, _interval, _polarity in conjoined_thresholds
         ),
     ):
+        if branch.schedule:
+            if Decimal(boundary.raw.replace(",", "")) not in bracket_inputs(branch):
+                missing_boundaries.append((branch, boundary))
+                first_missing_boundary = first_missing_boundary or (branch, boundary)
+            continue
         if _branch_boundary_test_witnesses(
             branch,
             boundary,
@@ -32990,6 +33084,7 @@ def _companion_test_issues(
             and branch not in child_exception_branches
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
+            and reviewed_readings.needs_pair(branch, source_text, readings)
         )
         list_feedback: dict[SourceStructureBranch, str] = {}
         missing_exception_branches = _unwitnessed_exception_branches(
@@ -34148,9 +34243,13 @@ def _source_formula_branches(
     )
     obligations: list[SourceStructureBranch] = []
     inherited_chapeaux: list[tuple[tuple[str, ...], int, tuple[int, int, str]]] = []
+    schedule_rows = {}
     for clause_index, (start, end, clause) in enumerate(
         _source_clause_spans(
-            source_text, branches=branches, corpus_citation_path=corpus_citation_path
+            source_text,
+            branches=branches,
+            corpus_citation_path=corpus_citation_path,
+            schedule_rows=schedule_rows,
         ),
         start=1,
     ):
@@ -34225,6 +34324,8 @@ def _source_formula_branches(
             and bool(active_children)
         )
         classification_clause = classification_text[start:end]
+        if schedule_rows.get((start, end)) is False:
+            classification_clause = brackets.masked_title(classification_clause)
         explicit_computation = (
             source_states_explicit_computation(classification_clause)
             or (
@@ -34316,6 +34417,7 @@ def _source_formula_branches(
             ),
             display_path=owner.display_path,
             computation_chapeaux=computation_chapeaux,
+            schedule=schedule_rows.get((start, end)) or None,
         )
         if _rounding_clause_refers_to_previous_result(
             obligation,
@@ -34767,6 +34869,7 @@ def _source_clause_spans(
     *,
     branches: Sequence[SourceStructureBranch],
     corpus_citation_path: str = "",
+    schedule_rows: dict | None = None,
 ) -> Iterable[tuple[int, int, str]]:
     """Yield offset-preserving clauses split at punctuation and structure."""
 
@@ -34879,6 +34982,20 @@ def _source_clause_spans(
             )
             for point in span
         )
+    if printed_rows is None and bound_form is None:
+        for table in brackets.schedules(source_text):
+            split_points.update(table.span)
+            if table.columns:
+                # Two column heads: `If Taxable Income Is` states no condition.
+                split_points.update(table.columns)
+                if schedule_rows is not None:
+                    schedule_rows[table.columns] = None
+                    if table.heading:
+                        schedule_rows[table.heading] = False
+            for row in table.rows:
+                split_points.update(row.span)
+                if schedule_rows is not None:
+                    schedule_rows[row.span] = table
     for start, end in zip(sorted(split_points), sorted(split_points)[1:]):
         raw = boundary_text[start:end]
         left_trimmed = len(raw) - len(raw.lstrip())
@@ -45262,9 +45379,13 @@ def _source_exception_branches(
     example_spans: Sequence[tuple[int, int]] = (),
 ) -> tuple[SourceStructureBranch, ...]:
     obligations: list[SourceStructureBranch] = []
+    schedule_rows = {}
     source_clauses = tuple(
         _source_clause_spans(
-            source_text, branches=branches, corpus_citation_path=corpus_citation_path
+            source_text,
+            branches=branches,
+            corpus_citation_path=corpus_citation_path,
+            schedule_rows=schedule_rows,
         )
     )
     printed_rows = _unconflicted_printed_rows(
@@ -45285,6 +45406,9 @@ def _source_exception_branches(
                 for branch in branches
             )
         )
+    )
+    header_spans += tuple(
+        span for span, table in schedule_rows.items() if table is None
     )
     matches_by_clause: dict[
         tuple[int, int, str],
@@ -56606,6 +56730,29 @@ def _source_boundary_obligations(
                 )
             )
     for branch in narrative_formula_branches:
+        if branch.schedule:
+            # Demand shared endpoints on their closed side, plus the first
+            # printed lower threshold on a continuation page.
+            row = next(
+                r for r in branch.schedule.rows if r.span == (branch.start, branch.end)
+            )
+            for start, end in row.bounds:
+                raw = branch.text[start:end]
+                occurrence = _NumericOccurrenceView(
+                    float(raw.replace(",", "")),
+                    start,
+                    end,
+                    raw,
+                    False,
+                    False,
+                    False,
+                    None,
+                    False,
+                    False,
+                    (),
+                )
+                obligations.append((branch, occurrence, None))
+            continue
         # _formula_branch_interval inventories only the first physical line.
         # Use that same cleaned view while carrying its original positions.
         raw_first_line = branch.text.splitlines()[0] if branch.text.splitlines() else ""
@@ -56631,6 +56778,7 @@ def _source_boundary_obligations(
         {
             (
                 branch.path,
+                branch.start if branch.schedule else None,
                 float(occurrence.value),
                 occurrence.has_rate_context,
                 occurrence.has_temporal_context,
