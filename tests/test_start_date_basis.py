@@ -2783,12 +2783,12 @@ def test_text_that_is_no_day_of_a_month_does_not_bar(text):
         "It implements sections 1902(a)(10)(E)(ii) and 1905(s) of the Act.",
         "It implements sections 408(a)(11)(B) and 1931(c)(1) of the Act.",
         "It implements sections 1137 and 1902(a) of the Act.",
+        "It implements sections 1137, 1902(a)(4), 1902(ee), and 1903(r) of the Act.",
         "Under section 1886(c)(5)(F) or section 1923 of the Act, aid is excluded.",
         "Under sections 1915 and 1916 of the Social Security Act, aid is excluded.",
         # A U.S. Code citation.
         "A person is disabled, as defined by 7 USC 2012(j).",
         "See the program (7 U.S.C. 2011 et seq.) and its rules.",
-        "See the program (7 U.S.C. 2029).",
         "See 7 U.S.C. \u00a7 2020(e)(9) and its rules.",
         "The definition of food in 7 USCA 2012(k)(1) applies.",
     ],
@@ -2835,10 +2835,18 @@ def test_a_section_number_is_no_stated_year(text):
         "The limits in sections 2015 and 2016 of the Act apply.",
         "Under section 5, 2026 and section 6 of this title aid is excluded.",
         "Under sections 5 and 6, 2026, and section 7 of this title aid is excluded.",
+        "Rates under sections 7(a) and 9(b), 2026, and section 8(b) of this title apply.",
+        "Rates in sections 1601 and 1602, 2024, and section 1603 of this title apply.",
+        "Rates in sections 5(a), 2026 and 2027 of the Act apply.",
+        "Rates in sections 1a and 2b, 2026, and 3c of this title apply.",
         "Under sections 5 and 6 of the Act of 2008 aid is excluded.",
         "Under sections 2014 and 2015 of this title, effective 2026, aid is excluded.",
         "Under this section 2015 and 2016 of this title aid is excluded.",
         "Under these sections 2025 and 2026 of this title aid is excluded.",
+        "Under those  sections 2025 and 2026 of this title aid is excluded.",
+        "Under that section 2024 and 2025 of this title aid is excluded.",
+        "See the Internal Revenue Code (26 U.S.C. 1986).",
+        "See Title 7 U.S.C. 2018.",
         "Since 1996, sections 5 and 6 of this title apply.",
         "Under sections 2015(FY) and 2016(FY) of this title aid is excluded.",
         "See 7 U.S.C. 2015, 2020 edition.",
@@ -2872,7 +2880,7 @@ def test_a_year_that_is_no_tight_section_number_bars_the_snapshot(text):
     assert sde._legacy_text_prints_any_date(sde._without_section_numbers(text))
 
 
-@pytest.mark.parametrize("day", ["before July 1, 2027", "(October 1)"])
+@pytest.mark.parametrize("day", ["by March 3", "(October 1)"])
 def test_another_date_beside_a_section_list_bars_the_snapshot(day):
     _bars_the_snapshot(f"Under sections 2015(a) and 2016(b) of this title {day} aid.")
 

@@ -15007,7 +15007,7 @@ def _build_rulespec_eval_prompt(
         and not workspace.publisher_history_notes_text
     )
     # A unit whose row carries the publisher's amendment notes takes its start
-    # from them; every other prompt keeps the earlier text byte for byte.
+    # from them; every other corpus unit gets the start-basis text (#2212).
     history_notes_text = (
         workspace.publisher_history_notes_text
         if include_corpus_context_injection

@@ -469,7 +469,8 @@ commencement date, so there only the scaffold is refused. `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
-New Zealand only) is out of this rule: its start comes from the notes, and
+New Zealand only; an empty list says that the publisher prints none on this
+row, and counts as notes) is out of this rule: its start comes from the notes, and
 "Start on an as-at date" below checks it. The key is read on New Zealand rows
 only, so no US row can leave the start-basis rule.
 
@@ -637,6 +638,8 @@ Known limits of the rule:
   year counts.
 - The year of an Act's name (`the Railroad Retirement Act of 1974`) or of a
   public law citation is a stated year: it bars the snapshot of the unit text.
+  A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
+  read, so such a statute is date-silent and gets the snapshot.
   In one text the Act only names a program, in another its enactment is the
   start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
   2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
@@ -778,13 +781,14 @@ space in front (`section 2015(d)`, `section 2020(aa)`), `of this title`, or
 (`_SECTION_LIST`) is a list that `of this title` or `of the ... Act` closes
 (`sections 2015, 2025(e)(1), and section 2012(m)(4) of this title`): a number
 with a letter label or its own word `section` is a section, and a bare one only
-after `sections` when every bare number has four digits; before `the Act`
-without a name one member needs a letter label. The third
-(`_US_CODE_NUMBER_YEAR`) is a U.S. Code number before a letter label, `et seq.`
-or the end of the citation (`7 U.S.C. 2014(d)`, `(7 U.S.C. 2029)`). `section
+after `sections` when every number has four digits and the one `and` or `or`
+stands before the last number; before `the Act` without a name one member needs
+a letter label. The third (`_US_CODE_NUMBER_YEAR`) is a U.S. Code number before
+a letter label or `et seq.` (`7 U.S.C. 2014(d)`). `section
 2015` alone, `section 2015 (as amended)`, `section 2024(FY)`, `this section
 2015(d)`, `sections 2015 and 2016` without a close, `section 5, 2026 and
-section 6 of this title`, `7 U.S.C. 2015, 2020 edition` and `Form 2024` stay
+section 6 of this title`, `sections 1601 and 1602, 2024, and section 1603 of
+this title`, `(26 U.S.C. 1986)` and `Form 2024` stay
 years, and in a metadata note every year counts. A text that labels a yearly table in the same form (`SNAP section
 2026(a) rates`) is read as a section number.
 

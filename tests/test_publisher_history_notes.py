@@ -545,8 +545,9 @@ def test_the_start_basis_rule_leaves_a_unit_with_notes_to_them(tmp_path, start):
     # A start that a note gives without printing it is no start basis (#2212),
     # and the prompt offers the scaffold when no note gives a start.
     basis = "complete-source-unit:effective-date/start-without-basis"
-    for name, notes, count in (("notes", [NEW], 0), ("none", None, 1)):
-        rows = [_document(notes), _raw(notes=notes)]
+    # An empty list says that the publisher prints none on this row.
+    for name, notes, count in (("notes", [NEW], 0), ("no", [], 0), ("key", None, 1)):
+        rows = [_raw(notes=notes)]
         release = _write_test_corpus_release(tmp_path / name, rows)
         content = _module(_rule(start))
         mine, others = _pipeline_issues(tmp_path / name, release, content)
@@ -561,7 +562,7 @@ def test_the_start_basis_rule_leaves_a_unit_with_notes_to_them(tmp_path, start):
             source_attestation=attestation,
             local_corpus_release=release,
         )
-        if notes:
+        if notes is not None:
             assert entries() is None
         else:
             with pytest.raises(ValueError, match="has no start basis"):

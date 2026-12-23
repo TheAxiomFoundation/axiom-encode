@@ -754,8 +754,8 @@ _SECTION_NUMBER_YEAR = re.compile(
 
 # The same number inside a whole list of sections that "of this title" or "of
 # the ... Act" closes ("sections 2015, 2025(e)(1), and section 2012(m)(4) of
-# this title"), and in a U.S. Code citation that a paragraph letter, "et seq."
-# or the end of the citation follows ("7 U.S.C. 2014(d)", "(7 U.S.C. 2029)").
+# this title"), and in a U.S. Code citation that a letter label or "et seq."
+# follows ("7 U.S.C. 2014(d)"). "(26 U.S.C. 1986)" can be an edition: a year.
 # "(d)" or "(aa)": the label of a subsection, as in the single form above.
 _LETTER_LABEL = r"\((?P<letter>[a-z])(?P=letter)?\)"
 _LISTED_PARAGRAPHS = r"(?:\([A-Za-z0-9]{1,5}\))*"
@@ -767,12 +767,15 @@ _LIST_JOINER = (
     rf"(?:[Ss]ections?{_SPACE})?"
 )
 _SECTION_LIST = re.compile(
-    r"(?<![\w-])(?<!\b(?i:these)\s)(?<!\b(?i:those)\s)(?<!\b(?i:this)\s)"
+    r"(?<![\w-])"
     rf"(?P<list>[Ss]ections?{_SPACE}{_LISTED_SECTION}"
-    rf"(?:{_LIST_JOINER}{_LISTED_SECTION})+)"
+    rf"(?:{_LIST_JOINER}{_LISTED_SECTION}){{1,20}})"
     rf"{_SPACE}of{_SPACE}(?:this{_SPACE}title\b|the{_SPACE}"
     rf"(?P<name>[A-Z][\w'\u2019-]*,?{_SPACE}"
     rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*),?{_SPACE}){{0,8}}?)?(?P<act>Act)\b)"
+)
+_POINTS_AT_THIS_TEXT = re.compile(
+    r"\b(?:this|that|such|each|these|those)\s+\Z", re.IGNORECASE
 )
 _LIST_MEMBER = re.compile(
     rf"(?:(?P<word>[Ss]ections?){_SPACE})?(?P<number>[1-9]\d{{0,4}})"
@@ -782,7 +785,7 @@ _LIST_MEMBER = re.compile(
 _US_CODE_NUMBER_YEAR = re.compile(
     rf"(?<![\w.$-])\d{{1,2}}{_SPACE}U\.?\s?S\.?\s?C\.?(?:\s?A\.?)?{_SPACE}"
     r"(?:§{1,2}\s*)?(?P<year>(?:19|20)\d{2})"
-    rf"(?={_LETTER_LABEL}|[).;](?!\d)|{_SPACE}et{_SPACE}seq)"
+    rf"(?={_LETTER_LABEL}|{_SPACE}et{_SPACE}seq)"
 )
 
 
@@ -790,25 +793,33 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
     """The year-shaped section numbers of each closed list of sections.
 
     A number with a paragraph letter, or with its own word "section", is a
-    section. A bare one is a section only after the plural "sections" and when
-    every bare number of the list has four digits: "section 5, 2026 and section
-    6 of this title" and "sections 5 and 6, 2026, and section 7 of this title"
-    keep their year. Before "the Act" without a name, a number without a
+    section. A bare one is a section only after the plural "sections", when
+    every number of the list has four digits and the only "and" or "or" stands
+    before the last one: "sections 7(a) and 9(b), 2026, and section 8(b) of
+    this title" and "sections 1601 and 1602, 2024, and section 1603 of this
+    title" keep their year. Before "the Act" without a name, a number without a
     paragraph letter also needs another member that has one.
     """
 
     for found in _SECTION_LIST.finditer(text):
         start = found.start("list")
+        if _POINTS_AT_THIS_TEXT.search(text[max(0, start - 40) : start]):
+            continue
         members = list(_LIST_MEMBER.finditer(found["list"]))
         closed = (
             found["act"] is None
             or found["name"] is not None
             or any(re.match(_LETTER_LABEL, member["paragraphs"]) for member in members)
         )
-        bare_is_section = members[0]["word"].lower() == "sections" and all(
-            len(member["number"]) == 4
-            for member in members
-            if not member["paragraphs"] and not member["suffix"]
+        gaps = [
+            found["list"][left.end() : right.start()]
+            for left, right in zip(members, members[1:], strict=False)
+        ]
+        joined = [bool(re.search(r"\b(?:and|or)\b", gap)) for gap in gaps]
+        bare_is_section = (
+            members[0]["word"].lower() == "sections"
+            and all(len(member["number"]) == 4 for member in members)
+            and joined == [False] * (len(gaps) - 1) + [True]
         )
         for member in members:
             if re.fullmatch(r"(?:19|20)\d{2}", member["number"]) and (
@@ -844,8 +855,9 @@ def text_prints_any_date(text: str) -> bool:
     in metadata are identifiers. Such a unit text is not date-silent: it bars
     the snapshot. So does a day of a month without a year (``(October 1)``,
     ``1 October``). The year of an Act's name or of a public law citation is a
-    year like any other; a section number in the form of
-    :func:`_without_section_numbers` is not read.
+    year like any other, but a year behind a hyphen (``P.L.260-2013``) is not
+    read; nor is a section number in a form of
+    :func:`_without_section_numbers`.
     """
 
     return (
