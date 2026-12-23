@@ -68,8 +68,8 @@ _AROUND_A_FORMULA = re.compile(r"[\n—:;=]|[.,](?!\d)|\b(?:is|equals?(?:\s+to)?
 _FILLERS = frozenset("a an and for in of on or s the to".split())
 # Less and more than any amount in a case, to try a rule with.
 _SIZES = (1, 1_000_000_000)
-# How many cases, at most, to try them in.
-_ATTEMPTS = 8
+# How often, at most, to work out a rule. It takes a few seconds for a large one.
+_TRIES = 2_000
 
 
 class Reference(NamedTuple):
@@ -106,6 +106,7 @@ class _Explained(NamedTuple):
         return any(self.is_name_of(operand, name) for operand in self.formula.operands)
 
 
+@functools.lru_cache(maxsize=4096)
 def _words(text: str) -> frozenset[str]:
     words = re.findall(r"[^\W_]+", text.lower())
     return frozenset(word.removesuffix("s") for word in words if word not in _FILLERS)
@@ -283,7 +284,9 @@ def _read_rules(name: str, rules: Mapping[str, dict]) -> dict[str, dict]:
 
 
 def _is_amount(value: Any) -> bool:
-    return type(value) in (int, float, Decimal)
+    from . import source_completeness as sc
+
+    return sc._rulespec_runtime_decimal(value) is not None
 
 
 def _same(left: Any, right: Any) -> bool:
@@ -294,17 +297,26 @@ def _same(left: Any, right: Any) -> bool:
     return a is not None and b is not None and abs(a - b) < Decimal("1e-9")
 
 
+class _TriedEnough(Exception):
+    """A rule has been worked out as often as it may be."""
+
+
 class _Rule(NamedTuple):
     """A rule for a printed formula, with all that it reads."""
 
     explained: _Explained
     name: str
     rules: dict[str, dict]
+    # The names and the numbers in its formulas, and the names in those that give
+    # an amount.
     read: set[str]
+    numbers: set[Decimal]
+    asked: set[str]
     environment: dict[str, Any]
     # The module that each import comes from.
     imports: dict[str, str]
     citation_path: str
+    tries: Iterator[int]
 
 
 class _Run:
@@ -317,6 +329,8 @@ class _Run:
     def __init__(self, rule: _Rule, case: dict[str, Any], held: dict[str, Any]) -> None:
         from . import source_completeness as sc
 
+        if next(rule.tries, None) is None:
+            raise _TriedEnough
         self.rule, self.case, self.held = rule, case, held
         given = sc._case_input_formula_environment(case) or {}
         inputs = {
@@ -382,27 +396,70 @@ class _Run:
     def is_zero(self) -> bool:
         return _same(self.result, 0)
 
-    def stays_right(self, names: tuple[str, ...]) -> bool:
-        """Whether the formula still gives the result when the case changes."""
+    def is_above_zero(self) -> bool:
+        return _is_amount(self.result) and self.result > 0
+
+    def changed(self, values: dict[str, Any]) -> "_Run":
+        return _Run(self.rule, self.case, self.held | values)
+
+    def with_other_amounts(
+        self, names: tuple[str, ...]
+    ) -> "Iterator[tuple[str, _Run]]":
+        """This run with one amount changed: to less or more than any amount in a
+        case, or to just above a number that decides something in the rule."""
+        limits = [*self.rule.numbers, *(self.amounts[name] for name in names)]
+        limits += filter(_is_amount, map(self.constants.get, self.rule.read))
         for name, value in self.outside.items():
-            if isinstance(value, bool):
-                # Another answer can pick another amount for an operand.
-                run = _Run(self.rule, self.case, self.held | {name: not value})
-                if not run.matches and not run.is_zero():
-                    return False
-            elif _is_amount(value):
-                for other in (value + 1, *_SIZES):
-                    run = _Run(self.rule, self.case, self.held | {name: other})
-                    if names in run.matches:
-                        continue
-                    # A rule can give zero for a reason that the formula doesn't
-                    # print. But when an amount of the formula changes, zero only
-                    # stands for a value below it.
-                    printed = run.printed(names)
-                    if not run.is_zero() or (
-                        name in names and (printed is None or printed > 0)
-                    ):
-                        return False
+            if _is_amount(value):
+                sizes = {*_SIZES, value + 1, *(limit + 1 for limit in limits)}
+                for size in sorted(sizes - {value}):
+                    yield name, self.changed({name: size})
+
+    def ends(self) -> bool:
+        """Whether the result is zero, and is zero or right for other amounts too.
+
+        A rule can give zero for a reason that the formula doesn't print. But a
+        floor can also turn the result of a wrong branch into zero.
+        """
+        return self.is_zero() and all(
+            run.matches or run.is_zero() for _name, run in self.with_other_amounts(())
+        )
+
+    def follows(self, names: tuple[str, ...]) -> bool:
+        """Whether the formula with these names gives the result for other amounts.
+
+        When an amount of the formula changes, zero only stands for a value that
+        isn't above zero.
+        """
+        for name, run in self.with_other_amounts(names):
+            if names in run.matches:
+                continue
+            printed = run.printed(names)
+            if not (
+                run.is_zero() and printed is not None and printed <= 0
+                if name in names
+                else run.ends()
+            ):
+                return False
+        return True
+
+    def stays_right(self) -> bool:
+        """Whether the formula gives the result with other answers and amounts.
+
+        An answer can pick another amount for an operand, or end the credit. It
+        comes from the case or from a local rule, which can ask for an amount.
+        """
+        answers = [
+            name
+            for name in sorted(self.rule.asked & self.amounts.keys())
+            if isinstance(self.amounts[name], bool)
+        ]
+        others = itertools.product((True, False), repeat=len(answers))
+        # The case's own answers come first: a local rule's can turn with an amount.
+        for given in itertools.chain([()], others):
+            run = self.changed(dict(zip(answers, given)))
+            if not run.ends() and not any(map(run.follows, run.matches)):
+                return False
         return True
 
 
@@ -425,12 +482,13 @@ def _trials(rule: _Rule, case: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
 
 def _gives_the_formula(
-    rule: _Rule, cases: Iterable[dict[str, Any]], shows: Callable[[dict], bool]
+    rule: _Rule, cases: Sequence[dict[str, Any]], shows: Callable[[dict], bool]
 ) -> bool:
     """Whether a rule gives what the formula prints.
 
-    In every case it gives the value of the printed formula, or zero. In one case
-    that gives more, it stays right with other amounts and answers.
+    In every case it gives the value of the printed formula, or zero. In as many
+    cases above zero as there are tries for, that stays so with other answers and
+    amounts. One of these cases must show the list.
     """
     from . import source_completeness as sc
 
@@ -438,20 +496,30 @@ def _gives_the_formula(
     if any(sc._unambiguous_rule_formula_text(r) is None for r in rule.rules.values()):
         return False
     runs = []
-    for case in cases:
-        for held in _trials(rule, case):
-            run = _Run(rule, case, held)
-            if run.is_zero():
-                continue
-            if not run.matches:
+    proven = False
+    try:
+        for case in cases:
+            for held in _trials(rule, case):
+                run = _Run(rule, case, held)
+                if not run.matches and not run.is_zero():
+                    return False
+                if run.is_above_zero():
+                    runs.append(run)
+        for run in runs:
+            # An amount that is zero, or the same as another, can hide a mistake.
+            amounts = [name for name in run.outside if _is_amount(run.outside[name])]
+            other = run.changed(
+                {
+                    name: run.outside[name] + place
+                    for place, name in enumerate(amounts, 1)
+                }
+            )
+            if not (other if other.is_above_zero() else run).stays_right():
                 return False
-            if run.result > 0:
-                runs.append(run)
-    showing = (run for run in runs if shows(run.case))
-    return any(
-        any(map(run.stays_right, run.matches))
-        for run in itertools.islice(showing, _ATTEMPTS)
-    )
+            proven = proven or shows(run.case)
+    except _TriedEnough:
+        pass
+    return proven
 
 
 def shown(
@@ -471,6 +539,7 @@ def shown(
     still quote the item. ``shows`` tells whether one case of a rule shows a
     clause, as for any other formula.
     """
+    from . import source_completeness as sc
     from .import_load_guard import import_items
 
     imports = {}
@@ -483,14 +552,18 @@ def shown(
             continue
         for name in sorted(clauses[explained.clause]):
             read = _read_rules(name, rules)
+            formulas = "\n".join(map(sc._rule_formula_text, read.values()))
             rule = _Rule(
                 explained,
                 name,
                 read,
                 _identifiers(read.values()),
+                {*map(Decimal, re.findall(r"\b\d+(?:\.\d+)?\b", formulas))},
+                _identifiers(r for r in read.values() if r.get("dtype") != "Judgment"),
                 environment,
                 imports,
                 citation_path,
+                iter(range(_TRIES)),
             )
             if _gives_the_formula(
                 rule, cases.get(name, ()), functools.partial(shows, clause, name)

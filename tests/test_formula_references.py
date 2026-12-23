@@ -105,12 +105,13 @@ def amount_rule(name, kind, dtype, formula, atoms):
     return rule
 
 
-def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
+def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None, answers=None):
     """A module, its cases and the publisher's marks of the text.
 
     ``rules`` maps each output to its formula, or to a formula and its quotes. By
     default the first one quotes subsections (2) and (3), and the last one (1).
-    ``imports`` maps a name to its module and to the value for the results.
+    ``imports`` maps a name to its module and to the value for the results, and
+    ``answers`` a local rule for a yes or no to its formula.
     """
 
     credit, printed, items = (
@@ -126,7 +127,8 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
         for name, formula in rules.items()
     }
     first, last = next(iter(rules)), next(reversed(rules))
-    imports = imports or {}
+    imports, answers = imports or {}, answers or {}
+    rules = {name: (formula, []) for name, formula in answers.items()} | rules
     constants = {"prescribed_amount": 36000, "weeks_in_year": 52} | (constants or {})
     read = set(re.findall(r"\w+", " ".join(formula for formula, _ in rules.values())))
     given = [{key: case[key] for key in case if key in read} for case in given]
@@ -162,7 +164,8 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
             proof = dict(target=target, output=imported, hash="sha256:" + "0" * 64)
             atoms.append({"path": "versions[0].formula", "kind": "import"})
             atoms[-1]["import"] = proof
-        outputs.append(amount_rule(name, "derived", "Money", formula, atoms))
+        dtype = "Judgment" if name in answers else "Money"
+        outputs.append(amount_rule(name, "derived", dtype, formula, atoms))
     module = dict(
         format="rulespec/v1",
         module=dict(source_verification=dict(corpus_citation_path=NZ)),
@@ -196,7 +199,12 @@ def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None):
                     period_kind="tax_year", start="2026-04-01", end="2027-03-31"
                 ),
                 input={f"{ACT}ke-1#input.{key}": inputs[key] for key in inputs},
-                output={f"{ACT}ke-1#{name}": values[name] for name in rules},
+                output={
+                    f"{ACT}ke-1#{name}": ["not_holds", "holds"][values[name]]
+                    if name in answers
+                    else values[name]
+                    for name in rules
+                },
             )
         )
     marks = sorted(
@@ -378,6 +386,15 @@ def test_a_wrong_formula_stays_refused(rest):
             "gifts) * weekly_periods / weeks_in_year else: 0",
             (20000, 9000, 40000),
         ),
+        *(
+            (
+                "if net_kite_income + gifts < prescribed_amount: (prescribed_amount - "
+                f"net_kite_income - min(gifts, {limit})) * weekly_periods "
+                "/ weeks_in_year else: 0",
+                (20000, 9000),
+            )
+            for limit in ("weeks_in_year", "52")
+        ),
         (
             "if person_qualifies: ceil((prescribed_amount - net_kite_income - gifts) "
             "* weekly_periods / weeks_in_year) else: 0",
@@ -390,6 +407,8 @@ def test_a_wrong_formula_stays_refused(rest):
         "only compared",
         "zero for a short time",
         "zero for a full year",
+        "limited by a constant",
+        "limited by a number",
         "rounded up",
     ],
 )
@@ -402,27 +421,108 @@ def test_a_wrong_formula_that_fits_one_case_stays_refused(formula, incomes):
     assert LIST_CLAUSE in draft(formula=formula, given=given)
 
 
+# A rule for the income that the formula takes. It is right in the only case that
+# gives a credit, and wrong with other answers or amounts.
+HIDDEN = {
+    "an answer that no case gives": "if has_partner: 0 else: net_kite_income",
+    "two answers": "if has_partner and has_child: 0 else: net_kite_income",
+    "an amount that no case has": "if net_kite_income > 30000: 0 else: net_kite_income",
+    "an answer and an amount": "if has_partner: max(net_kite_income, gifts) "
+    "else: net_kite_income",
+    "a floor after an answer": "if has_partner: net_kite_income + "
+    "net_kite_income_of_couple else: net_kite_income",
+    "a floor after an amount": "if prizes > gifts: net_kite_income else: "
+    "net_kite_income + net_kite_income_of_couple",
+    "an amount that is zero": "if weekly_periods > 20: net_kite_income else: "
+    "net_kite_income + debts",
+    "the lesser of two": "min(net_kite_income, net_kite_income_of_couple)",
+}
+ONE_CREDIT = [
+    dict(
+        inputs,
+        net_kite_income_of_couple=60000,
+        prizes=500,
+        debts=0,
+        has_partner=False,
+        has_child=False,
+    )
+    for inputs in (GIVEN[0], GIVEN[3])
+]
+FLOOR = "max(0, prescribed_amount - {} - gifts) * weekly_periods / weeks_in_year"
+
+
+@pytest.mark.parametrize("used", HIDDEN.values(), ids=HIDDEN)
+def test_a_rule_must_be_right_with_other_answers_and_amounts(used):
+    rules = {
+        "formula_amount": f"if person_qualifies: {FLOOR.format('used')} else: 0",
+        "used": (used, []),
+        "kite_credit": CREDIT,
+    }
+    assert found(rules, ONE_CREDIT) == {LIST_CLAUSE}
+
+
+@pytest.mark.parametrize("cases, expected", [(1, set()), (2, {LIST_CLAUSE})])
+def test_a_rule_must_be_right_in_every_case(cases, expected):
+    # Two amounts pick the wrong branch together, so only the second case shows it.
+    rules = {
+        "formula_amount": f"if person_qualifies: {FLOOR.format('used')} else: 0",
+        "used": (
+            "if net_kite_income < 10000 and weekly_periods < 20: gifts "
+            "else: net_kite_income",
+            [],
+        ),
+        "kite_credit": CREDIT,
+    }
+    assert found(rules, [GIVEN[0], GIVEN[1]][:cases]) == expected
+
+
+QUALIFIES = " and ".join(f"section_{place}" for place in range(6))
+
+
 @pytest.mark.parametrize(
-    "condition, partner",
+    "answers, condition, expected",
     [
-        ("has_partner", False),
-        ("net_kite_income > 30000", False),
-        ("has_partner and net_kite_income > 10000", True),
+        (dict(qualifies=QUALIFIES), "qualifies", set()),
+        (
+            dict(partly=("weekly_periods < weeks_in_year")),
+            "partly",
+            {LIST_CLAUSE},
+        ),
     ],
-    ids=["an answer that no case gives", "an amount that no case has", "a case"],
+    ids=["one answer from six", "zero for a full year"],
 )
-def test_another_branch_must_be_right_too(condition, partner):
-    # The first case is right. Only another answer or amount shows the mistake.
-    given = [dict(inputs, has_partner=False) for inputs in (GIVEN[1], GIVEN[3])]
-    given.append(dict(GIVEN[0], has_partner=partner))
-    for other, expected in [("0", {LIST_CLAUSE}), ("net_kite_income", set())]:
-        rules = {
-            "formula_amount": "if person_qualifies: (prescribed_amount - income_used - "
-            "gifts) * weekly_periods / weeks_in_year else: 0",
-            "income_used": (f"if {condition}: {other} else: net_kite_income", []),
-            "kite_credit": CREDIT,
-        }
-        assert found(rules, given) == expected
+def test_a_local_rule_can_give_the_answer(answers, condition, expected):
+    rules = {
+        "formula_amount": f"if {condition}: {FLOOR.format('net_kite_income')} else: 0",
+        "kite_credit": CREDIT,
+    }
+    given = [
+        inputs | {f"section_{place}": inputs["person_qualifies"] for place in range(6)}
+        for inputs in GIVEN
+    ]
+    assert found(rules, given, answers=answers) == expected
+
+
+@pytest.mark.parametrize("tries, expected", [(30, {LIST_CLAUSE}), (300, set())])
+def test_a_rule_is_not_tried_for_ever(monkeypatch, tries, expected):
+    monkeypatch.setattr(fr, "_TRIES", tries)
+    assert draft() == expected
+
+
+def test_a_rule_with_many_answers_is_refused_quickly():
+    names = [f"has_kite_{place}" for place in range(30)]
+    given = [dict(inputs, **dict.fromkeys(names, True)) for inputs in GIVEN[:2]]
+    share = FLOOR.format("net_kite_income")
+    start = time.perf_counter()
+    findings = draft(formula=f"if {' and '.join(names)}: {share} else: 0", given=given)
+    assert LIST_CLAUSE in findings
+    assert time.perf_counter() - start < 10
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, 10**40])
+def test_an_amount_that_the_runtime_refuses_proves_nothing(value):
+    given = [dict(GIVEN[0], gifts=value), GIVEN[3]]
+    assert LIST_CLAUSE in draft(given=given)
 
 
 def test_an_item_that_a_rule_of_this_section_works_out_does_not_count():
