@@ -36124,6 +36124,7 @@ def _formula_branch_test_witnesses(
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
     local_module: str | None = None,
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> set[tuple[str, str]]:
     # A good execution must never hide another invalid source-owned version,
     # alternative, operand or alias after the closed credit demand removal.
@@ -36227,6 +36228,7 @@ def _formula_branch_test_witnesses(
                 dependency_environment=dependency_environment,
                 require_corroborated_dependencies=True,
                 local_corroboration=local_corroboration,
+                recorded_counts=recorded_counts,
                 annual_evidence=annual_evidence,
                 measurement_evidence=measurement_evidence,
                 formula_environment=formula_environment,
@@ -37422,8 +37424,13 @@ def _formula_execution_is_source_branch_witness(
     certified_replacement: BoundWorksheetReplacement | None = None,
     printed_operations: _PrintedOperationContext | None = None,
     local_corroboration: object | None = None,
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> bool:
-    """Return whether one resolved execution proves the exact source branch."""
+    """Return whether one resolved execution proves the exact source branch.
+
+    ``recorded_counts`` holds the numbers of rows that the engine counted in this
+    case. The case need not assert them, and their row rules have no one value.
+    """
 
     from .local_relation_source_evidence import (
         corroborated_dependencies,
@@ -37447,6 +37454,7 @@ def _formula_execution_is_source_branch_witness(
         name not in dependency_environment
         or (
             _test_case_asserted_output_value(case, name) is _UNRESOLVED_CONDITION_VALUE
+            and name not in (recorded_counts or {})
             and not corroborates(
                 local_corroboration, case, name, dependency_environment[name]
             )
@@ -37457,6 +37465,7 @@ def _formula_execution_is_source_branch_witness(
             principal_rules=principal_rules,
             formula_environment=formula_environment,
             dependency_environment=dependency_environment,
+            recorded_counts=recorded_counts,
         )
     ):
         return False
@@ -37547,6 +37556,7 @@ def _formula_execution_is_source_branch_witness(
             case,
             formula_environment=formula_environment,
             require_asserted_value=False,
+            recorded_counts=recorded_counts,
         )
         observed_environment = corroborated_dependencies(local_corroboration, case)
         if observed_environment is not None:
@@ -37932,6 +37942,7 @@ def _reached_local_formula_dependency_names(
     principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
     dependency_environment: dict[str, Any],
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> set[str]:
     """Return every local derived rule reached by one formula execution."""
 
@@ -37965,7 +37976,7 @@ def _reached_local_formula_dependency_names(
         if dependency_rule is None:
             continue
         dependencies.add(name)
-        if name not in dependency_environment:
+        if name not in dependency_environment or name in (recorded_counts or {}):
             continue
         dependency_execution = _case_formula_execution(
             dependency_rule,
@@ -40131,6 +40142,7 @@ def _case_dependency_environment(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
     changed_input_names: set[str] | None = None,
+    recorded_counts: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Evaluate an acyclic reached subset of local principal outputs.
 
@@ -40140,6 +40152,8 @@ def _case_dependency_environment(
     changed input. The replay keeps one only while every name the rule's formula
     reads, reached or not, has the same value. An unresolved import also needs
     provider evidence that it cannot read the changed input.
+    ``recorded_counts`` gives the numbers of rows that the engine counted in this
+    very case. No other evaluation of a count of rows exists.
     """
 
     constants = _formula_environment_for_case(formula_environment, case)
@@ -40162,7 +40176,8 @@ def _case_dependency_environment(
             return {}
         environment[name] = value
 
-    resolved: dict[str, Any] = {}
+    resolved: dict[str, Any] = dict(recorded_counts or {})
+    environment.update(resolved)
     # Resolve Judgment bridges before admitting legacy Judgment assertions, so
     # a fallback cannot supply a resolved local read for another bridge.
     settle_legacy_judgments = bridged_judgments is None

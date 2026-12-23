@@ -6,11 +6,15 @@ before using these results. Plain records and historical JSON are not authority.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Context, Decimal, localcontext
 from typing import Any, Iterable
 
 _MAX_COEFFICIENT = (1 << 96) - 1
+_ROW_COUNT = re.compile(
+    r"count_where\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)"
+)
 
 
 def _exact_engine_decimal(value: Any) -> Decimal | None:
@@ -610,6 +614,96 @@ def _replay_values(
     return replayed
 
 
+def _row_rule_of_count(
+    rules: dict[str, dict], rule: dict[str, Any], version: Any
+) -> str | None:
+    """Name the row rule of an exact ``count_where(relation, rule)``."""
+    formula = version.get("formula") if isinstance(version, dict) else None
+    call = _ROW_COUNT.fullmatch(str(formula).strip())
+    if call is None:
+        return None
+    relation, row_rule = rules.get(call[1], {}), rules.get(call[2], {})
+    slots = relation.get("data_relation")
+    entities = [row_rule.get("entity"), rule.get("entity")]
+    if (
+        relation.get("kind") == "data_relation"
+        and isinstance(slots, dict)
+        and slots.get("arity") == 2
+        and slots.get("arguments") == entities
+        and entities[0] != entities[1]
+        and (row_rule.get("kind"), row_rule.get("dtype")) == ("derived", "Judgment")
+    ):
+        return call[2]
+    return None
+
+
+def row_count_rules(payload: dict[str, Any]) -> dict[str, set[str]]:
+    """Map each rule that only counts rows to the rules that pick those rows.
+
+    Such a rule gives, in every version, the number of related rows for which a
+    Judgment of the row's own entity holds. ``len(relation)`` is left out. It
+    counts all rows, and a file that drops the law's test for a row would look
+    the same.
+    """
+    rules = {r["name"]: r for r in payload.get("rules", [])}
+    found = {}
+    for name, rule in rules.items():
+        versions = rule.get("versions")
+        if (rule.get("kind"), rule.get("dtype")) != ("derived", "Integer") or not (
+            isinstance(versions, list)
+        ):
+            continue
+        row_rules = {_row_rule_of_count(rules, rule, v) for v in versions}
+        if row_rules and None not in row_rules:
+            found[name] = row_rules
+    return found
+
+
+def recorded_row_counts(
+    payload: dict[str, Any], request: dict[str, Any], response: dict[str, Any]
+) -> dict[str, int]:
+    """Read the counts of one case from the engine's record of that case.
+
+    The caller ties the record to the case. Each count must be the number of the
+    case's own rows for which the record says that the row rule holds.
+    """
+    from . import source_completeness as sc
+
+    (query,), (result,) = request["queries"], response["results"]
+    period, trace = query["period"], result["trace"]
+    module = query["outputs"][0].split("#", 1)[0]
+    rules = {r["name"]: r for r in payload["rules"]}
+    counts = {}
+    for name in row_count_rules(payload):
+        node = trace.get(f"{module}#{name}")
+        if node is None:
+            continue
+        formula = sc._rule_formula_text_for_case(
+            rules[name], {"period": period, "input": {}}
+        )
+        relation, row_rule = _ROW_COUNT.fullmatch(formula.strip()).groups()
+        relation = f"{module}#relation.{relation}"
+        rows = _related_ids(
+            # A case can also hold rows of another relation.
+            [e for e in request["dataset"]["relations"] if e["name"] == relation],
+            relation=relation,
+            root=query["entity_id"],
+            interval={k: period[k] for k in ("start", "end")},
+            current_slot=1,
+            related_slot=0,
+        )
+        if rows is None:
+            raise ValueError("unsupported rows")
+        picked = [
+            trace[f"{module}#{row_rule}@entity:{row.encode().hex()}"]["outcome"]
+            for row in rows
+        ]
+        counts[name] = _wire_value(node["value"])
+        if counts[name] != picked.count("holds"):
+            raise ValueError("recorded count differs from its rows")
+    return counts
+
+
 def local_relation_snapshot_eligible(payload: Any) -> bool:
     """Select ordinary snapshot recording only; grant no execution/source credit."""
     import ast
@@ -688,4 +782,4 @@ def local_relation_snapshot_eligible(payload: Any) -> bool:
                 break
         if accepted:
             return True
-    return False
+    return bool(row_count_rules(payload))
