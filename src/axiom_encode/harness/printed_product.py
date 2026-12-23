@@ -20,6 +20,7 @@ _SIGN = re.compile(
     r"(?P<times>[×*·]|\b(?:times|multiplied\s+by)\b)|[÷/]|\bdivided\s+by\b",
     re.IGNORECASE,
 )
+_BRACKET = re.compile(r"(?P<divides>(?:[÷/]|\bdivided\s+by)\s*)?[()]", re.IGNORECASE)
 # Where the words around the product end. A point or comma in a number is no end.
 _STOP = re.compile(r"[:;=—\n]|[.,](?=\s|$)")
 # The words that lead in to the product, as in "The credit is $50 multiplied by".
@@ -38,10 +39,14 @@ def _printed_product(text: str) -> _Product | None:
     """Read the product, or nothing if the clause states any other operation."""
     from . import source_completeness as sc
 
+    # Brackets change nothing in a product, unless one follows a division.
+    divided_bracket = any(bracket["divides"] for bracket in _BRACKET.finditer(text))
+    text = _BRACKET.sub(" ", text)
     signs = list(_SIGN.finditer(text))
     rest = _SIGN.sub(";", text)
     if (
-        not signs
+        divided_bracket
+        or not signs
         or sc._formula_operation_kinds(rest)
         or sc._UNREAD_OPERATION.search(rest)
     ):

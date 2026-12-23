@@ -482,6 +482,14 @@ CONSTANTS = {"year_days": 365, "half": Decimal("0.5"), "limit": 5000}
             "and divided by 365.",
             "yearly_amount * counted_days / year_days",
         ),
+        (
+            "The share is (yearly amount × counted days) ÷ 365.",
+            "yearly_amount * counted_days / year_days",
+        ),
+        (
+            "The share is the yearly amount × (counted days/365).",
+            "yearly_amount * counted_days / year_days",
+        ),
         ("The credit is $1,250.50 times the number of days.", "1250.50 * counted_days"),
         ("Share = 50% × yearly amount × days", "half * yearly_amount * counted_days"),
         # A named amount whose value the clause doesn't print is a factor in words.
@@ -532,6 +540,7 @@ def test_any_other_formula_is_not_the_printed_product(formula):
         "The share is income - offset × counted days.",
         "The share is income–offset × counted days.",
         "The share is (income + bonus) × counted days.",
+        "The share is yearly amount × counted days ÷ (5 × 7).",
         "The share is income and bonus × counted days.",
         "The share is the amount in line 5 × counted days.",
         "The share is yearly amount × counted days, reduced by the offset.",
