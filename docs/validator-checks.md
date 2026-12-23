@@ -62,6 +62,30 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   the branch in the authoritative source text. Two computations (or rounding or
   exception clauses) under one paragraph share `branch` and `clause`; the span
   keeps them apart, and it does not change when the other one is repaired.
+  A printed marginal tax schedule whose own arithmetic adds up gets one formula
+  span per bracket. A rule earns those spans only as a whole. On the formula
+  version in use it quotes words that are printed nowhere else on the page and
+  have this schedule's title or a whole row in them. It is named as a tax, for
+  no taxpayers that the title doesn't name, and reads one amount,
+  `taxable_income`. It gives exactly the printed tax at every bound and every
+  number in its formulas and parameters, a cent to either side of them, and in
+  the middle of every row, and no tax on an income of -$1. Each of its versions
+  that quotes the schedule needs a case. A rule that carries two schedules has
+  to choose each one by a true or false input that is named for all the
+  taxpayers in its title. Another rule that is named as a tax and quotes the
+  schedule has to follow it too, on `taxable_income` or on another amount it
+  reads. Each row then needs an asserted case inside it. The finding says which
+  of these a quoting rule missed. A schedule whose last row runs on into more
+  words, such as `, but not more than $5,000`, keeps the ordinary reading. That
+  reading runs first on every page, and a module that it accepts stays accepted,
+  also with an advisory finding.
+- A schedule boundary needs a case at that exact income for that same schedule.
+  At a shared endpoint the row that ends there gives the result. When a
+  schedule starts on an earlier page, its first printed bound needs a case with
+  the printed base amount or, if the rule has no result there, a case at most
+  $1 above it. The rows before the page aren't asked for, but a rule that
+  gives a tax there has to stay possible: not negative, not at a higher average
+  rate than at that first bound, and not the first printed row carried downward.
 - A compile subject names the module by its path relative to the policy repo.
   When that root is a canonical jurisdiction content root (`rulespec-us/us-ky`),
   the jurisdiction is the first path part (`us-ky/statutes/1/1.yaml`), as it is
