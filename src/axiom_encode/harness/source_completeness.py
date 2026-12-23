@@ -50578,6 +50578,7 @@ def _exception_witnesses_for_branch(
         source_text=source_text,
         citation=corpus_citation_path,
         rules=principal_rules,
+        asserted=asserted_by_rule,
     )
 
 

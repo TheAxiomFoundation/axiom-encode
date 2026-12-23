@@ -542,13 +542,15 @@ def test_formulas_that_do_not_give_the_rate_to_the_fact_alone(rules, fees, helpe
     assert unpaired(LONE, rules, cases) == 1
 
 
-PART = (
-    "Pairs pay at the rate in Part 2 at sea.\n\nThe kite fee is—\n(a) for a pair, at the "
-    "rate in Part 2: or\n(b) for a lone flyer, at the rate in Part 1 as if Wind Test 3 "
-    "applied.\n\nA levy of 9 is due too."
-)
 PAIR = "for a pair, at the rate in Part 2"
-RATE = "for a lone flyer, at the rate in Part 1 as if Wind Test 3 applied"
+RATE = (
+    "for a lone flyer, at the rate in Part 1 as if Wind Test 3 applied instead of Wind "
+    "Test 1"
+)
+PART = (
+    "Pairs pay at the rate in Part 2 at sea.\n\n"
+    f"The kite fee is—\n(a) {PAIR}: or\n(b) {RATE}.\n\nA levy of 9 is due too."
+)
 
 
 @pytest.mark.parametrize(
@@ -556,23 +558,38 @@ RATE = "for a lone flyer, at the rate in Part 1 as if Wind Test 3 applied"
     [
         ("2 * fee_part", (140, 80), {}, 0),
         ("if blue_tail: usual_rate else: fee_part", (70, 40), {}, 0),
-        # It reads the test past the rule, or asks for the fact again.
+        # It reads one of the tests past the rule, or asks for the fact again.
         ("wind_test_3_rate + usual_rate - fee_part", (40, 70), {}, 1),
-        ("if lone_flyer: usual_rate else: fee_part", (40, 40), {}, 1),
+        ("fee_part + wind_test_1_rate", (110, 80), {}, 1),
+        ("if lone_flyer: 30 else: fee_part", (30, 40), {}, 1),
         ("fee_part * share", (0, 40), {"share": "if lone_flyer: 0 else: 1"}, 1),
-        # It doesn't read the rule.
+        # The pair doesn't change it, or it doesn't read the rule.
+        ("if blue_tail: fee_part else: usual_rate", (40, 40), {}, 1),
         ("usual_rate", (40, 40), {}, 1),
+        ("usual_rate", (40, 40), {"same": "kite_fee == fee_part"}, 1),
     ],
 )
 def test_the_fee_takes_the_rate_from_its_rule(fee, results, more, missing):
     helpers = [
-        {"fee_part": part, **({"share": share} if more else {})}
-        for part, share in ((70, 0), (40, 1))
+        {"fee_part": 70, **dict.fromkeys(more, 0 if "share" in more else False)},
+        {"fee_part": 40, **dict.fromkeys(more, 1 if "share" in more else True)},
     ]
     rules = {"fee_part": FEE, "kite_fee": fee, **more}
     cases = pair("lone_flyer", results, helpers=helpers, blue_tail=False)
     quotes = {"fee_part": [RATE], "share": [RATE]}
     assert unpaired(PART, rules, cases, quotes=quotes) == missing
+
+
+def test_the_pair_states_the_fee_too():
+    rules = {"fee_part": FEE, "kite_fee": "2 * fee_part"}
+    helpers = ({"fee_part": 70}, {"fee_part": 40})
+    cases = pair("lone_flyer", (140, 80), helpers=helpers, blue_tail=False)
+    # Only the cases of the pair have to differ.
+    another = pair("lone_flyer", (140, 80), helpers=helpers, blue_tail=True)[1:]
+    assert unpaired(LONE, rules, [*another, *cases[::-1]]) == 0
+    for case in cases:
+        del case[1]["kite_fee"]
+    assert unpaired(LONE, rules, cases) == 1
 
 
 @pytest.mark.parametrize(
@@ -584,7 +601,7 @@ def test_the_fee_takes_the_rate_from_its_rule(fee, results, more, missing):
         ("The kite fee is—", 1),
         ("(a) for a pair, at the rate in Part 2: or\n(b) for a lone flyer", 1),
         # It overlaps the sentence, or the text doesn't have it.
-        ("as if Wind Test 3 applied. A levy of 9 is due too.", 1),
+        ("instead of Wind Test 1. A levy of 9 is due too.", 1),
         ("the fee of a kite", 1),
         # The sentence has these words, and so has another one.
         ("at the rate in Part 2", 1),
@@ -626,6 +643,10 @@ def test_an_amount_from_the_sentence_is_not_left_beside_the_rate(quote, missing)
         (
             {"kite_fee": FEE, "test_used": 'if lone_flyer: "3" else: "1"'},
             ({"test_used": "3"}, {"test_used": "1"}),
+        ),
+        (
+            {"kite_fee": FEE, "gets_a_note": "lone_flyer and kite_fee > 99"},
+            both(gets_a_note=False),
         ),
     ],
 )
@@ -688,11 +709,32 @@ def test_a_rule_reads_the_test_in_every_version_and_every_result():
     assert names == ["good"]
 
 
-def test_a_yes_or_no_output_does_not_show_a_rate():
-    rules = {"kite_fee": "if lone_flyer: wind_test_3_met else: false"}
-    cases = pair("lone_flyer", (True, False), {"wind_test_3_met": True})
+@pytest.mark.parametrize(
+    ("rules", "results"),
+    [
+        ({"kite_fee": "if lone_flyer: wind_test_3_met else: false"}, (True, False)),
+        ({"kite_fee": 'if lone_flyer: wind_test_3_name else: "1"'}, ("3", "1")),
+    ],
+)
+def test_a_result_that_is_no_amount_does_not_show_a_rate(rules, results):
+    given = {"wind_test_3_met": True, "wind_test_3_name": "3"}
+    cases = pair("lone_flyer", results, given)
     assert unpaired(PLAIN, rules, cases) == 0
     assert unpaired(LONE, rules, cases) == 1
+
+
+def test_a_pair_without_its_cases_shows_no_fee():
+    rules = {
+        "fee_part": {"dtype": "Money", "versions": [{"formula": FEE}]},
+        "kite_fee": {"dtype": "Money", "versions": [{"formula": "2 * fee_part"}]},
+    }
+    found = sc._ExceptionWitness(
+        "fee_part", "lone_flyer", True, *[False] * 3, None, case_pair_identity=(1, 2)
+    )
+    more = dict(source_text=LONE, citation="nz/kites", asserted={})
+    assert not aw.witnesses(clause(LONE), {found}, rules=rules, **more)
+    del rules["kite_fee"]
+    assert aw.witnesses(clause(LONE), {found}, rules=rules, **more) == {found}
 
 
 def test_a_version_without_a_formula_reads_nothing():

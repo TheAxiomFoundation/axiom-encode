@@ -197,33 +197,49 @@ def _quotes(rule, form, citation):
     )
 
 
-def _nothing_goes_past(name, fact, form, citation, rules, reads):
-    """The rest of the module takes the rate from this rule.
+def _changes(name, pair, rules):
+    """The two cases state different results for this rule."""
+    return len(pair) == 2 and sc._exception_effect_changes(
+        *(
+            sc._test_case_asserted_output_value(case, name, principal_rules=rules)
+            for case in pair
+        )
+    )
 
-    A rule that reads it reads neither the fact nor the test by another way, as "both
-    levels less this one" would. Every other amount from the sentence is read by this
-    rule, reads it, or enters one result with it.
+
+def _is_the_rate(name, fact, pair, form, citation, rules, reads):
+    """The rule gives an amount, and the rest of the module takes the rate from it.
+
+    An amount that is worked out from it changes in the pair too. It reads the fact and
+    the two tests in no other way, as "both levels less this one" would. Every other
+    amount from the sentence is read by this rule or enters one result with it.
     """
-    read = {other: _read([other], reads) for other in rules}
-    for other, rule in rules.items():
+    amounts = {
+        other: _read([other], reads)
+        for other, rule in rules.items()
+        if str(rule.get("dtype")).lower() not in sc._NON_NUMERIC_INPUT_DTYPES
+    }
+    for other, read in amounts.items():
         if other == name:
             continue
-        if name in read[other]:
-            if any(
-                past == fact or _holds(past, form.test)
-                for past in _read([other], reads, stop=name)
+        if name in read:
+            past = _read([other], reads, stop=name)
+            if (
+                fact in past
+                or any(
+                    _holds(one, form.test) or _holds(one, form.other) for one in past
+                )
+                or not _changes(other, pair, rules)
             ):
                 return False
-        elif (
-            str(rule.get("dtype")).lower() not in sc._NON_NUMERIC_INPUT_DTYPES
-            and _quotes(rule, form, citation)
-            and not any({name, other} <= names for names in read.values())
+        elif _quotes(rules[other], form, citation) and not any(
+            {name, other} <= names for names in amounts.values()
         ):
             return False
-    return True
+    return name in amounts
 
 
-def witnesses(branch, candidates, *, source_text, citation, rules):
+def witnesses(branch, candidates, *, source_text, citation, rules, asserted):
     """The candidates that show whom the rate is for.
 
     The mark lets them add a match, but never take a pair from another condition.
@@ -235,12 +251,11 @@ def witnesses(branch, candidates, *, source_text, citation, rules):
         name: set(sc._FORMULA_IDENTIFIER.findall("\n".join(_formulas(rule))))
         for name, rule in rules.items()
     }
+    cases = {id(case): case for found in asserted.values() for case in found}
     return {
         replace(witness, one_version=True)
         for witness in candidates
         if witness.active_value
-        # A rate is an amount, so a yes-or-no output doesn't show it.
-        and not witness.boolean_effect
         and _words(
             sc._normalized_selector_name(witness.selector_name).replace("_", " "),
             _ABOUT,
@@ -250,8 +265,14 @@ def witnesses(branch, candidates, *, source_text, citation, rules):
             _gives_it_to(witness.selector_name, form, formula, rules, reads)
             for formula in _formulas(rules[witness.rule_name])
         )
-        and _nothing_goes_past(
-            witness.rule_name, witness.selector_name, form, citation, rules, reads
+        and _is_the_rate(
+            witness.rule_name,
+            witness.selector_name,
+            [cases[key] for key in witness.case_pair_identity if key in cases],
+            form,
+            citation,
+            rules,
+            reads,
         )
     }
 
@@ -268,8 +289,10 @@ def feedback(branches, source_text):
                 f"ask for a fact named `{who}` alone (`if {who}:`), once and with "
                 f"nothing around that `if`. Each result that it then gives, and no "
                 f"other, reads a name that holds `{test}`"
-                f"{f' and none that holds `{other}`' if other else ''}. A rule that "
-                f"uses this one gets `{who}` and `{test}` through it alone. Every other "
-                f"amount from that sentence of the law is worked out with this one."
+                f"{f' and none that holds `{other}`' if other else ''}. An amount "
+                f"that is worked out from this rule reads no such name, nor `{who}`, in "
+                f"any other way, and both cases of the pair assert it, with different "
+                f"values. Every other amount from that sentence of the law is worked out "
+                f"with this one."
             )
     return said

@@ -814,9 +814,10 @@ this must hold:
   module, and no name of "Income Test 1". No other result reads a name of Income
   Test 3. So a module that gives the "as if" rate to everybody but sole parents is
   refused.
-- The rest of the module takes the rate from this rule. A rule that reads it gets
-  the fact and Income Test 3 in no other way. Every other amount that quotes the
-  sentence is read by this rule, reads it, or enters one result with it.
+- The rest of the module takes the rate from this rule. An amount that is worked out
+  from it reads the fact and the two income tests in no other way, and both cases of
+  the pair assert it, with different values. Every other amount that quotes the
+  sentence is read by this rule or enters one result with it.
 
 Every pair that counted before still counts, and every other clause is read as
 before.
