@@ -37401,11 +37401,21 @@ def _nz_textual_labels(
     return labels
 
 
+def _placehold_numbers(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """Put a placeholder where each label's number stood, at the same length.
+
+    An earlier reference reads on through spaces: without its 2, "section MK 2,
+    40 hours" would be a list of two sections, and the 40 would be lost.
+    """
+    for start, end in spans:
+        text = text[:start] + "#" * (end - start) + text[end:]
+    return text
+
+
 def _nz_mask_operands(
     branch: SourceStructureBranch, labels: set[tuple[int, int]]
 ) -> SourceStructureBranch:
-    text = branch.computation_text
-    masked = _mask_numeric_spans(text, labels)
+    masked = _placehold_numbers(branch.computation_text, labels)
     cues = []
     offset = 0
     for start, end, cue in branch.computation_chapeaux:
@@ -37521,6 +37531,11 @@ _WRITTEN_NUMBER = re.compile(
 _WRITTEN_DATE = re.compile(r"(?:\A|(?<=[\"']))\d{4}-\d\d-\d\d(?=[\"']|\Z)")
 
 
+_LINE_OPENING_NUMBER = re.compile(
+    r"^[ \t]*\(?(\d+)[A-Z]*\)?[ \t]*(?=$|[A-Z])", re.MULTILINE
+)
+
+
 def _rules_without_stray_numbers(
     rules: Mapping[str, Mapping[str, Any]],
     marks: PublisherSpans,
@@ -37547,8 +37562,15 @@ def _rules_without_stray_numbers(
     """
 
     row = marks.body.strip()
-    ranges = (*marks.ranges, *_nz_formula_labels(row, marks.citation_path))
-    unmarked_row = _mask_numeric_spans(row, ranges)
+    labels = _nz_formula_labels(row, marks.citation_path)
+    ranges = (*marks.ranges, *labels)
+    unmarked_row = _placehold_numbers(_mask_numeric_spans(row, marks.ranges), labels)
+    if not marks.ranges:
+        # The row says nothing about its labels, so a number that opens a line,
+        # alone or before a capital, is taken for a subsection's.
+        openers = [m.span(1) for m in _LINE_OPENING_NUMBER.finditer(unmarked_row)]
+        ranges = (*ranges, *openers)
+        unmarked_row = _placehold_numbers(unmarked_row, openers)
     printed = extract_numeric_occurrences(unmarked_row)
     worded = _source_named_multiplier(unmarked_row)
     stray = {

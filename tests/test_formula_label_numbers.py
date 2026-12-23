@@ -555,6 +555,51 @@ def test_unmarked_citation_in_analysis():
     assert analyse(body, formula + " * 2", [(inputs, 104)], None, {}) == {"formula"}
 
 
+@pytest.mark.parametrize("opening", ["2\n", "2 ", "(2) ", "2B\n"])
+def test_a_subsection_number_is_no_operand_without_marks(opening):
+    body = opening + (
+        "Under section MK 3, the kite levy is calculated using the formula—\n"
+        "full levy × weeks flown ÷ 52."
+    )
+    inputs = {"full_levy": 104, "weeks_flown": 26}
+    formula = "full_levy * weeks_flown / 52"
+    assert analyse(body, formula, [(inputs, 52)], None, {}) == set()
+    assert analyse(body, formula + " * 2", [(inputs, 104)], None, {}) == {"formula"}
+
+
+@pytest.mark.parametrize(
+    ("body", "right", "wrong", "inputs", "values"),
+    [
+        (
+            "Under section MK 2, 40 hours × the hourly rate is the kite levy.",
+            "40 * hourly_rate",
+            "hours_worked * hourly_rate",
+            {"hourly_rate": 3, "hours_worked": 7},
+            (120, 21),
+        ),
+        (
+            "Under section MK 2 and MK 3, 40 hours × the hourly rate is the kite levy.",
+            "40 * hourly_rate",
+            "hours_worked * hourly_rate",
+            {"hourly_rate": 3, "hours_worked": 7},
+            (120, 21),
+        ),
+        (
+            "The kite levy is the sum of the days under section MK 2(3) and 30 days.",
+            "days_flown + 30",
+            "days_flown + extra_days",
+            {"days_flown": 5, "extra_days": 9},
+            (35, 14),
+        ),
+    ],
+)
+def test_an_amount_after_a_citation_is_still_demanded(
+    body, right, wrong, inputs, values
+):
+    assert analyse(body, right, [(inputs, values[0])], None, {}) == set()
+    assert analyse(body, wrong, [(inputs, values[1])], None, {}) == {"formula"}
+
+
 def test_shortened_lead_in_keeps_its_numbers():
     cue = "Under section MK 2,"
     shortened = sc.SourceStructureBranch(
