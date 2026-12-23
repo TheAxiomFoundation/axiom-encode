@@ -349,7 +349,7 @@ signing key, and none after a signed commit exists.
 - One decision is open at a time in a process. A second one, on another
   thread or in another loaded copy of the file, is refused.
 
-The job has a limit of 240 minutes and five processes read (preflight, review
+The job has a limit of 360 minutes and five processes read (preflight, review
 records, provisioning, promotion, publication recheck). Only the preflight
 waits for the reset: at most 3900 seconds. Each process may also sleep at
 most 900 seconds in short retries. One job therefore sleeps at most

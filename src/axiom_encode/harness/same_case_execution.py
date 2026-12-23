@@ -161,7 +161,9 @@ def _has_consumer(
                 or body.count(excerpt) != 1
             ):
                 continue
-            if s.source_states_explicit_computation(excerpt):
+            with s._proven_household_size_row_scope(body):
+                states_computation = s.source_states_explicit_computation(excerpt)
+            if states_computation:
                 return True
             rows = s._unconflicted_printed_rows(body, (), corpus_citation_path=citation)
             start = body.index(excerpt)

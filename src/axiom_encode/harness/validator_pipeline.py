@@ -51,6 +51,7 @@ from typing import (
     Iterable,
     Iterator,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
 )
@@ -167,6 +168,10 @@ from axiom_encode.harness.coverage_exemptions import (
     has_reviewed_repeal,
 )
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.running_header_witness import (
+    corpus_document_pages,
+    document_pages_scope,
+)
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
@@ -238,6 +243,8 @@ from .proof_validator import (
     interpretation_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .publisher_history_notes import corpus_publisher_history_notes
+from .publisher_spans import corpus_publisher_spans
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -635,13 +642,18 @@ def _rulespec_resolution_cache_scope() -> Iterator[_RuleSpecResolutionCache]:
 def _authoritative_corpus_scope(
     release: LocalCorpusRelease,
 ) -> Iterator[LocalCorpusRelease]:
-    """Restrict corpus lookups to one named local release for the whole scope."""
+    """Restrict corpus lookups to one named local release for the whole scope.
+
+    The same release supplies the other pages of a page unit's document to the
+    running header witness (`running_header_witness`).
+    """
 
     if not isinstance(release, LocalCorpusRelease):
         raise TypeError("release must be a validated LocalCorpusRelease")
     token = _AUTHORITATIVE_CORPUS_RELEASE.set(release)
     try:
-        yield release
+        with document_pages_scope(corpus_document_pages(release)):
+            yield release
     finally:
         _AUTHORITATIVE_CORPUS_RELEASE.reset(token)
 
@@ -2779,6 +2791,11 @@ _SOURCE_REFERENCE_PATTERNS = (
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
 _DIRECT_SCALAR_VALUE_PATTERN = re.compile(r"-?[\d,]+(?:\.\d+)?")
+# A proper fraction of two whole numbers as the whole formula of a parameter
+# (`1 / 2`): the parameter names that one value, as its decimal form does.
+_DIRECT_FRACTION_VALUE_PATTERN = re.compile(
+    r"(?P<numerator>[1-9]\d{0,3})[ \t]*/[ \t]*(?P<denominator>[1-9]\d{0,3})"
+)
 _MONTH_NAME_BODY = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
     r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
@@ -10396,6 +10413,10 @@ class NumericOccurrence:
     # the module uses as a month (see ``_month_comparison_literal_values``),
     # never an unrelated literal that happens to share its value.
     requires_month_context: bool = False
+    # In how many places the text prints this value as a count of weeks. The
+    # value is in days: 182, with 2 here, for a text with two "26 weeks". Zero
+    # for every other number, a printed "182 days" among them (`week_counts`).
+    week_places: int = 0
 
     @property
     def span(self) -> tuple[int, int]:
@@ -16641,6 +16662,7 @@ class _LegacyNumericCollector:
         is_word_number: bool = False,
         alternative_values: tuple[float, ...] = (),
         requires_month_context: bool = False,
+        week_places: int = 0,
     ) -> NumericOccurrence:
         source_span = view.source_span(
             span,
@@ -16724,6 +16746,7 @@ class _LegacyNumericCollector:
             is_word_number=is_word_number,
             alternative_values=alternative_values,
             requires_month_context=requires_month_context,
+            week_places=week_places,
         )
 
     def add_grounding(
@@ -18409,18 +18432,33 @@ def _tokenize_numeric_occurrences_from_text(
             requires_rate_context=True,
         )
 
+    # "twenty-six weeks" prints one count. The pattern alone starts at "six". A
+    # line break ends the number: "Schedule twenty", then "Six weeks", prints six.
+    whole_counts = {
+        end: (start, value)
+        for (start, end), value in _iter_cardinal_word_number_matches(raw_text)
+        if "\n" not in raw_text[start:end]
+    }
+    week_places: Counter[float] = Counter()
     week_matches: list[tuple[tuple[int, int], float]] = []
     for match in _WEEK_DURATION_PATTERN.finditer(raw_text):
-        value = _parse_belgian_numeric_phrase(match.group("number"))
+        start, value = whole_counts.get(
+            match.end("number"),
+            (match.start(), _parse_belgian_numeric_phrase(match.group("number"))),
+        )
         if value is not None:
-            week_matches.append((match.span(), value * 7))
+            week_matches.append(((start, match.end()), value * 7))
+            week_places[value * 7] += 1
     for match in _ORDINAL_WEEK_DURATION_PATTERN.finditer(raw_text):
         normalized = re.sub(r"\s+", " ", match.group("number").strip().lower())
         value = _FRENCH_ORDINAL_PHRASE_VALUES.get(normalized)
         if value is not None:
             week_matches.append((match.span(), value * 7))
+            # An ordinal names a week. It counts none, so nothing in weeks meets
+            # a value that it gives as well.
+            week_places[value * 7] = 0
     for span, value in unique_matches(week_matches):
-        add_both(raw_view, span, value)
+        add_both(raw_view, span, value, week_places=week_places[value])
 
     year_matches: list[tuple[tuple[int, int], float]] = []
     for match in _YEAR_DURATION_PATTERN.finditer(raw_text):
@@ -19456,8 +19494,19 @@ def extract_named_scalar_occurrences(content: str) -> list[NamedScalarOccurrence
                         raw = str(formula)
                     elif isinstance(formula, str):
                         stripped = formula.strip()
+                        fraction = _DIRECT_FRACTION_VALUE_PATTERN.fullmatch(stripped)
                         if _DIRECT_SCALAR_VALUE_PATTERN.fullmatch(stripped):
                             raw = stripped
+                        elif (
+                            fraction is not None
+                            and rule.get("kind") == "parameter"
+                            and int(fraction["numerator"])
+                            < int(fraction["denominator"])
+                        ):
+                            raw = repr(
+                                int(fraction["numerator"])
+                                / int(fraction["denominator"])
+                            )
                     if raw is not None:
                         with contextlib.suppress(ValueError):
                             occurrences.append(
@@ -22561,22 +22610,29 @@ def find_versioned_derived_formula_issues(content: str) -> list[str]:
     return []
 
 
-def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
-    """Flag formula versions not covered by their direct local dependencies.
+class LocalRuleUse(NamedTuple):
+    """One dated version of a derived rule, and a local rule that it uses."""
 
-    This intentionally considers only direct, same-file rule references. It does
-    not infer coverage through imports or through arbitrary formula expressions.
-    """
+    rule: str
+    version_index: int
+    effective_from: date
+    effective_to: date | None
+    used: str
+    used_intervals: tuple[tuple[date, date | None], ...]
+
+
+def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
+    """Each direct, same-file rule reference in a derived formula version."""
 
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, TypeError, ValueError):
-        return []
+        return
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return
     raw_rules = payload.get("rules")
     if not isinstance(raw_rules, list):
-        return []
+        return
     rules = {
         str(rule.get("name") or "").strip(): rule
         for rule in raw_rules
@@ -22594,7 +22650,6 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
         if intervals:
             coverage_by_rule[name] = tuple(sorted(intervals))
 
-    issues: list[str] = []
     for name, rule in rules.items():
         if str(rule.get("kind") or "").strip().lower() not in {
             "derived",
@@ -22610,28 +22665,45 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             for dependency in sorted(
                 _formula_local_identifiers(formula) & coverage_by_rule.keys()
             ):
-                if _interval_is_covered(
+                yield LocalRuleUse(
+                    name,
+                    index,
                     effective_from,
                     effective_to,
+                    dependency,
                     coverage_by_rule[dependency],
-                ):
-                    continue
-                consumer_end = (
-                    effective_to.isoformat()
-                    if effective_to is not None
-                    else "unbounded"
                 )
-                issues.append(
-                    "[temporal-dependency-coverage] Derived rule "
-                    f"`{name}` version {index + 1} covers "
-                    f"{effective_from.isoformat()} through {consumer_end} but "
-                    f"directly references local rule `{dependency}`, whose "
-                    "version intervals "
-                    f"({_format_effective_intervals(coverage_by_rule[dependency])}) "
-                    "do not cover that entire period. Align "
-                    "the derived interval, extend the dependency with "
-                    "authoritative coverage, or add a later derived version."
-                )
+
+
+def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
+    """Flag formula versions not covered by their direct local dependencies.
+
+    This intentionally considers only direct, same-file rule references. It does
+    not infer coverage through imports or through arbitrary formula expressions.
+    """
+
+    issues: list[str] = []
+    for use in local_rule_uses(content):
+        if _interval_is_covered(
+            use.effective_from, use.effective_to, use.used_intervals
+        ):
+            continue
+        consumer_end = (
+            use.effective_to.isoformat()
+            if use.effective_to is not None
+            else "unbounded"
+        )
+        issues.append(
+            "[temporal-dependency-coverage] Derived rule "
+            f"`{use.rule}` version {use.version_index + 1} covers "
+            f"{use.effective_from.isoformat()} through {consumer_end} but "
+            f"directly references local rule `{use.used}`, whose "
+            "version intervals "
+            f"({_format_effective_intervals(use.used_intervals)}) "
+            "do not cover that entire period. Align "
+            "the derived interval, extend the dependency with "
+            "authoritative coverage, or add a later derived version."
+        )
     return issues
 
 
@@ -25318,6 +25390,152 @@ _ANY_UNIT_NOUN_PATTERN = re.compile(
     r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A sentence whose grammatical subject is a person noun phrase and whose unit
+# noun sits only in the object of the person-level effect: "Disqualified
+# participants are not included when determining the budgetary unit size or
+# when assigning a benefit level." The unit there is what the person is left
+# out of, not the subject of a unit-level test. The parts:
+# - the subject opens the sentence: an optional determiner, at most two
+#   participle or eligibility modifiers ("disqualified", "ineligible") and a
+#   person head noun, directly before the verb (no relative clause);
+# - the verb is a copula with an inclusion effect: "are (not) included",
+#   "is excluded", "shall not be counted", "are disregarded";
+# - the object is one or more frames ("when determining", "in computing",
+#   "from", "in") joined by "and"/"or", each followed by a plain noun phrase
+#   that holds no clause word, up to the end of the sentence.
+# The subject is checked in code: plural, or singular after a determiner, and
+# without a unit noun. The object must hold a unit noun.
+_PERSON_SUBJECT_DETERMINER = (
+    r"(?:all|each|every|no|any|the|such|certain|those|these|a|an)"
+)
+_PERSON_SUBJECT_HEAD = (
+    r"(?:individuals?|persons?|people|members?|participants?|recipients?|"
+    r"applicants?|claimants?|clients?|child|children|aliens?|noncitizens?)"
+)
+_PERSON_SUBJECT_MODIFIER = (
+    r"(?:[a-z]+ed|ineligible|eligible|qualifying|resident|nonresident)"
+)
+# Atomic: "in determining x" has one reading (frame "in determining"), so a
+# failing search never retries it as frame "in" plus the words "determining x".
+_PERSON_EFFECT_OBJECT_FRAME = (
+    r"(?>(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
+    r"(?:determining|computing|calculating|assigning|counting|establishing)"
+    r"|in|from|toward|towards)"
+)
+# A word of the object's noun phrase. These exclusions only narrow the match:
+# a word that opens a clause ("if the household income exceeds ..."), a
+# conjunction (it may only join two frames, so "... and the household is
+# ineligible" never sits in the object, and each split point is unique), and
+# a copula, auxiliary or modal verb (a finite clause is no noun phrase).
+_PERSON_EFFECT_OBJECT_WORD = (
+    r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
+    r"except|because|while|whether|until|but|so|as|after|before|once|"
+    r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
+    r"must|shall|should|may|might|will|would|can|could|"
+    r"whereas|yet|thus|hence|therefore|then|however|although|though|since|"
+    r"otherwise|plus)\b)"
+    r"[A-Za-z0-9$][\w’'$-]*"
+)
+_PERSON_EFFECT_OBJECT_PHRASE = (
+    rf"{_PERSON_EFFECT_OBJECT_FRAME}(?:[ \t]+{_PERSON_EFFECT_OBJECT_WORD}){{1,10}}"
+)
+_PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN = re.compile(
+    # The sentence opens the text, follows sentence punctuation or a blank
+    # line; a wrapped line is no sentence start.
+    r"(?:\A\s*|(?<=[.;!?])\s+|\n[ \t]*\n\s*)"
+    rf"(?P<subject>(?:(?P<determiner>{_PERSON_SUBJECT_DETERMINER})[ \t]+)?"
+    rf"(?:{_PERSON_SUBJECT_MODIFIER}[ \t]+){{0,2}}"
+    rf"(?P<head>{_PERSON_SUBJECT_HEAD}))"
+    r"[ \t]+(?:are|is|(?:shall|must|may|will)[ \t]+(?:not[ \t]+)?be)[ \t]+"
+    r"(?:not[ \t]+)?(?:included|excluded|counted|disregarded)"
+    rf"(?P<object>[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE}"
+    rf"(?:,?[ \t]+(?:or|and)[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE})*)"
+    # The sentence ends at sentence punctuation, a blank line or the end of
+    # the text, never at a wrapped line.
+    r"[ \t]*(?:[.;!?](?=\s|\Z)|(?=[ \t]*\n[ \t]*\n)|(?=\s*\Z))",
+    flags=re.IGNORECASE,
+)
+
+
+# The object's phrases: a conjunction is never a word of a phrase, so each
+# one joins two frames.
+_OBJECT_PHRASE_JOINER = re.compile(r",?[ \t]+(?:or|and)[ \t]+", flags=re.IGNORECASE)
+
+
+def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of sentences whose person subject is left out of a unit object."""
+    spans: list[tuple[int, int]] = []
+    for match in _PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN.finditer(text):
+        head = match.group("head").lower()
+        plural = head in {"people", "children"} or head.endswith("s")
+        if not plural and match.group("determiner") is None:
+            continue
+        if _ANY_UNIT_NOUN_PATTERN.search(match.group("subject")):
+            continue
+        if not _ANY_UNIT_NOUN_PATTERN.search(match.group("object")):
+            continue
+        # Each frame's noun phrase names at most one unit: a second unit noun
+        # in one phrase ("the household size ... household income determines
+        # eligibility") is a second clause, not what the person is left out of.
+        if any(
+            len(_ANY_UNIT_NOUN_PATTERN.findall(phrase)) > 1
+            for phrase in _OBJECT_PHRASE_JOINER.split(match.group("object"))
+        ):
+            continue
+        spans.append(match.span("subject")[:1] + match.span()[1:])
+    return spans
+
+
+def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
+    """Whether every unit-scope reading of the text comes from such a sentence.
+
+    Each sentence of `_person_subject_unit_object_sentence_spans` is blanked
+    (distances unchanged); the text keeps its unit reading when another
+    sentence still supplies one.
+    """
+    spans = _person_subject_unit_object_sentence_spans(text)
+    if not spans:
+        return False
+    characters = list(text)
+    for start, end in spans:
+        characters[start:end] = " " * (end - start)
+    masked = "".join(characters)
+    return (
+        _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is None
+        and _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is None
+    )
+
+
+def _person_rule_unit_scope_rests_on_person_subject_sentences(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
+
+    The texts are the ones `_rule_source_scope` classifies. Only the unit
+    reading of a `Person` rule is released here, so no other entity's check
+    and no combination of several texts changes.
+    """
+    source_texts = _rule_proof_source_excerpts(rule) or (
+        [fallback_source_text] if fallback_source_text else []
+    )
+    unit_texts = [
+        text
+        for text in source_texts
+        if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_texts) and all(
+        _unit_reading_rests_on_person_subject_sentences(
+            _mask_person_resource_type_description(
+                _mask_family_expense_table_instruction(
+                    _mask_household_filing_statuses(text)
+                )
+            )
+        )
+        for text in unit_texts
+    )
+
+
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25508,6 +25726,33 @@ def _mask_family_expense_table_instruction(text: str) -> str:
         start, end = match.span("modifier")
         characters[start:end] = " " * (end - start)
     return "".join(characters)
+
+
+# In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
+# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+_NZ_FAMILY_NAME_PATTERN = re.compile(
+    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+)
+
+
+def _classify_cited_source_scope(
+    text: str, citation_path: str | None, rule: dict[str, Any]
+) -> str | None:
+    """Classify an excerpt that a rule cites, for that rule.
+
+    For a rule about a person, a New Zealand term's name states no unit. The
+    names only take a unit reading away: they never turn a text into one about
+    a person. Rules about a unit read the text as it stands.
+    """
+    scope = _classify_source_scope(text)
+    if (
+        scope == _SOURCE_SCOPE_UNIT
+        and str(rule.get("entity") or "").strip().lower() == "person"
+        and (citation_path or "").startswith("nz/")
+        and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
+    ):
+        return None
+    return scope
 
 
 def _classify_source_scope(text: str) -> str | None:
@@ -25759,7 +26004,7 @@ def _rule_proof_source_excerpts(rule: dict[str, Any]) -> list[str]:
     return [text for key, text in _rule_proof_source_contexts(rule) if key == "excerpt"]
 
 
-def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+def _rule_proof_sources(rule: dict[str, Any]) -> list[dict[str, str]]:
     metadata = rule.get("metadata")
     if not isinstance(metadata, dict):
         return []
@@ -25770,38 +26015,55 @@ def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
     if not isinstance(atoms, list):
         return []
 
-    contexts: list[tuple[str, str]] = []
+    sources: list[dict[str, str]] = []
     for atom in atoms:
         if not isinstance(atom, dict):
             continue
         source = atom.get("source")
         if not isinstance(source, dict):
             continue
-        for key in ("excerpt", "corpus_citation_path"):
-            value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                contexts.append((key, value.strip()))
-    return contexts
+        sources.append(
+            {
+                key: value.strip()
+                for key in ("excerpt", "corpus_citation_path")
+                if isinstance(value := source.get(key), str) and value.strip()
+            }
+        )
+    return sources
+
+
+def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+    return [item for source in _rule_proof_sources(rule) for item in source.items()]
+
+
+def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Return each proof excerpt with the corpus path that its atom cites."""
+    return [
+        (source["excerpt"], source.get("corpus_citation_path"))
+        for source in _rule_proof_sources(rule)
+        if "excerpt" in source
+    ]
 
 
 def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    source_texts = _rule_proof_source_excerpts(rule)
+    source_texts = _rule_proof_cited_excerpts(rule)
     if not source_texts and _rule_proof_source_contexts(rule):
         # Path-only proof citations are not rule-specific source text.
         return None
     if not source_texts and fallback_source_text:
-        source_texts = [fallback_source_text]
+        source_texts = [(fallback_source_text, None)]
 
     classifications = [
         (
             scope,
             _classify_source_unit_entity(text) if scope == _SOURCE_SCOPE_UNIT else None,
         )
-        for text in source_texts
-        if (scope := _classify_source_scope(text)) is not None
+        for text, citation_path in source_texts
+        if (scope := _classify_cited_source_scope(text, citation_path, rule))
+        is not None
     ]
     scopes = {scope for scope, _unit_entity in classifications}
     if len(scopes) != 1:
@@ -25879,6 +26141,12 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _person_rule_unit_scope_rests_on_person_subject_sentences(
+                rule, source_text
+            ):
+                # The only unit reading is the object that a person subject
+                # is left out of: a person-level effect on a unit count.
                 continue
             if source_unit_entity is not None:
                 issues.append(
@@ -37829,6 +38097,17 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     # ``onerror``. Such a directory was not audited and has no stamp here, so
     # a symlink added to it later would not change any recorded stamp.
     walk_errors: list[OSError] = []
+    # ``os.walk`` lists a directory before the loop body can stamp it, so an
+    # entry added between that listing and the stamp would be in the stamp
+    # but never checked. Stamp each directory before it is listed too (the
+    # top before the walk; a child in its parent's body, because a top-down
+    # walk lists a child only after the parent's body runs), and keep the
+    # audit only when that stamp equals the ones taken after the listing.
+    # This decides only whether the audit is kept; what it raises is the
+    # uncached audit's.
+    listed_stamps: dict[Path, _PathMutationStamp | None] = {
+        Path(checkout): _path_mutation_stamp(Path(checkout))
+    }
     for current, directory_names, file_names in os.walk(
         checkout,
         followlinks=False,
@@ -37841,6 +38120,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
                 f"{label} changed during symlink audit: {current_path}"
             )
         directory_stamps.append((current_path, current_stamp))
+        for name in directory_names:
+            listed_stamps[current_path / name] = _path_mutation_stamp(
+                current_path / name
+            )
         for name in (*directory_names, *file_names):
             candidate = current_path / name
             if candidate.is_symlink():
@@ -37854,6 +38137,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     if (
         not walk_errors
         and stable_stamps == tuple(directory_stamps)
+        and all(
+            listed_stamps.get(directory) == stamp
+            for directory, stamp in directory_stamps
+        )
         and Path(checkout).resolve() == memo_key
     ):
         memo[memo_key] = _CachedSymlinkAudit(directory_stamps=stable_stamps)
@@ -39507,7 +39794,13 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            history_notes=corpus_publisher_history_notes(
+                corpus_citation_path, self.local_corpus_release
+            ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            publisher_spans=corpus_publisher_spans(
+                corpus_citation_path, self.local_corpus_release
+            ),
             sibling_headings=functools.partial(
                 corpus_sibling_headings,
                 corpus_citation_path,

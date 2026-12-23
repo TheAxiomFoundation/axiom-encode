@@ -1,0 +1,542 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us/statute/26/643/a
+    source_sha256: 36aa9810e38ac3d761e4e63b864245feb7802c3e0058f2d827b8bc6d204c921e
+  summary: 'For purposes of this part, the term “distributable net income” means,
+    with respect to any taxable year, the taxable income of the estate or trust computed
+    with the following modifications—
+
+
+    The domestic distributable net income outputs cover estates and domestic trusts
+    with no section 642(c) amounts and no section 1202 exclusion. The other allowed
+    deductions input excludes deductions under sections 642(b), 651 and 661 as well
+    as capital losses. The section 103 interest, section 265 and 265(a)(1) disallowances,
+    section 642(c) allowance and purposes, section 894 treaty exclusions, and section
+    1202 exclusion are supplied as determined facts.
+
+
+    (7) Abusive transactions The Secretary shall prescribe such regulations as may
+    be necessary or appropriate to carry out the purposes of this part, including
+    regulations to prevent avoidance of such purposes.'
+inputs:
+- name: capital_losses_taken_into_account_in_determining_gains_paid_credited_or_required_to_be_distributed_to_beneficiaries_during_taxable_year
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: deducted_capital_losses_attributable_to_gains_from_sales_or_exchanges_of_capital_assets
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: is_estate_or_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: is_foreign_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: other_allowed_deductions_excluding_capital_losses
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: capital_losses_deducted_in_taxable_income
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: capital_gains_allocated_to_corpus
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: corpus_capital_gains_paid_credited_or_required_to_be_distributed_to_beneficiaries_during_taxable_year
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: corpus_capital_gains_for_section_642_c_purposes_not_counted_as_beneficiary_gains
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: small_business_stock_exclusion_reflected_in_gross_income_under_section_1202
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: extraordinary_and_taxable_stock_dividends_withheld_from_beneficiaries_for_good_faith_corpus_allocation
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: tax_exempt_interest_to_which_section_103_applies
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: disbursement_deductions_allocable_to_tax_exempt_interest_disallowed_by_section_265
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: gross_income_from_sources_without_the_united_states
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: disbursement_deductions_allocable_to_foreign_source_income_disallowed_by_section_265_a_1
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: united_states_source_gross_income_excluded_by_treaty_under_section_894
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: gains_from_sales_or_exchanges_of_capital_assets
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: losses_from_sales_or_exchanges_of_capital_assets
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: charitable_deduction_allowed_under_section_642_c
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: income_paid_permanently_set_aside_or_to_be_used_for_section_642_c_purposes
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: governing_instrument_has_specific_provisions_for_charitable_income_allocation
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: total_income_of_all_classes
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+- name: total_income_of_classes_included_by_foreign_trust_modifications
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+rules:
+- name: domestic_capital_losses_taken_into_account_in_determining_distributed_gains
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(3)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Losses from the sale or exchange of capital assets shall be excluded,
+            except to the extent such losses are taken into account in determining
+            the amount of gains from the sale or exchange of capital assets which
+            are paid, credited, or required to be distributed to any beneficiary during
+            the taxable year.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Paragraph (3) shall not apply to a foreign trust.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if is_foreign_trust: 0 else:\n    if capital_losses_taken_into_account_in_determining_gains_paid_credited_or_required_to_be_distributed_to_beneficiaries_during_taxable_year:\n\
+      \        deducted_capital_losses_attributable_to_gains_from_sales_or_exchanges_of_capital_assets\n\
+      \    else: 0"
+- name: domestic_capital_loss_addback
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(3)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Losses from the sale or exchange of capital assets shall be excluded,
+            except to the extent such losses are taken into account in determining
+            the amount of gains from the sale or exchange of capital assets which
+            are paid, credited, or required to be distributed to any beneficiary during
+            the taxable year.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Paragraph (3) shall not apply to a foreign trust.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if is_foreign_trust: 0 else:\n    capital_losses_deducted_in_taxable_income\n\
+      \    - domestic_capital_losses_taken_into_account_in_determining_distributed_gains"
+- name: taxable_income_without_distribution_and_personal_exemption_deductions
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(1)–(2)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: No deduction shall be taken under sections 651 and 661 (relating
+            to additional deductions).
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: No deduction shall be taken under section 642(b) (relating to deduction
+            for personal exemptions).
+      - path: versions[0].formula
+        kind: definition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: For purposes of this part, the term “distributable net income”
+            means, with respect to any taxable year, the taxable income of the estate
+            or trust computed with the following modifications—
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/61#gross_income
+          output: gross_income
+          hash: sha256:c3face49a6140d586293c601bb3b331ede9bfc7ec3a86ee394d6fa86f7e8feca
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "match is_estate_or_trust:\n    true => gross_income - other_allowed_deductions_excluding_capital_losses\
+      \ - capital_losses_deducted_in_taxable_income"
+- name: domestic_capital_gains_excluded_from_distributable_net_income
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(3)(A)–(B)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Gains from the sale or exchange of capital assets shall be excluded
+            to the extent that such gains are allocated to corpus and are not (A)
+            paid, credited, or required to be distributed to any beneficiary during
+            the taxable year, or (B) paid, permanently set aside, or to be used for
+            the purposes specified in section 642(c).
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Paragraph (3) shall not apply to a foreign trust.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if is_foreign_trust: 0 else:\n    capital_gains_allocated_to_corpus\n\
+      \    - corpus_capital_gains_paid_credited_or_required_to_be_distributed_to_beneficiaries_during_taxable_year\n\
+      \    - corpus_capital_gains_for_section_642_c_purposes_not_counted_as_beneficiary_gains"
+- name: domestic_small_business_stock_exclusion_addback
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(3), last sentence
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: The exclusion under section 1202 shall not be taken into account.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Paragraph (3) shall not apply to a foreign trust.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'if is_foreign_trust: 0 else: small_business_stock_exclusion_reflected_in_gross_income_under_section_1202'
+- name: net_tax_exempt_interest
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(5)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: There shall be included any tax-exempt interest to which section
+            103 applies, reduced by any amounts which would be deductible in respect
+            of disbursements allocable to such interest but for the provisions of
+            section 265 (relating to disallowance of certain deductions).
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'tax_exempt_interest_to_which_section_103_applies
+
+      - disbursement_deductions_allocable_to_tax_exempt_interest_disallowed_by_section_265'
+- name: foreign_trust_net_foreign_source_income_included
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(6)(A)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: In the case of a foreign trust—
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: There shall be included the amounts of gross income from sources
+            without the United States, reduced by any amounts which would be deductible
+            in respect of disbursements allocable to such income but for the provisions
+            of section 265(a)(1) (relating to disallowance of certain deductions).
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if is_foreign_trust:\n    gross_income_from_sources_without_the_united_states\n\
+      \    - disbursement_deductions_allocable_to_foreign_source_income_disallowed_by_section_265_a_1\n\
+      else: 0"
+- name: foreign_trust_united_states_source_treaty_exclusion_addback
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(6)(B)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: In the case of a foreign trust—
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: Gross income from sources within the United States shall be determined
+            without regard to section 894 (relating to income exempt under treaty).
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'if is_foreign_trust: united_states_source_gross_income_excluded_by_treaty_under_section_894
+      else: 0'
+- name: capital_losses_limited_to_capital_gains
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(6)(C)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: In the case of such a trust, there shall be included gains from
+            the sale or exchange of capital assets, reduced by losses from such sales
+            or exchanges to the extent such losses do not exceed gains from such sales
+            or exchanges.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: min(losses_from_sales_or_exchanges_of_capital_assets, gains_from_sales_or_exchanges_of_capital_assets)
+- name: foreign_trust_net_capital_gains
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(6)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: In the case of a foreign trust—
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: In the case of such a trust, there shall be included gains from
+            the sale or exchange of capital assets, reduced by losses from such sales
+            or exchanges to the extent such losses do not exceed gains from such sales
+            or exchanges.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'if is_foreign_trust: gains_from_sales_or_exchanges_of_capital_assets
+      - capital_losses_limited_to_capital_gains else: 0'
+- name: charitable_income_deemed_to_consist_of_tax_exempt_interest
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a), concluding sentences
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: If the estate or trust is allowed a deduction under section 642(c),
+            the amount of the modifications specified in paragraphs (5) and (6) shall
+            be reduced to the extent that the amount of income which is paid, permanently
+            set aside, or to be used for the purposes specified in section 642(c)
+            is deemed to consist of items specified in those paragraphs.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: For this purpose, such amount shall (in the absence of specific
+            provisions in the governing instrument) be deemed to consist of the same
+            proportion of each class of items of income of the estate or trust as
+            the total of each class bears to the total of all classes.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "match governing_instrument_has_specific_provisions_for_charitable_income_allocation:\n\
+      \    false => if charitable_deduction_allowed_under_section_642_c: (if total_income_of_all_classes\
+      \ == 0: 0 else: income_paid_permanently_set_aside_or_to_be_used_for_section_642_c_purposes\
+      \ * tax_exempt_interest_to_which_section_103_applies / total_income_of_all_classes)\
+      \ else: 0"
+- name: net_tax_exempt_interest_after_charitable_reduction
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a), concluding sentences
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: If the estate or trust is allowed a deduction under section 642(c),
+            the amount of the modifications specified in paragraphs (5) and (6) shall
+            be reduced to the extent that the amount of income which is paid, permanently
+            set aside, or to be used for the purposes specified in section 642(c)
+            is deemed to consist of items specified in those paragraphs.
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: For this purpose, such amount shall (in the absence of specific
+            provisions in the governing instrument) be deemed to consist of the same
+            proportion of each class of items of income of the estate or trust as
+            the total of each class bears to the total of all classes.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "match governing_instrument_has_specific_provisions_for_charitable_income_allocation:\n\
+      \    false => net_tax_exempt_interest - charitable_income_deemed_to_consist_of_tax_exempt_interest"
+- name: charitable_reduction_to_foreign_trust_income_modifications
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a), concluding sentences
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: In the case of a foreign trust—
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: If the estate or trust is allowed a deduction under section 642(c),
+            the amount of the modifications specified in paragraphs (5) and (6) shall
+            be reduced to the extent that the amount of income which is paid, permanently
+            set aside, or to be used for the purposes specified in section 642(c)
+            is deemed to consist of items specified in those paragraphs.
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: For this purpose, such amount shall (in the absence of specific
+            provisions in the governing instrument) be deemed to consist of the same
+            proportion of each class of items of income of the estate or trust as
+            the total of each class bears to the total of all classes.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if is_foreign_trust:\n    (match governing_instrument_has_specific_provisions_for_charitable_income_allocation:\n\
+      \        false => if charitable_deduction_allowed_under_section_642_c: (if total_income_of_all_classes\
+      \ == 0: 0 else: income_paid_permanently_set_aside_or_to_be_used_for_section_642_c_purposes\
+      \ * total_income_of_classes_included_by_foreign_trust_modifications / total_income_of_all_classes)\
+      \ else: 0)\nelse: 0"
+- name: domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: definition
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: For purposes of this part, the term “distributable net income”
+            means, with respect to any taxable year, the taxable income of the estate
+            or trust computed with the following modifications—
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "match is_foreign_trust:\n    false => taxable_income_without_distribution_and_personal_exemption_deductions\n\
+      \             - domestic_capital_gains_excluded_from_distributable_net_income\n\
+      \             + domestic_capital_loss_addback\n             + net_tax_exempt_interest"
+- name: domestic_noncharitable_distributable_net_income_for_subpart_b_without_small_business_stock_exclusion
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 643(a)(4)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/643/a
+          excerpt: For purposes only of subpart B (relating to trusts which distribute
+            current income only), there shall be excluded those items of gross income
+            constituting extraordinary dividends or taxable stock dividends which
+            the fiduciary, acting in good faith, does not pay or credit to any beneficiary
+            by reason of his determination that such dividends are allocable to corpus
+            under the terms of the governing instrument and applicable local law.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'domestic_noncharitable_distributable_net_income_without_small_business_stock_exclusion
+
+      - extraordinary_and_taxable_stock_dividends_withheld_from_beneficiaries_for_good_faith_corpus_allocation'
+imports:
+- us:statutes/26/61#gross_income
