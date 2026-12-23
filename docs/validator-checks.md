@@ -644,6 +644,20 @@ like one with an unlocated excerpt. A gate with an excerpt that is not located,
 or one that also cites text after the last item, is not read as a gate, because
 the local reading may not reach all of its items.
 
+## Counts of weeks, and names that hold "family"
+
+A text that prints a number of weeks, such as "1 week" or "26 weeks", asks a
+module to name that number. A constant of 7 or 182 days still counts as
+grounded, but naming the days alone doesn't meet the demand for a printed 26.
+"twenty-six weeks" prints 26, not 6, so 42 days have no ground there.
+
+The source scope check reads whom a rule is for from its proof excerpts. In New
+Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit"
+are names. For an excerpt whose atom cites a `nz/` path, "family" in these two
+names doesn't make the text one about a family. A household, or a family named
+elsewhere in the same excerpt, still does. The names only take that reading
+away: they never turn an excerpt into one about a person.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
