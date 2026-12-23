@@ -10979,6 +10979,7 @@ def _analyze_rulespec_payload(
         companion_issues.extend(
             _companion_test_issues(
                 principal_rules,
+                publisher_spans=publisher_spans,
                 execution_test_cases=execution_test_cases,
                 execution_evidence=execution_evidence,
                 investment_evidence=investment_evidence,
@@ -31982,6 +31983,7 @@ def _with_absorbed_obligations(issue: str, count: int) -> str:
 def _companion_test_issues(
     principal_rules: dict[str, dict[str, Any]],
     *,
+    publisher_spans: PublisherSpans | None = None,
     parameter_rules: Mapping[str, dict[str, Any]],
     principal_rule_paths: dict[str, set[tuple[str, ...]]],
     principal_formula_clause_rules: dict[SourceStructureBranch, set[str]],
@@ -32909,8 +32911,11 @@ def _companion_test_issues(
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
         )
+        list_feedback: dict[SourceStructureBranch, str] = {}
         missing_exception_branches = _unwitnessed_exception_branches(
             ordinary_exception_branches,
+            publisher_spans=publisher_spans,
+            list_feedback=list_feedback,
             certified_composition=certified_composition,
             certified_replacement=certified_replacement,
             certified_paths=certified_paths,
@@ -33358,7 +33363,10 @@ def _companion_test_issues(
                     "controlling formula selector. Each listed condition needs its "
                     "own same-period case pair differing in exactly that one input; "
                     f"missing: {missing_conditions}.{recognized_pair_feedback}"
-                    f"{row_output_feedback}",
+                    f"{row_output_feedback}"
+                    + "".join(
+                        list_feedback.get(b, "") for b in missing_exception_branches
+                    ),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
                     expected="same-period positive/blocking case pair",
@@ -47516,6 +47524,8 @@ def _unmatched_exception_branches(
 def _unwitnessed_exception_branches(
     exception_branches: Sequence[SourceStructureBranch],
     *,
+    publisher_spans: PublisherSpans | None = None,
+    list_feedback: dict[SourceStructureBranch, str] | None = None,
     certified_replacement: BoundWorksheetReplacement | None = None,
     certified_composition: BoundWorksheetComposition | None = None,
     source_text: str = "",
@@ -47695,6 +47705,24 @@ def _unwitnessed_exception_branches(
             )
         )
 
+    if (
+        missing
+        and publisher_spans
+        and publisher_spans.matches(corpus_citation_path, source_text)
+    ):
+        from .marked_list_witness import proven_openings
+
+        proven = proven_openings(
+            publisher_spans,
+            missing,
+            bare_branches,
+            principal_rules,
+            asserted_by_rule,
+            toggled_exception_selectors,
+            candidate_witnesses,
+            list_feedback if list_feedback is not None else {},
+        )
+        missing = tuple(branch for branch in missing if branch not in proven)
     return missing
 
 

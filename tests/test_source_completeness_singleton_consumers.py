@@ -77,6 +77,7 @@ EXPECTED_CONSUMERS = {
     ("local_relation_source_evidence", "expense_group_witnesses"): 1,
     ("reporting_route_evidence", "certify_reporting_routes"): 1,
     ("partnership_reporting_evidence", "certify_partnership_reporting"): 1,
+    ("marked_list_witness", "_shown_facts"): 1,
     ("measurement_role_evidence", "evidence"): 1,
     ("measurement_role_evidence", "_current_evidence"): 1,
     ("source_completeness", "_annual_source_evidence"): 1,
