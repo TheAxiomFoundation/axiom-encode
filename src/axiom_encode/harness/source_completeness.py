@@ -45768,6 +45768,24 @@ def _says_what_it_applies_to(text: str) -> bool:
     )
 
 
+# A clause that only names a form: its title, its protection marking and the
+# credit or amount that it calculates. "When completed" is about the paper. Every
+# word is listed, so any other word keeps the demand for a pair of cases.
+_FORM_CREDIT = (
+    r"(?:(?:federal|foreign|income|non-business|provincial or territorial|tax) )+"
+    r"credits?"
+)
+_FORM_PURPOSE_CLAUSE = re.compile(
+    rf"(?:CRA Form [A-Z]+\d+ (?P<year>20\d\d) (?i:{_FORM_CREDIT}) )?"
+    r"Protected [ABC] when completed "
+    rf"(?:(?i:{_FORM_CREDIT}) )?"
+    rf"Use this form to calculate the (?:{_FORM_CREDIT}|amount)(?: for (?P=year))?"
+    r"(?: (?:that )?you can deduct from (?:the income|your federal) tax"
+    r"(?: payable to the province or territory you resided in at the end of the tax "
+    r"year)?(?: for (?P=year))?)?\."
+)
+
+
 def _source_exception_branches(
     source_text: str,
     *,
@@ -45789,6 +45807,9 @@ def _source_exception_branches(
     no condition: a clause with no other condition word is left out. It stays
     when the numbered text says itself what the provision applies to, without
     such a word ("This section applies to a person who ...").
+
+    A clause that only names a form ("Protected B when completed", its title and
+    "Use this form to calculate the ... credit.") is left out too.
     """
 
     obligations: list[SourceStructureBranch] = []
@@ -45863,6 +45884,8 @@ def _source_exception_branches(
         clause_end,
         clause_text,
     ), clause_matches in matches_by_clause.items():
+        if _FORM_PURPOSE_CLAUSE.fullmatch(_collapse_text(clause_text)):
+            continue
         groups: list[list[re.Match[str]]] = []
         for match in clause_matches:
             if groups and _exception_cues_have_distinct_conditions(

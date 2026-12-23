@@ -962,6 +962,19 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+**A clause that only names a tax form.** In the protection marking "Protected B
+when completed", "when" is about the paper. The clause at the top of such a form
+asks for no pair of cases and no output when all of it is the title, the marking
+and "Use this form to calculate the ... credit." (or "the amount"). The sentence
+may add the title's year and "you can deduct from" the federal or the income tax,
+and must end with a full stop. The check knows the words of such a clause from a
+short list, wherever the clause stands. Any other word keeps the demand: "for
+residents of Ontario", "if you were married", another year, a list after a colon.
+So does a marking with no such sentence, though it states no condition. What a
+reader loses: that demand was the one finding on a module for a form whose later
+condition has no condition word. "Only residents of Ontario can claim it." in a
+sentence of its own asks for no pair, with or without a marking on the form.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
