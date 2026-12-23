@@ -3,9 +3,9 @@
 The step "Verify generated provenance" of ``targeted-signed-reencode.yml``
 runs here with its own script. Recorders stand in for the protected binaries;
 the arguments the step gives the guard are read with the CLI's own parser and
-the guard's receipt check (not the whole guard) then runs on those refs. A replacement needs its
-reviewed base commit there: at the candidate head the predecessor's bytes are
-already gone, so every valid receipt would refuse.
+the guard's receipt check (not the whole guard) then runs on those refs. A
+replacement needs its reviewed base commit there: at the candidate head the
+predecessor's bytes are already gone, so every valid receipt would refuse.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def run_step(
     )
     recorder.chmod(0o755)
     body = step(STEP)["run"]
-    for protected, count in ((PROTECTED_GUARD, 1), (PROTECTED_PYTHON, 1), (READER, 1)):
+    for protected, count in ((PROTECTED_GUARD, 1), (PROTECTED_PYTHON, 2), (READER, 1)):
         assert body.count(protected) == count, protected
     # The test reads its own attestation file instead of the protected one.
     body = (
@@ -255,7 +255,7 @@ def test_a_wrong_predecessor_digest_still_refuses(tmp_path, receipts_on, field, 
 
 
 @pytest.mark.parametrize("replacement", ["", "false"])
-def test_every_other_run_keeps_the_dispatched_ref(tmp_path, replacement):
+def test_every_other_run_keeps_the_dispatched_ref(tmp_path, receipts_on, replacement):
     case = signed(tmp_path, "v1-manual")
     completed, arguments = run_step(
         tmp_path, case, replacement=replacement, attestation=None
@@ -274,7 +274,7 @@ def test_every_other_run_keeps_the_dispatched_ref(tmp_path, replacement):
     ],
 )
 def test_a_replacement_without_its_reviewed_base_stops_the_step(
-    tmp_path, defect, message
+    tmp_path, receipts_on, defect, message
 ):
     case = signed(tmp_path, "v1-manual")
     base, head = case.base, case.candidate

@@ -4252,6 +4252,7 @@ jobs:
             if ! git -C "$RULESPEC_CHECKOUT" merge-base --is-ancestor \
               "$guard_base_ref" "$RULESPEC_REF"; then
               echo "the reviewed base is not an ancestor of the candidate" >&2
+              /opt/axiom-verification/python/bin/python -I -m axiom_encode.infra_checks record infra:verify-generated-provenance "the reviewed base is not an ancestor of the candidate" || true
               exit 1
             fi
           fi
