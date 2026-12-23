@@ -485,8 +485,12 @@ ONE_VALUE = {
     "a share of an amount": "if net_kite_income > prescribed_amount * share: "
     "net_kite_income + bonus else: net_kite_income",
     "a taper": "net_kite_income + max(0, net_kite_income - prescribed_amount * share)",
-    "a taper with brackets": "net_kite_income + max((net_kite_income - (bonus)) - "
+    "a taper with brackets": "net_kite_income + max ((net_kite_income - (bonus)) - "
     "prescribed_amount * share, 0)",
+    # The larger of two hides from which amount the comparison turns.
+    "a number": "if max(children, 2) == 4: 0 else: net_kite_income",
+    "a constant": "if max(children, 2) == limit: 0 else: net_kite_income",
+    "another amount": "if max(children, 2) == weekly_periods: 0 else: net_kite_income",
     "a sum": "if net_kite_income * weekly_periods + bonus == limit: 0 "
     "else: net_kite_income",
 }
@@ -595,13 +599,68 @@ def test_a_rule_for_something_else_can_use_an_operand(extra, expected):
     assert (LIST_CLAUSE in found(rules)) == expected
 
 
-@pytest.mark.parametrize("credit", ["prescribed_amount", "formula_amount + gifts"])
-def test_a_credit_with_one_operand_of_its_own_is_refused(credit):
+@pytest.mark.parametrize(
+    "words",
+    [
+        "calculated using the formula in subsection (2)",
+        "calculated using the formula below",
+        "calculated under subsection (2)",
+        "determined under subsection (2)",
+    ],
+)
+@pytest.mark.parametrize(
+    "credit, expected",
+    [
+        ("formula_amount", False),
+        ("prescribed_amount", True),
+        ("formula_amount - gifts", True),
+        ("formula_amount * weekly_periods / weeks_in_year", True),
+    ],
+)
+def test_a_credit_with_one_operand_of_its_own_is_refused(words, credit, expected):
+    text = TEXT.replace("calculated using the formula in subsection (2)", words)
     rules = {
         "formula_amount": amount(),
         "kite_credit": f"if person_qualifies: {credit} else: 0",
     }
-    assert LIST_CLAUSE in found(rules)
+    assert (LIST_CLAUSE in found(rules, text=text)) == expected
+
+
+def test_a_later_formula_can_use_an_operand():
+    later = (
+        "The instalment is calculated using the formula—\nkite credit ÷ weekly periods."
+    )
+    text = f"{TEXT}Instalments\n4\n{later}\n"
+    printed, listed, credit = excerpts(
+        text,
+        r"The formula is.*?52\.",
+        r"In the formula,.*?(?=:\nc\n)",
+        r"A person who.*?\.(?=\n)",
+    )
+    rules = {
+        "formula_amount": (amount(), [printed, listed]),
+        "kite_credit": (CREDIT, [credit]),
+        "instalment": (
+            "if weekly_periods > 0: kite_credit / weekly_periods else: 0",
+            [later],
+        ),
+    }
+    assert LIST_CLAUSE not in found(rules, text=text)
+
+
+def test_a_rule_for_an_item_of_the_list_is_no_second_formula():
+    printed, listed, credit = excerpts(
+        TEXT,
+        r"The formula is.*?52\.",
+        r"In the formula,.*?(?=:\nc\n)",
+        r"A person who.*?\.(?=\n)",
+    )
+    rules = {
+        "formula_amount": (amount(), [printed, listed]),
+        "income_for_credit": ("net_kite_income", [listed]),
+        "kite_credit": (CREDIT, [credit]),
+    }
+    assert LIST_CLAUSE not in found(rules)
 
 
 def test_an_amount_can_divide():

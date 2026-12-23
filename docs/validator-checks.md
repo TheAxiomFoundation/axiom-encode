@@ -417,8 +417,8 @@ The second way needs all of this:
   one answer. A rule that reads a date as an input isn't accepted.
 - No other rule works the formula out in another way. A rule must give what the
   formula prints too when it takes two operands for amounts, or takes one and is
-  the rule for the formula or for a clause that refers to it. What it reads from
-  the first rule doesn't count. So a credit that is the lesser of the result and
+  the rule for the formula or quotes words that refer to it, such as "the formula"
+  or "subsection (2)". What it reads from the first rule doesn't count. So a credit that is the lesser of the result and
   an operand isn't accepted.
 - The name of each amount holds the words of its operand, and not those of a
   longer one. The item is an input, or an import from section X. An operand that

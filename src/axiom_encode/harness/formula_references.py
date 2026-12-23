@@ -600,7 +600,7 @@ def _comparisons(formulas: str) -> list[tuple[str, str]]:
             left = _JOINT.split(match[1])[-1].strip()
             found.append((left, _JOINT.split(right[1])[0].strip()))
     # `max(0, a - b)` turns where its two arguments are the same.
-    for match in re.finditer(r"\b(?:max|min)\(", formulas):
+    for match in re.finditer(r"\b(?:max|min)\s*\(", formulas):
         depth, start, arguments = 0, match.end(), []
         for place in range(start, len(formulas)):
             sign = formulas[place]
@@ -641,6 +641,48 @@ def _rule_for(
         citation_path=citation_path,
         tries=iter(range(_TRIES)),
     )
+
+
+def _for_the_formula(
+    explained: _Explained,
+    listed: Any,
+    clauses: Mapping[Any, set[str]],
+    rules: Mapping[str, dict],
+    source_text: str,
+) -> set[str]:
+    """The rules for the formula, or for words that refer to it.
+
+    "Calculated using the formula in subsection (2)" and "determined under
+    subsection (2)" refer to it. A text with another printed formula doesn't, and
+    a rule for an item of the list is no rule for the formula.
+    """
+    labels = [
+        label[0].strip(" \t()")
+        for label in _SUBSECTION.finditer(source_text, 0, explained.clause.end)
+    ]
+    place = re.escape(labels[-1]) if labels else r"\w+"
+    names_it = re.compile(rf"\b(?:subsection|paragraph)s?\s+\(?{place}\b", re.I)
+
+    def refers(text: str) -> bool:
+        return names_it.search(text) is not None or (
+            re.search(r"\bformula\b", text) is not None
+            and not any(map(_read_formula, _AROUND_A_FORMULA.split(text)))
+        )
+
+    found = set(clauses[explained.clause])
+    for other, names in clauses.items():
+        if other is not listed and refers(other.text):
+            found |= names
+    items = " ".join(listed.text.split())
+    for name, rule in rules.items():
+        for atom in ((rule.get("metadata") or {}).get("proof") or {}).get(
+            "atoms"
+        ) or ():
+            source = atom.get("source") if isinstance(atom, dict) else None
+            text = str(source.get("excerpt")) if isinstance(source, dict) else ""
+            if " ".join(text.split())[:40] not in items and refers(text):
+                found.add(name)
+    return found
 
 
 def _works_it_out_again(
@@ -700,15 +742,7 @@ def shown(
             imports=imports,
             citation_path=citation_path,
         )
-        # The rules for the formula, and for "calculated using the formula in (2)".
-        for_formula = set().union(
-            *(
-                names
-                for other, names in clauses.items()
-                if other is explained.clause
-                or (other is not clause and re.search(r"\bformula\b", other.text))
-            )
-        )
+        for_formula = _for_the_formula(explained, clause, clauses, rules, source_text)
         for name in sorted(clauses[explained.clause]):
             rule = prepare(name)
             if _gives_the_formula(
