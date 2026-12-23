@@ -70,7 +70,8 @@ def _issues(
     [
         CITES_B_OR_C,
         "A conviction under section 2024(b) or (c) of this title disqualifies.",
-        "A conviction under section 2024(b)(1), (b)(2), or (c) disqualifies.",
+        "A conviction under section 2024(b)(1) of this title disqualifies.",
+        "A conviction under paragraph (1) of section 2024(b) disqualifies.",
         "A conviction under paragraph (1) of subsection (b) of section 2024.",
     ],
 )
@@ -118,46 +119,84 @@ def test_a_module_that_cites_the_new_paragraph_still_refuses(tmp_path):
 
 
 def test_a_letter_case_difference_still_refuses(tmp_path):
+    """On a disk that tells letter case apart, too: only ``b/I`` exists."""
+    pipeline = object.__new__(ValidatorPipeline)
+    pipeline.policy_repo_path = tmp_path
     source = "A conviction under section 2024(b)(i) of this title disqualifies."
-    assert _issues(tmp_path, source, "statutes/7/2024/b/I.yaml")
+
+    def released(existing: str) -> bool:
+        pipeline._rulespec_import_target_exists = lambda path: path == existing
+        return not pipeline._cited_paragraph_target_exists(
+            "7/2024", source_text=source, current_section="2015"
+        )
+
+    assert not released("7/2024/b/I")
+    assert released("7/2024/b/ii")
 
 
 # --- Known-bad: the citation is not exact, so the whole section is its target -
 
 
 @pytest.mark.parametrize(
-    "source",
+    "citation",
     [
         # The bare section, alone and beside an exact citation.
-        "A conviction under section 2024 of this title disqualifies.",
-        "Under section 2024(b), or otherwise under section 2024, it applies.",
-        "An offense in sections 2023 and 2024 of this title disqualifies.",
-        # A back reference to the whole section.
-        "A conviction under section 2024(b), or a fine under such section.",
-        "A conviction under section 2024(b) or subsection (e) of that section.",
-        "A conviction under section 2024(b) or subsection (e) thereof counts.",
-        # A range, an exclusion, or a list that is not read.
-        "A conviction under subsections (b) through (e) of section 2024.",
-        "A conviction under section 2024(b) through (e) disqualifies.",
-        "A conviction under section 2024(b)-(e) disqualifies.",
-        "A conviction under section 2024(b)\N{EN DASH}(e) disqualifies.",
-        "A conviction under section 2024(b) and/or (e) disqualifies.",
-        "A conviction under subsection (b) and/or (e) of section 2024.",
-        "A conviction under section 2024(b), as well as (e), disqualifies.",
-        "A conviction under section 2024 (b) of this title disqualifies.",
-        # A list marker behind the citation is not told apart from it.
-        "A conviction under section 2024(b). (1) A household is ineligible.",
+        "under section 2024 of this title",
+        "under section 2024(b), or otherwise under section 2024,",
+        "in sections 2023 and 2024 of this title",
+        "in sections 2024(b) and 2025 of this title",
+        "in 2024 and under section 2024(b)",
+        # A later list item with two readings: (2) or (b)(2).
+        "under section 2024(b)(1) or (2)",
+        "under subsection (b)(1) or (2) of section 2024",
+        "under section 2024(b)(1)(A), (D), or (E)",
+        # A range.
+        "under subsections (b) through (e) of section 2024",
+        "under section 2024(b) through (e)",
+        "under section 2024(b)-(e)",
+        "under section 2024(b)\N{EN DASH}(e)",
+        "under section 2024(b) through section 2024(e)",
+        "under section 2024(b) through 2024(e)",
+        "under section 2024(b)-2024(e)",
+        "under section 2024(b) through subsection (e)",
+        # One more item behind other words.
+        "under section 2024(b) and/or (e)",
+        "under subsection (b) and/or (e) of section 2024",
+        "under section 2024(b), as well as (e),",
+        "under section 2024(b), including (e),",
+        "under section 2024(b) (relating to fraud) or (e) (relating to forfeiture)",
+        "under section 2024(b) or subsection (e)",
+        "under section 2024(b)(1) or paragraph (2)",
+        "under section 2024(b) of this title or (e) of this title",
+        "under section 2024(b) or, for a second offense, (e)",
+        "under section 2024(b) or (e-1)",
+        "under section 2024(b) or ( e )",
+        # An exclusion.
+        "under any subsection other than subsection (b) of section 2024",
+        "under any part except under subsection (b) of section 2024",
+        "under a rule other than in section 2024(b)",
+        # A back reference to the section.
+        "under section 2024(b), or a fine under such section,",
+        "under section 2024(b) or subsection (e) of that section",
+        "under section 2024(b) or subsection (e) thereof",
+        "under section 2024(b) or either section",
+        "under section 2024(b) or its subsection (e)",
+        "under section 2024(b) or any other subsection",
+        "under section 2024(b) et seq.",
+        "under section 2024(b) or any other provision of it",
         # A neighbouring citation that may share the section.
-        "A conviction under subsection (e) or subsection (b) of section 2024.",
-        "A conviction under subsection (e), or under subsection (b), of section 2024.",
-        "A notice under subsection (e), or under subsection (b) of section 2024.",
-        # The unit of the citation is not given from the section down.
-        "A conviction under subparagraph (A) of section 2024 disqualifies.",
-        # The number is also something else.
-        "In 2024 a conviction under section 2024(b) disqualifies.",
+        "under subsection (e) or subsection (b) of section 2024",
+        "under subsection (e), or under subsection (b), of section 2024",
+        "under (A) subsection (e); or (B) in subsection (b) of section 2024",
+        "under subsec. (e) or under subsection (b) of section 2024",
+        # The unit is not given from the section down, or is spelled apart.
+        "under subparagraph (A) of section 2024",
+        "under paragraph (2) of section 2024",
+        "under section 2024 (b) of this title",
     ],
 )
-def test_a_citation_that_is_not_exact_still_refuses(tmp_path, source):
+def test_a_citation_that_is_not_exact_still_refuses(tmp_path, citation):
+    source = f"A conviction {citation} disqualifies the person."
     assert _exact_paragraph_citations_of_section("2024", source) is None
     assert _issues(tmp_path, source, "statutes/7/2024/e.yaml")
 
@@ -229,13 +268,20 @@ def test_the_same_section_sibling_check_still_refuses(tmp_path, sibling):
 
 
 @pytest.mark.parametrize(
-    "source, cited",
+    "section, source, cited",
     [
-        (CITES_B_OR_C, {("b",), ("c",)}),
-        ("under section 2024(b)(1), (2), and (c)", {("b", "1"), ("2",), ("c",)}),
-        ("paragraph (1) of section 2024(b)", {("b",)}),
-        ("sections 2023 and 2024(b)", {("b",)}),
+        ("2024", CITES_B_OR_C, {("b",), ("c",)}),
+        ("2024", "under section 2024(b), (c), and (d)", {("b",), ("c",), ("d",)}),
+        ("2024", "paid under paragraph (1) of section 2024(b)", {("b",)}),
+        ("2024", "under\nsection\n2024(b)", {("b",)}),
+        ("36B", "allowed under section 36B(b)(2)", {("b", "2")}),
+        ("1396a", "in section 1396a(a)(10)(A)(i)", {("a", "10", "A", "i")}),
+        (
+            "2024",
+            "a substance (as defined in section 802 of title 21) under section 2024(b)",
+            {("b",)},
+        ),
     ],
 )
-def test_exact_citations(source, cited):
-    assert _exact_paragraph_citations_of_section("2024", source) == cited
+def test_exact_citations(section, source, cited):
+    assert _exact_paragraph_citations_of_section(section, source) == cited
