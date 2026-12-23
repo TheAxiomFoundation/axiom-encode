@@ -1,1 +1,1 @@
-Accept the printed count for a number of weeks, and read no family unit out of "family scheme income" or "family tax credit" in New Zealand law.
+Let a module that counts in weeks meet a printed number of weeks, read "twenty-six weeks" as 26 and not 6, and read no family out of "family scheme income" or "family tax credit" for a rule about a person in New Zealand law.

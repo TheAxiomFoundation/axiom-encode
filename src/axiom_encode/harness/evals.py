@@ -297,6 +297,7 @@ from .validator_pipeline import (
     source_backed_half_up_increment_spans,
     source_backed_half_up_rounding_helper_count,
 )
+from .week_counts import read_week_counts_as_printed
 
 EvalMode = Literal["cold", "repo-augmented"]
 EvalOracleMode = Literal["none", "policyengine"]
@@ -11397,6 +11398,7 @@ def _evaluate_artifact_in_scope(
         ),
     )
     numeric_occurrence_discharges: list[dict[str, Any]] = []
+    counted_numeric_source_text = evaluation_source_text or ""
     if require_complete_source_unit:
         # Count the source numbers positionally (#1801): the source inventory
         # minus the occurrences that the numeric-recall reading removes in
@@ -11431,6 +11433,20 @@ def _evaluate_artifact_in_scope(
                 profile=numeric_profile,
             )
         )
+    # Read "26 weeks" as numeric recall reads it for this module.
+    numeric_payload = None
+    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
+        numeric_payload = yaml.safe_load(content)
+    typed_source_numeric_occurrences = read_week_counts_as_printed(
+        functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text,
+            profile=numeric_profile,
+        ),
+        payload=numeric_payload,
+        source_text=counted_numeric_source_text,
+        named_scalars=extract_named_scalar_occurrences(content),
+        named_values=(),
+    )(typed_source_numeric_occurrences)
     source_numeric_occurrences = Counter(
         occurrence.value for occurrence in typed_source_numeric_occurrences
     )

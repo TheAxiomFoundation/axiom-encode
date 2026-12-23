@@ -644,19 +644,55 @@ like one with an unlocated excerpt. A gate with an excerpt that is not located,
 or one that also cites text after the last item, is not read as a gate, because
 the local reading may not reach all of its items.
 
-## Counts of weeks, and names that hold "family"
+## Counts of weeks
 
-A text that prints a number of weeks, such as "1 week" or "26 weeks", asks a
-module to name that number. A constant of 7 or 182 days still counts as
-grounded, but naming the days alone doesn't meet the demand for a printed 26.
-"twenty-six weeks" prints 26, not 6, so 42 days have no ground there.
+The number reader turns a printed "26 weeks" into 182 days, and it also reads
+the printed 26. So numeric recall asks a module for both numbers.
+[`week_counts.py`](../src/axiom_encode/harness/week_counts.py) lets a module that
+counts in weeks meet the 182 with its 26. For that module the 182 is read as 26 in
+numeric recall, in the paired cases that a threshold needs, and in the encode
+eval's count of source numbers. For every other module nothing changes.
+
+A module shows that it counts in weeks with a constant of 26 for which all of
+this holds:
+
+- Its own name counts weeks: the first unit of time in it is `weeks`, as in
+  `maximum_weeks_paid` or `weeks_per_year`. The singular `week` is enough for a
+  constant of 1, as in `waiting_week`, but not in `visits_per_week`.
+- Its `dtype` is a count or a plain number, and its `unit`, if it has one, is
+  weeks.
+- A formula uses it, and never beside a name in another unit of time.
+  `days_paid <= maximum_weeks_paid` takes weeks for days. A rule that only passes
+  the constant on is followed. A module of constants alone needs no use of them.
+
+The module also needs as many constants as the text has places. Each "26 weeks"
+asks for one of these constants, and every other printed 26 for one more constant
+of 26. Otherwise a module could leave out "a child under 6" beside "6 weeks".
+Recall never asks for a 1, so other places that print 1 don't count.
+
+A module that names 182 as well is read in days, as before.
+
+A number of several words is one number. "twenty-six weeks" asks for 26 and 182,
+also when it is printed with a space or a typographic hyphen (U+2010, U+2011).
+
+A finding that asks for 182 also says that the text prints 26 weeks.
+
+Two limits:
+
+- Names are trusted. An input that holds days under a name without a unit isn't
+  noticed when a formula compares it with a constant in weeks.
+- Months have no such check. The number reader takes "26 months" as 26 only, so a
+  constant of 26 days meets it.
+
+## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New
-Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit"
-are names. For an excerpt whose atom cites a `nz/` path, "family" in these two
-names doesn't make the text one about a family. A household, or a family named
-elsewhere in the same excerpt, still does. The names only take that reading
-away: they never turn an excerpt into one about a person.
+Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit" are
+names. When a rule about a person cites a `nz/` path, "family" in these two names
+doesn't make the excerpt one about a family. A household, or a family named
+elsewhere in the same excerpt, still does. An excerpt that is about a unit only
+through such a name then counts as unclear, never as one about a person. Rules
+about a family, a household or a tax unit read the excerpt as it stands.
 
 ## Keys the rules engine does not read
 

@@ -10326,9 +10326,8 @@ _VEHICLE_TAX_FISCAL_POWER_TABLE_CELL_PATTERN = re.compile(
     r"\s*(?:euro|euros|eur\b|€))",
     re.IGNORECASE,
 )
-# In "twenty-six weeks" the count doesn't start at "six".
 _WEEK_DURATION_PATTERN = re.compile(
-    rf"(?<![^\W\d_][-\u2010\u2011])\b(?P<number>{_EUROPEAN_RAW_NUMBER}|"
+    rf"\b(?P<number>{_EUROPEAN_RAW_NUMBER}|"
     + "|".join(
         re.escape(phrase)
         for phrase in sorted(
@@ -10407,6 +10406,10 @@ class NumericOccurrence:
     # the module uses as a month (see ``_month_comparison_literal_values``),
     # never an unrelated literal that happens to share its value.
     requires_month_context: bool = False
+    # In how many places the text prints this value as a count of weeks. The
+    # value is in days: 182, with 2 here, for a text with two "26 weeks". Zero
+    # for every other number, a printed "182 days" among them (`week_counts`).
+    week_places: int = 0
 
     @property
     def span(self) -> tuple[int, int]:
@@ -13326,6 +13329,8 @@ def _iter_cardinal_word_number_matches(
     split_adjacent_labels: bool = True,
 ) -> list[tuple[tuple[int, int], float]]:
     """Return English cardinal number phrases such as "five hundred thousand"."""
+    # A typographic hyphen joins the words of one number as "-" does.
+    text = text.replace("\u2010", "-").replace("\u2011", "-")
     matches: list[tuple[tuple[int, int], float]] = []
     for match in _CARDINAL_NUMBER_WORD_PATTERN.finditer(text):
         phrase = match.group(0)
@@ -16652,6 +16657,7 @@ class _LegacyNumericCollector:
         is_word_number: bool = False,
         alternative_values: tuple[float, ...] = (),
         requires_month_context: bool = False,
+        week_places: int = 0,
     ) -> NumericOccurrence:
         source_span = view.source_span(
             span,
@@ -16735,6 +16741,7 @@ class _LegacyNumericCollector:
             is_word_number=is_word_number,
             alternative_values=alternative_values,
             requires_month_context=requires_month_context,
+            week_places=week_places,
         )
 
     def add_grounding(
@@ -18420,19 +18427,33 @@ def _tokenize_numeric_occurrences_from_text(
             requires_rate_context=True,
         )
 
+    # "twenty-six weeks" prints one count. The pattern alone starts at "six".
+    whole_counts = {
+        end: (start, value)
+        for (start, end), value in _iter_cardinal_word_number_matches(
+            raw_text, compound_only=True
+        )
+    }
+    week_places: Counter[float] = Counter()
     week_matches: list[tuple[tuple[int, int], float]] = []
     for match in _WEEK_DURATION_PATTERN.finditer(raw_text):
-        value = _parse_belgian_numeric_phrase(match.group("number"))
+        start, value = whole_counts.get(
+            match.end("number"),
+            (match.start(), _parse_belgian_numeric_phrase(match.group("number"))),
+        )
         if value is not None:
-            week_matches.append((match.span(), value * 7))
+            week_matches.append(((start, match.end()), value * 7))
+            week_places[value * 7] += 1
     for match in _ORDINAL_WEEK_DURATION_PATTERN.finditer(raw_text):
         normalized = re.sub(r"\s+", " ", match.group("number").strip().lower())
         value = _FRENCH_ORDINAL_PHRASE_VALUES.get(normalized)
         if value is not None:
             week_matches.append((match.span(), value * 7))
+            # An ordinal names a week. It counts none, so nothing in weeks meets
+            # a value that it gives as well.
+            week_places[value * 7] = 0
     for span, value in unique_matches(week_matches):
-        # The law prints weeks. A module may count them in days or in weeks.
-        add_both(raw_view, span, value, alternative_values=(value / 7,))
+        add_both(raw_view, span, value, week_places=week_places[value])
 
     year_matches: list[tuple[tuple[int, int], float]] = []
     for match in _YEAR_DURATION_PATTERN.finditer(raw_text):
@@ -25675,15 +25696,19 @@ _NZ_FAMILY_NAME_PATTERN = re.compile(
 )
 
 
-def _classify_cited_source_scope(text: str, citation_path: str | None) -> str | None:
-    """Classify an excerpt, reading a unit out of no New Zealand term's name.
+def _classify_cited_source_scope(
+    text: str, citation_path: str | None, rule: dict[str, Any]
+) -> str | None:
+    """Classify an excerpt that a rule cites, for that rule.
 
-    The names only take a unit reading away. They never turn a text into one
-    about a person.
+    For a rule about a person, a New Zealand term's name states no unit. The
+    names only take a unit reading away: they never turn a text into one about
+    a person. Rules about a unit read the text as it stands.
     """
     scope = _classify_source_scope(text)
     if (
         scope == _SOURCE_SCOPE_UNIT
+        and str(rule.get("entity") or "").strip().lower() == "person"
         and (citation_path or "").startswith("nz/")
         and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
     ):
@@ -25998,7 +26023,8 @@ def _rule_source_scope(
             _classify_source_unit_entity(text) if scope == _SOURCE_SCOPE_UNIT else None,
         )
         for text, citation_path in source_texts
-        if (scope := _classify_cited_source_scope(text, citation_path)) is not None
+        if (scope := _classify_cited_source_scope(text, citation_path, rule))
+        is not None
     ]
     scopes = {scope for scope, _unit_entity in classifications}
     if len(scopes) != 1:
