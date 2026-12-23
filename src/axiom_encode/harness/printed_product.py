@@ -25,7 +25,7 @@ _SIGN = re.compile(
     re.IGNORECASE,
 )
 _DIVIDES = re.compile(r"[÷/]|divided", re.IGNORECASE)
-_BRACKET = re.compile(rf"(?P<divides>(?:{_DIVIDES.pattern})(?:\s+by)?\s*)?[()]", re.I)
+_DIVIDED_BRACKET = re.compile(r"(?:[÷/]|\bdivided\s+by)\s*\(", re.IGNORECASE)
 # What stands between the words for the result and the product.
 _IS = re.compile(
     r"(?: (?:(?:is|are) equal to|is|are|be|equals)\b| ?=)"
@@ -74,9 +74,9 @@ def _printed_product(clause: str) -> _Product | None:
     from . import source_completeness as sc
 
     # Brackets change nothing in a product, unless one follows a division.
-    if any(bracket["divides"] for bracket in _BRACKET.finditer(clause)):
+    if _DIVIDED_BRACKET.search(clause):
         return None
-    text = " ".join(_BRACKET.sub(" ", clause).split()).removesuffix(".").rstrip()
+    text = " ".join(re.sub(r"[()]", " ", clause).split()).removesuffix(".").rstrip()
     head, *signed = _SIGN.split(text)
     result, *first = _IS.split(head)
     result = result[_PREFACE.match(result).end() :]

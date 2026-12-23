@@ -485,7 +485,7 @@ def test_any_other_rule_is_no_count_of_rows(change, formula):
     elif change == "no version":
         count["versions"] = []
     elif change == "no list of versions":
-        count["versions"] = None
+        count["versions"] = 5
     elif change == "a broken version":
         count["versions"].append("2")
     assert row_count_rules(payload) == set()
@@ -501,8 +501,12 @@ RULES = [
         ("half", 0.5),
         ("yearly_limit", "5000"),
         ("day_counted", "kite_flown_on_day"),
+        ("day_share", "if day_counted: 1 else: 0"),
     )
-] + [{"name": "day_of_person", "kind": "data_relation"}]
+] + [
+    {"name": "day_of_person", "kind": "data_relation"},
+    {"name": "share_by_size", "versions": [{"values": {1: 365}}]},
+]
 
 
 def is_product(clause, *formulas, **keys):
@@ -597,7 +601,8 @@ def test_the_whole_rule_must_be_the_printed_product():
         "For the purposes of sections MG 2(1)(b) and 8A to 9, the share is",
         "For the purposes of paragraph (a), clause 2, schedule 3, part 4, and rule 5, "
         "the share is",
-        "For the purposes of the Act or regulation 3 the share is",
+        "(iv) For the purposes of the Act or regulation 3, the share is",
+        "For the purposes of sections KF 9 to KF 12 the share is",
     ],
 )
 def test_the_words_before_the_product_name_its_result(opening):
@@ -611,6 +616,7 @@ def test_the_words_before_the_product_name_its_result(opening):
         "The share: @",
         "is @",
         # A sum, or a statement about something else than the product.
+        "The basic and the yearly share is @",
         "The person gets the basic share and the amount that is @",
         "The share for the year is the basic share and the amount given by: @",
         "The share may go up to the amount that is @",
@@ -678,6 +684,7 @@ def test_a_clause_that_says_more_than_a_product_is_not_read(clause):
         ("the yearly amount divided by 365, multiplied by the counted days", PLAIN),
         ("(yearly amount × counted days) ÷ 365", PLAIN),
         ("yearly amount × (counted days ÷ 365)", PLAIN),
+        ("the year's amount × days", "amount_of_year * counted_days"),
         ("the year’s full-time amount × days", "full_time_amount_of_year * days_open"),
         ("$1,250.50 times the number of days", "1250.50 * counted_days"),
         ("$ 50 multiplied by the number of children", "50 * child_count"),
@@ -698,6 +705,10 @@ def test_a_product_in_signs_or_words_is_read(product, formula):
             "yearly amount × counted days ÷ (5 × 7)",
             "yearly_amount * counted_days / 5 * 7",
         ),
+        ("yearly amount", "yearly_amount"),
+        # A factor in words is no divisor.
+        ("counted days ÷ yearly limit", "counted_days * yearly_limit"),
+        ("counted days × yearly limit", "counted_days / yearly_limit"),
         ("yearly amount x counted days ÷ 365", "counted_days / year_days"),
         ("the × counted days", "yearly_amount * counted_days"),
         ("A × counted days", "a_rate * counted_days"),
