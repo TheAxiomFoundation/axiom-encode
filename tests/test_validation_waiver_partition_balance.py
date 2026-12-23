@@ -846,10 +846,10 @@ def _run(paths, *, costs=None, workers=2, wait=None):
             {"path": path, "passed": False, "fingerprint": f"fp-{path}"}
         ]
     stderr = io.StringIO()
-    with contextlib.ExitStack() as stack:
-        stack.enter_context(
-            patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)})
-        )
+    with (
+        patch.dict(os.environ, {cli._WAIVER_AUDIT_WORKERS_ENV: str(workers)}),
+        contextlib.ExitStack() as stack,
+    ):
         stack.enter_context(
             patch.object(
                 cli, "load_rulespec_local_corpus_release", return_value=_release_stub()
@@ -1120,3 +1120,78 @@ def test_whole_audit_without_a_table_keeps_legacy_ownership_and_bytes(tmp_path):
         ]
         assert set(report["partition"]) == {"key", "index", "count", "total_paths"}
         assert "round-robin" in stderr
+
+
+def _module_with_companion(root, path, references):
+    module = root / path
+    module.parent.mkdir(parents=True, exist_ok=True)
+    module.write_text("format: rulespec/v1\n")
+    if references is None:
+        return
+    lines = [
+        "- name: case\n",
+        "  period: 2026-01\n",
+        "  input:\n",
+    ]
+    for reference in references:
+        lines.append(f"    {reference}#input.value: 1\n")
+        # A repeat of the same module counts once.
+        lines.append(f"    {reference}#input.other: 2\n")
+    module.with_name(module.stem + ".test.yaml").write_text("".join(lines))
+
+
+def test_companion_reference_costs_rank_by_distinct_referenced_modules(tmp_path):
+    root = tmp_path / "rulespec-us"
+    _module_with_companion(root, "us/a.yaml", ["us:x", "us:y"])
+    _module_with_companion(root, "us/b.yaml", ["us:x", "us:y", "us-ny:z/1"])
+    _module_with_companion(root, "us/c.yaml", None)
+    _module_with_companion(root, "us/d.yaml", ["us:x", "us:y"])
+    paths = ["us/a.yaml", "us/b.yaml", "us/c.yaml", "us/d.yaml"]
+    costs = partition.companion_reference_costs(root, reversed(paths))
+    assert costs.proxy
+    assert dict(costs.module_milliseconds) == {
+        "us/a.yaml": 3,
+        "us/b.yaml": 4,
+        "us/c.yaml": 1,
+        "us/d.yaml": 3,
+    }
+    # Ties keep path order; a module without a companion test starts last.
+    assert partition.audit_order(paths, costs) == [
+        "us/b.yaml",
+        "us/a.yaml",
+        "us/d.yaml",
+        "us/c.yaml",
+    ]
+    assert costs.sha256 == partition.companion_reference_costs(root, paths).sha256
+
+
+def test_companion_reference_costs_do_not_follow_a_symlinked_companion(tmp_path):
+    root = tmp_path / "rulespec-us"
+    _module_with_companion(root, "us/a.yaml", ["us:x"])
+    outside = tmp_path / "outside.test.yaml"
+    outside.write_text("    us:p#input.a: 1\n    us:q#input.a: 1\n")
+    (root / "us" / "b.yaml").write_text("format: rulespec/v1\n")
+    (root / "us" / "b.test.yaml").symlink_to(outside)
+    costs = partition.companion_reference_costs(root, ["us/a.yaml", "us/b.yaml"])
+    assert dict(costs.module_milliseconds) == {"us/a.yaml": 2, "us/b.yaml": 1}
+
+
+def test_a_module_without_companion_starts_after_one_reference(tmp_path):
+    root = tmp_path / "rulespec-us"
+    _module_with_companion(root, "us/a.yaml", None)
+    _module_with_companion(root, "us/b.yaml", ["us:x"])
+    costs = partition.companion_reference_costs(root, ["us/a.yaml", "us/b.yaml"])
+    assert partition.audit_order(["us/a.yaml", "us/b.yaml"], costs) == [
+        "us/b.yaml",
+        "us/a.yaml",
+    ]
+
+
+def test_companion_reference_scan_is_linear_on_long_name_runs(tmp_path):
+    root = tmp_path / "rulespec-us"
+    _module_with_companion(root, "us/a.yaml", None)
+    (root / "us" / "a.test.yaml").write_bytes(b"a" * 100_000 + b"\n us:x#input.v: 1\n")
+    started = time.monotonic()
+    costs = partition.companion_reference_costs(root, ["us/a.yaml"])
+    assert time.monotonic() - started < 2
+    assert dict(costs.module_milliseconds) == {"us/a.yaml": 2}

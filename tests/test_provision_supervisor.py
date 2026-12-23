@@ -22,6 +22,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.environment_assertions import (
+    Names,
+    environment_variable,
+    hides_environment,
+)
+
 _SPEC = importlib.util.spec_from_file_location(
     "provision_verification_supervisor",
     Path(__file__).resolve().parent.parent
@@ -32,6 +38,63 @@ provisioner = importlib.util.module_from_spec(_SPEC)
 # Register in sys.modules before exec so the module resolves itself by name.
 sys.modules[_SPEC.name] = provisioner
 _SPEC.loader.exec_module(provisioner)
+
+
+def test_workflow_commit_requires_attested_encoder(tmp_path, monkeypatch):
+    monkeypatch.setattr(provisioner, "_signing_trust_roots_payload", lambda *args: {})
+    with pytest.raises(SystemExit, match="--workflow-commit requires"):
+        provisioner.provision(
+            tmp_path / "destination",
+            tmp_path / "supervisor",
+            tmp_path / "site",
+            "apply",
+            "eval",
+            "corpus",
+            Path("/usr/bin/git"),
+            workflow_commit="f" * 40,
+        )
+
+
+@pytest.mark.parametrize("workflow_commit", [None, "f" * 40])
+def test_reviewed_pr_admission_names_the_workflow_commit(
+    tmp_path, monkeypatch, workflow_commit
+):
+    # The live run's head_sha is H; the attested encoder may be an older C.
+    monkeypatch.setattr(provisioner, "_signing_trust_roots_payload", lambda *args: {})
+    monkeypatch.setattr(provisioner, "_resolve_trusted_git", lambda git: git)
+    monkeypatch.setattr(provisioner, "_assert_sane_source_prefix", lambda *args: None)
+    exported = {}
+
+    @hides_environment
+    def export(*args, **kwargs):
+        exported["workflow_commit"] = kwargs.get("workflow_commit")
+        return "9.9.9", tmp_path
+
+    seen = []
+
+    def verify(package, selector, commit):
+        seen.append(commit)
+        raise SystemExit("stop after the admission")
+
+    monkeypatch.setattr(provisioner, "_verify_and_export_encoder_snapshot", export)
+    monkeypatch.setattr(provisioner, "_verify_reviewed_pr_selector", verify)
+    with pytest.raises(SystemExit, match="stop after the admission"):
+        provisioner.provision(
+            tmp_path / "destination",
+            tmp_path / "supervisor",
+            tmp_path / "site",
+            "apply",
+            "eval",
+            "corpus",
+            Path("/usr/bin/git"),
+            encoder_origin_repository="github.com/TheAxiomFoundation/axiom-encode",
+            encoder_commit="c" * 40,
+            encoder_git_root=tmp_path,
+            reviewed_pr_selector=tmp_path / "selector",
+            workflow_commit=workflow_commit,
+        )
+    assert exported["workflow_commit"] == workflow_commit
+    assert seen == [workflow_commit or "c" * 40]
 
 
 def test_reviewed_pr_selector_requires_attested_encoder(tmp_path, monkeypatch):
@@ -67,7 +130,7 @@ def test_reviewed_pr_uses_exported_verifier_and_binds_workflow_commit(
     selector = tmp_path / "selector.json"
     selector.write_text('{"pr":42}')
     if mismatch:
-        with pytest.raises(SystemExit, match="attested encoder commit"):
+        with pytest.raises(SystemExit, match="attested workflow commit"):
             provisioner._verify_reviewed_pr_selector(package, selector, "f" * 40)
     else:
         assert (
@@ -518,7 +581,7 @@ class TestReprovisionRuntime:
         monkeypatch.setattr(provisioner.sys, "base_prefix", str(source))
         monkeypatch.setattr(provisioner.sys, "executable", str(interpreter))
 
-        def export_snapshot(*args):
+        def export_snapshot(*args, **kwargs):
             # The real export also stages the reviewed RuleSpec records that
             # provisioning copies into the runtime prefix.
             (args[-1] / provisioner._REVIEWED_RULESPEC_REFS_EXPORT).mkdir()
@@ -643,7 +706,7 @@ class TestReprovisionRuntime:
         monkeypatch.setattr(provisioner.sys, "base_prefix", str(source))
         monkeypatch.setattr(provisioner.sys, "executable", str(interpreter))
 
-        def export_snapshot(*args):
+        def export_snapshot(*args, **kwargs):
             export = args[-1] / refs_name
             export.mkdir()
             (export / "fresh.json").write_text('{"fresh": true}\n')
@@ -1736,7 +1799,7 @@ class TestTrustedGit:
 
         pin = commit("pin")
         producer = commit("producer")
-        real_path = os.environ["PATH"]
+        real_path = environment_variable("PATH")
         monkeypatch.setenv("PATH", str(destination))
         assert shutil.which("git") == str(destination / "git")
 
@@ -1922,7 +1985,7 @@ class TestTrustedGit:
             [git, "-C", str(partial), "cat-file", "-e", object_id],
             check=False,
             capture_output=True,
-            env=no_lazy_environment,
+            env=Names(no_lazy_environment),
         )
         if missing.returncode == 0:
             pytest.skip("Git did not create a blobless partial clone")
@@ -1936,15 +1999,13 @@ class TestTrustedGit:
         )
         assert wrapped.returncode != 0
         assert {path.name for path in pack_root.iterdir()} == packs_before
-        assert (
-            subprocess.run(
-                [git, "-C", str(partial), "cat-file", "-e", object_id],
-                check=False,
-                capture_output=True,
-                env=no_lazy_environment,
-            ).returncode
-            != 0
+        still_missing = subprocess.run(
+            [git, "-C", str(partial), "cat-file", "-e", object_id],
+            check=False,
+            capture_output=True,
+            env=Names(no_lazy_environment),
         )
+        assert still_missing.returncode != 0
 
     def test_installed_wrapper_disables_replacement_objects(self, tmp_path):
         git = shutil.which("git")
@@ -2120,6 +2181,7 @@ class _FakePatchelf:
         self._current = rpath
         self.set_calls = []
 
+    @hides_environment
     def __call__(self, cmd, *args, **kwargs):
         if "--print-rpath" in cmd:
             if self._current is None:
@@ -2169,6 +2231,7 @@ class TestRelocateElfRpaths:
         runtime, _ = self._runtime_with_elf(tmp_path)
         fake = _FakePatchelf("/opt/toolcache/lib")
 
+        @hides_environment
         def stubborn(cmd, *a, **k):
             if "--set-rpath" in cmd:  # pretend the write was a no-op
                 return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -2191,7 +2254,11 @@ class TestPrintRpath:
         monkeypatch.setattr(
             provisioner.subprocess,
             "run",
-            lambda *a, **k: subprocess.CompletedProcess(a[0], 0, " /x:$ORIGIN\n", ""),
+            hides_environment(
+                lambda *a, **k: subprocess.CompletedProcess(
+                    a[0], 0, " /x:$ORIGIN\n", ""
+                )
+            ),
         )
         assert provisioner._print_rpath("patchelf", Path("obj")) == " /x:$ORIGIN"
 
@@ -2199,7 +2266,9 @@ class TestPrintRpath:
         monkeypatch.setattr(
             provisioner.subprocess,
             "run",
-            lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "err"),
+            hides_environment(
+                lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "err")
+            ),
         )
         assert provisioner._print_rpath("patchelf", Path("obj")) is None
 
@@ -2222,7 +2291,9 @@ class TestAssertSelfContained:
         monkeypatch.setattr(
             provisioner.subprocess,
             "run",
-            lambda *a, **k: subprocess.CompletedProcess(a[0], 0, "{}", ""),
+            hides_environment(
+                lambda *a, **k: subprocess.CompletedProcess(a[0], 0, "{}", "")
+            ),
         )
         monkeypatch.setattr(
             provisioner.json,
@@ -2726,6 +2797,74 @@ class TestEncoderSnapshotProvisioning:
             is not None
         )
 
+    def test_attestation_records_a_distinct_workflow_commit(self, tmp_path):
+        runtime = tmp_path / "python"
+        runtime.mkdir()
+        out = provisioner._publish_runtime_attestation(
+            runtime,
+            self.OFFICIAL,
+            "a" * 40,
+            "9.9.9",
+            "b" * 64,
+            workflow_commit="f" * 40,
+        )
+        payload = json.loads(out.read_text())
+        assert payload["axiom_encode"]["commit"] == "a" * 40
+        assert payload["workflow_commit"] == "f" * 40
+
+    def test_attestation_without_a_workflow_commit_keeps_its_shape(self, tmp_path):
+        runtime = tmp_path / "python"
+        runtime.mkdir()
+        out = provisioner._publish_runtime_attestation(
+            runtime, self.OFFICIAL, "a" * 40, "9.9.9", "b" * 64
+        )
+        assert "workflow_commit" not in json.loads(out.read_text())
+
+    def _merge_branch(self, repo: Path, branch: str, write) -> str:
+        self._git(repo, "checkout", "-q", "-b", branch)
+        write()
+        self._git(repo, "add", ".")
+        self._git(repo, "commit", "-q", "-m", f"{branch} change")
+        self._git(repo, "checkout", "-q", "-")
+        self._git(repo, "merge", "-q", "--no-ff", branch, "-m", f"Merge {branch}")
+        return self._git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    def test_export_with_a_workflow_commit_requires_the_newest_versioned(
+        self, tmp_path
+    ):
+        repo = tmp_path / "axiom-encode"
+        bump = self._init_encoder_repo(repo)
+        workflow = repo / ".github" / "workflows" / "targeted-signed-reencode.yml"
+
+        def add_workflow():
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text("name: signing\n")
+
+        versioned = self._merge_branch(repo, "workflow", add_workflow)
+        head = self._merge_branch(
+            repo,
+            "encoder",
+            lambda: (repo / "src" / "axiom_encode" / "cli.py").write_text(
+                "MARKER = 'new'\n"
+            ),
+        )
+        self._git(repo, "checkout", "-q", "--detach", versioned)
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        version, package = provisioner._verify_and_export_encoder_snapshot(
+            self.GIT, repo, versioned, self.OFFICIAL, staging, head
+        )
+        assert version == "9.9.9"
+        assert (package / "cli.py").read_text() == "MARKER = 'committed'\n"
+        # The bump is versioned too, but older than the newest versioned commit.
+        self._git(repo, "checkout", "-q", "--detach", bump)
+        older = tmp_path / "older"
+        older.mkdir()
+        with pytest.raises(SystemExit, match="encoder commit|newer versioned"):
+            provisioner._verify_and_export_encoder_snapshot(
+                self.GIT, repo, bump, self.OFFICIAL, older, head
+            )
+
     def test_publish_refuses_preplaced_inode(self, tmp_path):
         runtime = tmp_path / "python"
         runtime.mkdir()
@@ -2739,7 +2878,13 @@ class TestEncoderSnapshotProvisioning:
         runtime = tmp_path / "python"
         runtime.mkdir()
         admission = {
-            "schema": "axiom-encode/live-reviewed-pr-admission/v1",
+            "schema": "axiom-encode/live-reviewed-pr-admission/v2",
+            "admission_basis": "owner_dispatch",
+            "dispatcher": {
+                "login": "PavelMakarchuk",
+                "actor_id": 110687043,
+                "triggering_actor_id": 110687043,
+            },
             "selector": {"run_id": "123"},
         }
         out = provisioner._publish_runtime_attestation(
@@ -2787,3 +2932,232 @@ class TestEncoderSnapshotProvisioning:
         assert (
             provisioner._github_repository_identity("https://example.com/x/y") is None
         )
+
+
+class TestTrustedGitWrapperCarryReads:
+    """The guard's corpus attestation carry reads Git through the wrapper.
+
+    Under the signing supervisor every guard Git call goes through the
+    trusted wrapper. The carry reads with its own global options, so the
+    wrapper must accept exactly those reads, and nothing more, or the carry
+    cannot see its switch under the supervised runtime.
+    """
+
+    @staticmethod
+    def _checkout(tmp_path: Path) -> tuple[Path, str, str]:
+        git = shutil.which("git")
+        if git is None:
+            pytest.skip("Git is required")
+        repository = (tmp_path / "repository").resolve()
+        subprocess.run([git, "init", "--quiet", str(repository)], check=True)
+
+        def commit(message: str) -> str:
+            subprocess.run([git, "-C", str(repository), "add", "-A"], check=True)
+            subprocess.run(
+                [
+                    git,
+                    "-c",
+                    "user.name=Axiom test",
+                    "-c",
+                    "user.email=test@axiom.invalid",
+                    "-C",
+                    str(repository),
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    message,
+                ],
+                check=True,
+            )
+            return subprocess.check_output(
+                [git, "-C", str(repository), "rev-parse", "HEAD"], text=True
+            ).strip()
+
+        axiom = repository / ".axiom"
+        axiom.mkdir()
+        (axiom / "toolchain.toml").write_text('corpus_release = "a"\n')
+        base = commit("base")
+        (axiom / "toolchain.toml").write_text('corpus_release = "b"\n')
+        head = commit("head")
+        return repository, base, head
+
+    @staticmethod
+    def _wrapper_path(tmp_path: Path) -> str:
+        tools = tmp_path / "trusted-tools"
+        tools.mkdir()
+        provisioner._install_trusted_git_wrapper(
+            tools,
+            Path(sys.executable).resolve(),
+            provisioner._resolve_trusted_git(Path(shutil.which("git")).resolve()),
+        )
+        return f"{tools}{os.pathsep}{environment_variable('PATH')}"
+
+    def test_the_wrapper_carry_prefix_is_the_guard_carry_configuration(self):
+        import axiom_encode.cli as cli
+
+        assert provisioner._CARRY_GIT_CONFIG == cli._CARRY_GIT_CONFIG
+
+    def test_every_carry_read_passes_the_trusted_git_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, base, head = self._checkout(tmp_path)
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        assert cli._carry_change_paths(repository, base, head) == [
+            ".axiom/toolchain.toml"
+        ]
+        assert (
+            cli._carry_protected_blob(repository, head, ".axiom/toolchain.toml")
+            == b'corpus_release = "b"\n'
+        )
+        assert cli._carry_protected_blob(repository, head, ".axiom/absent") is None
+        assert cli._carry_tree_names(repository, head, ".axiom") == ["toolchain.toml"]
+        assert (
+            cli._carry_git(repository, "rev-parse", "--show-toplevel").strip()
+            == str(repository).encode()
+        )
+        assert (
+            cli._carry_git(repository, "rev-parse", "--verify", "HEAD^{commit}")
+            .strip()
+            .decode()
+            == head
+        )
+
+    def test_a_carry_read_from_a_relative_checkout_passes_the_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, _base, head = self._checkout(tmp_path)
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        relative = Path(repository.name)
+        assert (
+            cli._carry_protected_blob(relative, head, ".axiom/toolchain.toml")
+            == b'corpus_release = "b"\n'
+        )
+        assert cli._carry_tree_names(relative, head, ".axiom") == ["toolchain.toml"]
+
+    def test_the_carry_status_read_keeps_the_worktree_attribute_audit(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        repository, base, head = self._checkout(tmp_path)
+        (repository / ".gitattributes").write_text("* filter=carry-test\n")
+        monkeypatch.setenv("PATH", self._wrapper_path(tmp_path))
+        with pytest.raises(RuntimeError, match="refused worktree filter"):
+            cli._carry_git(
+                repository,
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--ignore-submodules=none",
+                "--untracked-files=all",
+            )
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "worktree_setting",
+            "work_tree_option",
+            "git_dir_option",
+            "extra_setting",
+            "changed_setting",
+            "reordered_settings",
+            "changed_last_setting",
+            "carry_with_a_normal_shape",
+            "show",
+            "config_write",
+            "diff_tree_options",
+            "status_options",
+            "ls_files_options",
+            "ls_tree_short_name",
+            "diff_tree_without_prefix",
+            "config_without_prefix",
+            "partial_prefix",
+        ],
+    )
+    def test_the_wrapper_refuses_any_other_use_of_the_carry_reads(self, tmp_path, case):
+        repository, base, head = self._checkout(tmp_path)
+        tools = tmp_path / "trusted-tools"
+        tools.mkdir()
+        wrapper = provisioner._install_trusted_git_wrapper(
+            tools,
+            Path(sys.executable).resolve(),
+            provisioner._resolve_trusted_git(Path(shutil.which("git")).resolve()),
+        )
+        prefix = list(provisioner._CARRY_GIT_CONFIG)
+        checkout = str(repository)
+        diff_tree = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--raw",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules=none",
+            base,
+            head,
+        ]
+        arguments = {
+            # Nothing but a carry command may follow the constant settings.
+            "worktree_setting": [
+                *prefix,
+                "-c",
+                f"core.worktree={tmp_path}",
+                *diff_tree,
+            ],
+            "work_tree_option": [*prefix, f"--work-tree={tmp_path}", *diff_tree],
+            "git_dir_option": [*prefix, f"--git-dir={tmp_path}", *diff_tree],
+            "extra_setting": [*prefix, "-c", "core.fsmonitor=true", *diff_tree],
+            "changed_setting": [
+                *prefix[:3],
+                "core.checkStat=minimal",
+                *prefix[4:],
+                *diff_tree,
+            ],
+            "reordered_settings": [*prefix[2:4], *prefix[:2], *prefix[4:], *diff_tree],
+            # A wrong value late in the prefix must not count as the prefix.
+            "changed_last_setting": [
+                *prefix[:-1],
+                f"core.hooksPath={tmp_path}",
+                *diff_tree,
+            ],
+            # With the prefix, the normal shapes of a shared command are not
+            # accepted: only the carry's own.
+            "carry_with_a_normal_shape": [*prefix, "ls-files", "-z"],
+            "show": [*prefix, "show", f"{head}:.axiom/toolchain.toml"],
+            "config_write": [*prefix, "config", "core.sparseCheckout", "true"],
+            "diff_tree_options": [*prefix, *diff_tree[:-1], "-p", head],
+            "status_options": [*prefix, "status", "--porcelain=v1", "-z"],
+            "ls_files_options": [*prefix, "ls-files", "--others", "-z", "--", ".."],
+            "ls_tree_short_name": [
+                *prefix,
+                "ls-tree",
+                "-z",
+                "-l",
+                "--full-tree",
+                "HEAD",
+                "--",
+                ".axiom/toolchain.toml",
+            ],
+            "diff_tree_without_prefix": diff_tree,
+            "config_without_prefix": [
+                "config",
+                "--bool",
+                "--default",
+                "false",
+                "core.sparseCheckout",
+            ],
+            "partial_prefix": [*provisioner._CARRY_GIT_CONFIG[:4], *diff_tree],
+        }[case]
+        result = subprocess.run(
+            [str(wrapper), "-C", checkout, *arguments],
+            capture_output=True,
+            cwd=tmp_path,
+            env={"HOME": str(tmp_path), "PATH": str(tools)},
+        )
+        assert result.returncode == 126, (case, result.stderr)
+        assert b"trusted git wrapper refused" in result.stderr

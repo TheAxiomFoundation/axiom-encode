@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import difflib
 import functools
 import hashlib
@@ -430,7 +431,22 @@ def anchored_occurrences(
     return result
 
 
+def _audit_condition_cue_scope(
+    module: Any, citation: str
+) -> contextlib.AbstractContextManager[None]:
+    # Historical baselines may predate the citation-scoped cue reader.
+    scope = getattr(module, "_condition_cue_scope", None)
+    return scope(citation) if scope is not None else contextlib.nullcontext()
+
+
 def gates(module: Any, text: str, citation: str, extractor: Any) -> dict[str, Any]:
+    with _audit_condition_cue_scope(module, citation):
+        return _collect_gates(module, text, citation, extractor)
+
+
+def _collect_gates(
+    module: Any, text: str, citation: str, extractor: Any
+) -> dict[str, Any]:
     branches = module.recognize_source_structure(text, corpus_citation_path=citation)
     shared = {
         "branches": branches,
@@ -755,6 +771,7 @@ def structural_removal_evidence(
     *,
     old_gates: Any = None,
     new_gates: Any = None,
+    citation: str = "",
 ) -> dict[str, Any]:
     """Account for old clauses split/cleaned or assigned to an authentic owner."""
     affected = [
@@ -897,14 +914,16 @@ def structural_removal_evidence(
         # Its own physical structural fragment must remain an actual condition;
         # retaining only the cue word or keeping the prose in general clauses
         # cannot certify removal of a tests obligation.
-        cues = (
-            old_gates["_condition_cues"]
-            if old_gates is not None
-            else tuple(
-                {"start": match.start(), "end": match.end()}
-                for match in current._source_exception_or_applicability_matches(text)
-            )
-        )
+        if old_gates is not None:
+            cues = old_gates["_condition_cues"]
+        else:
+            with _audit_condition_cue_scope(current, citation):
+                cues = tuple(
+                    {"start": match.start(), "end": match.end()}
+                    for match in current._source_exception_or_applicability_matches(
+                        text
+                    )
+                )
         cuts = sorted(
             {
                 removed.start,
@@ -997,7 +1016,9 @@ def structural_removal_evidence(
     }
 
 
-def compare_gates(old: Any, new: Any, text: str, outline: Any) -> dict[str, Any]:
+def compare_gates(
+    old: Any, new: Any, text: str, outline: Any, *, citation: str = ""
+) -> dict[str, Any]:
     changes = {}
 
     def key(item: Any) -> tuple[Any, ...]:
@@ -1055,6 +1076,7 @@ def compare_gates(old: Any, new: Any, text: str, outline: Any) -> dict[str, Any]
             gate,
             old_gates=old,
             new_gates=new_gates,
+            citation=citation,
         )
 
     for gate in GATES:
@@ -1149,21 +1171,22 @@ def formula_context_records(
 
 
 def missing_test_condition_cues(
-    baseline: Any, text: str, old_gates: Any, new_gates: Any
+    baseline: Any, text: str, old_gates: Any, new_gates: Any, *, citation: str = ""
 ) -> list[dict[str, Any]]:
     """Require old condition cues in the actual tests-condition gate."""
-    return [
-        {"start": match.start(), "end": match.end(), "text": match.group()}
-        for match in baseline._source_exception_or_applicability_matches(text)
-        if any(
-            branch.start <= match.start() and match.end() <= branch.end
-            for branch in old_gates["tests_conditions"]
-        )
-        and not any(
-            branch.start <= match.start() and match.end() <= branch.end
-            for branch in new_gates["tests_conditions"]
-        )
-    ]
+    with _audit_condition_cue_scope(baseline, citation):
+        return [
+            {"start": match.start(), "end": match.end(), "text": match.group()}
+            for match in baseline._source_exception_or_applicability_matches(text)
+            if any(
+                branch.start <= match.start() and match.end() <= branch.end
+                for branch in old_gates["tests_conditions"]
+            )
+            and not any(
+                branch.start <= match.start() and match.end() <= branch.end
+                for branch in new_gates["tests_conditions"]
+            )
+        ]
 
 
 def candidate_paths(
@@ -2291,13 +2314,13 @@ def analyze_row(
                     extractor,
                 )
             )
-    gate_changes = compare_gates(old_gates, new_gates, text, outline)
+    gate_changes = compare_gates(old_gates, new_gates, text, outline, citation=citation)
     old_values = {item["value"] for item in old_numbers.values()}
     new_values = {item["value"] for item in new_numbers.values()}
     # A former condition may split or acquire a real branch owner, but its cue
     # must still belong to the actual tests-condition obligation inventory.
     lost_condition_cues = missing_test_condition_cues(
-        baseline, text, old_gates, new_gates
+        baseline, text, old_gates, new_gates, citation=citation
     )
     return {
         "citation": citation,

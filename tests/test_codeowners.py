@@ -1,10 +1,12 @@
 """Pin code-owner review of everything under ``.github/``.
 
-``main`` requires a code-owner review, with no administrator bypass, but
-requires no other approval. A file that ``CODEOWNERS`` does not match
-therefore needs no review at all. A workflow file names its own environment,
-and an environment's branch rule limits the ref, not the workflow, so an
-unowned workflow file can select a key-bearing environment and read its key
+While branch protection on ``main`` has "Require review from Code Owners" on,
+a file that ``CODEOWNERS`` does not match needs no review at all. That setting
+has been off since December 2026 (checked 2026-12-11), so no review is enforced
+now; this test keeps the ownership complete for the time the setting is on
+again. A workflow file names its own environment, and an environment's branch
+rule limits the ref, not the workflow, so an unowned workflow file can select
+a key-bearing environment and read its key
 (``docs/merge-guard-key-protection.md``, R3 "Present exposure" and section 4,
 "Complement").
 
@@ -14,11 +16,11 @@ workflow (new, replaced or changed), any future composite action and
 true.
 
 It is a tripwire, not the control. The control is branch protection plus
-``CODEOWNERS``; a pull request can edit this test, but only together with a
-``CODEOWNERS`` change that itself needs a code owner. It checks the file, not
-the repository settings: the code-owner requirement, "Require approval of the
-most recent reviewable push" and environment reviewers are admin steps
-(section 5 of the proposal).
+``CODEOWNERS``; while the setting is on, a pull request can edit this test,
+but only together with a ``CODEOWNERS`` change that itself needs a code owner.
+It checks the file, not the repository settings: the code-owner requirement,
+"Require approval of the most recent reviewable push" and environment
+reviewers are admin steps (section 5 of the proposal).
 
 The matcher reads only the pattern forms this ``CODEOWNERS`` uses: a path
 anchored at the repository root, with no wildcard, that names a file or (with
@@ -68,6 +70,9 @@ REQUIRED_ENTRIES = (
     "/src/axiom_encode/content_merge_guard.py",
     "/src/axiom_encode/applied_manifest_v6.py",
     "/src/axiom_encode/cli.py",
+    "/src/axiom_encode/reviewed_replacement_pin_cascade.py",
+    "/tests/test_reviewed_replacement_pin_cascade.py",
+    "/tests/test_reviewed_replacement_pin_cascade_promotion.py",
     "/scripts/prepare_reviewed_pr_promotion.py",
     "/tests/test_reviewed_pr_admission.py",
     "/tests/test_content_merge_guard.py",
@@ -79,8 +84,13 @@ REQUIRED_ENTRIES = (
     "/cmd/axiom-encode-apply-signer/",
     "/cmd/axiom-encode-signing-supervisor/",
     "/scripts/provision_verification_supervisor.py",
+    "/src/axiom_encode/entrypoint.py",
+    "/src/axiom_encode/runtime_attestation.py",
+    "/src/axiom_encode/signing_cli.py",
+    "/src/axiom_encode/engine_binding.py",
     "/src/axiom_encode/signing_broker.py",
     "/src/axiom_encode/_trusted_signing_bootstrap.py",
+    "/tests/test_signing_cli_isolation.py",
     "/go.mod",
     "/go.sum",
     "/scripts/prepare_signed_backfill.py",
@@ -296,7 +306,7 @@ def test_every_entry_names_an_existing_path(tmp_path):
 def test_the_required_entries_are_present_with_both_owners():
     rules, problems = parse(_text())
     assert problems == []
-    assert len(REQUIRED_ENTRIES) == len(set(REQUIRED_ENTRIES)) == 37
+    assert len(REQUIRED_ENTRIES) == len(set(REQUIRED_ENTRIES)) == 45
     assert required_entry_problems(rules) == []
     kept = [rule for rule in rules if rule[1] != REQUIRED_ENTRIES[0]]
     assert required_entry_problems(kept) != []

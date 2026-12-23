@@ -25,7 +25,16 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import AbstractSet, Any, Literal, TypeVar
 
+from axiom_encode import validation_waiver_read_trace as _waiver_read_trace
 from axiom_encode.bare_structure import bare_outline, slice_bare_path
+from axiom_encode.cfr_block_outline import (
+    CfrBlockSliceRefusal,
+    CfrNoBlockReading,
+    cfr_block_outline,
+    cfr_section_note_start,
+    check_old_walk_slice,
+    slice_cfr_block_path,
+)
 from axiom_encode.corpus_materialize import (
     CorpusMaterializationError,
     corpus_uses_lock_files,
@@ -2445,6 +2454,42 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
             raise CorpusSourceSliceError(
                 f"Cannot establish legal hierarchy depth for parent {resolved_path!r}"
             )
+        old_walk_section_body: str | None = None
+        if not ancestor_fragments and resolved_parts[1] == "regulation":
+            try:
+                block_outline = cfr_block_outline(text)
+            except CfrNoBlockReading as exc:
+                if _sha256_text(text) not in _OLD_WALK_CONFIRMED_CFR_SECTION_SHA256:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
+                block_outline = None
+                old_walk_section_body = text
+            except CfrBlockSliceRefusal as exc:
+                raise CorpusSourceSliceError(
+                    f"Could not isolate {requested_path!r} from active "
+                    f"parent {resolved_path!r}; {exc}"
+                ) from exc
+            if block_outline is None:
+                # The older walk runs only on the bodies listed below, never
+                # sees the trailing section notes, and its span must pass the
+                # block rules (check_old_walk_slice) before it is returned.
+                note_start = cfr_section_note_start(text)
+                if note_start is not None:
+                    text = text[:note_start]
+            else:
+                # A section body in the eCFR block layout has a complete
+                # reading; its verdict is final, never a fallback guess.
+                try:
+                    return slice_cfr_block_path(
+                        text, hierarchical_fragments, outline=block_outline
+                    )
+                except CfrBlockSliceRefusal as exc:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
         parser_ancestor_options = _legal_ancestor_parse_options(
             text,
             ancestor_fragments,
@@ -2484,14 +2529,17 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
                     f"Ambiguous retained parent-marker representation for "
                     f"{requested_path!r}"
                 )
+            if old_walk_section_body is not None:
+                try:
+                    check_old_walk_slice(old_walk_section_body, successful_slice)
+                except CfrBlockSliceRefusal as exc:
+                    raise CorpusSourceSliceError(
+                        f"Could not isolate {requested_path!r} from active "
+                        f"parent {resolved_path!r}; {exc}"
+                    ) from exc
             return successful_slice
         if errors:
             raise errors[0]
-        pinned_slice = _pinned_cfr_273_11_c_slice(
-            text, requested_path=requested_path, resolved_path=resolved_path
-        )
-        if pinned_slice is not None:
-            return pinned_slice
         missing = "/".join(fragments)
         raise CorpusSourceSliceError(
             f"Could not isolate {requested_path!r} from active parent "
@@ -2518,44 +2566,15 @@ def _slice_parent_body(text: str, *, requested_path: str, resolved_path: str) ->
     return sliced.strip()
 
 
-_PINNED_CFR_273_11_PARENT_SHA256 = (
-    "6808e0468eac7a775882c2abf9218c810347ba9edcddaa5c0c58dc694fe3dbce"
+# eCFR section bodies in the block layout that have no complete block reading
+# (printed defects beyond what the block walk admits) but on which every slice
+# of the older walk was checked against the publisher-confirmed eCFR paragraph
+# spans: 7 CFR 273.8 in release us-rulespec-2026-10-29-ecfr-section-text (46
+# of its 98 eCFR paragraph ids slice and equal the publisher span; 52 refuse).
+# Any other such body refuses instead of falling back to the older walk.
+_OLD_WALK_CONFIRMED_CFR_SECTION_SHA256 = frozenset(
+    {"c56b9dc05eb4a908259ef34f52313a71690d76e9b822519ef8e55beae9252c3e"}
 )
-
-
-def _pinned_cfr_273_11_c_slice(
-    text: str, *, requested_path: str, resolved_path: str
-) -> str | None:
-    """Recover one independently checked parent span without generalizing ambiguity."""
-
-    if (
-        requested_path != "us/regulation/7/273/11/c"
-        or resolved_path != "us/regulation/7/273/11"
-        or hashlib.sha256(text.encode("utf-8")).hexdigest()
-        != _PINNED_CFR_273_11_PARENT_SHA256
-    ):
-        return None
-    c_heading = re.compile(
-        r"(?m)^\(c\) Treatment of income and resources of certain "
-        r"nonhousehold members\."
-    )
-    d_heading = re.compile(
-        r"(?m)^\(d\) Treatment of income and resources of other "
-        r"nonhousehold members\."
-    )
-    c_matches = tuple(c_heading.finditer(text))
-    d_matches = tuple(d_heading.finditer(text))
-    if len(c_matches) != 1 or len(d_matches) != 1:
-        raise CorpusSourceSliceError(
-            "Pinned 7 CFR 273.11(c) source has ambiguous structural boundaries"
-        )
-    start = c_matches[0].start()
-    end = d_matches[0].start()
-    if not 0 < start < end < len(text):
-        raise CorpusSourceSliceError(
-            "Pinned 7 CFR 273.11(c) source has invalid structural order"
-        )
-    return text[start:end].strip()
 
 
 def _us_legal_hierarchy_fragments(
@@ -2786,6 +2805,7 @@ def _slice_us_legal_hierarchy(
     target_ordinal: int | None = None
     rejected_target_seen = False
     ambiguous_unassigned_before_target = False
+    recovered_letter = False
     provisional_levels: set[int] = set()
     ambiguous_deep_advancing_level: int | None = None
     last_structural_end: int | None = None
@@ -2897,7 +2917,18 @@ def _slice_us_legal_hierarchy(
                         "Malformed duplicate or backward legal marker sequence"
                     )
             continue
-        level, kind, ordinal = assigned
+        successor = None
+        if document_class == "statute" and directly_structural and has_strong_boundary:
+            successor = _statute_letter_successor(
+                first_scope,
+                marker_matches,
+                marker_index,
+                stack,
+                assigned,
+                delimiter_enclosed_starts,
+                evidence_budget,
+            )
+        level, kind, ordinal = successor or assigned
         potential_ambiguous_advancing = (
             target_start is not None
             and target_level is not None
@@ -2933,6 +2964,19 @@ def _slice_us_legal_hierarchy(
             delimiter_enclosed_starts=delimiter_enclosed_starts,
         )
         if not marker_is_structural:
+            if (
+                recovered_letter
+                and target_level is not None
+                and level <= target_level
+                and has_strong_boundary
+                and not directly_structural
+                and match.start("marker") not in delimiter_enclosed_starts
+            ):
+                # A closing prose parenthesis can veto a line-start sibling.
+                # Keep explicit references rejected by the later cue check.
+                raise CorpusSourceSliceError(
+                    "Uncertain ending marker after statute letter recovery"
+                )
             if candidate_path == fragments and (
                 (directly_structural and has_strong_boundary) or has_preceding_heading
             ):
@@ -2951,6 +2995,25 @@ def _slice_us_legal_hierarchy(
                 stack.append((kind, token, ordinal))
                 provisional_levels.add(level)
             continue
+        if successor is not None and target_start is None:
+            recovered_letter = True
+        if (
+            document_class == "statute"
+            and token in {"i", "I"}
+            and target_level is not None
+            and level <= target_level
+            and (
+                ordinal > stack[level][2] + 1
+                or not has_strong_boundary
+                or not first_scope[last_structural_end : match.start("marker")].strip()
+            )
+        ):
+            # An (i) that skips letters, sits mid-line or directly follows
+            # another marker is more likely the first item of a Roman list
+            # than the letter after (h). Ending here would drop that list.
+            raise CorpusSourceSliceError(
+                "Statute paragraph would end at a marker that may start a Roman list"
+            )
         stack = stack[:level]
         provisional_levels = {
             provisional_level
@@ -3019,6 +3082,10 @@ def _slice_us_legal_hierarchy(
             raise CorpusSourceSliceError(
                 "Ambiguous advancing legal marker below provisional scope"
             )
+        if recovered_letter:
+            # Only an unbounded slice needs proof that open prose did not
+            # hide its ending. A later malformed paragraph is irrelevant.
+            _delimiter_enclosed_marker_starts(first_scope, (), check_end=True)
         return first_scope[target_start:]
     return None
 
@@ -3068,6 +3135,58 @@ def _marker_begins_roman_sequence(
         next_match.start("marker"),
         delimiter_enclosed_starts=delimiter_enclosed_starts,
     )
+
+
+def _statute_letter_successor(
+    text: str,
+    matches: tuple[re.Match[str], ...],
+    index: int,
+    stack: list[tuple[str, str, int]],
+    assigned: tuple[int, str, int],
+    delimiter_enclosed_starts: AbstractSet[int],
+    evidence_budget: _HierarchyEvidenceBudget,
+) -> tuple[int, str, int] | None:
+    """Prefer the next letter only when neither neighbor supports a Roman run."""
+
+    level, kind, ordinal = assigned
+    token = matches[index].group("token")
+    if (
+        len(token) != 1
+        or kind not in {"lower_roman", "upper_roman"}
+        or level == len(stack)
+        or ordinal == stack[level][2] + 1
+    ):
+        return None
+    alpha_kind = "lower_alpha" if kind == "lower_roman" else "upper_alpha"
+    alpha_ordinal = dict(_legal_marker_kind_ordinals(token))[alpha_kind]
+    for ancestor in range(level - 1, -1, -1):
+        parent_kind, _, previous = stack[ancestor]
+        if parent_kind != alpha_kind or alpha_ordinal != previous + 1:
+            continue
+        # A skipped (v) followed by (vi) is still Roman. Ignore inline and
+        # wrapped references, but count a line-start (vi) after closed prose.
+        for later in range(index + 1, len(matches)):
+            evidence_budget.consume()
+            match = matches[later]
+            start = match.start("marker")
+            if (
+                start in delimiter_enclosed_starts
+                or not _parenthetical_marker_has_strong_boundary(text, start)
+            ):
+                continue
+            if not _parenthetical_marker_has_paragraph_boundary(
+                text, start
+            ) and _marker_follows_explicit_reference_cue(
+                text, start, context_start=matches[index].end("marker")
+            ):
+                continue
+            ordinals = dict(_legal_marker_kind_ordinals(match.group("token")))
+            if ordinals.get(kind) == ordinal + 1:
+                return None
+            if ordinals:
+                break
+        return ancestor, alpha_kind, alpha_ordinal
+    return None
 
 
 def _assign_legal_marker_level(
@@ -3743,6 +3862,27 @@ def _has_following_structural_sibling(
             ):
                 return False
             continue
+        if (
+            document_class == "statute"
+            and directly_structural
+            and _parenthetical_marker_has_strong_boundary(
+                text, later_match.start("marker")
+            )
+        ):
+            # Inline evidence cannot cross the same letter boundary that
+            # ends a slice in the main walk.
+            later_assigned = (
+                _statute_letter_successor(
+                    text,
+                    marker_matches,
+                    later_index,
+                    scan_stack,
+                    later_assigned,
+                    delimiter_enclosed_starts,
+                    evidence_budget,
+                )
+                or later_assigned
+            )
         later_level, later_kind, later_ordinal = later_assigned
         if later_level > assigned_level:
             if has_provisional_evidence:
@@ -4088,6 +4228,8 @@ def _parenthetical_marker_is_structural(
 def _delimiter_enclosed_marker_starts(
     text: str,
     marker_starts: Iterable[int],
+    *,
+    check_end: bool = False,
 ) -> frozenset[int]:
     """Replay delimiter state once and identify enclosed marker offsets.
 
@@ -4095,7 +4237,8 @@ def _delimiter_enclosed_marker_starts(
     parent provision. Replaying from byte zero for each marker would be
     quadratic, while a fixed look-behind window forgets long quotations. This
     single forward pass retains balanced quote/bracket state with bounded
-    memory and records only the supplied marker positions.
+    memory and records only the supplied marker positions. With check_end,
+    also require the delimiters to balance through the end of the text.
     """
 
     starts_list: list[int] = []
@@ -4118,9 +4261,9 @@ def _delimiter_enclosed_marker_starts(
             starts_list.append(marker_start)
         previous_start = marker_start
     starts = tuple(starts_list)
-    if not starts:
+    if not starts and not check_end:
         return frozenset()
-    if starts[0] < 0 or starts[-1] >= len(text):
+    if starts and (starts[0] < 0 or starts[-1] >= len(text)):
         raise CorpusSourceSliceError("Marker offset is outside corpus source text")
 
     # Each frame is ``(opening token, closing token, opening offset,
@@ -4359,7 +4502,7 @@ def _delimiter_enclosed_marker_starts(
             if (malformed_delimiters or delimiter_stack) and not editorial_bracket_only:
                 enclosed.add(index)
             marker_index += 1
-        if marker_index >= len(starts) and index >= starts[-1]:
+        if not check_end and marker_index >= len(starts) and index >= starts[-1]:
             break
 
         following = text[index + 1] if index + 1 < len(text) else ""
@@ -4526,6 +4669,10 @@ def _delimiter_enclosed_marker_starts(
 
         index += 1
 
+    if check_end and (delimiter_stack or malformed_delimiters):
+        raise CorpusSourceSliceError(
+            "Unbalanced delimiters after statute letter recovery"
+        )
     return frozenset(enclosed)
 
 
@@ -4817,20 +4964,23 @@ def read_bounded_regular_file(
     descriptors: list[int] = []
     file_descriptor: int | None = None
     try:
-        parent_descriptor = os.open(raw_root, base_flags | directory)
-        descriptors.append(parent_descriptor)
-        for part in relative.parts[:-1]:
-            parent_descriptor = os.open(
-                part,
-                base_flags | directory,
+        # Each open below names one component only. A waiver audit's read
+        # trace records the whole path instead, and not the components.
+        with _waiver_read_trace.descriptor_read(raw_candidate):
+            parent_descriptor = os.open(raw_root, base_flags | directory)
+            descriptors.append(parent_descriptor)
+            for part in relative.parts[:-1]:
+                parent_descriptor = os.open(
+                    part,
+                    base_flags | directory,
+                    dir_fd=parent_descriptor,
+                )
+                descriptors.append(parent_descriptor)
+            file_descriptor = os.open(
+                relative.parts[-1],
+                base_flags | nonblocking,
                 dir_fd=parent_descriptor,
             )
-            descriptors.append(parent_descriptor)
-        file_descriptor = os.open(
-            relative.parts[-1],
-            base_flags | nonblocking,
-            dir_fd=parent_descriptor,
-        )
         file_stat = os.fstat(file_descriptor)
         if not stat.S_ISREG(file_stat.st_mode):
             raise UnsafeCorpusPathError(f"{label} is not a regular file: {candidate}")

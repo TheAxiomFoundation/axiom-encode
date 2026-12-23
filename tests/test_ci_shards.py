@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 
 from tests import ci_shards
 from tests import conftest as tests_conftest
+from tests.environment_assertions import Names, environment_variable
 
 Collected = ci_shards.Collected
 ROOT = Path(__file__).resolve().parents[1]
@@ -746,7 +747,7 @@ def _run(tmp_path: Path, shard: str | None, *options: str, ask: str | None = Non
             str(tests),
         ],
         cwd=ROOT,
-        env=environment,
+        env=Names(environment),
         capture_output=True,
         text=True,
         check=False,
@@ -943,6 +944,20 @@ _GATE_NAME = "test (3.13)"
 # The conditions on ci.yml's jobs (tests/test_workflow_toolchain_pins.py pins them too).
 _FULL_RUN = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 _DRAFT_RUN = "github.event_name == 'pull_request' && github.event.pull_request.draft"
+# The suite jobs (test shards, real-engine, locked builds) run on a full run,
+# except on a pull request that bump-proof proved to be exactly a version bump.
+_PROVEN_BUMP = (
+    "needs.bump-proof.result == 'success' && needs.bump-proof.outputs.short == 'true'"
+)
+_SUITE_RUN = f"${{{{ !cancelled() && ({_FULL_RUN}) && !({_PROVEN_BUMP}) }}}}"
+# bump-proof runs only on a ready pull request of the bump App from this
+# repository on a bump branch; the proof, not this condition, decides.
+_BUMP_PROOF_RUN = (
+    "github.event_name == 'pull_request' && !github.event.pull_request.draft "
+    "&& github.event.pull_request.user.login == 'axiom-encoder-version-bump[bot]' "
+    "&& github.event.pull_request.head.repo.full_name == github.repository "
+    "&& startsWith(github.head_ref, 'automation/encoder-version-')"
+)
 _DRAFT_MESSAGE = (
     "draft PR: the full suite runs when the PR is marked ready "
     "(or dispatch CI on the branch: gh workflow run CI --ref <branch>)"
@@ -994,6 +1009,7 @@ def test_workflow_runs_every_shard_and_reports_each():
     }
     assert job.keys() == {
         "name",
+        "needs",
         "if",
         "runs-on",
         "concurrency",
@@ -1001,7 +1017,8 @@ def test_workflow_runs_every_shard_and_reports_each():
         "outputs",
         "steps",
     }
-    assert job["if"] == _FULL_RUN
+    assert job["needs"] == ["bump-proof"]
+    assert job["if"] == _SUITE_RUN
     assert run_tests == {
         "name": "Run tests",
         "id": "tests",
@@ -1050,7 +1067,7 @@ def test_required_check_is_the_gate_over_all_shards():
     # real-engine and locked-builds too, so a passing gate means both passed in
     # its run. locked-builds (scripts/check_locked_builds.py) is one result for
     # both of its Python legs.
-    assert gate["needs"] == ["test", "real-engine", "locked-builds"]
+    assert gate["needs"] == ["bump-proof", "test", "real-engine", "locked-builds"]
     locked_builds = CI["jobs"]["locked-builds"]
     assert _rendered_names("locked-builds", locked_builds) == {
         "locked builds (3.13)",
@@ -1071,6 +1088,8 @@ def test_required_check_is_the_gate_over_all_shards():
         "SHARDS_RESULT": "${{ needs.test.result }}",
         "REAL_ENGINE_RESULT": "${{ needs.real-engine.result }}",
         "LOCKED_BUILDS_RESULT": "${{ needs.locked-builds.result }}",
+        "BUMP_PROOF_RESULT": "${{ needs.bump-proof.result }}",
+        "BUMP_PROOF_SHORT": "${{ needs.bump-proof.outputs.short }}",
         "DRAFT_PULL_REQUEST": f"${{{{ {_DRAFT_RUN} }}}}",
         **{
             f"SHARD_{shard}": f"${{{{ needs.test.outputs.shard_{shard} }}}}"
@@ -1080,6 +1099,16 @@ def test_required_check_is_the_gate_over_all_shards():
     arguments = " ".join(f'"$SHARD_{shard}"' for shard in shards)
     # DRAFT_PULL_REQUEST only adds a message: the gate fails either way.
     assert " ".join(check["run"].replace("\\\n", " ").split()) == (
+        "# A proven version bump pull request: the suite jobs must all have "
+        "# skipped, and the merge queue runs them on the tree that lands. "
+        'if [ "$BUMP_PROOF_RESULT" = "success" ] && [ "$BUMP_PROOF_SHORT" = "true" ]; then '
+        'if [ "$SHARDS_RESULT" = "skipped" ] && [ "$REAL_ENGINE_RESULT" = "skipped" ] '
+        '&& [ "$LOCKED_BUILDS_RESULT" = "skipped" ]; then '
+        'echo "::notice::version bump pull request proven; the merge queue runs the full suite" '
+        "exit 0 fi "
+        'echo "error: a proven bump pull request ran suite jobs '
+        "('$SHARDS_RESULT', '$REAL_ENGINE_RESULT', '$LOCKED_BUILDS_RESULT')\" >&2 "
+        "exit 1 fi "
         'if [ "$SHARDS_RESULT" != "success" ] || '
         '[ "$REAL_ENGINE_RESULT" != "success" ] || '
         '[ "$LOCKED_BUILDS_RESULT" != "success" ]; then '
@@ -1121,6 +1150,7 @@ def test_concurrency_groups_sit_on_the_jobs_that_do_the_work():
             "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
         }
         for key, group in {
+            "bump-proof": "bump-proof",
             "test": f"test-{legs}",
             "real-engine": "real-engine",
             "locked-builds": "locked-builds-${{ matrix.python-version }}",
@@ -1132,6 +1162,18 @@ def test_concurrency_groups_sit_on_the_jobs_that_do_the_work():
 
 
 # --- draft pull requests run a light CI and cannot pass the gate --------------------
+
+# What the expressions below read besides the event, with the values of a run in
+# which bump-proof skipped (every run but a bump pull request's).
+_NO_BUMP_PROOF = {
+    "needs.bump-proof.result": "skipped",
+    "needs.bump-proof.outputs.short": "",
+    "cancelled": False,
+    "github.event.pull_request.user.login": None,
+    "github.event.pull_request.head.repo.full_name": None,
+    "github.repository": "TheAxiomFoundation/axiom-encode",
+    "github.head_ref": "",
+}
 
 # Events a run of ci.yml can come from, as the expressions below see them.
 _EVENTS = {
@@ -1160,20 +1202,51 @@ _EVENTS = {
 
 
 def _evaluate(expression: str, context: dict) -> object:
-    """A GitHub expression made of ``==``, ``!=``, ``!``, ``&&``, ``||``, context
-    names and string literals, evaluated as GitHub does for these operators."""
-    tokens = re.findall(r"'[^']*'|[A-Za-z_][\w.]*|==|!=|&&|\|\||!|\S", expression)
+    """A GitHub expression made of ``==``, ``!=``, ``!``, ``&&``, ``||``,
+    parentheses, ``cancelled()``, ``startsWith(a, b)``, context names and string
+    literals, optionally inside ``${{ }}``, evaluated as GitHub does for these
+    operators (a missing context value is null; ``==``, ``!=`` and
+    ``startsWith`` ignore case, so every string is compared in lower case)."""
+    expression = expression.strip()
+    if expression.startswith("${{") and expression.endswith("}}"):
+        expression = expression[3:-2]
+    context = {
+        name: value.lower() if isinstance(value, str) else value
+        for name, value in {**_NO_BUMP_PROOF, **context}.items()
+    }
+    tokens = re.findall(
+        r"'[^']*'|cancelled\(\)|[A-Za-z_][\w.\-]*[\w]|==|!=|&&|\|\||!|\S", expression
+    )
     python = []
     for token in tokens:
-        if token in context:
+        if token == "cancelled()":
+            python.append("context['cancelled']")
+        elif token == "startsWith":
+            python.append("starts_with")
+        elif token in context:
             python.append(f"context[{token!r}]")
         elif token.startswith("'"):
-            python.append(repr(token[1:-1]))
+            python.append(repr(token[1:-1].lower()))
         else:
             python.append(
-                {"&&": "and", "||": "or", "!": "not", "==": "==", "!=": "!="}[token]
+                {
+                    "&&": "and",
+                    "||": "or",
+                    "!": "not",
+                    "==": "==",
+                    "!=": "!=",
+                    "(": "(",
+                    ")": ")",
+                    ",": ",",
+                }[token]
             )
-    return eval(" ".join(python), {"context": context})  # noqa: S307 - pinned expressions
+
+    def starts_with(value, prefix):
+        return str(value or "").lower().startswith(str(prefix).lower())
+
+    return eval(  # noqa: S307 - pinned expressions
+        " ".join(python), {"context": context, "starts_with": starts_with}
+    )
 
 
 def test_pull_requests_run_on_ready_for_review_and_any_branch_can_dispatch():
@@ -1206,14 +1279,22 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
         jobs["test"]["if"]
         == jobs["real-engine"]["if"]
         == jobs["locked-builds"]["if"]
-        == _FULL_RUN
+        == _SUITE_RUN
     )
+    assert (
+        jobs["test"]["needs"]
+        == jobs["real-engine"]["needs"]
+        == jobs["locked-builds"]["needs"]
+        == ["bump-proof"]
+    )
+    assert jobs["bump-proof"]["if"] == _BUMP_PROOF_RUN
     assert jobs["quick-tests"]["if"] == _DRAFT_RUN
     assert "if" not in jobs["lint"]
     assert "if" not in jobs["replay-benchmark"]
     # The gate runs on every event; nothing about drafts may skip it.
     assert jobs["test-gate"]["if"] == "always()"
     assert jobs.keys() == {
+        "bump-proof",
         "test",
         "test-gate",
         "real-engine",
@@ -1226,8 +1307,9 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
     runs = {
         event: {
             "shards, real-engine and locked builds": bool(
-                _evaluate(_FULL_RUN, context)
+                _evaluate(_SUITE_RUN, context)
             ),
+            "bump proof": bool(_evaluate(_BUMP_PROOF_RUN, context)),
             "quick tests": bool(_evaluate(_DRAFT_RUN, context)),
             "gate says draft": _evaluate(_DRAFT_RUN, context) is True,
         }
@@ -1235,6 +1317,7 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
     }
     full = {
         "shards, real-engine and locked builds": True,
+        "bump proof": False,
         "quick tests": False,
         "gate says draft": False,
     }
@@ -1244,6 +1327,7 @@ def test_drafts_run_lint_and_quick_tests_and_everything_else_runs_in_full():
         "merge queue": full,
         "draft pull request": {
             "shards, real-engine and locked builds": False,
+            "bump proof": False,
             "quick tests": True,
             "gate says draft": True,
         },
@@ -1262,12 +1346,16 @@ def _run_gate(
     draft,
     reports=("",) * 8,
     locked_builds_result="success",
+    bump_proof_result="skipped",
+    bump_proof_short="",
 ):
     environment = {
-        "PATH": os.environ["PATH"],
+        "PATH": environment_variable("PATH"),
         "SHARDS_RESULT": shards_result,
         "REAL_ENGINE_RESULT": real_engine_result,
         "LOCKED_BUILDS_RESULT": locked_builds_result,
+        "BUMP_PROOF_RESULT": bump_proof_result,
+        "BUMP_PROOF_SHORT": bump_proof_short,
         "DRAFT_PULL_REQUEST": draft,
         **{f"SHARD_{shard}": report for shard, report in enumerate(reports, 1)},
     }
@@ -1342,6 +1430,119 @@ def test_gate_passes_when_every_job_passed_and_the_reports_agree():
     assert result.returncode == 0, result.stderr
 
 
+# --- a proven version bump pull request skips the suite until the merge queue ------
+
+_BUMP_PULL_REQUEST = {
+    "github.event_name": "pull_request",
+    "github.event.pull_request.draft": False,
+    "github.event.pull_request.user.login": "axiom-encoder-version-bump[bot]",
+    "github.event.pull_request.head.repo.full_name": "TheAxiomFoundation/axiom-encode",
+    "github.head_ref": "automation/encoder-version-0.2.2460-80420102e0ab",
+}
+
+
+@pytest.mark.parametrize(
+    "change,runs",
+    [
+        ({}, True),
+        # Every other pull request, run or event skips the proof.
+        ({"github.event.pull_request.draft": True}, False),
+        ({"github.event.pull_request.user.login": "someone"}, False),
+        ({"github.event.pull_request.user.login": "axiom-encoder-version-bump"}, False),
+        ({"github.event.pull_request.head.repo.full_name": "fork/axiom-encode"}, False),
+        ({"github.head_ref": "feature/encoder-version-0.2.1"}, False),
+        ({"github.event_name": "merge_group", "github.head_ref": ""}, False),
+        ({"github.event_name": "push", "github.head_ref": ""}, False),
+        ({"github.event_name": "workflow_dispatch", "github.head_ref": ""}, False),
+    ],
+)
+def test_bump_proof_runs_only_on_a_ready_bump_pull_request_of_the_app(change, runs):
+    context = {**_BUMP_PULL_REQUEST, **change}
+
+    assert bool(_evaluate(_BUMP_PROOF_RUN, context)) is runs
+
+
+@pytest.mark.parametrize("event", sorted(_EVENTS))
+@pytest.mark.parametrize(
+    "result,short,suite_runs",
+    [
+        # Only a completed proof that wrote true skips the suite.
+        ("success", "true", False),
+        ("success", "false", True),
+        ("success", "", True),
+        # GitHub compares strings without case. The proof writes only true or
+        # false; the gate compares exactly, so this skip would fail the gate.
+        ("success", "TRUE", False),
+        ("failure", "true", True),
+        ("failure", "", True),
+        ("cancelled", "true", True),
+        ("skipped", "", True),
+    ],
+)
+def test_the_suite_skips_only_after_a_proven_bump(event, result, short, suite_runs):
+    context = {
+        **_EVENTS[event],
+        "needs.bump-proof.result": result,
+        "needs.bump-proof.outputs.short": short,
+    }
+    full_run = bool(_evaluate(_FULL_RUN, context))
+
+    assert bool(_evaluate(_SUITE_RUN, context)) is (suite_runs and full_run)
+    # A cancelled run starts no suite job.
+    assert not _evaluate(_SUITE_RUN, {**context, "cancelled": True})
+
+
+def test_the_gate_passes_a_proven_bump_only_when_every_suite_job_skipped():
+    proven = {"bump_proof_result": "success", "bump_proof_short": "true"}
+
+    passed = _run_gate(
+        "skipped", "skipped", "false", locked_builds_result="skipped", **proven
+    )
+    assert passed.returncode == 0, passed.stderr
+    assert "::notice::version bump pull request proven" in passed.stdout
+    for results in [
+        ("success", "skipped", "skipped"),
+        ("skipped", "success", "skipped"),
+        ("skipped", "skipped", "success"),
+        ("failure", "skipped", "skipped"),
+        ("skipped", "skipped", ""),
+        ("success", "success", "success"),
+    ]:
+        refused = _run_gate(
+            results[0],
+            results[1],
+            "false",
+            _agreeing_reports(),
+            locked_builds_result=results[2],
+            **proven,
+        )
+        assert refused.returncode == 1, results
+        assert "a proven bump pull request ran suite jobs" in refused.stderr
+
+
+@pytest.mark.parametrize(
+    "result,short",
+    [
+        ("success", "false"),
+        ("success", ""),
+        ("failure", ""),
+        ("failure", "true"),
+        ("cancelled", "true"),
+        ("skipped", ""),
+        ("success", "TRUE"),
+    ],
+)
+def test_an_unproven_bump_needs_the_full_suite(result, short):
+    proof = {"bump_proof_result": result, "bump_proof_short": short}
+
+    skipped = _run_gate(
+        "skipped", "skipped", "false", locked_builds_result="skipped", **proof
+    )
+    assert skipped.returncode == 1
+    full = _run_gate("success", "success", "false", _agreeing_reports(), **proof)
+    assert full.returncode == 0, full.stderr
+
+
 def _quick_tests_script() -> str:
     (step,) = [
         step
@@ -1403,7 +1604,7 @@ def _run_quick_tests(repo: Path, pytest_status: int = 0):
     result = subprocess.run(
         ["bash", "-c", _quick_tests_script()],
         cwd=repo,
-        env={"PATH": os.environ["PATH"]},
+        env={"PATH": environment_variable("PATH")},
         capture_output=True,
         text=True,
         check=False,

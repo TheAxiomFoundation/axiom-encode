@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 65 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 80 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -39,7 +39,7 @@ of signed runs:
   defaults to `visible`; private fixture sets may use `held_out`.
 
 Local fixtures declare `origin: local-diagnostic`. Their metadata records the
-public source, candidate and companion origins, producer commit and tree,
+public source, candidate and companion origins, replay commit and tree,
 replay command and file hashes. They retain the rejected offline findings and
 byte-identical repository inputs. They carry no hosted run URL, signed source
 attestation or native bundle inventory. The same hash checks and public-data
@@ -109,6 +109,20 @@ authenticate production sources or activate a protected runtime.
 
 ### Other public diagnostics
 
+`local-usc-42-1396a-xx-outline-67eb657c` retains the signed Medicaid
+community engagement text, the candidate and companion bound by the July
+manual apply manifest at `rulespec-us` commit `475bff33`, and the imported
+26 U.S.C. 3304 module. Its offline replay replaces findings that name phantom
+provisions with findings on the provisions in the Office of the Law Revision
+Counsel's outline.
+
+To reproduce the recorded `issues.json`, copy the entire fixture directory
+from this revision into `work/usc-1396a-xx/fixtures/` in a checkout of
+`813cfb3818574c0b884c5dfc2c074b86d528c373`. Activate that checkout's locked
+development environment and run the `diagnostic_command` from `fixture.json`
+at the checkout root. The report in `work/usc-1396a-xx/main-result.json`
+reproduces the recorded findings under `cases`.
+
 The section 219(g) fixture retains a RuleSpec candidate and six companion
 cases from public `rulespec-us` commit `a7c6d805`, plus the decoded public
 corpus-row body at `bcf433c5`.
@@ -117,6 +131,12 @@ origins and body-export method. The separate
 `tests/test_public_retained_proof_fixture.py` checks the joint-return proof
 excerpt while retaining an unrelated ellipsis refusal. Completeness replay
 does not run that proof check.
+
+The section 642(b) fixture retains a refused, unsigned local candidate with
+its companion, source and the two modules it imports. Numeric recall demanded
+the marks of the printed footnotes, as in "the $4,150 2 2 So in original.
+amount". Its `issues.json` records the five findings of the analyzer at
+`encoder_commit`; the snapshot keeps three, without values 1 and 2.
 
 The T2036 country-case-selection fixture retains an unsigned local repair
 candidate and its complete 45-case companion. Its country-condition cases
@@ -133,6 +153,20 @@ companion preserves the public JSON
 `companion_raw` string as UTF-8 bytes. Their metadata records each export's
 origin, JSON pointer and hashes. Offline replay retains findings that require
 live execution evidence.
+
+### Advisory findings
+
+A finding of a check declared `enforcement="advisory"`
+(`docs/validator-checks.md`) does not refuse a candidate in the CI validator.
+The replay follows that: a row's `issues` are its blocking findings and decide
+clean or refused; `advisory` lists the advisory ones. The snapshot pins them
+under `advisory_findings` (the key is absent when a fixture has none), and a
+changed advisory finding is snapshot drift. A fixture that is clean only
+because its findings are advisory is not a guarded clean fixture.
+
+Fifteen fixtures carry a `gates-collapsed` finding, now advisory. Fourteen stay
+refused by other findings. Fixture `36596173514` had no other finding and
+replays clean with one advisory finding.
 
 ### Arizona and date evidence diagnostics
 
@@ -209,28 +243,32 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 50 distinct citations, including federal
+The fixture inventory covers 65 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 65 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 80 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 18 clean fixtures, 47 refused fixtures and 2,621 findings,
-with no replay errors or regression allowances.
+The snapshot pins 26 clean fixtures and 54 refused fixtures, with 2,760
+blocking findings, 15 advisory findings, no replay errors and no regression
+allowances.
 
-All 62 snapshot rows from `f2a130a7724e999b4cdaf2602b66671c980ff5f5` retain
-every field. The three Schedule N and T1170 fixtures add 48, 35 and 35
-findings respectively, and their rows match the previous feature snapshot at
+At merge `0ec934377`, all 62 snapshot rows from
+`f2a130a7724e999b4cdaf2602b66671c980ff5f5` retained every field. The three
+Schedule N and T1170 fixtures added 48, 35 and 35 findings respectively, and
+their rows matched the previous feature snapshot at
 `27feed8631241a35a713f8e919ac7bf72c686a57`. Against that feature snapshot,
-50 rows remain equal and 15 change, with no fixture additions or removals.
-Companion-test findings fall from 206 to 117: 90 formula-branch test findings
-disappear and one clamp finding appears. Boundary findings add source and
-principal-output details. Clamp findings require a reached negative witness
-and explain how to remove an unreachable clamp.
+50 rows remained equal and 15 changed, with no fixture additions or removals.
+Companion-test findings fell from 206 to 117 as 90 formula-branch test findings
+disappeared and one clamp finding appeared. Boundary findings added source and
+principal-output details. Clamp findings required a reached negative witness
+and explained how to remove an unreachable clamp.
 
 The date-silent merge and proof-alias fixtures remain clean. The child-credit
-and retirement-transfer diagnostics retain six and 19 findings, and the
-section 219(g) diagnostic has 30. Compare individual findings as well as totals.
+and retirement-transfer diagnostics retain six and 19 findings. The section
+219(g) diagnostic has 26: it lost its four numeric-recall findings (135, 137,
+221 and 911) when recall learned U.S. Code section lists. Compare individual
+findings as well as totals.
 
 `tests/test_us_replay_benchmark.py` checks these named fixture allowances
 separately:
@@ -241,13 +279,69 @@ separately:
 | `local-schedule-n-20261113` | 236,974 | 262,144 |
 | `local-date-silent-merge-41088317595` | 61,524 | 65,536 |
 | `local-date-proof-alias-41648809989` | 38,278 | 65,536 |
+| `local-435-554-flat-roman-20261127` | 161,766 | 196,608 |
+| `local-usc-42-1396a-xx-outline-67eb657c` | 105,372 | 131,072 |
+| `local-273-4-a-5-leaf-roman-20261214` | 20,222 | 65,536 |
+| `local-poms-si-00520-011-b10-counterfactual-if-20261215` | 11,761 | 65,536 |
+| `local-us-ar-snap-manual-page-412-section-entry-20261217` | 13,450 | 65,536 |
+| `local-usda-snap-fy2026-income-standards-year-label-20261217` | 32,571 | 65,536 |
+| `local-usc-26-642-b-footnote-marks-20261222` | 61,233 | 65,536 |
+| `local-usda-snap-fy2027-cola-household-size-range-20261222` | 45,793 | 65,536 |
+| `local-usda-snap-fy2027-cola-asset-limit-existence-20261222` | 20,327 | 65,536 |
+| `local-irs-rev-proc-2021-45-page-9-page-number-20261222` | 29,773 | 65,536 |
+| `local-usc-26-661-imported-gate-20261222` | 92,801 | 131,072 |
+| `local-rev-proc-2026-35-page-6-tax-tables-20261222` | 56,285 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
-blocks. All other fixture directories total 5,209,785 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,308,685 bytes
-under 6,422,528. The test checks each named fixture and the shared subtotal;
+blocks. All other fixture directories total 5,239,271 bytes under their
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,989,525 bytes
+under 7,471,104. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
+
+### Imports bound by identity
+
+The replay binds each named import (`<module>#<rule>`) to its context module
+with that module's bytes, digest and canonical target, as the CI validator
+does. Two checks evaluate an imported Judgment through these bindings:
+`tests/boundary-unexercised` for a reviewed text, and
+`tests/formula-branch-unwitnessed` for any text. Other checks read the imported
+module's inputs and rounding rules through them. Before the replay had the
+bindings, it could report such a finding where CI did not. No fixture's result
+changed for that reason. An import of a whole module binds nothing, here or in
+production.
+
+`local-usda-snap-fy2027-cola-asset-limit-existence-20261222` holds page 7 of
+USDA's fiscal year 2027 SNAP memo. The text says "at least one member", and the
+answer is a count in the imported statute module (`docs/reviewed-existence-rows.md`).
+Its `fixture.json` records two changes to the encoder's refused candidate: a named
+import and an import proof.
+
+### The page number above an amount
+
+`local-irs-rev-proc-2021-45-page-9-page-number-20261222` holds page 9 of
+Rev. Proc. 2021-45, whose text opens with the printed page number `- 9 -` and then an
+amount. The proof check took the second dash for a minus sign and refused the
+module's first proof. Numeric recall asked for a named value for the 9, and no
+longer does. The replay doesn't run the proof check, so
+`tests/test_proof_typographic_evidence.py` runs it on the same draft.
+
+### Formula behind a gate over an import
+
+The draft of 26 USC 661 subtracts the deductions allocated to each class of income,
+as subsection (b) says. Its formulas sit behind a yes-or-no rule that reads an
+output of section 651. The checker kept the asserted value of that rule as the
+word `holds`, couldn't test it as a condition, and so ran none of the formulas. It
+then reported that no case showed the allocation sentence. The formulas now run
+with the asserted value of the rule, and the draft has no blocking finding.
+
+### Tax tables read as schedules
+
+Page 6 of Rev. Proc. 2026-35 prints the end of Table 3 and all of Tables 4 and 5.
+The checker read the page as one calculation and asked for one formula that carries
+every number of three tables, so no draft could pass. It now reads each table as a
+schedule whose rows add up, and asks for a case inside every row and at every
+bound. The draft has no blocking finding.
 
 ## Public fixtures and the private held-out set
 

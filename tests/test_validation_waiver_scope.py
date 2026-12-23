@@ -71,20 +71,29 @@ def test_unprefixed_import_resolver_preserves_unsafe_candidate_behavior(
         "us/statutes/module.yml",
         "us/statutes/module.source.json",
         "us-ca/README.md",
+        "us/README.md",
+        "us-ca/policies/notes.md",
+        "us-ca/statutes/section/guide.md",
+        "tools/README.md",
         "uk/statutes/new.yaml",
         "uk/statutes/new.test.yaml",
         "uk/README.md",
         "scripts/validate.py",
     ],
 )
+@pytest.mark.parametrize("present", [True, False], ids=["present", "absent"])
 def test_unclassified_or_shared_change_falls_back_to_all_waivers(
-    tmp_path: Path,
-    changed: str,
+    tmp_path: Path, changed: str, present: bool
 ):
     root = tmp_path / "rulespec-us"
     paths = ("us-ca/statutes/one.yaml", "us-ny/statutes/two.yaml")
     for path in paths:
         _module(root, path)
+    if present:
+        # An absent path falls back for a second reason (no identity). The
+        # classification must refuse the path when the file is really there.
+        (root / changed).parent.mkdir(parents=True, exist_ok=True)
+        (root / changed).write_text("# Changed\n", encoding="utf-8")
 
     selection = select_validation_waiver_scope(
         paths,
@@ -100,8 +109,23 @@ def test_unclassified_or_shared_change_falls_back_to_all_waivers(
     assert all(selection.reasons.values())
 
 
-@pytest.mark.parametrize("changed", [set(), {"README.md"}, {"docs/guide.md"}])
-def test_inert_docs_and_empty_changes_select_nothing(tmp_path: Path, changed: set[str]):
+def test_empty_change_set_forces_the_full_audit(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    paths = ("us-ca/statutes/one.yaml", "us-ny/statutes/two.yaml")
+    for path in paths:
+        _module(root, path)
+
+    selection = select_validation_waiver_scope(paths, root=root, changed_paths=set())
+
+    # No changed path is not evidence that nothing changed.
+    assert selection.scope == "full"
+    assert selection.paths == paths
+    assert selection.fallback_reason == "no changed path was given"
+    assert set(selection.reasons) == set(paths)
+
+
+@pytest.mark.parametrize("changed", [{"README.md"}, {"docs/guide.md"}])
+def test_inert_docs_changes_select_nothing(tmp_path: Path, changed: set[str]):
     root = tmp_path / "rulespec-us"
     path = "us-ca/statutes/one.yaml"
     _module(root, path)
@@ -450,6 +474,40 @@ def test_transitive_imports_are_resolved_across_jurisdictions(tmp_path: Path):
     assert terminal in "; ".join(selection.reasons[importer])
 
 
+def test_an_imported_modules_companion_is_not_read_by_the_importer(tmp_path: Path):
+    # Validating a module runs its own companion only. Measured on a real
+    # checkout with the real engine: the audit opens no other module's
+    # `.test.yaml`, and seven kinds of change to an imported module's
+    # companion (comment, expected output, input value, new reference,
+    # invalid YAML, deletion, empty file) left the importer's fingerprint
+    # unchanged while breaking the imported module changed it.
+    root = tmp_path / "rulespec-us"
+    importer = "us-ca/statutes/importer.yaml"
+    imported = "us-ny/statutes/imported.yaml"
+    _module(root, importer, imports=("us-ny:statutes/imported#value",))
+    _module(root, imported)
+    imported_companion = "us-ny/statutes/imported.test.yaml"
+    (root / imported_companion).write_text(
+        "- name: own\n  period: 2026-01\n  output:\n"
+        "    us-ny:statutes/imported#value: 1\n",
+        encoding="utf-8",
+    )
+    (root / "us-ca/statutes/importer.test.yaml").write_text(
+        "cases: []\n", encoding="utf-8"
+    )
+
+    read_set = validation_waiver_read_set(importer, root=root)
+    assert imported in read_set
+    assert imported_companion not in read_set
+    selection = select_validation_waiver_scope(
+        [importer, imported], root=root, changed_paths={imported_companion}
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (imported,)
+    assert selection.reasons[imported] == [f"companion changed: {imported_companion}"]
+
+
 @pytest.mark.parametrize("terminal_present", [True, False])
 def test_transitive_unprefixed_import_uses_imported_module_jurisdiction(
     tmp_path: Path, terminal_present: bool
@@ -668,7 +726,7 @@ def test_changed_atomic_path_with_unclassifiable_content_falls_back(
         "imports:\n  - target: us-ny:statutes/terminal#value\n    symbols: [value]\n",
     ],
 )
-def test_unclassifiable_imports_fall_back_instead_of_omitting_dependencies(
+def test_unclassifiable_imports_select_the_waiver_instead_of_omitting_dependencies(
     tmp_path: Path, import_block: str
 ):
     root = tmp_path / "rulespec-us"
@@ -676,36 +734,45 @@ def test_unclassifiable_imports_fall_back_instead_of_omitting_dependencies(
     _module(root, path).write_text(
         f"format: rulespec/v1\n{import_block}rules: []\n", encoding="utf-8"
     )
+    established = "us-tx/statutes/established.yaml"
+    _module(root, established)
     changed = "us-ny/statutes/terminal.yaml"
     _module(root, changed)
 
     selection = select_validation_waiver_scope(
-        [path], root=root, changed_paths={changed}
+        [path, established], root=root, changed_paths={changed}
     )
 
-    assert selection.scope == "full"
+    # The waiver whose read set cannot be established is audited. A waiver
+    # with an established read set that the change cannot reach is not.
+    assert selection.scope == "incremental"
     assert selection.paths == (path,)
-    assert selection.fallback_reason
+    assert selection.fallback_reason is None
+    assert selection.reasons[path][0].startswith(
+        "validation read set could not be established: "
+    )
 
 
 @pytest.mark.parametrize("changed", ["README.md", "docs/guide.md"])
-def test_docs_edit_falls_back_when_waiver_imports_cannot_be_classified(
+def test_docs_edit_selects_a_waiver_whose_imports_cannot_be_classified(
     tmp_path: Path, changed: str
 ):
     root = tmp_path / "rulespec-us"
     path = "us-ca/statutes/waived.yaml"
     _module(root, path, imports=("data/terminal#value",))
+    established = "us-ca/statutes/established.yaml"
+    _module(root, established)
     document = root / changed
     document.parent.mkdir(parents=True, exist_ok=True)
     document.write_text("# Documentation\n", encoding="utf-8")
 
     selection = select_validation_waiver_scope(
-        [path], root=root, changed_paths={changed}
+        [path, established], root=root, changed_paths={changed}
     )
 
-    assert selection.scope == "full"
+    assert selection.scope == "incremental"
     assert selection.paths == (path,)
-    assert selection.fallback_reason
+    assert "unclassifiable import 'data/terminal#value'" in selection.reasons[path][0]
 
 
 @pytest.mark.parametrize("companion", [False, True])
@@ -886,3 +953,47 @@ def test_changed_path_stat_failure_falls_back(tmp_path: Path, monkeypatch):
     assert selection.scope == "full"
     assert selection.paths == (path,)
     assert "identity unavailable" in selection.fallback_reason
+
+
+def test_inline_import_list_is_read_like_a_block_list(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    inline = "us-ca/statutes/inline.yaml"
+    block = "us-ca/statutes/block.yaml"
+    plain = "us-ny/statutes/plain.yaml"
+    # The static line extractor reads block sequences only. An unprefixed
+    # inline item is found only through the parsed imports list.
+    _module(root, inline).write_text(
+        "format: rulespec/v1\nimports: [statutes/other.test#value]\nrules: []\n",
+        encoding="utf-8",
+    )
+    _module(root, block, imports=("statutes/other.test#value",))
+    _module(root, plain)
+    _module(root, "us-ca/statutes/other.yaml")
+    companion = "us-ca/statutes/other.test.yaml"
+    (root / companion).write_text("[]\n", encoding="utf-8")
+
+    selection = select_validation_waiver_scope(
+        [inline, block, plain], root=root, changed_paths={companion}
+    )
+
+    assert selection.scope == "incremental"
+    assert selection.paths == (block, inline)
+    assert selection.reasons[inline] == [f"validation reads changed path: {companion}"]
+    assert companion in validation_waiver_read_set(inline, root=root)
+
+
+def test_unclassifiable_inline_import_selects_the_waiver(tmp_path: Path):
+    root = tmp_path / "rulespec-us"
+    path = "us-ca/statutes/waived.yaml"
+    _module(root, path).write_text(
+        "format: rulespec/v1\nimports: [data/terminal#value]\nrules: []\n",
+        encoding="utf-8",
+    )
+    (root / "README.md").write_text("# Notes\n", encoding="utf-8")
+
+    selection = select_validation_waiver_scope(
+        [path], root=root, changed_paths={"README.md"}
+    )
+
+    assert selection.paths == (path,)
+    assert "unclassifiable import 'data/terminal#value'" in selection.reasons[path][0]

@@ -1,0 +1,1 @@
+Remove the scalar relation-row artifact repair (`_repair_scalar_relation_rows` and its apply-path wrapper). It attached a bare relation row to an input name that the model did not write; a bare row is now refused by `tests:relation-record/field-not-input` with a hint naming the member-record form.

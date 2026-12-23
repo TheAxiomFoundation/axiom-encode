@@ -1,0 +1,25 @@
+{
+  "id": "local-poms-si-00520-011-b10-counterfactual-if-20261215",
+  "run_id": "local-poms-si-00520-011-b10-counterfactual-if-20261215",
+  "citation": "us/manual/ssa/poms/si/00520.011/block-10",
+  "module": "policies/ssa/poms/si/00520.011/block-10.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Source-stated exceptions or applicability conditions require paired positive/blocking cases that assert the affected principal output and toggle its controlling formula selector. Each listed condition needs its own same-period case pair differing in exactly that one input; missing: us/manual/ssa/poms/si/00520.011/block-10 [source unit] [change]: `Children under age 18 who are subject to the $30 payment limit because of private health insurance payments (i.e., Medicaid alone does not pay ... t would apply to them if they were not subject to the $30 payment limit.`. The evaluator recognized 8 directional formula-toggle witnesses from 4 distinct case pairs, but these do not cover every listed source condition. Check affected rule/path, source-selector relevance, active orientation, required effect, and distinct-condition witness allocation before adding cases. Recognized test pairs alone do not establish source coverage.",
+    "[complete-source-unit:effective-date] `rules[].versions[].effective_from` is `2026-10-01` in 4 version(s) (rules `child_age_limit`, `institutional_payment_limit`, `medicaid_care_cost_share_threshold`, `oss_amount_for_child_limited_due_to_private_insurance`), but the source unit prints no date and nothing in its own evidence supports that start: the corpus `source_as_of` is unavailable (source_attestation is missing), so there is no snapshot date and no evidence floor to equal, it is not the corpus `expression_date`, and no `effective_period` proof atom of the same rule prints it. A date copied from a neighbouring module is not support. Permitted start dates: a date printed in the unit text; a date printed in the evidence text of a proof atom of the same rule with `kind: effective_period` (a date quoted by any other proof atom is not support); the `0001-01-01` scaffold."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:effective-date": 1,
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 0.21
+}

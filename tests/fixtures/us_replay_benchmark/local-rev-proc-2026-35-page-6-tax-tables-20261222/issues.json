@@ -1,0 +1,23 @@
+{
+  "id": "local-rev-proc-2026-35-page-6-tax-tables-20261222",
+  "run_id": "local-rev-proc-2026-35-page-6-tax-tables-20261222",
+  "citation": "us/guidance/irs/rev-proc-2026-35/page-6",
+  "module": "policies/irs/rev-proc-2026-35/page-6.yaml",
+  "imports_resolved": 0,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not demonstrate formula branch source unit formula clause 1 at us/guidance/irs/rev-proc-2026-35/page-6 [source unit]. Exact source computation (characters 0:1435): `Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess over $12,800 Over $52,025 but not over $109,125 $5,987.00 plus 22% of the excess over $52,025 Over $109,125 but not over $208,325 $18,549.00 plus 24% of the excess over ... but not over $16,500 $2,428 plus 35% of the excess over $12,100 Over $16,500 $3,968 plus 37% of the excess over $16,500`. The asserted principal formula must execute this source computation in its legally applicable companion-case period, and the case must supply a numeric selector inside the source-stated range. Observed asserted candidate-case periods: 2026-12-31, 2027-01-01, 2027-12-31, 2028-01-01. The best-effort dependency-corroboration diagnostic scan was capped at 32 rules and 8 cases per rule; additional missing dependency assertions may exist beyond the reported names. Each formula branch needs distinct executed test evidence; an internal formula-clause ordinal is not a legal paragraph number.",
+    "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: source unit formula clause 1=52025. Boundary details: source unit formula clause 1=52025 at us/guidance/irs/rev-proc-2026-35/page-6 [source unit]; source `Over $12,800 but not over $52,025 $1,280.00 plus 12% of the excess over $12,800...`; covering principal output(s) `estate_or_trust_section_1_h_1_A_amount_band`, `estate_or_trust_taxable_income_band`, `highest_section_1_e_bracket_begin_amount`, `separate_return_band` (+6 more); no input is compared directly with 52025; numeric input(s) the covering formulas select on `amount_taxed_under_section_1_h_1_A`, `taxable_income`. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 2
+  },
+  "error": null
+}

@@ -49,6 +49,12 @@ every path inside the bundle it came from.
 Only ``analyze_complete_source_unit`` runs. Compilation, companion-test
 execution, oracles, proof-excerpt checks, reviewers and signing are out of
 scope; see ``docs/us-replay-benchmark.md``.
+
+A finding of a check declared ``enforcement="advisory"`` (see
+``axiom_encode.checks``) does not refuse a candidate in the CI validator, so
+the replay keeps it apart: a row's ``issues`` are its blocking findings and
+decide clean or refused, and ``advisory`` lists the advisory ones. The snapshot
+pins both.
 """
 
 from __future__ import annotations
@@ -64,9 +70,12 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+
+if TYPE_CHECKING:
+    from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURE_ROOT = REPO_ROOT / "tests/fixtures/us_replay_benchmark"
@@ -213,10 +222,14 @@ def _json_object(data: bytes, label: str) -> dict[str, Any]:
     return payload
 
 
+def _universal_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _rulespec_text(data: bytes) -> str:
     """Decode RuleSpec bytes as ``Path.read_text`` does in the CI validator."""
 
-    return data.decode().replace("\r\n", "\n").replace("\r", "\n")
+    return _universal_newlines(data.decode())
 
 
 def _sha256(data: bytes | str) -> str:
@@ -272,6 +285,7 @@ class ReplayCase:
     source: str
     source_metadata: Mapping[str, Any] | None
     policy_prefix: str | None
+    # Each context module's exact text: its digest binds an import by identity.
     context: Mapping[str, str] = field(default_factory=dict)
     provenance: Mapping[str, Any] = field(default_factory=dict)
 
@@ -282,6 +296,21 @@ def _import_items(content: str) -> list[str]:
     )
 
     return _extract_import_items_from_content(content)
+
+
+def _typed_import_items(content: str) -> list[str]:
+    """Import items as ``_complete_source_unit_import_bindings`` reads them.
+
+    Only the string items written in place under the one top-level
+    ``imports`` key earn typed credit; text that looks like an imports block
+    in a block scalar or under ``module:`` does not.
+    """
+
+    from axiom_encode.harness.validator_pipeline import (
+        _strict_top_level_import_strings,
+    )
+
+    return _strict_top_level_import_strings(content)
 
 
 def _deferral_targets(content: str) -> list[str]:
@@ -350,7 +379,10 @@ def _lacks_policy_prefix(target: str, policy_prefix: str | None) -> bool:
 def referenced_context_keys(content: str, policy_prefix: str | None) -> list[str]:
     """Context modules a candidate needs: its imports and deferral providers."""
 
-    targets = [item.rpartition("#")[0] for item in _import_items(content)]
+    # Context collection stays wide: the line reader for text the other CI
+    # checks still read, plus the typed reader for flow and quoted forms.
+    items = [*_import_items(content), *_typed_import_items(content)]
+    targets = [item.rpartition("#")[0] for item in items]
     targets.extend(_deferral_targets(content))
     keys = [_context_key(target, policy_prefix) for target in targets if target]
     return sorted({key for key in keys if key is not None})
@@ -367,10 +399,9 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
     bindings: list[tuple[str, str]] = []
     unresolved: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for item in _import_items(case.candidate):
+    for item in _typed_import_items(case.candidate):
         target, separator, symbol = item.rpartition("#")
-        symbol = symbol.strip()
-        if not separator or not symbol:
+        if not separator or not symbol or any(char.isspace() for char in item):
             continue
         if _lacks_policy_prefix(target, case.policy_prefix):
             unresolved.append(item)
@@ -385,8 +416,44 @@ def import_symbol_contents(case: ReplayCase) -> tuple[list[tuple[str, str]], lis
         if (key, symbol) in seen:
             continue
         seen.add((key, symbol))
-        bindings.append((symbol, content))
+        bindings.append((symbol, _universal_newlines(content)))
     return bindings, unresolved
+
+
+def import_export_bindings(case: ReplayCase) -> tuple[ResolvedImportedExport, ...]:
+    """Bind each directly imported export to its context module by identity.
+
+    Follows ``ValidatorPipeline._complete_source_unit_import_bindings``, with no
+    jurisdiction root and a relative ``resolved_path``: the rules that evaluate
+    an imported Judgment read these, and they need the module's own bytes,
+    digest and canonical target.
+    """
+
+    from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+
+    items = tuple(_typed_import_items(case.candidate))
+    bindings = []
+    for item in items:
+        target, separator, symbol = item.rpartition("#")
+        if not separator or not symbol or any(char.isspace() for char in item):
+            continue
+        key = _context_key(target, case.policy_prefix)
+        content = case.context.get(key) if key is not None else None
+        if content is None:
+            continue
+        bindings.append(
+            ResolvedImportedExport(
+                import_uri=item,
+                canonical_target=f"{key}#{symbol}",
+                export_name=symbol,
+                resolved_path=f"{key}.yaml",
+                jurisdiction_root=None,
+                content_sha256=_sha256(content.encode()),
+                content=content,
+                consumer_imports=items,
+            )
+        )
+    return tuple(bindings)
 
 
 def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[str]]:
@@ -412,7 +479,7 @@ def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[s
             unresolved.append(target)
             continue
         try:
-            provider = _safe_load_unique_keys(content)
+            provider = _safe_load_unique_keys(_universal_newlines(content))
         except (ValueError, yaml.YAMLError):
             continue
         if not isinstance(provider, dict) or provider.get("format") != "rulespec/v1":
@@ -455,10 +522,11 @@ def _companion_cases(tests: str | None) -> list[object] | None:
 def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]:
     """Run ``analyze_complete_source_unit`` on one case as the CI validator does.
 
-    ``use_context=False`` leaves out imported symbol contents, resolved
-    deferral providers and same-act aliases from the source metadata.
+    ``use_context=False`` leaves out imported symbol contents, import bindings,
+    resolved deferral providers and same-act aliases from the source metadata.
     """
 
+    from axiom_encode.checks import partition_by_enforcement
     from axiom_encode.harness.source_completeness import (
         analyze_complete_source_unit,
         collect_artifact_numeric_bindings,
@@ -477,12 +545,14 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
 
     if use_context:
         bindings, unresolved_imports = import_symbol_contents(case)
+        export_bindings = import_export_bindings(case)
         deferral_outputs, unresolved_deferrals = resolved_deferral_outputs(case)
         aliases = _authenticated_same_act_aliases_from_metadata(
             dict(case.source_metadata) if case.source_metadata else None
         )
     else:
         bindings, unresolved_imports = [], []
+        export_bindings = ()
         deferral_outputs, unresolved_deferrals = (), []
         aliases = ()
     result: dict[str, Any] = {
@@ -522,6 +592,7 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
             artifact_numeric_values=tuple(value for _name, value in numeric_bindings),
             artifact_numeric_bindings=numeric_bindings,
             imported_symbol_contents=bindings,
+            imported_export_bindings=export_bindings,
             resolved_dependency_outputs=deferral_outputs,
             authenticated_same_act_aliases=aliases,
             # A fixture records no amendment documents, so the replay reads
@@ -531,10 +602,19 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
             ),
         )
     except Exception as exc:  # report, never hide
-        result.update(issues=[], rules={}, error=f"{type(exc).__name__}: {exc}"[:500])
+        result.update(
+            issues=[],
+            advisory=[],
+            rules={},
+            error=f"{type(exc).__name__}: {exc}"[:500],
+        )
         return result
-    issues = list(analysis.issues)
-    result.update(issues=issues, rules=rule_counts(issues), error=None)
+    # As in the CI validator: only what is positively advisory leaves the
+    # blocking list.
+    issues, advisory = partition_by_enforcement(analysis.issues)
+    result.update(
+        issues=issues, advisory=advisory, rules=rule_counts(issues), error=None
+    )
     return result
 
 
@@ -624,7 +704,7 @@ def load_fixture(directory: Path) -> ReplayCase:
         else None
     )
     context = {
-        key: _rulespec_text(raw[relative])
+        key: raw[relative].decode()
         for key, relative in metadata["context_imports"].items()
     }
     return ReplayCase(
@@ -781,8 +861,18 @@ def discover_bundle_modules(path: Path) -> list[BundleModule]:
     return found
 
 
-def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | None]:
-    """Map ``prefix:path`` keys to workspace-relative context files."""
+def _bundle_context_map(
+    module: BundleModule,
+) -> tuple[dict[str, tuple[str, str]], str | None]:
+    """Map ``prefix:path`` keys to ``(bundle path, fixture path)`` pairs.
+
+    Visible context files come first. A file that the context budget withheld
+    from the prompt (replaced by an interface view, or dropped) is read from
+    the bundle's ``withheld-context`` copy, so replay sees the same providers
+    as production validation. A bundle that records a withheld file without
+    its real bytes is refused: a replay without the provider would report
+    findings that production validation does not have.
+    """
 
     root = module.bundle_root
     manifest_path = f"{module.workspace}/context-manifest.json"
@@ -797,7 +887,7 @@ def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | Non
     context_files = manifest.get("context_files", [])
     if not isinstance(context_files, list):
         raise ValueError("context-manifest.json context_files is not a list")
-    mapping: dict[str, str] = {}
+    mapping: dict[str, tuple[str, str]] = {}
     for item in context_files:
         if not isinstance(item, dict):
             continue
@@ -811,7 +901,47 @@ def _bundle_context_map(module: BundleModule) -> tuple[dict[str, str], str | Non
             continue
         key = _context_key(import_path, policy_prefix)
         if key is not None:
-            mapping.setdefault(key, f"{module.workspace}/{workspace_path}")
+            mapping.setdefault(
+                key, (f"{module.workspace}/{workspace_path}", workspace_path)
+            )
+    budget = manifest.get("context_budget")
+    if budget is None:
+        return mapping, policy_prefix
+    if not isinstance(budget, dict):
+        raise ValueError("context-manifest.json context_budget is not an object")
+    withheld = budget.get("withheld", [])
+    if not isinstance(withheld, list) or not all(
+        isinstance(record, dict) for record in withheld
+    ):
+        raise ValueError(
+            "context-manifest.json context_budget.withheld is not a list of objects"
+        )
+    withheld_root = PurePosixPath(module.workspace).parent / "withheld-context"
+    for record in withheld:
+        import_path = record.get("import_path")
+        workspace_path = record.get("workspace_path")
+        if not isinstance(import_path, str) or not isinstance(workspace_path, str):
+            continue
+        if not workspace_path.startswith("context/") or not workspace_path.endswith(
+            ".yaml"
+        ):
+            continue
+        key = _context_key(import_path, policy_prefix)
+        if key is None or key in mapping:
+            continue
+        relative = PurePosixPath(workspace_path)
+        bundle_path = withheld_root / relative
+        target = root.joinpath(*bundle_path.parts)
+        if (
+            any(part in {"", ".", ".."} for part in relative.parts)
+            or target.is_symlink()
+            or not target.is_file()
+        ):
+            raise ValueError(
+                "bundle lacks the real bytes of a withheld context file "
+                f"({workspace_path}); refusing a replay without its provider"
+            )
+        mapping[key] = (str(bundle_path), workspace_path)
     return mapping, policy_prefix
 
 
@@ -828,11 +958,12 @@ def _bundle_context_bytes(
     mapping, policy_prefix = _bundle_context_map(module)
     found: dict[str, tuple[str, bytes]] = {}
     for key in referenced_context_keys(candidate, policy_prefix):
-        relative = mapping.get(key)
-        if relative is not None:
+        entry = mapping.get(key)
+        if entry is not None:
+            bundle_path, fixture_path = entry
             found[key] = (
-                relative[len(module.workspace) + 1 :],
-                _read_inside(module.bundle_root, relative),
+                fixture_path,
+                _read_inside(module.bundle_root, bundle_path),
             )
             continue
         if rulespec_root is None:
@@ -884,7 +1015,7 @@ def bundle_case(
         source=source,
         source_metadata=source_metadata,
         policy_prefix=policy_prefix,
-        context={key: _rulespec_text(data) for key, (_p, data) in context.items()},
+        context={key: data.decode() for key, (_p, data) in context.items()},
     )
 
 
@@ -1118,6 +1249,12 @@ def build_report(
         "clean": sum(1 for r in results if not r["issues"] and not r["error"]),
         "errors": sum(1 for r in results if r["error"]) + len(errors),
         "issues": sum(len(r["issues"]) for r in results),
+        "advisory": sum(len(r.get("advisory") or ()) for r in results),
+        "clean_with_advisory": sum(
+            1
+            for r in results
+            if not r["issues"] and not r["error"] and r.get("advisory")
+        ),
         "imports_resolved": sum(r["imports_resolved"] for r in results),
         "imports_unresolved": sum(len(r["imports_unresolved"]) for r in results),
         "deferral_providers_unresolved": sum(
@@ -1153,6 +1290,11 @@ def format_summary(report: Mapping[str, Any]) -> str:
         f"{summary['imports_unresolved']}; deferral providers unresolved "
         f"{summary['deferral_providers_unresolved']}",
     ]
+    if summary.get("advisory"):
+        lines.append(
+            f"advisory findings (not refusing): {summary['advisory']}; clean "
+            f"modules that carry one: {summary.get('clean_with_advisory', 0)}"
+        )
     for name, part in [
         *((split, summary.get("splits", {}).get(split)) for split in SPLITS),
         ("controls", summary.get("controls")),
@@ -1390,7 +1532,9 @@ def snapshot_from_report(
 ) -> dict[str, Any]:
     """The committed snapshot: every fixture's exact findings.
 
-    A replay error or a load error is never pinned; it fails the gate.
+    A replay error or a load error is never pinned; it fails the gate. A
+    fixture with advisory findings pins them under ``advisory_findings``; the
+    key (and the ``advisory`` total) is absent when there is none.
     """
 
     if report["context"] != CONTEXT_WORKSPACE:
@@ -1402,6 +1546,7 @@ def snapshot_from_report(
         )
     if any(r.get("split", VISIBLE) != VISIBLE for r in report["cases"]):
         raise ValueError("the committed snapshot pins visible fixtures only")
+    advisory_total = sum(len(r.get("advisory") or ()) for r in report["cases"])
     return {
         "schema": SNAPSHOT_SCHEMA,
         "context": report["context"],
@@ -1410,6 +1555,7 @@ def snapshot_from_report(
             "clean": report["summary"]["clean"],
             "issues": report["summary"]["issues"],
             "rules": report["summary"]["rules"],
+            **({"advisory": advisory_total} if advisory_total else {}),
         },
         "allowed_regressions": dict(sorted((allowed_regressions or {}).items())),
         "cases": {
@@ -1420,6 +1566,11 @@ def snapshot_from_report(
                 "rules": result["rules"],
                 "error": None,
                 "findings": sorted(result["issues"]),
+                **(
+                    {"advisory_findings": sorted(result["advisory"])}
+                    if result.get("advisory")
+                    else {}
+                ),
             }
             for result in sorted(report["cases"], key=lambda r: r["id"])
         },
@@ -1463,14 +1614,26 @@ def snapshot_drift(
         if result["error"]:
             lines.append(f"{case_id}: replay error {result['error']!r}")
             continue
-        old = collections.Counter(pinned[case_id].get("findings", []))
-        new = collections.Counter(result["issues"])
-        for sign, items in (("-", old - new), ("+", new - old)):
-            elements = sorted(items.elements())
-            for finding in elements[:limit]:
-                lines.append(f"{case_id} {sign} {finding}")
-            if len(elements) > limit:
-                lines.append(f"{case_id} {sign} ... {len(elements) - limit} more")
+        for label, old, new in (
+            (
+                "",
+                collections.Counter(pinned[case_id].get("findings", [])),
+                collections.Counter(result["issues"]),
+            ),
+            (
+                " advisory",
+                collections.Counter(pinned[case_id].get("advisory_findings", [])),
+                collections.Counter(result.get("advisory") or ()),
+            ),
+        ):
+            for sign, items in (("-", old - new), ("+", new - old)):
+                elements = sorted(items.elements())
+                for finding in elements[:limit]:
+                    lines.append(f"{case_id}{label} {sign} {finding}")
+                if len(elements) > limit:
+                    lines.append(
+                        f"{case_id}{label} {sign} ... {len(elements) - limit} more"
+                    )
         if bool(pinned[case_id].get("control")) != bool(result.get("control")):
             lines.append(f"{case_id}: control flag changed")
     return lines
@@ -1482,7 +1645,10 @@ def _guard_failures(
     """Guarded fixtures that this change refuses or removes, by case id.
 
     A guarded fixture is one that the base snapshot pins with no finding and
-    no error, or a control that the base snapshot does not pin.
+    no error, or a control that the base snapshot does not pin. A fixture
+    that is clean only because its findings are advisory is not guarded: the
+    replay did not accept it without a warning, so a later change may refuse
+    it again (the snapshot rewrite still shows that change).
     """
 
     base_cases = (
@@ -1492,7 +1658,10 @@ def _guard_failures(
     guarded = {
         case_id
         for case_id, row in base_cases.items()
-        if not row.get("issues") and not row.get("findings") and not row.get("error")
+        if not row.get("issues")
+        and not row.get("findings")
+        and not row.get("advisory_findings")
+        and not row.get("error")
     }
     guarded |= {
         case_id

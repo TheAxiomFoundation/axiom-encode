@@ -206,6 +206,17 @@ _PUBLISH_WHY = (
     "The step publishes verified changes. The encode itself finished; a "
     "failure here means no pull request or no signed artifact for this run."
 )
+_APP_TOKEN_WHY = (
+    "The step runs only when the variable `AXIOM_SIGNING_APP_CLIENT_ID` is set. "
+    "It mints the short-lived signing App token of the next repository step, "
+    "which does not run without it. There is no fallback to `AXIOM_REPO_TOKEN`."
+)
+_APP_TOKEN_FIX = (
+    "Check that the signing App is installed on that repository with that "
+    "permission and that `AXIOM_SIGNING_APP_KEY` is the App's private key, or "
+    "delete `AXIOM_SIGNING_APP_CLIENT_ID` to return to `AXIOM_REPO_TOKEN`; then "
+    "dispatch again."
+)
 _READ_LOG_FIX = (
     "Read the step's log for the exact refusal, correct that, and dispatch again."
 )
@@ -224,13 +235,58 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "Refuse an encoder head that no version bump covers",
         "The encoder head is not covered by a version bump",
-        "Every encoder change on the dispatched head is at or before the "
-        "latest automatic version bump.",
-        "The encoder version is assigned after merge. A head with changes "
-        "that no bump covers would be refused inside the protected job, "
-        "after the signing approval.",
+        "The dispatched head has every encoder change at or before the latest "
+        "automatic version bump, or the newest versioned main commit is at "
+        "most 5 merges and 4 hours behind it, every commit between is a merge, "
+        "and only versioned source outside the signing lane, tests, docs and "
+        "changelog files differ. "
+        "`AXIOM_SIGNING_HEAD_ONLY` set to anything but `false` needs the head "
+        "itself.",
+        "The encoder version is assigned after merge. A run signs from the "
+        "newest versioned main commit; without one it would be refused inside "
+        "the protected job, after the signing approval.",
         "Wait for the automatic encoder version bump to merge, then dispatch "
         "again from the new main head.",
+    ),
+    (
+        "Select the versioned encoder commit",
+        "No versioned encoder commit can sign this run",
+        "The attempt-budget job's commit is one of the 6 newest first-parent "
+        "commits of the head, and that commit's own selector selects it. A "
+        "queue run, a re-run, or `AXIOM_SIGNING_HEAD_ONLY` set to anything "
+        "but `false`, needs the dispatched head itself.",
+        "The encoder version is assigned after merge. The run executes the "
+        "newest versioned main commit, so every signed manifest names one "
+        "versioned encoder state.",
+        "Wait for the automatic encoder version bump to merge, then dispatch "
+        "again from the new main head.",
+    ),
+    (
+        "Expand source bundle input",
+        "The source bundle input could not be read",
+        "`source_bundle_json` is either a plain input, written byte for byte, "
+        "or one compact object (gzip+base64 of a retired source metadata "
+        "migration plan) whose key set, sha256 of the expanded bytes, single "
+        "gzip member and 8 MiB limit all hold.",
+        _INPUT_WHY,
+        "Build the compact form with `python3 -I "
+        "scripts/expand_source_bundle_input.py compact <plan.json>` and "
+        "dispatch that text unchanged, or send a plain input under 65 KB.",
+    ),
+    (
+        "Refuse a reviewed candidate without a source pin",
+        "The reviewed candidate has no source pin",
+        "For a reviewed-candidate promotion, the candidate primary at the "
+        "exact `rulespec_ref` names the promotion citation in "
+        "`module.source_verification.corpus_citation_path` and carries a "
+        "64-character `source_sha256`, in the plain block form.",
+        "A promotion signs the candidate bytes as they are. A primary "
+        "without the pin would be refused by the protected binding check, "
+        "after the signing approval.",
+        "Run `axiom-encode bind-source-verification` on the candidate "
+        "branch, push the one-line change and dispatch the new head. If the "
+        "candidate could not be read, check `rulespec_ref` and "
+        "`replace_rulespec_path` and dispatch again.",
     ),
     (
         "Enforce failed-attempt budget",
@@ -244,6 +300,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "for a reviewed retry.",
     ),
     (
+        "Create App token for checkout canonical RuleSpec country",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Checkout canonical RuleSpec country",
         "The RuleSpec country checkout failed",
         "`rulespec-<country>` exists and contains the commit in `rulespec_ref`.",
@@ -251,11 +314,25 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "Check the `country` and `rulespec_ref` inputs and dispatch again.",
     ),
     (
+        "Create App token for checkout axiom-corpus",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Checkout axiom-corpus",
         "The axiom-corpus checkout failed",
         "axiom-corpus contains the commit in `corpus_ref`.",
         _SETUP_WHY,
         "Check the `corpus_ref` input and dispatch again.",
+    ),
+    (
+        "Create App token for checkout axiom-rules-engine",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-rules-engine and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Checkout axiom-rules-engine",
@@ -277,6 +354,35 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "state), and dispatch again.",
     ),
     (
+        "Decide the review record switch",
+        "The review record switch of the dispatch could not be decided",
+        "The locked preflight runtime starts and the dispatch inputs are one "
+        "JSON object. The step then writes `Review record required: yes|no` "
+        "to the run summary; it reads no pull request and refuses no "
+        "request by itself.",
+        _REQUEST_WHY,
+        "Read the step's message. A failure here is a runtime or input "
+        "transport fault, not a refused review record: check that the "
+        "preflight runtime installed, and dispatch again.",
+    ),
+    (
+        "Read candidate review records",
+        "A unit of the promotion has no passed review record for its exact bytes",
+        'The dispatch asked for review records (`"require_review_record": '
+        "true`). The candidate pull request can be read at the dispatched "
+        "`rulespec_ref`, and its body holds, for every unit, exactly one "
+        "review record block in the rendered form whose status is `passed` "
+        "and whose citation, module path and SHA-256 of the module and of "
+        "the companion equal the committed files.",
+        _REQUEST_WHY,
+        "Read the step's message; it names the unit and the reason. Create "
+        "the record on the candidate head with `axiom-encode review-record "
+        "create`, put the output of `review-record render` in the pull "
+        "request body, check it with `review-record verify`, and dispatch "
+        "again. If the read itself failed, wait for the anonymous GitHub API "
+        "limit (60 requests an hour for one address) and dispatch again.",
+    ),
+    (
         "Parse RuleSpec-pinned axiom-compose reference",
         "The RuleSpec workflow toolchain pin cannot be read",
         "`.axiom/workflow-toolchain.toml` exists at `rulespec_ref`, and its "
@@ -287,12 +393,56 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "repository.",
     ),
     (
+        "Create App token for checkout RuleSpec-pinned axiom-compose",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-compose and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Checkout RuleSpec-pinned axiom-compose",
         "The pinned axiom-compose checkout failed",
         "axiom-compose contains the commit that the RuleSpec workflow "
         "toolchain pins, and the checkout is clean.",
         _SETUP_WHY,
         "Check `axiom_compose_ref` in the RuleSpec repository's "
+        "`.axiom/workflow-toolchain.toml`.",
+    ),
+    (
+        "Parse RuleSpec-pinned program engine reference",
+        "The RuleSpec program engine pin cannot be read",
+        "`AXIOM_PROGRAM_ENGINE_PROVISIONING` is exactly `on` or `off`, and a "
+        "`.axiom/workflow-toolchain.toml` at `rulespec_ref` that declares "
+        "`axiom_artifact_rules_engine_ref` is a regular file whose value is a "
+        "full lowercase commit SHA. A lane that does not declare it skips the "
+        "program engine.",
+        _SETUP_WHY,
+        "Dispatch with a `rulespec_ref` whose workflow toolchain pins the "
+        "program engine, or correct the pin in the RuleSpec repository.",
+    ),
+    (
+        "Create App token for fetch RuleSpec-pinned program engine",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-rules-engine and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
+        "Fetch RuleSpec-pinned program engine",
+        "The program engine repository cannot be fetched",
+        "axiom-rules-engine clones without a checkout from its canonical "
+        "origin, and its `main` and `release/v0.1` branches fetch.",
+        _SETUP_WHY,
+        _READ_LOG_FIX,
+    ),
+    (
+        "Checkout RuleSpec-pinned program engine",
+        "The pinned program engine checkout failed",
+        "axiom-rules-engine holds the pinned commit on `main` or "
+        "`release/v0.1` before it is checked out (a git error is a "
+        "failure, not a missing commit), and the checkout is clean at it.",
+        _SETUP_WHY,
+        "Check `axiom_artifact_rules_engine_ref` in the RuleSpec repository's "
         "`.axiom/workflow-toolchain.toml`.",
     ),
     (
@@ -319,7 +469,8 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "Install locked preflight runtime",
         "The locked preflight runtime installation failed",
-        "The encoder checkout matches `GITHUB_SHA`, and its Python 3.13 "
+        "The encoder checkout matches the selected versioned encoder commit, "
+        "and its Python 3.13 "
         "preflight environment installs from `uv.lock` with the API extra.",
         _SETUP_WHY,
         "Read the step's log. Correct a checkout or lock mismatch in "
@@ -355,6 +506,15 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The built rules engine checkout is exactly the commit in `rules_engine_ref`.",
         _SETUP_WHY,
         "Check the `rules_engine_ref` input and dispatch again.",
+    ),
+    (
+        "Build and bind the program engine to its RuleSpec pin",
+        "The program engine is not bound to its pin",
+        "The program engine checkout builds with `cargo --locked` and its "
+        "binary carries the engine-binding receipt for the pinned commit.",
+        _SETUP_WHY,
+        "Read the step's log: a crates outage needs a retry; a build failure "
+        "of the pinned commit needs a new pin in the RuleSpec repository.",
     ),
     (
         "Build protected axiom-compose runtime",
@@ -402,6 +562,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "dispatch again.",
     ),
     (
+        "Create App token for download corpus export metadata",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Download corpus export metadata",
         "The corpus export run metadata cannot be downloaded",
         "The corpus export run named in the source bundle exists in "
@@ -421,6 +588,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "or run the export again.",
     ),
     (
+        "Create App token for download authenticated corpus export archive",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Download authenticated corpus export archive",
         "The corpus export archive cannot be downloaded",
         "The authenticated export artifact is still available.",
@@ -435,6 +609,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "reviewed shape.",
         _CORPUS_WHY,
         "Correct the provision run ids in `source_bundle_json`.",
+    ),
+    (
+        "Create App token for download authenticated provision export metadata",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Download authenticated provision export metadata",
@@ -454,6 +635,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _CORPUS_WHY,
         "Name successful, unexpired provision export runs of the pinned "
         "corpus commit, or run the export again.",
+    ),
+    (
+        "Create App token for download authenticated provision export archives",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on axiom-corpus and grants actions read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Download authenticated provision export archives",
@@ -478,6 +666,18 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The signing supervisor and the trusted Python runtime build and "
         "install from the dispatched encoder commit, and that commit is "
         "admissible for signing.",
+        "Signing runs only inside a root-owned runtime built from the "
+        "reviewed encoder commit. Nothing was encoded, so the encoder output "
+        "is not at fault.",
+        _READ_LOG_FIX,
+    ),
+    (
+        "Verify the attested program engine",
+        "The protected runtime does not attest the program engine",
+        "The runtime attestation, read by its single bounded reader, records "
+        "the program engine at the RuleSpec pin, at its fixed path inside the "
+        "runtime prefix, root-owned and not writable by others, with the "
+        "digest of the installed bytes.",
         "Signing runs only inside a root-owned runtime built from the "
         "reviewed encoder commit. Nothing was encoded, so the encoder output "
         "is not at fault.",
@@ -510,6 +710,16 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _REQUEST_WHY,
         "Read the step's message. Correct the input that it names, or split "
         "the dispatch as it says.",
+    ),
+    (
+        "Prepare retired source metadata measurement arguments",
+        "The migration measurement arguments could not be written",
+        "The runner temp directory takes the NUL-separated engine checkout "
+        "path, the verified composer path when one is provisioned, and the "
+        "measurement worker count.",
+        "This step only writes the arguments that the migration step reads. "
+        "No model ran, so the encoder output is not at fault.",
+        "Read the step's log; this is a runner fault, so dispatch again.",
     ),
     (
         "Migrate retired source metadata",
@@ -573,6 +783,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "dispatch a new promotion.",
     ),
     (
+        "Create App token for verify reviewed lane pull request base",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Verify reviewed lane pull request base",
         "The pull request base moved away from the encoded ref",
         "A publication token is available, and `pr_base_branch` still points "
@@ -587,6 +804,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The country and run identity give one canonical lane branch name.",
         _PUBLISH_WHY,
         _READ_LOG_FIX,
+    ),
+    (
+        "Create App token for push lane branch and open draft pull request",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents write and pull-requests write.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Push lane branch and open draft pull request",
@@ -605,6 +829,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _READ_LOG_FIX,
     ),
     (
+        "Create App token for check retired source metadata publication token",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Check retired source metadata publication token",
         "The publication token is not available",
         "The run has a token that can publish to the RuleSpec repository.",
@@ -619,6 +850,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         _READ_LOG_FIX,
     ),
     (
+        "Create App token for verify retired source metadata pull request base",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents read.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
+    ),
+    (
         "Verify retired source metadata pull request base",
         "The migration pull request base moved away from the encoded ref",
         "`pr_base_branch` still points at `rulespec_ref`.",
@@ -631,6 +869,13 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "The country and run identity give one canonical branch name.",
         _PUBLISH_WHY,
         _READ_LOG_FIX,
+    ),
+    (
+        "Create App token for push retired source metadata migration branch and open draft pull request",
+        "The signing App token for this step could not be created",
+        "The signing App is installed on `rulespec-<country>` and grants contents write and pull-requests write.",
+        _APP_TOKEN_WHY,
+        _APP_TOKEN_FIX,
     ),
     (
         "Push retired source metadata migration branch and open draft pull request",

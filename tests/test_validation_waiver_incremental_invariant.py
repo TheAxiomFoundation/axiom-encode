@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import shutil
 import tempfile
 from contextlib import redirect_stdout
 from dataclasses import dataclass, replace
@@ -28,7 +29,11 @@ from hypothesis import strategies as st
 
 from axiom_encode import cli
 from axiom_encode.harness.validator_pipeline import _rulespec_executable_index_for_roots
-from axiom_encode.validation_waiver_scope import select_validation_waiver_scope
+from axiom_encode.validation_waiver_scope import (
+    git_tree_id,
+    protected_base_tree_reader,
+    select_validation_waiver_scope,
+)
 from tests.release_object_fixtures import bind_test_corpus_release
 
 _JURISDICTIONS = ("us", "us-ca", "us-ny")
@@ -44,6 +49,8 @@ _EDITS = (
     "companion_pass",
     "companion_delete",
     "docs",
+    "manifest",
+    "signed_add",
 )
 _RELEASE = "incremental-invariant-test-release"
 
@@ -293,6 +300,81 @@ def _corpus(parent: Path, case: _RepositoryCase):
     return corpus_root, release
 
 
+# A federal module outside the directory, the section and the import graph of
+# every waived module: the validator reads it only for the placement index.
+_FAR_MODULE = "us/regulations/9/far.yaml"
+_ODD_RESULTS: dict[str, list[str]] = {}
+_FAR_EDITS = ("far_unrelated", "far_same_name", "far_duplicate", "far_drop_duplicate")
+
+
+# A far module whose parse can differ between two readers or two call
+# depths. The selector must never conclude "no pairs" from one of these.
+_ODD_EDITS = (
+    "odd_deep",
+    "odd_nested_over_bound",
+    "odd_huge",
+    "odd_aliases",
+    "odd_duplicate_keys",
+    "odd_not_utf8",
+    "odd_two_documents",
+    "odd_tag",
+    "odd_carriage_returns",
+)
+
+
+def _odd_bytes(case: _RepositoryCase, edit: str) -> bytes:
+    empty = b"format: rulespec/v1\nrules: []\n"
+    copy = yaml.safe_dump(_far_payload(case, "copy"), sort_keys=False).encode()
+
+    def nested(levels: int) -> bytes:
+        return (
+            b"format: rulespec/v1\nmodule: {x: "
+            + b"[" * (levels - 2)
+            + b"]" * (levels - 2)
+            + b"}\nrules: []\n"
+        )
+
+    if edit == "odd_deep":
+        # Known-bad: the placement index parses this at a deeper stack than
+        # the selector and raises RecursionError for every waived module.
+        return nested(472)
+    if edit == "odd_nested_over_bound":
+        return nested(40)
+    if edit == "odd_huge":
+        return copy + b"# " + b"x" * (4 * 1024 * 1024) + b"\n"
+    if edit == "odd_aliases":
+        lines = [b"format: rulespec/v1", b"rules: []", b"a0: &a0 [x, x]"]
+        lines += [f"a{n}: &a{n} [*a{n - 1}, *a{n - 1}]".encode() for n in range(1, 12)]
+        return b"\n".join(lines) + b"\n"
+    if edit == "odd_duplicate_keys":
+        return copy + b"rules: []\n"
+    if edit == "odd_not_utf8":
+        return copy + b"# \xff\n"
+    if edit == "odd_two_documents":
+        return empty + b"---\n" + copy
+    if edit == "odd_tag":
+        return empty + b"module: !!python/name:os.system x\n"
+    assert edit == "odd_carriage_returns"
+    return copy.replace(b"\n", b"\r\n")
+
+
+def _far_payload(case: _RepositoryCase, kind: str) -> dict:
+    """A far module: a copy of module 1, the same names, or other rules."""
+
+    payload = _module_payload(case, 1)
+    if kind == "copy":
+        return payload
+    derived = payload["rules"][1]
+    if kind == "same_name":
+        # The names of module 1 with another formula: another signature.
+        derived["versions"][0]["formula"] = "amount_1 + 2"
+        return payload
+    payload["rules"][0]["name"] = "amount_far"
+    derived["name"] = "total_far"
+    derived["versions"][0]["formula"] = "amount_far + 1"
+    return payload
+
+
 def _bind_toolchain(root: Path, release) -> None:
     ledger = root / "known-validation-gaps.yaml"
     toolchain = root / ".axiom/toolchain.toml"
@@ -306,7 +388,16 @@ def _bind_toolchain(root: Path, release) -> None:
     )
 
 
-def _waiver_audit(root, corpus, engine, protected_base, changed_paths_file, *, scope):
+def _waiver_audit(
+    root,
+    corpus,
+    engine,
+    protected_base,
+    changed_paths_file,
+    *,
+    scope,
+    protected_base_tree=None,
+):
     # Each CLI invocation starts with a fresh executable index. Keeping the
     # process-wide cache across BASE and HEAD would hide upstream-placement
     # drift when a searched module changed between these independent runs.
@@ -320,6 +411,12 @@ def _waiver_audit(root, corpus, engine, protected_base, changed_paths_file, *, s
                 axiom_rules_path=engine,
                 protected_base=protected_base,
                 changed_paths=changed_paths_file,
+                protected_base_tree=protected_base_tree,
+                protected_base_tree_id=(
+                    None
+                    if protected_base_tree is None
+                    else git_tree_id(protected_base_tree)
+                ),
                 scope=scope,
                 json=True,
             )
@@ -410,6 +507,16 @@ def _edit_repository(root: Path, case: _RepositoryCase, ledger, release) -> set[
         payload = _module_payload(case, 1)
         _write_yaml(target, payload)
         changed.add(case.module_path(case.target))
+    elif case.edit in _FAR_EDITS:
+        kind = {
+            "far_duplicate": "copy",
+            "far_same_name": "same_name",
+        }.get(case.edit, "unrelated")
+        _write_yaml(root / _FAR_MODULE, _far_payload(case, kind))
+        changed.add(_FAR_MODULE)
+    elif case.edit in _ODD_EDITS:
+        (root / _FAR_MODULE).write_bytes(_odd_bytes(case, case.edit))
+        changed.add(_FAR_MODULE)
     elif case.edit in {"companion", "companion_pass", "companion_delete"}:
         companion = root / case.companion_path(case.target)
         if case.edit == "companion_delete":
@@ -424,12 +531,37 @@ def _edit_repository(root: Path, case: _RepositoryCase, ledger, release) -> set[
                 companion, _companion_payload(case, case.target, offset=expected)
             )
         changed.add(companion.relative_to(root).as_posix())
+    elif case.edit in {"manifest", "signed_add"}:
+        # The shape of a signed encoder pull request: an applied manifest
+        # under .axiom/encoding-manifests, alone or with a new module and its
+        # companion. The new module is an exact executable copy of module 1,
+        # so only implicit upstream indexing can change another verdict.
+        module_relative = case.module_path(case.target)
+        if case.edit == "signed_add":
+            module_relative = _signed_module_path(case)
+            _write_yaml(root / module_relative, _module_payload(case, 1))
+            companion = module_relative.removesuffix(".yaml") + ".test.yaml"
+            _write_yaml(root / companion, _companion_payload(case, 1))
+            changed.update({module_relative, companion})
+        manifest = _manifest_path(module_relative)
+        (root / manifest).parent.mkdir(parents=True, exist_ok=True)
+        (root / manifest).write_text('{"schema": "test"}\n', encoding="utf-8")
+        # A manifest path is not respelled: only its exact form is classified.
+        return {case.changed_path(path) for path in changed} | {manifest}
     else:
         (root / "README.md").write_text(
             "Updated inert documentation.\n", encoding="utf-8"
         )
         changed.add("README.md")
     return {case.changed_path(path) for path in changed}
+
+
+def _signed_module_path(case: _RepositoryCase) -> str:
+    return f"{case.jurisdictions[case.target]}/statutes/1/signed-added.yaml"
+
+
+def _manifest_path(module_relative: str) -> str:
+    return f".axiom/encoding-manifests/{module_relative.removesuffix('.yaml')}.json"
 
 
 def _check_invariant(
@@ -452,6 +584,15 @@ def _check_invariant(
             payload = _companion_payload(case, 1)
             payload[0]["output"][case.rule_id(case.target)] = 100
             _write_yaml(root / case.companion_path(1), payload)
+        if case.edit == "far_drop_duplicate":
+            # The base holds the far copy of module 1; the edit removes it.
+            _write_yaml(root / _FAR_MODULE, _far_payload(case, "copy"))
+        elif case.edit in {"far_same_name", "far_duplicate"} or case.edit in _ODD_EDITS:
+            # `far_unrelated` alone adds the far module: an added module
+            # selects every waiver that searches its jurisdiction, because
+            # validation tests whether paths exist. The other far edits
+            # change a module that the base already holds.
+            _write_yaml(root / _FAR_MODULE, _far_payload(case, "unrelated"))
         _write_yaml(root / "known-validation-gaps.yaml", {"validate_failures": {}})
         corpus, release = _corpus(parent, case)
         _bind_toolchain(root, release)
@@ -489,6 +630,10 @@ def _check_invariant(
         changed_file.write_text("", encoding="utf-8")
         base_report = _full_audit(root, corpus, engine, protected_base, changed_file)
         assert base_report["success"], base_report
+        # The base revision as a complete tree, as the audit's
+        # --protected-base-tree takes it.
+        base_tree = parent / "base-tree"
+        shutil.copytree(root, base_tree)
         changed = _edit_repository(root, case, ledger, release)
         changed_file.write_text(
             "".join(path + "\n" for path in sorted(changed)), encoding="utf-8"
@@ -523,10 +668,106 @@ def _check_invariant(
             changed_verdicts,
             selection,
         )
+        # With the base revision the selection is narrower, never wider, and
+        # still holds every waiver whose real audit result changed.
+        with_base = select_validation_waiver_scope(
+            waived_paths,
+            root=root,
+            changed_paths=changed,
+            base_content=protected_base_tree_reader(
+                base_tree, ledger=protected_base.read_bytes()
+            ),
+        )
+        assert with_base.scope == "full" or changed_verdicts <= set(with_base.paths), (
+            case,
+            changed,
+            changed_verdicts,
+            with_base,
+        )
+        assert set(with_base.paths) <= set(selection.paths)
+        assert selection.scope == "full" or with_base.scope == "incremental"
+        if case.edit in _ODD_EDITS:
+            # Never a narrowed selection from such a module, with or without
+            # the base revision.
+            assert selection.scope == "full" or set(selection.paths) == set(
+                waived_paths
+            )
+            assert with_base.scope == "full" or set(with_base.paths) == set(
+                waived_paths
+            )
+            _ODD_RESULTS[case.edit] = sorted(changed_verdicts)
+            if case.edit == "odd_deep":
+                # The real index fails on it for every waiver that searches
+                # the federal jurisdiction.
+                assert changed_verdicts == set(waived_paths)
+        if case.edit in _FAR_EDITS:
+            copied = case.module_path(1)
+            assert selection.scope == with_base.scope == "incremental"
+            # Without the base every waiver that searches the federal
+            # jurisdiction is selected.
+            assert set(selection.paths) == set(waived_paths)
+            collides = case.edit in {"far_duplicate", "far_drop_duplicate"}
+            assert changed_verdicts == ({copied} if collides else set())
+            if case.edit == "far_unrelated":
+                assert set(with_base.paths) == set(waived_paths)
+            else:
+                assert set(with_base.paths) == changed_verdicts
+            exit_code, incremental = _waiver_audit(
+                root,
+                corpus,
+                engine,
+                protected_base,
+                changed_file,
+                scope="incremental",
+                protected_base_tree=base_tree,
+            )
+            assert incremental["scope"] == "incremental", incremental
+            assert {item["path"] for item in incremental["results"]} == set(
+                with_base.paths
+            )
+            assert (exit_code == 0) is (not collides), incremental
+            placement = "Upstream placement violation" in json.dumps(
+                [item for item in head_report["results"] if item["path"] == copied]
+            )
+            assert placement is (case.edit == "far_duplicate")
         if case.edit == "docs":
             assert changed_verdicts == set()
             assert selection.scope == "incremental"
             assert selection.paths == ()
+        if case.edit == "manifest":
+            # Nothing that validation reads changed, and the manifest still
+            # selects exactly what a change of its module selects.
+            assert changed_verdicts == set()
+            module_selection = select_validation_waiver_scope(
+                waived_paths,
+                root=root,
+                changed_paths={case.module_path(case.target)},
+            )
+            assert selection.scope == module_selection.scope == "incremental"
+            # A manifest alone leaves its module's rules as they were, so the
+            # placement lookup needs no base revision for it. A change of the
+            # module without the base revision selects its whole search scope.
+            assert set(selection.paths) <= set(module_selection.paths)
+            if case.target > 0:
+                assert case.module_path(case.target) in selection.paths
+        if case.edit == "signed_add" and case.changed_spelling == "exact":
+            jurisdiction = case.jurisdictions[case.target]
+            searching = {
+                path
+                for path in waived_paths
+                if path.split("/")[0] == jurisdiction
+                or path.split("/")[0].startswith(f"{jurisdiction}-")
+            }
+            assert selection.scope == "incremental"
+            assert searching <= set(selection.paths)
+            copied = case.module_path(1)
+            if copied in searching:
+                # The copy sits in a jurisdiction that module 1 searches.
+                assert copied in changed_verdicts
+                result = next(
+                    item for item in head_report["results"] if item["path"] == copied
+                )
+                assert "Upstream placement violation" in json.dumps(result["outcome"])
         if (
             case.edit in {"companion", "companion_pass", "companion_delete"}
             and case.target > 0
@@ -638,6 +879,17 @@ def test_case_alias_verdict_changes_fail_incremental_audit(
         replace(_CHAIN, edit="companion_pass", target=1),
         replace(_CHAIN, edit="companion_delete", target=1),
         replace(_CHAIN, edit="docs"),
+        replace(_CHAIN, edit="manifest", target=1),
+        replace(_CHAIN, edit="manifest", target=0),
+        replace(_CHAIN, edit="signed_add", target=1),
+        replace(_CHAIN, edit="signed_add", target=3),
+        _RepositoryCase(
+            jurisdictions=("us", "us-ca", "us-ny"),
+            values=(1, 1, 1),
+            imports=((), (), ()),
+            edit="signed_add",
+            target=0,
+        ),
         _RepositoryCase(
             jurisdictions=("us-ny", "us-ca", "us-tx"),
             values=(1, 1, 1),
@@ -651,6 +903,16 @@ def test_case_alias_verdict_changes_fail_incremental_audit(
             imports=((), (), ()),
             edit="duplicate",
             target=0,
+        ),
+        *(
+            _RepositoryCase(
+                jurisdictions=("us", "us-ca", "us-ny"),
+                values=(1, 1, 1),
+                imports=((), (), ()),
+                edit=edit,
+                target=0,
+            )
+            for edit in (*_FAR_EDITS, *_ODD_EDITS)
         ),
     ],
     ids=lambda case: case.edit,

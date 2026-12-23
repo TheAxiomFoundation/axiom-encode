@@ -110,3 +110,627 @@ This is a proposal for extending the established NZ handoff, not an assertion
 that its existing authorization covers Arizona. Route confirmation is requested
 on [rulespec-us #2022](https://github.com/TheAxiomFoundation/rulespec-us/pull/2022#issuecomment-6635900144). The read-only inventory can be reviewed
 and tested before that decision; no production signer consumes it.
+
+## Slice 1–2: replacement admission (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_admission.py` holds
+`REVIEWED_REPLACEMENT_ENABLED = False`, a constant read at call time. No
+environment variable, flag, dispatch input or setting turns it. While it is not
+exactly `True`, every public entry point refuses with one fixed error before it
+reads anything. Nothing in `src/`, `scripts/` or the workflows imports the
+module, so turning the switch on does not by itself activate anything.
+Replacement signing stays **not implemented or activated**.
+
+What the module checks, for one candidate pull request that modifies one
+primary already on `main` at the same path (all reads through the same GitHub
+JSON `fetch` as `verify_reviewed_pr`):
+
+- PR identity: open, not merged, exact head and branch, same repository, base
+  `main`; the base is the current `main` head; the candidate is `ahead` with
+  that merge base; the branch tip is the head; the PR does not move during the
+  reads.
+- Scope: the primary is on `main` as a regular 100644 blob and has status
+  `modified`. Its companion is `modified`, `added` (only when absent on
+  `main`) or unchanged, and present at the head. The only other permitted path
+  is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
+  `modified`), exactly as the new-module lane permits it. Nothing is removed or
+  renamed. No other `.axiom` path changes (manifests, receipts, registries):
+  the signing run writes those. A segment counts as `.axiom` when it folds to
+  it (NFKC, case-fold, trailing dots and spaces stripped), so `.AXIOM` and
+  `.axiom.` are refused too; only the exact canonical index path is exempt.
+  Every changed path must be plain ASCII in `[A-Za-z0-9._/-]` with no segment
+  that ends in a dot. No path of the base or head tree may fold to the
+  primary, the companion, an owner manifest or one of their directories
+  while being a different path (case collisions). The PR file list, the
+  comparison and the complete tree delta must agree, and every changed entry
+  is a regular 100644 blob. Both trees may hold only blobs and `040000`
+  directories (a submodule anywhere refuses). The terminal directories of the
+  base and the head (a directory with no listed child, or the empty tree
+  `4b825dc6…`) must be the same: an empty directory may not appear, vanish or
+  change, for example at a second owner manifest path or under `.axiom`.
+- Content: the old and new primary and companion bytes, read through the Git
+  blob API by the blob id of their tree entry (the contents API omits files
+  over 1 MB), size-bounded before decoding (10 MiB per module, 4 MiB per
+  manifest), required to hash to that blob id, then hashed with sha256. The new
+  primary carries the candidate source pin (`require_candidate_source_pin`).
+- Predecessor authority (owner decision, 2026-12-01: "The bytes on protected
+  main are the authority for the predecessor; the replacement receipt binds
+  those exact bytes by digest; an existing owner manifest of any class, or
+  none, is evidence only and the receipt supersedes it."): the record binds
+  the base commit and the old primary and companion digests read from it.
+  No owner class refuses, and zero owners is admitted.
+- Owner census on the base tree: every manifest present in any of the three
+  layouts that `_legacy_replacement_base_manifest_path` knows (canonical
+  `.axiom/encoding-manifests/<path>.json`, jurisdiction
+  `<jurisdiction>/.axiom/encoding-manifests/<rest>.json`, historical root
+  `.axiom/encoding-manifests/<rest>.json`), zero or more, each with path,
+  layout, blob id, sha256 and size. Tree-shape attacks refuse: a tree path
+  that folds to a layout path but is not exactly it, a path that folds to an
+  owner's directory, or an owner that is not a regular 100644 blob. A test
+  keeps the path rules equal to that function.
+- Coverage, not position, decides what is superseded. The owner decision is
+  about the class and validity of an owner; it does not license retiring
+  ownership of other files. The principle of
+  `cli._require_applied_manifest_not_shrunk` holds: no manifest's coverage
+  shrinks silently. Coverage is the set of `applied_files` paths not marked
+  `deleted: true`, resolved for the layout as the existing readers resolve
+  them (root `.axiom`: repository paths; `<jurisdiction>/.axiom`: relative to
+  the jurisdiction), compared with the pair (primary and companion):
+  - `exact` (covers a path of the pair and nothing else): listed in `owners`
+    for supersession;
+  - `partial` (covers the pair and other paths): refused, naming the other
+    paths. Shrinking such a manifest needs its remainder signed, a later
+    slice;
+  - `unrelated` (covers no path of the pair, for example another
+    jurisdiction's module at the historical-root position, or a pre-monorepo
+    manifest whose paths no longer name this module): never touched; listed in
+    `ignored_at_position` with its digest so the receipt and the guard can
+    require it unchanged;
+  - `unreadable` (not strict JSON, for example a duplicate key or a
+    non-finite number, no `applied_files` list, or an entry without a string
+    `path`): refused in every layout. A manifest whose coverage cannot be read
+    may also claim other files, so superseding it whole could retire an
+    unrelated claim.
+- Evidence label per owner, which never refuses: `v5-signed-shape` (v5 label
+  and a well-formed ed25519 signature object; the signature is **not**
+  verified), `v1-manual` / `v1-generated` (`legacy_v1_manifest_issues`, called
+  as the in-place legacy replacement calls it, admits it; the v1 HMAC is never
+  verified), `deterministic-repair`, `other` (with reasons) or `unparseable`.
+  Each carries `signature_verified: false` and `binds_current_bytes`: whether
+  `applied_files`, read for the owner's layout as the existing readers read
+  them (root `.axiom` entries are repository paths; `<jurisdiction>/.axiom`
+  entries are relative to the jurisdiction), names exactly the base bytes.
+  Owner bytes that are not strict JSON (a duplicate key, a non-finite number,
+  invalid UTF-8) get the label `unparseable`; the verifier refuses such an
+  owner before labelling, because its coverage is `unreadable`.
+- Record: schema `axiom-encode/reviewed-rulespec-replacement-admission/v2`,
+  sorted keys, owners in path order, no timestamp, binding repository, PR,
+  base and candidate commits, citation, path, old and new primary and
+  companion sha256 (old companion `null` when the companion is new),
+  `predecessor: {base_commit, primary_sha256, companion_sha256, owners,
+  ignored_at_position}` (each owner also names its `coverage`), and
+  `authorizes_signing: false`.
+
+What it does not do: verify any signature, check reviews, the veto, the
+signing run or its dispatcher, check generation or budget evidence, validate
+dependents or the full transaction, write or read a replacement receipt,
+change a guard or manifest reader, or change a workflow. Those are later
+slices, under the contract above.
+
+Open issue for a separate signing-lane change (not fixed here): the
+new-module lane has the same gap. `reviewed_pr_admission._leaf_entries` keeps
+only non-tree entries, so `_require_immutable_delta` compares leaves only, and
+`verify_reviewed_pr` admits a candidate head that also adds or removes an
+empty directory (an entry of type `tree` with no child, for example at an
+owner manifest path or under `.axiom`) that the PR file list never shows.
+The fix belongs in `reviewed_pr_admission.py`, a signing-lane file, so it
+needs its own reviewed PR and version bump.
+
+## Slices 3–4: replacement receipt, readers and writer (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_receipt.py` holds
+`REVIEWED_REPLACEMENT_RECEIPT_ENABLED = False`. The writer also needs the
+admission switch of slices 1–2. A test pins that every use of the receipt
+module in `cli.py` outside its own two functions sits behind
+`_replacement_receipt.enabled()`.
+
+**Design basis (owner decision, 2026-12-01).** The bytes on
+protected main are the authority for the predecessor. The receipt binds those
+exact bytes by digest. An existing owner manifest of any class (verified v5,
+legacy v1 manual or generated, deterministic-repair, codex-manual,
+manual-apply-manifest) or no owner at all is evidence only, and the receipt
+supersedes it.
+
+**Form.** The receipt is one signed field, `reviewed_replacement`
+(schema `axiom-encode/reviewed-rulespec-replacement/v2`), of the ordinary
+reviewed-candidate v5 manifest at the canonical owner path. It binds the
+repository, PR, base and candidate commits, the path, the old primary and
+companion digests at the base, every superseded owner manifest found in the
+three layouts (path, digest, layout, evidence label; zero or more), the new
+digests, the admission record digest, the `replacement_check` report digest
+and the behaviour-change record digest, the whole-tree validation
+(`cross_jurisdiction`: read sets of both trees, tool identities, report
+digest, dependents read from the engines' artifacts, pre-existing failures,
+declared names), the generator identity and evidence digest,
+and the validator (encoder version and commit, equal to the signer's). It is
+not a separate receipt file: one owner record names the path, and the
+readers that verify, count and classify a reviewed-candidate manifest need
+no new tool.
+
+**Readers (only when switched on).** The exact-schema reader admits the field
+on the reviewed-candidate contract; the verified loader checks it against
+the signed payload and parses a receipt-bearing manifest strictly (no
+duplicate key, no non-finite number); the changed-manifest coverage reader
+lets it authenticate a superseded owner that fails current verification
+(exact digest). A guard check finds every receipt in the full head manifest
+inventory, so `guard-generated --all` checks them too, and separates:
+
+- persistent invariants, in every mode: no owner layout other than the
+  canonical one names the path (read explicitly, changed or not; a
+  manifest recorded in `ignored_at_position` may stay, but must never name
+  this module); the primary and companion have the signed digests. Nothing
+  else is persistent: a later reviewed change of any other file goes
+  through rulespec-us CI. These checks also run when a pull request changes
+  only unprotected files (an old-layout owner), before the guard's early
+  return. A receipt is found on the decoded JSON, so an escaped key
+  (`"\u0072eviewed_replacement"`) is still a receipt.
+- installation-time assertions, for a changed receipt with a base: the
+  predecessor bytes and the owner census at the base (missing, extra or
+  changed owners refuse; the recorded base must be an ancestor of the
+  guard's base); the read set of the guard's actual base equal to the
+  bound base read set (a moved main refuses); the read set of the
+  installing head equal to the bound candidate read set; and the bytes of
+  every manifest in `ignored_at_position`. A read set is the digest of every
+  `git ls-tree` entry of a commit (mode, type, object id, size and path)
+  except the exact paths the install writes or deletes (the canonical owner
+  and the superseded owners). There is no dependent resolver: any change of
+  any bound path after validation refuses, and the replacement is signed
+  again.
+
+**Writer.** `promote-reviewed-candidate --replace` exists only when both
+switches are on (switched off, the parser, its help and its errors are
+main's, and the admission module is not imported). It reads the admission
+only from the trusted runtime attestation (`reviewed_replacement_admission`),
+refuses a record that is not schema v2, requires the record's predecessor
+(base commit, old digests, and the owner census as an exact set of path,
+layout and digest) to equal what it reads from Git, takes each superseded
+owner's evidence label from the record, and re-verifies the admission live
+before validation and before signing. It uses only Git commands that the
+trusted wrapper admits (`ls-tree` for blob ids, `cat-file blob <id>`,
+`cat-file --batch`): the base tree is materialized as exact raw blobs (not
+`git archive`, which honours `export-ignore`/`export-subst`), refusing
+symlinks, gitlinks, unsafe paths and over-bound files. It runs
+`replacement_check` as a hard preflight, materializes the full base and
+candidate trees from Git objects, and runs whole-tree validation
+(`reviewed_replacement_universe`; design in
+[reviewed-replacement-cross-jurisdiction.md](reviewed-replacement-cross-jurisdiction.md)):
+every module of both trees compiled by the validation engine, every program
+composed by the pinned composer and compiled by the program engine, the
+engines' artifacts compared, changed modules' companion tests run case by
+case on both trees, and every changed unit compiled twice. It binds the
+result in the receipt's `cross_jurisdiction` field (read sets of both trees,
+tool identities, report digest, dependents from the artifacts, pre-existing
+failures by count and digest, declared names), signs, and
+installs in one journaled transaction (canonical owner replaced or added,
+every other owner deleted by exact digest). The post-install check, inside
+the transaction, verifies the manifest, the guard check and the exact
+checkout status, so a failure or a stray change rolls back.
+Validation is `_validate_reviewed_candidate_unit`, the same validator as a
+new-module promotion, with no replacement-specific exceptions: every check it
+runs or later switches to refuse (for example the planned `proof:` source
+evidence and operator-support checks) applies to replacements too.
+
+**Admissible shape.** One module replaced at its own path, with its
+companion; not a composition file; no module of the tree pins a proof import
+of it (a whole-tree scan). Every other condition of the first version (rules
+2 to 6: resolution of importers and program scopes, jurisdiction, explicit
+scopes, program readers, name collisions) is replaced by the comparison of
+whole-tree validation, which needs no resolver. The resolver functions
+(`resolved_program_scopes`, `dependent_closure`, `export_readers`,
+`co_scope_names`, `unsupported_program_dependencies`) are removed.
+
+**Not covered yet.** The generalist review (`--require-review` refuses);
+composition files (design below); the workflow slice, which must also turn
+on the program-engine provisioning (no replacement can be admitted without
+the program engine). Cost: whole-tree validation compiles every module and
+program twice (about 17 minutes on 12 workers for rulespec-us).
+
+**Composition files (#1723), design only.** Select by path, not citation:
+when the base and the head primary both declare `module.kind: composition`,
+the replacement mode skips `citation_rulespec_path(citation) == path` and
+takes the citation from the base `module.source_verification` (unchanged in
+the head). `replacement_check` must pass with every removed rule declared in
+`removed_exports` and no reader left; an imports-only result is allowed.
+Validation needs the composition pipeline (`--axiom-compose-path`) and a
+source attestation for a citation whose canonical path is not the file
+(possibly another jurisdiction), which `_validate_reviewed_candidate_unit`
+and `_manifest_primary_source_verifications` do not support today.
+
+**Pinned primaries (switched off).** With `PIN_CASCADE_ENABLED = False`
+(`src/axiom_encode/reviewed_replacement_pin_cascade.py`) a primary that any
+module pins by a proof-import hash refuses. Switched on (with the three lane
+switches), the candidate PR may also change the modules that pin the primary,
+but only by the derived refresh of their `hash:` values; the record becomes v3
+and the transaction signs one pin-refresh manifest per pinner. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
+`docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
+
+**Rollout order.** (1) Merge the encoder change with both switches off.
+(2) Version bump. (3) Bump `axiom_encode_ref` in rulespec-us
+`.axiom/workflow-toolchain.toml` so the guard runs these readers.
+(4) Turn the receipt switch on (readers), version bump, repin the guard.
+(5) Land the workflow slice, then turn the admission switch on (writer).
+(6) Canary one replacement with a v1 owner, then one with no owner.
+
+## Split scope (inactive)
+
+**Switched off.** `src/axiom_encode/reviewed_replacement_split.py` holds
+`REPLACEMENT_SPLIT_ENABLED = False`, a constant read at call time. Its one
+entry point, `split_scope`, also needs the admission switch of slices 1–2.
+While either is not exactly `True` it refuses with one fixed error before it
+reads an argument; while this module's own switch is off the admission module
+is not imported. Nothing in
+`src/`, `scripts/` or the workflows calls it. Replacement signing stays
+**not implemented or activated**.
+
+The admission of slices 1–2 knows one shape: one primary modified at its own
+path. A section file that becomes paragraph files is a second shape (design:
+[reviewed-replacement-cross-jurisdiction.md](reviewed-replacement-cross-jurisdiction.md),
+section 11), and the admission refuses it at its first removed file. This
+slice is the scope rule of that shape only. It reads the change set and the
+two Git trees, never file content.
+
+The change set of a split must be exactly:
+
+- the replaced primary, a module of the selector's country (a jurisdiction
+  directory of that country, a module root `legislation`, `policies`,
+  `regulations` or `statutes` as the second part, at least three path parts,
+  no part that starts with a dot), on `main` as a regular 100644 blob, `removed`; its
+  companion `removed` too when it is on `main`. A primary that stays at its
+  path (a thin parent) is an in-place replacement and is refused here;
+- one to 64 new modules (`MAX_SPLIT_UNITS`), each `added` with its companion,
+  each under the directory named after the replaced module
+  (`us/regulations/7-cfr/273/4.yaml` → `us/regulations/7-cfr/273/4/`). A new
+  path that has an owner manifest on `main` in any of the three owner layouts
+  is refused: it is not a new module. A new module that nests in or contains
+  a module under that directory that is not one of the new modules, on either
+  tree (`4/a.yaml` stays and the split adds `4/a/6/iii.yaml`, or the
+  reverse), is refused. Two new modules that nest in each other
+  (`4/a/6.yaml` and `4/a/6/iii.yaml`) are refused too;
+- dependents: `modified` modules and companions of the selector's country
+  (the same module rule), and `modified` program files under `programs/`, each a regular 100644 blob
+  on `main`; the module of a modified companion is on `main` too. The scope only names them. Its record marks each
+  `proven: false`: a later slice must show that the bytes are exactly the
+  derived edit (the new import paths, and refreshed proof-import pins);
+- at most the derived index `.axiom/index/provisions_to_rules.json`, `added`
+  or `modified`, as the new-module lane permits it.
+
+Refused: a second removal; an addition outside that directory (a sibling
+section, a look-alike prefix such as `273/40.yaml`, another jurisdiction); a
+module without its companion or a companion without its module; a status
+other than `added`, `modified` or `removed` (so every rename); any other
+`.axiom` path (manifests and receipts are written by the signing run, and the
+owner manifests of the removed module stay for the receipt to supersede);
+every top-level file, so also the waiver ledger `known-validation-gaps.yaml`,
+which the transaction computes; more new modules than the bound. The path,
+tree and case-folding rules are those of slices 1–2, applied to every path of
+the split and to the owner paths of the new modules, and the PR file list, the
+comparison and the complete tree delta must agree.
+
+Every refusal is a typed issue of the declared check
+`manifest:reviewed-replacement/split-scope`. Malformed input, a bad path or
+status, a case collision and a disagreeing tree delta each refuse alone; the
+findings about what is removed, added and modified are reported together. The result names the paths (record schema
+`axiom-encode/reviewed-rulespec-replacement-split-scope/v1`,
+`authorizes_signing: false`).
+
+What it does not do: read content, check the source pin or the citation path
+of a new module, resolve the owners of the removed module, compare behaviour,
+run whole-tree validation (which today requires equal unit sets on both
+trees), or write a receipt. Those slices come after it.
+
+## Split content (inactive)
+
+`reviewed_replacement_split_content` reads the content of a split that
+`split_scope` has named. It is switched off with the split scope: every public
+entry point refuses first unless `REPLACEMENT_SPLIT_ENABLED` and
+`REVIEWED_REPLACEMENT_ENABLED` are both exactly `True`. Nothing calls it, and
+its record says `authorizes_signing: false`.
+
+Everything is derived from bytes. The candidate declares nothing.
+
+- **Source pins** (`manifest:reviewed-replacement/split-source-pin`). The
+  replaced module names the selector's citation. Each new module names that
+  citation followed by its own child path (`.../273/4/a/6/iii.yaml` names
+  `<citation>/a/6/iii`) and carries a 64-character lowercase hex
+  `source_sha256`. A replaced module in the retired plural form
+  (`corpus_citation_paths`, no `corpus_citation_path`) must name only parts
+  of the selector's citation, each exactly one segment below it
+  (`<citation>/page-1`, `<citation>/page-2`), and each new module must be
+  one of them. This branch serves only a module that is not migrated, and
+  such a module no longer compiles on `main`. A module that the v3 migration
+  rewrote has one `corpus_citation_path` (its first unit) and the other units
+  in `upstream_source_check.checked_paths`; the strict reader reads that
+  path, so the split of such a module is refused (it fails closed) until a
+  later slice reads `checked_paths`.
+  Whether a pin is the right one is the protected binding
+  check of the signing run, as for a new module.
+- **Move map** (`manifest:reviewed-replacement/split-move-map`). Each rule of
+  the replaced module has exactly one successor: the new rule of the same
+  name. No rename is derived. A new rule with an equal definition under
+  another name is not a successor: equal text can be another thing in
+  another module (other imports or inputs, another module field, a read
+  rule with another definition). An old rule that no new module states by
+  name is a lost rule, and the split refuses. A rename exists only as a
+  declared pair that a case of the old module proves (the value proof); the
+  admission of this slice declares none, so it admits no rename. With a
+  declared rename, a new module that still uses the old name of the renamed
+  rule, under any key, refuses, and one new rule is the successor of one
+  old rule. No rule name is stated by two new modules, and no name is both
+  a rule of a new module and an input that a new module declares. A move map
+  is built only by `derive_move_map` (and by the value proof through its
+  private derivation): a map built by hand, or with `dataclasses.replace`,
+  is refused. Each input
+  that the replaced module or a new module declares is mapped to the new
+  modules that declare it (a module can read an input that it does not
+  declare). A same-name successor is not
+  compared here, and a successor that computes the same values from another
+  definition is not found here: both need the tests of the old module and of
+  the importers to run on both trees, which is the whole-tree comparison of
+  a later slice.
+- **Re-point** (`manifest:reviewed-replacement/split-repoint`). Each modified
+  dependent must be exactly its derived bytes: a list item that is the
+  replaced module's target (in a program file, its scope entry) becomes one
+  item per new module in path order, with the same indentation and quoting,
+  and each `<target>#<rule>` or `<target>#input.<name>` becomes the reference
+  to the one new module that states it, under the successor's name. In a
+  module that imports the replaced module whole, each bare read of a renamed
+  rule in a formula (the value of a key `formula` at any depth, outside
+  string literals) becomes the new name. A
+  dependent refuses when the old name of a renamed rule is left anywhere in
+  its decoded document after that (a rule of another import
+  `<other>#<name>`, a string literal, a key, a plain value, a read next to
+  `/`, a file that does not import the replaced module whole, a test or
+  program file), when the module defines the old or the new name, or when it
+  already uses the new one. Not proven here: that no other whole import of
+  the module supplies a rule of the old name; the admission reads only the
+  split, so that is the compile and the importer tests of the whole-tree
+  comparison. The derived text must decode to the
+  same re-point of the decoded document, must name the replaced module
+  nowhere (in its text, or in a decoded key or string, so an escaped
+  spelling counts), and must differ from the bytes on `main`. The module is named by
+  `<country>:<name>` (also with spaces at the colon), by its repository path
+  or its companion's, and, in a file of the same country, by the name with
+  no country. An input that
+  two new modules declare, a reference of another kind (`#relation.`), an
+  import in a flow list or with a comment on its line, a program scope entry
+  with more than one spelling, a program entry of another jurisdiction, and
+  two program scopes that share one list through an alias have no derived
+  re-point and refuse. A document that is recursive, deeper than 64 levels,
+  or larger than 500,000 nodes when its aliases expand is not read. A reference inside a formula or a
+  comment is rewritten like any other.
+  `leftover_reference_issues` is the same rule for the signing run over the
+  complete candidate tree: no file may still name the replaced module, and a
+  YAML file that cannot be read is not proven free of it. The pull request
+  API serves only the change set, so the admission does not prove that for
+  files outside it.
+- **Record** (`manifest:reviewed-replacement/split-record`), schema
+  `axiom-encode/reviewed-rulespec-replacement-admission/v4`. `removed` names
+  every deletion (the replaced module and its companion); `added` binds each
+  new pair with its citation and source pin; `move_map` and
+  `move_map_sha256`; `dependents` binds the `main` and candidate digest of
+  each re-pointed file; `owners` is the owner census of the replaced module
+  (each owner must cover exactly the replaced pair). Every path in the
+  record has one spelling (no `.` or `..` part). The record does not
+  carry the rule names of the replaced module, so it does not by itself
+  prove that no rule is lost: `derive_move_map` proves that from the bytes
+  the record binds. A move map that renames a rule is refused in the record:
+  a rename needs the value proof, which this record does not carry. `changed_paths` names every path of `main` whose bytes
+  change or disappear, other than the derived index, which is only flagged
+  (`index_changed`) and not read here. It is the key set of
+  a waiver ledger transition (`retire`, `reduce`, `consume`, one operation
+  per changed file): the signing run computes `waiver_transition` from the
+  protected base ledger with the migration lane's rules, and the admission
+  leaves it `null`; a record that carries one is refused.
+  `record_change_set_issues` refuses a change set with a deletion, an
+  addition or a modification that the record does not name.
+- **Waivers of deleted files**
+  (`manifest:reviewed-replacement/split-waiver-retire`). A split deletes the
+  replaced module, so an entry of `known-validation-gaps.yaml` for a deleted
+  file must go in the same landing. `deleted_file_waiver_operations` builds,
+  from the record and the protected base ledger, one `retire` operation per
+  waived deleted file, in the shape of the migration lane's waiver
+  transition; that lane's rule applies unchanged (an active record that the
+  operation binds by its fingerprint, and no pending record). Only `retire`
+  is built: it removes a waiver and can never add or widen one. An entry
+  with a pending record refuses; the owner withdraws it on the protected
+  base first. `waiver_postimage_issues` accepts one ledger after the
+  landing: the protected base ledger without the entries of the deleted
+  files. It refuses an entry that stays for a deleted file, an entry for a
+  new module, an entry that the protected base does not have, and an entry
+  of a file that stays and that differs from the protected base or is
+  gone. A re-pointed importer whose waived outcome changes therefore
+  refuses; that needs the `reduce` proof of the migration lane.
+  The candidate does not edit the ledger (the split scope refuses that): the
+  signing run computes the ledger after the landing.
+- **Live reads** (`manifest:reviewed-replacement/split-admission`).
+  `verify_split_candidate` reads the pull request identity, base, ancestry
+  and branch tip as `verify_replacement_candidate` does, then the blobs of
+  the split only, each bound to its Git blob id.
+
+Not done here: reviews, validation, the old-versus-new comparison, the
+complete-tree scan, the receipt and the signature.
+
+## Split value proof (inactive)
+
+**Switched off.** `reviewed_replacement_split_value` refuses at every public
+entry point unless `REPLACEMENT_SPLIT_ENABLED` and
+`REVIEWED_REPLACEMENT_ENABLED` are both true. Nothing in the encoder calls
+it; the check registry loads it to read its declarations.
+
+The split content rules give each rule of the replaced module a successor
+only by name: the new rule of the same name. A re-encode also writes a rule
+under another name, with the same or another formula. Such a pair is never
+derived, also not from an equal definition. It is declared (`{old, module, name}`) and is admitted only by
+value:
+
+- **The pair can be compared**
+  (`manifest:reviewed-replacement/split-declared-pair`). The old rule has no
+  same-name successor; the new rule is a rule of one new module and is not
+  the same-name successor of another old rule; the pairs are one to one;
+  both rules have an equal interface (every key of the rule but `name`,
+  `source`, `summary` and `versions`, and the proof atoms of `metadata`)
+  and one version each, with each date under one key, equal in every
+  key but `formula` or `values`. A test case witnesses one date, so an end
+  date on one side (or a key that the engine does not read, such as
+  `effective_until`) is a difference; it is a pair only with a declared
+  difference (below).
+- **Equal values** (`manifest:reviewed-replacement/split-value-proof`).
+  `value_plan` translates each case of the old module's companion test by
+  the move map: an asserted output goes to the module that states its
+  successor, and each translated case sets every input at each new module
+  that declares it (or reads it, when no new module declares it). The values
+  are read as the test executor reads them and do not change. Every case
+  passes on the base tree and every translated case passes on the candidate
+  tree, with the validation engine; each declared pair has a witness
+  (below); and every test of an importer gives
+  the same outcome on both trees, case by case, with no file error. One case
+  that differs refuses. A case with relation tables or another key than
+  `name`, `period`, `input`, `output` is not translated and refuses.
+- **Witness.** A case of the old companion asserts the old rule. The case
+  must prove something: its expected value for the rule is a truth value, a
+  number or text (no value, a list and a mapping are no witness), and its
+  whole period lies in one version of the old rule (a case with no period,
+  or with a period before the first date or after the end date, is no
+  witness). A version with no end date, or with an end date that has no
+  value, is open. There is no other witness. Equal text of the two rules is not one: a name in it can be
+  another thing on the new side (a read rule with another definition, an
+  input with another declaration, another import or module field). A rule
+  that is only read by an asserted rule has no witness. A pair that no old
+  case asserts is not admitted as a pair. A module that states one name as a
+  rule and as an input refuses.
+
+- **An old rule that no old case asserts** (`unasserted_old_rule`, owner
+  decision of 2026-12-17). A pair may carry one difference of this kind,
+  with no key, a reason and a source span under the span rule below; it
+  stands alone on its pair.
+  Nothing is inferred: an old rule with no successor and no declaration is
+  a lost rule and refuses. A rule is not removed by declaration: a pair
+  with no `name` refuses. The kind is admitted only when all of this holds:
+  - No case of the old companion names the old rule in its output,
+    whatever the form of its period or of its value. A case that names the
+    rule is a case of the rule: the pair is proven by a case or not at all.
+    A rule that is only read by an asserted rule is not named
+    (owner-confirmed reading); the translated case still runs that read on
+    the new side.
+  - The two rules have an equal interface (entity, dtype, unit, period,
+    kind and every other interface key) and an equal version frame, as any
+    pair, and one version each. Only the formula or the values differ. No
+    interface or behaviour difference is declared beside the kind.
+  - The new rule states a number (a formula that is one plain number, or a
+    table of numbers), and the span states each number as a value: a token
+    with a currency mark or a percent (`130%`, `130 percent`; a percent is
+    also its rate), or a bare number that is not alone in brackets, not a
+    list marker (`2.`, `(a) 5.`, `①`, `⒈`), not a part of a date, not a
+    footnote mark, not after a capitalised word, `§` or `¶`, also over a
+    full stop, a colon or a closing quote (`Page 12`, `Size: 1`, `CFR
+    273.9`, `U.S.C. 1382`, `Sec. 5`), and not before a capitalised word
+    (`7 CFR`, `1.3 Income limits`). Thousands separators and the zeros of
+    cents are not compared; `1.300` is not `1.3`, and `1.300%` is neither
+    `1.3` nor `0.013` (a rate has two decimal digits more than its percent
+    and is compared exactly). A new rule that states no number is not
+    replaced under this kind.
+  - The new rule has one version: a rule with several versions refuses
+    under this kind (the pair rule). A case of the new module's own
+    companion test asserts the new rule with a value, for a period in that
+    version, and does not set the rule. A case that asserts the rule for a
+    period that begins before the rule does refuses. Every case of that
+    companion has only the keys `name`, `period`, `input` and `output`.
+    The caller runs that companion on the candidate tree, and every case
+    passes.
+
+  A case period is a year, a month, a day or the executor's mapping
+  (`period_kind`, `start`, `end`). The record states the class of each pair
+  (`asserted_old_rule` or `unasserted_old_rule`) and carries the old
+  definition (`before`) and the new one (`after`) whole, side by side. The
+  old cases still pass translated, and the importers' tests still give the
+  same outcome on both trees.
+
+- **Not covered.** The outcomes of the runs are the caller's word: this
+  module does not bind an outcome to the bytes of the candidate tree, so
+  the admission slice must bind them (run the plan's companions itself, on
+  the tree of the digests in `sources`). The unit text of a span is the
+  caller's too: the record binds its digest, and no check here reads the
+  corpus. No reader refuses a record of schema v1 to v3 yet. The value
+  rule of a span is lexical: another amount in the same span that happens
+  to be equal, and a bare number after a lowercase label (`section 1.3`),
+  still state the value; the reviewer reads the span beside both
+  definitions. For
+  `unasserted_old_rule` no old value is compared; the reviewer reads both
+  definitions, and only the importers' tests and the whole-tree slice see a
+  reader of the rule. A declared removal (an old rule with no new rule) is
+  not built and needs an owner decision: it would need no case on the new
+  side, also when a new module states the amount under another name. A
+  rule that keeps its name is its own successor, so a same-name rule with
+  another definition that no old case asserts (old `net_step: "459"`, new
+  `"999"`) is admitted by this proof; the whole-tree slice must catch it.
+
+- **Declared difference**
+  (`manifest:reviewed-replacement/split-declared-difference`, owner decision
+  F9). A pair may carry `differences`: at most one of kind `interface` (the
+  interface keys that differ, such as an added `period`) and one of kind
+  `behaviour` (the version keys that differ, such as an end date; no key
+  when the formulas differ only outside the old cases). Each names `keys`, a
+  `reason` and a `source_span`. The rules must differ in exactly the declared
+  keys: a second, undeclared difference refuses, and so does a declared key
+  that does not differ. A version key that one side does not have differs
+  from a key with no value. The unit of a difference is one top-level key
+  (`metadata` whole). The span has at least 12 characters that are not
+  spaces and 3 word tokens, and is text of the new module's source unit from
+  token boundary to token boundary. Text and span are compared in one form
+  (NFKC, no zero-width character, single spaces). A token is a run of
+  characters with no space, without the marks that open or close a phrase at
+  its ends; so a number with its sign, currency mark, separators, decimal
+  part, percent sign, fraction or range (`$1,305`, `.5`, `10%`, `1/2`,
+  `1-2`) is one token, and so is a hyphenated word; a quote mark before a
+  digit stays with the number. An edge is also refused when it cuts a number
+  that is written in parts. That holds only when the token outside the edge
+  can continue the number inside it (also over one comma): a group of
+  exactly three digits (`1 305`, `1, 305`), a fraction after an integer
+  (`1 1/2`, `1 ½`), a decimal tail (`1 .5`), or a number beside `%`, `/` or
+  a dash (`10 %`, `1 / 2`, `1 – 2`, `- 5`). A span does not begin or end
+  with `%`, `/` or a dash. Two other neighbouring numbers are two numbers,
+  so a table row is a span: `Net income size 1 $1,305` before `2 $1,763`,
+  and `$1,305` before a footnote mark `[1]`. A `;`, a full stop at a line
+  end, `(`, `+` and `x` between two numbers separate them. A span that ends
+  on a row label before a cell of three digits (`Maximum allotment for size
+  1` before `291`) is refused: the span must include the cell.
+  A date is one thing: an edge between the day or the month of a date and
+  its four-digit year is refused (`September 30` before `, 2026`, `30
+  September` before `2026`; English month names). A number that is no date
+  before a four-digit number is two numbers (`paragraph 30` before `2026
+  households` is admitted).
+  Not checked, and a duty of the reviewer: a magnitude word after a number
+  (`$1 million`, `5 thousand 2 hundred`), a span across two provisions, a
+  span of a heading only, and a span that cuts a phrase at a stop word. The
+  caller passes that text and the record binds its digest. The lane does not judge whether the span supports the difference;
+  the reviewer does. The equal-values rule above still holds for every
+  old case and every importer test, so a declared interface change that also
+  changes a value on a case refuses. The record carries each difference with
+  the values of its keys on both sides; the reviewer in replacement mode
+  reads old against new.
+
+The module is pure. The caller runs the old companion on the base tree, each
+translated companion on a copy of the candidate tree and the importers'
+companions on both, and passes the outcomes. `value_proof_record` returns the
+record (`axiom-encode/reviewed-replacement-split-value-proof/v4`): the move
+map digest, the digest of each file that the plan was made from, each pair
+with its class and its witness cases, the digest of each translated
+companion, the digest and the cases of each new-side companion and, for
+each importer, the number of passing cases and the cases that fail on both
+trees (`unwitnessed`). Equal values on the cases do not prove equal values for
+every input, so the reviewer of the replacement reads the two definitions of
+each pair. `derive_move_map` takes no declared pair; a split with a declared
+pair is not admitted by `verify_split_candidate` in this slice. A plan is
+made only by `value_plan` (a plan built by hand, or with
+`dataclasses.replace`, is refused), and `value_proof_issues` refuses a plan
+whose move map renames other rules than its declared pairs.

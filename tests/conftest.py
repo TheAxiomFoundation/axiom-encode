@@ -23,7 +23,7 @@ from axiom_encode import (
     __version__,
 )
 from axiom_encode import signing_broker as _signing_broker
-from tests import ci_shards
+from tests import ci_shards, model_program_guard
 from tests import real_engine as _real_engine_plugin
 from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
 from tests.signing_broker_fixtures import SigningBrokerFixture
@@ -113,6 +113,23 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_model_program():
+    """Fail a test that tried to start `codex` or `claude` without a stand-in."""
+
+    model_program_guard.install()
+    model_program_guard.take_refused()
+    yield
+    refused = model_program_guard.take_refused()
+    if refused:
+        pytest.fail(
+            "this test tried to start a real model program: "
+            f"{', '.join(sorted(set(refused)))}. Replace the call, or put a "
+            "stand-in program in tmp_path (see tests/model_program_guard.py).",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(autouse=True)
 def _trusted_test_corpus_release_broker(monkeypatch):
     """Install the verification broker used by signed corpus fixtures."""
 
@@ -134,6 +151,22 @@ def _pinned_test_encoder_execution_identity(monkeypatch):
             "commit": "a" * 40,
             "version": __version__,
         },
+    )
+
+
+@pytest.fixture(autouse=True)
+def _apply_tests_run_as_the_kept_signing_lane(monkeypatch):
+    """Run `encode --apply` tests as the protected signing lane, which is kept.
+
+    `encode --apply` outside that runtime is retired as a landing path
+    (``encode_apply_checks.APPLY_LANDING_PATH_RETIRED``); the apply machinery
+    these tests cover is the hosted lane's. The retirement's own tests set this
+    back to False.
+    """
+
+    monkeypatch.setattr(
+        "axiom_encode.cli._encode_apply_in_protected_signing_runtime",
+        lambda: True,
     )
 
 

@@ -1,0 +1,1 @@
+Bind a CFR dependency named in a deferral reason, in the display, section-sign or path form, when the deferred branch cites the same title, part, section and fragments in a linked clause, as a U.S.C. dependency already binds; a citation that closes an "as defined in/at/by" phrase now links too. A part-only `§ 999` no longer binds to a cited `§ 999.9`.

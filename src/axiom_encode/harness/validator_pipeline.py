@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from bisect import bisect_left, bisect_right
@@ -42,7 +43,18 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
+from types import MappingProxyType
+from typing import (
+    Any,
+    Callable,
+    Final,
+    Iterable,
+    Iterator,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+)
 
 import yaml
 from axiom_oracles.bridges.adapters import (
@@ -62,13 +74,19 @@ from axiom_encode.bare_structure import bare_outline, mask_bare_labels
 from axiom_encode.checks import (
     IssueSubject,
     ValidationIssue,
+    advisory_issue_records,
+    advisory_log_line,
+    advisory_review_context,
     declare_check,
     map_issue_text,
+    partition_by_enforcement,
+    retype,
 )
 from axiom_encode.codex_cli import (
     codex_auth_secrets,
     redact_codex_auth_secrets,
     resolve_codex_cli,
+    stop_codex_process,
     with_codex_model_availability_hint,
 )
 from axiom_encode.companion_entities import (
@@ -91,10 +109,12 @@ from axiom_encode.constants import (
 from axiom_encode.corpus_resolver import (
     CorpusResolutionError,
     CorpusSourceNotFoundError,
+    CorpusSourceSliceError,
     InvalidCorpusCitationError,
     LocalCorpusRelease,
     UnsafeCorpusPathError,
     local_corpus_row_is_repealed,
+    normalize_corpus_identifier,
     require_canonical_corpus_citation_path,
     resolve_local_corpus_source,
 )
@@ -124,6 +144,23 @@ from axiom_encode.form_numeric_structure import (
     mask_form_numeric_locators,
 )
 from axiom_encode.form_source_structure import mask_form_display
+from axiom_encode.generalist_review_chunks import (
+    MAX_PROMPT_BYTES,
+    SINGLE_CALL_SOURCE_CHARS,
+    ReviewSource,
+    chunked_prompt_sha256,
+    chunked_review_prompts,
+    fits_single_call,
+    plan_chunked_review,
+    prefix_chunks,
+    review_coverage_evidence,
+)
+from axiom_encode.generalist_review_record import (
+    EVIDENCE_EXPLICIT_PASSED,
+    GENERALIST_REVIEWER_NAME,
+    empty_deferred_companion_test,
+    review_evidence_digests,
+)
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
@@ -131,6 +168,10 @@ from axiom_encode.harness.coverage_exemptions import (
     has_reviewed_repeal,
 )
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.running_header_witness import (
+    corpus_document_pages,
+    document_pages_scope,
+)
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
@@ -149,6 +190,13 @@ from axiom_encode.repo_routing import (
     monorepo_checkout_name,
 )
 from axiom_encode.rules_engine_compat import run_rulespec_compile
+from axiom_encode.scan_memo import (
+    ParseOutcome,
+    TextFactsUnavailable,
+    register_text_facts,
+    scan_cache_enabled,
+    text_facts,
+)
 from axiom_encode.signing_broker import supervisor_codex_home
 from axiom_encode.statute import (
     citation_to_citation_path,
@@ -168,7 +216,14 @@ from .dependency_stubs import (
     validate_rulespec_context_file,
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
+from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
+from .importer_interface import (
+    ImporterInterface,
+    RemovalRecord,
+    run_importer_interface_check,
+)
+from .non_computational import corpus_sibling_headings, corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -188,6 +243,8 @@ from .proof_validator import (
     interpretation_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .publisher_history_notes import corpus_publisher_history_notes
+from .publisher_spans import corpus_publisher_spans
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -206,6 +263,14 @@ from .source_completeness import (
     collect_artifact_numeric_bindings,
     manual_outcome_exception_advice,
     source_states_stated_conversion_result,
+)
+from .source_statement_checks import (
+    SourceStatementTimeout,
+    bounded_report,
+    find_source_statement_issues,
+    partition_source_statement_issues,
+    rule_zero_floor_statement,
+    source_statement_checks_refuse,
 )
 from .start_date_evidence import (
     StartDateEvidence,
@@ -266,6 +331,45 @@ CHECK_SCOPED_REFUSAL_CONTEXT = declare_check(
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
 )
+CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
+    "tests:table-cell/unevaluable",
+    title="A companion case asserts a table parameter the test runner cannot evaluate",
+    requires=(
+        "A companion output that names a local `indexed_by` parameter expects "
+        "one cell (a scalar) in a case that assigns the table's index input."
+    ),
+    why=(
+        "The runner reads one table cell at the index the case assigns. Staging "
+        "used to delete every such assertion without a record; a whole-table "
+        "value or a missing or derived index cannot be checked."
+    ),
+    fix=(
+        "Assign the table's index input in the case and expect the one cell "
+        "value, or assert the derived rule that reads the table instead."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
+    "tests:value/not-scalar",
+    title="A companion case expects something other than one value",
+    requires=(
+        "Each expected output of a companion case is one value: a number, "
+        "date, text or judgment."
+    ),
+    why=(
+        "The runner compares one value per output (or one per row for a "
+        "row-ordered list); a mapping such as a whole table, or a null, cannot "
+        "be compared and used to stop the run with an untyped error."
+    ),
+    fix="Expect one value per output; assert one table cell per case.",
+    cause="encoder_output",
+    gate="tests",
+    site="axiom_encode/harness/validator_pipeline.py:_compare_rulespec_output",
+)
 CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     "tests:scoped-execution/incomplete",
     title="Scoped execution records or refusal pairs are incomplete",
@@ -285,6 +389,32 @@ CHECK_SCOPED_EXECUTION_PAIRS = declare_check(
     cause="encoder_output",
     gate="tests",
     site="axiom_encode/harness/validator_pipeline.py:_run_rulespec_test_cases",
+)
+
+CHECK_RELATION_RECORD_FIELD_NOT_INPUT = declare_check(
+    "tests:relation-record/field-not-input",
+    title="A relation or table member record has a field that is not an input",
+    requires=(
+        "Each field of a member record in a relation or table test input is an "
+        "input reference (`<module>#input.<name>`), a relation reference, or "
+        "a row id key (`id`, `entity_id`, `<entity>_id` for a table row); a "
+        "row is a mapping, not a bare value; a bare friendly name is left to "
+        "the test runner."
+    ),
+    why=(
+        "A misspelled field, a rule name or a bare value does not bind the "
+        "member's fact; the engine refuses a rule name, and an inferred input "
+        "name would be a fact that the model never wrote."
+    ),
+    fix=(
+        "Write each member field as `<module>#input.<name>: <value>`, with the "
+        "input name that the module's formula reads."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:find_relation_record_field_issues"
+    ),
 )
 
 CHECK_RULES_ENGINE_COMPILE_FAILED = declare_check(
@@ -479,6 +609,10 @@ class _RuleSpecResolutionCache:
     program_owners: dict[tuple[Path, Path, tuple[Path, ...]], _CachedProgramOwners] = (
         field(default_factory=dict)
     )
+    # (fact function, sha256 of file text) -> immutable facts parsed from it.
+    ownership_text_facts: dict[tuple[Callable[[Any], Any], str], Any] = field(
+        default_factory=dict
+    )
 
 
 _RULESPEC_RESOLUTION_CACHE: ContextVar[_RuleSpecResolutionCache | None] = ContextVar(
@@ -508,13 +642,18 @@ def _rulespec_resolution_cache_scope() -> Iterator[_RuleSpecResolutionCache]:
 def _authoritative_corpus_scope(
     release: LocalCorpusRelease,
 ) -> Iterator[LocalCorpusRelease]:
-    """Restrict corpus lookups to one named local release for the whole scope."""
+    """Restrict corpus lookups to one named local release for the whole scope.
+
+    The same release supplies the other pages of a page unit's document to the
+    running header witness (`running_header_witness`).
+    """
 
     if not isinstance(release, LocalCorpusRelease):
         raise TypeError("release must be a validated LocalCorpusRelease")
     token = _AUTHORITATIVE_CORPUS_RELEASE.set(release)
     try:
-        yield release
+        with document_pages_scope(corpus_document_pages(release)):
+            yield release
     finally:
         _AUTHORITATIVE_CORPUS_RELEASE.reset(token)
 
@@ -583,8 +722,65 @@ def _safe_load_unique_keys(content: str) -> Any:
     return yaml.load(content, Loader=_UniqueKeySafeLoader)
 
 
+_YAML_PLAIN_FORMULA_LINE = re.compile(
+    r"\s*(?:-\s+)?formula:[ \t]+(?P<value>(?![|>'\"&!*\[{#])\S.*)"
+)
+
+
+def _yaml_plain_scalar_colon_hint(exc: BaseException) -> str:
+    """Return fix text for PyYAML's "mapping values are not allowed here".
+
+    The parser reports that problem at a `:` it cannot read as a mapping
+    value; the usual cause in a generated artifact is a plain (unquoted)
+    scalar that holds `: `, such as an Axiom `if ...: ... else: ...` formula
+    on the `formula:` line. The hint names the `formula:` line only when the
+    parser's mark lies inside a plain value that starts on that line after
+    `formula:`; a mark at the `formula:` key itself is an indentation error
+    and gets the conditional text. The hint adds text after the parser
+    message and reads nothing but the parser's own mark.
+    """
+
+    if getattr(exc, "problem", None) != "mapping values are not allowed here":
+        return ""
+    mark = getattr(exc, "problem_mark", None)
+    buffer = getattr(mark, "buffer", None)
+    pointer = getattr(mark, "pointer", None)
+    line_number = getattr(mark, "line", None)
+    column = getattr(mark, "column", None)
+    if (
+        isinstance(buffer, str)
+        and isinstance(pointer, int)
+        and isinstance(line_number, int)
+        and isinstance(column, int)
+        and 0 <= column <= pointer <= len(buffer)
+    ):
+        line_start = pointer - column
+        # PyYAML ends a line at any of these characters.
+        line_end = len(buffer)
+        for position in range(pointer, len(buffer)):
+            if buffer[position] in "\0\r\n\x85\u2028\u2029":
+                line_end = position
+                break
+        formula = _YAML_PLAIN_FORMULA_LINE.match(buffer[line_start:line_end])
+        if formula is not None and column > formula.start("value"):
+            return (
+                f"\nFix: line {line_number + 1} writes a formula as a plain YAML "
+                "scalar, and YAML reads the `: ` inside it as a nested mapping. "
+                "Write the formula as a block scalar: `formula: |-` and the whole "
+                "expression on the next line, indented deeper than `formula:`. Do "
+                "the same for every formula that holds `if ...: ... else: ...`."
+            )
+    return (
+        "\nFix: if the value on that line holds `: `, YAML reads it as a nested "
+        "mapping. Write a formula as a block scalar (`formula: |-` and the "
+        "expression on the next, deeper-indented line), and put any other value "
+        "that holds `: ` in quotes. If the line holds no such value, "
+        "correct its indentation."
+    )
+
+
 def _yaml_parse_issue(path: Path, exc: BaseException) -> str:
-    return f"{path.name} YAML parse failed: {exc}"
+    return f"{path.name} YAML parse failed: {exc}{_yaml_plain_scalar_colon_hint(exc)}"
 
 
 _LOCAL_REVIEWER_SYSTEM_PATH: tuple[str, ...] = (
@@ -595,6 +791,39 @@ _LOCAL_REVIEWER_SYSTEM_PATH: tuple[str, ...] = (
 )
 _LOCAL_REVIEWER_CONFIG_DIR_NAMES: tuple[str, ...] = ("CODEX_HOME", "CLAUDE_CONFIG_DIR")
 _REVIEWER_UNAVAILABLE = "reviewer_unavailable"
+# The text forms of a generalist reviewer issue. The issue list of a review
+# is text only; these two functions are the one place that writes its marks,
+# and ``candidate_review_record.parse_issue_text`` reads exactly them back.
+NON_BLOCKING_ISSUE_PREFIX = "[non-blocking] "
+REVIEW_CALLS_DETAIL = "review_calls"
+
+
+def non_blocking_issue_text(issue: str) -> str:
+    """Mark one issue as non-blocking. A blocking issue carries no mark."""
+
+    return f"{NON_BLOCKING_ISSUE_PREFIX}{issue}"
+
+
+def review_call_issue_text(index: int, total: int, issue: str) -> str:
+    """Name the call of a chunked review that reported ``issue``."""
+
+    return f"[review call {index} of {total}] {issue}"
+
+
+# Metadata for the reviewer CLI one thread last started. A review record
+# uses it to identify its reviewer and record any Codex fallback kill.
+_REVIEWER_CLI_STARTED = threading.local()
+
+
+def _note_reviewer_cli_started(backend: str | None, model: str | None) -> None:
+    _REVIEWER_CLI_STARTED.identity = (
+        None if backend is None else (backend, str(model or ""))
+    )
+    _REVIEWER_CLI_STARTED.codex_fallback_kill = False
+
+
+def _reviewer_cli_started() -> tuple[str, str] | None:
+    return getattr(_REVIEWER_CLI_STARTED, "identity", None)
 
 
 def _protected_reviewer_context_active() -> bool:
@@ -734,6 +963,7 @@ def run_claude_code(
             return _run_codex_reviewer_cli(prompt, timeout=timeout, cwd=cwd)
         claude_executable = resolved_claude
         local_environment = _local_reviewer_environment([resolved_claude])
+    _note_reviewer_cli_started("claude", model)
 
     cmd = [
         claude_executable,
@@ -788,13 +1018,35 @@ def run_claude_code(
                 env=environment,
                 env_is_final=True,
             )
-        return result.output, result.returncode
+        return _claude_reviewer_reply(result), result.returncode
     except subprocess.TimeoutExpired as exc:
         return f"Timeout after {exc.timeout}s", 1
     except FileNotFoundError:
         return _run_codex_reviewer_cli(prompt, timeout=timeout, cwd=cwd)
     except Exception as e:
         return f"Error: {e}", 1
+
+
+def _claude_reviewer_reply(result: "_SubprocessRunResult") -> str:
+    """Return the text that the reviewer reads from one Claude CLI run.
+
+    The reply of a run that exits 0 is its stdout alone: a warning on stderr
+    is not part of the reply, and only its length is logged. A run that exits
+    non-zero has no reply: the caller refuses it, and gets stdout and stderr
+    together for its error message.
+    """
+    # A result built without stdout (a test double) keeps the joined output.
+    stdout = getattr(result, "stdout", None)
+    if result.returncode != 0 or stdout is None:
+        return result.output
+    stderr_chars = len(result.output) - len(stdout)
+    if stderr_chars > 0:
+        logger.warning(
+            "Reviewer CLI exited 0 and wrote %d characters to stderr; "
+            "the reply is read from stdout only",
+            stderr_chars,
+        )
+    return stdout
 
 
 def _run_codex_reviewer_cli(
@@ -809,6 +1061,7 @@ def _run_codex_reviewer_cli(
         if not os.path.isabs(codex_executable):
             resolved_codex = _resolve_local_reviewer_executable(codex_executable)
             if resolved_codex is None:
+                _note_reviewer_cli_started(None, None)
                 return (
                     f"{_REVIEWER_UNAVAILABLE}: no reviewer CLI could start "
                     "(claude and codex were not found on PATH)",
@@ -816,6 +1069,10 @@ def _run_codex_reviewer_cli(
                 )
             codex_executable = resolved_codex
         local_environment = _local_reviewer_environment([codex_executable])
+    codex_model = os.environ.get(
+        "AXIOM_ENCODE_REVIEWER_CODEX_MODEL", DEFAULT_OPENAI_MODEL
+    )
+    _note_reviewer_cli_started("codex", codex_model)
     cmd = [
         codex_executable,
         "exec",
@@ -824,7 +1081,7 @@ def _run_codex_reviewer_cli(
         "--sandbox",
         "read-only",
         "--model",
-        os.environ.get("AXIOM_ENCODE_REVIEWER_CODEX_MODEL", DEFAULT_OPENAI_MODEL),
+        codex_model,
     ]
     if cwd is not None:
         cmd.extend(["-C", str(cwd)])
@@ -863,6 +1120,7 @@ def _run_codex_reviewer_cli(
                 # signing supervisor only its captured, isolated home is
                 # forwarded; the sandbox above keeps the review read-only.
                 include_supervisor_codex_home=True,
+                is_codex=True,
             )
         else:
             result = _run_subprocess_with_idle_timeout(
@@ -872,15 +1130,23 @@ def _run_codex_reviewer_cli(
                 cwd=cwd,
                 env=local_environment,
                 env_is_final=True,
+                is_codex=True,
             )
         secrets |= codex_auth_secrets(codex_home)
-        text = _extract_codex_text_output(
-            redact_codex_auth_secrets(result.output, secrets)
-        )
+        # The event stream of a run that exits 0 is stdout alone: a log line
+        # on stderr is not an event. A failed run has no reply; the caller
+        # refuses it and gets both streams for its error message.
+        stdout = getattr(result, "stdout", None)
+        stream = result.output if result.returncode != 0 or stdout is None else stdout
+        text = _extract_codex_text_output(redact_codex_auth_secrets(stream, secrets))
         return redact_codex_auth_secrets(text, secrets), result.returncode
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        _REVIEWER_CLI_STARTED.codex_fallback_kill = getattr(
+            exc, "codex_fallback_kill", False
+        )
         return f"Timeout after {timeout}s", 1
     except FileNotFoundError:
+        _note_reviewer_cli_started(None, None)
         return (
             f"{_REVIEWER_UNAVAILABLE}: Reviewer CLIs not found "
             "(missing claude and codex)",
@@ -892,10 +1158,15 @@ def _run_codex_reviewer_cli(
 
 @dataclass
 class _SubprocessRunResult:
-    """Captured subprocess output plus exit status."""
+    """Captured subprocess output plus exit status.
+
+    ``output`` is stdout followed by stderr. ``stdout`` is stdout alone, or
+    None when the caller built the result without it.
+    """
 
     output: str
     returncode: int
+    stdout: str | None = None
 
 
 def _sha256_text(text: str | None) -> str | None:
@@ -914,6 +1185,7 @@ def _run_subprocess_with_idle_timeout(
     env: Mapping[str, str] | None = None,
     include_supervisor_codex_home: bool = False,
     env_is_final: bool = False,
+    is_codex: bool = False,
     poll_interval: float = 0.5,
 ) -> _SubprocessRunResult:
     """Run a subprocess, aborting if it stops emitting output for too long.
@@ -972,28 +1244,34 @@ def _run_subprocess_with_idle_timeout(
                     values.append((1, stat.st_size, stat.st_mtime_ns))
                 return values[0], values[1]
 
+            def _stop_for_timeout(seconds: int) -> subprocess.TimeoutExpired:
+                error = subprocess.TimeoutExpired(cmd, seconds)
+                if is_codex:
+                    error.codex_fallback_kill = stop_codex_process(process)
+                else:
+                    process.kill()
+                    process.wait()
+                return error
+
             while True:
                 if process.poll() is not None:
                     break
 
                 now = time.time()
                 if now - start > timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, timeout)
+                    raise _stop_for_timeout(timeout)
 
                 snapshot = _snapshot()
                 if snapshot != last_snapshot:
                     last_snapshot = snapshot
                     last_activity = now
                 elif idle_timeout >= 0 and now - last_activity >= idle_timeout:
-                    process.kill()
-                    process.wait()
-                    raise subprocess.TimeoutExpired(cmd, idle_timeout)
+                    raise _stop_for_timeout(idle_timeout)
 
                 time.sleep(poll_interval)
 
-            output = stdout_path.read_text() + stderr_path.read_text()
+            stdout = stdout_path.read_text()
+            output = stdout + stderr_path.read_text()
             normalized_output = _normalize_validation_staging_text(
                 output,
                 capture_root,
@@ -1002,6 +1280,11 @@ def _run_subprocess_with_idle_timeout(
             return _SubprocessRunResult(
                 output=normalized_output,
                 returncode=process.returncode or 0,
+                stdout=_normalize_validation_staging_text(
+                    stdout,
+                    capture_root,
+                    placeholder=_VALIDATOR_SUBPROCESS_CAPTURE_PLACEHOLDER,
+                ),
             )
     except subprocess.TimeoutExpired:
         raise
@@ -1020,34 +1303,68 @@ def _run_subprocess_with_idle_timeout(
         raise RuntimeError(normalized_error) from exc
 
 
-def _extract_codex_text_output(output: str) -> str:
-    """Return the concatenated assistant text from a Codex JSONL stream."""
-    assistant_messages: list[str] = []
-    last_error: str | None = None
+def _unreadable_codex_stream(reason: str, output: str) -> str:
+    """Return text that is never a verdict: the reason, then the stream."""
+    return f"Codex reviewer stream is unreadable ({reason}):\n{output}"
 
-    for line in output.splitlines():
-        stripped = line.strip()
+
+def _extract_codex_text_output(output: str) -> str:
+    """Return the reviewer reply from a Codex JSONL stream.
+
+    The reply is the text of the one agent message of the run. Fails closed:
+    the result is text that the verdict reader cannot read when the stream
+    holds an `error` or a `turn.failed` event, a line that is not a JSON
+    object, no agent message, or more than one agent message with text. A
+    run with a preamble message is unreadable by design: this reader cannot
+    tell a harmless preamble from an earlier verdict in other words.
+    """
+    assistant_messages: list[str] = []
+    errors: list[str] = []
+    malformed = False
+    non_string_text = False
+
+    # A JSONL line ends at a line feed. `str.splitlines` would also break at
+    # U+0085, U+2028 and U+2029, which JSON allows raw inside a string.
+    for line in output.split("\n"):
+        stripped = line.strip(_JSON_WHITESPACE)
         if not stripped:
             continue
         try:
             payload = json.loads(stripped)
         except json.JSONDecodeError:
+            malformed = True
             continue
         if not isinstance(payload, dict):
+            malformed = True
             continue
         payload_type = payload.get("type")
         if payload_type == "item.completed":
-            item = payload.get("item") or {}
-            if item.get("type") == "agent_message" and item.get("text"):
-                assistant_messages.append(item["text"])
-        elif payload_type == "error":
-            last_error = payload.get("message") or "codex exec error"
+            item = payload.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+                if not isinstance(text, str):
+                    non_string_text = True
+                elif text.strip():
+                    assistant_messages.append(text)
+        elif payload_type in ("error", "turn.failed"):
+            detail = payload.get("message") or payload.get("error")
+            errors.append(str(detail or "codex exec error"))
 
-    return (
-        "\n".join(assistant_messages).strip()
-        or with_codex_model_availability_hint(last_error)
-        or output
-    )
+    if errors:
+        return _unreadable_codex_stream(
+            f"error event: {with_codex_model_availability_hint(errors[-1])}", output
+        )
+    if malformed:
+        return _unreadable_codex_stream("a line is not a JSON object", output)
+    if non_string_text:
+        return _unreadable_codex_stream(
+            "an agent message whose text is not a string", output
+        )
+    if len(assistant_messages) != 1:
+        return _unreadable_codex_stream(
+            f"{len(assistant_messages)} agent messages with text, not one", output
+        )
+    return assistant_messages[0].strip()
 
 
 _REVIEW_JSON_KEYS = {
@@ -1070,166 +1387,798 @@ def _strip_trailing_json_commas(text: str) -> str:
     return re.sub(r",(\s*[}\]])", r"\1", text)
 
 
+class _DuplicateReviewerJsonKey(ValueError):
+    """A syntactically complete object in reviewer output repeats a key.
+
+    Not a ``json.JSONDecodeError``: no decode path may count it as an
+    ordinary failed decode and go on to read the text another way.
+    """
+
+
+def _unique_reviewer_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateReviewerJsonKey(
+                "Duplicate JSON object key in reviewer output"
+            )
+        result[key] = value
+    return result
+
+
 def _decode_json_object_candidate(text: str) -> dict[str, Any] | None:
     """Decode a JSON object candidate with strict and reviewer-friendly modes."""
-    cleaned = text.strip().replace("\u3000", " ")
+    decoded = _decode_json_object_candidate_extent(text)
+    return None if decoded is None else decoded[0]
+
+
+def _decode_json_object_candidate_extent(
+    text: str,
+) -> tuple[dict[str, Any], int] | None:
+    """Decode a candidate; also return how many characters of it were read.
+
+    A whole-text decode reads all of ``text``. The prefix fallback reads less:
+    the count then ends at the last character of the decoded object, mapped
+    back through the trailing-comma repair, so the rest is known to be unread.
+    """
+    stripped = text.lstrip()
+    lead = len(text) - len(stripped)
+    cleaned = stripped.rstrip().replace("　", " ")
     if not cleaned:
         return None
 
-    variants = [cleaned]
+    removed_commas: list[int] = []
+    variants: list[tuple[str, list[int]]] = [(cleaned, removed_commas)]
     without_trailing_commas = _strip_trailing_json_commas(cleaned)
     if without_trailing_commas != cleaned:
-        variants.append(without_trailing_commas)
+        variants.append(
+            (
+                without_trailing_commas,
+                [match.start() for match in re.finditer(r",(\s*[}\]])", cleaned)],
+            )
+        )
 
-    for variant in variants:
+    for variant, removed in variants:
         for strict in (True, False):
             with contextlib.suppress(json.JSONDecodeError):
-                data = json.loads(variant, strict=strict)
+                data = json.loads(
+                    variant, strict=strict, object_pairs_hook=_unique_reviewer_json_keys
+                )
                 if isinstance(data, dict):
-                    return data
+                    return data, len(text)
 
         for strict in (True, False):
-            decoder = json.JSONDecoder(strict=strict)
+            decoder = json.JSONDecoder(
+                strict=strict, object_pairs_hook=_unique_reviewer_json_keys
+            )
             with contextlib.suppress(json.JSONDecodeError):
-                data, _ = decoder.raw_decode(variant)
+                data, end = decoder.raw_decode(variant)
                 if isinstance(data, dict):
-                    return data
+                    for position in removed:
+                        if position < end:
+                            end += 1
+                    return data, lead + end
 
     return None
 
 
-def _iter_balanced_json_object_snippets(output: str) -> list[str]:
-    """Return brace-balanced object snippets for repair-oriented parsing."""
-    snippets: list[str] = []
-    for start, char in enumerate(output):
-        if char != "{":
-            continue
+@dataclass
+class _ReviewJsonObjectSpan:
+    start: int
+    end: int | None = None
+    review_like: bool = False
+    has_passed: bool = False
 
-        depth = 0
-        in_string = False
-        escaped = False
-        for index in range(start, len(output)):
-            current = output[index]
-            if escaped:
+
+def _skip_json_whitespace(output: str, index: int) -> int:
+    while index < len(output) and output[index].isspace():
+        index += 1
+    return index
+
+
+def _brace_in_string_starts_object(output: str, quote: int) -> bool:
+    """Decide whether `{ "` met inside a string resynchronizes the lexer.
+
+    ``quote`` is the index of the quote after the brace. If valid JSON may
+    continue after that quote as after a closed string (a separator, a closer
+    or the end of the output), the quote closes the current string: the brace
+    was string content. Otherwise the current string is malformed, and the
+    brace starts an object only when the quote opens an actual key: a complete
+    string, with backslash escapes, followed by a colon.
+    """
+    after_quote = _skip_json_whitespace(output, quote + 1)
+    if after_quote >= len(output) or output[after_quote] in ",:}]":
+        return False
+    index = quote + 1
+    while index < len(output):
+        current = output[index]
+        if current == "\\":
+            index += 2
+            continue
+        if current == '"':
+            after_key = _skip_json_whitespace(output, index + 1)
+            return after_key < len(output) and output[after_key] == ":"
+        index += 1
+    return False
+
+
+# Only these can start a JSON object. A failed decode costs time in proportion
+# to its offset, so prose braces are skipped without a decode attempt.
+_JSON_OBJECT_START = re.compile(r'\{[ \t\n\r]*["}]')
+# A failed decode can still cost time in proportion to the output, so the
+# scan refuses an output with more failed starts than any review needs.
+_MAX_UNDECODABLE_JSON_OBJECT_STARTS = 500
+
+
+def _refuse_too_many_undecodable_starts(failed: int) -> None:
+    if failed > _MAX_UNDECODABLE_JSON_OBJECT_STARTS:
+        raise ValueError("Too many undecodable JSON object starts in reviewer output")
+
+
+def _scan_well_formed_json_objects(
+    output: str,
+) -> tuple[list[tuple[int, int, dict[str, Any]]], int]:
+    """Decode every outermost well-formed JSON object, without the lexer.
+
+    Also returns the number of failed decode attempts. Fails closed
+    (ValueError) above a fixed number of them.
+
+    A repeated key is refused, never decoded: the standard decoder keeps the
+    last value, so a later object under the same key would silently replace
+    an earlier one that this check exists to see. The refusal holds for any
+    syntactically complete object at a scanned start, at any depth, also in
+    an array and also when the object around it does not decode.
+    """
+    text = output.replace("\u3000", " ")
+    decoder = json.JSONDecoder(
+        strict=False, object_pairs_hook=_unique_reviewer_json_keys
+    )
+    objects: list[tuple[int, int, dict[str, Any]]] = []
+    failed = 0
+    start = _JSON_OBJECT_START.search(text)
+    while start is not None:
+        position = start.start()
+        try:
+            data, end = decoder.raw_decode(text, position)
+        except _DuplicateReviewerJsonKey:
+            raise
+        except (ValueError, RecursionError):
+            failed += 1
+            _refuse_too_many_undecodable_starts(failed)
+            start = _JSON_OBJECT_START.search(text, position + 1)
+            continue
+        if isinstance(data, dict):
+            objects.append((position, end, data))
+        start = _JSON_OBJECT_START.search(text, max(end, position + 1))
+    return objects, failed
+
+
+def _well_formed_json_objects(output: str) -> list[tuple[int, int, dict[str, Any]]]:
+    """The objects of ``_scan_well_formed_json_objects``."""
+    return _scan_well_formed_json_objects(output)[0]
+
+
+def _decoded_review_verdicts(value: Any, under_review: bool) -> list[dict[str, Any]]:
+    """List verdict objects in decoded JSON with the lexer's nesting rule."""
+    verdicts: list[dict[str, Any]] = []
+    if isinstance(value, dict):
+        review = _looks_like_review_json(value)
+        if review and (not under_review or "passed" in value):
+            verdicts.append(value)
+        for child in value.values():
+            verdicts.extend(_decoded_review_verdicts(child, under_review or review))
+    elif isinstance(value, list):
+        for child in value:
+            verdicts.extend(_decoded_review_verdicts(child, under_review))
+    return verdicts
+
+
+def _refuse_verdicts_hidden_from_lexer(
+    output: str,
+    selected: tuple[_ReviewJsonObjectSpan, dict[str, Any] | None] | None,
+    well_formed: list[tuple[int, int, dict[str, Any]]],
+) -> None:
+    """Fail closed when decoded JSON holds a verdict the lexer did not select.
+
+    The lexer tolerates malformed output, so a crafted string can desynchronize
+    it. Well-formed objects need no tolerance: decode them independently and
+    require that their verdicts are exactly the lexer's selection.
+    """
+    found: list[tuple[int, int, dict[str, Any]]] = []
+    for start, end, data in well_formed:
+        inside_selected = (
+            selected is not None
+            and selected[1] is not None
+            and selected[0].start < start < (selected[0].end or len(output))
+        )
+        found.extend(
+            (start, end, verdict)
+            for verdict in _decoded_review_verdicts(data, inside_selected)
+        )
+    if not found:
+        return
+    if len(found) == 1 and selected is not None and selected[1] is not None:
+        start, end, verdict = found[0]
+        span, data = selected
+        with contextlib.suppress(TypeError, ValueError):
+            if start <= span.start < end and json.dumps(
+                data, sort_keys=True
+            ) == json.dumps(verdict, sort_keys=True):
+                return
+    raise ValueError("Multiple reviewer JSON verdict objects in output")
+
+
+def _review_json_object_spans(output: str) -> list[_ReviewJsonObjectSpan]:
+    """Locate physical objects and review keys, including malformed fragments.
+
+    One lexical pass gives a fenced/balanced/repaired view of the same object
+    one identity. Only a plausible JSON object opens a context. A quoted key
+    after a brace also resynchronizes a malformed string: valid JSON strings
+    must escape that quote. Inside a string that holds only for an actual key
+    (a complete string, then a colon) whose opening quote cannot be the
+    closing quote of the current string, so a string value that ends in a
+    brace keeps its object's later keys visible. Escaped JSON examples and
+    empty braces in strings stay within their string. A recognized review key
+    still counts if its value or closing brace is malformed, so a later
+    verdict cannot supersede it.
+    """
+    spans: list[_ReviewJsonObjectSpan] = []
+    stack: list[_ReviewJsonObjectSpan] = []
+    string_start: int | None = None
+    string_owner: _ReviewJsonObjectSpan | None = None
+    escaped = False
+    for index, current in enumerate(output):
+        if current == "{":
+            following = index + 1
+            while following < len(output) and output[following].isspace():
+                following += 1
+            quoted_key = following < len(output) and output[following] == '"'
+            if quoted_key and string_start is not None:
+                quoted_key = _brace_in_string_starts_object(output, following)
+            empty_object = following < len(output) and output[following] == "}"
+            if quoted_key or (empty_object and string_start is None):
+                span = _ReviewJsonObjectSpan(index)
+                spans.append(span)
+                stack.append(span)
+                string_start = None
+                string_owner = None
                 escaped = False
                 continue
-            if current == "\\":
-                escaped = True
-                continue
-            if current == '"':
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
-            if current == "{":
-                depth += 1
-            elif current == "}":
-                depth -= 1
-                if depth == 0:
-                    snippets.append(output[start : index + 1])
-                    break
-    return snippets
-
-
-def _iter_terminal_object_brace_repairs(output: str) -> list[str]:
-    """Repair reviewer output that is missing only the final top-level brace."""
-    snippets: list[str] = []
-    for start, char in enumerate(output):
-        if char != "{":
-            continue
-
-        stack: list[str] = []
-        in_string = False
-        escaped = False
-        balanced_before_end = False
-        invalid = False
-        for index in range(start, len(output)):
-            current = output[index]
+        if string_start is not None:
             if escaped:
                 escaped = False
-                continue
-            if current == "\\":
+            elif current == "\\":
                 escaped = True
-                continue
-            if current == '"':
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
-            if current == "{":
-                stack.append("}")
-            elif current == "[":
-                stack.append("]")
-            elif current in "}]":
-                if not stack or stack[-1] != current:
-                    invalid = True
-                    break
-                stack.pop()
-                if not stack:
-                    balanced_before_end = True
-                    break
-
-        if invalid or balanced_before_end or in_string or stack != ["}"]:
+            elif current == '"':
+                following = index + 1
+                while following < len(output) and output[following].isspace():
+                    following += 1
+                if (
+                    string_owner is not None
+                    and following < len(output)
+                    and output[following] == ":"
+                ):
+                    with contextlib.suppress(json.JSONDecodeError):
+                        key = json.loads(output[string_start : index + 1], strict=False)
+                        if key in _REVIEW_JSON_KEYS:
+                            string_owner.review_like = True
+                        if key == "passed":
+                            string_owner.has_passed = True
+                string_start = None
+                string_owner = None
             continue
+        if current == "}" and stack:
+            stack.pop().end = index + 1
+        elif current == '"' and stack:
+            string_start = index
+            string_owner = stack[-1]
+    return spans
 
-        candidate = output[start:].strip()
-        candidate = re.sub(r"\s*```\s*$", "", candidate).strip()
-        snippets.append(candidate + "}")
 
-    return snippets
+# A quote that an even number of backslashes precedes is not escaped.
+_UNESCAPED = r"(?<!\\)(?:\\\\)*"
+# Each piece is linear: no nested unbounded repeat, a comment cannot span a
+# comment end, and a line comment cannot span a line end.
+# Space as lenient parsers skip it: U+FEFF is not whitespace for `\s`.
+_LENIENT_SPACE = r"[\s﻿]*"
+_BLOCK_COMMENT = r"/\*(?:[^*]|\*(?!/)){0,200}\*/"
+_LINE_COMMENT = r"(?:\#|//)[^\n]{0,200}\n"
+# Between a key and its colon: space and block comments.
+_KEY_COLON = _LENIENT_SPACE + "(?:" + _BLOCK_COMMENT + _LENIENT_SPACE + "){0,8}:"
+_REVIEW_KEY_TOKEN_OUTSIDE_VERDICT = re.compile(
+    "|".join(
+        (
+            # A JSON key. An escaped example inside a string does not count.
+            _UNESCAPED
+            + '"(?:'
+            + "|".join(sorted(_REVIEW_JSON_KEYS))
+            + ')"'
+            + _KEY_COLON,
+            # `passed` in spellings that neither the lexer nor the decoder
+            # reads: another case, single or curly quotes, or no quotes.
+            _UNESCAPED + '(?i:"passed")' + _KEY_COLON,
+            _UNESCAPED + "(?i:'passed')" + _KEY_COLON,
+            "[‘’“”](?i:passed)[‘’“”]" + _KEY_COLON,
+            # Unquoted: first in its object, or first on its line after a
+            # comma (a line comment may end that line), with optional block
+            # and line comments before it.
+            r"(?:\{|,[^\S\n]*(?:\n|"
+            + _LINE_COMMENT
+            + "))"
+            + _LENIENT_SPACE
+            + "(?:(?:"
+            + _BLOCK_COMMENT
+            + "|"
+            + _LINE_COMMENT
+            + ")"
+            + _LENIENT_SPACE
+            + "){0,8}(?i:passed)"
+            + _KEY_COLON,
+        )
+    )
+)
+# A double-quoted key: up to 160 characters or escapes, more than the longest
+# review key written as \uXXXX throughout.
+_ESCAPED_KEY_TOKEN = re.compile(
+    _UNESCAPED + r'("(?:[^"\\\n]|\\.){0,160}")' + _KEY_COLON, re.DOTALL
+)
+# A key in single or curly quotes, or a bare word that opens an object. No
+# JSON reader accepts these; a lenient reader does.
+_LOOSE_KEY_TOKEN = re.compile(
+    "(?:"
+    + _UNESCAPED
+    + r"'([^'\n]{0,160})'"
+    + "|[‘’“”]([^‘’“”\n]{0,160})[‘’“”]"
+    + r"|\{"
+    + _LENIENT_SPACE
+    + r"([^\s\"'‘’“”{}\[\],:]{1,160})"
+    + ")"
+    + _KEY_COLON
+)
+
+
+_REVIEW_KEY_OUTSIDE_VERDICT_ERROR = (
+    "Reviewer JSON key outside the verdict object in output"
+)
+_COMPETING_VERDICT_KEY_ERROR = "Competing spelling of a reviewer verdict key in output"
+# The keys that decide a verdict: the pass itself, the score (a pass needs
+# 7.0) and the blocking issues (one makes a pass invalid).
+_VERDICT_KEYS = ("passed", "score", "blocking_issues")
+_VERDICT_KEY_LETTERS = {
+    key: "".join(character for character in key if character.isalnum())
+    for key in _VERDICT_KEYS
+}
+
+
+def _is_competing_verdict_key(key: object) -> bool:
+    """Return whether ``key`` reads as a verdict key without being exactly it.
+
+    The verdict keys are ``passed``, ``score`` and ``blocking_issues``.
+    Compared after compatibility normalization and case folding, on letters
+    and digits only, so another case, a full-width form, added spaces,
+    punctuation, combining marks and invisible characters all count. A
+    letter outside ASCII stands for any letter: a look-alike from another
+    script counts without a table of look-alikes. Fails closed: a key of
+    the same length in another script is refused too.
+    """
+    if not isinstance(key, str) or key in _VERDICT_KEYS:
+        return False
+    folded = unicodedata.normalize("NFKC", key).casefold()
+    letters = [character for character in folded if character.isalnum()]
+    return any(
+        len(letters) == len(expected_letters)
+        and all(
+            character == expected or not character.isascii()
+            for character, expected in zip(letters, expected_letters, strict=True)
+        )
+        for expected_letters in _VERDICT_KEY_LETTERS.values()
+    )
+
+
+def _has_review_key_token(text: str) -> bool:
+    if _REVIEW_KEY_TOKEN_OUTSIDE_VERDICT.search(text):
+        return True
+    for match in _ESCAPED_KEY_TOKEN.finditer(text):
+        token = match.group(1)
+        key: object = token[1:-1]
+        with contextlib.suppress(ValueError):
+            key = json.loads(token, strict=False)
+        if isinstance(key, str) and (
+            key in _REVIEW_JSON_KEYS
+            or key.casefold() == "passed"
+            or _is_competing_verdict_key(key)
+        ):
+            return True
+        # A token with a malformed escape still reads as its raw text.
+        if _is_competing_verdict_key(token[1:-1]):
+            return True
+    return any(
+        _is_competing_verdict_key(next(group for group in match.groups() if group))
+        for match in _LOOSE_KEY_TOKEN.finditer(text)
+        if any(match.groups())
+    )
+
+
+def _refuse_review_keys_outside_verdict(output: str, start: int, end: int) -> None:
+    """Fail closed when text outside the decoded verdict holds a review key.
+
+    ``output[start:end]`` is what the decoder read as the verdict (or the
+    well-formed object around it): there, everything is a known key or string
+    content. Any review key token elsewhere belongs to something else: a
+    second verdict, or a fragment that the lexer and the decoder could not
+    read. The scan needs no string state and no decoding, so damage before a
+    key (an odd quote, a string that ends in a backslash) cannot hide it.
+
+    Deliberate policy: prose outside the verdict that quotes a key is refused
+    too, for example `I set "passed": true because ...` before the object,
+    `Schema: { passed: <boolean> }`, or `checks run: 4,` then a line
+    `passed: 4`. The scan cannot tell such prose from a second verdict.
+
+    A key in double, single or curly quotes, or a bare word that opens an
+    object, also counts when it is another spelling of a verdict key
+    (`_is_competing_verdict_key`): an object that only a lenient reader
+    accepts (`{"passed ": false,}`) is never decoded, so its keys are read
+    here.
+
+    Between a counted key and its colon the scan skips whitespace, U+FEFF
+    and `/* */` comments. Before an unquoted `passed` it also skips `#` and
+    `//` line comments.
+
+    Known limits, not detected: a key whose quotes are backslash-escaped
+    outside any string (`{\\"passed\\": false}`); an unquoted `passed:` after
+    a comma on the same line; single-quoted or unquoted exact keys other than
+    `passed` (`{'score': 1}`), and an unquoted other spelling of a verdict
+    key that does not open its object; a comment longer than 200 characters, more than eight comments
+    in a row, or a line comment between a quoted key and its colon; an
+    invisible character other than U+FEFF between a key and its colon.
+    """
+    if _has_review_key_token(output[:start]) or _has_review_key_token(output[end:]):
+        # Its own message: the output may hold one object and a key in prose.
+        raise ValueError(_REVIEW_KEY_OUTSIDE_VERDICT_ERROR)
+
+
+def _refuse_competing_verdict_keys(values: Iterable[Any]) -> None:
+    """Fail closed when a decoded object key is another spelling of a verdict key.
+
+    The raw key scan covers the text outside the decoded verdict and its
+    well-formed wrapper, including objects that only a lenient reader
+    accepts. This covers the inside: every key of the verdict and of every
+    well-formed object of the output, at any depth. One verdict must have
+    one spelling of each verdict key, so `{"score": 9, "Passed": false}`,
+    `{"passed": true, "score": 9, "Blocking_Issues": ["bad"]}` and a wrapper
+    that holds `{"Passed": false}` beside the verdict are refused.
+    Iterative: the depth of decoded JSON is not bounded by this function.
+    """
+    pending = list(values)
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if _is_competing_verdict_key(key):
+                    raise ValueError(_COMPETING_VERDICT_KEY_ERROR)
+                pending.append(child)
+        elif isinstance(value, list):
+            pending.extend(value)
 
 
 def _extract_json_object(output: str) -> dict[str, Any]:
-    """Extract the reviewer JSON object from model output."""
-    candidates: list[dict[str, Any]] = []
-    fenced_blocks = re.findall(
-        r"```(?:json)?\s*(.*?)```",
-        output,
-        flags=re.DOTALL | re.IGNORECASE,
+    """Extract one physical reviewer verdict; refuse multiple occurrences.
+
+    Three independent checks refuse a second verdict: the tolerant lexer, the
+    decode of every well-formed object, and the scan for raw review key
+    tokens outside the verdict. The last one holds when the others have lost
+    the string state. A fourth check refuses another spelling of a verdict
+    key (``passed``, ``score``, ``blocking_issues``) inside decoded JSON,
+    where the raw scan does not look.
+    """
+    data, start, end, well_formed = _select_reviewer_json_object(output)
+    _refuse_review_keys_outside_verdict(output, start, end)
+    _refuse_competing_verdict_keys([data, *(item[2] for item in well_formed)])
+    return data
+
+
+# The JSON object that each reviewer prompt asks for: its keys and the type
+# of each value. A verdict holds no other key and no other value type.
+# `_GENERALIST_REVIEW_JSON_FORMAT` states the first schema; `_REVIEW_JSON_FORMAT`
+# and the inline prompt of `_run_reviewer` state the second one.
+_SCORE, _PASSED, _TEXT, _TEXT_LIST = "number", "boolean", "string", "string list"
+_GENERALIST_REVIEW_SCHEMA: Mapping[str, str] = MappingProxyType(
+    {
+        "score": _SCORE,
+        "passed": _PASSED,
+        "blocking_issues": _TEXT_LIST,
+        "non_blocking_issues": _TEXT_LIST,
+        "reasoning": _TEXT,
+    }
+)
+_REVIEW_SCHEMA: Mapping[str, str] = MappingProxyType(
+    {"score": _SCORE, "passed": _PASSED, "issues": _TEXT_LIST, "reasoning": _TEXT}
+)
+_JSON_WHITESPACE = " \t\n\r"
+# The whole of a fenced output: one code fence, plain or marked `json`, with
+# the body on its own lines.
+_REVIEWER_JSON_FENCE = re.compile(
+    r"```(?:json)?[ \t]*\r?\n(?P<body>.*)\r?\n[ \t]*```", re.DOTALL | re.IGNORECASE
+)
+
+
+def _reviewer_schema(reviewer_type: str) -> Mapping[str, str]:
+    """Return the verdict schema that the prompt of ``reviewer_type`` asks for."""
+    if reviewer_type == GENERALIST_REVIEWER_NAME:
+        return _GENERALIST_REVIEW_SCHEMA
+    return _REVIEW_SCHEMA
+
+
+def _reviewer_schema_keys(reviewer_type: str) -> frozenset[str]:
+    """Return the verdict keys that the prompt of ``reviewer_type`` asks for."""
+    return frozenset(_reviewer_schema(reviewer_type))
+
+
+def _has_reviewer_schema_type(value: Any, kind: str) -> bool:
+    """Return whether a decoded JSON value has exactly the type ``kind``."""
+    if kind == _PASSED:
+        return type(value) is bool
+    if kind == _SCORE:
+        # `true`, `"9"` and `null` are not a number. The caller refuses a
+        # number that overflows to infinity (`1e309`).
+        return type(value) in (int, float)
+    if kind == _TEXT:
+        return type(value) is str
+    return type(value) is list and all(type(item) is str for item in value)
+
+
+def _refuse_json_constant(name: str) -> Any:
+    raise ValueError(f"Reviewer output holds {name}, which is not JSON")
+
+
+def _drop_trailing_json_commas(text: str) -> str:
+    """Drop a comma that stands between a value and the closer of its container.
+
+    The one repair of the verdict reader. A comma inside a string stays, and
+    so does a comma that follows no value (`[,]`, `[1,,]`): that is not a
+    trailing comma, and the text stays invalid JSON.
+    """
+    kept: list[str] = []
+    in_string = escaped = False
+    last = ""
+    for index, current in enumerate(text):
+        if in_string:
+            kept.append(current)
+            if escaped:
+                escaped = False
+            elif current == "\\":
+                escaped = True
+            elif current == '"':
+                in_string = False
+                last = current
+            continue
+        if current == ",":
+            following = text[index + 1 :].lstrip(_JSON_WHITESPACE)[:1]
+            if following and following in "}]" and last and last not in "[{,:":
+                continue
+        if current == '"':
+            in_string = True
+        if current not in _JSON_WHITESPACE:
+            last = current
+        kept.append(current)
+    return "".join(kept)
+
+
+def _decode_whole_reviewer_output(output: str) -> Any:
+    """Decode the whole reviewer output as one JSON value, or raise ValueError.
+
+    Two shapes are read, after one leading byte order mark and surrounding
+    JSON whitespace (space, tab, line feed, carriage return) are dropped: the
+    JSON value alone, or one code fence (plain or marked `json`) that holds
+    the JSON value alone. Nothing may stand before or after it: no prose, no
+    second fence, no second value.
+
+    The value is strict JSON, with one repair: a trailing comma before a
+    closer is dropped. Refused: a repeated key, `NaN` and `Infinity`, a raw
+    control character in a string (so a string cannot hold a line that looks
+    like a fence), and whitespace that JSON does not define.
+    """
+    text = output.removeprefix("\ufeff").strip(_JSON_WHITESPACE)
+    fenced = _REVIEWER_JSON_FENCE.fullmatch(text)
+    if fenced is not None:
+        text = fenced.group("body").strip(_JSON_WHITESPACE)
+    try:
+        return json.loads(
+            _drop_trailing_json_commas(text),
+            object_pairs_hook=_unique_reviewer_json_keys,
+            parse_constant=_refuse_json_constant,
+        )
+    except RecursionError as error:
+        raise ValueError("Reviewer output nests too deep") from error
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            "Reviewer output is not one JSON value alone or in one code fence"
+        ) from error
+
+
+def _read_reviewer_verdict(output: str, reviewer_type: str) -> dict[str, Any]:
+    """Return the verdict of a reviewer output, or raise ValueError.
+
+    A verdict is exactly one top-level JSON object that is the whole output
+    (see ``_decode_whole_reviewer_output`` for the two shapes), with no key
+    outside the schema that the prompt of ``reviewer_type`` asks for, a value
+    of the schema type under each key, and a ``score``. The types: ``passed``
+    is a JSON boolean, ``score`` a JSON number, ``reasoning`` a string,
+    and each issue list a list of strings.
+
+    Not a verdict, so the caller records an unreadable review: an array, an
+    object under another key, two objects, text beside the object, an object
+    that the output does not close, an object without ``score``, an object
+    with any other key (for example `pass`, `failed` or `verdict` beside
+    `passed`), and an object or a list where the schema has a string (for
+    example an issue written as an object). The checks of
+    ``_extract_json_object`` run first and still hold.
+    """
+    # A second, independent reading. No test input is known that it refuses
+    # and the strict typed reading below accepts; it stays as a second guard.
+    _extract_json_object(output)
+    data = _decode_whole_reviewer_output(output)
+    if type(data) is not dict:
+        raise ValueError("Reviewer verdict is not the top-level JSON object of output")
+    schema = _reviewer_schema(reviewer_type)
+    for key, value in data.items():
+        if key not in schema:
+            raise ValueError(
+                "Reviewer JSON key outside the schema of the review prompt"
+            )
+        if not _has_reviewer_schema_type(value, schema[key]):
+            raise ValueError(f"Reviewer {key} must be a JSON {schema[key]}")
+    if "score" not in data:
+        raise ValueError("Reviewer verdict has no score")
+    return data
+
+
+def _legacy_generalist_reviewer_passed(
+    data: Mapping[str, Any], *, score: float, blocking_issues: list[Any]
+) -> bool:
+    """Return the eval-scoring verdict of a generalist review.
+
+    Legacy fallback, kept for eval scoring only: without a ``passed`` key the
+    verdict comes from the absence of blocking issues, or else from the
+    score. ``ValidationResult.passed`` and the eval metrics carry this value.
+    It is not the reviewer's explicit verdict, and the generalist review
+    record does not accept it as one: see ``_explicit_reviewer_passed``.
+    """
+    if "passed" in data:
+        passed = bool(data["passed"])
+    elif "blocking_issues" in data:
+        passed = len(blocking_issues) == 0
+    else:
+        passed = score >= 7.0
+    return passed and not blocking_issues
+
+
+def _explicit_reviewer_passed(data: Mapping[str, Any]) -> bool | None:
+    """Return the reviewer's own boolean ``passed``, or None without one.
+
+    Exact key and exact type. This value alone can make a generalist review
+    record ``passed``; a verdict inferred from the score or from the absence
+    of blocking issues (the legacy eval fallback in ``_run_reviewer``) never
+    can.
+    """
+    value = data.get("passed")
+    return value if type(value) is bool else None
+
+
+def _decode_review_span(
+    output: str, span: _ReviewJsonObjectSpan
+) -> tuple[dict[str, Any], int] | None:
+    """Decode one lexer span; return its data and the end of what was read."""
+    candidate = output[span.start : span.end]
+    if span.end is not None:
+        decoded = _decode_json_object_candidate_extent(candidate)
+        return None if decoded is None else (decoded[0], span.start + decoded[1])
+    # The candidate starts at its brace, so offsets in the body are offsets
+    # in the output. Reading the appended brace means reading to the end:
+    # only whitespace and a closing fence were dropped.
+    body = re.sub(r"\s*```\s*$", "", candidate.strip()).strip()
+    decoded = _decode_json_object_candidate_extent(body + "}")
+    if decoded is None:
+        return None
+    data, consumed = decoded
+    return data, len(output) if consumed > len(body) else span.start + consumed
+
+
+def _select_reviewer_json_object(
+    output: str,
+) -> tuple[dict[str, Any], int, int, list[tuple[int, int, dict[str, Any]]]]:
+    """Return the verdict and the extent of the output that decoded as it.
+
+    Also returns every well-formed object of the output, for checks of the
+    decoded keys.
+    """
+    spans = _review_json_object_spans(output)
+    # Every object here decoded with unique keys (a repeated key refuses the
+    # output), so an extent below never covers text that was not fully read.
+    well_formed, failed_starts = _scan_well_formed_json_objects(output)
+
+    def extent(span: _ReviewJsonObjectSpan, end: int) -> tuple[int, int]:
+        # A well-formed object around the selection is decoded JSON too, and
+        # the decode check has shown that it holds no other verdict.
+        for outer_start, outer_end, _data in well_formed:
+            if outer_start <= span.start < outer_end:
+                return min(outer_start, span.start), max(outer_end, end)
+        return span.start, end
+
+    reviews: list[tuple[_ReviewJsonObjectSpan, dict[str, Any] | None]] = []
+    review_end = 0
+    for span in spans:
+        if not span.review_like:
+            continue
+        # Nested scores/details may be metadata, but a second explicit
+        # `passed` object is another verdict even inside a decoded wrapper.
+        # An undecodable fragment cannot hide a later object.
+        if any(
+            data is not None
+            and parent.start < span.start < (parent.end or len(output))
+            and not span.has_passed
+            for parent, data in reviews
+        ):
+            continue
+        if reviews:
+            raise ValueError("Multiple reviewer JSON verdict objects in output")
+        decoded = _decode_review_span(output, span)
+        reviews.append((span, None if decoded is None else decoded[0]))
+        review_end = 0 if decoded is None else decoded[1]
+    _refuse_verdicts_hidden_from_lexer(
+        output, reviews[0] if reviews else None, well_formed
     )
-    for block in fenced_blocks:
-        data = _decode_json_object_candidate(block)
-        if data is not None:
-            candidates.append(data)
+    if reviews:
+        span, data = reviews[0]
+        if data is None or not _looks_like_review_json(data):
+            raise ValueError("Malformed reviewer JSON verdict object")
+        return (data, *extent(span, review_end), well_formed)
 
-    for snippet in _iter_balanced_json_object_snippets(output):
-        data = _decode_json_object_candidate(snippet)
-        if data is not None:
-            candidates.append(data)
-
-    for snippet in _iter_terminal_object_brace_repairs(output):
-        data = _decode_json_object_candidate(snippet)
-        if data is not None:
-            candidates.append(data)
-
-    for data in candidates:
-        if _looks_like_review_json(data):
-            return data
-    if candidates:
-        return candidates[0]
+    # No review key anywhere. Each failed span decode can cost time in
+    # proportion to the output, so these attempts share the budget of the
+    # well-formed scan.
+    for span in spans:
+        decoded = _decode_review_span(output, span)
+        if decoded is not None:
+            return (decoded[0], *extent(span, decoded[1]), well_formed)
+        failed_starts += 1
+        _refuse_too_many_undecodable_starts(failed_starts)
 
     raise ValueError("No JSON found in output")
 
 
-_REVIEW_JSON_FORMAT = """
+# One sentence, the same in every reviewer prompt: the shape that
+# `_read_reviewer_verdict` reads.
+_REVIEW_REPLY_SHAPE = (
+    "Your whole reply must be exactly one JSON object with exactly these keys: "
+    "no text before or after it and no other key. `score` is a number, `passed` "
+    "is true or false, every issue is one string and `reasoning` is one string. "
+    "One ```json code fence around the object is allowed."
+)
+
+_REVIEW_JSON_FORMAT = f"""
 Output your review as JSON:
-{
+{{
   "score": <float 1-10>,
   "passed": <boolean>,
   "issues": ["issue1", "issue2"],
   "reasoning": "<brief explanation>"
-}
+}}
+
+{_REVIEW_REPLY_SHAPE}
 """
 
-_GENERALIST_REVIEW_JSON_FORMAT = """
+_GENERALIST_REVIEW_JSON_FORMAT = f"""
 Output your review as JSON:
-{
+{{
   "score": <float 1-10>,
   "passed": <boolean>,
   "blocking_issues": ["issue1", "issue2"],
   "non_blocking_issues": ["issue3", "issue4"],
   "reasoning": "<brief explanation>"
-}
+}}
+
+{_REVIEW_REPLY_SHAPE}
 
 Use `passed: true` when the encoding is safe to promote even if there are minor cleanup notes.
 Only place substantive statutory-fidelity defects in `blocking_issues`.
@@ -8056,6 +9005,18 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
     rf"{_TEMPORAL_YEAR_BODY}{_TEMPORAL_YEAR_END})*)",
     re.IGNORECASE,
 )
+# A year label that introduces its own initialism before the year: `Fiscal
+# Year (FY) 2026`, `Tax Year (TY) 2025`. The two capitals in the parentheses
+# must be the initials of the qualifier and of `Year`; any other parenthetical
+# (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
+# The class `[A-Z]{2}` only states the shape: the initials check below accepts
+# two capitals and nothing else, so a wider class reads the same texts. The
+# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same.
+_TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
+    rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
+    rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"
+    rf"(?P<year>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}"
+)
 _TEMPORAL_YEAR_RANGE_PATTERN = re.compile(
     rf"(?<!\w)(?P<start>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}\s*"
     rf"(?:bis(?:\s+(?:einschließlich|einschl\.?))?|to|through|thru|"
@@ -9426,17 +10387,6 @@ _CARDINAL_WORD_SEQUENCE = (
     )
     + r"))?"
 )
-_DATE_DECOMPOSITION_CUE_TOKENS = {
-    "date",
-    "birthday",
-    "anniversary",
-    "cutoff",
-    "effective",
-    "calendar",
-    "commencement",
-    "start",
-    "end",
-}
 
 
 @dataclass(frozen=True)
@@ -9458,6 +10408,10 @@ class NumericOccurrence:
     # the module uses as a month (see ``_month_comparison_literal_values``),
     # never an unrelated literal that happens to share its value.
     requires_month_context: bool = False
+    # In how many places the text prints this value as a count of weeks. The
+    # value is in days: 182, with 2 here, for a text with two "26 weeks". Zero
+    # for every other number, a printed "182 days" among them (`week_counts`).
+    week_places: int = 0
 
     @property
     def span(self) -> tuple[int, int]:
@@ -10049,28 +11003,6 @@ def _relative_source_fragment_to_usc_citation(
     return None
 
 
-def _source_metadata_sets_target_symbol(
-    source_metadata: dict[str, object] | None, symbol_name: str
-) -> bool:
-    """Return whether source metadata declares a `sets` relation for the symbol."""
-    if not isinstance(source_metadata, dict):
-        return False
-    relations = source_metadata.get("relations")
-    if not isinstance(relations, list):
-        return False
-
-    for relation in relations:
-        if not isinstance(relation, dict):
-            continue
-        if str(relation.get("relation", "")).lower() != "sets":
-            continue
-        target = str(relation.get("target", ""))
-        _, _, target_symbol = target.partition("#")
-        if target_symbol == symbol_name:
-            return True
-    return False
-
-
 def _source_metadata_jurisdiction(
     source_metadata: dict[str, object] | None,
 ) -> str | None:
@@ -10485,11 +11417,54 @@ class _NumericEvidenceItem:
     text: str
 
 
+# The status of the ``upstream_source_check`` record that the retired source
+# metadata migration writes for a module whose plural citation list it removed
+# (``retired_source_metadata.PLURAL_HISTORY_STATUS``; a test pins the two).
+PLURAL_CITATION_HISTORY_STATUS: Final = "plural_citation_history"
+
+
+def plural_history_unit_paths(payload: Any) -> frozenset[str]:
+    """Return the units that a migrated plural module lists.
+
+    A module that listed several units (pages of one document, for example)
+    is migrated to one ``corpus_citation_path``; every listed unit, the
+    primary included, stays in ``upstream_source_check.checked_paths`` under
+    the status ``plural_citation_history``. Only that exact record shape
+    counts: a mapping with that status and a list of nonempty strings, beside
+    one singular citation and no plural list. Every other module gives the
+    empty set.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    if not isinstance(verification, dict):
+        return frozenset()
+    record = verification.get("upstream_source_check")
+    primary = verification.get("corpus_citation_path")
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+        or not isinstance(primary, str)
+        or not primary
+        or "corpus_citation_paths" in verification
+    ):
+        return frozenset()
+    listed = record.get("checked_paths")
+    if not isinstance(listed, list) or not all(
+        isinstance(path, str) and path and path == path.strip() for path in listed
+    ):
+        return frozenset()
+    return frozenset(listed)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
+    listed_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -10502,6 +11477,15 @@ def _rule_atom_numeric_evidence_items_by_path(
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+
+    ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
+    that a migrated plural module lists beside its primary. An atom that cites
+    one of them gets the resolved text of that unit as one more evidence item
+    for its own path, also when it carries table cells or an excerpt. That is
+    what the module source gives an atom that cites the primary: the number
+    must be in the text of the unit that the rule's own atom cites. No other
+    listed unit is read for that path, and an atom that cites a unit outside
+    the list gets nothing from this rule.
     """
     by_path: dict[str, list[_NumericEvidenceItem]] = {}
     cited_by_path: dict[str, list[tuple[str, str]]] = {}
@@ -10576,6 +11560,8 @@ def _rule_atom_numeric_evidence_items_by_path(
             cited_by_path.setdefault(path, []).append(
                 (citation_path, citation_identity or citation_path)
             )
+        if citation_path in listed_unit_paths and resolved_text:
+            fragments.append(_NumericEvidenceItem(citation_identity, resolved_text))
     evidence: dict[str, tuple[_NumericEvidenceItem, ...]] = {}
     for path, fragments in by_path.items():
         if fragments:
@@ -11365,10 +12351,18 @@ def _half_up_rounding_supported_line_flags(
     return tuple(flags)
 
 
-def normalize_source_backed_half_up_rounding_occurrence_text(
+# A source-backed half-up increment `by 1`; a `1` that starts a longer number
+# (`1,000`, `1.5`) is not one.
+_HALF_UP_WHOLE_ONE_INCREMENT = re.compile(r"(\bby\s+)(1)\b(?![.,]?\d)", re.IGNORECASE)
+
+
+def source_backed_half_up_increment_spans(
     source_text: str,
-) -> str:
-    """Spell out increments only inside recognized affirmative instructions."""
+) -> tuple[tuple[int, int], ...]:
+    """Return the `1` of each `by 1` increment inside a recognized instruction.
+
+    Only a whole `1` counts: `by 1,000` and `by 1.5 percent` keep their number.
+    """
     instruction_patterns, invalidation, negated_or_excepted = (
         _half_up_rounding_source_matchers()
     )
@@ -11376,26 +12370,29 @@ def normalize_source_backed_half_up_rounding_occurrence_text(
         re.compile(pattern.pattern, re.IGNORECASE) for pattern in instruction_patterns
     )
 
-    def normalize_instruction_units(text: str) -> str:
+    def increment_spans(text: str, following: str) -> list[tuple[int, int]]:
         spans = _half_up_rounding_clause_instruction_spans(
             text, case_insensitive_patterns, negated_or_excepted
         )
-        if not spans:
-            return text
-        for start, end in sorted(spans, reverse=True):
-            instruction = re.sub(
-                r"(\bby\s+)1\b",
-                r"\g<1>one",
-                text[start:end],
-                flags=re.IGNORECASE,
-            )
-            text = text[:start] + instruction + text[end:]
-        return text
+        # Read each increment against the source that follows, so the whole
+        # number is seen across the clause split at `.`.
+        return [
+            match.span(2)
+            for start, end in spans
+            for match in _HALF_UP_WHOLE_ONE_INCREMENT.finditer(text + following)
+            if match.start() >= start and match.end() <= end
+        ]
 
     parts = re.split(r"([.!?;]+)", source_text)
+    part_offsets = []
+    offset = 0
+    for part in parts:
+        part_offsets.append(offset)
+        offset += len(part)
     clause_indexes = [
         index for index in range(0, len(parts), 2) if parts[index].strip()
     ]
+    found: set[tuple[int, int]] = set()
     for position, part_index in enumerate(clause_indexes):
         clause = parts[part_index]
         context_indexes = clause_indexes[max(0, position - 1) : position + 2]
@@ -11408,16 +12405,32 @@ def normalize_source_backed_half_up_rounding_occurrence_text(
         supported_line_flags = _half_up_rounding_supported_line_flags(
             lines, instruction_patterns, negated_or_excepted
         )
+        following = "".join(parts[part_index + 1 : part_index + 3])
+        base = part_offsets[part_index]
         if any(supported_line_flags):
-            parts[part_index] = "".join(
-                normalize_instruction_units(line)
-                if supported_line_flags[index]
-                else line
-                for index, line in enumerate(lines)
-            )
+            line_offset = 0
+            for index, line in enumerate(lines):
+                if supported_line_flags[index]:
+                    for start, end in increment_spans(
+                        line, "".join(lines[index + 1 :]) + following
+                    ):
+                        found.add(
+                            (base + line_offset + start, base + line_offset + end)
+                        )
+                line_offset += len(line)
         else:
-            parts[part_index] = normalize_instruction_units(clause)
-    return "".join(parts)
+            for start, end in increment_spans(clause, following):
+                found.add((base + start, base + end))
+    return tuple(sorted(found))
+
+
+def normalize_source_backed_half_up_rounding_occurrence_text(
+    source_text: str,
+) -> str:
+    """Spell out increments only inside recognized affirmative instructions."""
+    for start, end in reversed(source_backed_half_up_increment_spans(source_text)):
+        source_text = source_text[:start] + "one" + source_text[end:]
+    return source_text
 
 
 def _is_source_backed_half_up_rounding_helper(
@@ -14106,7 +15119,40 @@ def _clean_source_text_for_numeric_extraction_tracked(
     tracked = tracked.sub(_TABLE_KEY_ASSIGNMENT_PATTERN, _blank_match)
     for pattern in _SOURCE_REFERENCE_PATTERNS:
         tracked = tracked.sub(pattern, _blank_match)
-    return tracked
+    return _blank_orphaned_digit_joiners(tracked, text)
+
+
+# A dash that touches a digit on each side in the source (`888-1`, `1-99`)
+# joins two digit groups: a label or a range, never a minus sign.
+_DIGIT_JOINER_DASHES = frozenset("-\u2010\u2011\u2012\u2013\u2212")
+
+
+def _blank_orphaned_digit_joiners(tracked: _TrackedText, source: str) -> _TrackedText:
+    """Blank a digit joiner whose left digits a cleaning mask removed.
+
+    With its left digit group blanked (`FS 888-1` read as a reference), the
+    joiner would read as the sign of the digits after it (`-1`). The joiner
+    is not a sign, so it becomes a space; the digits after it keep their
+    reading. A joiner whose left digit survives is left alone.
+    """
+
+    characters = list(tracked.text)
+    changed = False
+    for index, character in enumerate(characters):
+        if character not in _DIGIT_JOINER_DASHES:
+            continue
+        origin = tracked.offsets[index]
+        if origin is None or not 0 < origin < len(source) - 1:
+            continue
+        if not ("0" <= source[origin - 1] <= "9" and "0" <= source[origin + 1] <= "9"):
+            continue
+        if index and "0" <= characters[index - 1] <= "9":
+            continue
+        characters[index] = " "
+        changed = True
+    if not changed:
+        return tracked
+    return _TrackedText("".join(characters), list(tracked.offsets))
 
 
 def _restate_schedule_size_cap_in_place(match: re.Match[str]) -> str:
@@ -15611,6 +16657,7 @@ class _LegacyNumericCollector:
         is_word_number: bool = False,
         alternative_values: tuple[float, ...] = (),
         requires_month_context: bool = False,
+        week_places: int = 0,
     ) -> NumericOccurrence:
         source_span = view.source_span(
             span,
@@ -15694,6 +16741,7 @@ class _LegacyNumericCollector:
             is_word_number=is_word_number,
             alternative_values=alternative_values,
             requires_month_context=requires_month_context,
+            week_places=week_places,
         )
 
     def add_grounding(
@@ -16620,6 +17668,10 @@ def _temporal_numeric_component_spans(
                 match.group("years")
             )
         )
+    for match in _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text):
+        initials = match["qualifier"][0].upper() + match["noun"][0].upper()
+        if match["initialism"] == initials:
+            spans.add(match.span("year"))
     spans.update(span for span, _value in _iter_hebrew_gregorian_month_matches(text))
     return tuple(sorted(spans))
 
@@ -17099,6 +18151,128 @@ def _occurrence_value_matches(left: float, right: float) -> bool:
     )
 
 
+# Chinese (zh-Hant / zh-Hans) statutes print amounts, rates and years as
+# numerals written in characters: Taiwan's Statute for Industrial Innovation
+# Article 10-1 states its band as 新臺幣一百萬元以上、二十億元以下, its rates as
+# 百分之五 / 百分之三十 and its window as 中華民國一百十四年一月一日. None of these
+# contain an ASCII digit, so every rate and threshold of such a provision was
+# ungrounded.
+_CJK_NUMERAL_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "兩": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+_CJK_NUMERAL_SMALL_UNITS = {"十": 10, "百": 100, "千": 1000}
+_CJK_NUMERAL_TEN_THOUSAND = frozenset("萬万")
+_CJK_NUMERAL_HUNDRED_MILLION = frozenset("億亿")
+_CJK_NUMERAL_CLASS = "[零〇一二兩两三四五六七八九十百千萬万億亿]"
+_CJK_NUMERAL_RUN_PATTERN = re.compile(f"{_CJK_NUMERAL_CLASS}+")
+_CJK_PERCENT_PATTERN = re.compile(f"百分之({_CJK_NUMERAL_CLASS}+)")
+_CJK_MONEY_PATTERN = re.compile(f"({_CJK_NUMERAL_CLASS}+)(?=元)")
+# A Republic of China (民國, Minguo) era year: year N is Gregorian N + 1911.
+_ROC_ERA_YEAR_OFFSET = 1911
+_ROC_ERA_YEAR_PATTERN = re.compile(
+    f"(?:中華民國|民國)\\s*({_CJK_NUMERAL_CLASS}+|\\d{{1,3}})\\s*年"
+)
+_CJK_ERA_YEAR_CONTINUATION_PATTERN = re.compile(f"({_CJK_NUMERAL_CLASS}+)年")
+
+
+def _cjk_numeral_value(raw: str) -> int | None:
+    """Read a Chinese numeral written in characters.
+
+    一百十四 is 114, 二十億 is 2,000,000,000, 一億二千萬 is 120,000,000. A ten
+    with no digit before it counts one ten (十八 is 18). Returns None for a run
+    that holds anything else.
+    """
+    total = 0
+    section = 0
+    digit: int | None = None
+    for char in raw:
+        if char in _CJK_NUMERAL_DIGITS:
+            digit = _CJK_NUMERAL_DIGITS[char]
+        elif char in _CJK_NUMERAL_SMALL_UNITS:
+            section += (1 if digit is None else digit) * _CJK_NUMERAL_SMALL_UNITS[char]
+            digit = None
+        elif char in _CJK_NUMERAL_TEN_THOUSAND:
+            section += digit or 0
+            total += (section or 1) * 10**4
+            section = 0
+            digit = None
+        elif char in _CJK_NUMERAL_HUNDRED_MILLION:
+            total = ((total + section + (digit or 0)) or 1) * 10**8
+            section = 0
+            digit = None
+        else:
+            return None
+    return total + section + (digit or 0)
+
+
+def _iter_cjk_percent_phrase_matches(
+    text: str,
+) -> list[tuple[tuple[int, int], float]]:
+    """Return (span, rate) for each 百分之N phrase: 百分之五 is the rate 0.05."""
+    matches: list[tuple[tuple[int, int], float]] = []
+    for match in _CJK_PERCENT_PATTERN.finditer(text):
+        value = _cjk_numeral_value(match.group(1))
+        if value is not None:
+            matches.append((match.span(), value / 100))
+    return matches
+
+
+def _iter_cjk_money_matches(text: str) -> list[tuple[tuple[int, int], float]]:
+    """Return (span, amount) for a character numeral followed by 元 (dollars)."""
+    matches: list[tuple[tuple[int, int], float]] = []
+    for match in _CJK_MONEY_PATTERN.finditer(text):
+        value = _cjk_numeral_value(match.group(1))
+        if value is not None:
+            matches.append((match.span(1), float(value)))
+    return matches
+
+
+def _iter_cjk_numeral_run_matches(text: str) -> list[tuple[tuple[int, int], float]]:
+    """Return (span, value) for every run of character numerals."""
+    matches: list[tuple[tuple[int, int], float]] = []
+    for match in _CJK_NUMERAL_RUN_PATTERN.finditer(text):
+        value = _cjk_numeral_value(match.group(0))
+        if value is not None:
+            matches.append((match.span(), float(value)))
+    return matches
+
+
+def _iter_roc_era_year_matches(text: str) -> list[tuple[tuple[int, int], float]]:
+    """Return (span, Gregorian year) for each 民國 year: 民國一百十四年 is 2025."""
+    matches: list[tuple[tuple[int, int], float]] = []
+    seen: list[tuple[int, int]] = []
+    for match in _ROC_ERA_YEAR_PATTERN.finditer(text):
+        raw = match.group(1)
+        value = int(raw) if raw.isdigit() else _cjk_numeral_value(raw)
+        if value is not None:
+            matches.append((match.span(1), float(value + _ROC_ERA_YEAR_OFFSET)))
+            seen.append(match.span(1))
+    # The far end of a window names the era once ("自中華民國一百十四年...至
+    # 一百十八年...止"). In a text that names the era, a year of 100 to 199
+    # written in characters before 年 is an era year too; a duration such as
+    # 三年 (three years) is never in that range.
+    if seen:
+        for match in _CJK_ERA_YEAR_CONTINUATION_PATTERN.finditer(text):
+            if match.span(1) in seen:
+                continue
+            value = _cjk_numeral_value(match.group(1))
+            if value is not None and 100 <= value <= 199:
+                matches.append((match.span(1), float(value + _ROC_ERA_YEAR_OFFSET)))
+    return matches
+
+
 # Complete-source-unit analysis re-tokenizes the same branch texts once per
 # formula rule they are matched against; on one module ~95% of calls repeat
 # an already-seen text. The result is a tuple of frozen occurrences, so it
@@ -17253,18 +18427,33 @@ def _tokenize_numeric_occurrences_from_text(
             requires_rate_context=True,
         )
 
+    # "twenty-six weeks" prints one count. The pattern alone starts at "six". A
+    # line break ends the number: "Schedule twenty", then "Six weeks", prints six.
+    whole_counts = {
+        end: (start, value)
+        for (start, end), value in _iter_cardinal_word_number_matches(raw_text)
+        if "\n" not in raw_text[start:end]
+    }
+    week_places: Counter[float] = Counter()
     week_matches: list[tuple[tuple[int, int], float]] = []
     for match in _WEEK_DURATION_PATTERN.finditer(raw_text):
-        value = _parse_belgian_numeric_phrase(match.group("number"))
+        start, value = whole_counts.get(
+            match.end("number"),
+            (match.start(), _parse_belgian_numeric_phrase(match.group("number"))),
+        )
         if value is not None:
-            week_matches.append((match.span(), value * 7))
+            week_matches.append(((start, match.end()), value * 7))
+            week_places[value * 7] += 1
     for match in _ORDINAL_WEEK_DURATION_PATTERN.finditer(raw_text):
         normalized = re.sub(r"\s+", " ", match.group("number").strip().lower())
         value = _FRENCH_ORDINAL_PHRASE_VALUES.get(normalized)
         if value is not None:
             week_matches.append((match.span(), value * 7))
+            # An ordinal names a week. It counts none, so nothing in weeks meets
+            # a value that it gives as well.
+            week_places[value * 7] = 0
     for span, value in unique_matches(week_matches):
-        add_both(raw_view, span, value)
+        add_both(raw_view, span, value, week_places=week_places[value])
 
     year_matches: list[tuple[tuple[int, int], float]] = []
     for match in _YEAR_DURATION_PATTERN.finditer(raw_text):
@@ -17354,6 +18543,41 @@ def _tokenize_numeric_occurrences_from_text(
         )
         grounding_spans.append(span)
         inventory_spans.append(span)
+
+    # Chinese character numerals: rates (百分之五) and amounts (二十億元) are
+    # stated values and enter both streams; every other run (三年, 第一項,
+    # 一經) and a 民國 year's Gregorian reading only ground, so a numeral used
+    # as a word or a label never becomes a value the encoding must recall.
+    for span, rate in _iter_cjk_percent_phrase_matches(cleaned):
+        if _span_overlaps(span, grounding_spans) or _span_overlaps(
+            span, inventory_spans
+        ):
+            continue
+        add_both(
+            cleaned_view,
+            span,
+            rate,
+            source_value=rate * 100,
+            force_rate_context=True,
+            requires_rate_context=True,
+        )
+        grounding_spans.append(span)
+        inventory_spans.append(span)
+    for span, value in _iter_cjk_money_matches(cleaned):
+        if _span_overlaps(span, grounding_spans) or _span_overlaps(
+            span, inventory_spans
+        ):
+            continue
+        add_both(cleaned_view, span, value)
+        grounding_spans.append(span)
+        inventory_spans.append(span)
+    for span, value in (
+        *_iter_cjk_numeral_run_matches(cleaned),
+        *_iter_roc_era_year_matches(cleaned),
+    ):
+        if _span_overlaps(span, grounding_spans):
+            continue
+        collector.add_grounding(cleaned_view, span, value)
 
     for span, rate in _iter_hebrew_percent_range_lower_matches(
         cleaned, _structural_numeric_component_spans(cleaned)
@@ -18751,11 +19975,13 @@ def evaluate_numeric_grounding_values_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -18901,11 +20127,13 @@ def find_ungrounded_numeric_issues_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20012,149 +21240,6 @@ def _single_version_effective_from(rule: dict[str, Any]) -> str | None:
         return None
     effective_from = version.get("effective_from")
     return str(effective_from) if effective_from is not None else None
-
-
-def repair_unsupported_chained_conditionals(content: str) -> tuple[str, list[str]]:
-    """Rewrite generated multiline `elif`/`else if` formulas into expressions."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_then_conditional_formula(formula)
-            repaired = _repair_python_ternary_formula(repaired)
-            repaired = _repair_else_if_formula(repaired)
-            if repaired == formula:
-                continue
-            if _formula_has_unsupported_chained_conditional(repaired):
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-def repair_formula_let_bindings(content: str) -> tuple[str, list[str]]:
-    """Inline simple generated formula-local assignments."""
-    payload = _rulespec_payload(content)
-    if payload is None or payload.get("format") != "rulespec/v1":
-        return content, []
-
-    rules = payload.get("rules")
-    if not isinstance(rules, list):
-        return content, []
-
-    changed_rules: set[str] = set()
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        versions = rule.get("versions")
-        if not isinstance(versions, list):
-            continue
-        rule_name = str(rule.get("name") or "<unknown>").strip() or "<unknown>"
-        for version in versions:
-            if not isinstance(version, dict):
-                continue
-            formula = version.get("formula")
-            if not isinstance(formula, str):
-                continue
-            repaired = _repair_formula_let_binding_text(formula)
-            if repaired == formula:
-                continue
-            version["formula"] = repaired
-            changed_rules.add(rule_name)
-
-    if not changed_rules:
-        return content, []
-
-    repaired_content = safe_dump_yaml(payload, sort_keys=False).strip() + "\n"
-    return repaired_content, sorted(changed_rules)
-
-
-_FORMULA_LET_BINDING_PATTERN = re.compile(
-    r"^(?P<indent>\s*)(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])\s*(?P<expr>.*)$"
-)
-
-
-def _repair_formula_let_binding_text(formula: str) -> str:
-    lines = formula.splitlines()
-    if not any(_FORMULA_LET_BINDING_PATTERN.match(line) for line in lines):
-        return formula
-
-    replacements: dict[str, str] = {}
-    repaired_lines: list[str] = []
-    changed = False
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        match = _FORMULA_LET_BINDING_PATTERN.match(line)
-        if match is None:
-            repaired_lines.append(
-                _replace_formula_let_binding_names(line, replacements)
-            )
-            index += 1
-            continue
-
-        name = match.group("name")
-        indent = len(match.group("indent"))
-        expr_parts: list[str] = []
-        inline_expr = match.group("expr").strip()
-        if inline_expr:
-            expr_parts.append(inline_expr)
-            index += 1
-        else:
-            index += 1
-            while index < len(lines):
-                continuation = lines[index]
-                if continuation.strip() == "":
-                    index += 1
-                    continue
-                continuation_indent = len(continuation) - len(continuation.lstrip(" "))
-                if continuation_indent <= indent:
-                    break
-                expr_parts.append(continuation.strip())
-                index += 1
-
-        if not expr_parts:
-            repaired_lines.append(line)
-            continue
-
-        expression = " ".join(expr_parts)
-        expression = _replace_formula_let_binding_names(expression, replacements)
-        replacements[name] = f"({expression})"
-        changed = True
-
-    if not changed:
-        return formula
-    return "\n".join(repaired_lines)
-
-
-def _replace_formula_let_binding_names(line: str, replacements: dict[str, str]) -> str:
-    repaired = line
-    for name, expression in replacements.items():
-        repaired = re.sub(rf"\b{re.escape(name)}\b", expression, repaired)
-    return repaired
 
 
 def repair_source_table_open_ended_bound_sentinels(
@@ -21375,49 +22460,6 @@ def _repair_else_if_formula(formula: str) -> str:
     return tail
 
 
-def _repair_then_conditional_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    match = re.fullmatch(
-        r"if\s+(?P<condition>.+?)\s+then:\s+"
-        r"(?P<true_result>.+?)\s+else:\s+(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    false_result = match["false_result"].strip()
-    if re.match(r"(?:if|elif|else\b)", true_result) or re.match(
-        r"(?:elif|else\b)", false_result
-    ):
-        return formula
-    return f"if {match['condition'].strip()}: {true_result} else: {false_result}"
-
-
-def _repair_python_ternary_formula(formula: str) -> str:
-    compact = " ".join(line.strip() for line in formula.strip().splitlines())
-    if compact.startswith("if "):
-        return formula
-    match = re.fullmatch(
-        r"(?P<true_result>.+?)\s+if\s+(?P<condition>.+?)\s+else\s+"
-        r"(?P<false_result>.+)",
-        compact,
-    )
-    if match is None:
-        return formula
-
-    true_result = match["true_result"].strip()
-    condition = match["condition"].strip()
-    false_result = match["false_result"].strip()
-    if not true_result or not condition or not false_result:
-        return formula
-    if re.search(r"\b(?:if|else)\b", true_result) or re.search(
-        r"\b(?:if|else)\b", false_result
-    ):
-        return formula
-    return f"if {condition}: {true_result} else: {false_result}"
-
-
 def _parse_multiline_else_if_formula(
     formula: str,
 ) -> list[tuple[str | None, str]] | None:
@@ -21552,22 +22594,29 @@ def find_versioned_derived_formula_issues(content: str) -> list[str]:
     return []
 
 
-def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
-    """Flag formula versions not covered by their direct local dependencies.
+class LocalRuleUse(NamedTuple):
+    """One dated version of a derived rule, and a local rule that it uses."""
 
-    This intentionally considers only direct, same-file rule references. It does
-    not infer coverage through imports or through arbitrary formula expressions.
-    """
+    rule: str
+    version_index: int
+    effective_from: date
+    effective_to: date | None
+    used: str
+    used_intervals: tuple[tuple[date, date | None], ...]
+
+
+def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
+    """Each direct, same-file rule reference in a derived formula version."""
 
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, TypeError, ValueError):
-        return []
+        return
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return
     raw_rules = payload.get("rules")
     if not isinstance(raw_rules, list):
-        return []
+        return
     rules = {
         str(rule.get("name") or "").strip(): rule
         for rule in raw_rules
@@ -21585,7 +22634,6 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
         if intervals:
             coverage_by_rule[name] = tuple(sorted(intervals))
 
-    issues: list[str] = []
     for name, rule in rules.items():
         if str(rule.get("kind") or "").strip().lower() not in {
             "derived",
@@ -21601,28 +22649,45 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             for dependency in sorted(
                 _formula_local_identifiers(formula) & coverage_by_rule.keys()
             ):
-                if _interval_is_covered(
+                yield LocalRuleUse(
+                    name,
+                    index,
                     effective_from,
                     effective_to,
+                    dependency,
                     coverage_by_rule[dependency],
-                ):
-                    continue
-                consumer_end = (
-                    effective_to.isoformat()
-                    if effective_to is not None
-                    else "unbounded"
                 )
-                issues.append(
-                    "[temporal-dependency-coverage] Derived rule "
-                    f"`{name}` version {index + 1} covers "
-                    f"{effective_from.isoformat()} through {consumer_end} but "
-                    f"directly references local rule `{dependency}`, whose "
-                    "version intervals "
-                    f"({_format_effective_intervals(coverage_by_rule[dependency])}) "
-                    "do not cover that entire period. Align "
-                    "the derived interval, extend the dependency with "
-                    "authoritative coverage, or add a later derived version."
-                )
+
+
+def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
+    """Flag formula versions not covered by their direct local dependencies.
+
+    This intentionally considers only direct, same-file rule references. It does
+    not infer coverage through imports or through arbitrary formula expressions.
+    """
+
+    issues: list[str] = []
+    for use in local_rule_uses(content):
+        if _interval_is_covered(
+            use.effective_from, use.effective_to, use.used_intervals
+        ):
+            continue
+        consumer_end = (
+            use.effective_to.isoformat()
+            if use.effective_to is not None
+            else "unbounded"
+        )
+        issues.append(
+            "[temporal-dependency-coverage] Derived rule "
+            f"`{use.rule}` version {use.version_index + 1} covers "
+            f"{use.effective_from.isoformat()} through {consumer_end} but "
+            f"directly references local rule `{use.used}`, whose "
+            "version intervals "
+            f"({_format_effective_intervals(use.used_intervals)}) "
+            "do not cover that entire period. Align "
+            "the derived interval, extend the dependency with "
+            "authoritative coverage, or add a later derived version."
+        )
     return issues
 
 
@@ -22568,9 +23633,21 @@ def _rulespec_executable_index_for_roots(
             )
             if source_root is None:
                 continue
+            memoized = scan_cache_enabled()
             for rules_file in sorted(source_root.rglob("*.yaml")):
                 if rules_file.name.endswith(".test.yaml"):
                     continue
+                if memoized and _index_executable_rules_in_file_memoized(
+                    records,
+                    rules_file=rules_file,
+                    prefix=prefix,
+                    root=root,
+                ):
+                    continue
+                # The unmemoized scan stays in this function, exactly as it
+                # was before the memo, so the parse runs at the same stack
+                # depth and a deeply nested module raises ``RecursionError``
+                # in the same cases with the memo on, off or absent.
                 try:
                     payload = yaml.safe_load(rules_file.read_text())
                 except (OSError, yaml.YAMLError, ValueError):
@@ -22604,6 +23681,85 @@ def _rulespec_executable_index_for_roots(
                         )
                     )
     return tuple(records)
+
+
+_EXECUTABLE_RULE_FACTS = "rulespec-executable-rule-facts"
+
+
+def _executable_rule_facts(
+    content: str,
+    outcome: ParseOutcome,
+) -> tuple[tuple[str, str], ...]:
+    """``(symbol, signature)`` of each rule the index records, in file order.
+
+    The unmemoized scan skips a module whose parse raises ``yaml.YAMLError``
+    or ``ValueError``; any other parse error is re-raised so that no value is
+    memoized and the unmemoized scan raises it.
+    """
+
+    if outcome.error is not None:
+        if isinstance(outcome.error, (yaml.YAMLError, ValueError)):
+            return ()
+        raise outcome.error
+    payload = outcome.payload
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return ()
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return ()
+    facts: list[tuple[str, str]] = []
+    for rule in rules:
+        if not _is_executable_rulespec_rule(rule):
+            continue
+        signature = _rulespec_executable_signature(rule)
+        if signature is None:
+            continue
+        facts.append((_rulespec_rule_name(rule), signature))
+    return tuple(facts)
+
+
+register_text_facts(_EXECUTABLE_RULE_FACTS, _executable_rule_facts)
+
+
+def _index_executable_rules_in_file_memoized(
+    records: list[_IndexedExecutableRule],
+    *,
+    rules_file: Path,
+    prefix: str,
+    root: Path,
+) -> bool:
+    """Index one module from memoized text facts; ``False`` means not handled.
+
+    The text facts are a pure function of the module's exact text. The target
+    and the resolved source path depend on the path and are computed on every
+    call, as the unmemoized scan does. When any step raises an exception that
+    the unmemoized scan does not catch, nothing is appended and the caller
+    runs the unmemoized scan for this module, which raises it again.
+    """
+
+    try:
+        content = rules_file.read_text()
+    except (OSError, ValueError):
+        return True
+    try:
+        facts = text_facts(content, _EXECUTABLE_RULE_FACTS)
+    except TextFactsUnavailable:
+        return False
+    for symbol, signature in facts:
+        records.append(
+            _IndexedExecutableRule(
+                target=_canonical_rulespec_target(
+                    prefix=prefix,
+                    repo_root=root,
+                    rules_file=rules_file,
+                    symbol=symbol,
+                ),
+                symbol=symbol,
+                signature=signature,
+                source_file=str(rules_file.resolve()),
+            )
+        )
+    return True
 
 
 def _is_executable_rulespec_rule(rule: Any) -> bool:
@@ -22776,7 +23932,9 @@ def find_missing_derived_companion_output_issues(
             continue
         issues.append(
             "Derived rule missing companion output coverage: "
-            f"`{target}` is not asserted by the companion `.test.yaml` file."
+            f"`{target}` is not asserted by the companion `.test.yaml` file. "
+            f"Add a companion case whose `output` asserts `{target}` with the "
+            "value that the source text gives for the case's inputs."
         )
 
     return issues
@@ -22844,7 +24002,9 @@ def find_judgment_positive_companion_output_issues(
         issues.append(
             "Judgment rule missing positive companion output coverage: "
             f"`{target}` is not asserted as `holds` by the companion "
-            "`.test.yaml` file."
+            "`.test.yaml` file. Add a companion case whose inputs meet the "
+            f"conditions that the source text states for `{target}` and whose "
+            "`output` asserts it as `holds`."
         )
 
     return issues
@@ -24016,13 +25176,17 @@ _INDIVIDUAL_TAX_CREDIT_RESIDUAL_PERSON_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
-    r"\bhead(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
-    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)household\b",
+    r"\bheads?(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
+    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)households?\b",
     flags=re.IGNORECASE,
 )
+# The unit noun, singular or plural: "Budgetary units ... are eligible" states
+# the same unit scope as "The budgetary unit is eligible".
+# A possessive before "members" (`households' members`) names the members.
+_UNIT_POSSESSIVE = r"(?:['’]s?)?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhousehold\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+unit\b(?!\s+(?:members?|participants?)\b))"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
+    rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -24040,13 +25204,18 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
         "household",
         re.compile(_HOUSEHOLD_UNIT_SOURCE_TOKEN, flags=re.IGNORECASE),
     ),
+    # Plural nouns too, so a sentence that names two unit kinds in the
+    # plural stays mixed instead of reading as households alone.
     (
         "snapunit",
-        re.compile(r"\b(?:snap|food\s+assistance)\s+unit\b", flags=re.IGNORECASE),
+        re.compile(r"\b(?:snap|food\s+assistance)\s+units?\b", flags=re.IGNORECASE),
     ),
-    ("taxunit", re.compile(r"\b(?:tax|filing)\s+unit\b", flags=re.IGNORECASE)),
-    ("family", re.compile(r"\bfamily\b(?!\s+members?\b)", flags=re.IGNORECASE)),
-    ("spmunit", re.compile(r"\bspm\s+unit\b", flags=re.IGNORECASE)),
+    ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
+    (
+        "family",
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+    ),
+    ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
 _FEDERAL_TAX_HOUSEHOLD_INCOME_TAXUNIT_CONTEXT_PATTERN = re.compile(
     r"\bhousehold\s+income\b[\s\S]{0,240}\b"
@@ -24159,15 +25328,198 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhousehold\b(?!\s+members?\b)|\bbudgetary\s+unit\b)"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
-    r"(?:(?:a|the)\s+)?household\b",
+    r"(?:(?:a|the)\s+)?household\b"
+    # A bare person noun that opens a sentence or clause and is qualified by
+    # the unit ("Members of households that ...", "Individuals in the
+    # budgetary unit"). Anchored at the start of the text, after sentence
+    # punctuation or after a blank line (not at a wrapped line), optionally
+    # after a quote or a list marker, so "the number of persons in the
+    # household" inside a unit sentence keeps its unit reading.
+    r"|"
+    r"(?:\A|(?<=[.;:!?])\s|\n[ \t]*\n)\s*"
+    # An opening quote or parenthesis, and a list marker: "(1)", "a.", "2)".
+    r"(?:[\"“'‘(]\s*)?(?:(?:\(\w{1,4}\)|\w{1,4}[.)])\s+)?"
+    r"(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A person noun that opens a one-sentence text and is qualified by the unit:
+# "Participants in households with income ...", "Applicants in households
+# that ...". The unit word is a noun there only when a qualifying
+# continuation follows it; "Recipients of household benefits" names benefits.
+# The member nouns of `_HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN` keep their own,
+# older form there.
+_PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
+    r"\A[ \t]*(?:(?:all|each|every|the|any)[ \t]+)?"
+    r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
+    r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
+    r"(?:households?|budgetary[ \t]+units?)[ \t]+"
+    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b"
+    # The text is one sentence on one line: a second sentence can name the
+    # unit by another word ("the group", "it").
+    r"[^.;:!?\n]*\.?[ \t]*\Z",
+    flags=re.IGNORECASE,
+)
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural,
+# and the taxpayer that `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads as a tax unit.
+_ANY_UNIT_NOUN_PATTERN = re.compile(
+    r"\b(?:households?|famil(?:y|ies)|taxpayers?|"
+    r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
+    flags=re.IGNORECASE,
+)
+# A sentence whose grammatical subject is a person noun phrase and whose unit
+# noun sits only in the object of the person-level effect: "Disqualified
+# participants are not included when determining the budgetary unit size or
+# when assigning a benefit level." The unit there is what the person is left
+# out of, not the subject of a unit-level test. The parts:
+# - the subject opens the sentence: an optional determiner, at most two
+#   participle or eligibility modifiers ("disqualified", "ineligible") and a
+#   person head noun, directly before the verb (no relative clause);
+# - the verb is a copula with an inclusion effect: "are (not) included",
+#   "is excluded", "shall not be counted", "are disregarded";
+# - the object is one or more frames ("when determining", "in computing",
+#   "from", "in") joined by "and"/"or", each followed by a plain noun phrase
+#   that holds no clause word, up to the end of the sentence.
+# The subject is checked in code: plural, or singular after a determiner, and
+# without a unit noun. The object must hold a unit noun.
+_PERSON_SUBJECT_DETERMINER = (
+    r"(?:all|each|every|no|any|the|such|certain|those|these|a|an)"
+)
+_PERSON_SUBJECT_HEAD = (
+    r"(?:individuals?|persons?|people|members?|participants?|recipients?|"
+    r"applicants?|claimants?|clients?|child|children|aliens?|noncitizens?)"
+)
+_PERSON_SUBJECT_MODIFIER = (
+    r"(?:[a-z]+ed|ineligible|eligible|qualifying|resident|nonresident)"
+)
+# Atomic: "in determining x" has one reading (frame "in determining"), so a
+# failing search never retries it as frame "in" plus the words "determining x".
+_PERSON_EFFECT_OBJECT_FRAME = (
+    r"(?>(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
+    r"(?:determining|computing|calculating|assigning|counting|establishing)"
+    r"|in|from|toward|towards)"
+)
+# A word of the object's noun phrase. These exclusions only narrow the match:
+# a word that opens a clause ("if the household income exceeds ..."), a
+# conjunction (it may only join two frames, so "... and the household is
+# ineligible" never sits in the object, and each split point is unique), and
+# a copula, auxiliary or modal verb (a finite clause is no noun phrase).
+_PERSON_EFFECT_OBJECT_WORD = (
+    r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
+    r"except|because|while|whether|until|but|so|as|after|before|once|"
+    r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
+    r"must|shall|should|may|might|will|would|can|could|"
+    r"whereas|yet|thus|hence|therefore|then|however|although|though|since|"
+    r"otherwise|plus)\b)"
+    r"[A-Za-z0-9$][\w’'$-]*"
+)
+_PERSON_EFFECT_OBJECT_PHRASE = (
+    rf"{_PERSON_EFFECT_OBJECT_FRAME}(?:[ \t]+{_PERSON_EFFECT_OBJECT_WORD}){{1,10}}"
+)
+_PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN = re.compile(
+    # The sentence opens the text, follows sentence punctuation or a blank
+    # line; a wrapped line is no sentence start.
+    r"(?:\A\s*|(?<=[.;!?])\s+|\n[ \t]*\n\s*)"
+    rf"(?P<subject>(?:(?P<determiner>{_PERSON_SUBJECT_DETERMINER})[ \t]+)?"
+    rf"(?:{_PERSON_SUBJECT_MODIFIER}[ \t]+){{0,2}}"
+    rf"(?P<head>{_PERSON_SUBJECT_HEAD}))"
+    r"[ \t]+(?:are|is|(?:shall|must|may|will)[ \t]+(?:not[ \t]+)?be)[ \t]+"
+    r"(?:not[ \t]+)?(?:included|excluded|counted|disregarded)"
+    rf"(?P<object>[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE}"
+    rf"(?:,?[ \t]+(?:or|and)[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE})*)"
+    # The sentence ends at sentence punctuation, a blank line or the end of
+    # the text, never at a wrapped line.
+    r"[ \t]*(?:[.;!?](?=\s|\Z)|(?=[ \t]*\n[ \t]*\n)|(?=\s*\Z))",
+    flags=re.IGNORECASE,
+)
+
+
+# The object's phrases: a conjunction is never a word of a phrase, so each
+# one joins two frames.
+_OBJECT_PHRASE_JOINER = re.compile(r",?[ \t]+(?:or|and)[ \t]+", flags=re.IGNORECASE)
+
+
+def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of sentences whose person subject is left out of a unit object."""
+    spans: list[tuple[int, int]] = []
+    for match in _PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN.finditer(text):
+        head = match.group("head").lower()
+        plural = head in {"people", "children"} or head.endswith("s")
+        if not plural and match.group("determiner") is None:
+            continue
+        if _ANY_UNIT_NOUN_PATTERN.search(match.group("subject")):
+            continue
+        if not _ANY_UNIT_NOUN_PATTERN.search(match.group("object")):
+            continue
+        # Each frame's noun phrase names at most one unit: a second unit noun
+        # in one phrase ("the household size ... household income determines
+        # eligibility") is a second clause, not what the person is left out of.
+        if any(
+            len(_ANY_UNIT_NOUN_PATTERN.findall(phrase)) > 1
+            for phrase in _OBJECT_PHRASE_JOINER.split(match.group("object"))
+        ):
+            continue
+        spans.append(match.span("subject")[:1] + match.span()[1:])
+    return spans
+
+
+def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
+    """Whether every unit-scope reading of the text comes from such a sentence.
+
+    Each sentence of `_person_subject_unit_object_sentence_spans` is blanked
+    (distances unchanged); the text keeps its unit reading when another
+    sentence still supplies one.
+    """
+    spans = _person_subject_unit_object_sentence_spans(text)
+    if not spans:
+        return False
+    characters = list(text)
+    for start, end in spans:
+        characters[start:end] = " " * (end - start)
+    masked = "".join(characters)
+    return (
+        _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is None
+        and _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is None
+    )
+
+
+def _person_rule_unit_scope_rests_on_person_subject_sentences(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
+
+    The texts are the ones `_rule_source_scope` classifies. Only the unit
+    reading of a `Person` rule is released here, so no other entity's check
+    and no combination of several texts changes.
+    """
+    source_texts = _rule_proof_source_excerpts(rule) or (
+        [fallback_source_text] if fallback_source_text else []
+    )
+    unit_texts = [
+        text
+        for text in source_texts
+        if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_texts) and all(
+        _unit_reading_rests_on_person_subject_sentences(
+            _mask_person_resource_type_description(
+                _mask_family_expense_table_instruction(
+                    _mask_household_filing_statuses(text)
+                )
+            )
+        )
+        for text in unit_texts
+    )
+
+
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -24270,10 +25622,22 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
+# Program names that contain a unit noun but name no unit.
+_UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
+    r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases without changing classification distances."""
-    return _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
-        lambda match: " " * len(match.group(0)), text
+    """Hide filing-status phrases and unit-noun program names.
+
+    The replacement keeps classification distances unchanged.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
+        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
     )
 
 
@@ -24348,6 +25712,33 @@ def _mask_family_expense_table_instruction(text: str) -> str:
     return "".join(characters)
 
 
+# In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
+# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+_NZ_FAMILY_NAME_PATTERN = re.compile(
+    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+)
+
+
+def _classify_cited_source_scope(
+    text: str, citation_path: str | None, rule: dict[str, Any]
+) -> str | None:
+    """Classify an excerpt that a rule cites, for that rule.
+
+    For a rule about a person, a New Zealand term's name states no unit. The
+    names only take a unit reading away: they never turn a text into one about
+    a person. Rules about a unit read the text as it stands.
+    """
+    scope = _classify_source_scope(text)
+    if (
+        scope == _SOURCE_SCOPE_UNIT
+        and str(rule.get("entity") or "").strip().lower() == "person"
+        and (citation_path or "").startswith("nz/")
+        and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
+    ):
+        return None
+    return scope
+
+
 def _classify_source_scope(text: str) -> str | None:
     """Return a clear source scope, or None when the text is mixed/vague."""
     classification_text = _mask_person_resource_type_description(
@@ -24360,9 +25751,22 @@ def _classify_source_scope(text: str) -> str | None:
     )
     if _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN.search(classification_text):
         return None
+    if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
+        return None
     if person_scoped == unit_scoped:
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
+
+
+def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
+    """Whether the text opens with a person noun that its only unit noun qualifies.
+
+    A second unit noun anywhere in the text can be a subject of its own, so
+    the text keeps its reading then.
+    """
+    if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
+        return False
+    return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
 
 
 def _classify_source_unit_entity(text: str) -> str | None:
@@ -24584,7 +25988,7 @@ def _rule_proof_source_excerpts(rule: dict[str, Any]) -> list[str]:
     return [text for key, text in _rule_proof_source_contexts(rule) if key == "excerpt"]
 
 
-def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+def _rule_proof_sources(rule: dict[str, Any]) -> list[dict[str, str]]:
     metadata = rule.get("metadata")
     if not isinstance(metadata, dict):
         return []
@@ -24595,38 +25999,55 @@ def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
     if not isinstance(atoms, list):
         return []
 
-    contexts: list[tuple[str, str]] = []
+    sources: list[dict[str, str]] = []
     for atom in atoms:
         if not isinstance(atom, dict):
             continue
         source = atom.get("source")
         if not isinstance(source, dict):
             continue
-        for key in ("excerpt", "corpus_citation_path"):
-            value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                contexts.append((key, value.strip()))
-    return contexts
+        sources.append(
+            {
+                key: value.strip()
+                for key in ("excerpt", "corpus_citation_path")
+                if isinstance(value := source.get(key), str) and value.strip()
+            }
+        )
+    return sources
+
+
+def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+    return [item for source in _rule_proof_sources(rule) for item in source.items()]
+
+
+def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Return each proof excerpt with the corpus path that its atom cites."""
+    return [
+        (source["excerpt"], source.get("corpus_citation_path"))
+        for source in _rule_proof_sources(rule)
+        if "excerpt" in source
+    ]
 
 
 def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    source_texts = _rule_proof_source_excerpts(rule)
+    source_texts = _rule_proof_cited_excerpts(rule)
     if not source_texts and _rule_proof_source_contexts(rule):
         # Path-only proof citations are not rule-specific source text.
         return None
     if not source_texts and fallback_source_text:
-        source_texts = [fallback_source_text]
+        source_texts = [(fallback_source_text, None)]
 
     classifications = [
         (
             scope,
             _classify_source_unit_entity(text) if scope == _SOURCE_SCOPE_UNIT else None,
         )
-        for text in source_texts
-        if (scope := _classify_source_scope(text)) is not None
+        for text, citation_path in source_texts
+        if (scope := _classify_cited_source_scope(text, citation_path, rule))
+        is not None
     ]
     scopes = {scope for scope, _unit_entity in classifications}
     if len(scopes) != 1:
@@ -24704,6 +26125,12 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _person_rule_unit_scope_rests_on_person_subject_sentences(
+                rule, source_text
+            ):
+                # The only unit reading is the object that a person subject
+                # is left out of: a person-level effect on a unit count.
                 continue
             if source_unit_entity is not None:
                 issues.append(
@@ -25758,8 +27185,8 @@ def _deferred_output_module_target(
     """Return the copied corpus class root and this module's own deferral target.
 
     The target comes from `module.source_verification.corpus_citation_path`,
-    as the complete-source prompt renders it, so it carries no branch segment
-    that the source does not print.
+    as `evals._complete_source_deferral_anchor` derives it, so it carries no
+    branch segment that the source does not print.
     """
 
     root = output.partition(":")[2].partition("/")[0]
@@ -27058,6 +28485,84 @@ def _rulespec_import_item_symbol_names(import_item: str) -> set[str]:
     return {fragment}
 
 
+def find_indexed_table_output_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse an assertion of a local table parameter that cannot be evaluated.
+
+    The test runner evaluates a `kind: parameter` rule with `indexed_by` at
+    the index the case assigns as an input, and compares one cell. An
+    expected mapping or list (the whole table), or a case without the index
+    input (a missing or derived index), cannot be checked.
+    """
+    if not isinstance(test_cases, list):
+        return []
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules, list):
+        return []
+    tables: dict[str, str] = {}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("kind") or "").strip().lower() != "parameter":
+            continue
+        indexed_by = rule.get("indexed_by")
+        name = str(rule.get("name") or "").strip()
+        if name and indexed_by:
+            # As the runner reads it: one index name, or a list of them.
+            tables[name] = (
+                [str(indexed_by)]
+                if isinstance(indexed_by, str)
+                else [str(item) for item in indexed_by]
+            )
+    if not tables:
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict) or not isinstance(case.get("output"), dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        for key, expected in case["output"].items():
+            table = str(key).rsplit("#", 1)[-1].strip()
+            if table not in tables:
+                continue
+            index_names = tables[table]
+            case_input = (
+                case.get("input") if isinstance(case.get("input"), dict) else {}
+            )
+            if isinstance(expected, (dict, list)):
+                problem = "expects a mapping or list (the whole table), not one cell"
+            elif len(index_names) != 1:
+                problem = (
+                    "the table has more than one index ("
+                    + ", ".join(f"`{name}`" for name in index_names)
+                    + "), which the test runner does not read"
+                )
+            elif (
+                ValidatorPipeline._rulespec_test_input_value(case_input, index_names[0])
+                is None
+            ):
+                problem = f"does not assign the table's index input `{index_names[0]}`"
+            else:
+                continue
+            issues.append(
+                ValidationIssue(
+                    f"Test case `{case_name}` asserts table parameter `{key}` but "
+                    f"{problem}. Assign the index input and expect the one cell "
+                    "value, or assert the derived rule that reads the table.",
+                    check=CHECK_TABLE_CELL_UNEVALUABLE,
+                    subject=IssueSubject(field=f"{case_name} output {key}"),
+                    expected="one cell at an assigned index",
+                    found=problem,
+                )
+            )
+    return issues
+
+
 def _rulespec_indexed_by_names(indexed_by: Any) -> set[str]:
     if isinstance(indexed_by, str):
         return {indexed_by.strip()} if indexed_by.strip() else set()
@@ -27100,6 +28605,112 @@ def _match_fragment_has_named_arm(fragment: str) -> bool:
         for part in re.split(r";", fragment)
         if part.strip()
     )
+
+
+def _entity_snake_case(value: str) -> str:
+    """Convert a PascalCase/CamelCase label to snake_case."""
+    value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
+    value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    return value.replace("-", "_").lower()
+
+
+def _table_row_id_keys(table_entity: str) -> frozenset[str]:
+    """Row keys that the test runner reads as a table row's entity id."""
+    return frozenset({"id", "entity_id", f"{_entity_snake_case(str(table_entity))}_id"})
+
+
+def _relation_record_field_is_allowed(
+    field: object, id_keys: frozenset[str] = frozenset({"id", "entity_id"})
+) -> bool:
+    """A referenced member field binds a fact only as an input or relation.
+
+    A field with a module reference (`<module>#...`) must name an input or a
+    relation: `#imput.x` or `#<rule>` binds nothing (the engine refuses a
+    dataset input that names a derived rule or a parameter,
+    `DerivedRuleDatasetInput`, `ParameterDatasetInput`). A bare friendly name
+    (`snap_member_is_elderly_or_disabled`) is left to the test runner: it
+    refuses one in a module with legal ids and names the exact legal id to
+    use, and it binds one in a module without legal ids.
+    """
+    text = str(field)
+    if text in id_keys or "#" not in text:
+        return True
+    return text.rsplit("#", 1)[-1].startswith(("input.", "relation."))
+
+
+def find_relation_record_field_issues(
+    content: str, test_cases: Any
+) -> list[ValidationIssue]:
+    """Refuse member-record fields that name no input or relation."""
+    del content  # The field test needs no module facts.
+    if not isinstance(test_cases, list):
+        return []
+    issues: list[ValidationIssue] = []
+    for index, case in enumerate(test_cases, 1):
+        if not isinstance(case, dict):
+            continue
+        case_name = str(case.get("name") or f"#{index}")
+        # (label, rows, row id keys, member rows): relation lists keep
+        # `id`/`entity_id`; table rows also accept `<entity>_id`, as the test
+        # runner does. A bare value in a relation or table list is refused.
+        record_lists: list[tuple[str, list[Any], frozenset[str], bool]] = []
+        inputs = case.get("input")
+        if isinstance(inputs, dict):
+            for key, value in inputs.items():
+                if isinstance(value, list):
+                    record_lists.append(
+                        (
+                            str(key),
+                            value,
+                            frozenset({"id", "entity_id"}),
+                            str(key).rsplit("#", 1)[-1].startswith("relation."),
+                        )
+                    )
+                elif isinstance(value, dict):
+                    record_lists.extend(
+                        (f"{key}/{table}", rows, _table_row_id_keys(str(table)), True)
+                        for table, rows in value.items()
+                        if isinstance(rows, list)
+                    )
+        tables = case.get("tables")
+        if isinstance(tables, dict):
+            record_lists.extend(
+                (f"tables/{table}", rows, _table_row_id_keys(str(table)), True)
+                for table, rows in tables.items()
+                if isinstance(rows, list)
+            )
+        for list_key, items, id_keys, member_rows in record_lists:
+            for item_index, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    if member_rows:
+                        issues.append(
+                            ValidationIssue(
+                                f"Test case `{case_name}` record #{item_index} of "
+                                f"`{list_key}` is a bare value ({item!r}), not a "
+                                "member record. Write the member as "
+                                "`- <module>#input.<name>: <value>`, naming the "
+                                "input that the value sets.",
+                                check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                            )
+                        )
+                    continue
+                bad = [
+                    str(field)
+                    for field in item
+                    if not _relation_record_field_is_allowed(field, id_keys)
+                ]
+                if bad:
+                    issues.append(
+                        ValidationIssue(
+                            f"Test case `{case_name}` record #{item_index} of "
+                            f"`{list_key}` has field(s) "
+                            f"{', '.join(f'`{field}`' for field in bad)} that name "
+                            "no input. Write each member field as "
+                            "`<module>#input.<name>: <value>`.",
+                            check=CHECK_RELATION_RECORD_FIELD_NOT_INPUT,
+                        )
+                    )
+    return issues
 
 
 def find_tax_filing_status_test_input_issues(test_cases: Any) -> list[str]:
@@ -27366,8 +28977,177 @@ def _filing_status_codes_in_formula(formula: str) -> set[int]:
     return codes
 
 
-def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
-    """Flag benefit-style reductions that can fall below zero."""
+# --------------------------------------------------------------------------
+# Nonnegative floors demanded by convention (PR #62, 2026-05-12)
+#
+# These three checks demand `max(0, ...)` from a rule's NAME (taxable income;
+# allotment, benefit, credit, deduction, allowance, subsidy) and from the shape
+# of its formula, not from a sentence of the text it encodes. Owner decision of
+# 2026-12-01 ("no hand written rules, the definition has to come from
+# somewhere"): they only report. A floor needs a quoted sentence that states it
+# (`proof:operator-support/floor-unstated`), or the missing floor is a recorded
+# difference from the oracle. Each check has a mode read at call time:
+# "off" drops its findings, "report" records them only in the CI result's
+# `details["source_statement_report"]` (no verdict change), "refuse" makes them
+# blocking CI issues as before. No environment variable, no flag.
+# --------------------------------------------------------------------------
+
+NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE: Final[str] = "report"
+NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE: Final[str] = "report"
+NONNEGATIVE_FLOOR_INCOME_BASE_MODE: Final[str] = "report"
+
+#: `repair_nonnegative_amount_reductions` inserts `max(0, ...)` into the
+#: model's formulas at apply time. The model did not write that floor and the
+#: text does not state it, so the repair is off: with this ``False`` the
+#: model's formula is left as written. Only an exact ``True`` turns it on.
+NONNEGATIVE_FLOOR_REPAIR_ENABLED: Final[bool] = False
+
+
+def nonnegative_floor_repair_enabled() -> bool:
+    """Whether the apply step may insert a zero floor (read at call time)."""
+    return NONNEGATIVE_FLOOR_REPAIR_ENABLED is True
+
+
+_NONNEGATIVE_FLOOR_SITE = (
+    "axiom_encode/harness/validator_pipeline.py:"
+    "find_nonnegative_amount_reduction_issues"
+)
+_NONNEGATIVE_FLOOR_WHY = (
+    "The floor is demanded by the rule's name and the shape of its formula, "
+    "not by the text. A floor the text does not state is a hand-written rule: "
+    "it changes the result whenever the unfloored amount is negative."
+)
+_NONNEGATIVE_FLOOR_FIX = (
+    "If a sentence of the text states the floor ('but not below zero', 'if "
+    "any', 'if the result is negative, enter 0'), write `max(0, ...)` and "
+    "quote that sentence in a `source` atom of the rule. If no sentence "
+    "states it, leave the amount as the text computes it, negative included."
+)
+CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME = declare_check(
+    "convention:nonnegative-floor/taxable-income-demanded",
+    title="Zero floor demanded on taxable income by convention",
+    requires=(
+        "A derived numeric rule named `taxable_income` or `<prefix>_taxable_income` "
+        "floors every result branch at zero."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION = declare_check(
+    "convention:nonnegative-floor/amount-reduction-demanded",
+    title="Zero floor demanded on a reduced benefit amount by convention",
+    requires=(
+        "A derived numeric rule whose name has an allotment, benefit, credit, "
+        "deduction, allowance, subsidy or phased_in token, and whose result "
+        "subtracts an income-, contribution- or reduction-named term from a "
+        "maximum, wraps that result in `max(0, ...)`."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+CHECK_NONNEGATIVE_FLOOR_INCOME_BASE = declare_check(
+    "convention:nonnegative-floor/income-base-demanded",
+    title="Zero floor demanded on an income base inside min() by convention",
+    requires=(
+        "A derived numeric rule whose name has an allotment, benefit, credit, "
+        "deduction, allowance, subsidy or phased_in token floors each income, "
+        "earnings or wages term inside `min(...)` at zero."
+    ),
+    why=_NONNEGATIVE_FLOOR_WHY,
+    fix=_NONNEGATIVE_FLOOR_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site=_NONNEGATIVE_FLOOR_SITE,
+)
+_NONNEGATIVE_FLOOR_CHECK_MODE_NAMES: Final = {
+    CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME.id: "NONNEGATIVE_FLOOR_TAXABLE_INCOME_MODE",
+    CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION.id: (
+        "NONNEGATIVE_FLOOR_AMOUNT_REDUCTION_MODE"
+    ),
+    CHECK_NONNEGATIVE_FLOOR_INCOME_BASE.id: "NONNEGATIVE_FLOOR_INCOME_BASE_MODE",
+}
+_NONNEGATIVE_FLOOR_MODES: Final = ("off", "report", "refuse")
+
+
+def nonnegative_floor_check_mode(check_id: str) -> str:
+    """The current mode of one convention floor check; a typo raises."""
+    name = _NONNEGATIVE_FLOOR_CHECK_MODE_NAMES.get(check_id)
+    if name is None:
+        raise KeyError(check_id)
+    mode = globals()[name]
+    if not isinstance(mode, str) or mode not in _NONNEGATIVE_FLOOR_MODES:
+        raise ValueError(
+            f"{name} must be one of {_NONNEGATIVE_FLOOR_MODES}, not {mode!r}"
+        )
+    return mode
+
+
+def partition_nonnegative_floor_issues(
+    issues: Iterable[Any],
+) -> tuple[list[Any], list[Any]]:
+    """Split convention floor findings into ``(refused, reported)`` by mode.
+
+    A finding of a check in ``off`` mode is dropped; an issue that is not a
+    finding of these three checks raises, so nothing else is reclassified.
+    """
+    refused: list[Any] = []
+    reported: list[Any] = []
+    for issue in issues:
+        mode = nonnegative_floor_check_mode(getattr(issue, "check", None))
+        if mode == "refuse":
+            refused.append(issue)
+        elif mode == "report":
+            reported.append(issue)
+    return refused, reported
+
+
+def _nonnegative_floor_issue(
+    *,
+    check: Any,
+    name: str,
+    demand: str,
+    rule: Mapping[str, Any],
+    formula: str,
+    source_texts: Mapping[str, str | None] | None,
+) -> ValidationIssue:
+    phrase, stating = rule_zero_floor_statement(rule, source_texts=source_texts)
+    stated = (
+        f"an excerpt of the rule states a floor ({phrase!r})"
+        if phrase is not None
+        else "no excerpt of the rule states a floor"
+    )
+    quoted = "; ".join(f'"{re.sub(r"\s+", " ", text)[:160]}"' for text in stating)
+    return ValidationIssue(
+        f"[{check.id}] {demand} This floor is demanded by convention (the "
+        f"rule's name and formula shape), not by the text; {stated}. "
+        f"Excerpts examined: {quoted or 'none'}.",
+        check=check,
+        subject=IssueSubject(rule=name),
+        expected="a zero floor demanded by convention, not by the text",
+        found=formula,
+        evidence=(
+            f"stating phrase: {phrase}" if phrase is not None else "no stating phrase"
+        ),
+    )
+
+
+def find_nonnegative_amount_reduction_issues(
+    content: str,
+    *,
+    source_texts: Mapping[str, str | None] | None = None,
+) -> list[ValidationIssue]:
+    """Findings of the three convention floor checks, whatever their modes.
+
+    ``source_texts`` maps a corpus citation path to its proof evidence text, as
+    for ``find_source_statement_issues``; ``None`` means no corpus is bound and
+    a non-empty excerpt is not tested for being verbatim.
+    """
     payload = _rulespec_payload(content)
     if payload is None:
         return []
@@ -27376,7 +29156,7 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
     if not isinstance(rules, list):
         return []
 
-    issues: list[str] = []
+    issues: list[ValidationIssue] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -27406,10 +29186,20 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
             if is_taxable_income:
                 if not _taxable_income_formula_has_zero_floor(formula):
                     issues.append(
-                        "Nonnegative taxable income missing floor: "
-                        f"`{name}` can return a negative amount. Taxable income "
-                        "outputs used for current-law tax calculations must floor "
-                        "the selected branch at zero."
+                        _nonnegative_floor_issue(
+                            check=CHECK_NONNEGATIVE_FLOOR_TAXABLE_INCOME,
+                            name=name,
+                            demand=(
+                                "Nonnegative taxable income missing floor: "
+                                f"`{name}` can return a negative amount. Taxable "
+                                "income outputs used for current-law tax "
+                                "calculations must floor the selected branch at "
+                                "zero."
+                            ),
+                            rule=rule,
+                            formula=formula,
+                            source_texts=source_texts,
+                        )
                     )
                 continue
             result_expressions = _formula_result_expressions(formula)
@@ -27428,20 +29218,41 @@ def find_nonnegative_amount_reduction_issues(content: str) -> list[str]:
                 if not unfloored_income_base_expressions:
                     continue
                 issues.append(
-                    "Nonnegative amount income base missing floor: "
-                    f"`{name}` uses an income, earnings, or wages base inside "
-                    "`min(...)` without flooring that base at zero. Benefit, "
-                    "allotment, credit, deduction, allowance, and subsidy outputs "
-                    "must use `max(0, income)` when a negative income input could "
-                    "otherwise produce a negative amount."
+                    _nonnegative_floor_issue(
+                        check=CHECK_NONNEGATIVE_FLOOR_INCOME_BASE,
+                        name=name,
+                        demand=(
+                            "Nonnegative amount income base missing floor: "
+                            f"`{name}` uses an income, earnings, or wages base "
+                            "inside `min(...)` without flooring that base at "
+                            "zero. Benefit, allotment, credit, deduction, "
+                            "allowance, and subsidy outputs must use "
+                            "`max(0, income)` when a negative income input "
+                            "could otherwise produce a negative amount."
+                        ),
+                        rule=rule,
+                        formula=formula,
+                        source_texts=source_texts,
+                    )
                 )
             else:
                 issues.append(
-                    "Nonnegative amount reduction missing floor: "
-                    f"`{name}` subtracts an income/contribution-style reduction from a "
-                    "maximum amount but does not floor the result at zero. Benefit, "
-                    "allotment, credit, deduction, allowance, and subsidy outputs must "
-                    "use `max(0, ...)` before downstream minimums or eligibility branches."
+                    _nonnegative_floor_issue(
+                        check=CHECK_NONNEGATIVE_FLOOR_AMOUNT_REDUCTION,
+                        name=name,
+                        demand=(
+                            "Nonnegative amount reduction missing floor: "
+                            f"`{name}` subtracts an income/contribution-style "
+                            "reduction from a maximum amount but does not floor "
+                            "the result at zero. Benefit, allotment, credit, "
+                            "deduction, allowance, and subsidy outputs must use "
+                            "`max(0, ...)` before downstream minimums or "
+                            "eligibility branches."
+                        ),
+                        rule=rule,
+                        formula=formula,
+                        source_texts=source_texts,
+                    )
                 )
     return issues
 
@@ -28401,9 +30212,10 @@ def find_zero_branch_test_coverage_issues(
             continue
         issues.append(
             "Zero branch test coverage missing: "
-            f"`{name}` has a formula branch that returns 0, but no companion test "
-            "asserts that output is zero. Add a case that exercises the zero branch "
-            "rather than only above-threshold positive cases."
+            f"`{name}` can be zero, but no companion test asserts that output "
+            "is zero. Add a case for a situation in which the source text gives "
+            f"no amount for `{name}`; take its inputs from that situation and "
+            "assert 0."
         )
     return issues
 
@@ -31706,7 +33518,7 @@ def find_missing_same_section_subsection_import_issues(
         flags=re.IGNORECASE,
     ):
         return []
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -32212,6 +34024,17 @@ def _normalize_rule_name_suffix_token(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
 
 
+def find_program_slot_fill_issues(
+    content: str, rules_file: Path, policy_repo_path: Path | None
+) -> list[ValidationIssue]:
+    """A state rule that takes a federal slot's name uses its entity and period."""
+    from axiom_encode.program_slots import (
+        find_program_slot_fill_issues as _find_program_slot_fill_issues,
+    )
+
+    return _find_program_slot_fill_issues(content, rules_file, policy_repo_path)
+
+
 def find_sibling_rule_name_collision_issues(
     content: str, rules_file: Path
 ) -> list[str]:
@@ -32600,7 +34423,7 @@ def find_child_fragment_reencoding_issues(
     except ValueError:
         return []
 
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -33009,6 +34832,76 @@ def _statute_path_parts_for_file(
     return _statute_path_parts_from_relative_parts(relative_parts)
 
 
+_YAML_STRING_TAG = "tag:yaml.org,2002:str"
+
+
+def _strict_top_level_import_strings(content: str) -> list[str]:
+    """Return the import strings written in place in the top-level mapping.
+
+    The rules engine does not apply YAML merge keys, so a loaded payload can
+    show an ``imports`` list that the engine never sees. This reader works on
+    the event and node level and credits nothing for the whole file unless the
+    file is one document with no alias and no explicit tag, whose top-level
+    mapping has no merge key and exactly one ``imports`` key, valued by a
+    sequence of string scalars.
+    """
+
+    try:
+        events = list(yaml.parse(content, Loader=yaml.SafeLoader))
+        documents = list(yaml.compose_all(content, Loader=yaml.SafeLoader))
+    except (yaml.YAMLError, TypeError, ValueError):
+        return []
+    for event in events:
+        if isinstance(event, yaml.AliasEvent):
+            return []
+        if isinstance(event, yaml.NodeEvent) and event.tag is not None:
+            return []
+    if len(documents) != 1 or not isinstance(documents[0], yaml.MappingNode):
+        return []
+    import_values: list[yaml.Node] = []
+    for key_node, value_node in documents[0].value:
+        # A non-scalar key has a list value, so neither comparison matches it.
+        if key_node.value == "<<":
+            return []
+        if key_node.value == "imports":
+            import_values.append(value_node)
+    if len(import_values) != 1 or not isinstance(import_values[0], yaml.SequenceNode):
+        return []
+    items: list[str] = []
+    for item_node in import_values[0].value:
+        if (
+            not isinstance(item_node, yaml.ScalarNode)
+            or item_node.tag != _YAML_STRING_TAG
+        ):
+            return []
+        items.append(item_node.value)
+    return items
+
+
+def _engine_import_items(content: str) -> list[str]:
+    """Return the import items that may excuse a finding.
+
+    A check that lets an import excuse a finding must not read more than the
+    rules engine loads: the whitespace-free string items written in place
+    under the one top-level ``imports`` key. The line readers below also
+    match ``imports:`` text in a block scalar or under ``module:``; they stay
+    in use only where an extra item can add a finding and never remove one.
+
+    An item counts only when the line reader read it too. The engine list
+    alone also holds shapes the line reader never read (a flow sequence, a
+    quoted ``imports`` key, an item after a comment line), and credit for
+    those would let a file pass that failed before. The result is never
+    wider than the line reader's.
+    """
+
+    line_items = set(_extract_import_items_from_content(content))
+    return [
+        item
+        for item in _strict_top_level_import_strings(content)
+        if item and not any(char.isspace() for char in item) and item in line_items
+    ]
+
+
 def _extract_import_items_from_content(content: str) -> list[str]:
     """Extract raw import references from an imports block."""
     items: list[str] = []
@@ -33054,7 +34947,7 @@ def _extract_import_items_from_content(content: str) -> list[str]:
 def _extract_import_paths_from_content(content: str) -> list[str]:
     """Extract import file references from an imports block."""
     paths: list[str] = []
-    for item in _extract_import_items_from_content(content):
+    for item in _engine_import_items(content):
         import_target = item.split("#", 1)[0].strip()
         if import_target:
             paths.append(import_target)
@@ -35072,6 +36965,199 @@ def _find_source_text_value_issues(
     ]
 
 
+_SITE_CITATION_SLICE = (
+    "axiom_encode/harness/validator_pipeline.py:_citation_slice_failure_issues"
+)
+CHECK_PROOF_SOURCE_PATH_UNSLICEABLE = declare_check(
+    "proof:source-evidence/path-unsliceable",
+    title="Cited corpus path cannot be sliced from its parent provision",
+    requires=(
+        "Each `corpus_citation_path` that the RuleSpec cites, other than the "
+        "unit's own path, resolves to one provision in the bound corpus "
+        "release, including a child path that the resolver slices from its "
+        "parent provision."
+    ),
+    why=(
+        "A proof excerpt or a numeric value can only be checked against text "
+        "that the resolver can isolate. When it cannot isolate the cited "
+        "child path, nothing proves the rule, so the candidate is refused; the "
+        "unit itself still has its source text."
+    ),
+    fix=(
+        "In the field that cites the child path (a proof atom's "
+        "`source.corpus_citation_path` or an interpretation's "
+        "`module.interpretations[].texts[].corpus_citation_path`), cite the "
+        "unit's own corpus path instead, and copy a short contiguous verbatim "
+        "excerpt from that provision. Keep the subsection in the rule's own "
+        "`source` label."
+    ),
+    # The candidate is judged and refused, and the encoder can clear it by
+    # citing the unit path; the slicer defect behind it is #2088.
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE_CITATION_SLICE,
+)
+
+
+@dataclass
+class _CitationSliceFailures:
+    """Cited paths the resolver could not slice, apart from the unit's own path."""
+
+    own_path: str
+    failures: dict[str, str] = field(default_factory=dict)
+
+
+_CITATION_SLICE_FAILURES: ContextVar[_CitationSliceFailures | None] = ContextVar(
+    "axiom_citation_slice_failures",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def _citation_slice_failure_scope(
+    own_path: str | None,
+) -> Iterator[_CitationSliceFailures | None]:
+    """Record unsliceable cited paths instead of raising, for one validation.
+
+    Only a scope with the unit's own canonical path records. The unit's own
+    path, and every lookup outside such a scope, still raise: a unit whose own
+    source cannot be sliced is a corpus or resolver defect, not a finding.
+    ``own_path=None`` suspends recording for a nested lookup.
+    """
+
+    collector = (
+        _CitationSliceFailures(own_path=own_path) if own_path is not None else None
+    )
+    token = _CITATION_SLICE_FAILURES.set(collector)
+    try:
+        yield collector
+    finally:
+        _CITATION_SLICE_FAILURES.reset(token)
+
+
+def _record_citation_slice_failure(
+    citation_path: str, error: CorpusSourceSliceError
+) -> bool:
+    """Record a cited path's slice failure; False means the caller re-raises."""
+
+    collector = _CITATION_SLICE_FAILURES.get()
+    if collector is None:
+        return False
+    try:
+        canonical_path = normalize_corpus_identifier(citation_path)
+    except CorpusResolutionError:
+        return False
+    if canonical_path == collector.own_path:
+        return False
+    collector.failures.setdefault(canonical_path, str(error))
+    return True
+
+
+_PROOF_ATOM_CITATION_FIELD = (
+    "rules[].metadata.proof.atoms[].source.corpus_citation_path"
+)
+_INTERPRETATION_CITATION_FIELD = "module.interpretations[].texts[].corpus_citation_path"
+_SOURCE_VERIFICATION_CITATION_FIELD = "module.source_verification.corpus_citation_path"
+
+
+def _citation_fields_by_path(content: str | None) -> dict[str, list[str]]:
+    """Map each canonical cited path to the RuleSpec fields that cite it."""
+
+    fields: dict[str, list[str]] = {}
+
+    def add(raw_path: object, field_name: str) -> None:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return
+        try:
+            path = normalize_corpus_identifier(raw_path)
+        except CorpusResolutionError:
+            return
+        names = fields.setdefault(path, [])
+        if field_name not in names:
+            names.append(field_name)
+
+    try:
+        payload = yaml.safe_load(content or "")
+    except (yaml.YAMLError, ValueError):
+        return fields
+    if not isinstance(payload, dict):
+        return fields
+    rules = payload.get("rules")
+    for rule in rules if isinstance(rules, list) else ():
+        if not isinstance(rule, dict):
+            continue
+        metadata = rule.get("metadata")
+        proof = metadata.get("proof") if isinstance(metadata, dict) else None
+        if not isinstance(proof, dict):
+            proof = rule.get("proof")
+        atoms = proof.get("atoms") if isinstance(proof, dict) else None
+        for atom in atoms if isinstance(atoms, list) else ():
+            source = atom.get("source") if isinstance(atom, dict) else None
+            if isinstance(source, dict):
+                add(source.get("corpus_citation_path"), _PROOF_ATOM_CITATION_FIELD)
+    for path in interpretation_source_citation_paths(payload):
+        add(path, _INTERPRETATION_CITATION_FIELD)
+    verification = _source_verification_block(payload)
+    if verification is not None:
+        add(
+            verification.get("corpus_citation_path"),
+            _SOURCE_VERIFICATION_CITATION_FIELD,
+        )
+    return fields
+
+
+def _citation_slice_failure_issues(
+    collector: _CitationSliceFailures | None,
+    *,
+    content: str | None = None,
+) -> list[ValidationIssue]:
+    """One blocking typed issue per cited path that could not be sliced.
+
+    The message names the RuleSpec field(s) of ``content`` that cite the path,
+    so the retry text points at the field to change.
+    """
+
+    if collector is None or not collector.failures:
+        return []
+    fields_by_path = _citation_fields_by_path(content)
+    issues: list[ValidationIssue] = []
+    for citation_path, detail in sorted(collector.failures.items()):
+        fields = fields_by_path.get(citation_path) or ["corpus_citation_path"]
+        named = " and ".join(f"`{name}`" for name in fields)
+        issues.append(
+            ValidationIssue(
+                "Proof source path unsliceable: "
+                f"`{citation_path}` cannot be sliced from its parent provision "
+                f"in the bound corpus release ({detail}). In {named}, cite the "
+                f"unit's own path `{collector.own_path}` instead and copy a "
+                "short verbatim excerpt from that provision.",
+                check=CHECK_PROOF_SOURCE_PATH_UNSLICEABLE,
+                subject=IssueSubject(citation=citation_path, field=fields[0]),
+                expected=(
+                    f"a sliceable path or the unit's own path {collector.own_path}"
+                ),
+                found=detail,
+            )
+        )
+    return issues
+
+
+def _refuse_on_citation_slice_failures(
+    result: "ValidationResult",
+    collector: _CitationSliceFailures | None,
+    *,
+    content: str | None = None,
+) -> None:
+    """Make every recorded slice failure a blocking finding of ``result``."""
+
+    slice_issues = _citation_slice_failure_issues(collector, content=content)
+    if not slice_issues:
+        return
+    result.issues = [*slice_issues, *result.issues]
+    result.passed = False
+    result.error = result.issues[0]
+
+
 def _fetch_corpus_source_text(citation_path: str) -> str | None:
     """Fetch a body from the one authoritative named local corpus release."""
 
@@ -35096,6 +37182,10 @@ def _fetch_corpus_proof_evidence_text(citation_path: str) -> str | None:
         ).proof_evidence_text
     except CorpusSourceNotFoundError:
         return None
+    except CorpusSourceSliceError as exc:
+        if _record_citation_slice_failure(normalized_path, exc):
+            return None
+        raise
     except UnsafeCorpusPathError as exc:
         raise UnsafeRulespecContextPath(str(exc)) from exc
 
@@ -35117,6 +37207,10 @@ def _fetch_local_corpus_source_text(
         return resolve_local_corpus_source(normalized_path, release).body
     except CorpusSourceNotFoundError:
         return None
+    except CorpusSourceSliceError as exc:
+        if _record_citation_slice_failure(normalized_path, exc):
+            return None
+        raise
     except UnsafeCorpusPathError as exc:
         raise UnsafeRulespecContextPath(str(exc)) from exc
 
@@ -35820,18 +37914,113 @@ def _rulespec_checkout_root_for_active_path(path: Path) -> Path:
     return checkout
 
 
+_SYMLINK_AUDIT_MEMO: ContextVar[dict[Path, _CachedSymlinkAudit] | None] = ContextVar(
+    "axiom_rulespec_symlink_audit_memo",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def _symlink_audit_memo_scope() -> Iterator[None]:
+    """Reuse passed checkout symlink audits for one companion-test run.
+
+    Only the symlink audit is kept, not the other resolution-cache entries,
+    so no admission, message or identity crosses from one check to another.
+    A passed audit is served again only while every directory it walked has
+    the same lstat stamp (device, inode, mode, size, mtime, ctime): adding,
+    removing or renaming any entry changes its directory's stamp. A failed
+    audit is never kept, and an audit is kept only when no directory changed
+    while it ran and the walk could list every directory. Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
+    """
+
+    if _SYMLINK_AUDIT_MEMO.get() is not None or not scan_cache_enabled():
+        yield
+        return
+    token = _SYMLINK_AUDIT_MEMO.set({})
+    try:
+        yield
+    finally:
+        _SYMLINK_AUDIT_MEMO.reset(token)
+
+
+_DEFERRED_SYMLINK_AUDIT_RECHECKS: ContextVar[
+    tuple[_RuleSpecResolutionCache, set[Path]] | None
+] = ContextVar(
+    "axiom_rulespec_deferred_symlink_audit_rechecks",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def _deferred_symlink_audit_recheck_scope(
+    cache: _RuleSpecResolutionCache,
+) -> Iterator[None]:
+    """Re-stamp each audited checkout once, not once per call, in one discovery.
+
+    A cached checkout audit is served again only after every directory it
+    walked is lstat-ed again: one stat per directory (several thousand for a
+    country checkout) on every resolve. ProgramSpec ownership discovery
+    resolves about a thousand targets per composition module, so those
+    re-stamps were most of the composition time. Inside this scope the first
+    check of each checkout still runs in full (re-stamp, or a new walk) and
+    later checks of the same checkout return at once.
+
+    The scope is for a caller that ends with its own full re-check and
+    discards its result if that fails: ``_owning_program_specs_snapshot``
+    keeps the first stamp seen for every audited directory and, after this
+    scope ends, re-audits every checkout with no deferral and compares every
+    directory stamp again. Any entry added, removed or renamed in an audited
+    directory during discovery (a symlink swapped in included) changes that
+    directory's stamp, so the final re-check still raises
+    ``UnsafeRulespecContextPath``; only the point where it raises moves to the
+    end. An entry added and removed again during discovery (a symlink that
+    came and went included) is refused as "changed during discovery". The
+    deferral is bound to ``cache``, the resolution cache whose audits the
+    owner re-checks: a check made through any other cache is never deferred.
+    Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
+    """
+
+    if _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is not None:
+        # An inner owner's final re-check would run while the outer scope
+        # still defers, so it would not re-stamp anything.
+        raise RuntimeError("symlink audit deferral scopes must not be nested")
+    if not scan_cache_enabled():
+        yield
+        return
+    token = _DEFERRED_SYMLINK_AUDIT_RECHECKS.set((cache, set()))
+    try:
+        yield
+    finally:
+        _DEFERRED_SYMLINK_AUDIT_RECHECKS.reset(token)
+
+
 def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
     """Reject every symlink beneath a checkout exposed to the RuleSpec engine."""
 
     cache = _RULESPEC_RESOLUTION_CACHE.get()
+    if cache is None and _SYMLINK_AUDIT_MEMO.get() is not None:
+        _reject_rulespec_checkout_symlinks_memoized(checkout, label=label)
+        return
     cache_key = Path(checkout).resolve()
     cached = cache.symlink_audits.get(cache_key) if cache is not None else None
+    deferral = _DEFERRED_SYMLINK_AUDIT_RECHECKS.get()
+    deferred = (
+        deferral[1]
+        if deferral is not None and cache is not None and deferral[0] is cache
+        else None
+    )
     if cached is not None:
+        if deferred is not None and cache_key in deferred:
+            # Checked in full earlier in this deferral scope; the scope's
+            # owner re-checks every directory stamp after the scope ends.
+            return
         current_stamps = tuple(
             (directory, _path_mutation_stamp(directory))
             for directory, _stamp in cached.directory_stamps
         )
         if current_stamps == cached.directory_stamps:
+            if deferred is not None:
+                deferred.add(cache_key)
             return
         cache.symlink_audits.pop(cache_key, None)
 
@@ -35862,6 +38051,83 @@ def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
         cache.symlink_audits[cache_key] = _CachedSymlinkAudit(
             directory_stamps=stable_stamps,
         )
+        if deferred is not None:
+            deferred.add(cache_key)
+
+
+def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -> None:
+    """``_reject_rulespec_checkout_symlinks`` with no resolution cache open.
+
+    Raises exactly what the uncached audit raises. Unlike the resolution
+    cache, a tree that changed during the walk is not an error here (the
+    uncached audit does not check it); the audit is then simply not kept.
+    """
+
+    memo = _SYMLINK_AUDIT_MEMO.get()
+    assert memo is not None
+    memo_key = Path(checkout).resolve()
+    memoized = memo.get(memo_key)
+    if memoized is not None:
+        current_stamps = tuple(
+            (directory, _path_mutation_stamp(directory))
+            for directory, _stamp in memoized.directory_stamps
+        )
+        if current_stamps == memoized.directory_stamps:
+            return
+        memo.pop(memo_key, None)
+
+    directory_stamps: list[tuple[Path, _PathMutationStamp]] = []
+    # ``os.walk`` skips a directory it cannot list and reports it only to
+    # ``onerror``. Such a directory was not audited and has no stamp here, so
+    # a symlink added to it later would not change any recorded stamp.
+    walk_errors: list[OSError] = []
+    # ``os.walk`` lists a directory before the loop body can stamp it, so an
+    # entry added between that listing and the stamp would be in the stamp
+    # but never checked. Stamp each directory before it is listed too (the
+    # top before the walk; a child in its parent's body, because a top-down
+    # walk lists a child only after the parent's body runs), and keep the
+    # audit only when that stamp equals the ones taken after the listing.
+    # This decides only whether the audit is kept; what it raises is the
+    # uncached audit's.
+    listed_stamps: dict[Path, _PathMutationStamp | None] = {
+        Path(checkout): _path_mutation_stamp(Path(checkout))
+    }
+    for current, directory_names, file_names in os.walk(
+        checkout,
+        followlinks=False,
+        onerror=walk_errors.append,
+    ):
+        current_path = Path(current)
+        current_stamp = _path_mutation_stamp(current_path)
+        if current_stamp is None:
+            raise UnsafeRulespecContextPath(
+                f"{label} changed during symlink audit: {current_path}"
+            )
+        directory_stamps.append((current_path, current_stamp))
+        for name in directory_names:
+            listed_stamps[current_path / name] = _path_mutation_stamp(
+                current_path / name
+            )
+        for name in (*directory_names, *file_names):
+            candidate = current_path / name
+            if candidate.is_symlink():
+                raise UnsafeRulespecContextPath(
+                    f"{label} contains a symlink: {candidate}"
+                )
+    stable_stamps = tuple(
+        (directory, _path_mutation_stamp(directory))
+        for directory, _stamp in directory_stamps
+    )
+    if (
+        not walk_errors
+        and stable_stamps == tuple(directory_stamps)
+        and all(
+            listed_stamps.get(directory) == stamp
+            for directory, stamp in directory_stamps
+        )
+        and Path(checkout).resolve() == memo_key
+    ):
+        memo[memo_key] = _CachedSymlinkAudit(directory_stamps=stable_stamps)
 
 
 def _normalize_rulespec_dependency_roots(
@@ -35932,6 +38198,77 @@ def _effective_rulespec_dependency_roots(
     if roots is None:
         return _AUTHORITATIVE_RULESPEC_DEPENDENCY_ROOTS.get()
     return _normalize_rulespec_dependency_roots(roots)
+
+
+_OWNERSHIP_TEXT_UNPARSEABLE = object()
+
+
+def _program_spec_ownership_scoped_targets(payload: Any) -> frozenset[str] | None:
+    """Return the module targets a ProgramSpec payload names in its scope.
+
+    ``None`` marks a payload that is not a ProgramSpec (no string ``program``
+    or no mapping ``scope``). A pure function of the payload, so ownership
+    discovery memoizes it by file text; the frozen result cannot be changed
+    by a caller.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    program = payload.get("program")
+    scope = payload.get("scope")
+    if not isinstance(program, str) or not isinstance(scope, dict):
+        return None
+    jurisdiction = program.strip().split("/", 1)[0]
+    country = jurisdiction.split("-", 1)[0]
+    scoped_targets: set[str] = set()
+    for scope_name, entries in scope.items():
+        if scope_name in {"exclude", "include", "jurisdictions"}:
+            continue
+        if not isinstance(scope_name, str) or not isinstance(entries, list):
+            continue
+        prefix = (
+            country
+            if scope_name == "federal"
+            else jurisdiction
+            if scope_name == "state"
+            else scope_name
+        )
+        for entry in entries:
+            if not isinstance(entry, str):
+                continue
+            raw_target = entry.strip()
+            target_ref = _parse_rulespec_target(
+                raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+            )
+            if target_ref is not None:
+                scoped_targets.add(
+                    f"{target_ref.prefix}:"
+                    f"{target_ref.relative_path.with_suffix('').as_posix()}"
+                )
+    return frozenset(scoped_targets)
+
+
+def _rulespec_ownership_import_edges(payload: Any) -> tuple[str, ...]:
+    """Return the module targets a RuleSpec payload imports, in order.
+
+    A payload without an ``imports`` list has no edges. A pure function of
+    the payload, memoized by file text in ownership discovery.
+    """
+
+    imports = payload.get("imports") if isinstance(payload, dict) else None
+    if not isinstance(imports, list):
+        return ()
+    edges: list[str] = []
+    for imported in imports:
+        if not isinstance(imported, str):
+            continue
+        imported_ref = _parse_rulespec_target(imported)
+        if imported_ref is not None:
+            edges.append(
+                f"{imported_ref.prefix}:"
+                f"{imported_ref.relative_path.with_suffix('').as_posix()}"
+            )
+    return tuple(edges)
 
 
 def _resolve_rulespec_target_file(
@@ -36296,6 +38633,22 @@ def numeric_value_is_grounded(
 
 
 @dataclass
+class RuleSpecCompanionActuals:
+    """In-memory companion results from one successful apply overlay validation."""
+
+    companion_sha256: str
+    compare_output: Callable[..., str | None] = field(repr=False)
+    outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
+
+
+# ``ValidationResult.details`` key, ``True`` when the validator did not give
+# measured findings: it raised, or a site of the step found that the engine or
+# the composer did not judge the module. A detail is no part of a waiver
+# outcome or its fingerprint.
+VALIDATOR_CRASHED_DETAIL = "validator_crashed"
+
+
+@dataclass
 class ValidationResult:
     """Result from a single validator."""
 
@@ -36308,6 +38661,14 @@ class ValidationResult:
     raw_output: Optional[str] = None
     prompt_sha256: Optional[str] = None
     details: dict[str, Any] = field(default_factory=dict)
+    # Findings of checks declared ``enforcement="advisory"`` (see
+    # ``axiom_encode.checks``). They are recorded and shown to the reviewer;
+    # ``passed``, ``issues`` and ``error`` hold blocking findings only.
+    advisory_issues: list[str] = field(default_factory=list)
+    companion_actuals: RuleSpecCompanionActuals | None = field(
+        default=None, repr=False, compare=False
+    )
+    codex_fallback_kill: bool = False
 
 
 def _normalize_validation_staging_text(
@@ -36863,9 +39224,14 @@ class ValidatorPipeline:
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
+        capture_companion_actuals_for: Path | None = None,
+        importer_interface: ImporterInterface | None = None,
+        importer_interface_record: RemovalRecord | None = None,
+        importer_interface_record_error: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
+        self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
             Path(axiom_compose_path) if axiom_compose_path is not None else None
@@ -36898,6 +39264,24 @@ class ValidatorPipeline:
                 "ExistingTargetOracleContract"
             )
         self.existing_target_oracle_contract = existing_target_oracle_contract
+        if importer_interface is not None and not isinstance(
+            importer_interface, ImporterInterface
+        ):
+            raise TypeError("importer_interface must be an ImporterInterface")
+        # The names that readers on the base tree use from the replaced
+        # module (`importer_interface.py`); None when this is not a
+        # replacement. Its findings are blocking only in "refuse" mode.
+        self.importer_interface = importer_interface
+        if importer_interface_record is not None and not isinstance(
+            importer_interface_record, RemovalRecord
+        ):
+            raise TypeError("importer_interface_record must be a RemovalRecord")
+        # A reviewed removal record owned by the harness (never read from the
+        # candidate); it waives the removals and interface changes it names.
+        self.importer_interface_record = importer_interface_record
+        # Why the harness's record could not be used (it then waives
+        # nothing); reported in "report" mode, blocking in "refuse" mode.
+        self.importer_interface_record_error = importer_interface_record_error
         self._validation_temporary_roots: list[Path] = []
         self.enable_oracles = enable_oracles
         self.oracle_validators = (
@@ -37037,6 +39421,9 @@ class ValidatorPipeline:
             return text
 
         result.issues = [map_issue_text(issue, normalize) for issue in result.issues]
+        result.advisory_issues = [
+            map_issue_text(issue, normalize) for issue in result.advisory_issues
+        ]
         if result.error is not None:
             result.error = normalize(result.error)
         if result.raw_output is not None:
@@ -37280,6 +39667,10 @@ class ValidatorPipeline:
         }
         if all(type(value) is int for value in recall.values()):
             self._complete_source_unit_recall = recall
+        discharges = getattr(completeness, "numeric_recall_discharges", ())
+        if isinstance(discharges, tuple) and discharges:
+            # Each number a structural label rule discharged, for audit.
+            self._complete_source_unit_discharges = [dict(item) for item in discharges]
         return list(completeness.issues)
 
     def _complete_source_unit_analysis(
@@ -37387,8 +39778,30 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            history_notes=corpus_publisher_history_notes(
+                corpus_citation_path, self.local_corpus_release
+            ),
+            unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            publisher_spans=corpus_publisher_spans(
+                corpus_citation_path, self.local_corpus_release
+            ),
+            sibling_headings=functools.partial(
+                corpus_sibling_headings,
+                corpus_citation_path,
+                self.local_corpus_release,
+            ),
         )
         return completeness
+
+    def _complete_source_unit_heading(self, corpus_citation_path: str) -> str | None:
+        """The unit's heading in the bound corpus release, or ``None``.
+
+        Resolver-owned: the structural proof of an empty module reads it
+        (`harness/non_computational.py`); without a release nothing but a
+        blank page can be proven.
+        """
+
+        return corpus_unit_heading(corpus_citation_path, self.local_corpus_release)
 
     def _complete_source_start_date_evidence(
         self, corpus_citation_path: str
@@ -37533,15 +39946,24 @@ class ValidatorPipeline:
             return ()
         try:
             source_root = self._validation_source_root(rules_file)
-            import_items = self._extract_import_items(rules_file.read_text())
+            # Typed credit reads the engine's import list only: the string
+            # items written in place under the one top-level ``imports`` key.
+            # A line reader also matches ``imports:`` text in a block scalar
+            # or under ``module:``, which the engine never loads.
+            import_items = _strict_top_level_import_strings(rules_file.read_text())
         except (OSError, ValueError, UnsafeRulespecContextPath):
             return ()
         bindings: list[ResolvedImportedExport] = []
         snapshots: dict[Path, str] = {}
         for import_item in import_items:
             _target, separator, imported_symbol = import_item.rpartition("#")
-            imported_symbol = imported_symbol.strip()
-            if not separator or not imported_symbol:
+            if (
+                not separator
+                or not imported_symbol
+                or any(char.isspace() for char in import_item)
+            ):
+                # The engine takes the item as written; a quoted item with
+                # whitespace is not a reference it can load.
                 continue
             try:
                 dependency = _resolve_rulespec_import_file_static(
@@ -37612,9 +40034,12 @@ class ValidatorPipeline:
                 return None
         combined = dict(consumer_context or {})
         for _digest, content in snapshots.values():
-            provider = self._proof_source_texts_for_rulespec_content(
-                content, source_texts=None
-            )
+            # Imported modules' citations are not this candidate's text: a
+            # slice failure there stays an error, as for the unit's own path.
+            with _citation_slice_failure_scope(None):
+                provider = self._proof_source_texts_for_rulespec_content(
+                    content, source_texts=None
+                )
             for citation, body in provider.items():
                 if not isinstance(body, str) or (
                     citation in combined and combined[citation] != body
@@ -37703,7 +40128,11 @@ class ValidatorPipeline:
             f"Starting compilation check for {rulespec_file.name}",
         )
         compile_start = time.time()
+        unjudged: list[str] = []
+        self._engine_unjudged = unjudged
         results["compile"] = self._run_compile_check(rulespec_file)
+        if unjudged:
+            results["compile"].details[VALIDATOR_CRASHED_DETAIL] = True
         self._log_event(
             "validation_compile_end",
             "Compilation check complete",
@@ -37720,27 +40149,59 @@ class ValidatorPipeline:
         )
         ci_start = time.time()
         self._complete_source_unit_recall = None
+        self._complete_source_unit_discharges = None
+        # A shared list: the CI step may run on a copy of this pipeline.
+        unjudged = []
+        self._engine_unjudged = unjudged
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
+            # The crash text is the error and the one issue, the shape of a
+            # measured CI finding. ``VALIDATOR_CRASHED_DETAIL`` tells the two
+            # apart without reading the message.
             results["ci"] = ValidationResult(
                 validator_name="ci",
                 passed=False,
                 error=str(e),
                 issues=[str(e)],
+                details={VALIDATOR_CRASHED_DETAIL: True},
             )
+        self._engine_unjudged = None
+        if unjudged:
+            # The engine or the composer did not run, or gave no result, for
+            # part of the step; the step's issue then has the shape of a
+            # measured finding.
+            results["ci"].details[VALIDATOR_CRASHED_DETAIL] = True
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
             )
+        if self._complete_source_unit_discharges:
+            results["ci"].details["numeric_recall_discharges"] = list(
+                self._complete_source_unit_discharges
+            )
+        ci_advisory_records = advisory_issue_records(
+            getattr(results["ci"], "advisory_issues", None) or ()
+        )
         self._log_event(
             "validation_ci_end",
             "CI validation complete",
             {
                 "passed": results["ci"].passed,
                 "issues": results["ci"].issues,
+                **(
+                    {"advisory_issues": ci_advisory_records}
+                    if ci_advisory_records
+                    else {}
+                ),
                 "duration_ms": int((time.time() - ci_start) * 1000),
             },
+        )
+        # Advisory CI findings go to every reviewer as warnings to examine.
+        # With none, the reviewer prompts are byte-identical to before. These
+        # four prompts hold no source text, so the warning says so.
+        advisory_context = (
+            advisory_review_context(ci_advisory_records, source_in_prompt=False) or None
         )
 
         # Tier 2: Oracles (parallel, fast, generates comparison context)
@@ -37824,16 +40285,28 @@ class ValidatorPipeline:
 
             llm_validators = {
                 "rulespec_reviewer": lambda: self._run_reviewer(
-                    "rulespec-reviewer", rulespec_file, oracle_context
+                    "rulespec-reviewer",
+                    rulespec_file,
+                    oracle_context,
+                    review_context=advisory_context,
                 ),
                 "formula_reviewer": lambda: self._run_reviewer(
-                    "Formula Reviewer", rulespec_file, oracle_context
+                    "Formula Reviewer",
+                    rulespec_file,
+                    oracle_context,
+                    review_context=advisory_context,
                 ),
                 "parameter_reviewer": lambda: self._run_reviewer(
-                    "Parameter Reviewer", rulespec_file, oracle_context
+                    "Parameter Reviewer",
+                    rulespec_file,
+                    oracle_context,
+                    review_context=advisory_context,
                 ),
                 "integration_reviewer": lambda: self._run_reviewer(
-                    "Integration Reviewer", rulespec_file, oracle_context
+                    "Integration Reviewer",
+                    rulespec_file,
+                    oracle_context,
+                    review_context=advisory_context,
                 ),
             }
 
@@ -38036,6 +40509,17 @@ class ValidatorPipeline:
             return result, None
         return result, json.loads(output_path.read_text())
 
+    def _note_engine_did_not_judge(self, site: str) -> None:
+        """Record that the engine or composer did not judge the module.
+
+        ``validate`` turns a record into ``VALIDATOR_CRASHED_DETAIL`` on the
+        step that was running. Outside ``validate`` nothing is recorded.
+        """
+
+        sink = getattr(self, "_engine_unjudged", None)
+        if isinstance(sink, list):
+            sink.append(site)
+
     def _compose_rulespec_module(
         self,
         rules_file: Path,
@@ -38048,10 +40532,12 @@ class ValidatorPipeline:
                 "composition RuleSpec validation requires an explicit "
                 "axiom-compose executable"
             )
+            self._note_engine_did_not_judge("composer-missing")
             return subprocess.CompletedProcess([], 1, "", message), None
         compose_binary = self.axiom_compose_path.resolve(strict=True)
         if not compose_binary.is_file() or not os.access(compose_binary, os.X_OK):
             message = f"axiom-compose executable is not executable: {compose_binary}"
+            self._note_engine_did_not_judge("composer-not-executable")
             return subprocess.CompletedProcess([], 1, "", message), None
 
         program_specs = self._owning_program_specs(rules_file)
@@ -38090,8 +40576,10 @@ class ValidatorPipeline:
             )
         except subprocess.TimeoutExpired as exc:
             message = f"axiom-compose timed out after {exc.timeout} seconds"
+            self._note_engine_did_not_judge("composer-timeout")
             return subprocess.CompletedProcess(command, 1, "", message), None
         except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
             return subprocess.CompletedProcess(command, 1, "", str(exc)), None
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
@@ -38103,6 +40591,7 @@ class ValidatorPipeline:
             ), None
         if not composed_file.is_file() or composed_file.is_symlink():
             message = "axiom-compose succeeded without a regular output file"
+            self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
         return result, composed_file
 
@@ -38137,18 +40626,29 @@ class ValidatorPipeline:
         directory_stamps: dict[Path, _PathMutationStamp] = {}
         file_stamps: dict[Path, _PathMutationStamp] = {}
         admitted_roots: set[Path] = set()
+        captured_audits: dict[Path, _CachedSymlinkAudit] = {}
+        # Parsed facts are memoized by file text, so a stale entry cannot be
+        # served: a file whose bytes changed has a different key. Every read
+        # below still checks the file's stamp before and after reading.
+        facts_memo = cache.ownership_text_facts if scan_cache_enabled() else None
 
         def capture_audits() -> None:
             for checkout, audit in cache.symlink_audits.items():
                 admitted_roots.add(checkout)
+                # Cached audits are immutable and replaced, never changed, so
+                # the audit object captured last time holds the same stamps;
+                # capturing it again would only compare equal entries.
+                if captured_audits.get(checkout) is audit:
+                    continue
                 for directory, stamp in audit.directory_stamps:
                     previous = directory_stamps.setdefault(directory, stamp)
                     if previous != stamp:
                         raise UnsafeRulespecContextPath(
                             "Program ownership checkout changed during discovery"
                         )
+                captured_audits[checkout] = audit
 
-        def read_payload(path: Path) -> Any:
+        def read_text(path: Path) -> str:
             before = _path_mutation_stamp(path)
             if before is None or path.is_symlink():
                 raise UnsafeRulespecContextPath(
@@ -38159,131 +40659,122 @@ class ValidatorPipeline:
                     "Program ownership file changed during discovery"
                 )
             try:
-                text = path.read_text()
+                return path.read_text()
             finally:
                 if before != _path_mutation_stamp(path):
                     raise UnsafeRulespecContextPath(
                         "Program ownership file changed during discovery"
                     )
-            return _safe_load_unique_keys(text)
 
-        capture_audits()
-        requested_stamp = _path_mutation_stamp(rules_file)
-        if requested_stamp is None or rules_file.is_symlink():
-            raise UnsafeRulespecContextPath(
-                "Program ownership requested file is unsafe"
-            )
-        file_stamps[rules_file] = requested_stamp
-        resolved_imports: dict[str, tuple[str, ...]] = {}
-        module_relative = rules_file.resolve().relative_to(root)
-        module_target = (
-            f"{module_relative.parts[0]}:"
-            f"{Path(*module_relative.parts[1:]).with_suffix('').as_posix()}"
-        )
-        owners: list[Path] = []
-        # ProgramSpecs live only under this checkout's top-level programs/
-        # root. CI checks dependency repositories out inside the rules
-        # checkout (for example _axiom/rulespec-us); a whole-checkout scan
-        # read their ProgramSpecs as second owners of every composition.
-        programs_root = root / RULESPEC_COMPOSITION_SPEC_ROOT
-        candidates = (
-            sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
-        )
-        for candidate in candidates:
-            if candidate.is_symlink() or not candidate.is_file():
-                continue
+        def ownership_facts(path: Path, derive: Callable[[Any], Any]) -> Any:
+            """Read ``path`` and return ``derive`` of its parsed payload.
+
+            Returns ``_OWNERSHIP_TEXT_UNPARSEABLE`` for an unreadable or
+            unparseable file, which discovery skips, exactly as before the
+            memo: only the read and the YAML parse are guarded. An error
+            raised by ``derive`` propagates and refuses the discovery.
+            """
+
             try:
-                payload = read_payload(candidate)
+                text = read_text(path)
             except UnsafeRulespecContextPath:
                 raise
             except (OSError, ValueError, yaml.YAMLError):
-                continue
-            if not isinstance(payload, dict):
-                continue
-            program = payload.get("program")
-            scope = payload.get("scope")
-            if not isinstance(program, str) or not isinstance(scope, dict):
-                continue
-            jurisdiction = program.strip().split("/", 1)[0]
-            country = jurisdiction.split("-", 1)[0]
-            scoped_targets: set[str] = set()
-            for scope_name, entries in scope.items():
-                if scope_name in {"exclude", "include", "jurisdictions"}:
-                    continue
-                if not isinstance(scope_name, str) or not isinstance(entries, list):
-                    continue
-                prefix = (
-                    country
-                    if scope_name == "federal"
-                    else jurisdiction
-                    if scope_name == "state"
-                    else scope_name
+                # A read error belongs to this read, not to the text: never
+                # memoized.
+                return _OWNERSHIP_TEXT_UNPARSEABLE
+            key = None
+            if facts_memo is not None:
+                key = (
+                    derive,
+                    hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
                 )
-                for entry in entries:
-                    if not isinstance(entry, str):
+                if key in facts_memo:
+                    return facts_memo[key]
+            try:
+                payload = _safe_load_unique_keys(text)
+            except UnsafeRulespecContextPath:
+                raise
+            except (OSError, ValueError, yaml.YAMLError):
+                facts = _OWNERSHIP_TEXT_UNPARSEABLE
+            else:
+                # Outside every guard: an error in the derivation must not
+                # read as an unparseable file and drop an owner.
+                facts = derive(payload)
+            if key is not None:
+                facts_memo[key] = facts
+            return facts
+
+        # Within discovery each audited checkout is re-stamped once, not on
+        # every resolve; the full re-checks after this block still compare
+        # every directory and file stamp first seen here.
+        with _deferred_symlink_audit_recheck_scope(cache):
+            capture_audits()
+            requested_stamp = _path_mutation_stamp(rules_file)
+            if requested_stamp is None or rules_file.is_symlink():
+                raise UnsafeRulespecContextPath(
+                    "Program ownership requested file is unsafe"
+                )
+            file_stamps[rules_file] = requested_stamp
+            resolved_imports: dict[str, tuple[str, ...]] = {}
+            module_relative = rules_file.resolve().relative_to(root)
+            module_target = (
+                f"{module_relative.parts[0]}:"
+                f"{Path(*module_relative.parts[1:]).with_suffix('').as_posix()}"
+            )
+            owners: list[Path] = []
+            # ProgramSpecs live only under this checkout's top-level programs/
+            # root. CI checks dependency repositories out inside the rules
+            # checkout (for example _axiom/rulespec-us); a whole-checkout scan
+            # read their ProgramSpecs as second owners of every composition.
+            programs_root = root / RULESPEC_COMPOSITION_SPEC_ROOT
+            candidates = (
+                sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+            )
+            for candidate in candidates:
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                scoped_targets = ownership_facts(
+                    candidate, _program_spec_ownership_scoped_targets
+                )
+                if scoped_targets is None or scoped_targets is (
+                    _OWNERSHIP_TEXT_UNPARSEABLE
+                ):
+                    continue
+                pending = sorted(scoped_targets - {module_target})
+                if module_target in scoped_targets:
+                    pending.append(module_target)
+                reachable: set[str] = set()
+                while pending:
+                    target = pending.pop()
+                    if target in reachable:
                         continue
-                    raw_target = entry.strip()
-                    target_ref = _parse_rulespec_target(
-                        raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+                    reachable.add(target)
+                    if target == module_target:
+                        break
+                    if target in resolved_imports:
+                        pending.extend(resolved_imports[target])
+                        continue
+                    target_ref = _parse_rulespec_target(target)
+                    if target_ref is None:
+                        continue
+                    target_file = _resolve_rulespec_target_file(
+                        target_ref,
+                        self.policy_repo_path,
+                        rulespec_dependency_roots=self.rulespec_dependency_roots,
                     )
-                    if target_ref is not None:
-                        scoped_targets.add(
-                            f"{target_ref.prefix}:"
-                            f"{target_ref.relative_path.with_suffix('').as_posix()}"
-                        )
-            pending = sorted(scoped_targets - {module_target})
-            if module_target in scoped_targets:
-                pending.append(module_target)
-            reachable: set[str] = set()
-            while pending:
-                target = pending.pop()
-                if target in reachable:
-                    continue
-                reachable.add(target)
-                if target == module_target:
-                    break
-                if target in resolved_imports:
-                    pending.extend(resolved_imports[target])
-                    continue
-                target_ref = _parse_rulespec_target(target)
-                if target_ref is None:
-                    continue
-                target_file = _resolve_rulespec_target_file(
-                    target_ref,
-                    self.policy_repo_path,
-                    rulespec_dependency_roots=self.rulespec_dependency_roots,
-                )
-                capture_audits()
-                if target_file is None:
-                    continue
-                try:
-                    target_payload = read_payload(target_file)
-                except UnsafeRulespecContextPath:
-                    raise
-                except (OSError, ValueError, yaml.YAMLError):
-                    continue
-                imports = (
-                    target_payload.get("imports")
-                    if isinstance(target_payload, dict)
-                    else None
-                )
-                if not isinstance(imports, list):
-                    resolved_imports[target] = ()
-                    continue
-                edges: list[str] = []
-                for imported in imports:
-                    if not isinstance(imported, str):
+                    capture_audits()
+                    if target_file is None:
                         continue
-                    imported_ref = _parse_rulespec_target(imported)
-                    if imported_ref is not None:
-                        edges.append(
-                            f"{imported_ref.prefix}:"
-                            f"{imported_ref.relative_path.with_suffix('').as_posix()}"
-                        )
-                resolved_imports[target] = tuple(edges)
-                pending.extend(edges)
-            if module_target in reachable:
-                owners.append(candidate)
+                    edges = ownership_facts(
+                        target_file, _rulespec_ownership_import_edges
+                    )
+                    if edges is _OWNERSHIP_TEXT_UNPARSEABLE:
+                        continue
+                    resolved_imports[target] = edges
+                    pending.extend(edges)
+                if module_target in reachable:
+                    owners.append(candidate)
         if _rulespec_checkout_root_for_active_path(self.policy_repo_path) != root:
             raise UnsafeRulespecContextPath(
                 "Program ownership root changed during discovery"
@@ -38356,12 +40847,20 @@ class ValidatorPipeline:
                         error=issues[0],
                         raw_output=result.stdout + result.stderr,
                     )
+            metadata = payload.get("metadata") if isinstance(payload, dict) else None
             return ValidationResult(
                 validator_name="compile",
                 passed=True,
                 issues=[],
                 duration_ms=int((time.time() - start) * 1000),
                 raw_output=self._rulespec_compile_success_output(payload),
+                details={
+                    "input_catalog": (
+                        metadata.get("input_catalog")
+                        if isinstance(metadata, dict)
+                        else None
+                    )
+                },
             )
         except Exception as exc:
             issues.append(
@@ -38518,9 +41017,7 @@ class ValidatorPipeline:
 
     def _snake_case(self, value: str) -> str:
         """Convert a PascalCase/CamelCase label to snake_case."""
-        value = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", value)
-        value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
-        return value.replace("-", "_").lower()
+        return _entity_snake_case(value)
 
     def _related_entity_from_relation(self, relation_name: str) -> str:
         """Infer a readable related-entity label for relation test inputs."""
@@ -38783,11 +41280,7 @@ class ValidatorPipeline:
                     raise ValueError(
                         f"tables.{table_entity} must be a list of row mappings"
                     )
-                row_id_keys = {
-                    "id",
-                    "entity_id",
-                    f"{self._snake_case(table_entity)}_id",
-                }
+                row_id_keys = _table_row_id_keys(table_entity)
                 for row_index, row in enumerate(rows, 1):
                     if not isinstance(row, dict):
                         raise ValueError(
@@ -39135,7 +41628,8 @@ class ValidatorPipeline:
                     period=period,
                 )
                 if mismatch:
-                    return f"{mismatch} (row #{row_index})"
+                    # Keep the typed fields of a typed row mismatch.
+                    return retype(mismatch, f"{mismatch} (row #{row_index})")
             return None
 
         if isinstance(actual_output, list):
@@ -39181,7 +41675,18 @@ class ValidatorPipeline:
             expected_numeric_text = expected_value.strip()
             if re.fullmatch(r"-?(?:\d+(?:\.\d*)?|\.\d+)", expected_numeric_text):
                 expected_value = Decimal(expected_numeric_text)
-        expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        try:
+            expected_scalar = self._rulespec_expected_scalar_value(expected_value)
+        except ValueError:
+            return ValidationIssue(
+                f"Test case `{case_name}` output `{output_name}` expects "
+                f"{expected_value!r} (a {type(expected_value).__name__}), not one "
+                "value. Expect one number, date, text or judgment per output.",
+                check=CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR,
+                subject=IssueSubject(field=f"{case_name} output {output_name}"),
+                expected="one scalar value",
+                found=type(expected_value).__name__,
+            )
         if not self._rulespec_scalar_values_equal(actual_scalar, expected_scalar):
             mismatch = (
                 f"Test case `{case_name}` output `{output_name}` expected "
@@ -39348,11 +41853,13 @@ class ValidatorPipeline:
                 env=self._rulespec_engine_env(),
             )
         except subprocess.TimeoutExpired as exc:
+            self._note_engine_did_not_judge("test-case-timeout")
             return None, [
                 f"Test case `{case_name}` execution timed out after "
                 f"{exc.timeout} seconds."
             ]
         except (OSError, subprocess.SubprocessError) as exc:
+            self._note_engine_did_not_judge("test-case-error")
             detail = _normalize_validation_staging_text(
                 str(exc),
                 compiled_path.parent,
@@ -39521,8 +42028,29 @@ class ValidatorPipeline:
         compiled_payload: dict[str, Any],
         cases: list[Any],
         execution_capture: ExecutionCapture | None = None,
+        companion_actuals: RuleSpecCompanionActuals | None = None,
     ) -> list[str]:
         """Run compact RuleSpec `.test.yaml` cases against the compiled artifact."""
+        with _symlink_audit_memo_scope():
+            return self._run_rulespec_test_cases_impl(
+                rules_file=rules_file,
+                compiled_path=compiled_path,
+                compiled_payload=compiled_payload,
+                cases=cases,
+                execution_capture=execution_capture,
+                companion_actuals=companion_actuals,
+            )
+
+    def _run_rulespec_test_cases_impl(
+        self,
+        *,
+        rules_file: Path,
+        compiled_path: Path,
+        compiled_payload: dict[str, Any],
+        cases: list[Any],
+        execution_capture: ExecutionCapture | None = None,
+        companion_actuals: RuleSpecCompanionActuals | None = None,
+    ) -> list[str]:
         issues: list[str] = []
         binary: Path | None = None
         derived_by_key, parameter_by_key = self._rulespec_program_maps(compiled_payload)
@@ -39774,6 +42302,8 @@ class ValidatorPipeline:
                 )
                 if mismatch:
                     issues.append(mismatch)
+                elif companion_actuals is not None:
+                    companion_actuals.outputs[index, output_key] = actual_output
 
         if execution_capture is not None and any(
             isinstance(case, dict) and "expected_refusal" in case for case in cases
@@ -39798,6 +42328,17 @@ class ValidatorPipeline:
             clear_private(execution_capture)
         return issues
 
+    def _strict_layout_checks(self, rules_file: Path) -> bool:
+        """Whether repository-layout checks (companion coverage among them) run."""
+
+        return (
+            _strict_rules_repo_layout_checks_enabled(
+                policy_repo_path=self.policy_repo_path,
+                rules_file=rules_file,
+            )
+            and self.enforce_repository_layout
+        )
+
     def _companion_test_payload_issues(
         self,
         content: str,
@@ -39811,6 +42352,7 @@ class ValidatorPipeline:
         """Static companion-case checks that gate executing the test file."""
 
         issues: list[str] = []
+        issues.extend(find_indexed_table_output_issues(content, payload))
         if strict_layout_checks:
             issues.extend(
                 find_missing_derived_companion_output_issues(
@@ -39840,10 +42382,28 @@ class ValidatorPipeline:
                     content, payload, execution_capture=execution_capture
                 )
             )
+        issues.extend(find_relation_record_field_issues(content, payload))
         issues.extend(find_tax_filing_status_test_input_issues(payload))
         issues.extend(find_exception_test_coverage_issues(content, payload))
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))
         return issues
+
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        """Companion-case checks of a module that has no compiled artifact.
+
+        ``validate`` runs none: the compile failure already blocks the module,
+        and the cases are checked when it compiles. The static CI comparison
+        replaces this, because it never has an artifact.
+        """
+
+        return []
 
     def _rulespec_companion_input_entities(
         self,
@@ -39909,6 +42469,7 @@ class ValidatorPipeline:
         start = time.time()
         issues: list[str] = []
         complete_source_unit_test_cases: list[Any] | None = None
+        companion_actuals = None
         content = rules_file.read_text()
         raw_output: str | None = None
         compiled_payload: dict[str, Any] | None = None
@@ -39927,6 +42488,11 @@ class ValidatorPipeline:
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))
+        issues.extend(
+            find_engine_unread_key_issues(
+                content, module=self._compile_issue_module(rules_file)
+            )
+        )
         issues.extend(self._check_embedded_scalar_literals(rules_file))
 
         tmpdir_cm = tempfile.TemporaryDirectory()
@@ -39958,6 +42524,7 @@ class ValidatorPipeline:
                     execution_capture.compiled(compiled_path)
                 raw_output = self._rulespec_compile_success_output(payload)
             else:
+                execution_pipeline._note_engine_did_not_judge("no-artifact-payload")
                 issues.append(
                     "Axiom rules engine compile did not return an artifact payload."
                 )
@@ -40032,6 +42599,67 @@ class ValidatorPipeline:
             )
         )
         issues.extend(proof_issues)
+        # Stating-text checks (source_statement_checks): a finding of a check
+        # in "refuse" mode is a blocking CI issue; one in "report" mode is
+        # recorded only in `details["source_statement_report"]` and changes
+        # neither `passed`, `issues`, `error` nor the reviewer's input.
+        statement_report: list[dict[str, Any]] = []
+        statement_report_truncated: dict[str, int] = {}
+        statement_report_error: str | None = None
+        refused_statement_issues: list[Any] = []
+        # Convention floor checks (a floor demanded by a rule's name, not by
+        # the text): same modes and the same report, bounded together.
+        refused_floor_issues, reported_floor_issues = (
+            partition_nonnegative_floor_issues(
+                find_nonnegative_amount_reduction_issues(
+                    content, source_texts=proof_source_texts
+                )
+            )
+        )
+        # One check-timeout entry per rule whose work budget was spent.
+        statement_timeouts: list[str] = []
+        try:
+            refused_statement_issues, reported_statement_issues = (
+                partition_source_statement_issues(
+                    find_source_statement_issues(
+                        content,
+                        source_texts=proof_source_texts,
+                        timeouts=statement_timeouts,
+                    )
+                )
+            )
+            statement_report, statement_report_truncated = bounded_report(
+                [
+                    *reported_statement_issues,
+                    *reported_floor_issues,
+                    *statement_timeouts,
+                ]
+            )
+        except SourceStatementTimeout as exc:
+            # A budget overrun is recorded, never a hang or a refusal.
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = bounded_report(
+                [
+                    *partition_source_statement_issues(exc.issues)[1],
+                    *reported_floor_issues,
+                    *statement_timeouts,
+                    f"[source-statement:check-timeout] Module: {exc}.",
+                ]
+            )
+            statement_report_error = f"check-timeout: {exc}"[:400]
+        except Exception as exc:
+            if source_statement_checks_refuse():
+                raise
+            refused_statement_issues = []
+            statement_report, statement_report_truncated = [], {}
+            # Keep the convention floor findings when only the stating-text
+            # finder failed; a failure to bound them records nothing more.
+            with contextlib.suppress(Exception):
+                statement_report, statement_report_truncated = bounded_report(
+                    reported_floor_issues
+                )
+            statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
+        issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
         issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
@@ -40041,6 +42669,17 @@ class ValidatorPipeline:
                 self.existing_target_oracle_contract,
             )
         )
+        # Importer interface (importer_interface.py): in "report" mode the
+        # findings go only to `details["importer_interface_report"]`.
+        refused_importer_issues, importer_interface_report = (
+            run_importer_interface_check(
+                content,
+                getattr(self, "importer_interface", None),
+                record=getattr(self, "importer_interface_record", None),
+                record_error=getattr(self, "importer_interface_record_error", None),
+            )
+        )
+        issues.extend(refused_importer_issues)
         issues.extend(
             find_upstream_placement_issues(
                 content,
@@ -40095,7 +42734,9 @@ class ValidatorPipeline:
         issues.extend(find_formula_date_literal_issues(content))
         issues.extend(find_temporal_value_fact_name_issues(content))
         issues.extend(find_judgment_conditional_formula_issues(content))
-        issues.extend(find_nonnegative_amount_reduction_issues(content))
+        # Convention floor checks: "refuse" findings block here, "report"
+        # findings are in `details["source_statement_report"]` (see above).
+        issues.extend(refused_floor_issues)
         issues.extend(
             find_current_year_final_amount_table_issues(
                 content,
@@ -40179,6 +42820,11 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_sibling_rule_name_collision_issues(content, rules_file))
+        issues.extend(
+            find_program_slot_fill_issues(
+                content, rules_file, policy_repo_path=self.policy_repo_path
+            )
+        )
         issues.extend(find_synthetic_source_authorized_input_issues(content))
         issues.extend(
             find_child_fragment_reencoding_issues(
@@ -40187,13 +42833,7 @@ class ValidatorPipeline:
                 policy_repo_path=self.policy_repo_path,
             )
         )
-        strict_layout_checks = (
-            _strict_rules_repo_layout_checks_enabled(
-                policy_repo_path=self.policy_repo_path,
-                rules_file=rules_file,
-            )
-            and self.enforce_repository_layout
-        )
+        strict_layout_checks = self._strict_layout_checks(rules_file)
         if strict_layout_checks:
             issues.extend(find_rule_source_metadata_issues(content))
 
@@ -40203,7 +42843,8 @@ class ValidatorPipeline:
         test_path = execution_pipeline._rulespec_test_path(execution_file)
         if test_path.exists():
             try:
-                payload = _safe_load_unique_keys(test_path.read_text())
+                test_bytes = test_path.read_bytes()
+                payload = _safe_load_unique_keys(test_bytes.decode("utf-8"))
             except (yaml.YAMLError, ValueError) as exc:
                 issues.append(_yaml_parse_issue(test_path, exc))
             else:
@@ -40235,6 +42876,11 @@ class ValidatorPipeline:
                     if len(issues) == pre_test_issue_count:
                         from .local_case_custody import suite_scope
 
+                        if rules_file == self.capture_companion_actuals_for:
+                            companion_actuals = RuleSpecCompanionActuals(
+                                hashlib.sha256(test_bytes).hexdigest(),
+                                execution_pipeline._compare_rulespec_output,
+                            )
                         with suite_scope(
                             execution_capture,
                             execution_pipeline,
@@ -40253,10 +42899,24 @@ class ValidatorPipeline:
                                     if execution_capture is not None
                                     else {}
                                 ),
+                                **(
+                                    {"companion_actuals": companion_actuals}
+                                    if companion_actuals is not None
+                                    else {}
+                                ),
                             )
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
                             issues.extend(case_issues)
+                elif isinstance(payload, list):
+                    issues.extend(
+                        self._uncompiled_companion_test_payload_issues(
+                            content,
+                            payload,
+                            rules_file=rules_file,
+                            strict_layout_checks=strict_layout_checks,
+                        )
+                    )
         elif not issues and not self._is_nonassertable_rulespec_artifact(rules_file):
             issues.append("No tests found.")
 
@@ -40291,6 +42951,18 @@ class ValidatorPipeline:
             validation_source_texts=validation_source_texts,
         )
 
+        # A finding of a check declared advisory is kept, apart from the
+        # blocking ones: it does not decide `passed` and is not the `error`.
+        # Every issue that is not positively advisory stays blocking.
+        issues, advisory_issues = partition_by_enforcement(issues)
+        # The one default operator surface: a WARNING line per advisory
+        # finding, in every lane that runs this step (validate, encode, the
+        # overlay validation of an apply).
+        for advisory_issue in advisory_issues:
+            line = advisory_log_line(advisory_issue, unit=self.source_citation_path)
+            if line is not None:
+                logger.warning("%s", line)
+
         duration = int((time.time() - start) * 1000)
         try:
             return ValidationResult(
@@ -40300,11 +42972,39 @@ class ValidatorPipeline:
                 duration_ms=duration,
                 error=issues[0] if issues else None,
                 raw_output=raw_output,
-                details=(
-                    {"manual_outcome_exception_advice": list(manual_advice)}
-                    if manual_advice
-                    else {}
-                ),
+                details={
+                    **(
+                        {"manual_outcome_exception_advice": list(manual_advice)}
+                        if manual_advice
+                        else {}
+                    ),
+                    **(
+                        {"importer_interface_report": importer_interface_report}
+                        if importer_interface_report
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report": statement_report}
+                        if statement_report
+                        else {}
+                    ),
+                    **(
+                        {
+                            "source_statement_report_truncated": (
+                                statement_report_truncated
+                            )
+                        }
+                        if statement_report_truncated
+                        else {}
+                    ),
+                    **(
+                        {"source_statement_report_error": statement_report_error}
+                        if statement_report_error
+                        else {}
+                    ),
+                },
+                advisory_issues=advisory_issues,
+                companion_actuals=companion_actuals if not issues else None,
             )
         finally:
             tmpdir_cm.cleanup()
@@ -40368,8 +43068,34 @@ class ValidatorPipeline:
                         error=yaml_issue,
                     )
                 else:
-                    result = self._run_rulespec_ci(canonical_file)
+                    with _citation_slice_failure_scope(
+                        self._citation_slice_refusal_own_path()
+                    ) as slice_failures:
+                        result = self._run_rulespec_ci(canonical_file)
+                    _refuse_on_citation_slice_failures(
+                        result,
+                        slice_failures,
+                        content=canonical_file.read_text()
+                        if slice_failures is not None and slice_failures.failures
+                        else None,
+                    )
             return self._normalize_validation_staging_result(result)
+
+    def _citation_slice_refusal_own_path(self) -> str | None:
+        """The unit path that bounds slice-failure refusals, or None for none.
+
+        Refusals need the trusted unit path and the trusted source text: CI
+        then resolves the unit's own path first, so a unit whose own source
+        cannot be sliced still stops validation as it does without this.
+        Without the source text the own path may never be resolved, and an
+        unsliceable descendant of an unsliceable unit path would hide that
+        defect behind a refusal. Both callers already require a bound
+        ``LocalCorpusRelease`` (``_authoritative_corpus_scope``).
+        """
+
+        if self.source_citation_path is None or self.source_text is None:
+            return None
+        return self.source_citation_path
 
     def _copy_validation_import_closure(
         self,
@@ -40455,7 +43181,7 @@ class ValidatorPipeline:
         """Extract import file references from an imports block."""
         return [
             self._normalize_rulespec_import_path(item)
-            for item in self._extract_import_items(content)
+            for item in _engine_import_items(content)
             if item.split("#", 1)[0].strip()
         ]
 
@@ -40582,7 +43308,7 @@ class ValidatorPipeline:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         issues: list[str] = []
         seen: set[tuple[str, str]] = set()
         for block in self._extract_definition_blocks(content):
@@ -40740,7 +43466,7 @@ class ValidatorPipeline:
         if not title:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         local_blocks = {
             str(block["name"]): block
             for block in self._extract_definition_blocks(content)
@@ -40890,7 +43616,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         import_paths = {
             self._normalize_rulespec_import_path(import_item)
             for import_item in import_items
@@ -41313,7 +44039,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         imports_by_fragment = {
             self._import_item_fragment(import_item): import_item
             for import_item in import_items
@@ -41853,61 +44579,6 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_placeholder_fact_variables(self, rulespec_file: Path) -> list[str]:
-        """Flag local factual predicates encoded as constant/deferred placeholders."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            if block["imports"]:
-                continue
-
-            status = str(block["status"] or "").lower()
-            constant_boolean = bool(block["constant_boolean"])
-            if not (constant_boolean or status == "deferred"):
-                continue
-            if _source_metadata_sets_target_symbol(self.source_metadata, block["name"]):
-                continue
-
-            issues.append(
-                "Placeholder fact variable: "
-                f"{block['name']} line {block['line']} is a source-stated factual predicate "
-                f"but is encoded as {'a constant boolean' if constant_boolean else '`status: deferred`'}; "
-                "expose it as a plain fact-shaped input or import a canonical definition instead"
-            )
-        return issues
-
-    def _check_except_where_carve_out_logic(self, rulespec_file: Path) -> list[str]:
-        """Flag carve-out branches that incorrectly treat the exception as satisfaction."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not re.search(
-            r"\bexcept where\b.+\bapplies\b",
-            source_text,
-            flags=re.IGNORECASE | re.DOTALL,
-        ):
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            for line_number, expression in self._iter_true_on_applies_patterns(
-                block["body_lines"]
-            ):
-                issues.append(
-                    "Carve-out logic inverted: "
-                    f"{block['name']} line {line_number} treats `{expression}` as automatically satisfied "
-                    "when an `except where ... applies` carve-out should displace this slice"
-                )
-        return issues
-
     def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
@@ -41942,7 +44613,7 @@ class ValidatorPipeline:
         """Return scalar values for source-backed parameters imported by this file."""
         source_root = self._validation_source_root(rulespec_file)
         values: dict[str, set[str]] = {}
-        for item in self._extract_import_items(content):
+        for item in _engine_import_items(content):
             base, separator, symbol = item.partition("#")
             if not separator:
                 continue
@@ -41970,142 +44641,6 @@ class ValidatorPipeline:
             if symbol in imported_values:
                 values.setdefault(symbol, set()).update(imported_values[symbol])
         return values
-
-    def _check_decomposed_date_scalars(self, rulespec_file: Path) -> list[str]:
-        """Flag numeric year/month/day scalars derived from non-substantive date references."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not (
-            GROUNDING_DATE_PATTERN.search(source_text)
-            or _MONTH_NAME_PATTERN.search(source_text)
-        ):
-            return []
-
-        issues: list[str] = []
-        for occurrence in extract_named_scalar_occurrences(content):
-            tokens = set(occurrence.name.lower().split("_"))
-            if not (_DATE_DECOMPOSITION_CUE_TOKENS & tokens):
-                continue
-            if (
-                "year" in tokens
-                and occurrence.value.is_integer()
-                and 1900 <= occurrence.value <= 2100
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar year "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "month" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 12
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar month "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "day" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 31
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar day "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-        return issues
-
-    def _check_branch_specific_output_names(self, rulespec_file: Path) -> list[str]:
-        """Flag branch leaves whose principal output name drops the deepest branch token."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        expected_branch = self._extract_expected_branch_token(source_text)
-        if expected_branch is None:
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal_name = str(blocks[-1]["name"]).lower()
-        if self._name_contains_branch_token(principal_name, expected_branch):
-            return []
-
-        return [
-            "Branch-specific output name missing: "
-            f"source text targets branch ({expected_branch}), but the principal output "
-            f"`{principal_name}` does not encode that deepest branch token"
-        ]
-
-    def _check_function_style_variable_calls(self, rulespec_file: Path) -> list[str]:
-        """Flag variable references that incorrectly use function-call syntax."""
-        content = rulespec_file.read_text()
-        defined_symbols = set(self._extract_defined_symbols(content))
-        if not defined_symbols:
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            for offset, line in enumerate(block["body_lines"], start=1):
-                stripped = line.strip()
-                if not stripped or stripped.endswith(":"):
-                    continue
-                for symbol in defined_symbols:
-                    if symbol == block["name"]:
-                        continue
-                    if re.search(rf"\b{re.escape(symbol)}\s*\(", stripped):
-                        issues.append(
-                            "Function-style variable reference: "
-                            f"{block['name']} line {block['line'] + offset} calls `{symbol}(...)`; "
-                            "reference RuleSpec variables by bare name instead of function-call syntax"
-                        )
-        return issues
-
-    def _check_exclusion_list_principal_outputs(self, rulespec_file: Path) -> list[str]:
-        """Flag exclusion-list leaves whose principal output collapses to a constant."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        normalized_source = " ".join(source_text.lower().split())
-        if (
-            "except the following which is not to be treated as qualifying income"
-            not in normalized_source
-        ):
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal = blocks[-1]
-        status = str(principal["status"] or "").lower()
-        if not principal["constant_boolean"] and status != "deferred":
-            return []
-
-        principal_name = str(principal["name"])
-        detail = (
-            "a constant boolean"
-            if principal["constant_boolean"]
-            else "`status: deferred`"
-        )
-        return [
-            "Exclusion-list leaf collapsed to placeholder output: "
-            f"`{principal_name}` encodes a qualifying-income exclusion branch as {detail}; "
-            "encode either the excluded amount itself or a fact-sensitive classification that changes with the source-stated subject/input"
-        ]
 
     def _extract_definition_blocks(self, content: str) -> list[dict[str, object]]:
         """Extract simple summaries of RuleSpec rules."""
@@ -42162,52 +44697,6 @@ class ValidatorPipeline:
                 }
             )
         return blocks
-
-    def _iter_true_on_applies_patterns(
-        self, body_lines: list[str]
-    ) -> list[tuple[int, str]]:
-        """Return `(line_number_offset, condition)` pairs for `if <applies>: true` branches."""
-        findings: list[tuple[int, str]] = []
-        for index, line in enumerate(body_lines):
-            inline_match = re.search(
-                r"\bif\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*true\b",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if inline_match:
-                findings.append((index + 1, inline_match.group(1)))
-                continue
-
-            branch_match = re.match(
-                r"^\s*if\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*$",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if not branch_match:
-                continue
-            if index + 1 >= len(body_lines):
-                continue
-            next_line = body_lines[index + 1].strip().lower()
-            if next_line == "true":
-                findings.append((index + 1, branch_match.group(1)))
-        return findings
-
-    def _extract_expected_branch_token(self, source_text: str) -> str | None:
-        """Return the deepest non-numeric structural branch token from source text."""
-        tokens: list[str] = []
-        for line in source_text.splitlines():
-            stripped = line.strip()
-            if not _STRUCTURAL_SOURCE_LINE_PATTERN.match(stripped):
-                continue
-            token = stripped.strip("()[] .").lower()
-            if token.isdigit():
-                continue
-            tokens.append(token)
-        return tokens[-1] if tokens else None
-
-    def _name_contains_branch_token(self, name: str, token: str) -> bool:
-        """Return True when a definition name encodes a structural branch token."""
-        return bool(re.search(rf"(?:^|_){re.escape(token)}(?:_|$)", name))
 
     def _collect_embedded_scalar_literals(
         self,
@@ -42515,6 +45004,7 @@ class ValidatorPipeline:
         rulespec_file: Path,
         oracle_context: Optional[dict] = None,
         review_context: str | None = None,
+        review_source: ReviewSource | None = None,
     ) -> ValidationResult:
         """Run a reviewer agent via Claude Code CLI with oracle context.
 
@@ -42522,19 +45012,46 @@ class ValidatorPipeline:
             reviewer_type: Type of reviewer (rulespec-reviewer, formula-reviewer, etc.)
             rulespec_file: Path to the RuleSpec file to review
             oracle_context: Results from the explicit PolicyEngine oracle for context
+            review_context: Review context of the one call
+            review_source: The source excerpt of the generalist review, apart
+                from the context around it. With it, ``review_context`` is
+                its ``single_call_context()``.
 
         Returns:
             ValidationResult with score, issues, and raw output
+
+        The generalist reviewer makes one call when the module, the
+        companion test and the source excerpt fit the single-call limits;
+        that prompt is unchanged. A larger candidate is reviewed in ordered
+        chunks (``generalist_review_chunks``), and passes only when every
+        call passes. A candidate with no chunk plan gets the one call.
         """
         start = time.time()
 
         # Read RuleSpec file content
+        review_evidence: dict[str, Any] = {}
         try:
-            rulespec_content = Path(rulespec_file).read_text()
+            reviewed_rulespec_bytes = Path(rulespec_file).read_bytes()
+            rulespec_content = reviewed_rulespec_bytes.decode("utf-8")
             test_content = None
+            reviewed_test_bytes = None
             companion_test = self._rulespec_test_path(rulespec_file)
             if companion_test.exists():
-                test_content = companion_test.read_text()
+                reviewed_test_bytes = companion_test.read_bytes()
+                test_content = reviewed_test_bytes.decode("utf-8")
+            elif reviewer_type == GENERALIST_REVIEWER_NAME:
+                # Apply writes an empty companion test for a deferred module
+                # that has none. Generate those bytes now, so the prompt
+                # shows them and the evidence names their digest: the record
+                # never credits a companion that the reviewer did not see.
+                reviewed_test_bytes = empty_deferred_companion_test(
+                    reviewed_rulespec_bytes
+                )
+                if reviewed_test_bytes is not None:
+                    test_content = reviewed_test_bytes.decode("utf-8")
+            review_evidence.update(
+                review_evidence_digests(reviewed_rulespec_bytes, reviewed_test_bytes)
+            )
         except Exception as e:
             duration = int((time.time() - start) * 1000)
             return ValidationResult(
@@ -42576,11 +45093,35 @@ class ValidatorPipeline:
         if review_context:
             review_context_section = f"\n## Review Context\n{review_context}\n"
         test_section = ""
-        if test_content:
+        # Presence decides, not truthiness: an empty companion file is shown
+        # as an empty section, because the evidence names it as reviewed.
+        if test_content is not None:
             test_section = (
                 "\n## Companion Test File\n"
                 f"{test_content[:3000]}{'...' if len(test_content) > 3000 else ''}\n"
             )
+
+        source_text = None if review_source is None else review_source.text
+        with contextlib.suppress(UnicodeError):
+            review_evidence["reviewed_source_sha256"] = (
+                None
+                if source_text is None
+                else hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+            )
+        if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
+            rulespec_content, test_content, source_text
+        ):
+            chunked = self._run_chunked_generalist_review(
+                rulespec_content=rulespec_content,
+                test_content=test_content,
+                review_source=review_source,
+                review_context=review_context,
+                oracle_section=oracle_section,
+                review_evidence=review_evidence,
+                start=start,
+            )
+            if chunked is not None:
+                return chunked
 
         if prompt_template is not None:
             prompt = f"""{prompt_template}
@@ -42617,8 +45158,51 @@ Output ONLY valid JSON:
   "issues": ["issue1", "issue2"],
   "reasoning": "<brief explanation>"
 }}
+
+{_REVIEW_REPLY_SHAPE}
 """
         prompt_sha256 = _sha256_text(prompt)
+        # The prompt quotes a bounded prefix of each file; record whether the
+        # reviewer was shown the whole of what the digests above name.
+        rulespec_limit = 6000 if prompt_template is not None else 3000
+        review_evidence["rulespec_complete"] = len(rulespec_content) <= rulespec_limit
+        review_evidence["test_complete"] = (
+            test_content is None or len(test_content) <= 3000
+        )
+        review_evidence["source_complete"] = (
+            source_text is None or len(source_text) <= SINGLE_CALL_SOURCE_CHARS
+        )
+        # The byte range of each text that this one call showed.
+        with contextlib.suppress(UnicodeError):
+            review_evidence["coverage"] = review_coverage_evidence(
+                prefix_chunks(rulespec_content, rulespec_limit),
+                None if test_content is None else prefix_chunks(test_content, 3000),
+                None
+                if source_text is None
+                else prefix_chunks(source_text, SINGLE_CALL_SOURCE_CHARS),
+                calls_planned=1,
+                calls_made=1,
+            )
+        return self._reviewer_call_result(
+            reviewer_type,
+            prompt,
+            prompt_sha256=prompt_sha256,
+            review_evidence=review_evidence,
+            start=start,
+        )
+
+    def _reviewer_call_result(
+        self,
+        reviewer_type: str,
+        prompt: str,
+        *,
+        prompt_sha256: str | None,
+        review_evidence: dict[str, Any],
+        start: float,
+    ) -> ValidationResult:
+        """Make one reviewer call and read its verdict with the strict parser."""
+
+        _note_reviewer_cli_started(None, None)
 
         try:
             reviewer_timeout = int(
@@ -42630,6 +45214,9 @@ Output ONLY valid JSON:
                 timeout=reviewer_timeout,
                 cwd=self.policy_repo_path,
             )
+            started = _reviewer_cli_started()
+            review_evidence["reviewer_backend"] = started[0] if started else None
+            review_evidence["reviewer_model"] = started[1] if started else None
             if returncode != 0:
                 output_excerpt = output.strip()[:500] or "no output"
                 raise RuntimeError(
@@ -42640,7 +45227,7 @@ Output ONLY valid JSON:
             # structured "reviewer_parse_failed" result instead of
             # letting the generic except below swallow the detail.
             try:
-                data = _extract_json_object(output)
+                data = _read_reviewer_verdict(output, reviewer_type)
             except (ValueError, json.JSONDecodeError) as parse_err:
                 duration = int((time.time() - start) * 1000)
                 raw_snippet = (output or "").strip()
@@ -42668,6 +45255,9 @@ Output ONLY valid JSON:
                     prompt_sha256=prompt_sha256,
                 )
 
+            # The record of a model apply reads this value, never the
+            # verdict that the legacy fallbacks below can infer.
+            review_evidence[EVIDENCE_EXPLICIT_PASSED] = _explicit_reviewer_passed(data)
             score = float(data.get("score", 5.0))
             if not math.isfinite(score):
                 # JSON has no Infinity literal, but `1e309` parses to inf; a
@@ -42689,35 +45279,22 @@ Output ONLY valid JSON:
                     prompt_sha256=prompt_sha256,
                 )
             if reviewer_type == "generalist-reviewer":
+                # The verdict reader has checked the keys and the types:
+                # each issue list is a list of strings.
                 blocking_issues = data.get("blocking_issues", [])
                 non_blocking_issues = data.get("non_blocking_issues", [])
-                if not isinstance(blocking_issues, list):
-                    blocking_issues = [str(blocking_issues)]
-                if not isinstance(non_blocking_issues, list):
-                    non_blocking_issues = [str(non_blocking_issues)]
 
-                if "passed" in data:
-                    passed = bool(data["passed"])
-                elif "blocking_issues" in data:
-                    passed = len(blocking_issues) == 0
-                else:
-                    passed = score >= 7.0
+                passed = _legacy_generalist_reviewer_passed(
+                    data, score=score, blocking_issues=blocking_issues
+                )
 
-                reported_issues = data.get("issues", [])
-                if not isinstance(reported_issues, list):
-                    reported_issues = [str(reported_issues)]
                 issues = list(blocking_issues)
                 issues.extend(
-                    f"[non-blocking] {issue}" for issue in non_blocking_issues
+                    non_blocking_issue_text(issue) for issue in non_blocking_issues
                 )
-                for issue in reported_issues:
-                    if issue not in issues:
-                        issues.append(issue)
             else:
                 passed = bool(data.get("passed", score >= 7.0))
-                issues = data.get("issues", [])
-            if not isinstance(issues, list):
-                issues = [str(issues)]
+                issues = list(data.get("issues", []))
             if score < 7.0:
                 if passed:
                     issues.append(
@@ -42736,6 +45313,7 @@ Output ONLY valid JSON:
                 duration_ms=duration,
                 raw_output=output,
                 prompt_sha256=prompt_sha256,
+                details={"review_evidence": review_evidence},
             )
 
         except Exception as e:
@@ -42748,7 +45326,150 @@ Output ONLY valid JSON:
                 duration_ms=duration,
                 error=str(e),
                 prompt_sha256=prompt_sha256,
+                codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
+
+    def _run_chunked_generalist_review(
+        self,
+        *,
+        rulespec_content: str,
+        test_content: str | None,
+        review_source: ReviewSource | None,
+        review_context: str | None,
+        oracle_section: str,
+        review_evidence: dict[str, Any],
+        start: float,
+    ) -> ValidationResult | None:
+        """Review a candidate that does not fit one call, in ordered chunks.
+
+        None when the candidate has no chunk plan (a cap is exceeded, or a
+        text cannot be split): the caller then makes its one call.
+
+        The calls run in plan order and stop at the first call that does not
+        pass. The result passes only when every planned call passed; a call
+        that failed makes it fail, and a call with no readable verdict makes
+        it a reviewer error. The evidence says the reviewer wrote
+        ``passed: true`` itself only when every call did.
+        """
+
+        plan = plan_chunked_review(
+            rulespec_content,
+            test_content,
+            None if review_source is None else review_source.text,
+        )
+        if plan is None:
+            return None
+        try:
+            prompts = chunked_review_prompts(
+                plan,
+                prompt_template=GENERALIST_REVIEWER_PROMPT,
+                review_source=review_source,
+                review_context=review_context,
+                oracle_section=oracle_section,
+            )
+            if any(
+                len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES for prompt in prompts
+            ):
+                return None
+        except UnicodeError:
+            return None
+        prompt_sha256s = tuple(str(_sha256_text(prompt)) for prompt in prompts)
+        prompt_sha256 = chunked_prompt_sha256(prompt_sha256s)
+
+        results: list[ValidationResult] = []
+        identities: set[tuple[object, object]] = set()
+        every_call_explicit = True
+        stopped: ValidationResult | None = None
+        for prompt, call_sha256 in zip(prompts, prompt_sha256s, strict=True):
+            call_evidence: dict[str, Any] = {}
+            result = self._reviewer_call_result(
+                GENERALIST_REVIEWER_NAME,
+                prompt,
+                prompt_sha256=call_sha256,
+                review_evidence=call_evidence,
+                start=time.time(),
+            )
+            results.append(result)
+            identities.add(
+                (
+                    call_evidence.get("reviewer_backend"),
+                    call_evidence.get("reviewer_model"),
+                )
+            )
+            if call_evidence.get(EVIDENCE_EXPLICIT_PASSED) is not True:
+                every_call_explicit = False
+            if result.passed is not True or result.score is None:
+                stopped = result
+                break
+
+        calls_made = len(results)
+        number = f"review call {calls_made} of {len(prompts)}"
+        duration = int((time.time() - start) * 1000)
+        issues = [
+            review_call_issue_text(index, len(prompts), issue)
+            for index, result in enumerate(results, start=1)
+            for issue in result.issues
+        ]
+        # One entry per call that was made, in order: what a review record
+        # keeps about each call. ``prompt_sha256`` is the digest of the exact
+        # prompt of that call, so of everything the call was shown.
+        review_calls = [
+            {
+                "index": index,
+                "total": len(prompts),
+                "passed": result.passed is True and result.score is not None,
+                "score": result.score,
+                "prompt_sha256": call_sha256,
+                "error": result.error,
+            }
+            for index, (result, call_sha256) in enumerate(
+                zip(results, prompt_sha256s), start=1
+            )
+        ]
+        if stopped is not None and stopped.score is None:
+            # No readable verdict for one chunk: never a pass, and not a
+            # failed review either.
+            return ValidationResult(
+                validator_name=GENERALIST_REVIEWER_NAME,
+                passed=False,
+                score=None,
+                issues=issues,
+                duration_ms=duration,
+                raw_output="\n".join(result.raw_output or "" for result in results),
+                error=f"{number}: {stopped.error or 'no verdict'}",
+                prompt_sha256=prompt_sha256,
+                details={REVIEW_CALLS_DETAIL: review_calls},
+                codex_fallback_kill=stopped.codex_fallback_kill,
+            )
+
+        whole = stopped is None and calls_made == len(prompts)
+        backend, model = identities.pop() if len(identities) == 1 else (None, None)
+        review_evidence["reviewer_backend"] = backend
+        review_evidence["reviewer_model"] = model
+        review_evidence[EVIDENCE_EXPLICIT_PASSED] = whole and every_call_explicit
+        review_evidence["rulespec_complete"] = whole
+        review_evidence["test_complete"] = whole
+        review_evidence["source_complete"] = whole
+        review_evidence["coverage"] = review_coverage_evidence(
+            plan.rulespec,
+            plan.test,
+            plan.source,
+            calls_planned=len(prompts),
+            calls_made=calls_made,
+        )
+        return ValidationResult(
+            validator_name=GENERALIST_REVIEWER_NAME,
+            passed=whole,
+            score=min(float(result.score) for result in results),
+            issues=issues,
+            duration_ms=duration,
+            raw_output="\n".join(result.raw_output or "" for result in results),
+            prompt_sha256=prompt_sha256,
+            details={
+                "review_evidence": review_evidence,
+                REVIEW_CALLS_DETAIL: review_calls,
+            },
+        )
 
     def _required_policyengine_runtime(self) -> PolicyEngineRuntime:
         """Return the one admitted runtime bound to this canonical RuleSpec root."""
@@ -47387,3 +50108,171 @@ annual = sim.calculate('{pe_var}', int('{year}'))
 val = float(annual[0]) / {scale}
 print(f'RESULT:{{val}}')
 """
+
+
+def run_generalist_review(
+    rulespec_file: Path, *, review_source: ReviewSource, cwd: Path
+) -> ValidationResult:
+    """Run the generalist reviewer on one candidate file, outside an eval.
+
+    The reviewer reads ``rulespec_file`` and the companion test beside it,
+    and judges them against ``review_source``. ``cwd`` is the directory the
+    reviewer CLI starts in. The call uses no other state of a pipeline, so
+    no engine, corpus or oracle is set up for it.
+    """
+
+    pipeline = object.__new__(ValidatorPipeline)
+    pipeline.policy_repo_path = cwd
+    return pipeline._run_reviewer(
+        GENERALIST_REVIEWER_NAME,
+        rulespec_file,
+        None,
+        review_context=review_source.single_call_context(),
+        review_source=review_source,
+    )
+
+
+# The stand-in compile result of a static CI run. It is the same text for
+# every module, so it never differs between two runs that are compared.
+_STATIC_CI_NO_ENGINE: Final = (
+    "static CI findings: the rules engine does not run in this comparison"
+)
+
+
+class _StaticCiPipeline(ValidatorPipeline):
+    """The CI stage with the rules engine left out.
+
+    ``_run_rulespec_ci_impl`` stays the one list of CI checks: this class only
+    replaces the compile call with a fixed refusal and takes no execution
+    snapshot. With no compiled artifact the companion tests are not executed;
+    the static checks of the companion cases, which ``validate`` runs before
+    it executes them, run here on the cases as written. Every check of the
+    stage that reads the module, its source text, its proofs or its imports
+    runs as it does in ``validate``.
+    """
+
+    def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        return self._run_rulespec_ci_impl(rules_file)
+
+    def _compile_rulespec_to_artifact(
+        self,
+        rules_file: Path,
+        output_path: Path,
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+        return subprocess.CompletedProcess([], 1, "", _STATIC_CI_NO_ENGINE), None
+
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        # These checks read the module and its source text beside the cases
+        # (exception coverage, zero branches, derived outputs), so one primary
+        # can change their result. No case is executed: with no artifact the
+        # input-assignment check takes its conservative static form.
+        return self._companion_test_payload_issues(
+            content,
+            payload,
+            rules_file=rules_file,
+            strict_layout_checks=strict_layout_checks,
+        )
+
+
+def static_ci_findings(
+    rules_file: Path,
+    *,
+    policy_repo_path: Path,
+    local_corpus_release: LocalCorpusRelease,
+    rulespec_dependency_roots: Iterable[Path] = (),
+) -> list[dict[str, Any]]:
+    """Every finding of the CI stage that needs no rules engine.
+
+    Returns one record for each blocking issue, advisory issue and report-mode
+    record, in the order the stage gives them: ``mode`` (``blocking``,
+    ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
+    for an untyped issue), ``subject`` and ``expected`` (the typed fields that
+    a fingerprint is made of) and ``message``. The static checks of the
+    companion cases are in the list. The compile finding and the findings of
+    executed companion tests are not: this function
+    runs no engine, no oracle and no model.
+
+    An error of the stage is raised, never turned into a finding, so a caller
+    that compares two runs cannot take a failed run for a clean one.
+    """
+
+    if not isinstance(local_corpus_release, LocalCorpusRelease):
+        raise CorpusResolutionError(
+            "static CI findings require a bound LocalCorpusRelease"
+        )
+    pipeline = _StaticCiPipeline(
+        policy_repo_path=policy_repo_path,
+        axiom_rules_path=policy_repo_path,
+        local_corpus_release=local_corpus_release,
+        enable_oracles=False,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+    )
+    with _rulespec_resolution_cache_scope():
+        result = pipeline._run_ci(rules_file)
+    stand_in = [
+        issue
+        for issue in result.issues
+        if getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_FAILED.id
+        and _STATIC_CI_NO_ENGINE in str(issue)
+    ]
+    if len(stand_in) != 1:
+        # The stage stopped before its checks (path or YAML preflight) or the
+        # compile call was not the stand-in: there is no complete list.
+        raise RuntimeError(
+            "static CI stage did not run its checks: "
+            + (str(result.issues[0]) if result.issues else "no compile stand-in")
+        )
+    findings: list[dict[str, Any]] = []
+
+    def add(mode: str, issue: Any) -> None:
+        typed = isinstance(issue, ValidationIssue)
+        findings.append(
+            {
+                "mode": mode,
+                "check": issue.check if typed else None,
+                "subject": issue.subject.to_dict() if typed else {},
+                "expected": issue.expected if typed else None,
+                "message": str(issue),
+            }
+        )
+
+    for issue in result.issues:
+        if issue is not stand_in[0]:
+            add("blocking", issue)
+    for issue in getattr(result, "advisory_issues", None) or ():
+        add("advisory", issue)
+    for name in ("source_statement_report", "importer_interface_report"):
+        for record in result.details.get(name) or ():
+            if not isinstance(record, dict):
+                record = {"message": json.dumps(record, sort_keys=True, default=str)}
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": record.get("check"),
+                    "subject": dict(record.get("subject") or {}),
+                    "expected": record.get("expected"),
+                    "message": str(record.get("message"))
+                    + str(record.get("message_sha256") or ""),
+                }
+            )
+    for name in ("source_statement_report_truncated", "source_statement_report_error"):
+        value = result.details.get(name)
+        if value:
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": None,
+                    "subject": {},
+                    "expected": None,
+                    "message": f"{name}: "
+                    + json.dumps(value, sort_keys=True, default=str),
+                }
+            )
+    return findings
