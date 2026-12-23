@@ -879,7 +879,7 @@ the formula uses. No other check reads the number.
 What stays refused: `len(<relation>)`, because it counts all rows, and a file
 that drops the law's test for a row would look the same; a count inside a longer
 formula; a cap or a floor around the product; and a later formula that uses its
-result.
+result. A test case with `tables` closes the record for the whole file.
 
 What the check can't judge: whether the row rule is the test that the law gives,
 and whether another factor is the right amount. The same is true when the number
