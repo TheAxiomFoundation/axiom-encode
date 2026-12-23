@@ -32481,7 +32481,9 @@ def _companion_test_issues(
         source_binding_detail = _unbound_formula_binding_feedback(
             unbound_diagnostic,
             corpus_citation_path=corpus_citation_path,
-        ) + formula_references.hint(branch, formula_branches, corpus_citation_path)
+        ) + formula_references.hint(
+            branch, formula_branches, source_text, corpus_citation_path
+        )
         if branch.schedule:
             words = brackets.proof_text(source_text, branch.schedule)
             source_binding_detail += (
@@ -35318,6 +35320,7 @@ def _unwitnessed_formula_branches(
         rules=principal_rules,
         environment=formula_environment,
         extract_numeric_occurrences=extract_numeric_occurrences,
+        source_text=source_text,
         citation_path=corpus_citation_path,
     ):
         del candidate_witnesses[branch]

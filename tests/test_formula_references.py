@@ -463,6 +463,32 @@ def test_a_changed_or_own_computation_stays_demanded(item):
     assert LIST_CLAUSE in draft(section(item=item))
 
 
+PERSON = PERSONS.partition(";")[0]
+
+
+@pytest.mark.parametrize(
+    "rest, demanded",
+    [
+        (PERSON + "; or\nii\ntheir partner, spouse, or de facto partner", False),
+        (PERSON + "; or\nii\nthe person; or\niii\nthe person and partner", False),
+        (PERSON + "; or\nii\nthe person and their partner, less $500", True),
+        (PERSON + "; or\nii\nthe person, treating losses as zero", True),
+        (PERSON + "; or\nii\nthe person; or\niii\nthe person, if in debt", True),
+        (PERSON + "; but losses count as zero", True),
+        ("; but losses count as zero", True),
+        (": provided that losses count as zero", True),
+    ],
+)
+def test_the_rest_of_the_item_is_read_too(rest, demanded):
+    text = section(item=ITEM + rest)
+    printed, listed = (
+        re.search(pattern, text, re.DOTALL)[0]
+        for pattern in (r"The formula is.*?52\.", r"In the formula,.*?KE 3")
+    )
+    rules = {"formula_amount": (amount(), [printed, listed]), "kite_credit": CREDIT}
+    assert (LIST_CLAUSE in found(rules, text=text)) == demanded
+
+
 @pytest.mark.parametrize(
     "gifts",
     [
@@ -505,7 +531,7 @@ def test_a_bare_reference_is_no_formula():
         sc.SourceStructureBranch((), "formula-clause", "", part, 0, 0)
         for part in text.splitlines()[2::3]
     )
-    assert fr.hint(first, (first, second), NZ) == ""
+    assert fr.hint(first, (first, second), text, NZ) == ""
 
 
 def test_an_input_for_a_longer_item_does_not_count():
@@ -615,4 +641,7 @@ def test_long_texts_are_read_quickly():
     start = time.perf_counter()
     for words in ("net kite income is the ", "a: b c is the net kite income, for the "):
         assert fr.references(words * 5000, NZ) == ()
+    assert (
+        fr._REST_OF_ITEM.match("; or\nii\n" + "the person and " * 5000 + "- ") is None
+    )
     assert time.perf_counter() - start < 2

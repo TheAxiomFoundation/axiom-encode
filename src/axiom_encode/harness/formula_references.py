@@ -9,6 +9,8 @@ that rule shows the formula, and its result follows every amount that the formul
 names, the item as an outside amount and the numbers that the list prints.
 """
 
+import functools
+import itertools
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple
@@ -45,6 +47,14 @@ _REFERENCE = re.compile(
     rf"{_FOR}(?:(?=\s*[:;.]?\s*(?:\n|\([0-9A-Za-z]{{1,4}}\)|\Z))"
     rf"|\s*,?\s*\bof\s*—\s*[a-z]{{1,4}}\n(?:an?|the)\s+{_NOUNS}\s*[;.]?\s*\Z)",
     re.MULTILINE,
+)
+# A clause ends at a semicolon, and the item can go on: "of— i the person; or ii
+# the person and their partner:". Only more persons may follow, or a new item.
+_PERSONS = rf"(?:(?:an?|and|or|the|their|{_NOUN}),?(?:\s+|(?=[;:.]|\Z)))+"
+_REST_OF_ITEM = re.compile(
+    rf"(?:\s*(?:and|or)?\s*[a-z]{{1,4}}\n{_PERSONS};?)*\s*"
+    r"(?:[.:]|\Z|(?:and\s+|or\s+)?(?:[0-9A-Za-z]{1,4}\n|\([0-9A-Za-z]{1,4}\))[ \t]*"
+    r"[^\n—:;()]{2,80}?\s(?:is|means)\b)"
 )
 _FILLERS = frozenset("a an and for in of on or s the to".split())
 # A little more or less of an amount. A result in whole dollars needs the second.
@@ -124,7 +134,7 @@ def references(text: str, citation_path: str) -> tuple[Reference, ...]:
 
 
 def _explained_formula(
-    clause: Any, clauses: Iterable[Any], citation_path: str
+    clause: Any, clauses: Iterable[Any], source_text: str, citation_path: str
 ) -> tuple[tuple[Reference, ...], Any]:
     """The items that a list takes from elsewhere, and the formula naming them.
 
@@ -132,6 +142,10 @@ def _explained_formula(
     and names every such item.
     """
     items = references(clause.text, citation_path)
+    if clause.text[-1:] in (";", ":") and not _REST_OF_ITEM.match(
+        source_text, clause.end
+    ):
+        items = ()
     names = [r"\b" + r"\s+".join(map(re.escape, i.item.split())) + r"\b" for i in items]
     formulas = [
         other
@@ -235,21 +249,6 @@ def _meets(
         if name in read
     }
 
-    def followed(amounts: dict[str, float], trial: dict[str, float]) -> set[str]:
-        def result(name: str, change: float) -> Any:
-            held = trial | {name: amounts[name] + change}
-            return replay(rule_name, rules, case, environment, held)
-
-        return {
-            name
-            for name in amounts
-            for now in [result(name, 0)]
-            if any(
-                moves(now, result(name, step)) and moves(now, result(name, -step))
-                for step in _STEPS
-            )
-        }
-
     def can_be(item: Reference, name: str) -> bool:
         return item.is_named_by(name) and all(
             _is_section(item.section, path) for path in imports.get(name, ())
@@ -257,18 +256,34 @@ def _meets(
 
     for trial in _trials(sorted(imports.keys() - given.keys())):
         outside = given | trial
-        names = followed(constants | outside, trial)
+        amounts = constants | outside
+
+        @functools.cache
+        def follows(name: str) -> bool:
+            def result(change: float) -> Any:
+                held = trial | {name: amounts[name] + change}
+                return replay(rule_name, rules, case, environment, held)
+
+            now = result(0)
+            return any(
+                moves(now, result(step)) and moves(now, result(-step))
+                for step in _STEPS
+            )
+
+        # A replay costs time, so the conditions that need the fewest come first.
         own_amounts = {
-            item: {name for name in names & outside.keys() if can_be(item, name)}
+            item: {name for name in outside if can_be(item, name) and follows(name)}
             for item in demand.items
         }
-        listed = {name for name in constants if constants[name] in demand.listed}
-        fixed = {name for name in constants if constants[name] in demand.printed}
+        named = (name for name in amounts if constants.get(name) not in demand.printed)
         if (
             not sc._unmatched_evidence_obligations(own_amounts)
-            and {constants[name] for name in listed}
-            == {constants[name] for name in listed & names}
-            and len(names - fixed) >= demand.operands
+            and all(
+                any(follows(name) for name in constants if constants[name] == number)
+                for number in demand.listed & set(constants.values())
+            )
+            and len(list(itertools.islice(filter(follows, named), demand.operands)))
+            == demand.operands
         ):
             return True
     return False
@@ -282,6 +297,7 @@ def shown(
     rules: Mapping[str, dict],
     environment: dict[str, Any],
     extract_numeric_occurrences: Callable[[str], Iterable[Any]],
+    source_text: str,
     citation_path: str,
 ) -> Iterator[Any]:
     """The clauses that need no evidence of their own.
@@ -291,7 +307,7 @@ def shown(
     clause, as for any other formula.
     """
     for clause, bound in clauses.items():
-        items, formula = _explained_formula(clause, clauses, citation_path)
+        items, formula = _explained_formula(clause, clauses, source_text, citation_path)
         if not bound or formula is None:
             continue
         listed, printed = (
@@ -309,9 +325,11 @@ def shown(
             yield clause
 
 
-def hint(clause: Any, clauses: Iterable[Any], citation_path: str) -> str:
+def hint(
+    clause: Any, clauses: Iterable[Any], source_text: str, citation_path: str
+) -> str:
     """What else meets the demand of a list with such an item."""
-    items, formula = _explained_formula(clause, clauses, citation_path)
+    items, formula = _explained_formula(clause, clauses, source_text, citation_path)
     if formula is None:
         return ""
     names = " and ".join(f"`{i.item}` from section {i.section}" for i in items)
