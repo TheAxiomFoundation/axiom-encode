@@ -6,7 +6,7 @@ import yaml
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from tests.test_nz_label_operands import NZ as KITES
-from tests.test_nz_label_operands import findings, marks_of
+from tests.test_nz_label_operands import analyse, findings, marks_of
 
 MODULE = """\
 format: rulespec/v1
@@ -241,14 +241,36 @@ def test_encoder_pipeline(tmp_path, real_engine):
     assert result.all_passed, result.results
 
 
-# Everything below is made up.
+def test_encoder_clause_requires_a_floor():
+    module = yaml.safe_load(MODULE)["module"]
+    text = module["summary"]
+    path = module["source_verification"]["corpus_citation_path"]
+    product = "(total_income - 160) * 0.35"
+    assert not matches(text, product, path=path)
+    assert matches(text, f"max(0, {product})", path=path)
+    assert matches(text, "max(0, total_income - 160) * 0.35", path=path)
+
+
+# The provisions and modules below are made up.
 NZ = "nz/statute/kites/definition/income-test-3"
 RATE = "Income Test 3 means the levy is reduced by 70 cents for every $1 of income that is more than $160"
-GOOD = "(income - 160) * 0.70"
+BARE = "(income - 160) * 0.70"
+GOOD = "max(0, income - 160) * 0.70"
 REFERENCE = " under clause 1 of Part 2 of Schedule 1."
 
 
-def matches(text, formula, *, marks=None, path=NZ, cue="", selectors=()):
+def matches(
+    text,
+    formula,
+    *,
+    marks=None,
+    path=NZ,
+    cue="",
+    selectors=(),
+    choice=0,
+    environment=None,
+    clean=True,
+):
     branch = sc.SourceStructureBranch(
         (),
         "formula-clause",
@@ -258,16 +280,19 @@ def matches(text, formula, *, marks=None, path=NZ, cue="", selectors=()):
         len(cue) + len(text),
         computation_chapeaux=((0, len(cue), cue),) if cue else (),
         publisher_spans=marks,
-        rules_without_stray_numbers=frozenset({"levy"}),
+        rules_without_stray_numbers=frozenset({"levy"}) if clean else frozenset(),
     )
-    trace = (sc._FormulaTraceStep("if", selectors, 0),) if selectors else ()
-    execution = sc._FormulaExecution(trace, formula, None, False, {})
+    trace = (sc._FormulaTraceStep("if", selectors, choice),) if selectors else ()
+    execution = sc._FormulaExecution(trace, formula, None, False, environment or {})
     return any(
         sc._formula_execution_matches_source_branch(
             execution,
             reading,
             source_operation_kinds=operations,
-            interval=None,
+            interval=sc._formula_branch_interval(
+                branch,
+                extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
+            ),
             formula_environment={},
             source_text=cue + text,
             corpus_citation_path=path,
@@ -277,9 +302,12 @@ def matches(text, formula, *, marks=None, path=NZ, cue="", selectors=()):
         for reading, operations in sc._formula_clause_readings(
             branch,
             allow_verified_operations=True,
+            path=path,
+            trace=trace,
+            extract=vp.extract_typed_numeric_inventory_occurrences_from_text,
             rule_name="levy",
             formula=formula,
-            environment={},
+            environment=environment or {},
         )
     )
 
@@ -304,7 +332,7 @@ def test_rate_times_excess(suffix):
     ],
 )
 def test_wrong_reduction(suffix, wrong):
-    assert not matches(RATE + suffix, wrong)
+    assert not matches(RATE + suffix, wrong, selectors=("income > 160",))
 
 
 @pytest.mark.parametrize("unit", ["2", "100", "1.50", "1,000"])
@@ -321,14 +349,14 @@ def test_missing_divisor(unit):
     ],
 )
 def test_amount_after_label(prefix):
-    text = prefix + " above $160."
+    text = prefix + " with a fee of $160."
     assert matches(text, "income - 160")
     assert not matches(text, "income - 50")
 
 
 @pytest.mark.parametrize("amount", [1, 3])
 def test_same_number_as_amount(amount):
-    assert not matches(RATE + f" plus ${amount}.", GOOD)
+    assert not matches(RATE + f" and a fee of ${amount}.", GOOD)
 
 
 def test_publisher_quarter_and_cap():
@@ -379,7 +407,7 @@ def test_only_the_name_is_exempt():
 
 
 def test_another_dollar_cannot_supply_the_unit():
-    assert not matches(RATE.replace("$160", "$1"), "(income - 1) * 0.70")
+    assert not matches(RATE.replace("$160", "$1"), GOOD.replace("160", "1"))
 
 
 def test_threshold_must_be_subtracted():
@@ -441,3 +469,196 @@ def test_made_up_levy_modules_need_the_mark_and_the_arithmetic():
         "max(income * 0.25, 260.72)",
         [({"income": 400}, 260.72), ({"income": 2000}, 500)],
     ) == ({"formula"}, {"formula"})
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        GOOD,
+        "0.70 * max(income - 160, 0)",
+        "max(0, (income - 160) * 0.70)",
+        "max(0.70 * (income - 160), 0)",
+    ],
+)
+def test_zero_floor(formula):
+    assert matches(RATE, formula)
+
+
+@pytest.mark.parametrize(
+    "selectors,choice",
+    [
+        ((), 0),
+        (("savings > 160",), 0),
+        (("income > 150",), 0),
+        (("income > 160",), 1),
+        (("income < 160",), 0),
+        (("income != 160",), 0),
+    ],
+)
+def test_unguarded_product(selectors, choice):
+    assert not matches(RATE, BARE, selectors=selectors, choice=choice)
+
+
+def test_reached_floor():
+    assert matches(RATE, BARE, selectors=("income > 160",))
+    assert matches(RATE, "0.70 * (income - 160)", selectors=("160 < income",))
+
+
+CITED = "Under clause 1 of Part 2 of Schedule 1, the levy is found by "
+SIGN = "Under section MK 2, the levy is full levy × weeks flown ÷ 52."
+
+
+@pytest.mark.parametrize(
+    "text,formula",
+    [
+        (SIGN, "full_levy * weeks_flown * 52"),
+        (CITED + "dividing the full levy by 52.", "full_levy * 52"),
+        (CITED + "dividing the full levy by 52.", "52 / full_levy"),
+        (CITED + "reducing the full levy by 40.", "full_levy + 40"),
+    ],
+)
+def test_unmarked_operation(text, formula):
+    assert not matches(text, formula)
+
+
+def test_stray_two():
+    assert not matches(
+        SIGN.replace("MK 2", "MK 3"), "full_levy * weeks_flown / 52 * 2", clean=False
+    )
+
+
+@pytest.mark.parametrize("formula", [BARE, GOOD])
+@pytest.mark.parametrize(
+    "text",
+    [
+        RATE + ", multiplied by the number of children.",
+        RATE + " minus the family credit.",
+        RATE.replace("that is", "if the savings are"),
+    ],
+)
+def test_incomplete_reduction(text, formula):
+    assert not matches(text, formula)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " multiplied by the share of the year",
+        " minus the family credit",
+        " above $1,000",
+    ],
+)
+def test_incomplete_quarter(tail):
+    text = "2\nThe levy is equal to quarter of the income" + tail + "."
+    assert not matches(
+        text,
+        "income * 0.25",
+        marks=marks_of(text),
+        path=KITES,
+        selectors=("income > 1000",) if "$" in tail else (),
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [" and 70 cents for every $1 of income", " and income that is more than $160"],
+)
+def test_ambiguous_rate_or_threshold(extra):
+    assert sc._nz_rate_and_threshold(RATE + extra) is None
+    assert not matches(RATE + extra, GOOD)
+
+
+def test_quarter_requires_variable_and_single_cap():
+    text = "2\nThe levy is equal to quarter of the income up to a maximum amount of $260.72."
+    marks = marks_of(text)
+    assert not matches(
+        text, "min(income * 0.25, 260.72, credit)", marks=marks, path=KITES
+    )
+    assert not matches(
+        text,
+        "min(income * 0.25, 260.72)",
+        marks=marks,
+        path=KITES,
+        environment={"income": 400},
+    )
+
+
+def test_programme_year_remains_an_operand():
+    assert not matches(
+        "The levy is $160 under the Flying Kites Programme 2024.", "income - 160"
+    )
+
+
+def test_closed_citation_without_a_subsection():
+    formula = "full_levy * weeks_flown / 52"
+    assert matches(SIGN, formula)
+    marks = marks_of(SIGN, "section MK 2")
+    assert matches(SIGN, formula, marks=marks, path=KITES)
+    assert not matches(SIGN, formula, marks=marks, path=KITES, clean=False)
+
+
+def test_open_citation_keeps_its_number():
+    assert not matches("Under section KF 12 the levy is $160.", "income - 160")
+
+
+def test_unmarked_citation_in_analysis():
+    body = (
+        "Under section MK 3, the kite levy is calculated using the formula—\n"
+        "full levy × weeks flown ÷ 52."
+    )
+    inputs = {"full_levy": 104, "weeks_flown": 26}
+    formula = "full_levy * weeks_flown / 52"
+    assert analyse(body, formula, [(inputs, 52)], None, {}) == set()
+    assert analyse(body, formula + " * 2", [(inputs, 104)], None, {}) == {"formula"}
+
+
+def test_publisher_offsets_are_not_textual_citations():
+    marks = marks_of(SIGN, "section MK 2")
+    branch = sc.SourceStructureBranch(
+        (), "formula-clause", "levy", SIGN, 0, len(SIGN), publisher_spans=marks
+    )
+    assert not sc._nz_unmarked_labels(branch, KITES)
+    cue = "Under section MK 2,"
+    shortened = sc.SourceStructureBranch(
+        (),
+        "formula-clause",
+        "levy",
+        "the levy is $160.",
+        40,
+        57,
+        computation_chapeaux=((0, 40, cue),),
+    )
+    assert not sc._nz_unmarked_labels(shortened, KITES)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "max(1, income - 160) * 0.70",
+        "max(0, income - 160, credit) * 0.70",
+        "min(0, income - 160) * 0.70",
+    ],
+)
+def test_invalid_floor(formula):
+    assert not matches(RATE, formula)
+
+
+def test_no_other_amount_or_verb():
+    assert not matches(RATE + " and a fee of $160.", GOOD)
+    assert not matches(RATE + " and reducing the result by the credit.", GOOD)
+    assert not matches(RATE + " and a fee of one dollar.", GOOD)
+    assert not matches(
+        RATE.replace("income that", "income if the savings balance is the amount that"),
+        GOOD,
+    )
+
+
+def test_uncapped_quarter():
+    text = "2\nThe levy is equal to quarter of the income."
+    assert matches(text, "income * 0.25", marks=marks_of(text), path=KITES)
+
+
+def test_reduction_without_a_label():
+    text = RATE.removeprefix("Income Test 3 means ")
+    assert matches(text, GOOD)
+    assert not matches(text, BARE)
