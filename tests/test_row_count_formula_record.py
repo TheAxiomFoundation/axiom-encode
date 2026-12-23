@@ -717,6 +717,9 @@ def test_a_clause_without_a_full_stop_is_not_read():
     """The clause of "... ÷ 365 (a) reduced by the offset" ends before the list."""
     assert is_product(f"The share is ({PRODUCT}.)", PLAIN)
     assert not is_product(f"The share is {PRODUCT}", PLAIN)
+    ends_with_a_word = "The share is yearly amount ÷ 365 × counted days"
+    assert is_product(f"{ends_with_a_word}.", PLAIN)
+    assert not is_product(ends_with_a_word, PLAIN)
 
 
 @pytest.mark.parametrize(
