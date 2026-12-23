@@ -1,6 +1,7 @@
 """Exact source readings and their replacement case obligations."""
 
 import json
+import re
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -22,7 +23,9 @@ EXTRA = {
     "hypothetical": "",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
+    "fixed_by_law": "fixed_by",
 }
+PRINTED = r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 
 
 def require(ok):
@@ -45,6 +48,18 @@ def words(groups):
         require(isinstance(group, list) and len(group) >= 2)
         for word in group:
             require(isinstance(word, str) and word.isascii() and word.isalnum())
+
+
+def result_span(row):
+    """Where the source prints the amount that an entry names as the result."""
+    result = row["fixed_by"]["result"]
+    found = [m.span() for m in re.finditer(PRINTED, row["text"]) if m.group() == result]
+    require(len(found) == 1 and printed_amount(row) > 0)
+    return tuple(row["physical_start"] + place for place in found[0])
+
+
+def printed_amount(row):
+    return Decimal(re.sub(r"[$,]", "", row["fixed_by"]["result"]))
 
 
 def parse(raw):
@@ -108,13 +123,14 @@ def parse(raw):
             )
             if pair["consequences"] != []:
                 words(pair["consequences"])
-        if extra == "replaced_by":
+        if extra in ("replaced_by", "fixed_by"):
             law = row[extra]
+            result = {"result"} if extra == "fixed_by" else set()
             require(
                 isinstance(law, dict)
-                and set(law) == {"citation_path", "excerpt", "from", "to"}
+                and set(law) == {"citation_path", "excerpt", "from", "to"} | result
             )
-            for field in ("citation_path", "excerpt"):
+            for field in ("citation_path", "excerpt", *result):
                 registry._literal(law[field], field)
                 require(law[field].strip())
             for day in [law["from"]] + ([] if law["to"] is None else [law["to"]]):
@@ -123,6 +139,8 @@ def parse(raw):
                     and date.fromisoformat(day).isoformat() == day
                     and day >= law["from"]
                 )
+            if result:
+                result_span(row)
     return tuple(entries.values())
 
 
@@ -193,7 +211,11 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
+        [
+            span(r)
+            for r in rows
+            if r["reading"] in ("hypothetical", "joint_condition", "fixed_by_law")
+        ],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -244,6 +266,16 @@ def moves(before, after):
     return a is None or b is None or abs(a - b) > Decimal("1e-9")
 
 
+def quotes(rule, version):
+    """The sources that the formula proof of one version quotes."""
+    proof = rule.get("metadata", {}).get("proof", rule.get("proof", {}))
+    return [
+        a.get("source", {})
+        for a in proof.get("atoms", [])
+        if a.get("path") == f"versions[{version}].formula"
+    ]
+
+
 def replacement(law, rules, cases):
     from . import source_completeness as sc
 
@@ -262,13 +294,9 @@ def replacement(law, rules, cases):
             ):
                 return False
             if not any(
-                a.get("path") == f"versions[{i}].formula"
-                and a.get("source", {}).get("corpus_citation_path")
-                == law["citation_path"]
-                and law["excerpt"] in a.get("source", {}).get("excerpt", "")
-                for a in rule.get("metadata", {})
-                .get("proof", rule.get("proof", {}))
-                .get("atoms", [])
+                source.get("corpus_citation_path") == law["citation_path"]
+                and law["excerpt"] in source.get("excerpt", "")
+                for source in quotes(rule, i)
             ):
                 return False
         if any(
@@ -278,6 +306,79 @@ def replacement(law, rules, cases):
         ):
             return False
     return True
+
+
+def stated_amounts(row, text, payload):
+    """Parameters that hold, in every version, the amount that an entry points to.
+
+    Each version quotes the source where it prints that amount, and quotes the law
+    that fixes the fact, inside its dates.
+    """
+    start, end = result_span(row)
+
+    def prints(source):
+        excerpt = r"\s+".join(map(re.escape, source.get("excerpt", "").split()))
+        return source.get("corpus_citation_path") == row["citation_path"] and any(
+            m.start() <= start and end <= m.end() for m in re.finditer(excerpt, text)
+        )
+
+    return {
+        rule["name"]: rule
+        for rule in payload["rules"]
+        if rule.get("kind") == "parameter"
+        and rule.get("versions")
+        and all(
+            re.fullmatch(r"\d+(?:\.\d+)?", str(v.get("formula")).strip())
+            and Decimal(str(v["formula"]).strip()) == printed_amount(row)
+            and any(map(prints, quotes(rule, i)))
+            for i, v in enumerate(rule["versions"])
+        )
+        and replacement(row["fixed_by"], {rule["name"]: rule}, [])
+    }
+
+
+def uses(name, rules):
+    """Every name in a rule's formulas, and in those of the rules it reads."""
+    todo, found = {name}, set()
+    while todo:
+        read = {
+            n
+            for v in rules[todo.pop()]["versions"]
+            for n in re.findall(r"[^\W\d]\w*", str(v.get("formula")))
+        }
+        todo |= (read & rules.keys()) - found
+        found |= read
+    return found
+
+
+def rests_on(amounts, name, rules, evidence, env, held):
+    """Whether, in each version, a case's result moves with the stated amount.
+
+    Half the amount and twice the amount must both move it. A limit that doesn't
+    bind in the case moves it one way at most.
+    """
+    from . import source_completeness as sc
+
+    amount = next(iter(amounts.values()))["versions"][0]["formula"]
+    proven = {
+        sc._selected_rule_formula_version_index(rules[name], case)
+        for case, _asserted, _reads, values in evidence
+        if all(
+            moves(
+                values[name],
+                replay(
+                    name,
+                    rules,
+                    case,
+                    env,
+                    {m: values[m] for m in held & values.keys()}
+                    | dict.fromkeys(amounts, float(amount) * share),
+                ),
+            )
+            for share in (0.5, 2)
+        )
+    }
+    return proven >= set(range(len(rules[name]["versions"])))
 
 
 def witness(
@@ -290,11 +391,26 @@ def witness(
     elsewhere=frozenset(),
     totals=frozenset(),
     unplaced=frozenset(),
+    amounts=None,
 ):
     from . import source_completeness as sc
 
-    if "replaced_by" in row and not replacement(row["replaced_by"], owners, cases):
+    law = row.get("replaced_by") or row.get("fixed_by")
+    if law and not replacement(law, owners, cases):
         return False
+    if amounts is not None:
+        # The law fixes the fact, so no covering rule reads it, nor the amount that
+        # another fact would give. Each one for an amount rests on the stated one.
+        kinds = {rule["dtype"] for rule in amounts.values()}
+        if any(
+            fits(n, row["operand_words"])
+            for name in owners
+            for n in uses(name, rules) - amounts.keys() - owners.keys()
+        ):
+            return False
+        owners = {n: rule for n, rule in owners.items() if rule["dtype"] in kinds}
+        if not owners:
+            return False
     for name in owners:
         evidence = []
         held = set(elsewhere)
@@ -338,6 +454,10 @@ def witness(
                     held |= read & unplaced
                 todo.update((reads & values.keys()) - seen)
             evidence.append((c, asserted, reads, values))
+        if amounts is not None:
+            if not rests_on(amounts, name, rules, evidence, env, held):
+                return False
+            continue
         for (a, x, ra, va), (b, y, rb, vb) in combinations(evidence, 2):
             left = sc._case_input_formula_environment(a)
             right = sc._case_input_formula_environment(b)
@@ -395,7 +515,7 @@ def witness(
                     for on, (case, values, _) in enumerate(sides)
                 ):
                     return True
-    return False
+    return amounts is not None
 
 
 def with_exports(sc, rules, bindings, inputs):
@@ -492,6 +612,7 @@ def evaluate(
                 - set(owners),
                 totals,
                 unplaced,
+                stated_amounts(row, text, payload) if "fixed_by" in row else None,
             ):
                 accepted.append(row)
                 continue
@@ -523,17 +644,29 @@ def explain(issues, failures):
 
     for _cite, row in failures:
         words = " or ".join(" ".join(g) for g in row["operand_words"])
-        quote = (
-            f" and quote {row['replaced_by']['citation_path']} in every rule that"
-            " covers these words"
-            if "replaced_by" in row
-            else ""
-        )
-        hint = (
-            f" For `{row['text']}`, show different results in two same-period"
-            f" cases changing a read operand matching {words}, through rules that"
-            f" cite these words{quote}."
-        )
+        if "fixed_by" in row:
+            law = row["fixed_by"]
+            hint = (
+                f" For `{row['text']}`, a law fixes the fact, so no pair can show it."
+                f" Hold {law['result']} in a parameter that quotes these words. Quote"
+                f" {law['citation_path']} in that parameter and in every rule that"
+                f" cites these words. Keep their versions and cases within"
+                f" {law['from']} to {law['to'] or 'any later date'}. For each"
+                f" version of such a rule for an amount, show a case whose result"
+                f" changes with {law['result']}. Read no value matching {words} there."
+            )
+        else:
+            quote = (
+                f" and quote {row['replaced_by']['citation_path']} in every rule that"
+                " covers these words"
+                if "replaced_by" in row
+                else ""
+            )
+            hint = (
+                f" For `{row['text']}`, show different results in two same-period"
+                f" cases changing a read operand matching {words}, through rules that"
+                f" cite these words{quote}."
+            )
         checks = (
             (
                 sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id,

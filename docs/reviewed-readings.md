@@ -49,10 +49,32 @@ rules that cite the unit. One covering rule is enough.
   It doesn't examine whether the changed inputs agree with each other, or what
   the output should be without the facts: a module that only adds the fact, and
   never tests it, passes.
+* `fixed_by_law` replaces the condition pair where a law fixes the condition for
+  every year that a module covers, so that no such pair can exist. The phrase
+  must hold the condition, a heading above it that has a condition word, and the
+  printed result. Add `fixed_by` with `citation_path`, `excerpt`, `from` and `to`
+  as above, and `result`: an amount above zero, as the phrase prints it, such as
+  `$4,150`. Here `operand_words` name the fixed fact and the amount that the
+  clause sets aside. Three demands take the place of the pair:
+  * Every version of a rule that covers the phrase starts and ends inside the
+    dates and quotes the fixing law in a formula proof. The periods of its
+    assertions fit too. A version needs an end only if `to` has a date.
+  * A parameter holds the printed amount in each of its versions. It quotes the
+    words that print the amount, and the fixing law, and fits the dates.
+  * Each version of a covering rule with the parameter's `dtype` has a case whose
+    output changes both when that amount is halved and when it is doubled. At
+    least one rule covers the phrase with that `dtype`. No covering rule reads a
+    name that matches `operand_words`, directly or through local rules, except
+    that parameter and other covering rules.
 
-The operand must do its work in the clause that names it. In all four readings,
+  It doesn't examine whether the law fixes the fact for everyone and every year
+  between the dates, whether the printed amount is still the law, or whom a rule
+  gives it to. A rule that reads the fact under a name that `operand_words` don't
+  match can use the amount the wrong way round, and passes.
+
+The operand must do its work in the clause that names it. In all five readings,
 a rule that cites another clause, and nothing in this one, keeps its value while
-the operand or the facts are put back. A total cites both clauses. A rule that it
+the operand, the facts or the stated amount are put back. A total cites both clauses. A rule that it
 reads and that cites neither keeps its value too. So a total can't pass because the
 rule for a different item reads the operand. A helper of this clause that cites only
 another clause, or that cites neither and is read by the total itself, is held as

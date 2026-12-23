@@ -52071,23 +52071,164 @@ def _source_exception_effect_requirement(text: str) -> str:
     return requirement
 
 
+_ZERO_PARENTHESIS = r"\((?:[^()]|\([^()]*\))*\)"
+_ZERO_WORDS = rf"(?:[^,.;:()—–]|{_ZERO_PARENTHESIS})*?"
+# "As if" and "in which case" lead to a result. So can "where" or a relative
+# clause after a comma.
+_ZERO_CONDITION_CUE = re.compile(
+    r"\b(?:(?<!\bas )if|when|whenever|whether|unless|(?:so|as) long as|"
+    r"(?<!, )where|"
+    r"(?P<relative>(?<!, )(?:whose|(?:in|on|for|to) (?:which|whom)"
+    r"(?! (?:case|event|instance|circumstance|situation)s?\b))))\b",
+    flags=re.IGNORECASE,
+)
+_ZERO_CONDITION = re.compile(
+    rf" ?[—–]? ?(?P<subject>{_ZERO_WORDS}"
+    rf"(?:(?:, {_ZERO_WORDS})*?, (?:and/or|and|or) {_ZERO_WORDS})?"
+    rf"(?:, {_ZERO_WORDS},)?)"
+    r" (?P<verb>is|are|was|were|equals?|becomes?|"
+    r"(?:shall|must|will|would|may)(?: \w+)? be)"
+    r"(?: (?:not|equal to|(?:less|more|greater) than(?: or equal to)?|treated as|"
+    r"(?:deemed|considered|determined|found) to be))*"
+    r" [\"“‘'$]*(?P<zero>(?:zero|0)\b(?: (?:dollars|percent))?(?: \(\$?0%?\))?)",
+    flags=re.IGNORECASE,
+)
+_ZERO_HEADING = re.compile(
+    r"(?:^|(?<=[.;—] ))(?:\(\w{1,5}\) )*"
+    r"(?!(?i:the|an?|any|such|each|this|that|your|his|her|their|its|if|when|where)\b)"
+    r"(?:[\w’'-]+ ){1,10}?(?i:is|are|equals) (?P<zero>(?i:zero))"
+    r"(?=\. ?[—–]| (?:\(\w{1,5}\) )*(?:The|In|If|For|An?|Any|Where|When|Except|"
+    r"Notwithstanding|Each|No|Such|Subject) )"
+)
+# What the words around a condition need to hold for the result to stand there.
+_ZERO_VERB_AFTER = re.compile(
+    r"(?! (?:and|or|but|nor|if|when|unless|except)\b)[^,.;]*?,? "
+    r"(?:is|are|shall|must|may|will|does|has|have|can)\b",
+    flags=re.IGNORECASE,
+)
+_ZERO_COMMA_AFTER = re.compile(
+    r"[^.;]*?, (?!(?:and|or|but|nor|if|unless|except)\b)", flags=re.IGNORECASE
+)
+_ZERO_SENTENCE_OPENS = re.compile(
+    r"(?:(?:and|or|but|except|provided|that)\b ?)*|"
+    r"(?:.* )?(?:in the case of|In|For|With|On) .*"
+)
+_FINITE_VERBS = frozenset(
+    "is are was were be been has have had does do did shall must may can could "
+    "will would should might exceeds exceed applies apply equals becomes elects "
+    "makes fails receives meets pays qualifies qualify dies begins ends means "
+    "relates controls claims enter".split()
+)
+_DETERMINERS = frozenset(
+    "the a an any each every such this that these those no your his her its "
+    "their".split()
+)
+_JOINING_WORDS = frozenset(
+    "of in under for to by from with on at during within before after than and "
+    "or but and/or as upon per against between into through over".split()
+)
+
+
+def _is_one_subject(words: Sequence[str]) -> bool:
+    """Whether the words from a condition cue to its verb name one thing.
+
+    A second verb, or an article that no preposition leads to, starts the result
+    of a condition that no comma closes: "if A applies the credit is zero".
+    """
+
+    return bool(words) and not (
+        words[0] in _JOINING_WORDS
+        or words[-1] in _JOINING_WORDS
+        or not _FINITE_VERBS.isdisjoint(words)
+        # "The credit when claimed by a nonresident is zero" states a result.
+        or (words[0].endswith(("ed", "ing")) and words[1] in _JOINING_WORDS)
+        or (words[0] not in _DETERMINERS and words[-1].endswith("ed"))
+        or any(
+            word in _DETERMINERS and before not in _JOINING_WORDS - {"and", "or", "but"}
+            for before, word in itertools.pairwise(words)
+        )
+    )
+
+
+def _without_condition_zeros(text: str) -> str:
+    """Blank each zero that a heading or a condition states, and no other.
+
+    "In the case of any year in which the exemption amount is zero" asks for no
+    zero. A zero stays where the words around the condition show no result of
+    their own, since the zero can then be that result.
+    """
+
+    zeros = [heading.span("zero") for heading in _ZERO_HEADING.finditer(text)]
+    for cue in _ZERO_CONDITION_CUE.finditer(text):
+        stated = _ZERO_CONDITION.match(text, cue.end())
+        if stated is None:
+            continue
+        # "Subsection A" holds no article. "Finds that the tax is zero" is about
+        # the tax.
+        subject = re.sub(r"\b[A-Z]\b", "x", stated["subject"])
+        subject = re.sub(
+            rf".* that (?=(?:the|an?|any) )|{_ZERO_PARENTHESIS}|,", " ", subject
+        )
+        if not _is_one_subject(subject.lower().split()):
+            continue
+        lead = re.sub(_ZERO_PARENTHESIS, " ", text[: cue.start()])
+        lead = re.sub(r",(?: (?:but|even|only))* $", " ", lead)
+        lead = re.split(r"[.,;:—]", lead)[-1].strip()
+        if cue["relative"] and re.search(
+            r"\b(?:is|are|be|means|becomes?) (?:an?|the|any|one)\b", lead
+        ):
+            # "2025 is a year in which the credit is zero" states a result.
+            continue
+        opens = cue[0][0].isupper() or _ZERO_SENTENCE_OPENS.fullmatch(lead)
+        if (
+            not _FINITE_VERBS.isdisjoint(lead.lower().split())
+            or _ZERO_VERB_AFTER.match(text, stated.end())
+            or (opens and _ZERO_COMMA_AFTER.match(text, stated.end()))
+            # A list item: "(ii) for whom the deduction is zero".
+            or (cue["relative"] and lead in {"", "and", "or"})
+            # "Years when the amount is zero": a heading. A plural takes "are".
+            or (
+                stated["verb"].lower() == "is"
+                and re.fullmatch(r"(?:[\w-]+ )?[\w-]+[sS]", lead)
+            )
+        ):
+            zeros.append(stated.span("zero"))
+    for start, end in zeros:
+        text = text[:start] + "_" * (end - start) + text[end:]
+    return text
+
+
+def _states_zero_result(text: str) -> bool:
+    def found(text: str, digits_go_on: str) -> bool:
+        numeric_zero = rf"(?<![\d,.])0+(?:[,.]0+)?(?!{digits_go_on})"
+        return bool(
+            re.search(
+                rf"\b(?:"
+                rf"(?:beträgt|ist|wird)[^.;]{{0,120}}\b(?:null|{numeric_zero})|"
+                rf"auf\s+(?:null|{numeric_zero})|"
+                rf"(?:equals?|is|becomes?|set\s+to)[^.;]{{0,120}}"
+                rf"\b(?:zero|{numeric_zero})|"
+                rf"(?:shall|must|will)\s+be\s+\$?(?:zero|{numeric_zero})"
+                rf")\b",
+                text,
+                flags=re.IGNORECASE,
+            )
+        )
+
+    # "If line 3 is 0 for the year, line 4 is 0." The zero before the full stop
+    # counts once the condition's own zero is gone.
+    return found(text, r"[\d,.]") and found(
+        _without_condition_zeros(text), r"\d|[,.]\d"
+    )
+
+
 def _clause_effect_requirement(collapsed: str) -> str:
     if _source_has_greater_alternative_condition(collapsed):
         # Selecting the greater amount is an arithmetic condition.  The
         # principal predicate can change in either direction, depending on
         # which operand the otherwise identical cases vary.
         return "change"
-    numeric_zero = r"(?<![\d,.])0+(?:[,.]0+)?(?![\d,.])"
-    if re.search(
-        rf"\b(?:"
-        rf"(?:beträgt|ist|wird)[^.;]{{0,120}}\b(?:null|{numeric_zero})|"
-        rf"auf\s+(?:null|{numeric_zero})|"
-        rf"(?:equals?|is|becomes?|set\s+to)[^.;]{{0,120}}"
-        rf"\b(?:zero|{numeric_zero})"
-        rf")\b",
-        collapsed,
-        flags=re.IGNORECASE,
-    ):
+    if _states_zero_result(collapsed):
         return "zero"
     notwithstanding_requirement = _notwithstanding_exemption_effect_requirement(
         collapsed

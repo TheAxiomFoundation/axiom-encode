@@ -787,6 +787,20 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+A pair asks for a result of zero, marked `[zero]`, only where a clause states a zero
+as its result: "the credit is zero if …", "the amount shall be zero". A zero that
+stands in a condition asks for a changed result, as any other condition does: "in the
+case of any year in which the exemption amount is zero", "if the fraction is zero,
+then …", "a person whose net income is zero shall …". So does a zero in a heading,
+such as "Years when the exemption amount is zero". Where the check can't tell, the
+demand for a zero stays. That happens with "until the balance is zero" and with the
+second zero of "if the gain is zero and the loss is zero". A condition with a verb that
+the check doesn't know, and no comma after it, can still hide a result of zero: "if
+paragraph (3) governs line 5 is zero, subject to paragraph (2)".
+
+Some conditions can't have a pair, because a law fixes them for every year that the
+module covers. The [`fixed_by_law`](reviewed-readings.md) reading is for those.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads

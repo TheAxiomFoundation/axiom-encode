@@ -14,11 +14,13 @@ CLASS = "25 percent gain"
 REPLACE = "below 25 percent"
 AS_IF = "as if the levy had not been enacted"
 JOINT = "If there is blue gain"
+FIXED = "If the base amount is zero, the award is $4,150"
 KINDS = {
     CLASS: "names_a_class",
     REPLACE: "replaced_wording",
     AS_IF: "hypothetical",
     JOINT: "joint_condition",
+    FIXED: "fixed_by_law",
 }
 LAW = {
     "citation_path": "us/statute/99/888",
@@ -26,6 +28,7 @@ LAW = {
     "from": "2020-01-01",
     "to": "2025-12-31",
 }
+FIX = LAW | {"excerpt": "the base amount is zero", "result": "$4,150"}
 
 
 def entry(text, phrase=CLASS):
@@ -48,6 +51,8 @@ def entry(text, phrase=CLASS):
         row["replaced_by"] = LAW
     if phrase == JOINT:
         row["pair"] = dict(facts=WORDS, consequences=[["net", "cost"]], effect="raises")
+    if phrase == FIXED:
+        row |= dict(fixed_by=FIX, operand_words=[["base", "amount"]])
     return row
 
 
@@ -90,6 +95,16 @@ def test_invalid(change):
         (JOINT, "pair", dict(effect="moves")),
         (REPLACE, "replaced_by", {"from": "2020"}),
         (REPLACE, "replaced_by", {"to": "2019-12-31"}),
+        (REPLACE, "replaced_by", {"result": "25 percent"}),
+        (FIXED, "fixed_by", {"from": "2020"}),
+        (FIXED, "fixed_by", {"to": "2019-12-31"}),
+        (FIXED, "fixed_by", {"excerpt": " "}),
+        (FIXED, "fixed_by", {"other": "$4,150"}),
+        # The source has to print the result, whole and once.
+        (FIXED, "fixed_by", {"result": 4150}),
+        (FIXED, "fixed_by", {"result": "$4,1"}),
+        (FIXED, "fixed_by", {"result": "4,150"}),
+        (FIXED, "fixed_by", {"result": "the award"}),
     ],
 )
 def test_invalid_extra(phrase, field, change):
@@ -138,6 +153,8 @@ def test_binding(monkeypatch, cite, text, start):
 
 
 def candidate(phrase, tail=""):
+    if phrase == FIXED:
+        return fixed_unit()
     text = (
         f"{phrase}, the award equals blue gain."
         if phrase == JOINT
@@ -815,3 +832,228 @@ def test_a_helper_must_serve_the_item(
     )
     found = str(findings(monkeypatch, text, payload, cases, entry(text, JOINT)))
     assert ("matching blue gain" not in found) is passes
+
+
+def fixed_unit(formula="stated_award + net_cost", awards=(4150, 4160)):
+    """A right module: the award holds the stated amount in a parameter."""
+    text = FIXED + " plus net cost."
+    _text, payload, cases = candidate(CLASS)
+    award = payload["rules"][0]
+    award["metadata"]["proof"]["atoms"] = [
+        dict(
+            path="versions[0].formula",
+            kind="formula",
+            source=dict(corpus_citation_path=cite, excerpt=excerpt),
+        )
+        for cite, excerpt in ((CITE, text), (FIX["citation_path"], FIX["excerpt"]))
+    ]
+    stated = json.loads(json.dumps(award)) | dict(name="stated_award", kind="parameter")
+    stated["versions"][0]["formula"] = "4150"
+    award["versions"][0]["formula"] = formula
+    payload["inputs"].append(dict(payload["inputs"][0], name="base_amount"))
+    payload["rules"].append(stated)
+    for case, cost, result in zip(cases, (0, 10), awards):
+        case["input"] = dict(blue_gain=0, net_cost=cost, other=0, base_amount=0)
+        case["output"]["award"] = result
+    return text, payload, cases
+
+
+def asks_for_a_pair(found):
+    pair = sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+    return pair in [getattr(issue, "check", None) for issue in found]
+
+
+def test_a_fixed_fact_needs_its_entry(monkeypatch):
+    text, payload, cases = fixed_unit()
+    assert asks_for_a_pair(findings(monkeypatch, text, payload, cases, None))
+    # A module can't make the reading its own.
+    row = entry(text, FIXED)
+    payload["reviewed_readings"] = payload["module"] = {"reviewed_readings": [row]}
+    payload["rules"][0]["metadata"]["reviewed_readings"] = [row]
+    assert asks_for_a_pair(findings(monkeypatch, text, payload, cases, None))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [dict(reviewer="pending-owner-review", reviewed_at=None), dict(reviewer="a"), None],
+)
+def test_a_fixed_fact_needs_a_review_of_this_text(monkeypatch, change):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    text, payload, cases = fixed_unit()
+    row = entry(text, FIXED)
+    if change is None:
+        text = text.replace("plus net", "plus the net")
+        payload = json.loads(json.dumps(payload).replace("plus net", "plus the net"))
+    found = findings(monkeypatch, text, payload, cases, row | (change or {}))
+    assert asks_for_a_pair(found)
+    # A stale or unreviewed entry adds no hint of its own.
+    assert "a law fixes the fact" not in str(found)
+
+
+def test_a_fixed_fact_leaves_other_conditions(monkeypatch):
+    text, payload, cases = fixed_unit()
+    longer = text[:-1] + " if there is blue gain."
+    payload = json.loads(json.dumps(payload).replace(text, longer))
+    assert asks_for_a_pair(
+        findings(monkeypatch, longer, payload, cases, entry(longer, FIXED))
+    )
+
+
+def first_version(rule, **change):
+    return lambda p, c: p["rules"][rule]["versions"][0].update(change)
+
+
+def quote(rule, atom, **change):
+    def edit(payload, cases):
+        atoms = payload["rules"][rule]["metadata"]["proof"]["atoms"]
+        atoms[atom]["source"].update(change)
+
+    return edit
+
+
+def add_rule(formula, **change):
+    def edit(payload, cases):
+        rule = json.loads(json.dumps(payload["rules"][0])) | change
+        rule["versions"][0]["formula"] = formula
+        payload["rules"].append(rule)
+
+    return edit
+
+
+def total_of_a_covering_rule(payload, cases):
+    """The total reads a rule for the clause, which has the name of the fact."""
+    add_rule("stated_award / 2", name="half_base_amount")(payload, cases)
+    add_rule("half_base_amount * 2", name="total")(payload, cases)
+    for case in cases:
+        case["output"].update(half_base_amount=2075, total=4150)
+
+
+def second_version(payload, cases):
+    award = payload["rules"][0]
+    award["versions"].append(dict(award["versions"][0], effective_from="2022-01-01"))
+    award["versions"][0]["effective_to"] = "2021-12-31"
+    atoms = award["metadata"]["proof"]["atoms"]
+    atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
+
+
+def later_case(payload, cases):
+    second_version(payload, cases)
+    cases.append(dict(cases[1], period="2023"))
+
+
+def later_amount(payload, cases):
+    later_case(payload, cases)
+    stated = payload["rules"][1]
+    stated["versions"].append(
+        dict(stated["versions"][0], effective_from="2022-01-01", formula="4200")
+    )
+    stated["versions"][0]["effective_to"] = "2021-12-31"
+    atoms = stated["metadata"]["proof"]["atoms"]
+    atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
+    cases[2]["output"]["award"] = 4210
+
+
+AWARD, STATED = 0, 1
+
+
+@pytest.mark.parametrize(
+    "change,passes",
+    [
+        (first_version(AWARD, effective_from="2019-12-31"), False),
+        (first_version(AWARD, effective_to="2026-01-01"), False),
+        (first_version(AWARD, effective_to=None), False),
+        (first_version(STATED, effective_from="2019-12-31"), False),
+        (first_version(STATED, effective_to=None), False),
+        (lambda p, c: c.append(dict(c[1], period="2026")), False),
+        # Both rules quote the law that fixes the fact.
+        (quote(AWARD, 1, excerpt="the base amount"), False),
+        (quote(AWARD, 1, corpus_citation_path=CITE), False),
+        (quote(STATED, 1, excerpt="the base amount"), False),
+        # The parameter quotes the place that prints the amount.
+        (quote(STATED, 0, excerpt="If the base amount is zero"), False),
+        (quote(STATED, 0, excerpt="plus net cost."), False),
+        (quote(STATED, 0, excerpt="the award is  $4,150"), True),
+        (quote(STATED, 0, corpus_citation_path="us/statute/99/777"), False),
+        (lambda p, c: p["rules"][STATED].update(kind="derived"), False),
+        # Each version has a case of its own, and the same amount.
+        (second_version, False),
+        (later_case, True),
+        (later_amount, False),
+        # A second rule for the clause doesn't use the amount.
+        (add_rule("net_cost", name="second_award"), False),
+        (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), True),
+        (total_of_a_covering_rule, True),
+        (lambda p, c: p["rules"][AWARD].update(dtype="Decimal"), False),
+        # The assertion disagrees with the module.
+        (lambda p, c: [case["output"].update(award=1) for case in c], False),
+    ],
+)
+def test_a_fixed_fact_needs_its_law_and_its_amount(monkeypatch, change, passes):
+    text, payload, cases = fixed_unit()
+    change(payload, cases)
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is not passes
+    assert ("a law fixes the fact" in str(found)) is not passes
+
+
+@pytest.mark.parametrize(
+    "formula,awards,passes",
+    [
+        ("stated_award + net_cost", (4150, 4160), True),
+        ("stated_award - stated_award + net_cost", (0, 10), False),
+        ("net_cost", (0, 10), False),
+        ("4150 + net_cost", (4150, 4160), False),
+        ("2000 + net_cost", (2000, 2010), False),
+        # The ordinary amount, alone or with the stated one.
+        ("base_amount + net_cost", (0, 10), False),
+        ("max(base_amount, stated_award) + net_cost", (4150, 4160), False),
+        (
+            "if base_amount > 0: stated_award else: base_amount + net_cost",
+            (0, 10),
+            False,
+        ),
+        # A limit that hides half the amount, or twice the amount.
+        ("max(stated_award, 4150) + net_cost", (4150, 4160), False),
+        ("min(stated_award, 4150) + net_cost", (4150, 4160), False),
+        ("min(stated_award, 5000) + net_cost", (4150, 4160), True),
+    ],
+)
+def test_a_fixed_fact_rests_on_the_stated_amount(monkeypatch, formula, awards, passes):
+    text, payload, cases = fixed_unit(formula, awards)
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is not passes
+
+
+def test_a_helper_can_t_bring_in_the_ordinary_amount(monkeypatch):
+    text, payload, cases = fixed_unit("stated_award + net_cost + helper")
+    add_rule("base_amount", name="helper", source="Unrelated", metadata={})(
+        payload, cases
+    )
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found)
+    assert "Read no value matching base amount" in str(found)
+
+
+def test_a_fixed_fact_with_no_last_date(monkeypatch):
+    text, payload, cases = fixed_unit()
+    for rule in payload["rules"]:
+        del rule["versions"][0]["effective_to"]
+    cases[1]["period"] = "2035"
+    row = entry(text, FIXED)
+    assert asks_for_a_pair(findings(monkeypatch, text, payload, cases, row))
+    row["fixed_by"] = FIX | {"to": None}
+    assert not asks_for_a_pair(findings(monkeypatch, text, payload, cases, row))
+    payload["rules"][0]["versions"][0]["effective_from"] = "2019-01-01"
+    found = str(findings(monkeypatch, text, payload, cases, row))
+    assert "within 2020-01-01 to any later date" in found
+
+
+def test_the_source_prints_the_result_once():
+    text = FIXED + ", or $4,150 in other years"
+    row = entry(text + FIXED, FIXED) | dict(physical_start=0, text=text)
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(row))
+    zero = FIXED.replace("$4,150", "$0")
+    row |= dict(text=zero, fixed_by=FIX | {"result": "$0"})
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(row))
