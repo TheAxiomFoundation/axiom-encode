@@ -49,6 +49,78 @@ def words(groups):
             require(isinstance(word, str) and word.isascii() and word.isalnum())
 
 
+# The one form of clause that an entry for a fixed fact can stand for, whole:
+# "In the case of any year in which the base amount is zero, the award is $500."
+# A condition that ends at a comma needs a result, and the only result before the
+# full stop is a printed amount above zero. Up to three words name the amount in the
+# condition, so they hold no result of their own ("if the trust files late the credit
+# is zero"), and one word names the result. No one owns either amount: "a nonresident's
+# base amount" is a second condition, and so is any case other than a year or a month.
+# A heading above the condition names the same amount. A capital starts the condition:
+# with a small letter it goes on from words above, or from a first "if".
+_ARTICLE = "(?:the|any|such|this|that|an?|its|his|her|their|your) "
+_WORD = (
+    rf"(?!{_ARTICLE}|(?:are|were|be|been|have|had|do|did|shall|must|may|"
+    r"might|can|could|will|would|should|and|or|but|nor|not|no|only|if|when|where|"
+    r"unless|until|except|which|who|whom|whose|than|of|for|in|under|to|by|from|with|"
+    r"without|on|at) )[a-z-]+"
+)
+# A word before the last can be a verb if it ends in "-s" ("is", "files"), and a word
+# after the first if it ends in "-ed" ("filed").
+_NAME = (
+    rf"(?:{_WORD}|{_WORD}(?<![^s]s) "
+    rf"(?:{_WORD}(?<![^s]s)(?<!ed) )?{_WORD}(?<!ed))"
+)
+# "The minimum is $500" gives no one $500.
+_RESULT = r"(?!(?:minimum|maximum|limit|cap|ceiling|floor|threshold) )[a-z-]+"
+_LABELS = r"(?:\(\w{1,5}\))"
+_ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
+_ZERO_ONLY_IN_CONDITION = re.compile(
+    rf"(?:{_LABELS} )*"
+    rf"(?:Years when (?:[a-z-]+ )?(?P<same>(?:[a-z-]+ ){{1,3}})is zero (?:{_LABELS} )*)?"
+    r"(?:In general )?"
+    r"(?:In the case of any (?:(?:taxable|calendar|fiscal) )?(?:year|month) in which|If) "
+    rf"(?(same)(?={_ARTICLE}(?P=same)(?:under|is) ))"
+    rf"{_ARTICLE}(?P<fact>{_NAME}) "
+    rf"(?:under section \d+[A-Za-z]*{_LABELS}* )?is zero,(?: then)? "
+    rf"(?:{_ARTICLE}{_RESULT} (?:is|shall be) (?P<given>{_ABOVE_ZERO})|"
+    r"(?:section|subsection|paragraph|subparagraph|clause|subclause)"
+    rf" (?:\d+[A-Za-z]*)?{_LABELS}* shall be "
+    rf"applied by substituting “(?P<put>{_ABOVE_ZERO})” for “[^“”]+”)\."
+)
+# A colon or a dash can open a list for one case alone: "In the case of a foreign trust:
+# (1) …. (2) If the base amount is zero, …".
+_LEAD_IN_MARK = r"(?:[:\uff1a\u2010-\u2015\u2212]|(?<!\w)-|-(?!\w))"
+
+
+def zero_form(text):
+    """The words that name the zero amount in a whole clause of that form, and its result."""
+    clause = _ZERO_ONLY_IN_CONDITION.fullmatch(" ".join(text.split()))
+    if clause is None:
+        return None
+    return frozenset(re.split("[ -]", clause["fact"])), clause["given"] or clause["put"]
+
+
+def stands_alone(row, text):
+    """Whether no lead-in above an entry's clause can add a condition to it.
+
+    A full stop or nothing stands right above it, and no colon or dash anywhere above.
+    A list (I), (II) is no obstacle to a clause labelled with a number or a small
+    letter: it stands inside such a clause, so it ended with an earlier one. A sentence
+    that limits the clause is for the reviewer of the entry.
+    """
+    above = text[: row["physical_start"]].rstrip()
+    outer = re.match(r"\((?:\d+|[a-z]|[ivx]+)\) ", row["text"])
+    mark = _LEAD_IN_MARK + (r"(?!\s*\(I\) )" if outer else "")
+    return (not above or above.endswith(".")) and not re.search(mark, above)
+
+
+def related(one, other):
+    """Whether two citation paths are the same, or one stands inside the other."""
+    a, b = (path.strip("/").lower().split("/") for path in (one, other))
+    return a[: len(b)] == b[: len(a)]
+
+
 def names_the_fact_alone(row):
     """Whether a phrase has the one form that an entry for a fixed fact can stand for.
 
@@ -57,19 +129,13 @@ def names_the_fact_alone(row):
     another condition, or turn a clause round that gives nothing. The law that fixes
     the fact is another text: a clause can't settle its own condition.
     """
-    from . import source_completeness as sc
-
     law = row["fixed_by"]
-    named, printed = sc.zero_form(row["text"]) or ((), None)
-    fixing, cited = (
-        r["citation_path"].strip("/").lower().split("/") for r in (law, row)
-    )
-    one_text = fixing[: len(cited)] == cited[: len(fixing)]
+    named, printed = zero_form(row["text"]) or ((), None)
     return (
         printed == law["result"]
         and any(set(group) <= named for group in row["operand_words"])
         and not (
-            one_text
+            related(law["citation_path"], row["citation_path"])
             and " ".join(law["excerpt"].split()) in " ".join(row["text"].split())
         )
     )
@@ -316,24 +382,28 @@ def replacement(law, rules, cases):
     return True
 
 
-def places(row, text, cite, excerpt):
+def places(text, excerpt):
     """Where a quote stands in the entry's source, whatever its spaces."""
     pattern = r"\s+".join(map(re.escape, excerpt.split()))
-    if not pattern or cite.strip("/").lower() != row["citation_path"].lower():
+    if not pattern:
         return []
     return [m.span() for m in re.finditer(pattern, text)]
 
 
 def quoting(row, text, rules):
-    """The rules that quote words of the phrase, alone or with other text."""
+    """The rules that quote words of the phrase, alone or with other text.
+
+    The quote can cite the entry's source, a part of it, or a text that holds it.
+    """
     from . import source_completeness as sc
 
     start, end = span(row)
     return {
         name
         for name, rule in rules.items()
-        for quote in sc._rule_source_excerpts(rule)
-        if any(a < end and start < b for a, b in places(row, text, *quote))
+        for cite, quote in sc._rule_source_excerpts(rule)
+        if related(cite, row["citation_path"])
+        and any(a < end and start < b for a, b in places(text, quote))
     }
 
 
@@ -349,8 +419,10 @@ def stated_amounts(row, text, payload):
     end = start + len(result)
 
     def prints(source):
-        quote = source.get("corpus_citation_path", ""), source.get("excerpt", "")
-        return any(a <= start and end <= b for a, b in places(row, text, *quote))
+        cite = source.get("corpus_citation_path", "")
+        return cite.strip("/").lower() == row["citation_path"].lower() and any(
+            a <= start and end <= b for a, b in places(text, source.get("excerpt", ""))
+        )
 
     return {
         rule["name"]: rule
@@ -365,6 +437,10 @@ def stated_amounts(row, text, payload):
         )
         and replacement(row["fixed_by"], {rule["name"]: rule}, [])
     }
+
+
+def is_money(rule):
+    return str(rule.get("dtype")).casefold() == "money"
 
 
 def reads_the_fact(row, owners, amounts, rules):
@@ -436,7 +512,7 @@ def witness(
         return False
     if amounts is not None:
         # Each covering rule for money rests on the stated amount.
-        owners = {n: r for n, r in owners.items() if r.get("dtype") == "Money"}
+        owners = {n: r for n, r in owners.items() if is_money(r)}
     for name in owners:
         evidence = []
         held = set(elsewhere)
@@ -587,6 +663,9 @@ def evaluate(
 
     accepted = []
     for row in lookup(cite, text):
+        if "fixed_by" in row and not stands_alone(row, text):
+            # No evidence can meet such an entry, so it gives no steps either.
+            continue
 
         def holds(b):
             return bool(list(local(b, text, [span(row)])))
@@ -643,7 +722,7 @@ def evaluate(
                 named = {rule["name"]: rule for rule in payload["rules"]}
                 require(
                     amounts
-                    and any(rules[n].get("dtype") == "Money" for n in quoted)
+                    and any(is_money(rules[n]) for n in quoted)
                     and not reads_the_fact(row, covering, amounts, named | read)
                 )
             if witness(
@@ -733,10 +812,9 @@ def explain(issues, failures):
             if getattr(issue, "check", None) in checks
         ]
         if "fixed_by" in row:
-            # Only for this clause, and only if the check takes it for one that an entry
-            # can settle.
+            # Only for this clause.
             listed = sc._bounded_source_feedback_excerpt(row["text"], limit=220)
-            found = [i for i in found if f"[change]: `{listed}`" in issues[i]]
+            found = [i for i in found if f"]: `{listed}`" in issues[i]]
         found = [i for i in found if row["text"] in issues[i]] or found
         if found:
             issues[found[0]] = sc.retype(issues[found[0]], issues[found[0]] + hint)
@@ -760,9 +838,9 @@ def needs_pair(branch, text, rows):
         row["reading"] == "fixed_by_law"
         and (row["physical_start"], row["text"]) == (branch.start, branch.text)
         for row in rows
-    ) and sc.zero_only_in_condition(branch, text):
-        # The phrase is the whole clause, and nothing above adds a condition to it. So it
-        # holds no other condition and no other result that a pair could show.
+    ):
+        # The phrase is the whole clause, in the one form that holds no other condition
+        # and no other result that a pair could show.
         return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(

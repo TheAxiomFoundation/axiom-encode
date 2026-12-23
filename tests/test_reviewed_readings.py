@@ -1170,6 +1170,24 @@ def test_a_fixed_fact_binds_each_rule_of_the_clause(
     assert asks_for_a_pair(found) is not passes
 
 
+@pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
+@pytest.mark.parametrize("dtype", ["Money", "money"])
+@pytest.mark.parametrize("cite", [CITE, CITE + "/b", "us/statute/99/777"])
+def test_a_quote_under_a_nearby_path_binds_its_rule(
+    monkeypatch, cite, dtype, formula, passes
+):
+    """The rule quotes the clause, but its proof cites a part of the text, or more."""
+    payload = nested(
+        ("award", "stated_award", "(b)", FIXED), ("final_award", formula, "", FIXED)
+    )
+    final = payload["rules"][-1]
+    final["dtype"] = dtype
+    final["metadata"]["proof"]["atoms"][0]["source"]["corpus_citation_path"] = cite
+    cases = one_case(award=4150, final_award=4150 if passes else 7)
+    found = findings(monkeypatch, NESTED, payload, cases, entry(NESTED, FIXED))
+    assert asks_for_a_pair(found) is not passes
+
+
 @pytest.mark.parametrize("quote,passes", [(FIXED, True), (FEE, False)])
 def test_a_fixed_fact_needs_a_rule_that_quotes_it(monkeypatch, quote, passes):
     """A rule for item (1) uses the amount. No rule says what the clause itself gives."""
@@ -1331,6 +1349,18 @@ def test_a_fixed_phrase_has_the_one_form(text):
         "The award is $4,150 unless the base amount is zero.",
         "If the base amount is not zero, the award is $4,150.",
         "If the base amount is more than zero, the award is $4,150.",
+        # A second condition that no word like "if" or "and" shows.
+        "If a nonresident’s base amount is zero, the award is $4,150.",
+        "In the case of any foreign trust in which the base amount is zero, the award is"
+        " $4,150.",
+        "In the case of any short year in which the base amount is zero, the award is"
+        " $4,150.",
+        "If the base amount under section 5(d)(foreign) is zero, the award is $4,150.",
+        "If the base amount is zero, a widow’s award is $4,150.",
+        "If the base amount is zero, the foreign award is $4,150.",
+        # A limit gives no one the amount.
+        "If the base amount is zero, the minimum is $4,150.",
+        "If the base amount is zero, the maximum award is $4,150.",
         # Another fact, and another result.
         "If the net income is zero, the award is $4,150.",
         "If the base amount is zero, the award is $4,150, and the credit is zero.",
@@ -1396,11 +1426,10 @@ def test_the_words_of_a_fixed_fact_stand_in_the_phrase(words):
 @pytest.mark.parametrize(
     "listed,hint",
     [
-        (f"[change]: `{FIXED}`", True),
-        # Another clause, a longer one, and one that no entry can settle.
+        (f"[zero]: `{FIXED}`", True),
+        # Another clause, and a longer one.
         (f"[change]: `{JOINT}`", False),
-        (f"[change]: `{FIXED} In that case no fee is due.`", False),
-        (f"[zero]: `{FIXED}`", False),
+        (f"[zero]: `{FIXED} In that case no fee is due.`", False),
     ],
 )
 def test_a_finding_on_another_clause_gets_no_hint_on_a_fixed_fact(listed, hint):

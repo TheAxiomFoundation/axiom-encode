@@ -51,12 +51,21 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   never tests it, passes.
 * `fixed_by_law` replaces the condition pair where a law fixes the condition for
   every year that a module covers, so that no such pair can exist. It settles one form
-  of clause, the form that asks for a changed result under
-  [paired cases](validator-checks.md#paired-cases-for-is-zero): the only condition is
+  of clause: "If the base amount is zero, the award is $500." The condition may also
+  read "In the case of any taxable year in which the base amount is zero,", below a
+  heading such as "Years when base amount is zero", and the result may be a provision
+  that "shall be applied by substituting" a printed amount. So the only condition is
   that one amount is zero, and the only result is a printed dollar amount above zero.
+  Up to three plain words name the amount in the condition and one word the result. An
+  owner ("a nonresident's base amount"), another case ("any foreign trust in which") or
+  a limit ("the minimum is $500") makes another clause, which no entry can settle.
   The phrase is the whole clause, with its label, its heading and its full stop. A
   clause with another condition or another result, or one below a colon or a dash,
-  keeps the demand for a pair, and an entry for a part of a clause changes nothing. Add
+  keeps the demand for a pair, and an entry for a part of a clause changes nothing. The
+  check can't see a limit in another sentence, such as "This subsection applies only to
+  a foreign trust." or "The preceding sentence applies only to a trust." The reviewer
+  must read the whole source for one. Without an entry such a clause keeps the pair and
+  its demand for a result of zero, which the words "is zero" ask for. Add
   `fixed_by` with `citation_path`, `excerpt`, `from` and `to` as above, and `result`:
   the amount as the phrase prints it, such as `$4,150`. The excerpt can't be words of
   the phrase itself. One group of `operand_words` names the amount that is zero, with
@@ -65,7 +74,8 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
 
   Three demands take the place of the pair. They bind each rule of the clause: a rule
   with a citation that the check reads as the clause or a part of it, and a rule that
-  quotes any words of the phrase.
+  quotes any words of the phrase, under the path of the source, of a part of it or of a
+  text that holds it.
   * Every version of such a rule starts and ends inside the dates and quotes the
     fixing law in a formula proof. The periods of its assertions start inside them
     too. A version needs an end only if `to` has a date.

@@ -516,8 +516,6 @@ class _ExceptionWitness:
     # Only the version of the pair's day shows it, not all versions read as one
     # text. It's still the same pair, so it doesn't count in a comparison.
     one_version: bool = dataclass_field(default=False, compare=False)
-    # Its clause takes it only because the "is zero" of the clause is a condition.
-    eased: bool = dataclass_field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -33727,7 +33725,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_whole_clause_effect_requirement(branch, source_text)}]: `"
+                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -48324,16 +48322,14 @@ def _unmatched_exception_branches(
 ) -> tuple[SourceStructureBranch, ...]:
     """Match the conditions, and leave none open that the old pairs match.
 
-    A pair that only one version shows, or that an eased clause takes, can add a
-    match. Without the first round it could also change which condition is left over,
-    and a later step excuses some leftovers for their text alone.
+    A pair that only one version shows can add a match. Without the first round it
+    could also change which condition is left over, and a later step excuses some
+    leftovers for their text alone.
     """
 
     def joined(resource: Any) -> bool:
         pair = resource[1] if isinstance(resource, tuple) else resource
-        return not (
-            getattr(pair, "one_version", False) or getattr(pair, "eased", False)
-        )
+        return not getattr(pair, "one_version", False)
 
     old = {
         branch: {resource for resource in resources if joined(resource)}
@@ -48380,32 +48376,20 @@ def _unwitnessed_exception_branches(
         else ()
     )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
-    witnesses_for = functools.partial(
-        _exception_witnesses_for_branch,
-        source_text=source_text,
-        input_declarations=input_declarations,
-        formula_environment=formula_environment,
-        parameter_rules=parameter_rules,
-        corpus_citation_path=corpus_citation_path,
-        principal_rules=principal_rules,
-        principal_rule_paths=principal_rule_paths,
-        asserted_by_rule=asserted_by_rule,
-        toggled_exception_selectors=toggled_exception_selectors,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-    )
     for branch in exception_branches:
-        witnesses = witnesses_for(branch)
-        form = zero_only_in_condition(branch, source_text)
-        if form:
-            # Only a pair on the named amount: "income is zero" shares a word with it.
-            # And only a rule for money: a yes-or-no rule can just repeat the condition.
-            witnesses |= {
-                replace(witness, eased=True)
-                for witness in witnesses_for(branch, requirement="change") - witnesses
-                if form[0]
-                <= set(_normalized_selector_name(witness.selector_name).split("_"))
-                and principal_rules[witness.rule_name].get("dtype") == "Money"
-            }
+        witnesses = _exception_witnesses_for_branch(
+            branch,
+            source_text=source_text,
+            input_declarations=input_declarations,
+            formula_environment=formula_environment,
+            parameter_rules=parameter_rules,
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            principal_rule_paths=principal_rule_paths,
+            asserted_by_rule=asserted_by_rule,
+            toggled_exception_selectors=toggled_exception_selectors,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+        )
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -50489,7 +50473,6 @@ def _exception_witnesses_for_branch(
     asserted_by_rule: dict[str, list[dict[str, Any]]],
     toggled_exception_selectors: set[_ExceptionWitness],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
-    requirement: str | None = None,
 ) -> set[_ExceptionWitness]:
     # Neither a numeric operand switch nor a named Judgment selector proves
     # an independent condition combined with the greater-alternative clause.
@@ -50532,7 +50515,7 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = requirement or _source_exception_effect_requirement(branch.text)
+    requirement = _source_exception_effect_requirement(branch.text)
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -52237,95 +52220,6 @@ def _source_exception_effect_requirement(text: str) -> str:
         # A citation alone cannot select a direction. Keep both toggles valid.
         return "change"
     return requirement
-
-
-# A whole clause that says "is zero" only in its condition, told by its form:
-# "In the case of any year in which the base amount is zero, the award is $500."
-# A condition that ends at a comma needs a result, and the only result before the
-# full stop is a printed amount above zero. Up to three words name each amount, so
-# they hold no result of their own ("if the trust files late the credit is zero").
-# A heading above the condition names the same amount. A capital starts the condition:
-# with a small letter it goes on from words above, or from a first "if". Any other
-# clause keeps the demand for a zero, since its result can be one: "if the base amount
-# is zero, no award is allowed".
-_ONE_AMOUNT_ARTICLE = "(?:the|any|such|this|that|an?|its|his|her|their|your) "
-_ONE_AMOUNT_WORD = (
-    rf"(?!{_ONE_AMOUNT_ARTICLE}|(?:are|were|be|been|have|had|do|did|shall|must|may|"
-    r"might|can|could|will|would|should|and|or|but|nor|not|no|only|if|when|where|"
-    r"unless|until|except|which|who|whom|whose|than|of|for|in|under|to|by|from|with|"
-    r"without|on|at) )[a-z-]+"
-)
-# A word before the last can be a verb if it ends in "-s" ("is", "files"), and a word
-# after the first if it ends in "-ed" ("filed").
-_ONE_AMOUNT_NAME = (
-    rf"(?:{_ONE_AMOUNT_WORD}|{_ONE_AMOUNT_WORD}(?<![^s]s) "
-    rf"(?:{_ONE_AMOUNT_WORD}(?<![^s]s)(?<!ed) )?{_ONE_AMOUNT_WORD}(?<!ed))"
-)
-_ONE_AMOUNT_OWNER = rf"{_ONE_AMOUNT_ARTICLE}(?:[a-z-]+[’']s )?"
-_AMOUNT_ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
-_ZERO_ONLY_IN_CONDITION = re.compile(
-    r"(?:\(\w{1,5}\) )*"
-    r"(?:Years when (?:[a-z-]+ )?(?P<same>(?:[a-z-]+ ){1,3})is zero (?:\(\w{1,5}\) )*)?"
-    r"(?:In general )?"
-    r"(?:In the case of any (?:[a-z-]+ ){1,3}in which|If) "
-    rf"(?(same)(?={_ONE_AMOUNT_ARTICLE}(?P=same)(?:under|is) ))"
-    rf"{_ONE_AMOUNT_OWNER}(?P<fact>{_ONE_AMOUNT_NAME}) "
-    r"(?:under section \S+ )?is zero,(?: then)? "
-    rf"(?:{_ONE_AMOUNT_OWNER}{_ONE_AMOUNT_NAME} (?:is|shall be) "
-    rf"(?P<given>{_AMOUNT_ABOVE_ZERO})|"
-    r"(?:section|subsection|paragraph|subparagraph|clause|subclause) \S+ shall be "
-    rf"applied by substituting “(?P<put>{_AMOUNT_ABOVE_ZERO})” for “[^“”]+”)\."
-)
-
-
-# A colon or a dash can open a list for one case alone: "In the case of a foreign trust:
-# (1) …. (2) If the base amount is zero, …".
-_LEAD_IN_MARK = r"(?:[:\uff1a\u2010-\u2015\u2212]|(?<!\w)-|-(?!\w))"
-
-
-def zero_form(text: str) -> tuple[frozenset[str], str] | None:
-    """Read a whole clause of the form above, and no other.
-
-    Returns the words that name the amount in its condition, and the printed result.
-    """
-
-    clause = _ZERO_ONLY_IN_CONDITION.fullmatch(_collapse_text(text))
-    if clause is None:
-        return None
-    named = frozenset(re.split(r"[ -]", clause["fact"]))
-    return named, clause["given"] or clause["put"]
-
-
-def zero_only_in_condition(
-    branch: SourceStructureBranch, source_text: str
-) -> tuple[frozenset[str], str] | None:
-    """Read a clause of that form if no words above it can add a condition to it.
-
-    A full stop or nothing stands right above it, and no colon or dash anywhere above.
-    A list (I), (II) is no obstacle to a clause labelled with a number or a small
-    letter: it stands inside such a clause, so it ended with an earlier one.
-    """
-
-    form = zero_form(branch.text)
-    if form is None:
-        return None
-    above = source_text[: branch.start].rstrip()
-    outer = re.match(r"\((?:\d+|[a-z]|[ivx]+)\) ", branch.text)
-    if (above and not above.endswith(".")) or re.search(
-        _LEAD_IN_MARK + (r"(?!\s*\(I\) )" if outer else ""), above
-    ):
-        return None
-    return form
-
-
-def _whole_clause_effect_requirement(
-    branch: SourceStructureBranch, source_text: str
-) -> str:
-    """Classify the effect that a whole clause asks for, not a piece of one."""
-
-    if zero_only_in_condition(branch, source_text):
-        return "change"
-    return _source_exception_effect_requirement(branch.text)
 
 
 def _clause_effect_requirement(collapsed: str) -> str:
