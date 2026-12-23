@@ -14894,6 +14894,7 @@ rules:
             "scheduled_dependent_rulespec_path", []
         )
         args.allow_shrink = overrides.get("allow_shrink", False)
+        args.operator_note = overrides.get("operator_note", None)
         return args
 
     _GATE_TOC_BODY = "Table of Contents\n" + "\n".join(
@@ -14932,6 +14933,142 @@ rules:
         assert "pre_encode_gate=block check=no_operative_text" in (
             capsys.readouterr().out
         )
+
+    def _write_operator_note(self, tmp_path, citation):
+        sentence = "The earlier candidate used the wrong limit for this unit."
+        path = tmp_path / "notes" / "note.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": "axiom-encode/operator-note/v1",
+                    "citation": citation,
+                    "note_id": "note-test-1",
+                    "defect_ids": ["D1"],
+                    "sentence": sentence,
+                    "source_anchor": "authoritative test source",
+                    "reviewer_record": "reviews/note-test-1.md",
+                    "sentence_sha256": hashlib.sha256(
+                        sentence.encode("utf-8")
+                    ).hexdigest(),
+                }
+            )
+        )
+        return path, sentence
+
+    def test_encode_operator_note_reaches_generation_and_run_record(
+        self, tmp_path, capsys
+    ):
+        note_path, sentence = self._write_operator_note(tmp_path, "26 USC 1(j)(2)")
+        args = self._make_args(tmp_path, operator_note=note_path, sync=False)
+
+        mock_run, exit_code = self._run_encode(args, self._make_eval_result(True))
+
+        assert exit_code == 0
+        note = mock_run.call_args.kwargs["operator_note"]
+        assert note.note_id == "note-test-1"
+        assert note.sentence == sentence
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        recorded = run.outcome["operator_note"]
+        assert recorded == {**note.run_record(), "used_in_prompt": True}
+        assert recorded["sentence"] == sentence
+        assert recorded["note_id"] == "note-test-1"
+        assert (
+            recorded["sentence_sha256"]
+            == hashlib.sha256(sentence.encode("utf-8")).hexdigest()
+        )
+        assert "operator_note=note-test-1" in capsys.readouterr().out
+
+    def test_encode_pre_encode_block_records_the_operator_note(self, tmp_path):
+        note_path, sentence = self._write_operator_note(tmp_path, "26 USC 1(j)(2)")
+        args = self._make_args(tmp_path, corpus_body=".", operator_note=note_path)
+
+        with (
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(SystemExit),
+        ):
+            cmd_encode(args)
+
+        model_call.assert_not_called()
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["status"] == "pre_encode_blocked"
+        assert run.outcome["operator_note"]["sentence"] == sentence
+        assert run.outcome["operator_note"]["used_in_prompt"] is False
+
+    def test_encode_without_operator_note_keeps_call_and_record_unchanged(
+        self, tmp_path
+    ):
+        args = self._make_args(tmp_path, sync=False)
+
+        mock_run, exit_code = self._run_encode(args, self._make_eval_result(True))
+
+        assert exit_code == 0
+        assert "operator_note" not in mock_run.call_args.kwargs
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert "operator_note" not in run.outcome
+
+    def test_encode_operator_note_reaches_every_retry_and_no_overlay_validation(
+        self, tmp_path
+    ):
+        note_path, sentence = self._write_operator_note(tmp_path, "26 USC 1(j)(2)")
+        args = self._make_args(
+            tmp_path,
+            model=None,
+            apply=True,
+            sync=False,
+            escalation_enabled=True,
+            operator_note=note_path,
+        )
+
+        exit_code, generated, _validated, mock_run, mock_validate, _apply = (
+            self._run_validator_escalation_case(args, [False, True])
+        )
+
+        assert exit_code == 0
+        assert len(generated) == 2
+        notes = [made.kwargs["operator_note"] for made in mock_run.call_args_list]
+        # One note object, read once, reaches the retry too.
+        assert notes[0] is notes[1]
+        assert notes[0].sentence == sentence
+        # The retry shows this run's rejected candidate, never as a repair seed.
+        assert mock_run.call_args_list[1].kwargs["accept_valid_retry_candidate"] is (
+            False
+        )
+        for validation in mock_validate.call_args_list:
+            assert sentence not in repr(validation.args) + repr(validation.kwargs)
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert run.outcome["operator_note"]["sentence"] == sentence
+
+    @pytest.mark.parametrize(
+        ("note_citation", "extra", "message"),
+        [
+            ("26 USC 1(j)(3)", {}, "citation does not match"),
+            (
+                "26 USC 1(j)(2)",
+                {"repair_candidate_root": Path("/nonexistent")},
+                "fresh attempt",
+            ),
+            (
+                "26 USC 1(j)(2)",
+                {"replace_rulespec_path": Path("us/statutes/26/1/j/2.yaml")},
+                "fresh attempt",
+            ),
+        ],
+    )
+    def test_encode_operator_note_mismatch_refuses_before_any_model_call(
+        self, tmp_path, note_citation, extra, message
+    ):
+        note_path, _ = self._write_operator_note(tmp_path, note_citation)
+        args = self._make_args(tmp_path, operator_note=note_path, **extra)
+
+        with (
+            patch("axiom_encode.cli.run_model_eval") as model_call,
+            patch.dict(os.environ, {}, clear=True),
+            pytest.raises(ValueError, match=message),
+        ):
+            cmd_encode(args)
+        model_call.assert_not_called()
 
     def test_encode_pre_encode_gate_only_reports_a_contents_page(self, tmp_path):
         args = self._make_args(tmp_path, corpus_body=self._GATE_TOC_BODY)

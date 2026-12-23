@@ -101,6 +101,11 @@ from axiom_encode.live_run_telemetry import (
     PHASE_VALIDATE,
     report_phase,
 )
+from axiom_encode.operator_note import (
+    OperatorNote,
+    format_operator_note_prompt_section,
+    require_source_anchor_in_source,
+)
 from axiom_encode.producer_review_guidance import (
     MAX_GUIDANCE_BYTES,
     ProducerReviewGuidance,
@@ -2020,8 +2025,17 @@ def run_model_eval(
     axiom_rules_engine_ref: str | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
+    operator_note: OperatorNote | None = None,
 ) -> list[EvalResult]:
     """Run a deterministic comparison over one or more citations."""
+    if operator_note is not None and (
+        len(citations) != 1
+        or len(runner_specs) != 1
+        or citations[0] != operator_note.citation
+    ):
+        raise ValueError(
+            "an operator note requires one runner and its own single citation"
+        )
     if producer_review_guidance is not None:
         if (
             len(citations) != 1
@@ -2135,6 +2149,11 @@ def run_model_eval(
                         legacy_replacement=legacy_replacement,
                         replacement_overlay_scope=replacement_overlay_scope,
                         bind_source_verification=bind_source_verification,
+                        **(
+                            {"operator_note": operator_note}
+                            if operator_note is not None
+                            else {}
+                        ),
                     )
                 )
 
@@ -7395,6 +7414,7 @@ def prepare_eval_workspace(
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
+    operator_note: OperatorNote | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
 
@@ -7816,6 +7836,9 @@ def prepare_eval_workspace(
             }
         if review_contract is not None:
             manifest_payload["review_contract"] = dict(review_contract)
+        if operator_note is not None:
+            # Identity only: the note text is in the prompt and the run record.
+            manifest_payload["operator_note"] = operator_note.manifest_record()
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
         if publisher_history_notes_text:
@@ -13025,6 +13048,7 @@ def _run_single_eval_once(
     axiom_rules_engine_ref: str | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
+    operator_note: OperatorNote | None = None,
 ) -> EvalResult:
     if (
         accept_valid_retry_candidate
@@ -13104,6 +13128,7 @@ def _run_single_eval_once(
         ),
         target_relative_output=target_relative_output,
         review_contract=review_contract,
+        **({"operator_note": operator_note} if operator_note is not None else {}),
         context_import_probe=_context_import_probe(
             policy_path,
             runtime_axiom_rules_path,
@@ -13135,6 +13160,7 @@ def _run_single_eval_once(
         validation_retry_candidate=validation_retry_candidate,
         repair_candidate_tests_only=repair_candidate_tests_only,
         required_import_targets=required_import_targets,
+        **({"operator_note": operator_note} if operator_note is not None else {}),
     )
     generation_prompt_sha256 = _sha256_text(prompt)
     output_file = _contained_eval_output_file(output_root, runner.name, relative_output)
@@ -14861,6 +14887,7 @@ def _build_rulespec_eval_prompt(
     validation_retry_candidate: ValidationRetryCandidate | None = None,
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
+    operator_note: OperatorNote | None = None,
 ) -> str:
     """Build the RuleSpec authoring prompt used by current evals."""
     if validation_retry_feedback and validation_retry_candidate is None:
@@ -14870,6 +14897,18 @@ def _build_rulespec_eval_prompt(
     if repair_candidate_tests_only and validation_retry_candidate is None:
         raise ValueError("Tests-only repair requires a validation retry candidate")
     source_text = workspace.source_text_file.read_text()
+    if operator_note is not None:
+        require_source_anchor_in_source(operator_note, source_text)
+        # A note is for a fresh attempt: no earlier module of this target
+        # may be shown next to it.
+        if any(
+            item.kind in {"existing_target", "existing_target_test_context"}
+            for item in context_files
+        ):
+            raise ValueError(
+                "an operator note is for a fresh attempt; the existing target "
+                "module is in the context (use a checkout without it)"
+            )
     if not include_corpus_context_injection and any(
         document.metadata.get("commencement_date")
         for document in workspace.amendment_documents
@@ -16669,8 +16708,11 @@ rules:
             ),
             baseline=baseline_content,
         )
+    # Empty without a note: the prompt is then byte-identical to the prompt
+    # before operator notes existed.
+    operator_note_section = format_operator_note_prompt_section(operator_note)
     dynamic_suffix = f"""\
-{coverage_index_section}{validation_retry_feedback_section}{validation_retry_candidate_section}
+{operator_note_section}{coverage_index_section}{validation_retry_feedback_section}{validation_retry_candidate_section}
 {output_rules}
 Do not respond with summaries, markdown prose, or file-write confirmations.
 """
@@ -16725,6 +16767,7 @@ def _build_eval_prompt(
     validation_retry_candidate: ValidationRetryCandidate | None = None,
     repair_candidate_tests_only: bool = False,
     required_import_targets: Sequence[str] = (),
+    operator_note: OperatorNote | None = None,
 ) -> str:
     """Build a prompt-only eval request with explicit provenance rules."""
     return _build_rulespec_eval_prompt(
@@ -16745,6 +16788,7 @@ def _build_eval_prompt(
         validation_retry_candidate=validation_retry_candidate,
         repair_candidate_tests_only=repair_candidate_tests_only,
         required_import_targets=required_import_targets,
+        **({"operator_note": operator_note} if operator_note is not None else {}),
     )
 
 
