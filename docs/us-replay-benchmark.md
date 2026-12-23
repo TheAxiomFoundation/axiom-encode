@@ -8,7 +8,7 @@ snapshot and guards clean fixtures against regressions.
 ## What it measures
 
 `scripts/replay_us_failure_bundles.py` runs `analyze_complete_source_unit`
-(the `[complete-source-unit:*]` checks in the CI validator) over 78 fixtures in
+(the `[complete-source-unit:*]` checks in the CI validator) over 80 fixtures in
 `tests/fixtures/us_replay_benchmark/`. It supplies the citation's numeric
 profile, companion test cases, imported symbol contents, resolved deferral
 providers and same-act aliases from source metadata, as
@@ -243,13 +243,13 @@ grant no full release-bound proof authentication.
 
 ### Snapshot and fixture size
 
-The fixture inventory covers 63 distinct citations, including federal
+The fixture inventory covers 65 distinct citations, including federal
 statutes, CFR regulations, IRS and FNS guidance, state statutes, manuals,
-Canadian guidance and forms, and one Israeli statute. Its 78 fixtures include
+Canadian guidance and forms, and one Israeli statute. Its 80 fixtures include
 one Arizona control whose candidate passed validation before a provenance
 guard refused the run.
 
-The snapshot pins 24 clean fixtures and 54 refused fixtures, with 2,760
+The snapshot pins 26 clean fixtures and 54 refused fixtures, with 2,760
 blocking findings, 15 advisory findings, no replay errors and no regression
 allowances.
 
@@ -289,11 +289,13 @@ separately:
 | `local-usda-snap-fy2027-cola-household-size-range-20261222` | 45,793 | 65,536 |
 | `local-usda-snap-fy2027-cola-asset-limit-existence-20261222` | 20,327 | 65,536 |
 | `local-irs-rev-proc-2021-45-page-9-page-number-20261222` | 29,773 | 65,536 |
+| `local-usc-26-661-imported-gate-20261222` | 92,801 | 131,072 |
+| `local-rev-proc-2026-35-page-6-tax-tables-20261222` | 56,285 | 65,536 |
 
 The Schedule N allowance rounds its unchanged diagnostic up to four 64 KiB
 blocks. All other fixture directories total 5,239,271 bytes under their
-unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,840,439 bytes
-under 7,274,496. The test checks each named fixture and the shared subtotal;
+unchanged 5 MiB cap of 5,242,880 bytes. The full set occupies 6,989,525 bytes
+under 7,471,104. The test checks each named fixture and the shared subtotal;
 other fixtures cannot consume a named allowance. It counts files inside
 fixture directories and excludes the root snapshot.
 
@@ -323,6 +325,23 @@ amount. The proof check took the second dash for a minus sign and refused the
 module's first proof. Numeric recall asked for a named value for the 9, and no
 longer does. The replay doesn't run the proof check, so
 `tests/test_proof_typographic_evidence.py` runs it on the same draft.
+
+### Formula behind a gate over an import
+
+The draft of 26 USC 661 subtracts the deductions allocated to each class of income,
+as subsection (b) says. Its formulas sit behind a yes-or-no rule that reads an
+output of section 651. The checker kept the asserted value of that rule as the
+word `holds`, couldn't test it as a condition, and so ran none of the formulas. It
+then reported that no case showed the allocation sentence. The formulas now run
+with the asserted value of the rule, and the draft has no blocking finding.
+
+### Tax tables read as schedules
+
+Page 6 of Rev. Proc. 2026-35 prints the end of Table 3 and all of Tables 4 and 5.
+The checker read the page as one calculation and asked for one formula that carries
+every number of three tables, so no draft could pass. It now reads each table as a
+schedule whose rows add up, and asks for a case inside every row and at every
+bound. The draft has no blocking finding.
 
 ## Public fixtures and the private held-out set
 

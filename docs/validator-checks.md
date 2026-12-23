@@ -65,6 +65,30 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   the branch in the authoritative source text. Two computations (or rounding or
   exception clauses) under one paragraph share `branch` and `clause`; the span
   keeps them apart, and it does not change when the other one is repaired.
+  A printed marginal tax schedule whose own arithmetic adds up gets one formula
+  span per bracket. A rule earns those spans only as a whole. On the formula
+  version in use it quotes words that are printed nowhere else on the page and
+  have this schedule's title or a whole row in them. It is named as a tax, for
+  no taxpayers that the title doesn't name, and reads one amount,
+  `taxable_income`. It gives exactly the printed tax at every bound and every
+  number in its formulas and parameters, a cent to either side of them, and in
+  the middle of every row, and no tax on an income of -$1. Each of its versions
+  that quotes the schedule needs a case. A rule that carries two schedules has
+  to choose each one by a true or false input that is named for all the
+  taxpayers in its title. Another rule that is named as a tax and quotes the
+  schedule has to follow it too, on `taxable_income` or on another amount it
+  reads. Each row then needs an asserted case inside it. The finding says which
+  of these a quoting rule missed. A schedule whose last row runs on into more
+  words, such as `, but not more than $5,000`, keeps the ordinary reading. That
+  reading runs first on every page, and a module that it accepts stays accepted,
+  also with an advisory finding.
+- A schedule boundary needs a case at that exact income for that same schedule.
+  At a shared endpoint the row that ends there gives the result. When a
+  schedule starts on an earlier page, its first printed bound needs a case with
+  the printed base amount or, if the rule has no result there, a case at most
+  $1 above it. The rows before the page aren't asked for, but a rule that
+  gives a tax there has to stay possible: not negative, not at a higher average
+  rate than at that first bound, and not the first printed row carried downward.
 - A compile subject names the module by its path relative to the policy repo.
   When that root is a canonical jurisdiction content root (`rulespec-us/us-ky`),
   the jurisdiction is the first path part (`us-ky/statutes/1/1.yaml`), as it is
@@ -359,6 +383,31 @@ a record only by that digest, so a long issue keeps its check and fix when a
 `--repair-candidate-root` bundle is replayed. The workflow's repair extractor
 (`scripts/extract_repair_candidate.py`) checks `typed_issues` but writes only
 the candidate pair, so a workflow repair replay has no prior issues to re-type.
+
+## Allocation sentences
+
+For a formula clause like the last sentence of 26 USC 661(b) or 652(b), which
+leaves the split to regulations, each numeric rule quoting it on an active
+version needs a companion case. The rule, or an asserted local rule that its
+result reads, must be `a - b`, alone, in `max` with zero, or in a share that
+multiplies it, divides it or caps it with `min`. Here `b` is a positive amount
+whose name holds the item (deduction, expense, loss or disbursement, as in the
+sentence), "allocated", "allocable" or "apportioned", and the same class words
+as `a`, as in `interest_income - deductions_allocated_to_interest_income`. The
+result must not be zero, and setting `b` to zero must raise it. No other
+formula that feeds the result may read `b`; a condition may. An amount named
+for no class, or for another class, gets no credit. An imported amount or
+status counts only through a local rule that the case asserts, and a rule that
+reads `b` must be computable without the import. One form may read an import
+itself: the quoting rule, when it holds the share. The asserted share must then
+be above zero, and no `min` may already hold it. Where a `min` caps such a
+share, no import may stand outside the `min` or in its other argument. The
+check compares only the names of `a` and `b`. It doesn't compare the rule's own
+name, the total, the denominator or a cap, and it can't tell whether the split
+follows the regulations. One case for each rule is enough, so it can miss a
+later version, a `match` arm or an `else` that skips the deductions. It doesn't
+ask whether another rule reads the net amount. A clause with any other wording
+keeps the usual formula checks.
 
 ## Bounded physical allowance alternatives
 
