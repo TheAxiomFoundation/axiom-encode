@@ -775,7 +775,7 @@ _SECTION_LIST = re.compile(
     rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*),?{_SPACE}){{0,8}}?)?(?P<act>Act)\b)"
 )
 _POINTS_AT_THIS_TEXT = re.compile(
-    r"\b(?:this|that|such|each|these|those)\s+\Z", re.IGNORECASE
+    r"\b(?:this|that|such|each|these|those)\Z", re.IGNORECASE
 )
 _LIST_MEMBER = re.compile(
     rf"(?:(?P<word>[Ss]ections?){_SPACE})?(?P<number>[1-9]\d{{0,4}})"
@@ -803,7 +803,10 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
 
     for found in _SECTION_LIST.finditer(text):
         start = found.start("list")
-        if _POINTS_AT_THIS_TEXT.search(text[max(0, start - 40) : start]):
+        before = start
+        while before > 0 and text[before - 1].isspace():
+            before -= 1
+        if _POINTS_AT_THIS_TEXT.search(text, max(0, before - 8), before):
             continue
         members = list(_LIST_MEMBER.finditer(found["list"]))
         closed = (

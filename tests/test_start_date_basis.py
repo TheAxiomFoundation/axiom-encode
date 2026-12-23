@@ -2845,6 +2845,7 @@ def test_a_section_number_is_no_stated_year(text):
         "Under these sections 2025 and 2026 of this title aid is excluded.",
         "Under those  sections 2025 and 2026 of this title aid is excluded.",
         "Under that section 2024 and 2025 of this title aid is excluded.",
+        "Under this" + " " * 60 + "section 2024 and 2025(a) of this title.",
         "See the Internal Revenue Code (26 U.S.C. 1986).",
         "See Title 7 U.S.C. 2018.",
         "Since 1996, sections 5 and 6 of this title apply.",

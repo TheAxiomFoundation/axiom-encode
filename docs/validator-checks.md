@@ -638,16 +638,16 @@ Known limits of the rule:
   year counts.
 - The year of an Act's name (`the Railroad Retirement Act of 1974`) or of a
   public law citation is a stated year: it bars the snapshot of the unit text.
-  A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
-  read, so such a statute is date-silent and gets the snapshot.
   In one text the Act only names a program, in another its enactment is the
   start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
   2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
   names such an Act therefore has no basis from the snapshot. Two stored pages
   are such dead ends: `us-in/manual/dfr/snap-tanf-program-policy-manual/page-240`
   and `page-271`.
+- A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
+  read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
-  Indiana public law number with a one- or two-digit law number
+  Indiana public law number with a law number from 1 to 12
   (`P.L.9-2024`), a dotted section number that is a valid date
   (`2020.10.05 TIME STANDARDS`), a range of section or list numbers after
   "through" (`2-15 through 2-70`, `3.6.17 through 3.6.20`), a list number
@@ -782,7 +782,7 @@ space in front (`section 2015(d)`, `section 2020(aa)`), `of this title`, or
 (`sections 2015, 2025(e)(1), and section 2012(m)(4) of this title`): a number
 with a letter label or its own word `section` is a section, and a bare one only
 after `sections` when every number has four digits and the one `and` or `or`
-stands before the last number; before `the Act` without a name one member needs
+stands before the last number (a list of more than 21 numbers is not read); before `the Act` without a name one member needs
 a letter label. The third (`_US_CODE_NUMBER_YEAR`) is a U.S. Code number before
 a letter label or `et seq.` (`7 U.S.C. 2014(d)`). `section
 2015` alone, `section 2015 (as amended)`, `section 2024(FY)`, `this section
