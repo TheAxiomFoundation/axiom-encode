@@ -34,6 +34,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.scaling import assert_linear_growth, lowest_work
 from tests.test_evals import (
     _canonical_rulespec_content_root,
     _write_test_corpus_provision,
@@ -395,18 +396,35 @@ def test_a_percent_compound_keeps_its_demand():
     assert demanded(source, content) == {1.3}
 
 
-def test_long_sources_stay_fast():
-    import time
-
-    source = (
+def _long_source(blocks: int) -> str:
+    return (
         "The agency reviews the case. "
-        * 1000
+        * 250
         + "Residents not meeting the seven-year residency requirement are "
         "prorated. "
-    ) * 8
-    start = time.perf_counter()
-    discharges = requirement_reference_discharges(
-        source, module(STATUS), corpus_citation_path=MANUAL
-    )
-    assert time.perf_counter() - start < 1.0
-    assert len(discharges) == 8
+    ) * blocks
+
+
+def test_long_sources_scale_linearly():
+    # Work, not seconds: instructions or CPU time of this process, the lowest
+    # of several calls, with the collector off. A wait for a core does not
+    # count, so a slow or loaded runner cannot fail this. Every block adds
+    # 251 sentence ends and one reference, so a scan of the text for each
+    # period or for each reference grows 64-fold over these sizes, and linear
+    # work grows 8-fold; the bound is 24-fold.
+    content = module(STATUS)
+
+    def work(blocks: int):
+        source = _long_source(blocks)
+
+        def check(discharges):
+            assert len(discharges) == blocks
+
+        return lowest_work(
+            lambda: requirement_reference_discharges(
+                source, content, corpus_citation_path=MANUAL
+            ),
+            check,
+        )
+
+    assert_linear_growth(work(4), work(32), input_ratio=8)
