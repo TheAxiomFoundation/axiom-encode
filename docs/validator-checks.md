@@ -357,6 +357,31 @@ a record only by that digest, so a long issue keeps its check and fix when a
 (`scripts/extract_repair_candidate.py`) checks `typed_issues` but writes only
 the candidate pair, so a workflow repair replay has no prior issues to re-type.
 
+## Allocation sentences
+
+For a formula clause like the last sentence of 26 USC 661(b) or 652(b), which
+leaves the split to regulations, each numeric rule quoting it on an active
+version needs a companion case. The rule, or an asserted local rule that its
+result reads, must be `a - b`, alone, in `max` with zero, or in a share that
+multiplies it, divides it or caps it with `min`. Here `b` is a positive amount
+whose name holds the item (deduction, expense, loss or disbursement, as in the
+sentence), "allocated", "allocable" or "apportioned", and the same class words
+as `a`, as in `interest_income - deductions_allocated_to_interest_income`. The
+result must not be zero, and setting `b` to zero must raise it. No other
+formula that feeds the result may read `b`; a condition may. An amount named
+for no class, or for another class, gets no credit. An imported amount or
+status counts only through a local rule that the case asserts, and a rule that
+reads `b` must be computable without the import. One form may read an import
+itself: the quoting rule, when it holds the share. The asserted share must then
+be above zero, and no `min` may already hold it. Where a `min` caps such a
+share, no import may stand outside the `min` or in its other argument. The
+check compares only the names of `a` and `b`. It doesn't compare the rule's own
+name, the total, the denominator or a cap, and it can't tell whether the split
+follows the regulations. One case for each rule is enough, so it can miss a
+later version, a `match` arm or an `else` that skips the deductions. It doesn't
+ask whether another rule reads the net amount. A clause with any other wording
+keeps the usual formula checks.
+
 ## Bounded physical allowance alternatives
 
 The source-explicit-condition factual-gate check has a closed reader for a

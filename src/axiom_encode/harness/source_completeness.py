@@ -157,6 +157,7 @@ from axiom_encode.taiwan_article_structure import (
     taiwan_source_citations,
 )
 
+from .allocation_sentence import allocation_subject, allocation_witness
 from .physical_allowance_conditions import read_physical_allowance_condition
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
@@ -32088,6 +32089,7 @@ def _companion_test_issues(
         for b in formula_branches
         if retirement_transfer is not None and retirement_transfer.formula_owned(b)
     )
+    allocation_gaps = {}
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -32107,6 +32109,7 @@ def _companion_test_issues(
                 local_rules=local_rules,
             )
         ),
+        allocation_gaps=allocation_gaps,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -32208,6 +32211,27 @@ def _companion_test_issues(
             unbound_diagnostic,
             corpus_citation_path=corpus_citation_path,
         )
+        if branch in allocation_gaps:
+            names = ", ".join(sorted(allocation_gaps[branch]))
+            item = {"loss": "losses"}.get(
+                stem := allocation_subject(branch.text), f"{stem}s"
+            )
+            source_binding_detail = (
+                " Use a money rule"
+                + (f" ({names})" if names else "")
+                + f" that quotes this whole sentence and subtracts the allocated {item} "
+                f"from the class in a case where those {item} are above zero and the "
+                "result isn't zero. "
+                "Write the subtraction alone, in `max(0, ...)`, or once in a share "
+                "that multiplies it, divides it or caps it with `min`, and name both "
+                "operands for the same class, as in `interest_income - "
+                f"{item}_allocated_to_interest_income`, with no other class "
+                "word. Both must be declared inputs or local rules that the case "
+                "asserts; an imported amount needs a local rule of its own. Take "
+                "the quote off every other numeric rule, such as one that computes "
+                "the allocated amount, or a share that reads an import and another "
+                "rule's net amount."
+            )
         if (
             branch in formula_output_reported_branches
             and not principal_formula_clause_rules[branch]
@@ -34785,6 +34809,7 @@ def _most_specific_containing_branch(
 def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
+    allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
@@ -34896,6 +34921,30 @@ def _unwitnessed_formula_branches(
                 candidate_witnesses[branch],
                 replacement_tokens,
             )
+    for branch, witnesses in candidate_witnesses.items():
+        if allocation_subject(branch.text):
+            required = {
+                name
+                for name, rule in principal_rules.items()
+                if str(rule.get("dtype")).lower()
+                in _NON_MONEY_NUMERIC_DTYPES | {"money", "rate"}
+                and any(
+                    _selected_principal_formula_has_exact_source_proof(
+                        rule,
+                        case=case,
+                        branch=branch,
+                        corpus_citation_path=corpus_citation_path,
+                    )
+                    for cases in asserted_by_rule.values()
+                    for case in cases
+                )
+            }
+            missing = required - {name for name, _ in witnesses}
+            if missing:
+                witnesses.clear()
+            # A case that shows the subtraction may be used up by another sentence.
+            if allocation_gaps is not None and not witnesses:
+                allocation_gaps[branch] = missing
     return _unmatched_evidence_obligations(candidate_witnesses)
 
 
@@ -36728,6 +36777,7 @@ def _formula_execution_is_source_branch_witness(
         formula_environment=formula_environment,
         dependency_environment=dependency_environment,
     )
+    subject = allocation_subject(branch.text)
     if (
         execution is None
         or execution_environment is None
@@ -36751,6 +36801,28 @@ def _formula_execution_is_source_branch_witness(
         )
     ):
         return False
+
+    if subject:
+        return (
+            str(rule.get("dtype")).lower()
+            in _NON_MONEY_NUMERIC_DTYPES | {"money", "rate"}
+            and _selected_principal_formula_has_exact_source_proof(
+                rule,
+                case=case,
+                branch=branch,
+                corpus_citation_path=corpus_citation_path,
+            )
+            and allocation_witness(
+                subject,
+                rule,
+                execution,
+                case,
+                principal_rules,
+                operand_declarations or {},
+                formula_environment,
+                dependency_environment,
+            )
+        )
 
     def matches(binding_execution: _FormulaExecution) -> bool:
         replacement_kinds = (
