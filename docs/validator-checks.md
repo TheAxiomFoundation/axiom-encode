@@ -1,5 +1,8 @@
 # Validator checks and typed issues
 
+Complete-source checks can exchange a demand at one verified source position
+for case evidence under the [reviewed readings](reviewed-readings.md) registry.
+
 Every validator issue should come from a declared check. A check states, in the
 code that runs it, what it requires, why that matters, how to fix a failure and
 where a failure usually comes from. The explanation of a failure then comes

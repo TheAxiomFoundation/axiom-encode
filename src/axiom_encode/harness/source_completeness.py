@@ -61,6 +61,7 @@ from axiom_encode.bound_schedule_structure import (
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check, retype
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
+from axiom_encode.harness import reviewed_readings
 from axiom_encode.harness.bound_form_operands import (
     OrderedFormBinding,
     bind_ordered_form,
@@ -3774,6 +3775,9 @@ def complete_source_numeric_recall_occurrences(
             rulespec_content,
             corpus_citation_path=corpus_citation_path,
         )
+    exempt.update(
+        reviewed_readings.inventory_positions(corpus_citation_path, source_text)
+    )
     exempt |= structural
     source_map = _NumericRecallSourceMap(list(range(len(source_text))))
     with (
@@ -10947,6 +10951,8 @@ def _analyze_rulespec_payload(
     absorbed_companion_demands: list[
         tuple[SourceStructureBranch | None, tuple[str, ...] | None]
     ] = []
+    reading_failures = []
+    formula_environment = {}
     if principal_rules:
         imported_parameters = _resolved_imported_parameter_rules(
             payload, imported_symbol_contents=imported_symbol_contents
@@ -10969,6 +10975,23 @@ def _analyze_rulespec_payload(
                 formula_environment,
                 artifact_numeric_bindings,
             )
+    readings, principal_formula_clause_rules = reviewed_readings.evaluate(
+        source_text,
+        corpus_citation_path,
+        payload,
+        test_cases,
+        principal_rules,
+        principal_rule_paths,
+        principal_formula_clause_rules,
+        active_branches,
+        formula_environment,
+        reading_failures,
+        imported_export_bindings,
+        extract_numeric_occurrences,
+    )
+    if readings:
+        formula_branches = tuple(principal_formula_clause_rules)
+    if principal_rules:
         companion_issues.extend(
             _companion_test_issues(
                 principal_rules,
@@ -11016,6 +11039,7 @@ def _analyze_rulespec_payload(
                 raw_source_text=raw_source_text,
                 corpus_citation_path=corpus_citation_path,
                 example_spans=example_spans,
+                readings=readings,
                 deferred_paths=deferred_paths,
                 deferred_clauses=deferred_clauses,
                 test_cases=test_cases,
@@ -11267,10 +11291,10 @@ def _analyze_rulespec_payload(
             )
             if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
             and not (
-                example_spans
+                (example_spans or readings)
                 and _in_example_span(
                     mapping.source_span(occurrence.start, occurrence.end),
-                    example_spans,
+                    (*example_spans, *reviewed_readings.numeric(readings)),
                 )
             )
         )
@@ -11420,6 +11444,7 @@ def _analyze_rulespec_payload(
         )
 
     issues.extend(companion_issues)
+    reviewed_readings.explain(issues, reading_failures)
 
     return CompleteSourceUnitAnalysis(
         tuple(dict.fromkeys(issues)),
@@ -31893,6 +31918,7 @@ def _companion_test_issues(
     source_text: str,
     corpus_citation_path: str,
     example_spans: Sequence[tuple[int, int]] = (),
+    readings: tuple[dict, ...] = (),
     deferred_paths: set[tuple[str, ...]],
     test_cases: Sequence[object] | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -32325,7 +32351,7 @@ def _companion_test_issues(
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
-        example_spans=example_spans,
+        example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
     )
     # A fragment that states several thresholds composes them into one
     # interval, which keeps only the tighter of two same-direction bounds
@@ -32338,7 +32364,7 @@ def _companion_test_issues(
         existing=boundary_obligations,
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
-        example_spans=example_spans,
+        example_spans=(*example_spans, *reviewed_readings.numeric(readings)),
     )
     # Keyed by the branch object: a narrative formula clause can share its
     # paragraph's path while its offsets are in its own first-line frame.
@@ -32799,6 +32825,7 @@ def _companion_test_issues(
             and branch not in child_exception_branches
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
+            and reviewed_readings.needs_pair(branch, source_text, readings)
         )
         missing_exception_branches = _unwitnessed_exception_branches(
             ordinary_exception_branches,
