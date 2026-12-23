@@ -39,12 +39,12 @@ _DEFINITION = re.compile(
 _REFERENCE = re.compile(
     # It is "the amount", or is named once more: "the person's net kite income".
     rf"{_DEFINITION.pattern}\s+(?:(?:an?|the)\s+(?:amount|"
-    rf"(?:(?:{_NOUN}\s+){{0,3}}{_NOUN}[’']s\s+)?(?:[A-Z][\w-]*\s+)*(?P=item))"
+    rf"(?:(?:{_NOUN}\s+){{0,3}}{_NOUN}[’']s\s+)?(?:(?=[A-Z])(?i:{_NOUN})\s+)*(?P=item))"
     rf"{_FOR}\s*,?\s*)?(?P<reference>\b(?:as\s+)?(?:calculated|computed)\s+"
     r"(?:using\s+the\s+formula\s+in|under)\s+"
     # One section, with its subsections and its heading in brackets.
     r"section\s+(?P<section>(?:[A-Z]{1,3}\s?)?\d+[A-Z]{0,3}(?:[.–-]\d+[A-Z]{0,3})*)"
-    r"(?:[\s\ufeff]*\([0-9A-Za-z]{1,5}\))*(?:\s*\([A-Z][^()\d]{2,160}\))?)"
+    rf"(?:[\s\ufeff]*\([0-9A-Za-z]{{1,5}}\))*(?:\s*\((?=[A-Z])(?i:Meaning\b|{_NOUN})[^()\d]{{2,160}}\))?)"
     rf"{_FOR}",
     re.MULTILINE,
 )
@@ -66,10 +66,20 @@ _TOKEN = re.compile(
 )
 _AROUND_A_FORMULA = re.compile(r"[\n—:;=]|[.,](?!\d)|\b(?:is|equals?(?:\s+to)?)\b")
 _FILLERS = frozenset("a an and for in of on or s the to".split())
+# A label that opens a subsection: "3" on a line of its own, or "(3)".
+_SUBSECTION = re.compile(
+    r"^[ \t]*(?:\d{1,3}[A-Z]{0,2}[ \t]*$|\(\d{1,3}[A-Z]{0,2}\))", re.M
+)
+_NOTHING = re.compile(r"\b(?:nil|zero)\b", re.I)
+# Both sides of a comparison in a rule: "income * 2 > limit".
+_SIDE = r"(?:[^<>=!:,()\n]|\([^()\n]*\))+"
+_COMPARISON = re.compile(rf"({_SIDE})(?:[<>]=?|[=!]=)(?={_SIDE})")
+_JOINT = re.compile(r"\b(?:if|and|or|not|else)\b")
+_TEXT = re.compile(r"'([^'\n]*)'|\"([^\"\n]*)\"")
 # Less and more than any amount in a case, to try a rule with.
-_SIZES = (1, 1_000_000_000)
+_SIZES = (-1, 1, 1_000_000_000)
 # How often, at most, to work out a rule. It takes a few seconds for a large one.
-_TRIES = 2_000
+_TRIES = 4_000
 
 
 class Reference(NamedTuple):
@@ -185,6 +195,26 @@ def references(
     return () if _states_operation(rest) else tuple(found)
 
 
+def _is_only_a_list(clause: Any, clauses: Iterable[Any], source_text: str) -> bool:
+    """Whether the rest of the clause's subsection states no operation either.
+
+    A semicolon ends a clause, so the other items of the list can be outside it.
+    Another formula clause has a demand of its own.
+    """
+    start, end = 0, len(source_text)
+    for label in _SUBSECTION.finditer(source_text):
+        if label.start() <= clause.start:
+            start = label.end()
+        elif label.start() >= clause.end:
+            end = label.start()
+            break
+    rest = source_text
+    for other in clauses:
+        rest = rest[: other.start] + " " * (other.end - other.start) + rest[other.end :]
+    rest = rest[start:end]
+    return not (_states_operation(rest) or _NOTHING.search(source_text[start:end]))
+
+
 def _read_formula(text: str) -> _Formula | None:
     """Read a text that is nothing but a printed formula."""
     from . import source_completeness as sc
@@ -230,7 +260,8 @@ def _explained(
         _plain(item): section
         for item, section in references(clause, source_text, citation_path)
     }
-    if not sections:
+    clauses = [*clauses]
+    if not sections or not _is_only_a_list(clause, clauses, source_text):
         return None
     naming = [
         other
@@ -309,6 +340,8 @@ class _Rule(NamedTuple):
     # an amount.
     read: set[str]
     numbers: set[Decimal]
+    texts: set[str]
+    comparisons: list[tuple[str, str]]
     asked: set[str]
     environment: dict[str, Any]
     # The module that each import comes from.
@@ -385,11 +418,13 @@ class _Run:
             [name for name in self.amounts if self.can_be(operand, name)]
             for operand in self.rule.explained.formula.operands
         ]
-        return [
-            names
-            for names in itertools.islice(itertools.product(*choices), 200)
-            if len({*names}) == len(names) and _same(self.printed(names), self.result)
-        ]
+        found = []
+        for place, names in enumerate(itertools.product(*choices)):
+            if place and next(self.rule.tries, None) is None:
+                raise _TriedEnough
+            if len({*names}) == len(names) and _same(self.printed(names), self.result):
+                found.append(names)
+        return found
 
     def is_zero(self) -> bool:
         return _same(self.result, 0)
@@ -400,16 +435,40 @@ class _Run:
     def changed(self, values: dict[str, Any]) -> "_Run":
         return _Run(self.rule, self.case, self.held | values)
 
+    def turning_points(self, name: str) -> Iterator[Decimal]:
+        """The amounts at which a comparison in the rule turns.
+
+        Read from how far its two sides are apart now, and one unit further.
+        """
+        from . import source_completeness as sc
+
+        other = self.changed({name: self.outside[name] + 1})
+        for sides in self.rule.comparisons:
+            here, there = (
+                [
+                    sc._rulespec_runtime_decimal(
+                        sc._evaluate_rulespec_formula(side, environment=run.amounts)
+                    )
+                    for side in sides
+                ]
+                for run in (self, other)
+            )
+            if None not in (*here, *there):
+                gap = here[0] - here[1]
+                if step := there[0] - there[1] - gap:
+                    yield Decimal(str(self.outside[name])) - gap / step
+
     def with_other_amounts(
         self, names: tuple[str, ...]
     ) -> "Iterator[tuple[str, _Run]]":
         """This run with one amount changed: to less or more than any amount in a
-        case, or to just above a number that decides something in the rule."""
+        case, or to a number that decides something in the rule or just above it."""
         limits = [*self.rule.numbers, *(self.amounts[name] for name in names)]
         limits += filter(_is_amount, map(self.constants.get, self.rule.read))
         for name, value in self.outside.items():
             if _is_amount(value):
-                sizes = {*_SIZES, *(limit + 1 for limit in limits)}
+                near = {*limits, *self.turning_points(name)}
+                sizes = {*_SIZES, *near, *(number + 1 for number in near)}
                 for size in sorted(sizes - {value}):
                     yield name, self.changed({name: size})
 
@@ -433,11 +492,10 @@ class _Run:
             if names in run.matches:
                 continue
             printed = run.printed(names)
-            if not (
-                run.is_zero() and printed is not None and printed <= 0
-                if name in names
-                else run.ends()
-            ):
+            if printed is None:
+                # The formula has no value to compare, as in a division by zero.
+                continue
+            if not (run.is_zero() and printed <= 0 if name in names else run.ends()):
                 return False
         return True
 
@@ -447,12 +505,14 @@ class _Run:
         An answer can pick another amount for an operand, or end the credit. It
         comes from the case or from a local rule, which can ask for an amount.
         """
-        answers = [
-            name
-            for name in sorted(self.rule.asked & self.amounts.keys())
+        answers = {
+            name: (True, False)
             if isinstance(self.amounts[name], bool)
-        ]
-        others = itertools.product((True, False), repeat=len(answers))
+            else (*sorted(self.rule.texts), "another answer")
+            for name in sorted(self.rule.asked & self.amounts.keys())
+            if isinstance(self.amounts[name], (bool, str))
+        }
+        others = itertools.product(*answers.values())
         # The case's own answers come first: a local rule's can turn with an amount.
         for given in itertools.chain([()], others):
             run = self.changed(dict(zip(answers, given)))
@@ -475,8 +535,13 @@ def _trials(rule: _Rule, case: dict[str, Any]) -> Iterator[dict[str, Any]]:
     if not names:
         yield {}
         return
-    for size, order in itertools.product(_SIZES, (names, names[::-1])):
+    for size, order in itertools.product(_SIZES[1:], (names, names[::-1])):
         yield {name: size * place for place, name in enumerate(order, 1)}
+    if len(names) > 2:
+        # In `a - b - c`, one is larger than all the others together.
+        for large in names:
+            rising = {name: place for place, name in enumerate(names, 1)}
+            yield rising | {large: _SIZES[-1]}
 
 
 def _gives_the_formula(
@@ -499,6 +564,12 @@ def _gives_the_formula(
         for case in cases:
             for held in _trials(rule, case):
                 run = _Run(rule, case, held)
+                if not all(
+                    _is_amount(value) or isinstance(value, (bool, str))
+                    for value in run.outside.values()
+                ):
+                    # A date, for one, can decide something that isn't tried.
+                    return False
                 if not run.matches and not run.is_zero():
                     return False
                 if run.is_above_zero():
@@ -520,6 +591,60 @@ def _gives_the_formula(
     return proven
 
 
+def _comparisons(formulas: str) -> list[tuple[str, str]]:
+    """The two sides of each comparison, as far as they can be told apart."""
+    found = []
+    for match in _COMPARISON.finditer(formulas):
+        right = re.match(r"[<>=!]*(" + _SIDE + ")", formulas[match.end() :])
+        if right:
+            left = _JOINT.split(match[1])[-1].strip()
+            found.append((left, _JOINT.split(right[1])[0].strip()))
+    return found
+
+
+def _rule_for(
+    explained: _Explained,
+    name: str,
+    rules: Mapping[str, dict],
+    environment: dict[str, Any],
+    imports: dict[str, str],
+    citation_path: str,
+) -> _Rule:
+    from . import source_completeness as sc
+
+    read = _read_rules(name, rules)
+    formulas = "\n".join(map(sc._rule_formula_text, read.values()))
+    asking = [rule for rule in read.values() if rule.get("dtype") != "Judgment"]
+    return _Rule(
+        explained=explained,
+        name=name,
+        rules=read,
+        read=_identifiers(read.values()),
+        numbers={*map(Decimal, re.findall(r"\b\d+(?:\.\d+)?\b", formulas))},
+        texts={one or two for one, two in _TEXT.findall(formulas)},
+        comparisons=_comparisons(formulas),
+        asked=_identifiers(asking),
+        environment=environment,
+        imports=imports,
+        citation_path=citation_path,
+        tries=iter(range(_TRIES)),
+    )
+
+
+def _works_it_out_again(rule: _Rule, rules: Mapping[str, dict]) -> Iterator[str]:
+    """The other rules that take an operand of the formula for an amount.
+
+    A credit that is worked out next to the right rule, and not from it, can be
+    wrong. A rule that the right one reads is a part of it.
+    """
+    for name in sorted(rules.keys() - rule.rules.keys()):
+        others = {k: v for k, v in rules.items() if k != rule.name}
+        amounts = {k: v for k, v in others.items() if v.get("dtype") != "Judgment"}
+        read = _identifiers(_read_rules(name, amounts).values())
+        if any(map(rule.explained.names_an_operand, read)):
+            yield name
+
+
 def shown(
     clauses: Mapping[Any, set[str]],
     cases: Mapping[str, Sequence[dict[str, Any]]],
@@ -537,7 +662,6 @@ def shown(
     still quote the item. ``shows`` tells whether one case of a rule shows a
     clause, as for any other formula.
     """
-    from . import source_completeness as sc
     from .import_load_guard import import_items
 
     imports = {}
@@ -548,23 +672,21 @@ def shown(
         explained = _explained(clause, clauses, source_text, citation_path)
         if not bound or explained is None:
             continue
+        prepare = functools.partial(
+            _rule_for,
+            explained,
+            rules=rules,
+            environment=environment,
+            imports=imports,
+            citation_path=citation_path,
+        )
         for name in sorted(clauses[explained.clause]):
-            read = _read_rules(name, rules)
-            formulas = "\n".join(map(sc._rule_formula_text, read.values()))
-            rule = _Rule(
-                explained,
-                name,
-                read,
-                _identifiers(read.values()),
-                {*map(Decimal, re.findall(r"\b\d+(?:\.\d+)?\b", formulas))},
-                _identifiers(r for r in read.values() if r.get("dtype") != "Judgment"),
-                environment,
-                imports,
-                citation_path,
-                iter(range(_TRIES)),
-            )
+            rule = prepare(name)
             if _gives_the_formula(
                 rule, cases.get(name, ()), functools.partial(shows, clause, name)
+            ) and all(
+                _gives_the_formula(prepare(again), cases.get(again, ()), bool)
+                for again in _works_it_out_again(rule, rules)
             ):
                 yield clause
                 break
@@ -585,6 +707,7 @@ def hint(
         f"{explained.clause.label} gives what that formula prints, or zero, with any "
         "amounts and answers, and a case of it gives more than zero. For that, quote "
         "the item in a formula proof, name each amount with the formula's own words, "
+        "let every other rule take the result from that one, "
         "read the item as an input or as an import from the section named here, and "
         "keep a number that this section sets as a constant."
     )

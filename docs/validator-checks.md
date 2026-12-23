@@ -395,7 +395,8 @@ Either a case of its own shows it, as for any clause, or the rule for the
 formula does ([`harness/formula_references.py`](../src/axiom_encode/harness/formula_references.py)).
 The second way needs all of this:
 
-- The list states no other computation that the check knows. The item is "the
+- The list states no other computation that the check knows, in any of its items.
+  The item is "the
   <item>" again or "the amount", "calculated using the formula in section X" or
   "calculated under section X". Only "for" a period and "of" a person, or of one
   person or another, may follow. X is one section, and not this one. "Less
@@ -407,25 +408,32 @@ The second way needs all of this:
 - A rule for that formula gives what the formula prints. The check works the
   printed formula out with the amounts of each case, and the rule must give that
   value, or zero. Where a case gives more than zero, the check then tries other
-  yes/no answers and other amounts, one amount at a time: 1, a billion, and just
-  above each number that the rule reads. When an amount of the formula changes,
-  zero only counts where the printed formula gives no more than zero. A rule is
-  worked out at most 2,000 times.
+  answers (yes or no, and each text that the rule holds) and other amounts, one
+  amount at a time: minus one, 1, a billion, and each number that the rule reads or
+  at which one of its comparisons turns, and that number plus one. When an amount of the formula changes, zero only counts where the printed
+  formula gives no more than zero. A rule has at most 4,000 tries, which is enough
+  for about seven answers in its amounts. A local yes/no rule for the conditions
+  counts as one answer. A rule that reads a date as an input isn't accepted.
+- Every other rule that takes an amount of the formula for an amount, and not from
+  that rule, gives what the formula prints too.
 - The name of each amount holds the words of its operand, and not those of a
   longer one. The item is an input, or an import from section X. An operand that
   the section sets at a number is a constant with that number.
 
 So a rule that leaves the item out, makes up its number, only compares it or
-works out another formula stays refused. No other check refuses all of these, so
-the demand stays.
+works out another formula stays refused, apart from the limits below. No other
+check refuses all of these, so the demand stays.
 
 The first way is as before. A formula without an `if` can have a case to spare
 for the list, and there a rule that leaves the item out still passes. The second
 way trusts the names of inputs and local rules, and doesn't open the module that
 an import comes from. It can't tell whether a rule has a good reason to give
-zero, and it misses a wrong branch that only several other amounts together
-reach. It doesn't accept a formula in words, a rule that rounds inside its
-formula, or a formula that changes over time.
+zero. It tries values and proves nothing about the others: it can miss a wrong
+branch that only several other amounts together reach, or that hides in a
+comparison it can't read, such as one with a function or a product of two changed
+amounts. It doesn't accept a formula in words, a rule that rounds inside its
+formula, a formula that changes over time, or an amount that the list sets at one
+of two numbers.
 
 ## Allocation sentences
 
