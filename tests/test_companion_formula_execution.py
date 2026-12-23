@@ -114,9 +114,10 @@ def test_the_checks_that_split_a_formula_read_past_a_comment(note):
     assert ast.dump(sc._maximum_witness_expression(noted)) == ast.dump(
         sc._maximum_witness_expression(plain)
     )
+    two = "max(\n  if exempt: 0 else: income{note}\n  , if capped: 5 else: base\n)"
     assert sc._formula_control_selector_name_groups(
-        noted
-    ) == sc._formula_control_selector_name_groups(plain)
+        two.format(note=note)
+    ) == sc._formula_control_selector_name_groups(two.format(note=""))
 
 
 def test_an_else_bracket_may_hold_another_branch():
