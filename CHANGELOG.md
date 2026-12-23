@@ -1,3 +1,8 @@
+## 0.2.2508
+
+- Swap one program condition name in program-scope-sync (#2826)
+- Refuse real model programs in the test suite (#2841)
+
 ## 0.2.2507
 
 - Read a page number between dashes as a page number (#2830)
