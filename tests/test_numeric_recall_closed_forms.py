@@ -126,6 +126,48 @@ def test_the_fraction_satisfies_recall_and_another_one_does_not():
     assert _demanded(source, REG, _module(_parameter("1 / 3"))) == {0.5}
 
 
+def _dated(*versions: tuple[str, str]) -> dict:
+    return {
+        "name": "half_share",
+        "kind": "parameter",
+        "versions": [{"effective_from": d, "formula": f} for d, f in versions],
+    }
+
+
+def _environment(rule: dict) -> dict:
+    """The named values that the companion-test checks read."""
+
+    content = _module(rule)
+    bindings = [(x.name, x.value) for x in extract_named_scalar_occurrences(content)]
+    return sc._merge_unambiguous_numeric_bindings(
+        sc._constant_rule_environment(yaml.safe_load(content)), bindings
+    )
+
+
+def test_a_fraction_holds_from_its_own_start_as_its_decimal_does():
+    fraction = _environment(_dated(("2020-01-01", "1 / 2")))
+    assert fraction == _environment(_dated(("2020-01-01", "0.5")))
+    assert fraction["half_share"].versions == (("2020-01-01", "", 0.5),)
+    for day, value in (("2019-12-31", None), ("2020-01-01", 0.5)):
+        found = sc._formula_environment_for_case(fraction, {"period": day})
+        assert found.get("half_share") == value
+
+
+def test_two_dated_fractions_keep_both_values():
+    fractions = _environment(_dated(("2020-01-01", "1 / 2"), ("2022-01-01", "3 / 4")))
+    assert fractions == _environment(
+        _dated(("2020-01-01", "0.5"), ("2022-01-01", "0.75"))
+    )
+    for day, value in (("2021-06-01", 0.5), ("2022-06-01", 0.75)):
+        found = sc._formula_environment_for_case(fractions, {"period": day})
+        assert found["half_share"] == value
+
+
+def test_a_derived_fraction_is_no_dated_constant():
+    rule = _dated(("2020-01-01", "1 / 2")) | {"kind": "derived"}
+    assert "half_share" not in _environment(rule)
+
+
 # -- the English article --------------------------------------------------------
 
 
@@ -316,6 +358,71 @@ def test_an_incomplete_us_code_section_stays(source):
     assert _demanded(source, REG) & {21.0, -21.0}
 
 
+@pytest.mark.parametrize(
+    ("source", "rule"),
+    [
+        (
+            "Resources excluded by law. (Admin. Notice A-39-97).",
+            forms.RULE_FEDERAL_GUIDANCE,
+        ),
+        (
+            "See Administrative Notice (AN) No. 12-97 for this.",
+            forms.RULE_FEDERAL_GUIDANCE,
+        ),
+        (
+            "See Administrative Notices 12-97, 13-97, and 14-98.",
+            forms.RULE_FEDERAL_GUIDANCE,
+        ),
+        (
+            "Verifications are obtained (FNS Policy Memo 82-4).",
+            forms.RULE_FEDERAL_GUIDANCE,
+        ),
+        ("See Policy Memo # 97-11-12 for this.", forms.RULE_FEDERAL_GUIDANCE),
+        (
+            "PAY (FNS Policy Memos 81-1, 81-5, and 81-13 and Admin Notice A-24-91)",
+            forms.RULE_FEDERAL_GUIDANCE,
+        ),
+        (
+            "The Relief and Emergency Assistance amendments of 1988.",
+            forms.RULE_AMENDMENTS_YEAR,
+        ),
+        ("Accounts (Internal Revenue Codes 529 and 530).", forms.RULE_REVENUE_CODE),
+        ("STANDARD (7 CFR 273.2(g)(1); 274.1)", forms.RULE_CFR_LIST),
+        ("STANDARD (7 C.F.R. 273.2; 273.10(e)(2); 274.1)", forms.RULE_CFR_LIST),
+    ],
+)
+def test_a_whole_federal_citation_leaves_recall(source, rule):
+    assert _demanded(source, VA) == set()
+    assert rule in _rules(source, VA)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        ("After an Administrative Notice 10-20 days pass.", {10.0, 20.0}),
+        ("The notice A-39-97 gives 39 and 97.", {39.0, 97.0}),
+        ("See Administrative Notice A-39-97. The limit is 39.", {39.0}),
+        ("Administrative Notices 12-97 and 40 persons.", {40.0}),
+        ("See Administrative Notice 12-97 and 13-98 for this.", {13.0, 98.0}),
+        ("Under the Policy Memo 18-49 percent is paid.", {0.49}),
+        ("Under the policy memo 18-49 is the age.", {18.0, 49.0}),
+        ("The amendments of 1988 persons apply.", {1988.0}),
+        ("The amendments of 1988 dollars apply.", {1988.0}),
+        ("The State Budget amendments of 2000 dollars apply.", {2000.0}),
+        ("The State Budget amendments of 2500 apply.", {2500.0}),
+        ("The Internal Revenue Codes 529 and 530 dollars apply.", {529.0, 530.0}),
+        ("The Internal Revenue Code pays 529 and 530.", {529.0, 530.0}),
+        ("STANDARD (7 CFR 273.2; $274.1)", {274.1}),
+        ("STANDARD (7 CFR 273.2; 274.1 percent)", {2.741}),
+        ("STANDARD (7 CFR 273.2; 130.5)", {130.5}),
+        ("STANDARD 7 CFR 273.2; 274.1 is the limit.", {274.1}),
+    ],
+)
+def test_a_number_beside_a_federal_citation_stays(source, kept):
+    demanded = _demanded(source, VA)
+    assert {abs(value) for value in demanded} >= kept
+
+
 # -- the Virginia form code -----------------------------------------------------
 
 
@@ -383,6 +490,8 @@ def test_a_whole_postal_address_leaves_recall(source):
         ("Persons over 60 Senior Center Exampleton, MA 02127 are served.", 60.0),
         ("Capacity is 40 Beds. Hope Street Exampleton, MA 02108", 40.0),
         ("Rent standard: 900 East St. Louis, IL 62201", 900.0),
+        ("Limit 300 Two Person Road Exampleton, ID 83702", 300.0),
+        ("Limit 300 TWO Person Road Exampleton, ID 83702", 300.0),
         ("Pay USD\n410 Main Street Exampleton, MA 02108", 410.0),
         ("Pay USD 410 Main Street, Exampleton, MA 02108", 410.0),
         ("410 Main Street\n\n\nExampleton, MA 02108", 410.0),

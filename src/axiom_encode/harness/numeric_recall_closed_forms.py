@@ -34,6 +34,20 @@ Rules (registered in ``numeric_recall_structural_labels``):
 ``citation/us-code-hyphen-section``
     ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
     section number (``300x-21``).
+``citation/federal-guidance-number``
+    ``Administrative Notice <n>-<n>`` or ``Admin. Notice A-<n>-<n>``, and
+    ``Policy Memo <n>-<n>`` or ``<n>-<n>-<n>``, with ``No.`` or ``#``; after the
+    plural (``Policy Memos 81-1, 81-5, and 81-13``) every number of the list.
+    ``Memo 01/29/97`` is a date and is not read.
+``citation/amendments-act-year``
+    ``<Name> amendments of <year>``, where two capitalized words or more name
+    the act: the year.
+``citation/revenue-code-sections``
+    ``Internal Revenue Codes <n> and <n>``: the section numbers of the list.
+``citation/cfr-part-list``
+    ``<title> CFR <part>.<section>; <part>.<section>``: every further section,
+    when a parenthesis encloses the whole list and each part is in the same
+    hundred as the first (``(7 CFR 273.2(g)(1); 274.1)``).
 ``form-code/virginia-full``
     The complete form code of the Virginia Department of Social Services,
     ``032-<2 digits>-<3 or 4 digits>-<2 digits>-eng`` or ``-spa``, in a unit of
@@ -41,7 +55,8 @@ Rules (registered in ``numeric_recall_structural_labels``):
 ``address/state-zip``
     ``<City>, <state code or D.C.> <ZIP>``: the ZIP code. The house number
     before it too, when the text between them is a whole street name with its
-    suffix, an optional directional and suite, and the city.
+    suffix, an optional directional and suite, and the city. A street name that
+    starts with a spelled number keeps the number before it.
 """
 
 from __future__ import annotations
@@ -53,6 +68,10 @@ RULE_ENGLISH_ARTICLE = "unit-reading/english-article-an"
 RULE_PARAGRAPH_RUN = "list-ordinal/paragraph-run"
 RULE_PUBLIC_LAW = "citation/public-law-number"
 RULE_US_CODE_SECTION = "citation/us-code-hyphen-section"
+RULE_FEDERAL_GUIDANCE = "citation/federal-guidance-number"
+RULE_AMENDMENTS_YEAR = "citation/amendments-act-year"
+RULE_REVENUE_CODE = "citation/revenue-code-sections"
+RULE_CFR_LIST = "citation/cfr-part-list"
 RULE_VIRGINIA_FORM = "form-code/virginia-full"
 RULE_STATE_ZIP = "address/state-zip"
 
@@ -62,6 +81,10 @@ CLOSED_FORM_RULES = {
     RULE_PARAGRAPH_RUN: "a label of a consecutive run whose labels open paragraphs",
     RULE_PUBLIC_LAW: "the number of a Public Law citation",
     RULE_US_CODE_SECTION: "the hyphenated section of a whole U.S. Code citation",
+    RULE_FEDERAL_GUIDANCE: "the number of an administrative notice or policy memo",
+    RULE_AMENDMENTS_YEAR: "the year in the name of an amendments act",
+    RULE_REVENUE_CODE: "a section of a list after `Internal Revenue Codes`",
+    RULE_CFR_LIST: "a further section of a parenthesized CFR citation list",
     RULE_VIRGINIA_FORM: "a complete form code of the Virginia department",
     RULE_STATE_ZIP: "the ZIP code or house number of a whole postal address",
 }
@@ -188,6 +211,43 @@ _US_CODE_SECTION = re.compile(
     r"[a-z]?)\s+et\.?\s+seq\.?,?\s+of\s+(?:the\s+)?"
     r"(?:(?:U\.S\.|United\s+States)\s+Code,?\s+)?Title\s+[1-9][0-9]?(?![\w-])"
 )
+
+
+def _number_list(number: str) -> str:
+    """`n`, `n and n` or `n, n, and n`."""
+
+    return rf"{number}(?:(?:,\s*{number})*,?\s+and\s+{number})?"
+
+
+_NOTICE_NUMBER = r"(?:A-)?[1-9][0-9]{0,2}-[0-9]{2,4}"
+_MEMO_NUMBER = r"[0-9]{2}-[0-9]{1,2}(?:-[0-9]{1,2})?"
+_FEDERAL_GUIDANCE = tuple(
+    re.compile(
+        rf"(?<![\w.]){name}(?P<number>(?<=s\s){_number_list(number)}|{number})(?![\w/–-])"
+    )
+    for name, number in (
+        (
+            r"Admin(?:istrative|\.)?[ \t]+Notices?(?:[ \t]*\(AN\))?(?:[ \t]*No\.)?\s",
+            _NOTICE_NUMBER,
+        ),
+        (r"Policy[ \t]+Memos?(?:[ \t]*(?:No\.|\#))?\s?", _MEMO_NUMBER),
+    )
+)
+_AMENDMENTS_YEAR = re.compile(
+    r"(?<![\w.])(?:[A-Z][A-Za-z]+[ \t]+(?:and[ \t]+)?){2,12}"
+    r"[Aa]mendments[ \t]+of[ \t]+(?P<number>(?:19|20)[0-9]{2})(?![\w–-])"
+)
+_REVENUE_CODE_SECTION = r"[1-9][0-9]{1,3}[A-Z]?"
+_REVENUE_CODES = re.compile(
+    r"(?<![\w.])Internal[ \t]+Revenue[ \t]+Codes[ \t]+"
+    rf"(?P<number>{_REVENUE_CODE_SECTION}(?:,\s*{_REVENUE_CODE_SECTION})*"
+    rf",?\s+and\s+{_REVENUE_CODE_SECTION})(?![\w–-])"
+)
+_CFR_SECTION = r"[1-9][0-9]{0,3}\.[1-9][0-9]{0,3}(?:\([a-z0-9]{1,4}\))*"
+_CFR_LIST = re.compile(
+    rf"\([1-9][0-9]?[ \t]+C\.?F\.?R\.?[ \t]+(?P<first>{_CFR_SECTION})"
+    rf"(?P<rest>(?:;\s*{_CFR_SECTION})+)\)"
+)
 _VIRGINIA_DEPARTMENT = "us-va/manual/dss/"
 _VIRGINIA_FORM = re.compile(
     r"(?<![\w.,/‐-―−-])[A-Z]?032-[0-9]{2}-[0-9]{3,4}[A-Z]?-[0-9]{2}-"
@@ -210,6 +270,8 @@ _STREET_ADDRESS = re.compile(
     r"(?<![\w.,/$¢£¥€₹₩+‐-―−-])(?P<house>[1-9][0-9]{0,4})"
     # `900 East St. Louis`: the city, not a street of the name `East`.
     r"(?![ \t]+(?:(?:[NSEW]\.?|North|South|East|West|Port|Fort|New)[ \t]+)+St\b)"
+    # `300 Two Person Road`: a spelled number after a number counts something.
+    r"(?![ \t]+(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)"
     rf"[ \t]+(?:(?:[NSEW]\.?|[0-9]{{1,3}}(?:st|nd|rd|th)|{_NAME})[ \t]+){{1,5}}?"
     r"(?:Avenue|Ave\.?|Boulevard|Blvd\.?|(?<=Mail Service )Center|Drive|Dr\.?|Lane|"
     r"Ln\.?|Parkway|Pkwy\.?|Place|Pl\.?|Plaza|Road|Rd\.?|Street|St\.?|Way)(?![\w'’-])"
@@ -246,6 +308,19 @@ def citation_and_address_spans(
     for match in _US_CODE_SECTION.finditer(text):
         if _is_free(text, match.start(), match.end()):
             yield RULE_US_CODE_SECTION, match.span("section"), match.span()
+    for rule, patterns in (
+        (RULE_FEDERAL_GUIDANCE, _FEDERAL_GUIDANCE),
+        (RULE_AMENDMENTS_YEAR, (_AMENDMENTS_YEAR,)),
+        (RULE_REVENUE_CODE, (_REVENUE_CODES,)),
+    ):
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                if _is_free(text, match.start(), match.end()):
+                    yield rule, match.span("number"), match.span()
+    for match in _CFR_LIST.finditer(text):
+        parts = re.findall(r"(?:\A|;\s*)([0-9]+)\.", match["first"] + match["rest"])
+        if len({int(part) // 100 for part in parts}) == 1:
+            yield RULE_CFR_LIST, match.span("rest"), match.span()
     if corpus_citation_path.startswith(_VIRGINIA_DEPARTMENT):
         for match in _VIRGINIA_FORM.finditer(text):
             if _is_free(text, match.start(), match.end()):
