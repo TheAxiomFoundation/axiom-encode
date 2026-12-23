@@ -432,6 +432,15 @@ named:
   a "not selected" note. After a validate-job failure, later gates still run
   for diagnostics, and each one notes that CI skips later steps on a leg with
   an earlier failure.
+- **Changed-file oracle coverage.** The changed-file step of all four pinned
+  workflows looks for `<repo>/<path>`, but the coverage report names files
+  relative to the checkout. Nothing matches, so the step passes "for 0
+  output(s)" whatever the report says. TheAxiomFoundation/.github#115 corrected
+  the shared workflow after these pins. For `34bcfab2` and `615c1df9`, `ci`
+  applies the corrected rule, so it can fail where CI passes: it finds the
+  changed modules through the report's `root`, and it fails one that defines
+  executable outputs but matches no report item. For `0effa6a5` and `6f11be26`,
+  `ci` runs the pinned script unchanged, so the step still passes.
 - **Order.** File listings match CI's `find` as sets; `ci` walks the tree in a
   deterministic order, where CI's follows the filesystem's directory read
   order. Money-atom and obsolete-file verdicts do not depend on that order,

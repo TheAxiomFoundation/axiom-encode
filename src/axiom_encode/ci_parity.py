@@ -2541,12 +2541,44 @@ def _layout_gate(repo: Path, roots: Sequence[str]) -> tuple[int, str]:
     )
 
 
+def _executable_output_count(module: Path) -> int:
+    """Count the outputs that the coverage report lists for one module.
+
+    The same test as the report builder's (axiom-oracles, bridges/coverage.py).
+    The gate has checked that the installed copy is the pinned classifier's.
+    """
+
+    from axiom_oracles.bridges.coverage import EXECUTABLE_RULE_KINDS
+
+    payload = yaml.safe_load(module.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return 0
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return 0
+    return sum(
+        1
+        for rule in rules
+        if isinstance(rule, dict)
+        and str(rule.get("kind") or "").strip() in EXECUTABLE_RULE_KINDS
+        and str(rule.get("name") or "").strip()
+    )
+
+
 def _classifier_gate(
     repo: Path,
     selection: Selection,
     encode_path: Path,
     encode_pin: str,
 ) -> tuple[int, str]:
+    """Check the changed modules in the pinned classifier's report.
+
+    Deliberately stricter than the two pins that use this gate. Their own step
+    looks for ``<repo>/<path>``, but the report names files relative to the
+    checkout, so nothing matches and the step always passes. This applies the
+    corrected rule of TheAxiomFoundation/.github#115.
+    """
+
     if not selection.rulespec_files:
         return 0, "No changed RuleSpec YAML files selected for oracle coverage.\n"
     code, output = _run_pinned_cli(
@@ -2562,12 +2594,39 @@ def _classifier_gate(
         return 1, f"Changed oracle coverage emitted invalid JSON: {exc}\n{output}"
     if repo.name.startswith("rulespec-be"):
         return 0, "Changed PolicyEngine oracle coverage skipped for Belgium.\n"
+    # Item paths are relative to the root the report states, so name the changed
+    # files from that root instead of assuming one checkout layout.
+    report_root = payload.get("root")
+    if not isinstance(report_root, str) or not report_root:
+        return 1, "Changed oracle coverage report states no root.\n"
+    try:
+        prefix = repo.resolve().relative_to(Path(report_root).resolve())
+    except ValueError:
+        return 1, (
+            f"Changed oracle coverage report root {report_root} does not "
+            f"contain {repo}.\n"
+        )
     changed = {
-        f"{repo.name}/{path.relative_to(repo).as_posix()}"
+        (prefix / path.relative_to(repo)).as_posix(): path
         for path in selection.rulespec_files
     }
     failures = []
     items = [item for item in payload.get("items", []) if item.get("file") in changed]
+    reported = {item["file"] for item in items}
+    for file, path in changed.items():
+        if file in reported:
+            continue
+        module = path.relative_to(repo).as_posix()
+        try:
+            outputs = _executable_output_count(path)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            failures.append(f"{module}: cannot read changed RuleSpec file: {exc}")
+            continue
+        if outputs:
+            failures.append(
+                f"{module}: defines {outputs} executable output(s) but matched no "
+                f"oracle coverage item (report root {report_root})"
+            )
     for item in items:
         if item.get("status") == "unmapped":
             failures.append(f"{item.get('legal_id')}: unmapped")
