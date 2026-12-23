@@ -696,6 +696,41 @@ like one with an unlocated excerpt. A gate with an excerpt that is not located,
 or one that also cites text after the last item, is not read as a gate, because
 the local reading may not reach all of its items.
 
+## Publisher marks in New Zealand formula and condition clauses
+
+A New Zealand corpus row can carry the publisher's marks for its labels and
+its references to other provisions. The number recall already leaves marked
+numbers out. The checks below read the same marks. A row without marks, and
+every other jurisdiction, is read as before, and each change can only remove a
+finding.
+
+**Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
+and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
+and then, where a mark in it holds a digit, once more without the marked
+numbers. A formula that meets either reading is enough, so it need not use the
+number of a subsection or of a cited section. In the second reading the sign
+"÷" asks for a division. A formula gets no second reading when it uses a number
+that the row prints only inside its marks, or a 2 or 3 that the row doesn't
+print. The first reading can still count a label's number as an operand: under
+a subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before. The
+checks also don't notice a missing input: if a clause prints `a × b ÷ 365` and
+`a` is itself a product, `a / 365` passes. And they judge the numbers of the
+formula itself, not those of a helper rule that it calls.
+
+**A heading that only says when the provision applies.** In a heading such as
+"When this section applies" directly above the first numbered label, "when" is
+no condition, so by itself it asks for no positive and blocking case pair
+(`complete-source-unit:tests/exception-pair-missing`) and no output
+(`complete-source-unit:formula-output/control-without-output`). A condition
+word in the numbered text keeps its demand, and so does a text that says what
+the provision applies to ("This section applies to a person who ..."). A bare
+purpose ("This section applies for the purposes of section 4") is no limit.
+What a reader loses: where the numbered text limits the provision in other
+words, such as "A person who ... is entitled", and only the heading says
+"when", no finding asks for a case outside that limit. Any other heading with a
+condition word ("When not fringe benefit"), and a heading above a later
+subsection, still count as conditions.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
