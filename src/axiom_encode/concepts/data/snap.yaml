@@ -173,8 +173,8 @@ concepts:
   # income-standard tables and by other programs, and each State's own page (or
   # 7 CFR 273.11(d)(3) where the State says nothing) decides who is counted. A
   # producer anchor here would send every State to one State's module and refuse
-  # the name everywhere else. `producer_missing` must therefore stay true after
-  # the first State module defines the name.
+  # the name everywhere else. `producer_missing` must therefore stay true even
+  # though State modules define the name (us-tn does already).
   - id: snap.household.size
     canonical_name: household_size
     producer_missing: true
