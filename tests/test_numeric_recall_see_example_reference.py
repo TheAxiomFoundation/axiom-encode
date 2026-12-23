@@ -449,6 +449,7 @@ rules:
             local_corpus_release=corpus_release,
             source_citation_path=MANUAL,
             require_complete_source_unit=complete,
+            skip_reviewers=True,
         )
 
 

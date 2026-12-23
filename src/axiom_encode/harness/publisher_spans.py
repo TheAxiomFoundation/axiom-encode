@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 
 _DISCHARGING_KINDS = {"label", "citation", "extref", "intref", "leg-title"}
 _LINE_BREAK_THEN_AN = re.compile(r"[\r\n]\s*an", re.IGNORECASE)
+_NUMBERED_LABEL = re.compile(r"\d+[A-Z]*")
+_APPLICATION_HEADING = re.compile(
+    r"(?:When|How and when) (?:(?:this|these) )?"
+    r"(?:section|subpart|part|regulation|clause|schedule)s? appl(?:y|ies)[ \t]*\r?\n"
+)
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,28 @@ class PublisherSpans:
             and _LINE_BREAK_THEN_AN.fullmatch(source_text, label_end, end) is not None
             for label_start, label_end in self.labels
         )
+
+    def application_heading(self) -> tuple[int, int] | None:
+        """Where a heading like "When this section applies" stands, if first.
+
+        Such a heading says that the numbered text tells when the provision
+        applies, and states no condition itself. The publisher's kind
+        `heading` marks examples and some other headings, but none of this form
+        in the release of 22 December 2026, so the first label mark places it:
+        a number alone on its line, right below the heading.
+        """
+
+        if not self.labels:
+            return None
+        text = self.body.strip()
+        start, end = self.labels[0]
+        if (
+            _NUMBERED_LABEL.fullmatch(text, start, end) is None
+            or text[end : end + 1] not in {"\n", "\r"}
+            or _APPLICATION_HEADING.fullmatch(text, 0, start) is None
+        ):
+            return None
+        return 0, start
 
     def matches(self, citation_path: str, text: str) -> bool:
         if not citation_path.startswith("nz/"):

@@ -1,0 +1,430 @@
+- name: table_3_below_page_range
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: -1
+- name: taxable_income_at_12800
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 12800
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: -1
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 1280.0
+- name: table_5_inoperative_for_other_tax_units
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: false
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: -1
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: -1
+- name: table_5_operative_for_estate_or_trust
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 0
+- name: table_3_and_separate_return_inside_first_shared_interval
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 20000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 2144.0
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 2144.0
+- name: separate_return_inside_first_interval
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 1000.0
+- name: taxable_income_at_52025
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 52025
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 5987.0
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 5987.0
+- name: taxable_income_one_dollar_over_12800
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 12801
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 1280.12
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 1280.12
+- name: taxable_income_one_dollar_over_52025
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 52026
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 5987.22
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 5987.22
+- name: taxable_income_one_dollar_over_109125
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 109126
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 18549.24
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 18549.24
+- name: taxable_income_one_dollar_over_208325
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 208326
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 4
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 42357.32
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 4
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 42357.32
+- name: taxable_income_one_dollar_over_264550
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 264551
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 5
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 60349.35
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 5
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 60349.35
+- name: taxable_income_one_dollar_over_396825
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 396826
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 6
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 106645.62
+- name: taxable_income_one_dollar_over_661375
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 661376
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 6
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 199238.12
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 6
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 204529.12
+- name: estate_or_trust_bases_one_dollar_over_3400
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 3401
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3401
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 340.24
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 340.24
+- name: estate_or_trust_bases_one_dollar_over_12100
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 12101
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 12101
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 2428.35
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 2428.35
+- name: estate_or_trust_bases_one_dollar_over_16500
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 16501
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 16501
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 3968.37
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 3968.37
+- name: taxable_income_at_109125
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 109125
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 18549.0
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 18549.0
+- name: taxable_income_at_208325
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 208325
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 42357.0
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 42357.0
+- name: taxable_income_at_264550
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 264550
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 4
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 60349.0
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 4
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 60349.0
+- name: taxable_income_at_396825
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 396825
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 5
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 106645.25
+- name: taxable_income_at_661375
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 661375
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 5
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 199237.75
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 6
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 204528.75
+- name: taxable_income_in_both_top_brackets
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 700000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_band: 6
+    us:policies/irs/rev-proc-2026-35/page-6#table_3_tax_on_taxable_income_over_12800: 213529.0
+    us:policies/irs/rev-proc-2026-35/page-6#separate_return_band: 6
+    us:policies/irs/rev-proc-2026-35/page-6#tax_for_married_individuals_filing_separate_returns: 218820.0
+- name: estate_or_trust_negative_bases
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: -300
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: -300
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 0
+- name: estate_or_trust_zero_bases
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 0
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 0
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 0
+- name: estate_or_trust_bases_at_3400
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 3400
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3400
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 340
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 340
+- name: estate_or_trust_distinct_bases
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 1924.0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 300.0
+    us:policies/irs/rev-proc-2026-35/page-6#highest_section_1_e_bracket_begin_amount: 16500
+    us:policies/irs/rev-proc-2026-35/page-6#start_of_first_bracket_at_25_percent_or_more: 12100
+- name: estate_or_trust_bases_at_12100
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 12100
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 12100
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 2428
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 2428
+- name: estate_or_trust_bases_at_16500
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 16500
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 16500
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 3968
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 3968
+- name: estate_or_trust_40000_and_14000
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 40000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 14000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 2
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 12663.0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 3093.0
+- name: estate_or_trust_100000_and_40000
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 100000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 40000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 3
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 34863.0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 12663.0
+- name: estate_or_trust_tax_year_begins_on_last_covered_day
+  period:
+    period_kind: tax_year
+    start: '2027-12-31'
+    end: '2028-12-30'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_taxable_income_band: 1
+    us:policies/irs/rev-proc-2026-35/page-6#estate_or_trust_section_1_h_1_A_amount_band: 0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: 1924.0
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: 300.0
+    us:policies/irs/rev-proc-2026-35/page-6#highest_section_1_e_bracket_begin_amount: 16500
+    us:policies/irs/rev-proc-2026-35/page-6#start_of_first_bracket_at_25_percent_or_more: 12100
+- name: table_5_inoperative_for_tax_year_beginning_before_2027
+  period:
+    period_kind: tax_year
+    start: '2026-12-31'
+    end: '2027-12-30'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: null
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: null
+    us:policies/irs/rev-proc-2026-35/page-6#highest_section_1_e_bracket_begin_amount: null
+    us:policies/irs/rev-proc-2026-35/page-6#start_of_first_bracket_at_25_percent_or_more: null
+- name: table_5_inoperative_for_tax_year_beginning_after_2027
+  period:
+    period_kind: tax_year
+    start: '2028-01-01'
+    end: '2028-12-31'
+  input:
+    us:policies/irs/rev-proc-2026-35/page-6#input.is_estate_or_trust: true
+    us:policies/irs/rev-proc-2026-35/page-6#input.taxable_income: 10000
+    us:policies/irs/rev-proc-2026-35/page-6#input.amount_taxed_under_section_1_h_1_A: 3000
+  output:
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_taxable_income_without_subsection_h: null
+    us:policies/irs/rev-proc-2026-35/page-6#tax_on_amount_taxed_under_section_1_h_1_A_without_subsection_h: null
+    us:policies/irs/rev-proc-2026-35/page-6#highest_section_1_e_bracket_begin_amount: null
+    us:policies/irs/rev-proc-2026-35/page-6#start_of_first_bracket_at_25_percent_or_more: null

@@ -1,3 +1,33 @@
+## 0.2.2513
+
+- Read New Zealand formula clauses without the publisher's marked numbers (#2856)
+
+## 0.2.2512
+
+- Read weeks and New Zealand's "family scheme income" as printed (#2852)
+
+## 0.2.2511
+
+- Require a rule that quotes an allocation sentence to subtract the allocated amount (#2850)
+
+## 0.2.2510
+
+- Remove the temporary folders that three tests leave behind (#2855)
+- Name the accepted form when a floor of zero is written with max (#2848)
+- Keep a module's readings when a retry leaves them out (#2847)
+- Let a marked New Zealand list stand for its opening line (#2843)
+- Run companion formulas behind imported gates and to their last bracket (#2842)
+
+## 0.2.2509
+
+- Read each version of a plain yes-or-no rule by itself (#2846)
+- Refuse a no-rule module that defers only to another unit (#2827)
+
+## 0.2.2508
+
+- Swap one program condition name in program-scope-sync (#2826)
+- Refuse real model programs in the test suite (#2841)
+
 ## 0.2.2507
 
 - Read a page number between dashes as a page number (#2830)
