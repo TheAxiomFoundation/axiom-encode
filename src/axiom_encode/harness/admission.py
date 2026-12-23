@@ -1157,7 +1157,7 @@ def score_admission(
         return artifact_failure()
 
     def engine_moved() -> AdmissionResult | None:
-        """The prerequisite failure when the named engine is another one by now.
+        """The prerequisite failure when the engine is not the same any more.
 
         Another process can replace the engine while the cases run. Part of the
         answers is then not the named engine's, so no verdict counts.
@@ -1172,7 +1172,7 @@ def score_admission(
         except (OSError, ValueError, RuntimeError) as exc:
             issue = str(exc)
         return prerequisite_admission_result(
-            [f"The named engine changed during the validation: {issue}"],
+            [f"The named engine is not confirmed after the validation: {issue}"],
             identity=identity,
             categories=["unresolvable-ref"],
         )

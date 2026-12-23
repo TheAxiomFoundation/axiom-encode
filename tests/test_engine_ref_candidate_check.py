@@ -683,7 +683,7 @@ def test_a_receipt_lost_during_the_candidate_check_starts_no_build(
     # The engine is at fault, not the candidate and not the scorer.
     assert status == 2 and result["admitted"] is False
     assert result["prerequisite_categories"] == ["unresolvable-ref"]
-    assert "changed during the validation" in result["issues"][0]
+    assert "is not confirmed after the validation" in result["issues"][0]
     assert "building is disabled" in result["issues"][0]
     assert engine.built == []
     assert engine_binding._REFUSE_BUILD_ENV not in os.environ
@@ -729,7 +729,8 @@ def test_an_engine_replaced_during_the_candidate_check_gives_no_verdict(
     assert status == 2 and result["admitted"] is False
     assert result["prerequisite_categories"] == ["unresolvable-ref"]
     assert result["issues"] == [
-        "The named engine changed during the validation: its binary is another one"
+        "The named engine is not confirmed after the validation: its binary is "
+        "another one"
     ]
 
 
@@ -1039,7 +1040,10 @@ NO_READER = "no single check reads an engine record for this form of module"
         ("two owners", NO_READER),
         ("owner and form", NO_READER),
         ("import without consumer", NO_READER),
-        ("other jurisdiction", "the module imports a rule of another jurisdiction"),
+        (
+            "other jurisdiction",
+            "the module or one of its imports reads a rule of another jurisdiction",
+        ),
         ("stale copy", "the staged copy could not be tied to its git checkout"),
         (
             "unreadable",

@@ -969,9 +969,9 @@ the amount that an imported rule gave or each step of a printed form. They read
 the engine's own explain trace of that case, its *engine record*
 ([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
 For example, line 2 holds an amount that another module works out from an input,
-and line 3 is printed as "Line 2 plus line 1". A test case shows the printed sum
-only if the check knows what line 2 held: from the record, or from an `import`
-atom in the proof of line 2.
+and line 3 is printed as "Line 2 plus line 1". When the rule for line 3 reads the
+rule for line 2, a test case shows the printed sum only if the check knows what
+line 2 held: from the record, or from an `import` atom in the proof of line 2.
 
 The checks get a record only when the engine commit is named. `encode`,
 `validate`, `admission-score` and `promote-reviewed-candidate` take it as
@@ -987,11 +987,12 @@ was named:
 - the binary has a receipt that names that commit and matches its bytes. These
   two commands never build an engine.
 
-Otherwise nothing is checked. `admission-score` ends with status 2 and the
-category `unresolvable-ref`; a promotion stops with an error. Both end the same
-way when the engine is another one after the validation than before it.
+Otherwise no check of the module runs. `admission-score` ends with status 2 and
+the category `unresolvable-ref`; a promotion stops with an error. Neither passes
+a candidate when the engine is another one after the validation than before it.
 
-The result says how many test cases had a record and, if some had none, why:
+After a validation, the result says how many test cases had a record and, if some
+had none, why:
 
 | Command | Where |
 | --- | --- |
@@ -1001,8 +1002,8 @@ The result says how many test cases had a record and, if some had none, why:
 A named commit does not always give a record. There is none when:
 
 - a dependency checkout is in use, or the module has no test file;
-- the module imports a rule of another jurisdiction, as a province's module does
-  that reads a federal amount;
+- the module, or a module that it imports, reads a rule of another jurisdiction,
+  as a province's module does that reads a federal amount;
 - the module imports nothing and no check reads a record for its form;
 - the module imports something, but no check reads a record for the way it uses
   the import;
@@ -1013,25 +1014,29 @@ A named commit does not always give a record. There is none when:
 - the module does not compile, its test file is refused before a case runs, or a
   test case fails.
 
-A single test case has none if it asks only for parameters or for table rows,
-expects a refusal, or holds a date without quotes (`start: 2031-01-01`).
+A page with a total over several people or items has a reader of its own. For
+every other module, a single test case has no record if it asks only for
+parameters or for table rows, expects a refusal, or holds a date without quotes
+(`start: 2031-01-01`).
 
-A record does not always help. Outside the printed forms, the checks read only
-the amounts of rules per person and year. A module per household, tax unit or
-month keeps its finding, although its cases have a record. So does a module
-whose test case is in the file twice, or writes an expected amount in quotes
-(`"12"`).
+For a module that imports an amount, a record does not always help:
 
-A record shows an amount; it does not show that the formula is right. With a
-record, the module above gets the findings that it would get if it imported
-nothing and the household entered the amount itself. So a subtraction where the
-source prints a sum is refused, and so is a test that expects what the engine
-does not compute. An imported amount does not stand in for a printed number,
-also not when a test case has it at that number. What the formula check does not
-see in a module without an import, it does not see here either: a formula with a
-term, a condition or a rounding that the source does not print, such as an extra
-`+ 1`, passes with a record. Without a record it is refused, but so is the right
-formula.
+- the formula check reads only the imported amounts of rules per person and year,
+  not those per household, tax unit or month;
+- it does not find the record of a case that is in the test file twice, that
+  writes an expected amount in quotes (`"12"`), or that has a date input;
+- it asks only which printed calculation a case shows. The checks on a printed
+  condition or limit read the record on a few known form pages only.
+
+A record shows an amount; it does not show that the formula is right. The formula
+check reads the amount as if the household had entered it. So a subtraction where
+the source prints a sum is refused, and so is a test that expects what the engine
+does not compute. An amount from the record does not stand in for a printed
+number, also not when a test case has it at that number. What the formula check
+does not see in a module without an import, it does not see here either: a
+formula with a term, a condition or a rounding that the source does not print,
+such as an extra `+ 1`, can pass with a record. Without one, the module above is
+refused with that formula, and with the right one too.
 
 ## Keys the rules engine does not read
 
