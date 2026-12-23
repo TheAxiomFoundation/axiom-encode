@@ -22,7 +22,7 @@ amounts, use a pair that moves the operand alone, or two cases in which the
 operand sets the output. Parameters cannot qualify. A rule covers a numeric
 phrase as it does today. For a condition, a rule covers the lettered or numbered
 clause that holds the phrase; words before the first such clause belong to the
-rules that cite the unit. One covering rule is enough.
+rules that cite the unit. One covering rule is enough, except for `fixed_by_law`.
 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
   the phrase. It doesn't examine whether the words are a class or whether the

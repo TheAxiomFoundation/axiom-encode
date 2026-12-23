@@ -1033,6 +1033,8 @@ def test_a_fixed_fact_needs_its_law_and_its_amount(monkeypatch, change, passes):
         ("max(stated_award, 4150) + net_cost", (4150, 4160), False),
         ("min(stated_award, 4150) + net_cost", (4150, 4160), False),
         ("min(stated_award, 5000) + net_cost", (4150, 4160), True),
+        # A comment reads nothing.
+        ("# The base_amount is zero.\nstated_award + net_cost", (4150, 4160), True),
         # A deduction moves against the amount. A comparison alone moves one way.
         ("9000 - stated_award + net_cost", (4850, 4860), True),
         ("9000 - max(stated_award, 4150) + net_cost", (4850, 4860), False),

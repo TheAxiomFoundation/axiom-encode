@@ -392,12 +392,15 @@ def reads_the_fact(row, owners, amounts, rules):
 
     The rules here include parameters: one of them can pass such an amount on.
     """
+    from . import source_completeness as sc
+
     todo, seen = set(owners), set()
     while todo:
         name = todo.pop()
         seen.add(name)
         for version in rules[name].get("versions") or ():
-            read = set(re.findall(r"[^\W\d]\w*", str(version.get("formula"))))
+            formula = sc._mask_formula_comments(str(version.get("formula")))
+            read = set(re.findall(r"[^\W\d]\w*", formula))
             read -= amounts.keys() | owners.keys()
             if any(fits(n, row["operand_words"]) for n in read):
                 return True
@@ -709,7 +712,8 @@ def explain(issues, failures):
         if "fixed_by" in row:
             law = row["fixed_by"]
             hint = (
-                f" For `{row['text']}`, a law fixes the fact, so no pair can show it."
+                f" For `{row['text']}`, a law fixes the fact, so no pair inside its"
+                " dates can show it."
                 f" Hold {law['result']} in a parameter that quotes these words. That"
                 " parameter, and each rule that cites this clause or a part of it or"
                 f" quotes these words, must quote `{law['excerpt']}` of"
