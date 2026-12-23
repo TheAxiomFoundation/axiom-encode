@@ -192,6 +192,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     group, ``%`` or a unit word. The unsplit code is read in
     ``source_completeness``.
 
+The closed forms of citations, form codes and addresses, the paragraph lists
+and the English article are in ``numeric_recall_closed_forms``.
+
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
 """
@@ -204,6 +207,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness.numeric_recall_closed_forms import (
+    CLOSED_FORM_RULES,
+    RULE_ENGLISH_ARTICLE,
+    RULE_PARAGRAPH_RUN,
+    citation_and_address_spans,
+    english_article_spans,
+    paragraph_run_labels,
+)
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
     EDGE_TOP,
@@ -271,6 +282,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     ),
     RULE_CAPTION_LABEL: "the number of a caption paragraph above a pipe table",
     RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
+    **CLOSED_FORM_RULES,
 }
 
 
@@ -283,8 +295,13 @@ class StructuralLabelDischarge:
     span: tuple[int, int]
     #: The whole grammar match that proves the label.
     matched: tuple[int, int]
+    #: Only the occurrence whose span is this whole span is discharged; a
+    #: number inside it keeps its demand (a derived reading, not a label).
+    whole: bool = False
 
     def covers(self, span: tuple[int, int] | None) -> bool:
+        if self.whole:
+            return span == self.span
         return (
             span is not None
             and self.span[0] <= span[0]
@@ -2166,8 +2183,24 @@ def structural_label_discharges(
         if item.span not in covered:
             covered.add(item.span)
             ordinals.append(item)
+    for digits, label in paragraph_run_labels(
+        source_text, corpus_citation_path=corpus_citation_path
+    ):
+        if digits not in covered:
+            covered.add(digits)
+            ordinals.append(StructuralLabelDischarge(RULE_PARAGRAPH_RUN, digits, label))
     found = [
         *ordinals,
+        *(
+            StructuralLabelDischarge(RULE_ENGLISH_ARTICLE, span, span, whole=True)
+            for span in english_article_spans(source_text)
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in citation_and_address_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
         *register_history_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
