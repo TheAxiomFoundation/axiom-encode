@@ -19,6 +19,8 @@ from decimal import Decimal
 from itertools import permutations
 from typing import Any
 
+# A heading, right above a line that holds only the number of a subsection.
+_HEADING = re.compile(r"\s*[^.:;—\n]+\n(?=\d+[A-Z]{0,2}\s*\n)")
 # A sign between two factors. A comma or "and" can stand before a sign in words.
 _SIGN = re.compile(
     r"((?:,? and|,)?(?: then)? ?\b(?:times|multiplied by|divided by)\b|[×*·÷/])",
@@ -73,8 +75,12 @@ def _printed_product(clause: str) -> _Product | None:
     """Read the product, or nothing if the clause says anything else."""
     from . import source_completeness as sc
 
+    # A publisher's page can hold invisible marks, as between "(1)" and "(b)".
+    clause = re.sub(f"[{sc._US_LOCATOR_INVISIBLES}]", "", clause)
+    heading = _HEADING.match(clause)
+    heading = heading[0] if heading else ""
     # Brackets change nothing in a product, unless one follows a division.
-    text = " ".join(re.sub(r"[()]", " ", clause).split())
+    text = " ".join(re.sub(r"[()]", " ", clause[len(heading) :]).split())
     # Without a full stop, a list can follow that takes something off the product.
     if _DIVIDED_BRACKET.search(clause) or not text.endswith("."):
         return None
@@ -86,8 +92,8 @@ def _printed_product(clause: str) -> _Product | None:
         or len(first) != 1
         or not _ONE_PHRASE.fullmatch(result)
         or _MORE.search(result)
-        or sc._formula_operation_kinds(result)
-        or sc._UNREAD_OPERATION.search(result)
+        or sc._formula_operation_kinds(heading + result)
+        or sc._UNREAD_OPERATION.search(heading + result)
     ):
         return None
     phrases, times, over = [], Counter(), Counter()

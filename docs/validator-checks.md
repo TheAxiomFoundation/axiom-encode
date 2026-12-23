@@ -869,7 +869,8 @@ record of the same case. All of this must hold:
 - The clause names its result, prints one product, ends with a full stop and says
   nothing more: "The credit for a year is calculated using the formula: yearly
   amount × days ÷ 365." The signs can also be words, such as "multiplied by" and
-  "divided by". A factor in words can't be a divisor.
+  "divided by". A factor in words can't be a divisor. A heading above the number of
+  a subsection, each on a line of its own, isn't part of the clause.
 - The rule for the amount is that product in every version, without `rounding`.
   It has the same numbers. Each other factor has a name with all the words that
   the clause prints for it, in the singular or the plural: `full_yearly_amount`

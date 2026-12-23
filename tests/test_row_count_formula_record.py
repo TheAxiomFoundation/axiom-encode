@@ -598,7 +598,8 @@ def test_the_whole_rule_must_be_the_printed_product():
         "8A. The share is",
         "(iv) The share is",
         "1\nFor the purposes of this subpart, the share for a season is",
-        "For the purposes of sections MG 2(1)(b) and 8A to 9, the share is",
+        "When a kite is flown, and by whom\n2A\nThe share for a season is",
+        "For the purposes of sections MG 2(1)\ufeff(b) and 8A to 9, the share is",
         "For the purposes of paragraph (a), clause 2, schedule 3, part 4, and rule 5, "
         "the share is",
         "(iv) For the purposes of the Act or regulation 3, the share is",
@@ -645,6 +646,11 @@ def test_the_words_before_the_product_name_its_result(opening):
         "For the purposes of the first year, the share is @",
         "For the purposes of section 8 as it applies abroad, the share is @",
         "If so for the purposes of section 8, the share is @",
+        "When a kite flies\n(a) the share is @",
+        "When a kite flies:\n1\nThe share is @",
+        "When a kite flies\nor a drone\n1\nThe share is @",
+        "Twice the share\n1\nThe share is @",
+        "The share less the offset\n1\nThe share is @",
         # Another operation inside the product.
         "The share is twice the @",
         "The share is the square of the @",
@@ -896,14 +902,15 @@ def test_a_new_zealand_clause_with_publisher_marks_passes(ci):
     product = "full-season amount × days ÷ 365."
     definition = "days is the number of days in the season on which a kite is flown."
     body = (
-        "1\nFor the purposes of this subpart, the amount of the share for a person for "
+        "When a kite is flown\n1\n"
+        "For the purposes of this subpart, the amount of the share for a person for "
         f"a season is calculated using the formula—\n{product}\n2\nIn the formula,—\na\n"
         f"full-season amount is the amount for the whole season:\nb\n{definition}\n"
     )
     citation, path = "nz/statute/kites/section/8", "nz:statutes/kites/section/8"
     marks = [
         [start, start + 1, "label"]
-        for start in (0, *(body.index(f"\n{m}\n") + 1 for m in "2ab"))
+        for start in (body.index(f"\n{m}\n") + 1 for m in "12ab")
     ]
     renamed = {
         MODULE: path,
