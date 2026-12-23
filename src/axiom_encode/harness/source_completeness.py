@@ -37556,7 +37556,6 @@ def _formula_execution_is_source_branch_witness(
             case,
             formula_environment=formula_environment,
             require_asserted_value=False,
-            recorded_counts=recorded_counts,
         )
         observed_environment = corroborated_dependencies(local_corroboration, case)
         if observed_environment is not None:

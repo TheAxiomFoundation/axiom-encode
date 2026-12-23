@@ -7,7 +7,7 @@ Its token exists only while the normal source-analysis call holds this scope.
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from typing import Any, Iterator
@@ -108,6 +108,27 @@ _row_count_contexts: dict[object, _Bound] = {}
 _site_replacements: dict[object, tuple[object, Any, tuple, tuple]] = {}
 
 
+def _with_shown_counts(observations: list, row_counts: dict[str, set[str]]) -> list:
+    """Keep the counts whose row rule both takes a row and leaves one out.
+
+    If no case shows that, the count can be the number of all rows.
+    """
+    outcomes = {
+        (node["name"], node.get("outcome"))
+        for _, _, response, _ in observations
+        for node in response["results"][0]["trace"].values()
+    }
+    shown = {
+        name
+        for name, row_rules in row_counts.items()
+        if outcomes >= {(r, o) for r in row_rules for o in ("holds", "not_holds")}
+    }
+    return [
+        (*observation, {name: n for name, n in counts.items() if name in shown})
+        for *observation, counts in observations
+    ]
+
+
 @contextmanager
 def local_relation_source_scope(
     capture: Any,
@@ -157,7 +178,7 @@ def local_relation_source_scope(
         if type(original_cases) is not list or _typed(original_cases) != _typed(cases):
             raise ValueError("different companion cases")
         policy = _safe_load_unique_keys(content)
-        counts_rows = bool(row_count_rules(policy))
+        row_counts = row_count_rules(policy)
         normalized_policy, normalized_cases = _normalized_source_inputs(
             policy, original_cases
         )
@@ -190,7 +211,7 @@ def local_relation_source_scope(
                 raise ValueError("record belongs to another companion case")
             values = (
                 recorded_row_counts(policy, request, response)
-                if counts_rows
+                if row_counts
                 else check_compiled_replay(artifact, policy, request, response)
             )
             observations.append(
@@ -208,6 +229,8 @@ def local_relation_source_scope(
             )
         if ordinals != set(expected):
             raise ValueError("incomplete ordinary suite")
+        if row_counts:
+            observations = _with_shown_counts(observations, row_counts)
         bound = _Bound(
             owner,
             owner.generation,
@@ -225,7 +248,7 @@ def local_relation_source_scope(
         if not bound.fresh():
             raise ValueError("expired source invocation")
         token = object()
-        (_row_count_contexts if counts_rows else _contexts)[token] = bound
+        (_row_count_contexts if row_counts else _contexts)[token] = bound
     except _DECLINE:
         token = None
     try:
@@ -531,89 +554,85 @@ def apply_operation_replacements(
 
 
 def _row_count_witnesses(
-    bound: _Bound, branch: Any, *, content: str, **kwargs: Any
+    bound: _Bound, branch: Any, **kwargs: Any
 ) -> set[tuple[str, str]]:
-    """Let the engine's number of rows stand for a count in a formula clause.
-
-    The case gives every other value, as it does without an engine. A count is
-    thus worth what an input with that number is worth, and only if the formula
-    then gives the amount that the engine gave for the same case.
-    """
-    from . import source_completeness as source
-    from .actual_local_relation_evidence import _wire_value
-
-    principal_rules = kwargs["principal_rules"]
-    environment = kwargs["formula_environment"]
-    row_rules = row_count_rules(bound.policy)
+    """Let the engine's numbers of rows stand for the counts in a formula clause."""
     found = set()
     for name in sorted(kwargs["rule_names"]):
         for case in kwargs["asserted_by_rule"].get(name, ()):
-            try:
-                observation = _case_observation(
-                    bound,
-                    content=content,
-                    case=case,
-                    source_text=kwargs["source_text"],
-                    citation=kwargs["corpus_citation_path"],
-                    principal_rules=principal_rules,
-                )
-                if observation is None:
-                    continue
-                _, request, response, values = observation
-                counts = {
-                    count: number
-                    for count, number in values.items()
-                    if _rows_are_picked(bound, row_rules[count])
-                }
-                dependencies = source._case_dependency_environment(
-                    principal_rules,
-                    case,
-                    formula_environment=environment,
-                    require_asserted_value=True,
-                    recorded_counts=counts,
-                )
-                execution = source._case_formula_execution(
-                    principal_rules[name],
-                    case,
-                    formula_environment=environment,
-                    dependency_environment=dependencies,
-                )
-                module = request["queries"][0]["outputs"][0].split("#", 1)[0]
-                node = response["results"][0]["trace"][f"{module}#{name}"]
-                if execution is None or not source._formula_runtime_values_equal(
-                    source._formula_execution_runtime_value(execution),
-                    _wire_value(node["value"]),
-                ):
-                    continue
-            except _DECLINE:
-                continue
-            private = {
-                **kwargs,
-                "rule_names": {name},
-                "asserted_by_rule": {name: [case]},
-                "dependency_cache": {id(case): dependencies},
-                "execution_cache": {(name, id(case)): execution},
-                "recorded_counts": counts,
-                # A count settles the clause. It covers no number of the source.
-                "represented_annual_spans": None,
-                "represented_measurement_spans": None,
-                "measurement_witnesses": None,
-            }
-            found |= source._formula_branch_test_witnesses(branch, **private)
+            with suppress(*_DECLINE):
+                found |= _row_count_case_witnesses(bound, branch, name, case, **kwargs)
     return found if bound.fresh() else set()
 
 
-def _rows_are_picked(bound: _Bound, row_rules: set[str]) -> bool:
-    """Whether the cases show each row rule both take a row and leave one out.
+def _row_count_case_witnesses(
+    bound: _Bound, branch: Any, name: str, case: dict, *, content: str, **kwargs: Any
+) -> set[tuple[str, str]]:
+    """Judge one case, whose record gives the counts and nothing else.
 
-    If they don't, the count can be the number of all rows.
+    The formula must be the product that the clause prints. With the recorded
+    counts it must also give the amount that the engine gave in this case.
     """
-    outcomes = {
-        (node["name"], node.get("outcome"))
-        for _, _, response, _ in bound.observations
-        for node in response["results"][0]["trace"].values()
-    }
-    return all({(rule, "holds"), (rule, "not_holds")} <= outcomes for rule in row_rules)
+    from . import source_completeness as source
+    from .actual_local_relation_evidence import _wire_value
+    from .printed_product import is_printed_product
+
+    principal_rules = kwargs["principal_rules"]
+    observation = _case_observation(
+        bound,
+        content=content,
+        case=case,
+        source_text=kwargs["source_text"],
+        citation=kwargs["corpus_citation_path"],
+        principal_rules=principal_rules,
+    )
+    if observation is None:
+        return set()
+    _, request, response, counts = observation
+    dependencies = source._case_dependency_environment(
+        principal_rules,
+        case,
+        formula_environment=kwargs["formula_environment"],
+        require_asserted_value=True,
+        recorded_counts=counts,
+    )
+    execution = source._case_formula_execution(
+        principal_rules[name],
+        case,
+        formula_environment=kwargs["formula_environment"],
+        dependency_environment=dependencies,
+    )
+    module = request["queries"][0]["outputs"][0].split("#", 1)[0]
+    node = response["results"][0]["trace"][f"{module}#{name}"]
+    if (
+        execution is None
+        or not is_printed_product(
+            branch.computation_text,
+            execution.leaf,
+            constants=execution.constant_environment,
+            counts=counts,
+        )
+        or not source._formula_runtime_values_equal(
+            source._formula_execution_runtime_value(execution),
+            _wire_value(node["value"]),
+        )
+    ):
+        return set()
+    return source._formula_branch_test_witnesses(
+        branch,
+        **{
+            **kwargs,
+            "rule_names": {name},
+            "asserted_by_rule": {name: [case]},
+            "dependency_cache": {id(case): dependencies},
+            "execution_cache": {(name, id(case)): execution},
+            "recorded_counts": counts,
+            # A count settles its clause. It covers no number of the source.
+            "represented_annual_spans": None,
+            "represented_measurement_spans": None,
+            "measurement_witnesses": None,
+        },
+    )
 
 
 def formula_witnesses(
