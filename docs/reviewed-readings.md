@@ -50,16 +50,21 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   the output should be without the facts: a module that only adds the fact, and
   never tests it, passes.
 * `fixed_by_law` replaces the condition pair where a law fixes the condition for
-  every year that a module covers, so that no such pair can exist. The phrase must
-  hold the condition, a heading above it that has a condition word, and the printed
-  result, all in one clause as the check splits the text. Each condition word in it
-  must lead to the fixed fact. Cases can show any other condition, such as "unless it
-  is a foreign trust", so an entry that holds one is refused. Add `fixed_by` with
-  `citation_path`, `excerpt`, `from` and `to` as above, and `result`: the whole
-  dollar amount that the phrase prints, above zero, such as `$4,150`. Here
-  `operand_words` name the fixed fact and the amount that the clause sets aside.
+  every year that a module covers, so that no such pair can exist. It settles one form
+  of clause, the form that asks for a changed result under
+  [paired cases](validator-checks.md#paired-cases-for-is-zero): the only condition is
+  that one amount is zero, and the only result is a printed dollar amount above zero.
+  The clause must have this form up to its full stop, so a clause with another
+  condition or another result keeps the demand for a pair. The phrase holds the
+  condition and the result, with or without the label and the heading above them. Add
+  `fixed_by` with `citation_path`, `excerpt`, `from` and `to` as above, and `result`:
+  the amount as the phrase prints it, such as `$4,150`. The excerpt can't be words of
+  the phrase itself. One group of `operand_words` names the amount that is zero, and
+  others can name an amount that the clause sets aside.
+
   Three demands take the place of the pair. They bind each rule of the clause: a rule
-  that cites the clause or a part of it, or that quotes any words of the phrase.
+  with a citation that the check reads as the clause or a part of it, and a rule that
+  quotes any words of the phrase.
   * Every version of such a rule starts and ends inside the dates and quotes the
     fixing law in a formula proof. The periods of its assertions start inside them
     too. A version needs an end only if `to` has a date.
@@ -73,11 +78,14 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
 
   It doesn't examine whether the law fixes the fact for everyone and every year
   between the dates, whether the printed amount is still the law, or whom and in which
-  years a rule gives it to. Nor does it examine what else a rule does with the amount,
-  such as adding it where the clause puts it in place of another, whether the rule that
-  pays reads the rule of the clause, or a rule for an amount with another `dtype`. A
-  rule that reads the fact under a name that `operand_words` don't match can use the
-  amount the wrong way round, and passes.
+  years a rule gives it to. Other rules of the module may cover years outside the
+  dates, and may leave the clause out there. Nor does it examine what else a rule does
+  with the amount, such as adding it where the clause puts it in place of another,
+  whether the rule that pays reads the rule of the clause, or a rule for an amount with
+  another `dtype`. A rule that reads the fact under a name that `operand_words` don't
+  match can use the amount the wrong way round, and passes. So does a rule that quotes
+  no words of the phrase and cites the clause in a way that the check can't read, such
+  as with a section sign.
 
   Some right modules keep the demand for a pair. They have one of these:
   * a rule of the clause for another amount, such as the amount of one of its items or
@@ -87,7 +95,6 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
     through another parameter;
   * a rule that reads an import or counts over a relation, since the check works out
     each case itself;
-  * a clause with a second condition, since its own pair still has to show a zero;
   * a heading with the condition word that ends with a period, or that stands on a line
     of its own above a numbered item. The check reads it as a clause of its own.
 

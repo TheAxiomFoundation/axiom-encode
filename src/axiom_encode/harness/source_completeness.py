@@ -48244,10 +48244,15 @@ def _unwitnessed_exception_branches(
     )
     for branch in exception_branches:
         witnesses = witnesses_for(branch)
-        requirement = _whole_clause_effect_requirement(branch.text)
-        if requirement != _source_exception_effect_requirement(branch.text):
-            more = witnesses_for(branch, requirement=requirement) - witnesses
-            witnesses |= {replace(witness, eased=True) for witness in more}
+        form = zero_only_in_condition(branch.text)
+        if form:
+            # Only a pair on the named amount: "income is zero" shares a word with it.
+            witnesses |= {
+                replace(witness, eased=True)
+                for witness in witnesses_for(branch, requirement="change") - witnesses
+                if form[0]
+                <= set(_normalized_selector_name(witness.selector_name).split("_"))
+            }
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -48340,7 +48345,6 @@ def _unwitnessed_exception_branches(
                 asserted_by_rule=row_allocation.assertions,
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
-                requirement=_whole_clause_effect_requirement(branch.text),
             )
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
@@ -52087,8 +52091,9 @@ def _source_exception_effect_requirement(text: str) -> str:
 # A condition that ends at a comma needs a result, and the only result before the
 # full stop is a printed amount above zero. Up to three words name each amount, so
 # they hold no result of their own ("if the trust files late the credit is zero").
-# A heading above the condition names the same amount. Any other clause keeps the
-# demand for a zero, since its result can be one: "if the base amount is zero, no
+# A heading above the condition names the same amount. A label or a capital starts
+# the clause: the pair check cuts a sentence at a second "if". Any other clause keeps
+# the demand for a zero, since its result can be one: "if the base amount is zero, no
 # award is allowed".
 _ONE_AMOUNT_ARTICLE = "(?:the|any|such|this|that|an?|its|his|her|their|your) "
 _ONE_AMOUNT_WORD = (
@@ -52099,29 +52104,44 @@ _ONE_AMOUNT_WORD = (
 )
 # A word before the last can be a verb if it ends in "-s" ("is", "files"), and a word
 # after the first if it ends in "-ed" ("filed").
-_ONE_AMOUNT = (
-    rf"{_ONE_AMOUNT_ARTICLE}(?:[a-z-]+[’']s )?(?:{_ONE_AMOUNT_WORD}|"
-    rf"{_ONE_AMOUNT_WORD}(?<![^s]s) (?:{_ONE_AMOUNT_WORD}(?<![^s]s)(?<!ed) )?"
-    rf"{_ONE_AMOUNT_WORD}(?<!ed)) "
+_ONE_AMOUNT_NAME = (
+    rf"(?:{_ONE_AMOUNT_WORD}|{_ONE_AMOUNT_WORD}(?<![^s]s) "
+    rf"(?:{_ONE_AMOUNT_WORD}(?<![^s]s)(?<!ed) )?{_ONE_AMOUNT_WORD}(?<!ed))"
 )
+_ONE_AMOUNT_OWNER = rf"{_ONE_AMOUNT_ARTICLE}(?:[a-z-]+[’']s )?"
 _AMOUNT_ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
 _ZERO_ONLY_IN_CONDITION = re.compile(
-    r"(?:\(\w{1,5}\) )*"
+    r"(?:(?:\(\w{1,5}\) )+|(?=[A-Z]))"
     r"(?:Years when (?:[a-z-]+ )?(?P<same>(?:[a-z-]+ ){1,3})is zero (?:\(\w{1,5}\) )*)?"
     r"(?:In general )?"
     r"(?:[Ii]n the case of any (?:[a-z-]+ ){1,3}in which|[Ii]f) "
     rf"(?(same)(?={_ONE_AMOUNT_ARTICLE}(?P=same)(?:under|is) ))"
-    rf"{_ONE_AMOUNT}(?:under section \S+ )?is zero,(?: then)? "
-    rf"(?:{_ONE_AMOUNT}(?:is|shall be) {_AMOUNT_ABOVE_ZERO}|"
+    rf"{_ONE_AMOUNT_OWNER}(?P<fact>{_ONE_AMOUNT_NAME}) "
+    r"(?:under section \S+ )?is zero,(?: then)? "
+    rf"(?:{_ONE_AMOUNT_OWNER}{_ONE_AMOUNT_NAME} (?:is|shall be) "
+    rf"(?P<given>{_AMOUNT_ABOVE_ZERO})|"
     r"(?:section|subsection|paragraph|subparagraph|clause|subclause) \S+ shall be "
-    rf"applied by substituting “{_AMOUNT_ABOVE_ZERO}” for “[^“”]+”)\."
+    rf"applied by substituting “(?P<put>{_AMOUNT_ABOVE_ZERO})” for “[^“”]+”)\."
 )
+
+
+def zero_only_in_condition(text: str) -> tuple[frozenset[str], str] | None:
+    """Read a whole clause of the form above, and no other.
+
+    Returns the words that name the amount in its condition, and the printed result.
+    """
+
+    clause = _ZERO_ONLY_IN_CONDITION.fullmatch(_collapse_text(text))
+    if clause is None:
+        return None
+    named = frozenset(re.split(r"[ -]", clause["fact"]))
+    return named, clause["given"] or clause["put"]
 
 
 def _whole_clause_effect_requirement(text: str) -> str:
     """Classify the effect that a whole clause asks for, not a piece of one."""
 
-    if _ZERO_ONLY_IN_CONDITION.fullmatch(_collapse_text(text)):
+    if zero_only_in_condition(text):
         return "change"
     return _source_exception_effect_requirement(text)
 

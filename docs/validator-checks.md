@@ -787,24 +787,29 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
-A pair asks for a result of zero, marked `[zero]`, where a clause says that something
-"is zero", "equals zero" or "becomes zero". One form of clause says so only in its
-condition, and its pair asks for a changed result, in either direction: "If the base
+## Paired cases for "is zero"
+
+A pair of cases asks for a result of zero, marked `[zero]`, where a clause says that
+something "is zero", "equals zero" or "becomes zero". One form of clause says so only in
+its condition, and its pair asks for a changed result, in either direction: "If the base
 amount is zero, the award is $500." The condition may also read "In the case of any
 year in which the base amount is zero,". Then only the "when" of a heading in the same
-clause, such as "Years when base amount is zero", makes the check ask for a pair. The
-whole clause must have this form up to its full stop. Up to three words name each
-amount, a heading names the same amount as the condition, and the result is a printed
-dollar amount above zero, or a provision that "shall be applied by substituting" such
-an amount. In every other clause the demand for a zero stays, because its result can be
-a zero in other words: "if the base amount is zero, no award is allowed". So the check
-still asks for a zero in some clauses whose result is none, such as "if the base amount
-is zero, the award is the normal cost".
+clause, such as "Years when base amount is zero", makes the check ask for a pair.
 
-The check reads that clause alone. It doesn't work out that a printed amount takes an
-award down to zero, and it asks nothing for a next sentence such as "In that case no
-supplement is allowed". The condition needs a yes-or-no input or rule: a formula that
-compares the amount itself with zero is still refused.
+The whole clause must have this form. A capital letter or a label such as "(b)" starts
+it, and a full stop ends it. Up to three words name each amount, a heading names the
+same amount as the condition, and the result is a printed dollar amount above zero, or a
+provision that "shall be applied by substituting" such an amount. In every other clause
+the demand for a zero stays, because its result can be a zero in other words: "if the
+base amount is zero, no award is allowed". So the check still asks for a zero in some
+clauses whose result is none, such as "if the base amount is zero, the award is the
+normal cost".
+
+The pair must change a yes-or-no input or rule whose name holds the words for the
+amount, such as `base_amount_is_zero`. A formula that compares the amount itself with
+zero is still refused. The check reads the clause alone. It doesn't work out that a
+printed amount takes an award down to zero, and it asks nothing for a next sentence such
+as "In that case no supplement is allowed".
 
 Some conditions can't have a pair, because a law fixes them for every year that the
 module covers. The [`fixed_by_law`](reviewed-readings.md) reading is for those.

@@ -836,7 +836,7 @@ def test_a_helper_must_serve_the_item(
 
 def fixed_unit(formula="stated_award + net_cost", awards=(4150, 4160)):
     """A right module: the award holds the stated amount in a parameter."""
-    text = FIXED + " plus net cost."
+    text = FIXED + ". The net cost is added."
     _text, payload, cases = candidate(CLASS)
     award = payload["rules"][0]
     award["metadata"]["proof"]["atoms"] = [
@@ -882,21 +882,38 @@ def test_a_fixed_fact_needs_a_review_of_this_text(monkeypatch, change):
     text, payload, cases = fixed_unit()
     row = entry(text, FIXED)
     if change is None:
-        text = text.replace("plus net", "plus the net")
-        payload = json.loads(json.dumps(payload).replace("plus net", "plus the net"))
+        text = text.replace("is added", "is then added")
+        payload = json.loads(json.dumps(payload).replace("is added", "is then added"))
     found = findings(monkeypatch, text, payload, cases, row | (change or {}))
     assert asks_for_a_pair(found)
     # A stale or unreviewed entry adds no hint of its own.
     assert "a law fixes the fact" not in str(found)
 
 
-def test_a_fixed_fact_leaves_other_conditions(monkeypatch):
+@pytest.mark.parametrize(
+    "rest,passes",
+    [
+        (". The net cost is added.", True),
+        (".", True),
+        # Another condition or another result, with a word that opens it or without.
+        (" if there is blue gain.", False),
+        (", but only for a foreign trust.", False),
+        (", and the credit is zero.", False),
+        (" and the fee is $5.", False),
+        # The clause goes on, and so does the amount that the phrase ends in.
+        (";", False),
+        ("", False),
+        (",000.", False),
+        (".75.", False),
+        (" million.", False),
+    ],
+)
+def test_a_fixed_fact_settles_a_whole_clause_only(monkeypatch, rest, passes):
     text, payload, cases = fixed_unit()
-    longer = text[:-1] + " if there is blue gain."
-    payload = json.loads(json.dumps(payload).replace(text, longer))
-    assert asks_for_a_pair(
-        findings(monkeypatch, longer, payload, cases, entry(longer, FIXED))
-    )
+    payload = json.loads(json.dumps(payload).replace(text, FIXED + rest))
+    text = FIXED + rest
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert asks_for_a_pair(found) is not passes
 
 
 AWARD, STATED = 0, 1
@@ -919,6 +936,15 @@ def add_rule(formula, **change):
         rule = json.loads(json.dumps(payload["rules"][0])) | change
         rule["versions"][0]["formula"] = formula
         payload["rules"].append(rule)
+
+    return edit
+
+
+def second_rule(formula, results):
+    def edit(payload, cases):
+        add_rule(formula, name="second_award")(payload, cases)
+        for case, result in zip(cases, results):
+            case["output"]["second_award"] = result
 
     return edit
 
@@ -983,7 +1009,7 @@ def later_amount(payload, cases):
         (quote(STATED, 1, excerpt="the base amount"), False),
         # The parameter quotes the place that prints the amount.
         (quote(STATED, 0, excerpt="If the base amount is zero"), False),
-        (quote(STATED, 0, excerpt="plus net cost."), False),
+        (quote(STATED, 0, excerpt="The net cost is added."), False),
         (quote(STATED, 0, excerpt="the award is  $4,150"), True),
         (quote(STATED, 0, corpus_citation_path="us/statute/99/777"), False),
         (lambda p, c: p["rules"][STATED].update(kind="derived"), False),
@@ -995,8 +1021,9 @@ def later_amount(payload, cases):
         (second_version, False),
         (later_case, True),
         (later_amount, False),
-        # A second rule for the clause doesn't use the amount.
-        (add_rule("net_cost", name="second_award"), False),
+        # A second rule for the clause.
+        (second_rule("net_cost", (0, 10)), False),
+        (second_rule("stated_award", (4150, 4150)), True),
         (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), True),
         (relation_of_the_clause, True),
         (total_of_a_covering_rule, True),
@@ -1077,8 +1104,22 @@ def one_case(**output):
     return [dict(period="2021", input=values, output=output)]
 
 
-ITEMS = ", computed\u2014\n\n(1) without the fee; and\n\n(2) before tax."
-NESTED = f"(a) An award is paid.\n\n(b) {FIXED}{ITEMS}"
+ITEMS = ".\n\n(1) The award counts no fee.\n\n(2) The award is paid before tax."
+FEE = "The award counts no fee."
+NESTED = f"(a) The blue gain is paid.\n\n(b) {FIXED}{ITEMS}"
+
+
+def nested(*rules):
+    """A module for NESTED: the amount, cited to (b), and these other rules."""
+    _text, rule, payload = two_items("")
+    amount = rule("stated_award", "4150", "(b)", FIXED) | {"kind": "parameter"}
+    payload["rules"] = [under_the_law(amount)] + [
+        rule(*made)
+        if made[2] == "(a)" and len(made) == 3
+        else under_the_law(rule(*made))
+        for made in rules
+    ]
+    return payload
 
 
 @pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
@@ -1086,14 +1127,14 @@ NESTED = f"(a) An award is paid.\n\n(b) {FIXED}{ITEMS}"
     "text,place,quote",
     [
         # Item (1), a quote of it under the whole unit, and a label the text lacks.
-        (NESTED, "(b)(1)", "without the fee"),
-        (NESTED, "", "without the fee"),
+        (NESTED, "(b)(1)", FEE),
+        (NESTED, "", FEE),
         (NESTED, "(b)(3)", None),
-        # The clause with other text around it.
+        # The clause, or some of its words, with other text around them.
         (NESTED, "", NESTED),
-        (NESTED, "(a)", f"An award is paid.\n\n(b) {FIXED}"),
+        (NESTED, "(a)", "The blue gain is paid.\n\n(b) If the base amount"),
         # Here the clause is the unit's own first words.
-        (FIXED + ITEMS, "(1)", "without the fee"),
+        (FIXED + ITEMS, "(1)", FEE),
         (FIXED + ITEMS, "(3)", None),
     ],
 )
@@ -1119,16 +1160,10 @@ def test_a_fixed_fact_binds_each_rule_of_the_clause(
     assert asks_for_a_pair(found) is not passes
 
 
-@pytest.mark.parametrize("quote,passes", [(FIXED, True), ("(2) before tax.", False)])
+@pytest.mark.parametrize("quote,passes", [(FIXED, True), (FEE, False)])
 def test_a_fixed_fact_needs_a_rule_that_quotes_it(monkeypatch, quote, passes):
-    """A rule for item (2) uses the amount. No rule says what the clause itself gives."""
-    _text, rule, payload = two_items("")
-    payload["rules"] = [
-        under_the_law(
-            rule("stated_award", "4150", "(b)", FIXED) | {"kind": "parameter"}
-        ),
-        under_the_law(rule("award", "stated_award", "(b)(2)", quote)),
-    ]
+    """A rule for item (1) uses the amount. No rule says what the clause itself gives."""
+    payload = nested(("award", "stated_award", "(b)(1)", quote))
     found = findings(
         monkeypatch, NESTED, payload, one_case(award=4150), entry(NESTED, FIXED)
     )
@@ -1138,32 +1173,22 @@ def test_a_fixed_fact_needs_a_rule_that_quotes_it(monkeypatch, quote, passes):
 @pytest.mark.parametrize("kind,passes", [("parameter", True), ("derived", False)])
 def test_a_fixed_fact_needs_a_parameter_for_its_amount(monkeypatch, kind, passes):
     """A derived rule isn't the parameter, whatever its dtype."""
-    text, rule, payload = two_items(FIXED)
-    amount = rule("stated_award", "4150", "(1)(A)", FIXED)
-    payload["rules"] = [
-        under_the_law(amount | {"kind": kind, "dtype": "Decimal"}),
-        under_the_law(rule("award", "stated_award", "(1)(A)", FIXED)),
-    ]
+    payload = nested(("award", "stated_award", "(b)", FIXED))
+    payload["rules"][0] |= {"kind": kind, "dtype": "Decimal"}
     cases = one_case(award=4150, stated_award=4150)
-    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    found = findings(monkeypatch, NESTED, payload, cases, entry(NESTED, FIXED))
     assert asks_for_a_pair(found) is not passes
 
 
 @pytest.mark.parametrize("passes", [True, False])
-def test_a_fixed_fact_needs_its_amount_in_its_own_item(monkeypatch, passes):
-    """The rule for item (A) may not get the amount from the rule for item (B)."""
-    text, rule, payload = two_items(FIXED)
-    payload["rules"] = [
-        under_the_law(
-            rule("stated_award", "4150", "(1)(A)", FIXED) | {"kind": "parameter"}
-        ),
-        under_the_law(
-            rule("part", "stated_award" if passes else "rest", "(1)(A)", FIXED)
-        ),
-        rule("rest", "stated_award", "(1)(B)", "the blue gain."),
-    ]
+def test_a_fixed_fact_needs_its_amount_in_its_own_clause(monkeypatch, passes):
+    """The rule for clause (b) may not get the amount from the rule for clause (a)."""
+    payload = nested(
+        ("part", "stated_award" if passes else "rest", "(b)", FIXED),
+        ("rest", "stated_award", "(a)", "The blue gain is paid."),
+    )
     cases = one_case(part=4150, rest=4150)
-    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    found = findings(monkeypatch, NESTED, payload, cases, entry(NESTED, FIXED))
     assert asks_for_a_pair(found) is not passes
 
 
@@ -1205,66 +1230,72 @@ def test_a_fixed_fact_with_no_last_date(monkeypatch):
     assert "within 2020-01-01 to any later date" in found
 
 
-def test_the_source_prints_the_result_once():
-    text = FIXED + ", or $4,150 in other years"
-    row = entry(text + FIXED, FIXED) | dict(physical_start=0, text=text)
-    with pytest.raises(ValueError):
-        rr.parse(json.dumps(row))
-    zero = FIXED.replace("$4,150", "$0")
-    row |= dict(text=zero, fixed_by=FIX | {"result": "$0"})
-    with pytest.raises(ValueError):
-        rr.parse(json.dumps(row))
+HEADED = (
+    "Years when base amount is zero In the case of any year in which the base amount is"
+    " zero, the award is $4,150"
+)
 
 
-def fixed_row(text, **law):
-    row = entry(FIXED, FIXED)
-    return json.dumps(
-        row
-        | dict(text=text, source_text_sha256=rr.text_sha256(text))
-        | dict(fixed_by=FIX | law)
+@pytest.mark.parametrize("phrase", [HEADED, HEADED[31:]])
+def test_a_fixed_fact_under_its_heading(monkeypatch, phrase):
+    """The heading asks for the pair. It names the fact, in the phrase or above it."""
+    text = f"(a) The blue gain is paid.\n\n(b) {HEADED}."
+    payload = json.loads(
+        json.dumps(nested(("award", "stated_award", "(b)", FIXED))).replace(
+            FIXED, HEADED
+        )
     )
+    cases = one_case(award=4150)
+    assert asks_for_a_pair(findings(monkeypatch, text, payload, cases, None))
+    row = json.loads(fixed_row(phrase)) | dict(
+        source_text_sha256=rr.text_sha256(text), physical_start=text.index(phrase)
+    )
+    assert not asks_for_a_pair(findings(monkeypatch, text, payload, cases, row))
 
 
-def test_a_fixed_phrase_may_name_the_fact_twice():
-    text = "Years when base amount is zero " + FIXED
+def fixed_row(text, **change):
+    row = entry(FIXED, FIXED) | dict(text=text, source_text_sha256=rr.text_sha256(text))
+    law = {k: change.pop(k) for k in tuple(change) if k in FIX}
+    return json.dumps(row | change | dict(fixed_by=FIX | law))
+
+
+@pytest.mark.parametrize("text", [FIXED, FIXED + ".", "(b) " + HEADED])
+def test_a_fixed_phrase_has_the_one_form(text):
     assert rr.parse(fixed_row(text))
 
 
 @pytest.mark.parametrize(
     "text",
     [
+        # Another condition, with a condition word or without.
+        "If the base amount is zero and the trust is foreign, the award is $4,150",
+        "If the base amount is zero, and if the trust is foreign, the award is $4,150",
         "If the base amount is zero, a trust gets, unless it is foreign, $4,150",
-        "If the base amount is zero, a trust gets, except when foreign, $4,150",
-        "If the base amount is zero and if the trust is foreign, the award is $4,150",
-        "If the trust is foreign when the base amount is zero, the award is $4,150",
-        "If the trust is foreign, and the base amount is zero, the award is $4,150",
-        "If the base amount is zero, the award (other than an award subject to tax) is"
-        " $4,150",
+        "In the case of a foreign trust for any year in which the base amount is zero,"
+        " the award is $4,150",
+        "If the base amount is zero, the award is $4,150, but only for a foreign trust",
+        # The fact takes the amount away.
+        "The award is $4,150 unless the base amount is zero",
+        "If the base amount is not zero, the award is $4,150",
+        "If the base amount is more than zero, the award is $4,150",
+        # Another fact, and another result.
+        "If the net income is zero, the award is $4,150",
+        "If the base amount is zero, the award is $4,150, and the credit is zero",
+        "If the base amount is zero, the award is $4,150 or $5",
     ],
 )
-@pytest.mark.parametrize("cite", ["", "nz/statute/99"])
-def test_a_fixed_phrase_holds_no_other_condition(text, cite):
-    """A pair of cases can show the other condition, so an entry can't drop it.
-
-    The list is read once, so the answer can't depend on the law under analysis.
-    """
-    token = sc._CONDITION_CUE_CITATION_PATH.set(cite)
-    try:
-        with pytest.raises(ValueError):
-            rr.parse(fixed_row(text))
-    finally:
-        sc._CONDITION_CUE_CITATION_PATH.reset(token)
+def test_a_fixed_phrase_states_the_fact_and_the_amount_alone(text):
+    with pytest.raises(ValueError):
+        rr.parse(fixed_row(text))
 
 
 @pytest.mark.parametrize(
     "printed,result",
     [
         ("$1.5 million", "$1.5"),
-        ("$1.5-million", "$1.5"),
-        ("$1.5 million", "$1"),
         ("$4,150,000", "$4,150"),
-        ("$4’150", "$4"),
         ("25 percent", "25"),
+        ("$0", "$0"),
     ],
 )
 def test_a_fixed_result_is_a_whole_dollar_amount(printed, result):
@@ -1272,14 +1303,19 @@ def test_a_fixed_result_is_a_whole_dollar_amount(printed, result):
         rr.parse(fixed_row(FIXED.replace("$4,150", printed), result=result))
 
 
-@pytest.mark.parametrize("rest", ["", ",000", " million", ".75"])
-def test_a_fixed_result_is_whole_in_the_source(monkeypatch, rest):
-    """The phrase may not end inside an amount that the source goes on to print."""
-    text, payload, cases = fixed_unit()
-    text = text.replace("$4,150", "$4,150" + rest)
-    payload = json.loads(json.dumps(payload).replace("$4,150", "$4,150" + rest))
-    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
-    assert asks_for_a_pair(found) is bool(rest)
+@pytest.mark.parametrize(
+    "excerpt,passes",
+    [("the base  amount is zero", False), ("the base amount shall be zero", True)],
+)
+def test_a_clause_can_t_fix_its_own_fact(excerpt, passes):
+    """Another part of the same text can."""
+    raw = fixed_row(FIXED, citation_path=CITE, excerpt=excerpt)
+    raw = json.dumps(json.loads(raw) | {"citation_path": CITE})
+    if passes:
+        assert rr.parse(raw)
+    else:
+        with pytest.raises(ValueError):
+            rr.parse(raw)
 
 
 @pytest.mark.parametrize("missing", [FIXED, JOINT])

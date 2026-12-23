@@ -25,11 +25,6 @@ EXTRA = {
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
 }
-# A whole dollar amount: "$1.5 million" doesn't print $1.5.
-PRINTED = (
-    r"\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-    r"(?![\d,.'’]*\d|[\s-]*(?:hundred|thousand|million|billion|trillion)\b)"
-)
 
 
 def require(ok):
@@ -54,39 +49,31 @@ def words(groups):
             require(isinstance(word, str) and word.isascii() and word.isalnum())
 
 
-def result_span(row):
-    """Where the source prints the amount that an entry names as the result."""
-    result = row["fixed_by"]["result"]
-    found = [m.span() for m in re.finditer(PRINTED, row["text"]) if m.group() == result]
-    require(len(found) == 1 and printed_amount(row) > 0)
-    return tuple(row["physical_start"] + place for place in found[0])
-
-
-def printed_amount(row):
-    return Decimal(re.sub(r"[$,]", "", row["fixed_by"]["result"]))
-
-
-def names_only_the_fact(row):
-    """Whether each condition word of the phrase leads to the fact that a law fixes.
-
-    An entry sets aside every condition in its phrase. One such as "unless it is a
-    foreign trust" is for a pair of cases to show, so no phrase may hold it. This reads
-    every condition word, whatever the pair check makes of it in one country's law.
-    """
+def fixed_form(row):
+    """The amount that the phrase of an entry says is zero, and its printed result."""
     from . import source_completeness as sc
 
-    text = row["text"]
-    cues = sorted(
-        cue.span()
-        for words in (sc._EXCEPTION_LANGUAGE, sc._APPLICABILITY_LANGUAGE)
-        for cue in words.finditer(text)
+    return sc.zero_only_in_condition(row["text"].rstrip(" .") + ".")
+
+
+def names_the_fact_alone(row):
+    """Whether a phrase has the one form that an entry for a fixed fact can stand for.
+
+    Its only condition is that the amount in the operand words is zero, and its only
+    result is the amount in the entry. So an entry can't set aside another condition,
+    or turn a clause round that gives nothing. The law that fixes the fact is another
+    text: a clause can't settle its own condition.
+    """
+    law = row["fixed_by"]
+    named, printed = fixed_form(row) or ((), None)
+    return (
+        printed == law["result"]
+        and any({w.lower() for w in group} <= named for group in row["operand_words"])
+        and not (
+            law["citation_path"] == row["citation_path"]
+            and " ".join(law["excerpt"].split()) in " ".join(row["text"].split())
+        )
     )
-    ends = [start for start, _end in cues[1:]] + [len(text)]
-    for (_start, start), end in zip(cues, ends):
-        said = re.split(r"[,;.:(—]", text[start:end])[0].lower().split()
-        if not any({w.lower() for w in g} <= set(said) for g in row["operand_words"]):
-            return False
-    return True
 
 
 def parse(raw):
@@ -166,9 +153,7 @@ def parse(raw):
                     and date.fromisoformat(day).isoformat() == day
                     and day >= law["from"]
                 )
-            if result:
-                result_span(row)
-                require(names_only_the_fact(row))
+            require(not result or names_the_fact_alone(row))
     return tuple(entries.values())
 
 
@@ -239,11 +224,7 @@ def residual(branch, text, rows):
     for a, b in local(
         branch,
         text,
-        [
-            span(r)
-            for r in rows
-            if r["reading"] in ("hypothetical", "joint_condition", "fixed_by_law")
-        ],
+        [span(r) for r in rows if r["reading"] in ("hypothetical", "joint_condition")],
     ):
         value = value[:a] + " " * (b - a) + value[b:]
     return value
@@ -363,10 +344,10 @@ def stated_amounts(row, text, payload):
     Each version quotes the source where it prints that amount, and quotes the law
     that fixes the fact, inside its dates.
     """
-    start, end = result_span(row)
-    whole = re.compile(PRINTED).match(text, start)
-    # A phrase that ends inside an amount, as in "$4,150" of "$4,150,000".
-    require(whole and whole.end() == end)
+    result = row["fixed_by"]["result"]
+    amount = Decimal(result.strip("$").replace(",", ""))
+    start = row["physical_start"] + row["text"].index(result)
+    end = start + len(result)
 
     def prints(source):
         quote = source.get("corpus_citation_path", ""), source.get("excerpt", "")
@@ -379,7 +360,7 @@ def stated_amounts(row, text, payload):
         and rule.get("versions")
         and all(
             re.fullmatch(r"\d+(?:\.\d+)?", str(v.get("formula")).strip())
-            and Decimal(str(v["formula"]).strip()) == printed_amount(row)
+            and Decimal(str(v["formula"]).strip()) == amount
             and any(map(prints, quotes(rule, i)))
             for i, v in enumerate(rule["versions"])
         )
@@ -775,6 +756,16 @@ def needs_pair(branch, text, rows):
 
     if not rows:
         return True
+    clause = sc.zero_only_in_condition(branch.text)
+    for row in rows:
+        if (
+            row["reading"] == "fixed_by_law"
+            and any(local(branch, text, [span(row)]))
+            and clause == fixed_form(row)
+        ):
+            # The whole clause says what the phrase says. It holds no other condition
+            # and no other result that a pair could show.
+            return False
     remaining = residual(branch, text, rows)
     return remaining == branch.text or bool(
         sc._source_exception_or_applicability_matches(remaining)

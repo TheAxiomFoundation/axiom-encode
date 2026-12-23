@@ -57,6 +57,8 @@ CAN_BE_THE_RESULT = [
     "If the tax is zero, the award is $500;",
     "If the tax is zero, the award is $500,",
     "If the tax is zero, the award is $500",
+    # The check cuts a sentence at a second "if". This is the last piece of one.
+    "if the tax is zero, the award is $500.",
     # A longer text. The check cuts most of them into sentences before it reads them.
     "If the tax is zero, the award is $500. The credit is zero for a trust.",
     "A foreign trust gets no award. If the tax is zero, the award is $500.",
@@ -110,7 +112,7 @@ SPECIAL = f"if {FACT}: special_award else: ordinary_award"
 def lacks_a_pair(
     text, formulas, cases, *, inputs=(FACT,), cite="us/statute/99/777/a", source=None
 ):
-    """Whether the cases, each its facts and its results, leave a pair missing."""
+    """Whether the cases, each its facts, results and year, leave a pair missing."""
 
     def rule(name, kind, formula, **more):
         source_text = dict(corpus_citation_path=cite, excerpt=text)
@@ -140,8 +142,8 @@ def lacks_a_pair(
         text,
         corpus_citation_path=cite,
         test_cases=[
-            dict(period="2021", input=dict(zip(inputs, facts)), output=results)
-            for facts, results in cases
+            dict(period=(*year, "2021")[0], input=dict(zip(inputs, facts)), output=out)
+            for facts, out, *year in cases
         ],
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
@@ -173,6 +175,32 @@ def test_the_pair_shows_the_result_that_the_clause_states(
 ):
     cases = [([fact], dict(award=x)) for fact, x in zip((True, False), awards)]
     assert lacks_a_pair(text, dict(award=formula), cases) is missing
+
+
+@pytest.mark.parametrize("fact", ["income_is_zero", "is_zero", "amount_is_zero"])
+def test_a_pair_on_another_fact_isn_t_the_condition_s(fact):
+    """The names share the word "zero" with the condition, but not "base amount"."""
+    formulas = dict(award=f"if {fact}: special_award else: ordinary_award")
+    cases = [([True], dict(award=500)), ([False], dict(award=100))]
+    assert lacks_a_pair(AMOUNT, formulas, cases, inputs=[fact])
+
+
+def test_a_pair_of_another_clause_doesn_t_show_the_condition():
+    """The fee has a pair in each year. The award ignores the base amount."""
+    text = (
+        "The award is $100 and the fee is $50. If the base amount is zero, the award is"
+        " $500. If the net income is zero, the fee is $100."
+    )
+    fact = "net_income_is_zero"
+    formulas = dict(
+        award="ordinary_award", fee=f"if {fact}: ordinary_award else: extra"
+    )
+    cases = [
+        ([on], dict(award=100, fee=100 if on else 50), period)
+        for period in ("2021", "2022")
+        for on in (True, False)
+    ]
+    assert lacks_a_pair(text, formulas, cases, inputs=[fact])
 
 
 @pytest.mark.parametrize("supplement,missing", [(0, False), (50, True)])
