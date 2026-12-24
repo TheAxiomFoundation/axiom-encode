@@ -1987,7 +1987,7 @@ def test_a_hold_published_after_the_claim_frees_the_lease_with_no_attempt(
     assert row["state"] == "blocked" and "corpus-holds" in row["unblock"]
     assert ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[1])["attempts"] == 0
     # The hold is removed: the unit is claimable again, its attempt unspent.
-    queue.publish_holds({}, [], person="owner")
+    queue.publish_holds({}, [], person="owner", clear=True)
     assert pa[1] in {u["citation"] for u in claim(queue, HELPER, count=40)}
 
 
@@ -2075,11 +2075,11 @@ def test_a_dry_run_names_a_held_unit_and_writes_nothing(
 def test_the_kit_refuses_a_package_whose_holds_were_not_republished(
     queue: EncodeQueue, tmp_path: Path
 ) -> None:
-    queue.publish_holds({}, [], person="owner")
+    queue.publish_holds({}, [], person="owner", clear=True)
     seeded(queue, "income_tax-us-pa", [cite("pa", n) for n in range(1, 8)])
     with pytest.raises(kit.KitError, match="queue holds publish"):
         kit.Kit(make_cfg(tmp_path), queue).packages()
-    queue.publish_holds({}, [], person="owner")
+    queue.publish_holds({}, [], person="owner", clear=True)
     assert kit.Kit(make_cfg(tmp_path), queue).packages()
 
 
@@ -2119,3 +2119,145 @@ def test_publish_skips_a_candidate_on_the_hold_list(
     assert kit._publish(make_cfg(tmp_path), args) == 0
     assert published == [pa[1]]
     assert "on the hold list" in capsys.readouterr().out
+
+
+def test_a_seed_during_a_run_stops_it_and_gives_back_the_batch(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    """A build that changes a package mid-run: its holds wait for a publish.
+
+    The second batch claims the last two Pennsylvania units, then New York
+    is refused as stale. The kit gives the two back and stops the run.
+    """
+
+    pa = [cite("pa", n) for n in range(1, 7)]
+    ny = [cite("ny", n) for n in range(1, 5)]
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "tree"}}, [], person="owner"
+    )
+
+    class SeedingRunner(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            if not self.calls:
+                seeded(queue, "income_tax-us-ny", ny)
+            return super().__call__(call, on_wait, every)
+
+    runner = SeedingRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120006Z",
+        out=lines.append,
+    ).run(max_batches=3)
+    assert len(runner.calls) == 1
+    first, stopped = record["batches"]
+    assert [x["citation"] for x in first["claimed"]] == pa[:4]
+    assert stopped["claimed"] == []
+    [reason] = stopped["stop"]
+    assert "income_tax-us-ny" in reason
+    assert "after the queue owner's next hold publish" in reason
+    saved = json.loads(
+        (tmp_path / "results" / "run-20261224T120006Z" / "kit-run.json").read_text()
+    )
+    assert saved["batches"][-1]["stop"] == [reason]
+    assert any(line.startswith("kit: stopped:") and reason in line for line in lines)
+    # The units the stopped batch claimed are free again, with no attempt.
+    for citation in pa[4:]:
+        assert state_of(queue, citation)["state"] == "ready"
+    # The next publish lets the run go on.
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "tree"}}, [], person="owner"
+    )
+    assert {u["citation"] for u in claim(queue, HELPER, count=40)} == set(pa[4:] + ny)
+
+
+def test_a_refused_hold_report_releases_the_lease(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The kit read a hold that was gone when it reported: never encoded."""
+
+    pa = [cite("pa", n) for n in range(1, 5)]
+    stale_index = model.HoldIndex(
+        {
+            "schema": model.HOLDS_SCHEMA,
+            "published_at": "2026-12-24T12:00:00Z",
+            "published_by": "owner",
+            "sources": {"gone": {"kind": "queue", "match": "unit"}},
+            "checked": {},
+            "holds": [
+                {
+                    "citation": pa[0],
+                    "class": "x",
+                    "source": "gone",
+                    "added_at": "2026-12-24T12:00:00Z",
+                    "added_by": "owner",
+                }
+            ],
+        }
+    )
+    monkeypatch.setattr(queue, "hold_index", lambda: stale_index)
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120007Z",
+        out=lines.append,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only.split(",") == pa[1:]
+    assert any("hold report on" in line and "released" in line for line in lines)
+    assert state_of(queue, pa[0])["state"] == "ready"
+    assert record["batches"][0]["outcomes"]["held"] == 1
+
+
+def test_a_failed_hold_report_stops_the_batch(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 5)]
+    hold_by_hand(tmp_path / "store", clock, [])
+    apply = queue.apply
+
+    def failing_apply(ops):
+        if any(op.get("category") == model.HOLD_CATEGORY for op in ops):
+            raise QueueError("the store answered 502")
+        return apply(ops)
+
+    monkeypatch.setattr(queue, "apply", failing_apply)
+
+    def hold_after_claim() -> dict:
+        hold_by_hand(tmp_path / "store", clock, [pa[0]])
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120008Z",
+        out=lambda _: None,
+        open_prs=hold_after_claim,
+    ).run(max_batches=2)
+    assert runner.calls == []
+    [batch] = record["batches"]
+    assert batch["stop"] == [
+        "the held units cannot be reported: the store answered 502"
+    ]
+    for citation in pa:
+        assert state_of(queue, citation)["state"] in ("ready", "blocked")
+        entry = (
+            LocalFileStore(tmp_path / "store", clock=clock)
+            .snapshot()
+            .read("ledger/income_tax-us-pa.json")["units"]
+            .get(citation)
+        )
+        assert entry is None or entry["state"] == "ready"

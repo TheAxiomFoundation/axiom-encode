@@ -1168,15 +1168,50 @@ class Kit:
             if want <= 0:
                 break
             request = f"{self.cfg.machine}-{self.stamp}-b{batch:03d}-{index:02d}"
-            claimed += self.queue.claim(
-                **self.owner,
-                encoder_version=encoder_version,
-                count=want,
-                package=package,
-                lease_seconds=self.cfg.lease_seconds,
-                request_id=request,
-            )
+            try:
+                claimed += self.queue.claim(
+                    **self.owner,
+                    encoder_version=encoder_version,
+                    count=want,
+                    package=package,
+                    lease_seconds=self.cfg.lease_seconds,
+                    request_id=request,
+                )
+            except model.StaleHoldsError:
+                # A seed or build during this run changed the package; its
+                # holds wait for the owner's next publish. Give back what
+                # this batch already claimed and stop the run.
+                self._release(claimed)
+                raise KitError(
+                    f"package {package} changed after the hold list was "
+                    "published; run the kit again after the queue owner's next "
+                    "hold publish"
+                ) from None
         return claimed
+
+    def _release(self, leases: list[dict[str, Any]]) -> None:
+        """Give leases back. A failed release is said, not raised: the leases
+        are still ``reserved`` and expire with no attempt."""
+
+        if not leases:
+            return
+        try:
+            self.queue.apply(
+                [
+                    {
+                        "op": "release",
+                        "citation": x["citation"],
+                        "lease_id": x["lease_id"],
+                        **self.owner,
+                    }
+                    for x in leases
+                ]
+            )
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            self.out(
+                f"kit: release not sent ({error}); the {len(leases)} reserved "
+                "leases expire with no attempt"
+            )
 
     def heartbeat(
         self,
@@ -1269,14 +1304,31 @@ class Kit:
                     **self.owner,
                 }
             )
-        if ops:
-            self.queue.apply(ops)
+        if not ops:
+            return keep, held
+        try:
+            answers = self.queue.apply(ops)
+        except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
+            raise KitError(f"the held units cannot be reported: {error}") from None
+        refused = []
+        for op, answer in zip(ops, answers, strict=True):
+            if not answer.get("ok"):
+                refused.append(op["citation"])
+                self.out(
+                    f"kit: hold report on {op['citation']} refused "
+                    f"({answer.get('error')}); its lease is released"
+                )
+        # A refused report leaves the lease open: give it back, never run it.
+        self._release([x for x in leases if x["citation"] in refused])
         return keep, held
 
     # -- one batch
     def batch(self, number: int, packages: list[str], dry_run: bool) -> BatchResult:
         name = f"b{number:03d}"
-        leases = self.claim(number, packages, dry_run=dry_run)
+        try:
+            leases = self.claim(number, packages, dry_run=dry_run)
+        except KitError as error:
+            return BatchResult(name, [], [], [], Counter(), [str(error)], True, None)
         held: list[dict[str, Any]] = []
         if dry_run:
             held = list(self.previewed_held)
@@ -1300,17 +1352,7 @@ class Kit:
                 return BatchResult(
                     name, leases, [], [], Counter(), [str(error)], True, None
                 )
-            self.queue.apply(
-                [
-                    {
-                        "op": "release",
-                        "citation": x["citation"],
-                        "lease_id": x["lease_id"],
-                        **self.owner,
-                    }
-                    for x in leases
-                ]
-            )
+            self._release(leases)
             return BatchResult(
                 name, leases, [], [], Counter(), [str(error)], True, None
             )
@@ -1489,7 +1531,7 @@ class Kit:
                     "started unit counts as attempted)"
                 )
                 break
-            if not result.claimed:
+            if not result.claimed and not result.hard_stop:
                 self.out("kit: nothing left to claim in your packages")
                 break
             batches.append(result)

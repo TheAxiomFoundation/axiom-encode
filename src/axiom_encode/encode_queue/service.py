@@ -57,6 +57,10 @@ _STALE_HOLDS = (
     "not claimed until the queue owner publishes the hold list again "
     "(queue holds publish)"
 )
+_DAMAGED_HOLDS = (
+    "the hold list fails its check; no unit is claimed until the queue owner "
+    "publishes the hold list again (queue holds publish)"
+)
 
 
 class _Work:
@@ -674,17 +678,32 @@ class EncodeQueue:
         rows: list[dict[str, str]],
         *,
         person: str,
+        drop_sources: tuple[str, ...] | list[str] = (),
+        clear: bool = False,
+        allow_shrink: bool = False,
     ) -> dict[str, Any]:
         """Replace the hold list with ``rows``, in one commit.
 
         ``sources`` maps a source label to its ``kind`` and ``match``;
-        ``rows`` are ``{"citation", "class", "source"}``. The list keeps only
-        the rows that apply to a unit of the queue (a member of a package, or
-        a unit with a ledger entry): the owner's hold files hold tens of
-        thousands of rows for every jurisdiction, and every claim reads the
-        list. It records, per package, the digest of the members it was
-        filtered against (``checked``); a later seed or build that changes
-        the members stops the claims of that package until the next publish.
+        ``rows`` are ``{"citation", "class", "source"}``. Rows of one source
+        that name the same citation are one hold; their classes are joined.
+        The list keeps only the rows that apply to a unit of the queue (a
+        member of a package, or a unit with a ledger entry): the owner's hold
+        files hold tens of thousands of rows for every jurisdiction, and
+        every claim reads the list. A ``unit`` row that names no unit of the
+        queue but has units of the queue below it is kept as one hold per
+        such unit (fail closed; counted in ``held_below``). The list records,
+        per package, the digest of the members it was filtered against
+        (``checked``); a later seed or build that changes the members stops
+        the claims of that package until the next publish.
+
+        Guards, because a publish replaces the whole list:
+
+        - a source of the published list that is not in ``sources`` is
+          refused unless ``drop_sources`` names it;
+        - a source whose holds shrink by more than 20 percent is refused
+          unless ``allow_shrink``;
+        - only ``clear`` (with no source) publishes an empty list.
 
         In the same commit:
 
@@ -692,7 +711,8 @@ class EncodeQueue:
           now is blocked (category ``queue-hold``, ``attempts`` unchanged),
           and its lease ends;
         - a unit that a hold blocked and that no hold names any more is
-          ready again (its earlier attempts and requeues stay);
+          ready again (its earlier attempts and requeues stay); one that is
+          still held gets the ``unblock`` text of its holds now;
         - a unit that is ``encoding`` is left alone (its encode started); it
           is listed in ``encoding_held``.
 
@@ -702,6 +722,17 @@ class EncodeQueue:
         """
 
         model.check_person(person)
+        if clear and (sources or rows):
+            raise QueueError("clear publishes an empty list; give no source with it")
+        if not clear and not sources:
+            raise QueueError(
+                "a publish with no source would empty the hold list; use clear"
+            )
+        drops = set(drop_sources)
+        for label in drops:
+            model.check_hold_source(label)
+            if label in sources:
+                raise QueueError(f"source {label} is both published and dropped")
         for label, source in sources.items():
             model.check_hold_source(label)
             if source.get("kind") not in model.HOLD_KINDS:
@@ -712,7 +743,7 @@ class EncodeQueue:
                 raise QueueError(
                     f"source {label}: match must be one of {model.HOLD_MATCHES}"
                 )
-        keyed: dict[tuple[str, str], str] = {}
+        keyed: dict[tuple[str, str], list[str]] = {}
         for row in rows:
             if row.get("source") not in sources:
                 raise QueueError(
@@ -720,12 +751,7 @@ class EncodeQueue:
                 )
             model.check_citation(row.get("citation"))
             hold_class = model.check_hold_class(row.get("class"), "hold class")
-            key = (row["citation"], row["source"])
-            if key in keyed:
-                raise QueueError(
-                    f"source {row['source']} lists {row['citation']} twice"
-                )
-            keyed[key] = hold_class
+            keyed.setdefault((row["citation"], row["source"]), []).append(hold_class)
 
         def decide(work: _Work) -> _Decision:
             now = work.now
@@ -738,27 +764,54 @@ class EncodeQueue:
                     checked[package] = model.units_digest(units)
                     members.update(u["citation"] for u in units["units"])
                 members.update(work.ledger(package)["units"])
-            above: set[str] = set()  # every ancestor of a member, and itself
-            for citation in members:
-                above.add(citation)
-                above.update(model.citation_ancestors(citation))
+            below: dict[str, list[str]] = {}  # ancestor -> members below it
+            for citation in sorted(members):
+                for ancestor in model.citation_ancestors(citation):
+                    below.setdefault(ancestor, []).append(citation)
             previous = work.readable_list(model.HOLDS_LIST)
+            before: dict[str, int] = {}
+            for hold in (previous or {}).get("holds", []):
+                before[hold["source"]] = before.get(hold["source"], 0) + 1
+            if previous is not None and not clear:
+                missing = sorted(set(previous["sources"]) - set(sources) - drops)
+                if missing:
+                    raise QueueError(
+                        f"the published list has sources {missing} that this "
+                        "publish leaves out; give their files, or drop them "
+                        "by name (drop source)"
+                    )
+                unknown = sorted(drops - set(previous["sources"]))
+                if unknown:
+                    raise QueueError(
+                        f"dropped sources {unknown} are not in the published list"
+                    )
             earlier = {
                 (h["citation"], h["source"]): h
                 for h in (previous or {}).get("holds", [])
             }
-            kept: list[dict[str, Any]] = []
+            classes: dict[tuple[str, str], list[str]] = {}
             outside: dict[str, int] = dict.fromkeys(sources, 0)
-            for (citation, label), hold_class in sorted(keyed.items()):
+            held_below: dict[str, int] = dict.fromkeys(sources, 0)
+            for (citation, label), row_classes in sorted(keyed.items()):
                 if sources[label]["match"] == model.HOLD_MATCH_TREE:
-                    applies = citation in above or any(
-                        a in members for a in model.citation_ancestors(citation)
+                    applies = (
+                        citation in members
+                        or citation in below
+                        or any(a in members for a in model.citation_ancestors(citation))
                     )
+                    targets = [citation] if applies else []
+                elif citation in members:
+                    targets = [citation]
                 else:
-                    applies = citation in members
-                if not applies:
+                    targets = below.get(citation, [])
+                    held_below[label] += len(targets)
+                if not targets:
                     outside[label] += 1
-                    continue
+                for target in targets:
+                    classes.setdefault((target, label), []).extend(row_classes)
+            kept: list[dict[str, Any]] = []
+            for (citation, label), row_classes in sorted(classes.items()):
+                hold_class = model.join_hold_classes(row_classes)
                 entry = {
                     "citation": citation,
                     "class": hold_class,
@@ -776,6 +829,28 @@ class EncodeQueue:
                     f"{len(kept)} holds apply to units of the queue; at most "
                     f"{model.MAX_HOLDS}"
                 )
+            after: dict[str, int] = dict.fromkeys(sources, 0)
+            for hold in kept:
+                after[hold["source"]] += 1
+            per_source = {
+                label: {"before": before.get(label, 0), "after": after.get(label, 0)}
+                for label in sorted(set(before) | set(after))
+            }
+            shrunk = sorted(
+                label
+                for label in sources
+                if before.get(label, 0) and after[label] < 0.8 * before[label]
+            )
+            if shrunk and not allow_shrink:
+                counts = ", ".join(
+                    f"{label} {per_source[label]['before']} -> "
+                    f"{per_source[label]['after']}"
+                    for label in shrunk
+                )
+                raise QueueError(
+                    f"the holds of {counts} shrink by more than 20 percent; "
+                    "check the files, or allow the shrink"
+                )
             document = {
                 "schema": model.HOLDS_SCHEMA,
                 "published_at": model.format_time(now),
@@ -788,26 +863,30 @@ class EncodeQueue:
                 model.HOLDS_LIST, document, volatile=("published_at", "published_by")
             )
             index = work.hold_index()
-            blocked, freed, encoding = [], [], []
+            blocked, freed, refreshed, encoding = [], [], [], []
             for package in packages:
                 ledger = work.ledger(package)
                 for citation in sorted(ledger["units"]):
                     entry = ledger["units"][citation]
                     on = index.holds_for(citation)
+                    hold_block = (
+                        entry["state"] == model.BLOCKED
+                        and entry.get("category") == model.HOLD_CATEGORY
+                    )
                     if entry["state"] == model.RESERVED and on:
                         ledger["units"][citation] = _hold_blocked(entry, on, now)
                         blocked.append(citation)
-                    elif (
-                        entry["state"] == model.BLOCKED
-                        and entry.get("category") == model.HOLD_CATEGORY
-                        and not on
-                    ):
-                        after = _hold_freed(entry, now)
-                        if after is None:
+                    elif hold_block and not on:
+                        freed_entry = _hold_freed(entry, now)
+                        if freed_entry is None:
                             del ledger["units"][citation]
                         else:
-                            ledger["units"][citation] = after
+                            ledger["units"][citation] = freed_entry
                         freed.append(citation)
+                    elif hold_block and entry["unblock"] != model.hold_unblock(on):
+                        entry["unblock"] = model.hold_unblock(on)
+                        entry["updated_at"] = model.format_time(now)
+                        refreshed.append(citation)
                     elif (
                         entry["state"] == model.ENCODING
                         and on
@@ -819,11 +898,14 @@ class EncodeQueue:
                         continue
                     work.touch(model.ledger_doc(package))
             result = {
-                "changed": changed or bool(blocked or freed),
+                "changed": changed or bool(blocked or freed or refreshed),
                 "holds": len(kept),
+                "per_source": per_source,
                 "outside_queue": outside,
+                "held_below": held_below,
                 "blocked": blocked,
                 "freed": freed,
+                "refreshed": refreshed,
                 "encoding_held": encoding,
             }
             return (
@@ -894,7 +976,10 @@ class EncodeQueue:
                     counts[op["op"]] = counts.get(op["op"], 0) + 1
                 except QueueError as error:
                     work.rollback(saved)
-                    results.append({"ok": False, "error": str(error)})
+                    refusal = {"ok": False, "error": str(error)}
+                    if isinstance(error, model.StaleHoldsError):
+                        refusal["stale_holds"] = True
+                    results.append(refusal)
             summary = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
             owner = next(
                 (
@@ -911,6 +996,8 @@ class EncodeQueue:
     def _one(self, op: dict[str, Any]) -> dict[str, Any]:
         result = self.apply([{k: v for k, v in op.items() if v is not None}])[0]
         if not result["ok"]:
+            if result.get("stale_holds"):
+                raise model.StaleHoldsError(result["error"])
             raise QueueError(result["error"])
         return result
 
@@ -1064,7 +1151,7 @@ class EncodeQueue:
                 continue
             if holds.stale(package, units):
                 if only is not None:
-                    raise QueueError(_STALE_HOLDS.format(package=package))
+                    raise model.StaleHoldsError(_STALE_HOLDS.format(package=package))
                 continue
             ledger = work.ledger(package)
             for unit in sorted(units["units"], key=lambda u: u["rank"]):
@@ -1501,6 +1588,27 @@ class EncodeQueue:
                 )
             if entry is None:
                 entry = {"attempts": 0}
+        if category == model.HOLD_CATEGORY:
+            # Only the queue itself writes this category: a publish, or the
+            # kit's check right before an encode starts. A hold block frees
+            # itself when the hold goes, so no other report may claim one.
+            holds = work.hold_index().holds_for(citation)
+            if not (
+                state == model.BLOCKED
+                and lease_id is not None
+                and current == model.RESERVED
+                and holds
+            ):
+                raise QueueError(
+                    f"category {model.HOLD_CATEGORY} is only for the lease "
+                    f"holder of a reserved unit that is on the hold list now; "
+                    f"{citation} is {current}"
+                    + ("" if holds else " and not on the hold list")
+                )
+            model.check_transition(current, state)
+            work.touch(model.ledger_doc(package))
+            ledger["units"][citation] = _hold_blocked(entry, holds, now)
+            return {"citation": citation, **ledger["units"][citation]}
         model.check_transition(current, state)
         work.touch(model.ledger_doc(package))
         if state == model.READY and lease_id is None:
@@ -1563,13 +1671,24 @@ class EncodeQueue:
         rows = []
         active = []
         leases = self._live_leases(work)
-        holds = work.hold_index()
+        damaged = None
+        try:
+            holds = work.hold_index()
+        except QueueError as error:
+            # A damaged list stops every claim; status still answers.
+            damaged = str(error)
+            holds = model.HoldIndex(None)
         for package in work.ranked():
             units = work.units(package["id"])
             ledger = work.ledger(package["id"])["units"]
             counts = dict.fromkeys(model.STATES, 0)
             unit_rows = []
-            stale = holds.stale(package["id"], units)
+            stale = damaged is not None or holds.stale(package["id"], units)
+            stale_text = (
+                _DAMAGED_HOLDS
+                if damaged is not None
+                else _STALE_HOLDS.format(package=package["id"])
+            )
             package_open = (
                 package["status"] == model.PACKAGE_ACTIVE
                 and not (units or {}).get("blocked")
@@ -1644,7 +1763,7 @@ class EncodeQueue:
                         or model.blocked_reason(entry, one_attempt=one_attempt)
                         or package.get("unblock")
                         or (units or {}).get("blocked")
-                        or (_STALE_HOLDS.format(package=package["id"]) if stale else "")
+                        or (stale_text if stale else "")
                         or f"package is {package['status']}"
                     )
                 elif entry:
@@ -1684,7 +1803,7 @@ class EncodeQueue:
                     "one_attempt": one_attempt,
                     "unblock": package.get("unblock")
                     or (units or {}).get("blocked")
-                    or (_STALE_HOLDS.format(package=package["id"]) if stale else ""),
+                    or (stale_text if stale else ""),
                     "holds_stale": stale,
                     "built": units is not None,
                     "built_at": (units or {}).get("built_at"),
@@ -1701,7 +1820,9 @@ class EncodeQueue:
             "active": active,
             "packages": rows,
             "holds": (
-                {
+                {"damaged": damaged}
+                if damaged is not None
+                else {
                     "published_at": holds.document["published_at"],
                     "published_by": holds.document["published_by"],
                     "count": len(holds.document["holds"]),

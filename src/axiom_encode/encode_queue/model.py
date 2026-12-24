@@ -108,7 +108,9 @@ MAX_CITATION = 300
 HOLD_QUEUE = "queue"
 HOLD_SIGNING = "signing"
 HOLD_KINDS = (HOLD_QUEUE, HOLD_SIGNING)
-# ``unit``: the hold names one unit. ``tree``: the hold names a corpus row;
+# ``unit``: the hold names one unit. (A unit row that names no member of the
+# queue but has members below it is published as one hold per such member,
+# fail closed.) ``tree``: the hold names a corpus row;
 # it holds that row, every unit below it (its text comes from the row) and
 # every unit above it (a parent takes the text of its children). This is the
 # rule of the owner's corpus hold file.
@@ -138,6 +140,11 @@ _SEGMENT_RE = re.compile(r"[A-Za-z0-9(][A-Za-z0-9 ._:()–-]*")
 
 class QueueError(Exception):
     """A queue request that is refused. The queue is unchanged."""
+
+
+class StaleHoldsError(QueueError):
+    """A claim on a package whose members changed since the hold list was
+    published. The claim waits for the next publish."""
 
 
 def utc_now() -> datetime:
@@ -620,6 +627,24 @@ def check_hold_class(value: Any, where: str) -> str:
     if len(text) > MAX_HOLD_CLASS:
         raise QueueError(f"{where} is longer than {MAX_HOLD_CLASS} characters")
     return text
+
+
+def join_hold_classes(classes: list[str]) -> str:
+    """The classes of rows that name the same citation, in one class."""
+
+    unique = list(dict.fromkeys(c for c in classes if c))
+    joined = "+".join(unique)
+    if len(joined) <= MAX_HOLD_CLASS:
+        return joined
+    kept: list[str] = []
+    for item in unique:
+        left = len(unique) - len(kept) - 1
+        if len("+".join([*kept, item]) + f"+{left} more") > MAX_HOLD_CLASS:
+            break
+        kept.append(item)
+    if not kept:
+        return unique[0][: MAX_HOLD_CLASS - 3] + "..."
+    return "+".join(kept) + f"+{len(unique) - len(kept)} more"
 
 
 def units_digest(units: dict[str, Any] | None) -> str:
