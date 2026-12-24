@@ -514,8 +514,10 @@ versions), in this order (`start_basis`):
   `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`,
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
-  strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
-  differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
+  strict `YYYY-MM-DD` value). This list is closed: a row must say what its date
+  is. An `expression_date` alone does not (it can be a version, compile,
+  approval or memo date, or a web server's file date), so it supports no start;
+  apart from `source_as_of` it only bars the snapshot. A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
@@ -607,10 +609,10 @@ whose text is built from its child rows) also reads every attested component
 row, found by its full row identity: what any of them states counts as the
 unit's metadata, and when one of them cannot be read, the metadata is unread.
 The dates of a component row count as the unit's own row dates do: a
-component `expression_date` that differs from that row's `source_as_of` is a
-stated date (`component_rows.expression_date`), and a component row whose
+component `expression_date` that differs from that row's `source_as_of`
+(`component_rows.expression_date`), and a component row whose
 `source_as_of` differs from the unit's, or whose dates are not ISO dates,
-states a date that is no basis (`component_rows.source_as_of`). Each bars
+state a date that is no basis (`component_rows.source_as_of`). Each bars
 the snapshot.
 The validator, the encoder prompt and the promotion manifest writer build the
 evidence with the same function (`candidate_start_date_evidence`).
@@ -631,8 +633,7 @@ heading's date, then a stated metadata date, then the floor. Of the stated
 metadata dates it names the effective-date fields first and the revision or
 current-through fields only when no effective-date field states a date; when
 the fields of that group disagree, it names no single date (each stated date
-is still a basis), and without a stated field it names the `expression_date`
-when that differs from `source_as_of`. When no basis gives a start, the
+is still a basis). It never names an `expression_date` alone. When no basis gives a start, the
 prompt asks for an unresolved-context blocker. The earlier prompt line
 "Prefer the earliest scaffold date ... copied precedent" is gone: a copied
 date is never offered as a start, in any document class.

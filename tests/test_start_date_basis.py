@@ -185,7 +185,7 @@ def test_floor_is_refused_while_metadata_states_a_date():
 def test_floor_is_refused_while_the_expression_date_differs():
     apart = evidence(expression_date=date(2026, 4, 2))
     assert found(module("2026-08-01"), apart) == [(SNAPSHOT_CHECK, "2026-08-01")]
-    assert found(module("2026-04-02"), apart) == []
+    assert found(module("2026-04-02"), apart) == [(WITHOUT, "2026-04-02")]
 
 
 def test_floor_is_refused_while_the_body_prints_a_date():
@@ -273,7 +273,7 @@ def test_heading_basis():
     assert found(module("2024-10-01"), headed) == []
 
 
-def test_metadata_basis_for_a_stated_field_and_an_expression_date():
+def test_metadata_basis_for_a_stated_field():
     stated = evidence(
         stated_metadata=metadata_start_dates(
             {"regulation_effective_date": "2026-04-05"}
@@ -281,8 +281,55 @@ def test_metadata_basis_for_a_stated_field_and_an_expression_date():
     )
     assert _basis(date(2026, 4, 5), stated) == "metadata"
     assert found(module("2026-04-05"), stated, citation=REGULATION) == []
-    apart = evidence(expression_date=date(2023, 7, 1))
-    assert _basis(date(2023, 7, 1), apart) == "metadata"
+
+
+# What an `expression_date` was in the corpus rows that carried one alone.
+UNNAMED = date(2023, 7, 1)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {},
+        {"expression_date_basis": "HTTP Last-Modified"},
+        {"expression_date_note": "publisher Last-Modified of the file (2023-07-01)"},
+        {"approval_date": "2023-07-01"},
+        {"memo_date": "2023-07-01"},
+        {"expression_date": "2023-07-01"},
+        # A named field with another date does not name this one.
+        {"effective_date": "2024-10-01"},
+        # A named field without a full date names none.
+        {"effective_date": "07/2023"},
+    ],
+)
+def test_an_expression_date_that_no_field_names_supports_nothing(metadata):
+    ev = evidence(
+        expression_date=UNNAMED,
+        stated_metadata=metadata_start_dates(metadata, source_as_of=SNAPSHOT),
+    )
+    assert _basis(UNNAMED, ev) is None
+    assert found(module("2023-07-01"), ev) == [(WITHOUT, "2023-07-01")]
+    assert ev.preferred_metadata_start != UNNAMED
+    assert "2023-07-01` (corpus" not in sde.available_start_bases_text(ev, SILENT)
+    # It still bars the snapshot.
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize("name", sde.STATED_DATE_FIELDS)
+def test_a_named_field_says_what_the_expression_date_is(name):
+    ev = evidence(
+        expression_date=UNNAMED,
+        stated_metadata=metadata_start_dates(
+            {name: "2023-07-01"}, source_as_of=SNAPSHOT
+        ),
+    )
+    assert found(module("2023-07-01"), ev) == []
+    assert ev.preferred_metadata_start == UNNAMED
+
+
+def test_an_unnamed_expression_date_that_the_text_prints_is_printed():
+    text = "Beginning July 1, 2023, " + SILENT
+    assert _basis(UNNAMED, evidence(expression_date=UNNAMED), text) == "printed"
 
 
 def test_snapshot_basis_when_nothing_states_a_date():
@@ -390,10 +437,8 @@ def test_the_preferred_metadata_start_is_a_stated_date_never_the_floor():
     )
     # An effective date comes before a revision or current-through date.
     assert two.preferred_metadata_start == date(2020, 7, 4)
-    # An expression date apart from the snapshot (AR, MD, OR, VT pages).
-    assert evidence(expression_date=date(2023, 7, 1)).preferred_metadata_start == date(
-        2023, 7, 1
-    )
+    # An expression date alone does not say what it is.
+    assert evidence(expression_date=UNNAMED).preferred_metadata_start is None
 
 
 # --------------------------------------------------------------------------
@@ -801,34 +846,26 @@ def test_a_composed_unit_takes_the_date_its_child_row_states(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("child_dates", "dates", "unreadable", "start_accepted"),
+    ("child_dates", "unreadable"),
     [
-        # The child's text is dated apart from the snapshot: a stated date.
-        (
-            {"expression_date": "2024-10-01"},
-            ((sde.COMPONENT_EXPRESSION_DATE_FIELD, date(2024, 10, 1)),),
-            (),
-            "2024-10-01",
-        ),
+        # The child's text is dated apart from the snapshot, by a date that does
+        # not say what it is.
+        ({"expression_date": "2024-10-01"}, (sde.COMPONENT_EXPRESSION_DATE_FIELD,)),
         # The child is from another snapshot than the unit.
         (
             {"source_as_of": "2026-06-01", "expression_date": "2026-06-01"},
-            (),
             (sde.COMPONENT_SOURCE_AS_OF_FIELD,),
-            None,
         ),
         # Both.
         (
             {"source_as_of": "2026-06-01", "expression_date": "2024-10-01"},
-            ((sde.COMPONENT_EXPRESSION_DATE_FIELD, date(2024, 10, 1)),),
-            (sde.COMPONENT_SOURCE_AS_OF_FIELD,),
-            "2024-10-01",
+            (sde.COMPONENT_SOURCE_AS_OF_FIELD, sde.COMPONENT_EXPRESSION_DATE_FIELD),
         ),
     ],
     ids=["expression-date", "source-as-of", "both"],
 )
 def test_the_dates_of_a_component_row_bar_the_snapshot(
-    tmp_path, child_dates, dates, unreadable, start_accepted
+    tmp_path, child_dates, unreadable
 ):
     rows = [
         {**_row(PARENT, body=None), "body": None},
@@ -837,18 +874,15 @@ def test_the_dates_of_a_component_row_bar_the_snapshot(
     _release, attestation, body, ev = _candidate(tmp_path, rows, PARENT)
     assert attestation["source_as_of"] == "2026-07-17"
     assert ev.expression_date == ev.source_as_of == SNAPSHOT
-    assert ev.stated_metadata == MetadataStartDates(dates, unreadable)
-    # One child's expression date is a basis, not the start the prompt names.
+    assert ev.stated_metadata == MetadataStartDates((), unreadable)
     assert ev.preferred_metadata_start is None
     assert "the unit's corpus row metadata states a date" in ev.snapshot_barriers(body)
     assert found(module("2026-08-01", cite=PARENT), ev, citation=PARENT, text=body) == [
         (SNAPSHOT_CHECK, "2026-08-01")
     ]
-    if start_accepted is not None:
-        assert (
-            found(module(start_accepted, cite=PARENT), ev, citation=PARENT, text=body)
-            == []
-        )
+    assert found(module("2024-10-01", cite=PARENT), ev, citation=PARENT, text=body) == [
+        (WITHOUT, "2024-10-01")
+    ]
 
 
 def test_component_rows_of_the_unit_snapshot_state_nothing():
@@ -1365,11 +1399,9 @@ def test_several_effective_dates_leave_no_start_for_the_whole_page():
 def test_an_expression_date_that_repeats_the_revision_date_is_no_way_around():
     text = "Effective October 1, 2025, " + SILENT
     ev = revision_evidence(text, expression_date=REVISED)
-    assert ev.dated_expression is None
     assert _basis(REVISED, ev, text) is None
     other = revision_evidence(text, expression_date=date(2026, 5, 1))
-    assert other.dated_expression == date(2026, 5, 1)
-    assert _basis(date(2026, 5, 1), other, text) == "metadata"
+    assert _basis(date(2026, 5, 1), other, text) is None
 
 
 def test_a_composed_unit_does_not_get_a_component_revision_date_back(tmp_path):
@@ -1384,10 +1416,12 @@ def test_a_composed_unit_does_not_get_a_component_revision_date_back(tmp_path):
         ]
         (tmp_path / name).mkdir()
         _release, _attestation, body, ev = _candidate(tmp_path / name, rows, PARENT)
-        assert {field for field, _value in ev.stated_metadata.dates} == {
-            "manual_revision_date",
+        assert [field for field, _value in ev.stated_metadata.dates] == [
+            "manual_revision_date"
+        ]
+        assert ev.stated_metadata.unreadable_fields == (
             sde.COMPONENT_EXPRESSION_DATE_FIELD,
-        }
+        )
         return ev, body
 
     ev, body = composed("dated", "R. 7/1/2026 Effective October 1, 2025, " + SILENT)

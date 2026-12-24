@@ -80,8 +80,10 @@ only when one of six bases holds, computed by code from
   rule, prints the date;
 * ``heading``: the unit's witnessed publisher heading states it in the
   effective-label shape;
-* ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
-  or it is the ``expression_date`` and that differs from ``source_as_of``;
+* ``metadata``: the corpus row metadata states it in a field that says what the
+  date is (:data:`STATED_DATE_FIELDS`). The ``expression_date`` does not say
+  it (a version, a compile or a web server's file date), so it supports no
+  start: apart from ``source_as_of`` it only bars the snapshot;
 * ``revision``: it is the row's revision date and nothing states it as an
   effective date. It has no basis when the unit text prints "effective"
   directly before a full date;
@@ -556,23 +558,6 @@ class StartDateEvidence:
         )
 
     @property
-    def dated_expression(self) -> date | None:
-        """The ``expression_date`` when it dates the text, else ``None``.
-
-        It then differs from ``source_as_of``, and it is no revision date that
-        the unit text overrides.
-        """
-
-        if (
-            self.expression_date is None
-            or self.source_as_of is None
-            or self.expression_date == self.source_as_of
-            or self.expression_date in self.overridden_revision_dates
-        ):
-            return None
-        return self.expression_date
-
-    @property
     def overridden_currency_dates(self) -> frozenset[date]:
         """Revision or current-through dates that an effective date overrides."""
 
@@ -582,18 +567,14 @@ class StartDateEvidence:
 
     @property
     def metadata_dates(self) -> frozenset[date]:
-        """The dates the corpus metadata states for this unit's text.
+        """The dates that a named metadata field states for this unit's text.
 
-        The stated fields that are a basis (:attr:`metadata_basis_fields`),
-        and the ``expression_date`` when it differs from ``source_as_of``
-        (:attr:`dated_expression`): the corpus then dates the text apart from
-        the snapshot.
+        Only the fields that say what their date is
+        (:attr:`metadata_basis_fields`). An ``expression_date`` alone is no
+        such date.
         """
 
-        dates = {value for _name, value in self.metadata_basis_fields}
-        if self.dated_expression is not None:
-            dates.add(self.dated_expression)
-        return frozenset(dates)
+        return frozenset(value for _name, value in self.metadata_basis_fields)
 
     @property
     def snapshot_dates(self) -> frozenset[date]:
@@ -687,8 +668,8 @@ class StartDateEvidence:
         revision and current-through fields only when no effective date is
         stated), their one date when they agree. When they disagree, no
         single date is named (every stated date is still a ``metadata``
-        basis). Without a stated field, the ``expression_date`` when it
-        differs from ``source_as_of``.
+        basis). An ``expression_date`` is never preferred: it does not say
+        what its date is.
         """
 
         values = {
@@ -696,11 +677,7 @@ class StartDateEvidence:
             for name, value in self.metadata_basis_fields
             if name in STATED_DATE_FIELDS
         }
-        if len(values) == 1:
-            return next(iter(values))
-        if values:
-            return None
-        return self.dated_expression
+        return next(iter(values)) if len(values) == 1 else None
 
     @property
     def evidence_floor(self) -> date | None:
@@ -2027,10 +2004,10 @@ _BASIS_REQUIRES = (
     "it, or an atom of the stored parent of a slice, adds nothing; a month "
     "or day-first date at the very start of such a text is not read) "
     "(`printed`), is the start that the unit's witnessed publisher heading "
-    "states (`heading`), is a date that the corpus row metadata of the unit "
-    "or of a component row of a composed unit states, or an "
-    "`expression_date` of either that differs from its `source_as_of` "
-    "(`metadata`; a revision or current-through date is no basis while an "
+    "states (`heading`), is a date that a named date field of the corpus row "
+    "metadata of the unit or of a component row of a composed unit states "
+    "(`metadata`; an `expression_date` alone does not say what its date is "
+    "and is no basis; a revision or current-through date is no basis while an "
     "effective-date field states a date, readable or not, or an "
     "effective-date note prints one), or is `source_as_of` or the evidence "
     "floor while the unit text, the heading recorded on its row and the "
@@ -2795,11 +2772,10 @@ def _merged_metadata_start_dates(
     The metadata of every row is read (:func:`metadata_start_dates`). The
     dates of a component row are read as the unit's own row dates are: a
     component ``expression_date`` that differs from the row's
-    ``source_as_of`` dates that row's text apart from the snapshot, so it is
-    a stated date (:data:`COMPONENT_EXPRESSION_DATE_FIELD`). A component
-    ``source_as_of`` that differs from the unit's, or a component date that
-    is not one ``YYYY-MM-DD`` date, states something about the text's date
-    that is not one date of this unit (:data:`COMPONENT_SOURCE_AS_OF_FIELD`
+    ``source_as_of`` does not say what its date is. It, a component
+    ``source_as_of`` that differs from the unit's, and a component date that
+    is not one ``YYYY-MM-DD`` date state something about the text's date
+    that is no start of this unit (:data:`COMPONENT_SOURCE_AS_OF_FIELD`
     and :data:`COMPONENT_EXPRESSION_DATE_FIELD` as unreadable fields). Each
     bars the snapshot.
     """
@@ -2828,12 +2804,8 @@ def _merged_metadata_start_dates(
         expression = _strict_iso_date(row.expression_date)
         if row_as_of is None or source_as_of is None or row_as_of != source_as_of:
             add_unreadable(COMPONENT_SOURCE_AS_OF_FIELD)
-        if expression is None:
+        if expression is None or (row_as_of is not None and expression != row_as_of):
             add_unreadable(COMPONENT_EXPRESSION_DATE_FIELD)
-        elif row_as_of is not None and expression != row_as_of:
-            item = (COMPONENT_EXPRESSION_DATE_FIELD, expression)
-            if item not in dates:
-                dates.append(item)
     return MetadataStartDates(tuple(dates), tuple(unreadable))
 
 
@@ -3004,9 +2976,9 @@ def start_basis(
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
     :func:`excerpt_prints_date`),
     ``heading`` (the witnessed heading states it
-    in the effective-label shape), ``metadata`` (a date the corpus row
-    metadata states, or the ``expression_date`` when it differs from
-    ``source_as_of``), ``unchanged_since`` (exactly the date since which the
+    in the effective-label shape), ``metadata`` (a date that a named field of
+    the corpus row metadata states; never the ``expression_date`` alone),
+    ``unchanged_since`` (exactly the date since which the
     corpus proves the text unchanged, only while nothing else states a date),
     ``snapshot`` (``source_as_of`` or the evidence floor, only while nothing
     states a date). The scaffold never has a basis, and a
@@ -3103,8 +3075,11 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     fields: dict[date, list[str]] = {}
     for name, value in evidence.metadata_basis_fields:
         fields.setdefault(value, []).append(name)
-    if evidence.dated_expression is not None:
-        fields.setdefault(evidence.dated_expression, []).append("expression_date")
+    if evidence.expression_date != evidence.source_as_of:
+        # It repeats a stated date; alone it is no basis.
+        names = fields.get(evidence.expression_date)
+        if names is not None:
+            names.append("expression_date")
     return fields
 
 
