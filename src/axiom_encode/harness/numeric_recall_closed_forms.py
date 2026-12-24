@@ -39,7 +39,7 @@ Rules (registered in ``numeric_recall_structural_labels``):
     ``#``. A number of two parts (``Administrative Notice 97-44``, ``Policy Memo
     82-4``) and a list after the plural (``Policy Memos 81-1, 81-5, and 81-13``)
     also need an end of the citation behind them: a closing mark, ``dated``,
-    ``re:`` or the end of the text. Name and number stand on one line. ``Memo
+    ``re:``, ``(Part``, ``and Admin`` or the end of the text. Name and number stand on one line. ``Memo
     01/29/97`` is a date and is not read.
 ``citation/amendments-act-year``
     ``<Name> Act Amendments of <year>`` with two words of a name before ``Act``,
@@ -222,9 +222,12 @@ _US_CODE_SECTION = re.compile(
 # What may stand after a citation whose number alone does not prove it: the end
 # of the text, a closing mark, or a word that goes on with the citation. A unit
 # word, an adjective before one ("81-5 and 30-60 consecutive days") and a verb
-# ("529, 530 and 2000 is the limit") keep every number.
+# ("529, 530 and 2000 is the limit") keep every number. A comma or an open
+# parenthesis can stand before a unit too ("10-30 (days)", "18-49, years of
+# age"), so that a word of the citation must follow it.
 _CITATION_ENDS = (
-    r"(?=[ \t]?[).,;:](?!\d)|[ \t]+(?:dated\b|re:|\()|[ \t]+and[ \t]+Admin|\s*\Z)"
+    r"(?=[ \t]?[).;:](?!\d)|,[ \t]+(?:dated|issued|Indexed)\b|,[ \t]+No\.[ \t]*\d"
+    r"|[ \t]+(?:dated\b|re:|\([ \t]*Part\b|and[ \t]+Admin)|\s*\Z)"
 )
 
 
