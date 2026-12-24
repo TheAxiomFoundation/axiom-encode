@@ -1,10 +1,12 @@
 """A stand-in for the text around a unit, for tests without a real release."""
 
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from axiom_encode.harness.surrounding_context import AncestorText, SurroundingContext
 
 FUNCTION = "axiom_encode.harness.surrounding_context.surrounding_context"
+HEADING_FUNCTION = "axiom_encode.harness.evals.encoder_shown_heading"
 
 
 def ancestor_text_of(citation_path: str) -> str:
@@ -25,11 +27,21 @@ def surrounding_context_of(citation_path, release) -> SurroundingContext:
     )
 
 
+@contextmanager
 def stub_surrounding_context():
-    return patch(FUNCTION, side_effect=surrounding_context_of)
+    with (
+        patch(FUNCTION, side_effect=surrounding_context_of),
+        patch(HEADING_FUNCTION, return_value=None),
+    ):
+        yield
 
 
+@contextmanager
 def no_surrounding_context():
     """A unit with no text around it: every prompt is what it was before."""
 
-    return patch(FUNCTION, return_value=SurroundingContext())
+    with (
+        patch(FUNCTION, return_value=SurroundingContext()),
+        patch(HEADING_FUNCTION, return_value=None),
+    ):
+        yield

@@ -993,6 +993,7 @@ def _evaluate(tmp_path, monkeypatch, ci_result, *, prompts=None, **kwargs):
         validator_pipeline, "_fetch_corpus_source_text", lambda _citation: SOURCE
     )
     monkeypatch.setattr(evals, "ValidatorPipeline", lambda **_kwargs: pipeline)
+    monkeypatch.setattr(evals, "encoder_shown_heading", lambda *_args: None)
     monkeypatch.setattr(
         evals,
         "_rulespec_validation_target",

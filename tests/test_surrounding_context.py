@@ -1020,10 +1020,9 @@ def test_admission_refuses_a_changed_ancestor_file(tmp_path):
         admission._surrounding_context_artifact(tmp_path, record)
 
 
-def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
-    """The encode-time review: the text comes from the release and the path."""
+def _eval_review(tmp_path, monkeypatch, release, citation_path):
+    """The review source that an encode-time review of a unit reads."""
 
-    release = _release(tmp_path, _rows())
     seen = _reviewer(monkeypatch, tmp_path)
     ok = types.SimpleNamespace(passed=True, issues=[], error=None, details={})
     monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", lambda *_a, **_k: ok)
@@ -1032,16 +1031,24 @@ def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
     module = root / "regulations" / "7-cfr" / "900" / "9" / "c" / "9.yaml"
     module.parent.mkdir(parents=True)
     module.write_text("format: rulespec/v1\nrules: []\n")
-    unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
+    unit = evals.resolve_corpus_source_unit(citation_path, release)
     evals.evaluate_artifact(
         rulespec_file=module,
         policy_repo_root=root,
         axiom_rules_path=tmp_path / "axiom-rules-engine",
         source_text=unit.body,
         local_corpus_release=release,
-        source_citation_path=CHILD_PATH,
+        source_citation_path=citation_path,
     )
     [source] = seen
+    return source
+
+
+def test_the_eval_review_reads_the_ancestor_text(tmp_path, monkeypatch):
+    """The encode-time review: the text comes from the release and the path."""
+
+    release = _release(tmp_path, _rows())
+    source = _eval_review(tmp_path, monkeypatch, release, CHILD_PATH)
     assert source.text == CHILD
     assert LEAD_TEXT in source.context_after
 
@@ -1227,17 +1234,19 @@ def test_the_reviewer_gets_the_heading_that_the_encoder_input_shows(
 @pytest.mark.parametrize(
     ("heading", "metadata"),
     [
-        # The page title over a block is not the block's own heading.
+        # The page title over a block is not witnessed as the block's own
+        # heading (the encoder reads it as `title`).
         ("Medical expenses", {"manual": "M"}),
         # The heading names a position.
         ("Block 2", {"manual": "M"}),
-        # The encoder input shows no metadata, or another heading.
+        # The encoder input shows no metadata, cut metadata or another heading.
         (LIMIT_HEADING, {}),
+        (LIMIT_HEADING, {"abstract": "x" * 7_000}),
         (LIMIT_HEADING, {"title": "The page", "heading": "Another heading"}),
         (None, {"manual": "M"}),
     ],
 )
-def test_the_reviewer_gets_no_heading_that_the_encoder_input_does_not_show(
+def test_the_reviewer_gets_no_heading_that_is_not_the_witnessed_one_shown(
     tmp_path, heading, metadata
 ):
     release = _release(tmp_path, _headed_page(heading, metadata), MANUAL)
@@ -1246,6 +1255,20 @@ def test_the_reviewer_gets_no_heading_that_the_encoder_input_does_not_show(
     assert context == sc.surrounding_context(path, release)
     review = evals.generalist_review_source(UNIT_BLOCK, surrounding_context=context)
     assert "Publisher heading" not in review.context_after
+
+
+def test_every_review_path_gets_the_heading(tmp_path, monkeypatch):
+    release = _release(
+        tmp_path, _headed_page(LIMIT_HEADING, {"title": "The page"}), MANUAL
+    )
+    path = f"{PAGE}/block-2"
+    unit = evals.resolve_corpus_source_unit(path, release)
+    # Promotion, apply, the review record and the reviewed replacement.
+    context = cli._review_surrounding_context(unit.source_attestation, release)
+    assert context.unit_heading == LIMIT_HEADING
+    # The encode-time review.
+    source = _eval_review(tmp_path, monkeypatch, release, path)
+    assert _heading_line(LIMIT_HEADING) in source.context_after
 
 
 @pytest.mark.parametrize(
