@@ -181,7 +181,7 @@ def given_pages(
         elif any(overlaps(path, other.citation_path) for other in pages):
             reason = "is given twice, or overlaps another given page"
         elif any(overlaps(path, document) for document in documents):
-            reason = "is an amendment document that this encode already gets"
+            reason = "is, contains or is in an amendment document of this encode"
         elif any(_inside(path, block) for block in _shown_blocks(context)):
             reason = "is text around the unit that this encode already gets"
         else:

@@ -231,6 +231,11 @@ def test_an_amendment_document_that_the_encode_gets_is_refused(tmp_path):
     )
     with pytest.raises(cc.ContextCitationError, match="amendment document"):
         _given(release, OLD, documents=[document])
+    # A part of the document, and a page that contains it.
+    for path, page in ((SECTION, f"{SECTION}/a"), (f"{SECTION}/a", SECTION)):
+        document = evals.replace(document, citation_path=path)
+        with pytest.raises(cc.ContextCitationError, match="amendment document"):
+            _given(release, page, documents=[document])
 
 
 def test_the_limit_counts_all_pages_and_the_text_around_the_unit(tmp_path):
@@ -321,6 +326,18 @@ def test_without_the_option_the_encode_is_byte_identical(tmp_path, monkeypatch):
     assert with_page.prompt.replace(section, "").replace(line, "") == plain.prompt
     added = with_page.files.keys() - plain.files.keys()
     assert added == {cc.CONTEXT_PAGES_FILE_NAME}
+
+
+def test_the_pages_count_in_the_context_budget(tmp_path, monkeypatch):
+    release = _release(tmp_path)
+    budget = Mock(side_effect=evals._enforce_eval_context_budget)
+    monkeypatch.setattr(evals, "_enforce_eval_context_budget", budget)
+    _run(tmp_path, release, monkeypatch)
+    run = _run(tmp_path, release, monkeypatch, context_citations=(OLD,))
+    plain, with_page = (call.kwargs for call in budget.call_args_list)
+    text = run.files[cc.CONTEXT_PAGES_FILE_NAME].decode()
+    for key, more in (("required_input_files", 1), ("required_input_chars", len(text))):
+        assert with_page[key] - plain[key] == more
 
 
 def test_a_unit_with_nothing_around_it_keeps_its_manifest_without_that_key(
@@ -543,6 +560,15 @@ def test_a_quote_of_the_text_that_contains_the_unit_must_be_shown(
         return
     with pytest.raises(cc.ContextCitationError, match="does not get the text"):
         review()
+
+
+def test_the_limit_of_a_later_review_counts_the_given_pages_too(tmp_path):
+    release = _release(tmp_path)
+    context = sc.SurroundingContext()
+    rulespec = _module((LONG, "a"))
+    assert cc.quoted_pages(rulespec, UNIT, context, release)
+    with pytest.raises(cc.ContextCitationError, match="limit"):
+        cc.quoted_pages(rulespec, UNIT, context, release, given=_given(release, OLD))
 
 
 class _QuotedPages:
