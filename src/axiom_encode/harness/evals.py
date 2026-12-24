@@ -32,7 +32,7 @@ import requests
 import yaml
 from axiom_oracles.bridges.registry import load_policyengine_registry
 
-from axiom_encode import __version__
+from axiom_encode import __version__, unnamed_source_categories
 from axiom_encode import corpus_resolver as _corpus_resolver
 from axiom_encode.checks import (
     ValidationIssue,
@@ -11711,6 +11711,14 @@ def _evaluate_artifact_in_scope(
     review_evidence = generalist_review_result.details.get("review_evidence")
     if isinstance(review_evidence, dict):
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
+    # In-process and report only: the run log gets it; no gate reads it and no
+    # persisted or signed shape holds it.
+    if unnamed_source_categories.REPORT_UNNAMED_SOURCE_CATEGORIES:
+        setattr(
+            metrics,
+            unnamed_source_categories.METRICS_ATTR,
+            unnamed_source_categories.report(content, source_text),
+        )
     return metrics
 
 
