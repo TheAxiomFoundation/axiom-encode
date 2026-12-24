@@ -118,7 +118,9 @@ def main(argv: list[str]) -> int:
         return 0
     if argv == ["run"]:
         try:
-            command = validation_command(os.environ)
+            return subprocess.run(
+                validation_command(os.environ), check=False
+            ).returncode
         except Exception as exc:
             print(
                 "candidate-validation: ERROR: no verdict on the candidate, no "
@@ -126,7 +128,6 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 2
-        return subprocess.run(command, check=False).returncode
     print("usage: validate_promotion_candidate.py decide|run", file=sys.stderr)
     return 2
 
