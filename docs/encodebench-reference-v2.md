@@ -186,6 +186,11 @@ line.
   units dropped out, because the rest are the easier ones.
 - A pass on a control unit is judged by the v1 key (`control_encoded`) and is
   not read. A control that passes with staff duties only is correct there.
+- **Landed modules are a population of their own**, shown on their own line and
+  never mixed with the headline. Many landed before the present encoder and
+  reviewer. A seeded sample of 240 modules on main is drawn and not read yet.
+  It costs about as much as two weekly points and is repeated once a quarter,
+  not weekly. A sample with a minimum per stratum needs the weighted rate.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
 
 ### Cost and frequency
@@ -421,12 +426,18 @@ First cases: the 16 modules with a formula fault behind a reviewer yes (9 and
 only after its third reader) and the 14 modules of the first read with two
 votes for `RIGHT` that the start-date check accepts.
 
-**All of these were chosen because the reviewer said yes.** They can compare two
+Four landed modules with a formula fault join them. In three, two readers name
+the same fault; in the fourth, two of three do. They are reviewer cases only: a
+unit whose module is on main is not a new unit for the encoder. Their test
+cases have not run in the engine either.
+
+**The modules of the first read were chosen because the reviewer said yes, and
+the landed ones passed the gates of their day.** They can compare two
 reviewers on the same cases. They give neither the catch rate nor the rate of
 false refusals. The catch rate needs known-bad cases that nobody chose by the
-reviewer's answer: the recorded real defects of the verifier track. The rate of
-false refusals needs a random sample of gate passes with a reviewer `no`, read
-under the same protocol.
+reviewer's answer: the recorded real defects of the verifier track. The rate
+of false refusals needs a random sample of gate passes with a reviewer `no`,
+read under the same protocol.
 
 ## Labels
 
