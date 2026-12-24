@@ -535,7 +535,13 @@ versions), in this order (`start_basis`):
   the text above the unit must be proven and must print no date (a bare year
   counts, as it does in the unit text), because a
   dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
-  paragraphs under it. A slice of a stored row and a unit composed of several
+  paragraphs under it. Three printed forms in the text above count as no date:
+  the year before 2017 in an Act's name ("the Food and Nutrition Act of 2008"),
+  a section number before "of" ("Section 1931 of the SSA"), and a day without a
+  year directly beside "each", "each year" or "preceding" ("each October 1",
+  "April 15 each year"). A text that prints one of them and any other date or
+  year stays a dated text as a whole. In the unit's own text they count as
+  before. A slice of a stored row and a unit composed of several
   rows have no such date: the text above a slice is not separated from it, and
   a row that was removed shows in none of the others. The date is a fact about
   text ("in force at least since"), not an effective date, and it does not say

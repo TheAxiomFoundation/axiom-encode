@@ -116,7 +116,10 @@ from axiom_encode.harness.proof_validator import (
 from axiom_encode.harness.text_unchanged_since import (
     FIELD as UNCHANGED_SINCE_FIELD,
 )
-from axiom_encode.harness.text_unchanged_since import read_text_unchanged_since
+from axiom_encode.harness.text_unchanged_since import (
+    FIRST_SERVED,
+    read_text_unchanged_since,
+)
 
 SCAFFOLD_START = date(1, 1, 1)
 MANUAL_DOCUMENT_CLASS = "manual"
@@ -2524,6 +2527,38 @@ def _merged_metadata_start_dates(
     return MetadataStartDates(tuple(dates), tuple(unreadable))
 
 
+# Three printed forms in the text above a unit that date nothing below it. Only
+# :func:`_text_above_is_dateless` drops them; every other reader counts them.
+#   1. The year in an Act's name ("the Food and Nutrition Act of 2008"), while
+#      the year is before the first day that ``text_unchanged_since`` can state.
+#   2. A section number that looks like a year ("Section 1931 of the SSA").
+#   3. A yearly day: a day without a year directly beside "each", "each year"
+#      or "preceding" ("each October 1", "April 15 each year").
+_UNDATING_FORMS = re.compile(
+    r"(?P<act>\b[A-Z][A-Za-z-]* Act of )(?P<year>(?:19|20)\d\d)(?![\w/-])"
+    r"|(?P<section>\b[Ss]ections? )(?:19|20)\d\d(?:\([A-Za-z0-9]{1,5}\))* (?=of )"
+    rf"|\b(?P<yearly>each|preceding) {_MONTH_NAME} {_MONTH_DAY}(?![\w/-]|,? ?\d)"
+    rf"|\b{_MONTH_NAME} {_MONTH_DAY}(?P<after>,? (?:of )?each year\b)"
+)
+
+
+def _without_undating_forms(text: str) -> str:
+    """``text`` without the three forms; whatever else it prints stays.
+
+    A text that prints one of the forms and another date or year is therefore
+    still a dated text as a whole ("each October 1, beginning in 2027").
+    """
+
+    def drop(match: re.Match[str]) -> str:
+        year = match["year"]
+        if year is not None and int(year) >= FIRST_SERVED.year:
+            return match.group(0)
+        kept = match["act"] or match["section"] or match["yearly"] or match["after"]
+        return f"{kept} "
+
+    return _UNDATING_FORMS.sub(drop, " ".join(text.split()))
+
+
 def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     """Whether the text above a unit is proven, whole, and prints no date.
 
@@ -2534,7 +2569,8 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     Text that cannot be separated from its paragraphs, as for a unit that is a
     slice of a stored row, is not proven. Every ancestor from the section down
     must be a stored row with text: ``ancestor_texts`` reports only the text
-    that it reads, not a row that is missing.
+    that it reads, not a row that is missing. Three forms that print a year or
+    a day and date nothing are read past (:data:`_UNDATING_FORMS`).
     """
 
     from axiom_encode.corpus_resolver import (
@@ -2568,7 +2604,9 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
         return False
     texts = [rows[path].heading or "" for path in parents if path in rows]
     texts += [piece for item in above.ancestors for piece in item.pieces]
-    return not above.unproven and not any(map(text_prints_any_date, texts))
+    return not above.unproven and not any(
+        text_prints_any_date(_without_undating_forms(text)) for text in texts
+    )
 
 
 def corpus_unit_metadata(
