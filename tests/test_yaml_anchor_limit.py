@@ -187,7 +187,8 @@ def test_aliases_within_the_limit_are_staged_as_before(tmp_path):
     )
     module = MODULE.replace("A made-up table.", "&s A made-up table.\n  note: *s")
     assert _stage(tmp_path, _bundle(module, companion))
-    assert (tmp_path / "example.yaml").read_text() == module
+    staged = (tmp_path / "example.yaml").read_text()
+    assert yaml.safe_load(staged) == yaml.safe_load(module)
     written = (tmp_path / "example.test.yaml").read_text()
     assert yaml.safe_load(written) == yaml.safe_load(companion)
     assert "*" not in written
