@@ -2082,7 +2082,8 @@ _BUMP_MERGE_AUTHOR = (
 # The key that signs GitHub's own commits (https://github.com/web-flow.gpg), as
 # its RSA modulus; the exponent is 65537. Fingerprint
 # 968479A1AFF927E37D1A566BB5690EEEBB952194. After a key change no merge verifies
-# and the rule is the old one, until a reviewed change pins the new key.
+# and the rule is the old one, until a reviewed change pins the new key. Keep
+# this one then: the landings that it signed stay on main.
 _GITHUB_KEY_MODULUS = int(
     "b237ee2f88540ce904282abd00d96d2b19d3286d3270399b28d903e97b06f206cb8bdeb356e4e987"
     "ad6c170213ca36a508c8ecddabc3284b1a134eea8b92ca1a862c442ff5f69f284e07147d1a4633fe"

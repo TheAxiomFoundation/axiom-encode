@@ -1083,8 +1083,19 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
         {"author": PERSON},
         {"author": GITHUB},
         {"author": APP.replace("353372766", "1")},
+        # A signed commit with two author lines: one is checked, one is shown.
+        {"author": f"{APP} 1 +0000\nauthor {PERSON}"},
+        {"author": f"{PERSON} 1 +0000\nauthor {APP}"},
     ],
-    ids=["unsigned", "another-key", "person", "github", "another-id"],
+    ids=[
+        "unsigned",
+        "another-key",
+        "person",
+        "github",
+        "another-id",
+        "app-then-person",
+        "person-then-app",
+    ],
 )
 def test_a_merge_with_forged_fields_is_no_landing(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, forged: dict[str, str]
