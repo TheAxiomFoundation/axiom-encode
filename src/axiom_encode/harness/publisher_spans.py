@@ -57,6 +57,8 @@ class MarkedPart:
     start: int
     marker_end: int
     end: int
+    # The value and inserted letters of a subparagraph: (2, "a") for iia.
+    numeral: tuple[int, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,8 @@ class PublisherSpans:
     body: str
     ranges: tuple[tuple[int, int], ...]
     labels: tuple[tuple[int, int], ...]
+    # The publisher marks some headings only, so a line without a mark can be one.
+    headings: tuple[tuple[int, int], ...] = ()
 
     def covers(self, start: int, end: int) -> bool:
         index = bisect_right(self.ranges, start, key=lambda span: span[0]) - 1
@@ -163,13 +167,15 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
     """
 
     text = marks.body.strip()
+    if any(not 0 <= start < end <= len(text) for start, end in marks.labels):
+        return MarkedOutline(refusal="a label lies outside the text")
     alone = [_alone_on_line(text, start, end) for start, end in marks.labels]
     if not any(alone):
         return MarkedOutline(refusal="no label stands alone on its line")
     number: str | None = None
     letter: str | None = None
     roman: tuple[int, str] | None = None
-    placed: list[tuple[tuple[str, ...], int, int]] = []
+    placed: list[tuple[tuple[str, ...], int, int, tuple[int, str] | None]] = []
     for (start, end), stands_alone in zip(marks.labels, alone, strict=True):
         token = text[start:end]
         # The refusal is shown to people and to the reviewer: keep it short.
@@ -200,16 +206,16 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
             return MarkedOutline(
                 refusal=f"{shown} is no number, small letter or small roman numeral"
             )
-        placed.append((path, start, end))
-    if sum(len(path) == 1 for path, _, _ in placed) < 2:
+        placed.append((path, start, end, roman))
+    if sum(len(path) == 1 for path, *_ in placed) < 2:
         return MarkedOutline(refusal="fewer than two numbered labels")
 
     parts: list[MarkedPart] = []
     # The nearest later label at each level or above it.
     ends = [len(text)] * 3
-    for path, start, marker_end in reversed(placed):
+    for path, start, marker_end, numeral in reversed(placed):
         level = len(path) - 1
-        parts.append(MarkedPart(path, start, marker_end, ends[level]))
+        parts.append(MarkedPart(path, start, marker_end, ends[level], numeral))
         ends[level:] = [start] * (3 - level)
     for part in reversed(parts):
         if unmarked := _unmarked_insertion(text, part):
@@ -288,29 +294,36 @@ def _next_roman(previous: tuple[int, str] | None, token: str) -> tuple[int, str]
 def _unmarked_insertion(text: str, part: MarkedPart) -> str:
     """An inserted label, such as 2A after 2, alone on its line without a mark.
 
-    The next plain number or letter can't count here: the items of a formula
-    are letters without a mark, and a table holds numbers.
+    The next plain number, letter or numeral can't count here: the items of a
+    formula are letters without a mark, and a table holds numbers.
     """
 
-    token = part.path[-1]
-    letters = re.search(r"[A-Z]*\Z", token).group()
-    if len(part.path) == 2:
-        letters = token[1:]
-    elif len(part.path) == 3:
-        # Letters after a numeral: `iia` has one, `iii` has none.
-        letters = token[len(re.match(r"[ivxlcdm]*", token).group()) :]
-    first = "A" if len(part.path) == 1 else "a"
-    wanted = {token + first, token + chr(ord(first) + 1)}
-    if letters and letters[-1] not in "zZ":
-        wanted.add(token[:-1] + chr(ord(token[-1]) + 1))
     return next(
         (
             line.strip()
             for line in re.split(r"[\r\n]", text[part.marker_end : part.end])
-            if line.strip() in wanted
+            if _is_insertion_after(part, line.strip())
         ),
         "",
     )
+
+
+def _is_insertion_after(part: MarkedPart, token: str) -> bool:
+    label = part.path[-1]
+    if len(part.path) == 1:
+        return (
+            not token.isdigit()
+            and _MARKED_NUMBER.fullmatch(token) is not None
+            and _number_follows(label, token)
+        )
+    if len(part.path) == 2:
+        return (
+            len(token) > 1
+            and _MARKED_LETTERS.fullmatch(token) is not None
+            and _suffix_follows(label, token, "a")
+        )
+    following = _next_roman(part.numeral, token)
+    return following is not None and following[1] != ""
 
 
 def parse_publisher_spans(
@@ -359,6 +372,11 @@ def parse_publisher_spans(
             (start - lead, end - lead)
             for start, end, kind in entries
             if kind == "label"
+        ),
+        headings=tuple(
+            (start - lead, end - lead)
+            for start, end, kind in entries
+            if kind == "heading"
         ),
     )
 

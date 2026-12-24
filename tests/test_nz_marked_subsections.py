@@ -216,6 +216,52 @@ def test_what_covers_a_part(rules, missing):
     assert asked(analyze(LAW, rules, marks_of(LAW))) == missing
 
 
+def test_a_share_needs_a_whole_word():
+    body = "1\nPay.\n2\nCarry a receipt.\n"
+    marks = marks_of(body)
+    for quote in ("Pay.\n2\nC", "Pay.\n2\nCarr"):
+        assert asked(analyze(body, [rule(quote)], marks)) == ["2"]
+    assert asked(analyze(body, [rule("Pay.\n2\nCarry")], marks)) == []
+    assert asked(analyze(body, [rule("ay.\n2\nCarry a")], marks)) == ["1"]
+
+
+@pytest.mark.parametrize(
+    "suffix, missing",
+    [
+        ("(2)", []),
+        ("/2", []),
+        ("(2), as amended", []),
+        ("(2).", []),
+        ("/2#receipt", []),
+        ("(2)xyz", ["2"]),
+        ("(2)_x", ["2"]),
+        ("(2)(a)xyz", ["2"]),
+        ("/2_x", ["2"]),
+        ("(2)\u0101", ["2"]),
+    ],
+)
+def test_a_citation_ends_after_its_part(suffix, missing):
+    rules = [rule(FIRST, source=NZ + suffix)]
+    assert asked(analyze(LAW, rules, marks_of(LAW))) == missing
+
+
+def test_an_excerpt_of_another_unit_covers_nothing():
+    other = rule(LAW.strip(), SECOND)
+    for atom in other["metadata"]["proof"]["atoms"]:
+        atom["source"]["corpus_citation_path"] = NZ + "9"
+    assert asked(analyze(LAW, [other], marks_of(LAW))) == ["1", "2"]
+
+
+def test_the_finding_on_a_parent_quotes_its_own_words():
+    body = "1\nPay if—\na\nit flies.\n2\nStop.\n"
+    marks = marks_of(body)
+    (issue,) = found(analyze(body, [rule("it flies.", "Stop.")], marks), STRUCTURE)
+    assert "Exact parent chapeau (characters 0:10): `1 Pay if—`" in issue
+    assert issue.found == "only descendants covered"
+    (issue, _) = found(analyze(body, [rule("Stop.")], marks), STRUCTURE)
+    assert "Exact parent" not in issue
+
+
 def test_an_excerpt_over_two_subsections_counts_for_the_deepest_holders():
     body = "1\nPay if—\na\nit is red; or\nb\nit is blue.\n2\nStop if—\na\nit rains.\n"
     marks = marks_of(body)
@@ -306,6 +352,26 @@ def test_a_wrapper_or_a_repealed_part_has_no_words_to_ask_for():
     ):
         gone = body.replace("[Repealed]", "[Repealed]" + more)
         assert asked(analyze(gone, [], marks_of(gone))) == ["1/a", "1/b", "4"]
+
+
+@pytest.mark.parametrize("heading", ["Who must file?", "Penalties\nLate filing"])
+def test_a_marked_heading_is_no_law(heading):
+    body = f"1\nPay.\n2\n[Repealed]\n{heading}\n3\nFile.\n"
+    at = body.index(heading)
+    marks = marks_of(body, extra=[[at, at + len(heading), "heading"]])
+    assert asked(analyze(body, [rule("Pay.", "File.")], marks)) == []
+    assert asked(analyze(body, [rule("Pay.", "File.")], marks_of(body))) == ["2"]
+    # Law beside the heading is asked for.
+    law = body.replace("[Repealed]", "[Repealed]\nFly.")
+    at = law.index(heading)
+    marks = marks_of(law, extra=[[at, at + len(heading), "heading"]])
+    assert asked(analyze(law, [rule("Pay.", "File.")], marks)) == ["2"]
+    # Nor does the heading cover the part above it.
+    note = body.replace("[Repealed]", "Fly.").replace(heading, "Note: fines.")
+    at = note.index("Note")
+    marks = marks_of(note, extra=[[at, at + 12, "heading"]])
+    wide = rule("Pay.", "Note: fines.\n3\nFile.")
+    assert asked(analyze(note, [wide], marks)) == ["2"]
 
 
 # --- the outline -------------------------------------------------------------
@@ -422,6 +488,8 @@ def test_an_outline_needs_two_numbers():
         ("1AA 1 2", "1AA", "repeated or out of order"),
         ("1 a ac b 2", "ac", "repeated or out of order"),
         ("1 a i iic 2", "iic", "repeated or out of order"),
+        ("1 a i ii xia 2", "xia", "repeated or out of order"),
+        ("1 2 2A 2AB 2BC 3", "2BC", "repeated or out of order"),
         ("a 1 2", "a", "repeated or out of order"),
         ("1 i ii 2", "i", "repeated or out of order"),
         ("1 a b c d e f g h i 2", "i", "can be read at two levels"),
@@ -449,6 +517,15 @@ def test_a_label_on_a_shared_line_refuses_the_whole_row():
     assert refusal(inline, **options) == "no label stands alone on its line"
 
 
+@pytest.mark.parametrize(
+    "body, at", [("1\nPay.\n2\nFly.   ", -1), ("  1\nPay.\n2\nFly.", 0)]
+)
+def test_a_label_outside_the_text_refuses_the_whole_row(body, at):
+    at %= len(body)
+    extra = [[at, at + 1, "label"]]
+    assert refusal(body, extra=extra) == "a label lies outside the text"
+
+
 def test_an_unmarked_inserted_label_refuses_the_whole_row():
     body = "1\nPay.\n2\nStop.\na\nnow.\n2A\nGo.\n2B\nFly.\n"
     assert refusal(body, skip=(3,)) == "`2A` below label `2` has no mark"
@@ -460,6 +537,9 @@ def test_an_unmarked_inserted_label_refuses_the_whole_row():
         ("1 a ab ac b 2", "ac"),
         ("1 a i ia ii 2", "ia"),
         ("1 a i ia ib ii 2", "ib"),
+        ("1 2 2B 2BA 2C 3", "2C"),
+        ("1 a ab aba ac b 2", "ac"),
+        ("1 a i ia iaa ib ii 2", "ib"),
     ):
         row = "".join(f"{name}\nThe kite flies.\n" for name in labels.split())
         at = labels.split().index(unmarked)
@@ -467,6 +547,13 @@ def test_an_unmarked_inserted_label_refuses_the_whole_row():
     assert paths(body.replace("2A\n", ""))[-1] == "2B"
     # The same line elsewhere is no such label.
     assert paths("2A\n" + body.replace("2A\n", ""), skip=(0,))[-1] == "2B"
+
+
+def test_an_unmarked_plain_label_does_not_refuse_the_row():
+    # A table and the items of a formula have such lines too.
+    body = "1\nPay—\na\nin kites:\ni\nred ones.\nii\nb\n2\nStop.\n3\n4\nGo.\n"
+    body = body.replace("4\nGo.", "Go.")
+    assert paths(body, skip=(3, 4, 6)) == ["1", "1/a", "1/a/i", "2"]
 
 
 def test_the_advisory_finding_does_not_block():
@@ -567,6 +654,9 @@ def test_a_sentence_in_a_repealed_part_stays_unless_it_is_a_heading():
         body = f"1\nGo.\n2\nStop.\n3\n[Repealed]\n{line}\n{end}"
         analysis = analyze(body, [rule("Go.")], marks_of(body))
         assert sorted(asked(analysis)) == missing
+    # A sentence in a live part goes, whatever is repealed elsewhere.
+    body = f"1\nGo.\n2\n{law}\n3\n[Repealed]\n4\nFly.\n"
+    assert asked(analyze(body, [rule("Go.")], marks_of(body))) == ["2", "4"]
 
 
 def test_a_boundary_under_a_false_sentence_is_asked_for_by_itself():

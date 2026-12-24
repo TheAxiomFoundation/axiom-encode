@@ -877,6 +877,7 @@ The whole row gives no parts if one label
 
 - is repeated, leaves a gap or goes back (so 1AA before 1 gives none either),
 - shares its line with other text while another label stands alone,
+- lies outside the row's text,
 - fits two levels, such as i after paragraph h,
 - is anything else, such as a capital letter, or
 - has an inserted label below it, such as 2A below 2, that stands alone on its line
@@ -889,11 +890,13 @@ reason, and the row keeps the reading of its text.
 
 **What covers a part.** A rule's citation, a verbatim excerpt from inside the part,
 or a precise deferral. A label by itself is no excerpt. An excerpt that runs over
-two subsections counts for both, each with its share of the words; in a row with
+two subsections counts for both, if its share of each has a whole word; in a row with
 brackets it counts for neither. Lines without a stop at the end of a subsection are
 no share of it, since they can be the headings of the next one. A part that only
 says "[Repealed]" or "[Revoked]" isn't asked for, with or without the heading of the
-next part or a note such as "Compare: ..." below it.
+next part or a note such as "Compare: ..." below it. That heading is one line that
+doesn't read like law, or whatever the publisher marks as a heading. A citation
+that runs on after the part, such as "8(2)xyz", covers nothing.
 
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.

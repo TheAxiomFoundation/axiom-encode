@@ -10745,7 +10745,7 @@ def _analyze_rulespec_payload(
     ] + [
         (marked, branch)
         for branch in marked.branches
-        if not _is_repealed_marked_part(branch, source_text)
+        if not _is_repealed_marked_part(branch, marked.law)
     ]
     for reading, branch in demanded_branches:
         if reading.covers(branch):
@@ -12086,6 +12086,8 @@ class _StructureReading:
     text: str = ""
     encoded_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
     deferred_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
+    # The source with the headings that the publisher marks left blank.
+    law: str = ""
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
 
@@ -12170,7 +12172,7 @@ def _marked_structure(
         for branch in branches
     )
     encoded_paths = _rule_coverage(
-        payload,
+        _with_whole_citations(payload),
         source_text=source_text,
         branches=unlabelled_branches,
         corpus_citation_path=corpus_citation_path,
@@ -12179,6 +12181,7 @@ def _marked_structure(
         payload,
         parts=outline.parts,
         unlabelled=unlabelled,
+        law=_without_headings(unlabelled, publisher_spans),
         unlabelled_branches=unlabelled_branches,
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
@@ -12194,25 +12197,77 @@ def _marked_structure(
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
     )
-    return _StructureReading(branches, unlabelled, encoded_paths, deferred_paths)
+    return _StructureReading(
+        branches,
+        unlabelled,
+        encoded_paths,
+        deferred_paths,
+        law=_without_headings(source_text, publisher_spans),
+    )
+
+
+def _without_headings(text: str, marks: PublisherSpans) -> str:
+    characters = list(text)
+    for start, end in marks.headings:
+        start = max(start, 0)
+        characters[start:end] = " " * len(characters[start:end])
+    return "".join(characters)
+
+
+# `8(2)xyz` and `8/2_x` name something else than subsection (2).
+_CITATION_RUNNING_ON = re.compile(
+    r"(?:\([A-Za-z0-9-]+\))+(?=\w)|(?:/[A-Za-z0-9-]+)+(?![A-Za-z0-9-])(?=\w)"
+)
+
+
+def _with_whole_citations(payload: dict[str, Any]) -> dict[str, Any]:
+    """The module without the citations that go on after their last part.
+
+    The shared reader of `source:` stops at the part and ignores the rest.
+    """
+
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return payload
+    return {
+        **payload,
+        "rules": [
+            {**rule, "source": _CITATION_RUNNING_ON.sub("", str(rule["source"]))}
+            if isinstance(rule, dict) and rule.get("source")
+            else rule
+            for rule in rules
+        ],
+    }
+
+
+def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
+    return any(
+        not (word.start() == start and re.match(r"\w", text[start - 1 : start]))
+        and not (word.end() == end and re.match(r"\w", text[end : end + 1]))
+        for word in re.compile(r"\w+").finditer(text, start, end)
+    )
 
 
 def _bracketed_part_text(branch: SourceStructureBranch) -> str:
     return f"{branch.label} {branch.text[len(branch.label) - 2 :].lstrip()}"
 
 
-def _is_repealed_marked_part(branch: SourceStructureBranch, source_text: str) -> bool:
+def _is_repealed_marked_part(branch: SourceStructureBranch, law: str) -> bool:
     """A part that only says "[Repealed]" has nothing to encode or defer.
 
     The heading of the next part stands in its text and says nothing of it.
+    ``law`` has no heading that the publisher marks. Any other one has to be a
+    single line that reads like a heading.
     """
 
-    text = _bracketed_part_text(branch)
+    text = _bracketed_part_text(
+        replace(branch, text=law[branch.start : branch.end].strip())
+    )
     if _REPEALED_MARKED_PART.fullmatch(text):
         return True
     line = _last_line_start(text)
     return (
-        branch.end < len(source_text.rstrip())
+        branch.end < len(law)
         and _NOT_A_HEADING_LINE.search(text, line) is None
         and _REPEALED_MARKED_PART.fullmatch(text[:line]) is not None
     )
@@ -12262,7 +12317,7 @@ def _is_false_sentence(
                 part.end
                 for part in marked.branches
                 if part.start <= branch.start < part.end
-                and _is_repealed_marked_part(part, source_text)
+                and _is_repealed_marked_part(part, marked.law)
             ),
             default=0,
         )
@@ -12282,6 +12337,7 @@ def _marked_parts_of_wider_excerpts(
     *,
     parts: Sequence[MarkedPart],
     unlabelled: str,
+    law: str,
     unlabelled_branches: Sequence[SourceStructureBranch],
     source_text: str,
     corpus_citation_path: str,
@@ -12289,7 +12345,7 @@ def _marked_parts_of_wider_excerpts(
     """The parts of excerpts that quote a label or more than one subsection.
 
     Each subsection's share of the excerpt counts like an excerpt of its own:
-    for the deepest part that holds all of it, if it has a word beside labels
+    for the deepest part that holds all of it, if it has a whole word beside labels
     and beside the headings of the next subsection.
     An excerpt that the row prints twice names no place and counts for none.
     """
@@ -12325,12 +12381,8 @@ def _marked_parts_of_wider_excerpts(
         start, end = offsets[at], offsets[at + len(wanted) - 1] + 1
         for group in subsections:
             share = max(start, group[0].start), min(end, group[0].end)
-            own_end = min(
-                share[1], _own_words_end(unlabelled, group[0].start, group[0].end)
-            )
-            if share[0] >= share[1] or not re.search(
-                r"\w", unlabelled[share[0] : own_end]
-            ):
+            own_end = min(share[1], _own_words_end(law, group[0].start, group[0].end))
+            if share[0] >= own_end or not _holds_a_whole_word(law, share[0], own_end):
                 continue
             holder = max(
                 (
