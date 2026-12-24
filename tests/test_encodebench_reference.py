@@ -346,14 +346,14 @@ def _outcomes(reference, passing: set[str], *, measured=None, findings=None):
     return out
 
 
-def _row(reference, outcomes, version, origin="run"):
+def _row(reference, outcomes, version, origin="run", *, commit="c" * 40, rep=""):
     return fold_row(
         reference,
         outcomes,
         origin=origin,
-        encoder={"version": version, "commit": "c" * 40},
+        encoder={"version": version, "commit": commit},
         run_date="2026-12-19",
-        run_id=f"r-{version}",
+        run_id=f"{origin}-{version}{rep}",
         manifest_sha256="m" * 64,
     )
 
@@ -454,6 +454,68 @@ def test_ledger_previous_row_and_duplicates(tmp_path, reference):
     prev = previous_row(read_ledger(ledger), new)
     assert prev["origin"] == "run" and prev["encoder"]["version"] == "0.2.2446"
     assert previous_row(read_ledger(ledger), stored) is None
+
+
+def test_ledger_key_is_the_encoder_commit_and_the_run_id(tmp_path, reference):
+    ledger = tmp_path / "ledger.jsonl"
+    empty = _outcomes(reference, set())
+    for rep in ("-r1", "-r2"):  # two runs of one encoder are two rows
+        append_ledger(ledger, _row(reference, empty, "0.2.2479", rep=rep))
+    with pytest.raises(ReferenceError, match="already has run"):
+        append_ledger(ledger, _row(reference, empty, "0.2.2479", rep="-r2"))
+    with pytest.raises(ReferenceError, match="one run is one encoder"):
+        append_ledger(
+            ledger, _row(reference, empty, "0.2.2479", rep="-r2", commit="d" * 40)
+        )
+    assert len(read_ledger(ledger)) == 2
+
+
+def test_the_previous_row_is_the_most_complete_run(reference):
+    empty = _outcomes(reference, set())
+    few = _outcomes(reference, set(), measured=set(reference.citations[:3]))
+    rows = [
+        _row(reference, empty, "0.2.2461", rep="-r1"),
+        _row(reference, empty, "0.2.2461", rep="-r2"),
+        _row(reference, few, "0.2.2461", rep="-r3"),
+    ]
+    new = _row(reference, empty, "0.2.2479")
+    assert previous_row(rows, new)["run_id"] == "run-0.2.2461-r2"
+    new["comparison"] = compare_rows(rows[1], new)
+    site = site_run_record(new, published="2026-12-24", publish_local_unsigned=True)
+    assert site["reference"]["comparison"]["previous"] == {
+        "version": "0.2.2461",
+        "origin": "run",
+    }
+
+
+def test_a_kit_row_is_a_previous_row_only_by_name(tmp_path, reference):
+    ledger = tmp_path / "ledger.jsonl"
+    empty = _outcomes(reference, set())
+    append_ledger(ledger, _row(reference, empty, "0.2.2461"))
+    append_ledger(ledger, _row(reference, empty, "0.2.2479", origin="kit"))
+    rows = read_ledger(ledger)
+    new = _row(reference, empty, "0.2.2490")
+    assert previous_row(rows, new)["run_id"] == "run-0.2.2461"
+    named = previous_row(rows, new, run_id="kit-0.2.2479")
+    compared = compare_rows(named, new)
+    assert compared["cross_origin"] is True
+    assert compared["previous"]["run_id"] == "kit-0.2.2479"
+    with pytest.raises(ReferenceError, match="no run"):
+        previous_row(rows, new, run_id="kit-0.2.2480")
+    with pytest.raises(ReferenceError, match="no installed runtime"):
+        site_run_record(named, published="2026-12-24", publish_local_unsigned=True)
+    new["comparison"] = compared
+    with pytest.raises(ReferenceError, match="compared with a kit arm"):
+        site_run_record(new, published="2026-12-24", publish_local_unsigned=True)
+
+
+def test_records_that_the_reader_refuses_are_not_written(tmp_path):
+    path = tmp_path / "records.jsonl"
+    path.write_text("kept\n")
+    with pytest.raises(ValueError):
+        write_records(path, [{"kind": "attempt"}])
+    assert path.read_text() == "kept\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["records.jsonl"]
 
 
 # -- stored queue attempts -------------------------------------------------------------
