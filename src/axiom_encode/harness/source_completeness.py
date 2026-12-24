@@ -38,6 +38,7 @@ from decimal import (
     InvalidOperation,
     localcontext,
 )
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 import yaml
@@ -39764,13 +39765,17 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
             parts.append(part)
     # A word of the sentence that reached the first name would hide that the
     # formula prints the same name twice.
-    if signs < 2 or any(parts[0].casefold().endswith(f"_{n}") for n in spellings):
+    if signs < (1 if "÷" in text[start:end] else 2) or any(
+        parts[0].casefold().endswith(f"_{n}") for n in spellings
+    ):
         return None
     around = text[:start] + " " + text[end:]
     if (
         "÷" in around
         or not (_NOT_IN_PRINTED_NAME - _AROUND_PRINTED_FORMULA).isdisjoint(
-            re.findall(r"[^\W\d_]+", around)
+            re.findall(
+                r"[^\W\d_]+", re.sub(r"\A[^A-Za-z]*Under\b", "", around).casefold()
+            )
         )
         or _UNREAD_OPERATION.search(around)
         or _formula_operation_kinds(around)
@@ -39801,71 +39806,117 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
     return None
 
 
-def _name_words(text: str) -> set[str]:
+def _name_words(text: str) -> frozenset[str]:
+    """The words that make a name, without fillers, "number of" and a plural s."""
+
     words = re.findall(r"[^\W\d_]+", text.casefold())
-    return {
-        {"children": "child", "weekly": "week"}.get(word, word.removesuffix("s"))
-        for word in words
+    fillers = _AROUND_PRINTED_FORMULA | {"number", "count", "person", "s"}
+    return frozenset(
+        {"children": "child"}.get(word, word.removesuffix("s"))
+        for index, word in enumerate(words)
+        # The "a" of "amount A" is no article.
         if len(words) == 1
-        or word not in (_AROUND_PRINTED_FORMULA | {"number", "count", "a"})
-        or (word == "a" and re.search(r"(?:^|[_ ])[Aa]$", text))
-    }
+        or (word not in fillers and (word != "a" or index == len(words) - 1))
+    )
 
 
 def _linked_printed_names(
     printed: Mapping[str, str], used: Iterable[str]
-) -> tuple[dict[str, str], bool]:
-    """The printed name that each name of a rule points to, and if all have one.
+) -> dict[str, str]:
+    """The printed name that each name of a rule states, where that is certain.
 
-    ``printed`` holds the text that describes each printed name. ``credit_b``
-    points to "amount B" when nothing else that the source prints has a "B". A
-    name that points to two places, or to the place of another, has none.
+    ``printed`` holds the text that defines each printed name. A name of the rule
+    has all the words of the printed name or of its definition, and no other
+    word: "monthly periods" and "disabled children" are other things than "weekly
+    periods" and "children".
     """
 
     words = {
-        name: _name_words(name) | _name_words(meaning)
+        name: {_name_words(name), _name_words(f"{meaning} {name}")}
+        | ({_name_words(meaning)} if meaning else set())
         for name, meaning in printed.items()
     }
-    counts = Counter(word for group in words.values() for word in group)
     exact = {name.casefold(): name for name in printed}
-    targets = {
-        name: {exact[name.casefold()]}
-        if name.casefold() in exact
-        else {
-            target
-            for target, group in words.items()
-            if any(counts[word] == 1 for word in group & _name_words(name))
-        }
-        for name in used
-    }
-    taken = Counter(next(iter(found)) for found in targets.values() if len(found) == 1)
-    links = {
-        name: next(iter(found))
-        for name, found in targets.items()
-        if len(found) == 1 and taken[next(iter(found))] == 1
-    }
-    return links, len(links) == len(targets)
+    links: dict[str, str] = {}
+    for name in used:
+        own = _name_words(name)
+        found = {target for target, forms in words.items() if own and own in forms}
+        if name.casefold() in exact:
+            found = {exact[name.casefold()]}
+        if len(found) == 1:
+            links[name] = found.pop()
+    taken = Counter(links.values())
+    return {name: target for name, target in links.items() if taken[target] == 1}
 
 
-def _pinned_topology_names(topology: Any, links: Mapping[str, str]) -> Any:
-    """Replace each linked name by the printed one, so none can be swapped."""
+def _arithmetic_symbol(kind: str, key: object) -> int:
+    """A large whole number that stands for one operand in an identity test."""
 
-    if not isinstance(topology, tuple):
-        return topology
-    if topology[0] == "variable":
-        linked = links.get(topology[1])
-        return topology if linked is None else ("name", linked)
-    if topology[0] == "binop":
-        operands = tuple(_pinned_topology_names(item, links) for item in topology[2])
-        if topology[1] in {"Add", "Mult"}:
-            operands = tuple(
-                sorted(
-                    operands,
-                    key=lambda item: repr(_topology_without_variable_names(item)),
-                )
-            )
-        return "binop", topology[1], operands
-    return tuple(_pinned_topology_names(item, links) for item in topology)
+    digest = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()
+    return int(digest[:40], 16)
+
+
+def _number_symbol(value: Any) -> int:
+    # Each number is its own symbol, so 2 + 2 is not 2 × 2.
+    number = float(value)
+    if number in {0.0, 1.0}:
+        return int(number)
+    symbol = _arithmetic_symbol("number", abs(number))
+    return symbol if number > 0 else -symbol
+
+
+def _arithmetic_value(node: ast.expr, symbols: Mapping[str, int]) -> Fraction | None:
+    """The exact value of an expression, or ``None`` if it isn't plain arithmetic."""
+
+    if isinstance(node, ast.Name):
+        return Fraction(symbols[node.id]) if node.id in symbols else None
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            return None
+        return Fraction(_number_symbol(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        value = _arithmetic_value(node.operand, symbols)
+        return -value if value and isinstance(node.op, ast.USub) else value
+    if not isinstance(node, ast.BinOp):
+        return None
+    left = _arithmetic_value(node.left, symbols)
+    right = _arithmetic_value(node.right, symbols)
+    if left is None or right is None:
+        return None
+    if isinstance(node.op, ast.Add):
+        return left + right
+    if isinstance(node.op, ast.Sub):
+        return left - right
+    if isinstance(node.op, ast.Mult):
+        return left * right
+    if isinstance(node.op, ast.Div) and right:
+        return left / right
+    return None
+
+
+_ROUNDED_RESULT = re.compile(
+    r"(?:\A|[.;\n])\s*(?:\(?\w{1,4}\)?\s+)??[Tt]he\s+(?P<subject>[^,.;:=—\n]+?)\s+"
+    r"(?:must|shall|is|is\s+to)\s+(?:be\s+)?(?=round)(?P<rounding>[^.;\n]*)"
+)
+
+
+def _source_rounds_the_result(source_text: str, lead: str, function: str) -> bool:
+    """Whether a sentence rounds what the formula gives, in this direction."""
+
+    direction = {"ceil": "upward", "floor": "downward"}[function]
+    return any(
+        (
+            sentence["subject"].casefold() == "result"
+            or re.search(rf"\b{re.escape(sentence['subject'])}\b", lead)
+        )
+        and _rounding_only_direction(sentence["rounding"]) == direction
+        and _rounding_direction_at(sentence["rounding"], 0, len(sentence["rounding"]))
+        for sentence in _ROUNDED_RESULT.finditer(source_text)
+    )
+
+
+# Beyond this many ways to bind the names of a rule, the older check decides.
+_PRINTED_BINDING_LIMIT = 720
 
 
 def _formula_has_printed_arithmetic_shape(
@@ -39878,15 +39929,17 @@ def _formula_has_printed_arithmetic_shape(
 ) -> bool:
     """Compare a formula with the arithmetic that the source prints.
 
-    A text whose formula only ``_whole_printed_formula`` reads whole must have
-    exactly that shape. In any other text the older reader's piece decides, even
-    when it is a fragment: the other checks compare the kinds of operation and
-    not the steps, so without a shape they would pass an extra "* 2".
+    A formula that only ``_whole_printed_formula`` reads whole must equal the
+    printed one as an algebraic identity, so the order of factors is free. In any
+    other text the older reader's piece decides, even when it is a fragment: the
+    other checks compare the kinds of operation and not the steps, so without a
+    shape they would pass an extra "* 2".
 
     Where the older reader demanded a fragment, no right formula passed, so the
-    new demand is strict: each name of the rule must point to its place, a named
-    constant needs its value in the source, and rounding needs the word. Where it
-    demanded nothing, only the shape and the names that point elsewhere count.
+    new demand is strict: each name of the rule must state its printed name, a
+    named constant needs its value in the source, and rounding needs a sentence
+    that rounds the result. Where it demanded nothing, a name that states no
+    printed name may stand for any that is left, as before.
     """
 
     printed = _whole_printed_formula(printed_text)
@@ -39897,65 +39950,87 @@ def _formula_has_printed_arithmetic_shape(
             formula, environment=environment
         )
     strict = topology is not None
-    with contextlib.suppress(SyntaxError):
+    try:
         rule = ast.parse(formula.strip(), mode="eval").body
-        if not strict or re.search(r"\bround", source_text, re.IGNORECASE):
-            rule = _unwrap_formula_result_wrapper(rule)
-        expression = ast.parse(printed.expression, mode="eval").body
-        printed_nodes = tuple(ast.walk(expression))
-        # Definitions count only when the whole source is this formula and them:
-        # other text can give a second value for some cases.
-        whole_source = _whole_printed_formula(source_text)
-        if whole_source and whole_source.expression != printed.expression:
-            whole_source = None
-        meanings = dict((whole_source or printed).meanings)
-        described = {
-            node.id: meanings.get(node.id, "")
-            for node in printed_nodes
-            if isinstance(node, ast.Name)
-        }
-        stated: tuple[tuple[str, float], ...] = ()
-        if strict:
-            stated = whole_source.values if whole_source else ()
-        else:
-            numbers = {
-                float(node.value)
-                for node in printed_nodes
-                if isinstance(node, ast.Constant)
-            }
-            # The older check let any constant stand for a printed name.
-            environment = {
-                name: value
-                for name, value in environment.items()
-                if _rulespec_runtime_decimal(value) is None or float(value) in numbers
-            }
-        actual = _formula_arithmetic_topology_node(rule, environment)
-        links, complete = _linked_printed_names(described, _topology_variables(actual))
-        if strict and not complete:
-            return False
-        actual = _canonicalize_topology_variables(_pinned_topology_names(actual, links))
-        printed_links = {name: name for name in links.values()}
-        # A stated value may be a named constant or an input of the rule.
-        return any(
-            actual
-            == _canonicalize_topology_variables(
-                _pinned_topology_names(
-                    _formula_arithmetic_topology_node(expression, dict(constants)),
-                    printed_links,
-                )
+    except SyntaxError:
+        return False
+    inner = _unwrap_formula_result_wrapper(rule)
+    if (
+        strict
+        and inner is not rule
+        and not (
+            inner is rule.args[0]
+            and _source_rounds_the_result(
+                source_text, printed_text.partition(printed.printed)[0], rule.func.id
             )
-            for size in range(len(stated) + 1)
-            for constants in itertools.combinations(stated, size)
         )
+    ):
+        return False
+    rule = inner
+
+    expression = ast.parse(printed.expression, mode="eval").body
+    # Definitions count only when the whole source is this formula and them:
+    # other text can give a second value for some cases.
+    whole = _whole_printed_formula(source_text)
+    if whole is None or whole.expression != printed.expression:
+        whole = None
+    stated = dict(whole.values) if whole else {}
+    meanings = dict((whole or printed).meanings)
+    printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
+    numbers = {
+        float(n.value) for n in ast.walk(expression) if isinstance(n, ast.Constant)
+    }
+    used = sorted({n.id for n in ast.walk(rule) if isinstance(n, ast.Name)})
+    constants = {
+        name: float(environment[name])
+        for name in used
+        if _rulespec_runtime_decimal(environment.get(name)) is not None
+    }
+    links = _linked_printed_names(
+        {name: meanings.get(name, "") for name in printed_names}, used
+    )
+
+    places = {name: _arithmetic_symbol("name", name) for name in printed_names}
+    bound: dict[str, int] = {}
+    for name, target in links.items():
+        if name in constants and (
+            strict if target not in stated else constants[name] != stated[target]
+        ):
+            return False
+        bound[name] = places[target]
+    open_places = printed_names - set(links.values())
+    known = numbers | {stated[name] for name in open_places & stated.keys()}
+    free = [name for name in used if name not in bound]
+    choices: list[list[tuple[str | None, int]]] = []
+    for name in free:
+        options: list[tuple[str | None, int]] = []
+        if name in constants and (strict or constants[name] in known):
+            options.append((None, _number_symbol(constants[name])))
+        if not strict:
+            options.extend(
+                (place, places[place])
+                for place in sorted(open_places)
+                if name not in constants or place not in stated
+            )
+        choices.append(options)
+    if math.prod(map(len, choices)) > _PRINTED_BINDING_LIMIT:
+        return not strict
+    for choice in itertools.product(*choices):
+        taken = [place for place, _symbol in choice if place is not None]
+        if len(set(taken)) != len(taken):
+            continue
+        # A place that no name of the rule takes can hold its stated value.
+        values = places | {
+            place: _number_symbol(stated[place])
+            for place in (open_places & stated.keys()) - set(taken)
+        }
+        symbols = [symbol for _place, symbol in choice]
+        expected = _arithmetic_value(expression, values)
+        if expected is not None and expected == _arithmetic_value(
+            rule, bound | dict(zip(free, symbols, strict=True))
+        ):
+            return True
     return False
-
-
-def _topology_variables(topology: Any) -> set[str]:
-    if not isinstance(topology, tuple):
-        return set()
-    if len(topology) == 2 and topology[0] == "variable":
-        return {topology[1]}
-    return set().union(*map(_topology_variables, topology))
 
 
 def _formula_arithmetic_topology(

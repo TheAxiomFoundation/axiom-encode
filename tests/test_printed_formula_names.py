@@ -37,9 +37,9 @@ def matches(text, formula, constants=None):
 )
 def test_right_formula(text, constants):
     assert matches(text, RIGHT, constants)
-    # A rule may use its own names when each still points to its place.
+    # Each name of the rule must state the printed name.
     if not constants:
-        assert matches(text, "(credit_a + credit_b * (child_count - 3)) * periods / 52")
+        assert matches(text, RIGHT.replace("children", "number_of_children"))
         assert not matches(text, "(base + extra * (count - 3)) * periods / 52")
 
 
@@ -181,8 +181,11 @@ def test_names_are_not_values_in_a_formula_read_whole_before():
 def test_division_sign_with_one_word_names():
     text = "The levy is A × (B ÷ C)."
     assert matches(text, "a * (b / c)")
-    assert not matches(text, "a * b / c")
-    assert not matches(text, "b * (a / c)")
+    # The same amount in another order.
+    assert matches(text, "a * b / c")
+    assert matches(text, "b * (a / c)")
+    assert not matches(text, "a * (c / b)")
+    assert not matches(text, "a / (b / c)")
     assert not matches(text, "a * (b / c) * 2")
 
 
@@ -290,7 +293,6 @@ def test_one_value_of_several_is_no_constant(rest):
     ],
 )
 def test_name_that_points_to_another_place(wrong):
-    assert matches(PLAIN, "(credit_a + credit_b * (children - 3)) * periods / 52")
     assert not matches(PLAIN, wrong)
 
 
@@ -379,3 +381,162 @@ def test_module_with_definitions_in_the_next_subsection(formula, right):
         body, formula, [(given, eval(formula, {}, given))], marks_of(body), {}
     )  # noqa: S307
     assert ("formula" in found) is not right
+
+
+# The outside review of the pull request.
+@pytest.mark.parametrize(
+    "printed,other",
+    [
+        ("weekly_periods", "monthly_periods"),
+        ("weekly_periods", "periods"),
+        ("children", "disabled_children"),
+        ("amount_b", "amount_b_previous_year"),
+        ("amount_b", "credit_b"),
+    ],
+)
+def test_shared_word_does_not_make_the_same_name(printed, other):
+    assert not matches(PLAIN, RIGHT.replace(printed, other))
+
+
+LEVY = "The levy is full levy × weeks flown ÷ 52."
+SHARE = "full_levy * weeks_flown / 52"
+
+
+def levy_shape(rule, constants, definition=""):
+    return sc._formula_has_printed_arithmetic_shape(
+        rule,
+        constants,
+        printed_text=LEVY,
+        raw_text=LEVY,
+        source_text=LEVY + definition,
+    )
+
+
+@pytest.mark.parametrize("value", [52, 53, 780])
+def test_stated_constant_counts_at_its_place(value):
+    definition = f"\nIn the formula,—\n(a) full levy is ${value}."
+    assert levy_shape(SHARE, {"full_levy": value}, definition)
+    assert levy_shape(SHARE, {}, definition)
+    # A name of its own is told by its value.
+    own_name = "base * weeks_flown / 52"
+    assert levy_shape(own_name, {"base": value}, definition)
+    assert not levy_shape(SHARE, {"full_levy": 54}, definition)
+    assert not levy_shape(own_name, {"base": 54}, definition)
+    # Without a stated value, any constant may stand for the name, as before.
+    assert levy_shape(SHARE, {"full_levy": value})
+    assert levy_shape(own_name, {"base": value})
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "The Reciprocal of the levy is",
+        "The levy Squared is",
+        "Rounded down the abatement is",
+    ],
+)
+def test_capital_letter_does_not_hide_a_step(lead):
+    assert not matches(f"{lead} {PRINTED}.", RIGHT)
+
+
+@pytest.mark.parametrize(
+    "lead,sentence,passes",
+    [
+        ("The levy is", "The levy must be rounded up to the complete dollar.", "ceil"),
+        ("The levy is", "The result is rounded down to a dollar.", "floor"),
+        ("The levy is", "The weekly periods must be rounded up.", None),
+        ("The levy is", "The levy must be paid by a round date.", None),
+        ("The roundtrip levy is", "", None),
+        ("The roundabout levy is", "", None),
+    ],
+)
+def test_rounding_needs_a_sentence_that_rounds_the_result(lead, sentence, passes):
+    text = f"{lead} {PRINTED}."
+
+    def shape(rule):
+        return sc._formula_has_printed_arithmetic_shape(
+            rule,
+            {},
+            printed_text=text,
+            raw_text=text,
+            source_text=f"{text}\n{sentence}",
+        )
+
+    assert shape(RIGHT)
+    for function in ("ceil", "floor"):
+        assert shape(f"{function}({RIGHT})") is (function == passes)
+    assert not shape(f"floor(ceil({RIGHT}))")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "full_levy / 52 * weeks_flown",
+        "weeks_flown / 52 * full_levy",
+        "full_levy * (weeks_flown / 52)",
+    ],
+)
+def test_order_of_factors_is_free(rule):
+    assert matches(LEVY, rule)
+    assert matches(
+        PLAIN, RIGHT.replace(" * weekly_periods / 52", " / 52 * weekly_periods")
+    )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "full_levy * weeks_flown * 52",
+        "full_levy * 52 / weeks_flown",
+        "52 * weeks_flown / full_levy",
+        "full_levy / 52",
+        "full_levy * weeks_flown / 52 * 2",
+        "full_levy + weeks_flown / 52",
+    ],
+)
+@pytest.mark.parametrize(
+    "text", [LEVY, LEVY.replace("The levy", "The kite levy of a resident for a season")]
+)
+def test_wrong_place_of_a_factor(text, rule):
+    assert matches(text, SHARE)
+    assert not matches(text, rule)
+
+
+def test_single_printed_division():
+    text = "The weekly pay is annual salary ÷ 52."
+    assert matches(text, "annual_salary / 52")
+    assert matches(text, "pay_of_the_year / 52")
+    assert not matches(text, "annual_salary * 52")
+    assert not matches(text, "52 / annual_salary")
+
+
+def test_equal_numbers_do_not_replace_a_step():
+    # 2 × 2 is 2 + 2, but the text prints a product.
+    text = "The levy is rate × 2 × 2 ÷ days."
+    assert matches(text, "rate * 2 * 2 / days")
+    assert not matches(text, "rate * (2 + 2) / days")
+
+
+def test_many_stated_constants_take_one_comparison(monkeypatch):
+    names = [chr(65 + index) for index in range(20)]
+    printed = " + ".join(f"amount {name}" for name in names)
+    text = f"The levy is ({printed} × (days − 3)) ÷ 52."
+    source = f"{text}\nIn the formula,—\n" + ";\n".join(
+        f"({name.lower()}) amount {name} is ${100 + index}"
+        for index, name in enumerate(names)
+    )
+    constants = {f"amount_{n.lower()}": 100 + i for i, n in enumerate(names)}
+    rule = f"({' + '.join(constants)} * (days - 3)) / 52"
+    calls = []
+    compare = sc._arithmetic_value
+
+    def counted(node, symbols):
+        calls.append(node)
+        return compare(node, symbols)
+
+    monkeypatch.setattr(sc, "_arithmetic_value", counted)
+    options = {"printed_text": text, "raw_text": text, "source_text": source}
+    assert sc._formula_has_printed_arithmetic_shape(rule, constants, **options)
+    assert len(calls) < 200
+    constants["amount_c"] = 7
+    assert not sc._formula_has_printed_arithmetic_shape(rule, constants, **options)

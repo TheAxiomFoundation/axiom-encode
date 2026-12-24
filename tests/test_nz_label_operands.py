@@ -32,8 +32,8 @@ LEVY = (
     "using the formula—\n"
     "full levy × weeks flown ÷ 52.\n"
 )
-# "Who" is a word that the reader of whole formulas doesn't take before a formula,
-# so this levy asks for no shape, and only the numbers decide.
+# A known gap: "who" is a word that the reader of whole formulas doesn't take before
+# a formula, so this levy asks for no shape, and only the numbers decide.
 UNSHAPED_LEVY = LEVY.replace("for a season", "of a person who flies for a season")
 ROUNDED = (
     "1\n"
@@ -816,6 +816,15 @@ def test_a_blanked_label_and_a_shared_lead_in_lose_their_cited_numbers():
     assert printed == (clause, None)
     assert re.findall(r"\d+", unmarked[0].computation_text) == ["52"]
     assert "divide" in unmarked[1]
+
+
+def test_qualified_levy_that_is_read_whole():
+    body = LEVY.replace("for a season", "of a resident person for a season")
+    cases = [(SEASON, right(**SEASON))]
+    assert findings(body, SHARE, cases, CITED)[1] == set()
+    wrong = [(SEASON, 104 * 26 * 52)]
+    formula = "full_levy * weeks_flown * 52"
+    assert findings(body, formula, wrong, CITED) == ({"formula"}, {"formula"})
 
 
 def test_without_a_marked_number_the_sign_counts_where_the_formula_is_read_whole():
