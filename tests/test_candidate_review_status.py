@@ -1385,3 +1385,162 @@ def test_the_ledger_reads_back_every_status_a_record_can_have(status: str) -> No
     entry["status"] = status
     ledger = {"schema": crs.LEDGER_SCHEMA, "entries": [entry]}
     assert crs.load_ledger(json.dumps(ledger)) == ledger
+
+
+# --- A reviewed replacement: the record and its binding ----------------------
+
+
+def replacement_binding(rec: dict | None = None, **changes: object) -> dict:
+    """The fields of a replacement review binding the publisher can check."""
+    from axiom_encode import reviewed_replacement_review as rrr
+
+    rec = rec or record()
+    binding = {
+        "schema": rrr.BINDING_SCHEMA,
+        "rulespec_path": rec["rulespec_path"],
+        "base_commit": "c" * 40,
+        "old": {"rulespec_sha256": "1" * 64, "companion_sha256": None},
+        "new": {
+            "rulespec_sha256": gate_cases.MODULE_SHA,
+            "companion_sha256": gate_cases.COMPANION_SHA,
+        },
+        "replacement_check_sha256": "2" * 64,
+        "behavior_change_record_sha256": None,
+        "generator_sha256": "4" * 64,
+        "context_schema": "axiom-encode/replacement-review-context/v1",
+        "context_sha256": "5" * 64,
+        "generalist_review_sha256": rrr.canonical_sha256(rec["generalist_review"]),
+    }
+    binding.update(changes)
+    return binding
+
+
+def test_a_replacement_status_names_the_record_and_the_binding(
+    enrolled: None,
+) -> None:
+    binding = replacement_binding()
+    publication = plan(replacement_binding=binding)
+    description = publication.payload["description"]
+    assert publication.payload["state"] == "success"
+    assert description == (
+        crs.REPLACEMENT_DESCRIPTION_PREFIX
+        + crs.replacement_review_digest(record(), binding)
+    )
+    assert len(description) <= 140
+    # Never the new-module digest of the same record, and another binding
+    # gives another digest.
+    assert description != plan().payload["description"]
+    assert crs.replacement_review_digest(record(), binding) != (
+        crs.replacement_review_digest(
+            record(), replacement_binding(context_sha256="6" * 64)
+        )
+    )
+    assert publication.ledger == plan().ledger
+
+
+def test_the_replacement_digest_is_of_the_canonical_text() -> None:
+    binding = replacement_binding()
+    shuffled = json.loads(json.dumps(binding, sort_keys=False))
+    assert crs.replacement_review_digest(record(), binding) == (
+        crs.replacement_review_digest(copy.deepcopy(record()), shuffled)
+    )
+
+
+BAD_REPLACEMENT_PLANS = [
+    ("another schema", lambda: replacement_binding(schema="other/v1")),
+    ("another path", lambda: replacement_binding(rulespec_path=gate_cases.SECOND)),
+    (
+        "other new bytes",
+        lambda: replacement_binding(
+            new={"rulespec_sha256": "0" * 64, "companion_sha256": "0" * 64}
+        ),
+    ),
+    ("another review", lambda: replacement_binding(generalist_review_sha256="0" * 64)),
+    ("not JSON", lambda: {"schema": object()}),
+    ("not an object", lambda: ["binding"]),
+]
+
+
+@pytest.mark.parametrize(
+    "make",
+    [make for _label, make in BAD_REPLACEMENT_PLANS],
+    ids=[label for label, _make in BAD_REPLACEMENT_PLANS],
+)
+def test_a_binding_of_anything_else_is_not_published(enrolled: None, make) -> None:
+    with pytest.raises(crs.PublishRefused, match="not the binding of this record"):
+        plan(replacement_binding=make())
+
+
+def test_a_replacement_status_is_for_one_unit(enrolled: None) -> None:
+    second = second_record()
+    both = [second, record()]
+    with pytest.raises(crs.PublishRefused, match="exactly one unit"):
+        plan(
+            units=[committed(second), committed()],
+            records=both,
+            body_records=both,
+            replacement_binding=replacement_binding(),
+        )
+
+
+def test_a_failed_replacement_review_has_no_binding_to_publish(enrolled: None) -> None:
+    failed = record(output=records.FAIL)
+    with pytest.raises(crs.PublishRefused, match="only for a passed review"):
+        plan(
+            records=[failed],
+            body_records=[failed],
+            replacement_binding=replacement_binding(failed),
+        )
+
+
+def test_the_script_publishes_a_replacement_digest(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+    record_file = tmp_path / "record.json"
+    record_file.write_text(json.dumps(record()), encoding="utf-8")
+    binding_file = tmp_path / "record.json.replacement-binding.json"
+    binding = replacement_binding()
+    binding_file.write_text(json.dumps(binding), encoding="utf-8")
+    payload = script.publish(
+        new_ledger=True,
+        repository=REPOSITORY,
+        pull_request=3556,
+        head=head,
+        repo=repo,
+        record_files=[record_file],
+        ledger_path=tmp_path / "ledger.json",
+        api=scripted_api(head),
+        replacement_binding_file=binding_file,
+    )
+    assert payload["description"] == (
+        crs.REPLACEMENT_DESCRIPTION_PREFIX
+        + crs.replacement_review_digest(record(), binding)
+    )
+
+
+def test_the_script_refuses_an_unreadable_binding_file(
+    enrolled: None, tmp_path: Path
+) -> None:
+    repo, head = checkout(tmp_path)
+    record_file = tmp_path / "record.json"
+    record_file.write_text(json.dumps(record()), encoding="utf-8")
+    binding_file = tmp_path / "binding.json"
+    binding_file.write_text("{not json", encoding="utf-8")
+    api = scripted_api(head)
+    with pytest.raises(crs.PublishRefused, match="not readable JSON"):
+        script.publish(
+            new_ledger=True,
+            repository=REPOSITORY,
+            pull_request=3556,
+            head=head,
+            repo=repo,
+            record_files=[record_file],
+            ledger_path=tmp_path / "ledger.json",
+            api=api,
+            replacement_binding_file=binding_file,
+        )
+    assert not any(call[0] == "POST" for call in api.calls)
+    # The review was made, so it counts.
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1
