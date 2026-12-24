@@ -126,6 +126,12 @@ START_BASES = (
     START_BASIS_METADATA,
     START_BASIS_SNAPSHOT,
 )
+# The start of a replaced module, kept by a reviewed replacement because the
+# source states no date (:func:`replacement_carry_refusal`). It says where the
+# date is from, not that the source supports it, so it is no basis of a new
+# module and only a replacement's signed manifest may name it.
+START_BASIS_CARRIED = "carried"
+REPLACEMENT_START_BASES = (*START_BASES, START_BASIS_CARRIED)
 
 # Row metadata fields whose value is the date a publisher states for the text
 # itself. ``EFFECTIVE_DATE_FIELDS`` state an effective date;
@@ -349,6 +355,12 @@ class StartDateEvidence:
     version is carried, not encoded: the start-basis rule leaves it alone
     (:func:`carried_start_sites`). Every changed, added or moved start is
     checked as a new candidate's.
+
+    ``replaced_rulespec`` is the module of main that a reviewed replacement
+    replaces (the replacement promotion only, and only while the signed
+    manifest can label the start; ``None`` everywhere else). A start with no
+    basis of its own may then have the basis ``carried``
+    (:func:`replacement_carry_refusal`).
     """
 
     source_as_of: date | None
@@ -361,6 +373,7 @@ class StartDateEvidence:
     row_heading: str | None = None
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
+    replaced_rulespec: str | None = None
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -1703,7 +1716,10 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
         "index and label, version and start key, in files where no two rules "
-        "share a label."
+        "share a label. A reviewed replacement may keep the replaced module's "
+        "start of the one rule with the same name, at the same version and "
+        "start key, only while the source states no date and the signed "
+        "manifest labels the start `carried`."
     ),
     why=(
         "A start with no basis in the unit's own evidence is a scaffold, a "
@@ -2106,6 +2122,84 @@ def carried_start_sites(
         for (index, label, field), scalars in after.items()
         if before.get((index, label, field)) == scalars
     )
+
+
+def _named_starts(content: str) -> dict[tuple[str, str], str] | None:
+    """``(rule name, field) -> start date`` of the named rules of a module.
+
+    Only starts written once, as one scalar, that are a readable date.
+    ``None`` when the content cannot be read or two rules share a label
+    (:func:`_start_scalar_texts`): a name then does not name one rule.
+    """
+
+    sites = _start_scalar_texts(content)
+    if sites is None:
+        return None
+    try:
+        stated = list(_stated_starts(_engine_start_payload(content)))
+    except (ValueError, yaml.YAMLError):
+        return None
+    return {
+        (item.rule_name, item.field): item.start.isoformat()
+        for item in stated
+        if item.rule_name
+        and isinstance(item.start, date)
+        and (item.rule_index, item.rule_name, item.field) in sites
+    }
+
+
+def replacement_carry_refusal(
+    evidence: StartDateEvidence,
+    *,
+    source_text: str,
+    raw_content: str,
+    rule_name: str,
+    field: str,
+    start: date | str,
+    proof_texts: Sequence[str] = (),
+) -> str | None:
+    """Why a replacement may not carry this start; ``None`` when it may.
+
+    Owner decision of 24 December 2026, for one case only. The start of the
+    replaced module stays when (1) it is a real date, not the scaffold,
+    (2) the source states no date: the snapshot has no barrier
+    (:meth:`StartDateEvidence.snapshot_barriers`, which also counts what was
+    not read), no amendment document dates the unit, and no start-date proof
+    text of the rule prints a date, and (3) the replaced module writes the
+    same date for the one rule with the same name, at the same version and
+    start key. A changed name, a moved date and a repeated name carry nothing.
+    """
+
+    if evidence.replaced_rulespec is None:
+        return "no replaced module was given"
+    if not isinstance(start, date):
+        return "it is not a readable date"
+    if start == SCAFFOLD_START:
+        return "the `0001-01-01` scaffold is no date"
+    barriers = list(evidence.snapshot_barriers(source_text))
+    if evidence.amendment_context:
+        barriers.append("the unit has amendment or commencement documents")
+    if any(text_prints_any_date(text) for text in proof_texts):
+        barriers.append(f"an `{START_DATE_PROOF_KIND}` proof text prints a date")
+    if barriers:
+        return "the source is not silent on dates (" + "; ".join(barriers) + ")"
+    before = _named_starts(evidence.replaced_rulespec)
+    after = _named_starts(raw_content)
+    if before is None or after is None:
+        return (
+            "the replaced or the new module cannot be read, or two of its rules "
+            "share a name"
+        )
+    if after.get((rule_name, field)) != start.isoformat():
+        return "the rule has no name, or does not write this start once"
+    if rule_name not in {name for name, _field in before}:
+        return f"the replaced module has no rule `{rule_name}` with a start"
+    if before.get((rule_name, field)) != start.isoformat():
+        return (
+            f"the replaced module does not write this date for `{rule_name}` "
+            f"at `{field}`"
+        )
+    return None
 
 
 def _engine_start_payload(content: str) -> Mapping[str, Any]:
@@ -2615,6 +2709,8 @@ class StartBasisRecord:
     basis: str | None
     # The rule's position in ``rules``; not part of a manifest entry.
     rule_index: int = -1
+    # Why a reviewed replacement does not carry this start (never signed).
+    carry_refusal: str | None = None
 
 
 def module_start_bases(
@@ -2627,7 +2723,10 @@ def module_start_bases(
     """The basis of every stated start of the engine's effective versions.
 
     Starts are read as the engine reads them (:func:`_stated_starts`); a
-    start that is not a readable date has no basis.
+    start that is not a readable date has no basis. In a reviewed replacement
+    (``evidence.replaced_rulespec``) a start with no basis of its own may be
+    ``carried`` (:func:`replacement_carry_refusal`); that reads the module
+    text, so without ``raw_content`` nothing is carried.
     """
 
     start_payload = (
@@ -2639,30 +2738,49 @@ def module_start_bases(
     for stated in _stated_starts(start_payload):
         start = stated.start
         basis: str | None = None
+        carry_refusal: str | None = None
+        proof_texts: tuple[str, ...] = ()
         if isinstance(start, date):
             proof_rule = (
                 proof_rules[stated.rule_index]
                 if stated.rule_index < len(proof_rules)
                 else None
             )
-            basis = start_basis(
-                evidence,
-                start,
-                source_text=source_text,
-                proof_texts=(
+            if isinstance(proof_rule, Mapping):
+                proof_texts = tuple(
                     start_date_proof_texts(
                         proof_rule,
                         citation_paths=evidence.unit_citation_paths,
                         unit_text=source_text,
                     )
-                    if isinstance(proof_rule, Mapping)
-                    else ()
-                ),
+                )
+            basis = start_basis(
+                evidence, start, source_text=source_text, proof_texts=proof_texts
             )
-            start = start.isoformat()
+        if (
+            basis is None
+            and evidence.replaced_rulespec is not None
+            and raw_content is not None
+        ):
+            carry_refusal = replacement_carry_refusal(
+                evidence,
+                source_text=source_text,
+                raw_content=raw_content,
+                rule_name=stated.rule_name,
+                field=stated.field,
+                start=start,
+                proof_texts=proof_texts,
+            )
+            if carry_refusal is None:
+                basis = START_BASIS_CARRIED
         records.append(
             StartBasisRecord(
-                stated.rule_label, stated.field, start, basis, stated.rule_index
+                stated.rule_label,
+                stated.field,
+                start.isoformat() if isinstance(start, date) else start,
+                basis,
+                stated.rule_index,
+                carry_refusal,
             )
         )
     return tuple(records)
@@ -2800,6 +2918,13 @@ def start_basis_issues(
                 "copied or imported from another module gets no support from "
                 "that match"
             )
+        not_carried = sorted(
+            {site.carry_refusal for site in sites if site.carry_refusal is not None}
+        )
+        if not_carried:
+            reason += ". The start of the replaced module is not carried: " + "; ".join(
+                not_carried
+            )
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:effective-date] "
@@ -2828,7 +2953,7 @@ def start_basis_manifest_entries(
 
     entries: list[dict[str, str]] = []
     for record in records:
-        if record.basis not in START_BASES:
+        if record.basis not in REPLACEMENT_START_BASES:
             raise ValueError(
                 f"start `{record.effective_from}` of `{record.rule}` "
                 f"({record.field}) has no start basis"
