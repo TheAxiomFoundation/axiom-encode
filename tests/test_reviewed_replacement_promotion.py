@@ -25,8 +25,10 @@ import axiom_encode.cli as cli
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
 from axiom_encode import reviewed_replacement_review as replacement_review
+from axiom_encode import reviewed_replacement_run as run_binding
 from axiom_encode import reviewed_replacement_universe as universe
 from axiom_encode.generalist_review_record import review_evidence_digests
+from axiom_encode.reviewed_pr_admission import AdmissionError
 from tests.environment_assertions import Names, environment_variable, hides_environment
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.surrounding_context_fixtures import (
@@ -187,6 +189,14 @@ class Writer:
         # The replacement-review binding of a locally made review, carried
         # by the trusted admission (--require-review-record).
         self.review_binding: dict | None = None
+        # The run admission the root provisioner attests next to the writer
+        # member; ``run_admission`` overrides it, ``revoked`` makes the live
+        # run revalidation refuse, ``events`` orders it against the signature.
+        self.run_admission: dict | None = None
+        self.omit_run_admission = False
+        self.revoked: Exception | None = None
+        self.events: list[str] = []
+        self.revalidated: list[dict] = []
         self.behavior_change_record = None
         self.generator = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
         # The real tools of whole-tree validation (the ``tools`` fixture);
@@ -457,7 +467,15 @@ class Writer:
             details={"review_evidence": evidence},
         )
 
+    def _revalidate_run(self, expected):
+        self.events.append("revalidate")
+        self.revalidated.append(expected)
+        if self.revoked is not None:
+            raise self.revoked
+        return expected
+
     def _sign(self, payload, broker):
+        self.events.append("sign")
         self.signed += 1
         return self._real_sign(payload, broker)
 
@@ -477,25 +495,40 @@ class Writer:
             if self.review_binding is None
             else {cli.REPLACEMENT_REVIEW_BINDING_MEMBER: self.review_binding}
         )
+        selector = {
+            "country": "us",
+            "pr": 42,
+            "head": self.head,
+            "citation": CITATION,
+            "rulespec_path": PRIMARY,
+            "branch": "codex/candidate",
+            "run_id": "12345",
+        }
+        run_admission = (
+            self.run_admission
+            if self.run_admission is not None
+            else {
+                "workflow_commit": "e" * 40,
+                "selector": selector,
+                "record": self.record,
+            }
+        )
         runtime.write_text(
             json.dumps(
                 {
                     "reviewed_replacement_admission": {
                         **bound,
                         "workflow_commit": "e" * 40,
-                        "selector": {
-                            "country": "us",
-                            "pr": 42,
-                            "head": self.head,
-                            "citation": CITATION,
-                            "rulespec_path": PRIMARY,
-                            "branch": "codex/candidate",
-                            "run_id": "12345",
-                        },
+                        "selector": selector,
                         "record": self.record,
                         "generator": self.generator,
                         "behavior_change_record": self.behavior_change_record,
-                    }
+                    },
+                    **(
+                        {}
+                        if self.omit_run_admission
+                        else {"reviewed_replacement_run": run_admission}
+                    ),
                 }
             )
         )
@@ -572,6 +605,13 @@ class Writer:
                     admission,
                     "verify_replacement_candidate",
                     side_effect=self._verify_candidate,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    run_binding,
+                    "revalidate_replacement_run",
+                    side_effect=self._revalidate_run,
                 )
             )
             signer = stack.enter_context(
@@ -1983,3 +2023,70 @@ def test_a_review_binding_without_a_receipt_is_refused(tmp_path, monkeypatch):
     payload[cli.REPLACEMENT_REVIEW_FIELD] = {}
     issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
     assert any(f"unsupported {cli.REPLACEMENT_REVIEW_FIELD}" in i for i in issues)
+
+
+def test_the_run_authorization_is_rechecked_once_before_signing(
+    tmp_path, monkeypatch, tools
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.run(monkeypatch)
+    assert run.signed == 1
+    assert run.events == ["revalidate", "sign"]
+    # The attested run admission, as the provisioner wrote it.
+    attested = json.loads((tmp_path / "runtime-attestation.json").read_text())
+    assert run.revalidated == [attested["reviewed_replacement_run"]]
+
+
+def test_an_authorization_revoked_before_signing_refuses(tmp_path, monkeypatch, tools):
+    # The preflight admitted the run; between it and the signature an
+    # approval was dismissed (or main moved, or the run was cancelled).
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.revoked = AdmissionError("protected run changed after provisioning")
+    with pytest.raises(ValueError, match="run authorization is no longer current"):
+        run.run(monkeypatch)
+    assert run.events == ["revalidate"]
+    run.assert_untouched()
+
+
+def test_a_failed_authorization_read_signs_nothing(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.revoked = OSError("GitHub unreachable")
+    with pytest.raises(OSError, match="GitHub unreachable"):
+        run.run(monkeypatch)
+    assert run.events == ["revalidate"]
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("defect", ["missing", "other-record", "other-selector"])
+def test_a_missing_or_foreign_run_admission_refuses(
+    tmp_path, monkeypatch, tools, defect
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    if defect == "missing":
+        run.omit_run_admission = True
+    else:
+        run.run_admission = {
+            "workflow_commit": "e" * 40,
+            "selector": {"run_id": "12345"}
+            if defect == "other-selector"
+            else {
+                "country": "us",
+                "pr": 42,
+                "head": run.head,
+                "citation": CITATION,
+                "rulespec_path": PRIMARY,
+                "branch": "codex/candidate",
+                "run_id": "12345",
+            },
+            "record": {**run.record, "pr": 43}
+            if defect == "other-record"
+            else run.record,
+        }
+    with pytest.raises(ValueError, match="no reviewed replacement run admission"):
+        run.run(monkeypatch)
+    assert run.events == []
+    run.assert_untouched()
