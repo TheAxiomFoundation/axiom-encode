@@ -674,7 +674,7 @@ class StartDateEvidence:
             barriers.append("the text above the unit was not read")
         elif self.starts_above:
             barriers.append(
-                "the text above the unit starts it after the capture ("
+                "the text above the unit prints a start word with a date after the capture ("
                 + ", ".join(f"`{phrase}`" for phrase in self.starts_above[:3])
                 + ")"
             )
@@ -2112,7 +2112,9 @@ CHECK_SNAPSHOT_START_WITH_STATED_DATE = declare_check(
         f"In a new candidate of any corpus document class without amendment "
         f"context, a `{_START_FIELD}` "
         "that equals `source_as_of` or the evidence floor and has no other "
-        "basis is used only when the unit text prints no date, no heading "
+        "basis is used only when the unit text prints no date, for a statute "
+        "or regulation the stored rows above the unit could be read and print "
+        "no start word with a date after the capture, no heading "
         "recorded on the unit's row (witnessed or not) dates the text, the "
         "corpus row metadata of the unit and of every component row of a "
         "composed unit states none (a value of any field that holds an ISO "
@@ -2928,8 +2930,9 @@ def _can_cite_a_footnote(text: str, count: int) -> bool:
 # A word that starts a rule, then at most 30 characters of the same clause, then
 # a day or a month with its year. It only takes the capture day away.
 _START_WORD_DATE = re.compile(
-    r"\b(?:beginning|commencing|starting|effective|from|after"
-    r"|on\s+(?:or|and)\s+after|as\s+of)\b(?P<gap>[^.;:]{0,30}?)"
+    r"\b(?:beginning|commencing|starting|effective|operative|from|after|as\s+of"
+    r"|begins?|commences?|starts?|tak(?:es?|ing)\s+effect|into\s+force)\b"
+    r"[^.;]{0,30}?"
     rf"(?<![\w/-])(?:(?P<mdy_month>{_MONTH_NAME})\s+(?P<mdy_day>{_MONTH_DAY}),?\s+"
     r"(?P<mdy_year>(?:19|20)\d\d)"
     rf"|(?P<dmy_day>{_MONTH_DAY})\s+(?:day\s+)?(?:of\s+)?(?P<dmy_month>{_MONTH_NAME})"
