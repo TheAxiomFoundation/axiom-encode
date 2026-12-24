@@ -245,12 +245,15 @@ class MetadataStartDates:
     ``unchanged_since`` is the date since which the corpus proves the text
     unchanged. A row with that field states something about its date, so the
     field is always one of ``unreadable_fields`` too: it bars the snapshot,
-    whether it proves a date or not.
+    whether it proves a date or not. ``refused_revisions`` are the revision
+    dates whose month marker does not fit: no basis, also where the text prints
+    them.
     """
 
     dates: tuple[tuple[str, date], ...] = ()
     unreadable_fields: tuple[str, ...] = ()
     unchanged_since: date | None = None
+    refused_revisions: tuple[date, ...] = ()
 
     @property
     def states_a_date(self) -> bool:
@@ -410,6 +413,7 @@ def metadata_start_dates(
         return MetadataStartDates()
     dates: list[tuple[str, date]] = []
     unreadable: list[str] = []
+    refused_revisions: tuple[date, ...] = ()
     for name in STATED_DATE_FIELDS:
         value = metadata.get(name)
         marker = name + MONTH_ONLY_SUFFIX
@@ -421,6 +425,8 @@ def metadata_start_dates(
         if parsed is None or (
             marker in metadata and parsed != _day_after_month(metadata[marker])
         ):
+            if parsed is not None and name == REVISION_DATE_FIELD:
+                refused_revisions = (parsed,)
             unreadable.append(name)
         else:
             dates.append((name, parsed))
@@ -456,7 +462,9 @@ def metadata_start_dates(
             continue
         if name == UNCHANGED_SINCE_FIELD or _states_another_date(value, source_as_of):
             unreadable.append(name)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(
+        tuple(dates), tuple(unreadable), refused_revisions=refused_revisions
+    )
 
 
 @dataclass(frozen=True)
@@ -520,7 +528,10 @@ class StartDateEvidence:
         the revision date.
         """
 
-        dates = (self.stated_metadata or MetadataStartDates()).dates
+        read = self.stated_metadata or MetadataStartDates()
+        dates = read.dates + tuple(
+            (REVISION_DATE_FIELD, value) for value in read.refused_revisions
+        )
         others: set[date | None] = {
             value
             for name, value in dates
@@ -570,7 +581,8 @@ class StartDateEvidence:
         effective = any(
             name in EFFECTIVE_DATE_FIELDS for name, _value in stated
         ) or any(
-            name in EFFECTIVE_DATE_FIELDS or name in EFFECTIVE_DATE_NOTE_FIELDS
+            name.removesuffix(MONTH_ONLY_SUFFIX) in EFFECTIVE_DATE_FIELDS
+            or name in EFFECTIVE_DATE_NOTE_FIELDS
             for name in read.unreadable_fields
         )
         return tuple(
@@ -651,7 +663,7 @@ class StartDateEvidence:
         ):
             barrier = "the corpus `expression_date` differs from `source_as_of`"
             if self.expression_date not in self.metadata_dates:
-                barrier += " and does not say what its date is, so it is no start"
+                barrier += " and does not say what its date is: alone it is no start"
             barriers.append(barrier)
         return tuple(barriers)
 
@@ -2808,6 +2820,7 @@ def _merged_metadata_start_dates(
 
     dates: list[tuple[str, date]] = []
     unreadable: list[str] = []
+    refused_revisions: list[date] = []
 
     def add_unreadable(name: str) -> None:
         if name not in unreadable:
@@ -2824,6 +2837,7 @@ def _merged_metadata_start_dates(
         dates.extend(item for item in read.dates if item not in dates)
         for name in read.unreadable_fields:
             add_unreadable(name)
+        refused_revisions.extend(read.refused_revisions)
     for record in components:
         row = record.row
         row_as_of = _strict_iso_date(row.source_as_of)
@@ -2832,7 +2846,9 @@ def _merged_metadata_start_dates(
             add_unreadable(COMPONENT_SOURCE_AS_OF_FIELD)
         if expression is None or (row_as_of is not None and expression != row_as_of):
             add_unreadable(COMPONENT_EXPRESSION_DATE_FIELD)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(
+        tuple(dates), tuple(unreadable), refused_revisions=tuple(refused_revisions)
+    )
 
 
 _GUIDANCE_DAY = (

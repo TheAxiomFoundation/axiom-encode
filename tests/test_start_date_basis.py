@@ -369,9 +369,45 @@ def test_a_month_marker_that_does_not_fit_its_field_supports_nothing(
             {name: stated, f"{name}_month_only": printed}, source_as_of=SNAPSHOT
         )
     )
-    assert ev.stated_metadata == MetadataStartDates((), (name,))
+    assert (ev.stated_metadata.dates, ev.stated_metadata.unreadable_fields) == (
+        (),
+        (name,),
+    )
     assert found(module(stated), ev) == [(WITHOUT, stated)]
     assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+@pytest.mark.parametrize("component", [False, True])
+def test_a_revision_date_with_a_wrong_month_marker_stays_a_revision_date(
+    tmp_path, component
+):
+    # The page prints it as the revision date beside its effective date.
+    text = "R. 10/1/2024 Effective October 1, 2025, " + SILENT
+    metadata = {
+        "manual_revision_date": "2024-10-01",
+        "manual_revision_date_month_only": "2024-10",
+    }
+    path = PARENT + "/1" if component else PARENT
+    rows = [_row(path, body=text, metadata=metadata)]
+    if component:
+        rows.append({**_row(PARENT, body=None), "body": None})
+    body, ev = _candidate(tmp_path, rows, PARENT)[2:]
+    assert ev.refused_revision_dates == (date(2024, 10, 1),)
+    assert _basis(date(2024, 10, 1), ev, body) is None
+    assert _basis(date(2025, 10, 1), ev, body) == "printed"
+
+
+def test_a_month_marker_of_an_effective_date_alone_overrides_a_revision_date():
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {
+                "manual_revision_date": "2026-07-01",
+                "effective_date_month_only": "2026-04",
+            },
+            source_as_of=SNAPSHOT,
+        )
+    )
+    assert _basis(date(2026, 7, 1), ev) is None
 
 
 def test_a_month_marker_without_its_field_bars_the_snapshot():
@@ -401,7 +437,7 @@ def test_an_effective_date_in_the_text_overrides_a_revision_month():
 
 def test_the_issue_says_that_an_unnamed_expression_date_is_no_start():
     ev = evidence(expression_date=UNNAMED)
-    assert "does not say what its date is, so it is no start" in str(
+    assert "does not say what its date is: alone it is no start" in str(
         ev.snapshot_barriers(SILENT)
     )
     named = dataclasses.replace(
