@@ -1281,6 +1281,21 @@ def test_only_an_effective_date_field_takes_the_basis_from_an_expression_date():
         assert _basis(PAGE_REVISED, _page_evidence(metadata)) == "metadata"
 
 
+def test_a_bulletin_date_stays_a_basis_without_an_effective_date_field():
+    # The shape of the Michigan manual rows: the page's bulletin date is only
+    # the ``expression_date``, and the metadata names the bulletin, no date.
+    bulletin = date(2026, 7, 1)
+    ev = _page_evidence(
+        {"source_revision": "BPB 2026-018", "current_effective_tree": True},
+        expression_date=bulletin,
+    )
+    assert not ev.effective_date_field_stated
+    assert _basis(bulletin, ev) == "metadata"
+    assert ev.preferred_metadata_start == bulletin
+    assert sde.metadata_date_fields(ev) == {bulletin: ["expression_date"]}
+    assert found(module("2026-07-01"), ev) == []
+
+
 def test_a_component_expression_date_is_no_basis_beside_an_effective_date_field():
     component = (sde.COMPONENT_EXPRESSION_DATE_FIELD, PAGE_REVISED)
     alone = evidence(stated_metadata=MetadataStartDates((component,)))
