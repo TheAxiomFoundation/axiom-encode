@@ -515,7 +515,7 @@ def test_a_module_without_an_executable_rule_refuses(opened, api, tmp_path) -> N
         (replace(CONTEXT, prior_dispatches=False), "were not read"),
         (replace(CONTEXT, corpus_pin_pull_requests=(7,)), "to tell: #7"),
         (replace(CONTEXT, corpus_pin_pull_requests=None), "corpus pin were not read"),
-        (replace(CONTEXT, signed_pull_requests=(8,)), "to tell: #8"),
+        (replace(CONTEXT, signed_pull_requests=(8,)), "may hold one: #8"),
         (replace(CONTEXT, signed_pull_requests=None), "not landed were not read"),
     ],
 )
@@ -674,7 +674,7 @@ def test_the_preflight_token_branch_passes_the_harness_through(
     )
     assert payload == admit(api)
     assert world.headers() == {f"Bearer {owner_lane.TOKEN}"}
-    with pytest.raises(admission.AdmissionError, match="to tell: #8"):
+    with pytest.raises(admission.AdmissionError, match="may hold one: #8"):
         admission.verify_reviewed_pr(
             selector(),
             read_token=owner_lane.TOKEN,
@@ -922,6 +922,8 @@ def _open(
     return {
         "number": number,
         "isDraft": draft,
+        "baseRefName": "main",
+        "headRefName": f"branch-{number}",
         "headRefOid": "c" * 40,
         "changedFiles": files["totalCount"] if changed == "as listed" else changed,
         "files": files,
@@ -1140,6 +1142,10 @@ def test_a_live_signed_unit_that_has_not_landed_blocks(
             source_attestation=OLD_ATTESTATION, validation_waiver_set_sha256=OLD_LEDGER
         ),
         _manifest(source_attestation=OLD_ATTESTATION | {"corpus_release": RELEASE}),
+        _manifest(
+            source_attestation=OLD_ATTESTATION
+            | {"corpus_release_content_sha256": "3" * 64}
+        ),
         _manifest(validation_waiver_set_sha256=OLD_LEDGER),
         _manifest(validation_waiver_bindings={}, source_attestation=OLD_ATTESTATION),
         _manifest(schema_version="axiom-encode/applied-rulespec/v1"),
@@ -1162,10 +1168,64 @@ def test_one_live_manifest_among_stale_ones_blocks() -> None:
     assert _state_of(stale, stale, stale, stale) == STALE
 
 
+def test_one_request_keeps_the_pull_requests_apart() -> None:
+    stale = _manifest(validation_waiver_set_sha256=OLD_LEDGER)
+    pulls = _page(_open(1, MANIFEST), _open(2, MANIFEST), _open(3, MANIFEST))
+    assert _landing(pulls, _blobs(stale, _manifest(), stale))[0] == (
+        facts_reader.LandingState((), (2,))
+    )
+
+
 def test_a_deleted_manifest_is_no_signed_unit() -> None:
     pull = _open(4, MANIFEST)
     pull["files"]["nodes"][0]["changeType"] = "DELETED"
     assert _landing(_page(pull))[0] == STALE
+
+
+@pytest.mark.parametrize("kind", ["MODIFIED", "RENAMED", "COPIED", "CHANGED"])
+def test_a_manifest_that_is_not_new_is_judged_too(kind: str) -> None:
+    pull = _open(4, MANIFEST)
+    pull["files"]["nodes"][0]["changeType"] = kind
+    assert _landing(_page(pull), _blobs(_manifest()))[0] == LIVE
+
+
+def test_a_file_beside_the_manifests_is_none() -> None:
+    """The guard takes JSON files only."""
+    beside = MANIFEST.replace(".json", ".md")
+    assert _landing(_page(_open(4, beside)))[0] == STALE
+
+
+@pytest.mark.parametrize("order", [(1, 2, 3), (3, 2, 1), (2, 3, 1)])
+def test_a_pull_request_on_top_of_a_moved_pin_counts(order: tuple) -> None:
+    """Its manifest binds the pin of the branch below, also through a chain."""
+    pulls = {
+        1: _open(1, PIN, draft=True),
+        2: _open(2, "us/a.yaml", draft=True) | {"baseRefName": "branch-1"},
+        3: _open(3, MANIFEST, draft=True) | {"baseRefName": "branch-2"},
+    }
+    state = _landing(_page(*(pulls[n] for n in order)))[0]
+    assert state == facts_reader.LandingState((), (3,))
+
+
+def test_a_pull_request_from_main_does_not_move_the_pin_of_main() -> None:
+    stale = _manifest(source_attestation=OLD_ATTESTATION)
+    pulls = _page(
+        _open(1, PIN, draft=True),
+        _open(2, "us/a.yaml") | {"headRefName": "main", "baseRefName": "branch-1"},
+        _open(3, PIN, draft=True) | {"headRefName": "main"},
+        _open(4, MANIFEST),
+    )
+    assert _landing(pulls, _blobs(stale))[0] == STALE
+
+
+def test_a_pull_request_on_top_of_an_ordinary_branch_is_judged() -> None:
+    """The signing lane opens its pull requests into the candidate branch."""
+    stale = _manifest(source_attestation=OLD_ATTESTATION)
+    pulls = _page(
+        _open(1, "us/a.yaml"), _open(4, MANIFEST) | {"baseRefName": "branch-1"}
+    )
+    assert _landing(pulls, _blobs(stale))[0] == STALE
+    assert _landing(pulls, _blobs(_manifest()))[0] == LIVE
 
 
 def test_a_pull_request_that_moves_the_pin_counts_with_its_own_manifests() -> None:
@@ -1182,10 +1242,9 @@ def test_manifests_are_read_in_full_requests_at_the_head_of_their_pull_request()
     size = facts_reader.MANIFESTS_PER_REQUEST
     paths = [f"{MANIFEST[:-5]}/{n}.json" for n in range(size)]
     stale = _manifest(validation_waiver_set_sha256=OLD_LEDGER)
-    pulls = _page(_open(1, *paths), _open(2, MANIFEST), _open(3, *paths, MANIFEST))
+    pulls = _page(_open(1, *paths), _open(2, MANIFEST))
     state, asked = _landing(pulls, _blobs(*[stale] * size), _blobs(_manifest()))
-    # The third holds more than one request reads and counts unread.
-    assert state == facts_reader.LandingState((), (2, 3))
+    assert state == facts_reader.LandingState((), (2,))
     assert asked[1]["e0"] == f"{'c' * 40}:{paths[0]}"
     assert asked[2]["e0"] == asked[2][f"e{size - 1}"] == f"{'c' * 40}:{MANIFEST}"
 
@@ -1205,10 +1264,18 @@ def test_manifests_are_read_in_full_requests_at_the_head_of_their_pull_request()
         (_page(pin=PIN_TEXT.replace(LEDGER, "short")),),
         (_page(pin=PIN_TEXT.replace(RELEASE, "")),),
         (_page(_open(4) | {"headRefOid": None}),),
+        (_page(_open(4) | {"headRefName": None}),),
+        (_page(_open(4) | {"baseRefName": None}),),
     ],
 )
 def test_without_one_readable_pin_nothing_is_known(answers: tuple) -> None:
     assert _landing(*answers)[0] == facts_reader.LandingState(None, None)
+
+
+def test_a_pin_file_that_github_cuts_short_is_unread() -> None:
+    page = _page()
+    page["data"]["repository"]["pin"]["isTruncated"] = True
+    assert _landing(page)[0] == facts_reader.LandingState(None, None)
 
 
 def test_a_manifest_that_github_cuts_short_blocks() -> None:

@@ -582,8 +582,8 @@ def _repository_state_reasons(facts: Facts) -> list[str]:
         reasons.append("the signed units that have not landed were not read")
     elif signed:
         reasons.append(
-            "another signed unit has not landed, or a pull request has too many "
-            f"files to tell: {_named(signed)}"
+            "another signed unit has not landed, or a pull request may hold one: "
+            f"{_named(signed)}"
         )
     return reasons
 

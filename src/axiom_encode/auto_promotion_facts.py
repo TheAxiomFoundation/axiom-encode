@@ -68,8 +68,6 @@ Fetch = Callable[[str], object]
 # One GraphQL request: the query and its variables, giving the decoded answer.
 Query = Callable[[str, dict[str, object]], object]
 
-# Manifests that one request reads, and that one pull request may change to be
-# read at all. A pull request with more counts as signed, unread.
 MANIFESTS_PER_REQUEST: Final = 50
 
 _FILES: Final = "totalCount pageInfo{hasNextPage endCursor} nodes{path changeType}"
@@ -81,7 +79,9 @@ OPEN_PULL_REQUESTS_QUERY: Final = (
     " pullRequests(states:OPEN,first:100,after:$after,"
     "orderBy:{field:CREATED_AT,direction:ASC})"
     "{totalCount pageInfo{hasNextPage endCursor}"
-    " nodes{number isDraft headRefOid changedFiles files(first:100){" + _FILES + "}}}}}"
+    " nodes{number isDraft baseRefName headRefName headRefOid changedFiles files(first:100){"
+    + _FILES
+    + "}}}}}"
 )
 PULL_REQUEST_FILES_QUERY: Final = (
     "query($owner:String!,$name:String!,$number:Int!,$after:String)"
@@ -419,9 +419,10 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
 
     A signed unit counts when its manifest can land on the pin that ``main``
     holds now (``manifest_can_land``). A stale one needs a new signature, so
-    nothing waits for it. A pull request that changes a pin file itself, one
-    with more manifests than one request holds and one with a manifest that
-    GitHub does not give whole count without a look at the manifest.
+    nothing waits for it. A manifest binds the pin of its own branch, so one
+    in a pull request that changes a pin file, or that is stacked on such a
+    pull request, counts without a look at it. So does a manifest that GitHub
+    does not give whole.
 
     Not seen: a signing run that has not opened its pull request yet (the
     caller looks at the unfinished runs), and the old path of a renamed file
@@ -455,15 +456,23 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
         return unread
     pins: list[int] = []
     signed: set[int] = set()
-    manifests: list[tuple[int, str]] = []
+    held: list[tuple[int, str, str]] = []
+    # Head and base branch of each pull request, and the branches that move
+    # the pin.
+    branches: list[tuple[str, str]] = []
+    moved: set[str] = set()
     seen: set[int] = set()
     for pull in pulls:
         number = pull.get("number")
         draft = pull.get("isDraft")
         changed = pull.get("changedFiles")
         head = pull.get("headRefOid")
+        branch = pull.get("headRefName")
+        base = pull.get("baseRefName")
         if (
-            type(head) is not str
+            type(branch) is not str
+            or type(base) is not str
+            or type(head) is not str
             or not _SHA1.fullmatch(head)
             or type(number) is not int
             or number <= 0
@@ -473,10 +482,12 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
         ):
             return unread
         seen.add(number)
+        branches.append((branch, base))
         if changed != _field(pull, "files", "totalCount"):
             if not draft:
                 pins.append(number)
             signed.add(number)
+            moved.add(branch)
             continue
 
         def files_page(
@@ -504,19 +515,29 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
         ):
             return unread
         paths = [str(item["path"]) for item in files]
-        changes_pin = not CORPUS_PIN_PATHS.isdisjoint(paths)
-        if changes_pin and not draft:
-            pins.append(number)
-        held = [
-            f"{head}:{item['path']}"
+        if not CORPUS_PIN_PATHS.isdisjoint(paths):
+            moved.add(branch)
+            if not draft:
+                pins.append(number)
+        held.extend(
+            (number, branch, f"{head}:{item['path']}")
             for item in files
             if str(item["path"]).startswith(MANIFEST_PREFIX)
+            and str(item["path"]).endswith(".json")
             and item["changeType"] != "DELETED"
-        ]
-        if held and (changes_pin or len(held) > MANIFESTS_PER_REQUEST):
-            signed.add(number)
-        else:
-            manifests.extend((number, expression) for expression in held)
+        )
+    # A branch on top of one that moves the pin has the moved pin too. The pin
+    # of ``main`` is the one read here, whatever a pull request from a branch
+    # of that name (a fork, a merge of ``main`` into a pin branch) changes.
+    for _ in branches:
+        moved.discard("main")
+        moved.update(branch for branch, base in branches if base in moved)
+    signed.update(number for number, branch, _expression in held if branch in moved)
+    manifests = [
+        (number, expression)
+        for number, branch, expression in held
+        if branch not in moved
+    ]
     texts: list[tuple[int, object]] = []
     for start in range(0, len(manifests), MANIFESTS_PER_REQUEST):
         part = manifests[start : start + MANIFESTS_PER_REQUEST]

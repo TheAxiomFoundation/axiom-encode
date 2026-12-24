@@ -297,10 +297,13 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
     waiver set (a manifest with a binding for each file does not depend on
     it), or has the retired v1 form. A stale manifest needs a new signature
     in any case, so nothing waits for it. What cannot be read counts, and so
-    does the manifest of a pull request that changes the pin itself, because
-    it binds that pin. The refusal names at most five pull requests. A signed
-    pull request that is abandoned stops the lane only until the next change
-    of the pin or the waiver set, or until somebody closes it.
+    does the manifest of a pull request that changes the pin itself or is
+    stacked on one that does, because it binds that pin. The refusal names at
+    most five pull requests. A signed pull request that is abandoned stops
+    the lane until somebody closes it or its manifest becomes stale: at the
+    next corpus release, or at the next waiver set when it has no binding for
+    each file. One that counts without a look at its manifest stops the lane
+    until it is closed.
   - GitHub lists at most 3,000 files of a pull request. One with more counts
     as a signed unit and, when it is not a draft, as a pin change, because its
     list cannot show what it changes.
