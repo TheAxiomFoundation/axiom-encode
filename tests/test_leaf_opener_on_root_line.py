@@ -12,6 +12,7 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.leaf_paragraph_roman import leaf_paragraph_roman_items
+from axiom_encode.harness.proof_validator import validate_rulespec_proofs
 from axiom_encode.harness.validator_pipeline import (
     extract_named_scalar_occurrences,
     extract_typed_numeric_inventory_occurrences_from_text,
@@ -180,3 +181,31 @@ def test_reference_on_root_line_does_not_replace_the_first_item():
     items = leaf_paragraph_roman_items(source, UNIT)
     assert [item.label for item in items] == ["i", "ii"]
     assert items[0].marker_start == source.index("(i) one")
+
+
+@pytest.mark.parametrize("label", ["i", "ii"])
+def test_parent_proof_accepts_labelled_item(label):
+    excerpt = f"({label}) {ITEMS[label]}"
+    result = validate_rulespec_proofs(
+        f"""format: rulespec/v1
+rules:
+  - name: earned_income
+    kind: derived
+    dtype: Money
+    source: 7 CFR 999.9(b)(1)
+    metadata:
+      proof:
+        atoms:
+          - path: versions[0].formula
+            kind: formula
+            source:
+              corpus_citation_path: {UNIT}
+              excerpt: "{excerpt}"
+    versions:
+      - effective_from: '2026-01-01'
+        formula: income_under_item_{label}
+""",
+        source_texts={UNIT: SOURCE},
+    )
+    assert result.atoms_checked == 1
+    assert result.passed, result.issues
