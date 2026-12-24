@@ -2223,6 +2223,18 @@
       "why": "The engine ignores a key it does not know at these levels and reports nothing. A misspelt or invented key compiles, and the date, formula or attribute it was meant to state is dropped: a version whose end date is under an unknown key has no end."
     },
     {
+      "category": "rulespec:proof-requirement-dropped",
+      "cause": "encoder_output",
+      "fix": "Add `required: true` under `module.proof_validation`.",
+      "gate": "overlay",
+      "id": "rulespec:proof-requirement-dropped",
+      "requires": "A replacement keeps `module.proof_validation.required: true` when the module that it replaces has it.",
+      "severity": "important",
+      "site": "axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
+      "title": "Replacement drops the strict-proof requirement",
+      "why": "Without the flag the test-input check and the proof checks of the module's own repository pass over the module."
+    },
+    {
       "category": "rulespec:unread-input",
       "cause": "encoder_output",
       "fix": "If no rule should read an input, remove it with an item containing only name: <input> and repair_remove: true, and remove or rewrite any companion case that sets it. If a rule should read the input, make that rule read it.",

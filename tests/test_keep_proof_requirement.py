@@ -168,6 +168,7 @@ def test_legacy_replacement_reads_the_deleted_module(staged, monkeypatch, proof)
     if proof is ABSENT:
         assert not ok and not reached
         assert len(issues) == 1 and DROPPED in issues[0]
+        assert issues[0].check == "rulespec:proof-requirement-dropped"
     else:
         assert ok, issues
         assert reached

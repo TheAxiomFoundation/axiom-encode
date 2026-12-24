@@ -128,6 +128,7 @@
     "rulespec:engine-unread-key/rule": "structure",
     "rulespec:engine-unread-key/rule-field-beside-versions": "structure",
     "rulespec:engine-unread-key/version": "structure",
+    "rulespec:proof-requirement-dropped": "proof",
     "rulespec:unread-input": "structure",
     "source-binding/unbound": "source_bound",
     "tests:relation-record/field-not-input": "tests",

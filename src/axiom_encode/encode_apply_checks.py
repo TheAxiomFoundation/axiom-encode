@@ -44,6 +44,22 @@ _UNREAD_INPUT = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:unread_input_issue",
 )
+_PROOF_REQUIREMENT_DROPPED = declare_check(
+    "rulespec:proof-requirement-dropped",
+    title="Replacement drops the strict-proof requirement",
+    requires=(
+        "A replacement keeps `module.proof_validation.required: true` when the "
+        "module that it replaces has it."
+    ),
+    why=(
+        "Without the flag the test-input check and the proof checks of the "
+        "module's own repository pass over the module."
+    ),
+    fix="Add `required: true` under `module.proof_validation`.",
+    cause="encoder_output",
+    gate="overlay",
+    site="axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
+)
 _APPLY_PLAN_VALIDATION_BINDING = declare_check(
     "apply-plan:validation-binding",
     title="Apply plan cannot be bound to validated artifacts",
@@ -54,6 +70,44 @@ _APPLY_PLAN_VALIDATION_BINDING = declare_check(
     gate="overlay",
     site="axiom_encode/encode_apply_checks.py:apply_plan_capture_issue",
 )
+
+
+def proof_requirement_preservation_issues(
+    existing_content: str,
+    generated_content: str,
+) -> list[str]:
+    """Return an issue when generated content drops the strict-proof requirement.
+
+    Without `module.proof_validation.required: true` the test-input check and the
+    proof checks of the module's own repository pass over the module.
+    """
+    if _requires_proof_validation(existing_content) is not True:
+        return []
+    # A generated file that does not parse is refused where it is validated.
+    if _requires_proof_validation(generated_content) is not False:
+        return []
+    return [
+        ValidationIssue(
+            "Generated RuleSpec dropped `module.proof_validation.required: true`, "
+            "which the module that it replaces has. Regenerate with the requirement "
+            "under `module`; without it the module's proof and test-input checks "
+            "are off.",
+            check=_PROOF_REQUIREMENT_DROPPED,
+            subject=IssueSubject(field="module.proof_validation.required"),
+            expected="true",
+        )
+    ]
+
+
+def _requires_proof_validation(content: str) -> bool | None:
+    """Whether the module requires proofs, or None when the YAML does not parse."""
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
+    module = payload.get("module") if isinstance(payload, dict) else None
+    proof = module.get("proof_validation") if isinstance(module, dict) else None
+    return isinstance(proof, dict) and proof.get("required") is True
 
 
 def _named_items(items: object, key: str) -> list[dict[str, Any]]:

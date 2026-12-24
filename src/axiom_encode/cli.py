@@ -194,6 +194,7 @@ from .encode_apply_checks import (
     apply_landing_path_refusal,
     apply_plan_capture_issue,
     apply_test_rewrite_refusals,
+    proof_requirement_preservation_issues,
     review_finding_noop,
     unread_input_issue,
 )
@@ -73886,40 +73887,8 @@ def _replaced_module_preservation_issues(
     """Return issues for what generated content drops from the module it replaces."""
     return [
         *_source_relation_preservation_issues(existing_content, generated_content),
-        *_proof_requirement_preservation_issues(existing_content, generated_content),
+        *proof_requirement_preservation_issues(existing_content, generated_content),
     ]
-
-
-def _proof_requirement_preservation_issues(
-    existing_content: str,
-    generated_content: str,
-) -> list[str]:
-    """Return an issue when generated content drops the strict-proof requirement.
-
-    Without `module.proof_validation.required: true` the test-input check and the
-    proof checks of the module's own repository pass over the module.
-    """
-    if _requires_proof_validation(existing_content) is not True:
-        return []
-    # A generated file that does not parse is refused where it is validated.
-    if _requires_proof_validation(generated_content) is not False:
-        return []
-    return [
-        "Generated RuleSpec dropped `module.proof_validation.required: true`, which "
-        "the module that it replaces has. Regenerate with the requirement under "
-        "`module`; without it the module's proof and test-input checks are off."
-    ]
-
-
-def _requires_proof_validation(content: str) -> bool | None:
-    """Whether the module requires proofs, or None when the YAML does not parse."""
-    try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError, RecursionError):
-        return None
-    module = payload.get("module") if isinstance(payload, dict) else None
-    proof = module.get("proof_validation") if isinstance(module, dict) else None
-    return isinstance(proof, dict) and proof.get("required") is True
 
 
 def _source_relation_preservation_issues(
@@ -74393,7 +74362,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         if preservation_issues:
             return (
                 False,
-                [f"{relative_output}: {issue}" for issue in preservation_issues],
+                [
+                    retype(issue, f"{relative_output}: {issue}")
+                    for issue in preservation_issues
+                ],
                 {},
             )
 
@@ -74514,7 +74486,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if preservation_issues:
                 return (
                     False,
-                    [f"{relative_output}: {issue}" for issue in preservation_issues],
+                    [
+                        retype(issue, f"{relative_output}: {issue}")
+                        for issue in preservation_issues
+                    ],
                     {},
                 )
             try:
