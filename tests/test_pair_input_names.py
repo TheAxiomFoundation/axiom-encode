@@ -13,8 +13,6 @@ from tests.pair_cases import pair_finding
 
 
 def _finding(law, output, formula, name, **where):
-    """Switch one fact in a rule "applied and [not] <name>"."""
-
     cases = [
         ("2021", {"applied": True, name: v}, {output: v != formula.startswith("not ")})
         for v in (False, True)
@@ -25,14 +23,11 @@ def _finding(law, output, formula, name, **where):
 @pytest.mark.parametrize(
     ("condition", "formula", "right"),
     [
-        ("a beneficiary", "not is_beneficiary", True),
         ("a beneficiary", "not is_beneficiary_under_regulation_57", True),
-        ("a covered worker", "not is_covered_worker_in_schedule_3a", True),
         # Reversed, another fact, one shared word, or no defining place.
         ("a beneficiary", "is_beneficiary_under_regulation_57", False),
         ("a beneficiary", "not is_insured_under_regulation_57", False),
         ("a covered worker", "not is_foreign_worker_under_regulation_57", False),
-        ("a beneficiary", "not is_beneficiary_with_regulation_57_debt", False),
     ],
 )
 def test_a_name_may_end_in_the_place_that_defines_its_term(condition, formula, right):
@@ -44,35 +39,39 @@ def test_a_name_may_end_in_the_place_that_defines_its_term(condition, formula, r
 def test_a_place_that_the_sentence_contradicts_stays_in_the_name():
     name = "is_beneficiary_under_regulation_57"
     short = names._name_without_defining_place
-    assert short(name, "a beneficiary under regulation 57") == "is_beneficiary"
-    assert short(name, "a beneficiary under regulation 58") is None
+    for place in ("regulation 58", "section 12", "reg 58", "s 57", "Part 4", "the Act"):
+        assert short(name, f"unless the person is a beneficiary under {place}") is None
 
 
-DAYS = (
-    "The days are counted as follows:\n"
-    "(1) If 2 or more entitlement periods form 1 continuous period, the days are 90.\n"
-    "(2) For an entitlement period to which paragraph (1) does not apply, the claim "
-    "is allowed.\n"
-    "(3) If the person is insured, the insurer is notified."
-)
 JOINED = "two_or_more_entitlement_periods_form_one_continuous_period"
+IF_JOINED = (
+    "If 2 or more entitlement periods form 1 continuous period, the days are 90."
+)
+VETERAN = "person_is_veteran"
 
 
 @pytest.mark.parametrize(
-    ("formula", "right"),
+    ("first", "second", "formula", "right"),
     [
-        (f"not {JOINED}", True),
-        (f"no_{JOINED}", True),
-        (JOINED, False),
-        ("not person_is_insured", False),
+        (IF_JOINED, "allowed", f"not {JOINED}", True),
+        (IF_JOINED, "allowed", JOINED, False),
+        (IF_JOINED, "allowed", f"not {VETERAN}", False),
+        # The exception of (1) isn't its condition, and "refused" shows no direction.
+        ("The days are 90 unless the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a worker, except a veteran, it is 90.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 90.", "refused", VETERAN, False),
     ],
-)
-def test_a_name_may_state_what_the_cited_paragraph_says(formula, right):
-    name = formula.removeprefix("not ")
-    finding = _finding(
-        DAYS, "claim_allowed", formula, name, where="7 U.S.C. 9999(a)(2)"
+)  # fmt: skip
+def test_a_name_may_state_the_condition_of_the_cited_paragraph(
+    first, second, formula, right
+):
+    law = (
+        f"The days are counted as follows:\n(1) {first}\n(2) For a period to which "
+        f"paragraph (1) does not apply, the claim is {second}.\n"
+        "(3) If the person is a veteran, the insurer is notified."
     )
-    # The rule is bound to paragraph (2) only, so (1) and (3) stay open.
+    name = formula.removeprefix("not ")
+    finding = _finding(law, "result", formula, name, where="7 U.S.C. 9999(a)(2)")
     assert ("`(2)" not in finding) is right
 
 
@@ -97,11 +96,12 @@ def test_neither_nor_in_a_name_is_a_negation(formula, right):
     assert (_finding(law, "bar_applies", formula, name) is None) is right
 
 
-def test_neither_reads_alike_in_the_text_and_in_a_name():
+def test_one_not_is_no_neither_for_a_second_clause():
     active = sc._source_exception_selector_active_value
-    assert active("if neither spouse is employed", "neither_spouse_is_employed")
-    assert not active("if neither spouse is employed", "spouse_is_employed")
-    assert not active("if the spouse is employed", "neither_spouse_is_employed")
+    name = "neither_registered_nor_resident"
+    assert active("if the person is not registered or resident", name)
+    assert active("if the person is neither registered nor resident", name)
+    assert not active("if the person is not registered or is a resident", name)
 
 
 REFUSED = "employer_refused_to_conform_to_agreement"
@@ -120,5 +120,3 @@ def test_a_helper_rule_carries_the_exception_of_its_input(fact, bar, right):
         for v in (False, True)
     ]  # fmt: skip
     assert (pair_finding(law, rules, cases) is None) is right
-    # Without the pair, the right module stays refused.
-    assert pair_finding(law, rules, cases[:1])

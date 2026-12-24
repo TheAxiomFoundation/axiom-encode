@@ -1360,10 +1360,9 @@ What still passes:
 
 **Which names state a condition.** The pair check compares the switched fact's name
 with the condition's words. A yes-or-no name may also (`harness/pair_input_names.py`)
-end in the place that defines its term ("under regulation 57"), say what paragraph (1)
-says where the condition is "to which paragraph (1) does not apply", or be the input of
-a helper rule. Each needs every distinctive word of a short name. An amount given in
-place of another has no direction, so a rule that swaps two amounts still passes.
+end in the place that defines its term, where the condition names no place; say the one
+"if" of paragraph (1), for "to which paragraph (1) does not apply"; or be the input of a
+helper rule. An amount given in place of another has no direction.
 
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is

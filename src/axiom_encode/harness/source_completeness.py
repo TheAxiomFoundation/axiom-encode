@@ -50767,17 +50767,10 @@ def _exception_witnesses_for_branch(
                 - residence_candidates
                 - equality_candidates
                 if witness.rule_name in affecting_rules
-                and (
-                    numeric_interval is None
-                    or not _selector_targets_numeric_condition(
-                        condition_text,
-                        witness.selector_name,
-                        numeric_interval=numeric_interval,
-                    )
-                )
             },
             branch,
             condition_text=condition_text,
+            numeric_interval=numeric_interval,
             requirement=requirement,
             source_text=source_text,
             corpus_citation_path=corpus_citation_path,
@@ -53180,11 +53173,22 @@ def _source_selector_distinctive_concept_matches(
     )
 
 
+# "is not participating in, financing or interested": what `neither_..._nor_...` says.
+_ONE_NOT_FOR_A_LIST = re.compile(
+    r"^(?!.*\bneither\b).*\bnot\b"
+    r"(?!.*\b(?:not|and|but|is|are|was|were|has|have|does|do)\b).*\bor\b"
+)
+
+
 def _source_exception_selector_active_value(text: str, name: str) -> bool:
     """Resolve exception orientation from source wording, not formula output."""
 
     normalized_name = _normalized_selector_name(name)
     collapsed = _collapse_text(text).lower()
+    if "neither" in normalized_name.split("_") and _ONE_NOT_FOR_A_LIST.search(
+        collapsed
+    ):
+        return True
     bilingual_predicate = _source_age_relative_deviation_predicate(
         collapsed, normalized_name
     ) or _source_impairment_expectation_predicate(collapsed, normalized_name)
@@ -53205,11 +53209,8 @@ def _source_exception_selector_active_value(text: str, name: str) -> bool:
     failed_action = _source_selector_has_failed_action(collapsed, normalized_name)
     if failed_action:
         source_polarity = -1
-    elif explicitly_negated_action and (
-        not _selector_identifier_negation_count(normalized_name) % 2
-        # "is not participating in, financing or ...": the comma hides the "not"
-        # from the later verbs, which `neither_..._nor_...` names as negated.
-        or "neither" in normalized_name.split("_")
+    elif explicitly_negated_action and not (
+        _selector_identifier_negation_count(normalized_name) % 2
     ):
         source_polarity = -1
     elif source_polarity is None and explicitly_negated_action:
@@ -53786,7 +53787,7 @@ def _source_selector_concept_polarity(
         )
         explicit_prefix = re.search(
             r"\b(?:kein(?:e|en|em|er|es)?|fehlend\w*|ohne|mangels|"
-            r"no|without|lack(?:ing)?(?:\s+of)?|absence\s+of|nicht|not|neither|nor)\b"
+            r"no|without|lack(?:ing)?(?:\s+of)?|absence\s+of|nicht|not)\b"
             r"(?P<scope>[^.;,:]{0,80})$",
             before,
             flags=re.IGNORECASE,
@@ -53833,7 +53834,6 @@ def _selector_identifier_negation_count(normalized_name: str) -> int:
     explicit_negation_count = sum(
         token
         in {
-            "neither",
             "no",
             "non",
             "not",
