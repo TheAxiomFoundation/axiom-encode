@@ -182,10 +182,10 @@ def test_switch_on_with_nobody_enrolled_refuses(
     )
 
 
-def test_only_three_modules_import_the_gate() -> None:
-    """No workflow refers to the gate, and one module imports it.
+def test_only_the_named_modules_import_the_gate() -> None:
+    """No workflow refers to the gate, and only the modules below import it.
 
-    That module publishes nothing while nobody is enrolled
+    The publisher publishes nothing while nobody is enrolled
     (``tests/test_candidate_review_status.py``).
     """
 
@@ -205,14 +205,22 @@ def test_only_three_modules_import_the_gate() -> None:
                     importers.append(str(path.relative_to(ROOT)))
     # The gate side of the ``harness`` admission basis, which is switched off
     # and has no caller (``tests/test_harness_admission.py``), the reader of
-    # the facts, and the publisher of the review status.
+    # the facts, the publisher of the review status, and the dispatcher,
+    # which is switched off (``tests/test_auto_promotion_dispatch.py``).
     assert sorted(set(importers)) == [
         "src/axiom_encode/auto_promotion_admission.py",
+        "src/axiom_encode/auto_promotion_dispatch.py",
         "src/axiom_encode/auto_promotion_facts.py",
         "src/axiom_encode/candidate_review_status.py",
     ]
+    # Only the dispatcher workflow names the lane, and only its script. The
+    # signing workflow does not know it.
     for path in (ROOT / ".github" / "workflows").glob("*.yml"):
-        assert "auto_promotion" not in path.read_text(encoding="utf-8"), path.name
+        text = path.read_text(encoding="utf-8")
+        if path.name == "auto-promotion-dispatcher.yml":
+            text = text.replace("scripts/auto_promotion_dispatcher.py", "")
+            text = text.replace("src/axiom_encode/auto_promotion_dispatch.py", "")
+        assert "auto_promotion" not in text, path.name
 
 
 def test_the_unit_limit_is_within_the_limit_of_one_signing_run() -> None:

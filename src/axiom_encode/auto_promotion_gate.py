@@ -550,6 +550,29 @@ def _review_status_reasons(
     return reasons
 
 
+def landing_reasons(pin_changes: object, signed_units: object) -> list[str]:
+    """Why a new signature must wait for a landing; the dispatcher asks too."""
+
+    reasons = []
+    pins = _pull_request_numbers(pin_changes)
+    if pins is None:
+        reasons.append("the open changes of the corpus pin were not read")
+    elif pins:
+        reasons.append(
+            "a ready pull request changes the corpus pin, or has too many files "
+            f"to tell: {_named(pins)}"
+        )
+    signed = _pull_request_numbers(signed_units)
+    if signed is None:
+        reasons.append("the signed units that have not landed were not read")
+    elif signed:
+        reasons.append(
+            "another signed unit has not landed, or a pull request may hold one: "
+            f"{_named(signed)}"
+        )
+    return reasons
+
+
 def _repository_state_reasons(facts: Facts) -> list[str]:
     reasons: list[str] = []
     if facts.reviews_complete is not True or facts.changes_requested is not False:
@@ -569,22 +592,9 @@ def _repository_state_reasons(facts: Facts) -> list[str]:
         reasons.append("earlier automatic signing runs of this head were not read")
     elif prior != 0:
         reasons.append("an automatic signing run was already started for this head")
-    pins = _pull_request_numbers(facts.corpus_pin_pull_requests)
-    if pins is None:
-        reasons.append("the open changes of the corpus pin were not read")
-    elif pins:
-        reasons.append(
-            "a ready pull request changes the corpus pin, or has too many files "
-            f"to tell: {_named(pins)}"
-        )
-    signed = _pull_request_numbers(facts.signed_pull_requests)
-    if signed is None:
-        reasons.append("the signed units that have not landed were not read")
-    elif signed:
-        reasons.append(
-            "another signed unit has not landed, or a pull request may hold one: "
-            f"{_named(signed)}"
-        )
+    reasons += landing_reasons(
+        facts.corpus_pin_pull_requests, facts.signed_pull_requests
+    )
     return reasons
 
 
