@@ -56,7 +56,8 @@ the bare page counter of a CMS state plan footer, ``Effective Date: March 1,
 2020 5 Approval Date: ...`` or ``Effective Date: 5 Approval Date: ...``. The
 whole line must be that footer as the stored plan pages print it
 (`_PLAN_FOOTER`): nothing before the first label, each label once, and every
-date a day that exists. The labels take the place of the page word of 2; 1 and
+date a day that exists. The form without an effective date must also be the
+first line with text of the page. The labels take the place of the page word of 2; 1 and
 3-5 hold as they are. Only the counter is released, never a year. The dates and
 every other number keep their demand, and the arithmetic reading of the line
 does not change. Such an item yields to another proven item at its edge. A head token on such a line is judged alone, and
@@ -81,9 +82,9 @@ release.
 
 from __future__ import annotations
 
-import calendar
 import contextlib
 import contextvars
+import datetime
 import functools
 import re
 import threading
@@ -368,7 +369,10 @@ def _date_label_counter(text: str) -> tuple[int, int] | None:
 
 
 def _is_calendar_date(text: str) -> bool:
-    """Whether a text of the form `_FOOTER_DATE` names a day that exists."""
+    """Whether a text of the form `_FOOTER_DATE` names a day that exists.
+
+    An ordinal suffix must be the one of its day (``1st``, ``12th``, ``22nd``).
+    """
 
     numbers = [int(number) for number in _DIGIT_RUN.findall(text)]
     if len(numbers) == 3:
@@ -376,7 +380,17 @@ def _is_calendar_date(text: str) -> bool:
     else:
         day, year = numbers
         month = _MONTH_STARTS.index(text[:3].lower()) + 1
-    return 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]
+        suffix = re.search(r"[0-9](st|nd|rd|th)", text)
+        expected = {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+        if 11 <= day <= 13:
+            expected = "th"
+        if suffix is not None and suffix.group(1) != expected:
+            return False
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return False
+    return True
 
 
 def numeric_date_spans(text: str) -> tuple[tuple[int, int], ...]:
@@ -533,6 +547,14 @@ def _proven_items(
                 # `_shapes` gave this line only the counter between its labels.
                 kind = KIND_DATE_LABELS
                 runs = ((run_start, run_end),)
+                footer = _PLAN_FOOTER.fullmatch(item.text)
+                dated = footer is not None and footer.group("effective") is not None
+                first_line = not text[: item.span[0]].strip()
+                if not dated and not first_line:
+                    # Without its date the first label can ask for a part of
+                    # one, and a line above can say which (``Year (YY)``). The
+                    # stored pages print that form as their first line only.
+                    runs = None
             else:
                 runs = _released_runs(
                     item.text, run_start, run_end, path_numbers, designators
@@ -551,7 +573,7 @@ def _proven_items(
     kept = [
         item
         for item in proven.values()
-        if item.kind != KIND_HEAD
+        if item.kind == KIND_LINE
         or not any(
             line.span[0] <= item.span[0] and item.span[1] <= line.span[1]
             for line in lines

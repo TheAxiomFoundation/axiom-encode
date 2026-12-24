@@ -25,7 +25,12 @@ RULE = "running-header/date-label-page-counter"
 
 
 def page(line, n, body=BODY):
-    return f"{body}\n\n{line.format(n=n)}"
+    """A page with its footer line; a footer without its date stands on top."""
+
+    text = line.format(n=n)
+    if line.startswith("Effective Date: {n}"):
+        return f"{text}\n\n{body}"
+    return f"{body}\n\n{text}"
 
 
 def siblings(line, pages=range(1, 10), offset=0):
@@ -52,6 +57,10 @@ def released(source, citation, pages):
         "Effective Date: 3-1-2020 {n} Approval Date: ____________",
         "Effective Date: Mar. 1, 2020 {n} Approval Date:____",
         "Effective Date: March 1st, 2020 {n} Approval Date: June 2nd, 2020",
+        "Effective Date: March 3rd, 2020 {n} Approval Date: June 4th, 2020",
+        "Effective Date: March 11th, 2020 {n} Approval Date: June 12th, 2020",
+        "Effective Date: March 13th, 2020 {n} Approval Date: June 21st, 2020",
+        "Effective Date: March 22nd, 2020 {n} Approval Date: June 23rd, 2020",
         "Effective Date: February 29, 2020 {n} Approval Date:",
         "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised",
         "Effective Date: March 1, 2020 {n} Approval Date: Model Application "
@@ -114,6 +123,34 @@ KEPT = {
     "impossible-month": "Effective Date: 13/1/2020 {n} Approval Date:",
     "impossible-named-date": "Effective Date: February 30, 2020 {n} Approval Date:",
     "no-leap-day": "Effective Date: February 29, 2021 {n} Approval Date:",
+    "month-zero": "Effective Date: 0/1/2020 {n} Approval Date:",
+    "day-zero": "Effective Date: 1/0/2020 {n} Approval Date:",
+    "named-day-zero": "Effective Date: March 0, 2020 {n} Approval Date:",
+    "year-zero": "Effective Date: 2/29/0000 {n} Approval Date:",
+    "named-year-zero": "Effective Date: February 29, 0000 {n} Approval Date:",
+    "approval-year-zero": "Effective Date: {n} Approval Date: 2/29/0000",
+    "ordinal-1th": "Effective Date: March 1th, 2020 {n} Approval Date:",
+    "ordinal-11st": "Effective Date: March 11st, 2020 {n} Approval Date:",
+    "ordinal-12nd": "Effective Date: March 12nd, 2020 {n} Approval Date:",
+    "ordinal-13rd": "Effective Date: March 13rd, 2020 {n} Approval Date:",
+    "ordinal-22th": "Effective Date: March 22th, 2020 {n} Approval Date:",
+    "approval-ordinal-2st": "Effective Date: {n} Approval Date: June 2st, 2020",
+    "title-twice": (
+        "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised "
+        "Oklahoma Title XXI Revised"
+    ),
+    "one-underscore": "Effective Date: {n} Approval Date: _",
+    "one-underscore-joined": "Effective Date: {n} Approval Date:_",
+    "joined-to-the-first-label": "Effective Date:{n} Approval Date:",
+    "joined-to-the-date": "Effective Date: March 1, 2020{n} Approval Date:",
+    "date-joined-to-the-first-label": "Effective Date:3/1/2020 {n} Approval Date:",
+    "date-joined-to-the-second-label": "Effective Date: {n} Approval Date:6/30/2020",
+    "title-joined-to-the-label": (
+        "Effective Date: {n} Approval Date:Oklahoma Title XXI Revised"
+    ),
+    "title-joined-to-the-date": (
+        "Effective Date: {n} Approval Date: 6/30/2020Oklahoma Title XXI Revised"
+    ),
     "impossible-approval-date": "Effective Date: {n} Approval Date: June 31, 2020",
     "advancing-approval-day": (
         "Effective Date: March 1, 2020 5 Approval Date: June {n}, 2020"
@@ -125,10 +162,15 @@ KEPT = {
 }
 
 
+@pytest.mark.parametrize("top", [True, False], ids=["top", "bottom"])
 @pytest.mark.parametrize("line", KEPT.values(), ids=KEPT)
-def test_another_position_keeps_every_demand(line):
-    source, citation = page(line, 6), _page(DOC, 6)
-    pages = siblings(line)
+def test_another_line_keeps_every_demand(line, top):
+    def with_line(n, body):
+        text = line.format(n=n)
+        return f"{text}\n\n{body}" if top else f"{body}\n\n{text}"
+
+    pages = {m: with_line(m, f"{BODY}\nBody {m}.") for m in range(1, 10)}
+    source, citation = with_line(6, BODY), _page(DOC, 6)
     assert released(source, citation, pages) == []
     assert _readings(source, citation, pages) == _readings(source, citation, None)
 
@@ -142,6 +184,30 @@ def test_a_number_after_an_incomplete_date_keeps_its_demand(date):
     line = f"Effective Date: {date} {{n}} Approval Date:"
     pages = siblings(line, offset=14)
     assert released(page(line, 20), _page(DOC, 6), pages) == []
+
+
+@pytest.mark.parametrize(
+    ("above", "offset"),
+    [
+        ("Year (YY)", 14),
+        ("Day of month", 10),
+        ("Year (YY)\n", 14),
+        ("Any other text", 0),
+        ("Any other text", 14),
+    ],
+)
+@pytest.mark.parametrize("bottom", [True, False])
+def test_a_blank_date_below_other_text_keeps_every_demand(above, offset, bottom):
+    """The line above can ask for a part of the date that the label lacks."""
+
+    def with_line_above(n, body):
+        footer = f"{above}\nEffective Date: {n} Approval Date:"
+        return f"{body}\n\n{footer}" if bottom else f"{footer}\n\n{body}"
+
+    pages = {m: with_line_above(m + offset, f"{BODY}\nBody {m}.") for m in range(1, 10)}
+    source, citation = with_line_above(6 + offset, BODY), _page(DOC, 6)
+    assert released(source, citation, pages) == []
+    assert _readings(source, citation, pages) == _readings(source, citation, None)
 
 
 def test_a_year_is_never_a_counter():
@@ -183,7 +249,7 @@ def test_another_item_at_the_edge_keeps_its_proof():
 
 
 def test_two_such_lines_at_one_edge_prove_neither():
-    line = f"{LINE}\nEffective Date: {{n}} Approval Date:"
+    line = f"{LINE}\n{LINE.replace('March', 'April')}"
     assert released(page(line, 6), _page(DOC, 6), siblings(line)) == []
 
 
