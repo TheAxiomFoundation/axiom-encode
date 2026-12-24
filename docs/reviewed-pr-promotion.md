@@ -1100,8 +1100,8 @@ It does **not** guarantee:
 A reviewed replacement puts new bytes at the path of a landed module (see
 `docs/local-reviewed-replacements.md` for the writer and its receipt, and
 `docs/reviewed-replacement-review-record.md` for the review binding). This
-section is the hosted wiring of that writer. It is off, because the admission
-constant is `False`: every entry point refuses unless both lane constants,
+section is the hosted wiring of that writer. It is off: every entry point
+refuses unless both lane constants,
 `reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED` and
 `reviewed_replacement_receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED`, are
 exactly `True`. No input, variable or setting turns them.
@@ -1282,8 +1282,8 @@ The root provisioner still reads every object from GitHub.
 
 **Not built.** No model reviewer runs in the hosted job; the passed review
 record and its binding stand in its place (see "Trusted review status"
-above). An oracle
-comparison of old, new and reference values is not part of this lane.
+above). An oracle comparison of old, new and reference values is not part of
+this lane.
 
 **Pin cascade publication (inactive).** A receipt with `pin_cascade` is
 published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
