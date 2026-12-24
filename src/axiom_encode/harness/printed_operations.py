@@ -1,14 +1,12 @@
 """Whether a rule does the operations that its quoted words print, and no more.
 
 The formula check asks whether a test case shows the printed operation, not what else
-the formula does. The engine's record of a case supplies values that the check can't
-work out itself, so a record counts only for a rule that passes here. Every operation,
-limit and condition of the rule, and of each rule that it reads, needs a printed sign
-or word of its own in what that rule quotes, and every one that the clause prints must
-be done. Words and formulas that can't be counted here are refused.
-
-The operands aren't compared with the printed ones: a swapped or a wrong operand
-passes, as it does without a record.
+the formula does. The engine's record supplies values that the check can't work out,
+so a record counts only for a rule that passes here. Every operation, limit and
+condition of the rule, and of each rule that it reads, needs a printed sign or word of
+its own in what that rule quotes, and every one that the clause prints must be done.
+Words and formulas that can't be counted here are refused. The operands aren't compared
+with the printed ones: a swapped or a wrong one passes, as it does without a record.
 """
 
 from __future__ import annotations
@@ -16,8 +14,7 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 # Exactly two amounts: a range of lines or a longer list has an unknown count.
 _PAIR = (
@@ -37,6 +34,7 @@ _PRINTED = re.compile(
     | (?P<divide>[÷/] | \bdivid(?:e|ing|ed)\b)
     | (?P<min>\b(?:less|low|small)er\s+of\b)
     | (?P<max>\b(?:great|high|larg)er\s+of\b)
+    | (?P<round>\bround(?:ed|ing)?\b)
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -52,23 +50,21 @@ class _Unread(Exception):
     """Words or a formula whose operations can't be counted."""
 
 
-@dataclass
-class _Formula:
+class _Formula(NamedTuple):
     """What one formula writes, whether a case reaches it or not."""
 
-    done: list[str] = field(default_factory=list)
-    operands: list[str] = field(default_factory=list)
-    numbers: list[float] = field(default_factory=list)
-    facts: list[str] = field(default_factory=list)
+    done: list[str]
+    operands: list[str]
+    numbers: list[float]
+    facts: list[str]
 
 
 def _read(text: str, *, judgment: bool) -> _Formula:
     from . import source_completeness as s
 
-    formula, parts = _Formula(), []
+    formula, parts = _Formula([], [], [], []), []
     while branch := s._parse_first_formula_branch_node(text):
-        # An amount under a condition, else 0. Another second result would be an
-        # amount of its own.
+        # An amount under a condition, else 0: a second amount has no printed words.
         around = text[: branch.start] + text[branch.end :]
         if around.strip() or branch.kind != "if" or branch.choices[1].strip() != "0":
             raise _Unread
@@ -82,8 +78,6 @@ def _read(text: str, *, judgment: bool) -> _Formula:
                 (formula.facts if condition else formula.operands).append(name)
             case ast.BoolOp(ast.And(), facts) if condition:
                 parts += [(fact, True) for fact in facts]
-            case _ if condition:
-                raise _Unread
             case ast.Constant(value) if type(value) in (int, float):
                 formula.numbers.append(value)
             case ast.BinOp(left, sign, right) if type(sign) in _SIGNS:
@@ -142,9 +136,11 @@ def does_only_what_is_printed(
     def compare(rule: dict[str, Any]) -> _Formula:
         text = s._rule_formula_text_for_case(rule, case)
         version = s._selected_rule_formula_version_index(rule, case)
-        if text is None or version is None or rule.get("rounding") is not None:
+        if text is None or version is None:
             raise _Unread
         formula = _read(text, judgment=rule.get("dtype") == "Judgment")
+        if rule.get("rounding") is not None:
+            formula.done.append("round")
         cues, words = set(), ""
         for path, _citation, excerpt in s._rule_source_excerpt_atoms(rule):
             quote = r"\s+".join(map(re.escape, excerpt.split()))
@@ -166,11 +162,10 @@ def does_only_what_is_printed(
 
     def origin(operand: str) -> str:
         """What an operand holds, past the rules that only pass it on."""
-        while (copy := formulas.get(operand)) and not copy.done + copy.facts:
-            if not copy.operands:
-                break
-            operand = copy.operands[0]
-        return operand
+        copy = formulas.get(operand)
+        if copy is None or copy.done + copy.facts or not copy.operands:
+            return operand
+        return origin(copy.operands[0])
 
     try:
         pending = [name]

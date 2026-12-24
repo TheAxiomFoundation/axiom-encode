@@ -1168,8 +1168,8 @@ def formula_witnesses(
                 if declined is not None:
                     declined.add(branch)
                 continue
-            # An amount that the case sets is an input like any other, so it can't
-            # stand for a number that the source prints. A number of the law can.
+            # An amount that the case sets is an input here, so it can't stand for a
+            # printed number. An imported number of the law can.
             law = _numbers_of_the_law(evidence, content)
             facts = {n: value for n, value in imported.items() if n not in law}
             given = {**case, "input": {**case["input"], **facts}}

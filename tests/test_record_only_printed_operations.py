@@ -17,9 +17,10 @@ from tests.test_cli import _bind_test_corpus_release
 
 LAW = "ca/policy/test/consumer"
 HERE, THERE = "ca:policies/test/consumer", "ca:policies/test/provider"
+CAD = {"name": "CAD", "kind": "currency", "minor_units": 2}
 AMOUNT = {"entity": "Person", "period": "Year", "dtype": "Money", "unit": "CAD"}
 LINE_2 = "Line 2: enter reported."
-SUM = "Line 2 plus local_amount."
+SUM, OUT = "Line 2 plus local_amount.", "line_2 + local_amount"
 
 # The words of line 3, a formula, and its result for line 2 = 20 and local_amount = 7.
 # "no": the formula does something else, or the words can't be counted.
@@ -37,7 +38,7 @@ Add: reported + local_amount. | reported + local_amount | 27 | yes
 Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount) | 13 | yes
 Line 2 minus local_amount (if negative, enter "0"). | line_2 - local_amount | 13 | no
 Line 2 minus local_amount (if negative, enter "0"). | max(1, line_2 - local_amount) | 13 | no
-Line 2 minus local_amount (if negative, enter "0"). | min(0, line_2 - local_amount) | 0 | no
+local_amount minus line 2 (if negative, enter "0"). | min(0, local_amount - line_2) | -13 | no
 Line 2 minus local_amount (if negative, show in brackets). | line_2 - local_amount | 13 | yes
 Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount - 1) | 12 | no
 5 percent of line 2. | line_2 * 0.05 | 1 | yes
@@ -122,22 +123,36 @@ def test_a_record_shows_the_printed_operation_and_no_more(monkeypatch, row):
 
 # Line 3 is the printed sum each time. Only line 2 differs.
 @pytest.mark.parametrize(
-    ("words", "formula", "value", "right", "change"),
+    ("words", "formula", "value", "version", "rounding", "right"),
     [
-        (LINE_2, "reported", 20, True, {}),
-        (LINE_2, "reported * 2", 40, False, {}),
-        (LINE_2, "max(0, reported)", 20, False, {}),
-        ("Line 2: reported plus 1.", "reported + 1", 21, True, {}),
-        ("Line 2: reported plus 1.", "reported + 1", 21, False, {"version": 1}),
-        (LINE_2, "reported", 20, False, {"rounding": {"mode": "half_up"}}),
+        (LINE_2, "reported", 20, 0, None, True),
+        (LINE_2, "reported * 2", 40, 0, None, False),
+        (LINE_2, "max(0, reported)", 20, 0, None, False),
+        (LINE_2, "reported", 20, 0, "half_up", False),
+        ("Line 2: reported, rounded.", "reported", 20, 0, "half_up", True),
+        ("Line 2: reported plus 1.", "reported + 1", 21, 0, None, True),
+        ("Line 2: reported plus 1.", "reported + 1", 21, 1, None, False),
     ],
 )
 def test_a_line_that_the_rule_reads_adds_nothing_either(
-    monkeypatch, words, formula, value, right, change
+    monkeypatch, words, formula, value, version, rounding, right
 ):
-    line_2 = _rule("line_2", formula, words, version=change.pop("version", 0)) | change
-    clause = (f"Line 3: {SUM}", "line_2 + local_amount", value + 7, line_2)
+    line_2 = _rule("line_2", formula, words, version=version) | {"rounding": rounding}
+    module = sc._bind_currency_rounding_rules({"units": [CAD], "rules": [line_2]})
+    clause = (f"Line 3: {SUM}", OUT, value + 7, *module["rules"])
     assert _shown(monkeypatch, *clause, first=words, value=value) == right
+
+
+@pytest.mark.parametrize(
+    ("words", "formula", "value"),
+    [("Line 2: reported plus 1.", "reported + 1", 21), ("Line 2: 20.", "20", 20)],
+)
+def test_a_computed_line_and_its_amount_are_two_operands(
+    monkeypatch, words, formula, value
+):
+    line_2 = _rule("line_2", formula, words)
+    clause = ("Line 3: Line 2 plus reported.", "line_2 + reported", value + 20, line_2)
+    assert _shown(monkeypatch, *clause, first=words, value=value)
 
 
 @pytest.mark.parametrize(
@@ -173,7 +188,7 @@ def test_a_rule_that_holds_the_condition_is_read_too(monkeypatch, fact):
 def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
     monkeypatch,
 ):
-    clause = ("Line 3: 20 plus local_amount.", "line_2 + local_amount", 27)
+    clause = ("Line 3: 20 plus local_amount.", OUT, 27)
     assert not _shown(monkeypatch, *clause)
     assert _shown(monkeypatch, *clause, law={"reported"})
 
@@ -182,48 +197,37 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
 @pytest.mark.parametrize(
     ("words", "out", "line_2", "provider", "amounts", "right"),
     [
-        (SUM, "line_2 + local_amount", "reported", "gross", (5, 12), True),
-        (SUM, "line_2 + local_amount + 1", "reported", "gross", (5, 13), False),
-        (
-            SUM,
-            "line_2 + local_amount",
-            "reported - local_amount",
-            "gross",
-            (-2, 5),
-            False,
-        ),
-        (
-            "5 + local_amount.",
-            "line_2 + local_amount",
-            "reported",
-            "gross",
-            (5, 12),
-            False,
-        ),
-        ("5 + local_amount.", "line_2 + local_amount", "reported", "5", (5, 12), True),
+        (SUM, OUT, "reported", "gross", (5, 12), True),
+        (SUM, f"{OUT} + 1", "reported", "gross", (5, 13), False),
+        (SUM, OUT, "reported - local_amount", "gross", (-2, 5), False),
+        ("5 + local_amount.", OUT, "reported", "gross", (5, 12), False),
+        ("5 + local_amount.", OUT, "reported", "5", (5, 12), True),
     ],
 )
 def test_the_cases_of_the_issue_on_the_real_engine(
     tmp_path, real_engine, words, out, line_2, provider, amounts, right
 ):
-    root, line = tmp_path.resolve(), f"Line 3: {words}"
-    module = root / "rulespec-ca/ca/policies/test/consumer.yaml"
+    root, body = tmp_path.resolve(), f"{LINE_2} Line 3: {words}"
+    checkout = root / "rulespec-ca"
+    module = checkout / "ca/policies/test/consumer.yaml"
     module.parent.mkdir(parents=True)
-
-    def write(path, citation, rules, name, **imports):
+    other = "Reported: the gross amount, or 5.", "ca/policy/test/provider"
+    rules = [_rule("line_2", line_2, LINE_2), _rule("out", out, f"Line 3: {words}")]
+    for name, citation, amount, imports, own in (
+        ("provider", other[1], "gross", [], [_rule("reported", provider, *other)]),
+        ("consumer", LAW, "local_amount", [f"{THERE}#reported"], rules),
+    ):
         law = {
             "format": "rulespec/v1",
             "module": {"source_verification": {"corpus_citation_path": citation}},
-            "units": [{"name": "CAD", "kind": "currency", "minor_units": 2}],
-            **{**imports, "inputs": [{"name": name, **AMOUNT}], "rules": rules},
+            "units": [CAD],
+            **{
+                "imports": imports,
+                "inputs": [{"name": amount, **AMOUNT}],
+                "rules": own,
+            },
         }
-        path.write_text(yaml.safe_dump(law, sort_keys=False))
-
-    other = ("Reported: the gross amount, or 5.", "ca/policy/test/provider")
-    reported = [_rule("reported", provider, *other)]
-    write(module.with_name("provider.yaml"), other[1], reported, "gross")
-    rules = [_rule("line_2", line_2, LINE_2), _rule("out", out, line)]
-    write(module, LAW, rules, "local_amount", imports=[f"{THERE}#reported"])
+        module.with_name(f"{name}.yaml").write_text(yaml.safe_dump(law))
     gross = {f"{THERE}#input.gross": 5} if provider == "gross" else {}
     period = {"period_kind": "tax_year", "start": "2031-01-01", "end": "2031-12-31"}
     case = {
@@ -232,7 +236,6 @@ def test_the_cases_of_the_issue_on_the_real_engine(
         "output": {f"{HERE}#line_2": amounts[0], f"{HERE}#out": amounts[1]},
     }
     module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
-    checkout, body = root / "rulespec-ca", f"{LINE_2} {line}"
     release = _bind_test_corpus_release(
         checkout, root / "corpus", citation_path=LAW, body=body
     )
@@ -249,12 +252,9 @@ def test_the_cases_of_the_issue_on_the_real_engine(
         source_citation_path=LAW,
         axiom_rules_engine_ref=binding_receipt(real_engine)["engine_commit"],
     )
-    with (
-        vp._authoritative_corpus_scope(release),
-        vp._authoritative_rulespec_dependency_scope(()),
-    ):
+    corpus = vp._authoritative_corpus_scope(release)
+    with corpus, vp._authoritative_rulespec_dependency_scope(()):
         issues = pipeline._run_rulespec_ci(module).issues
     found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
-    assert len(found) == (not right)
+    assert len(found) == (not right) and (found or not issues)
     assert right or "The engine's record of a case is not enough here." in found[0]
-    assert found or not issues
