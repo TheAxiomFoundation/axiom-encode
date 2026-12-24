@@ -289,9 +289,10 @@ def metadata_start_dates(
     (the argument, else the metadata's own ``source_as_of``; the keys in
     :data:`MECHANICAL_DATE_FIELDS` are skipped at every depth) are
     unreadable: they bar the snapshot and support nothing. So does the
-    ``text_unchanged_since`` field when it is present; the date that it proves
-    is ``unchanged_since``. On a row whose
-    ``source_url`` is a US Code URL (:func:`is_us_code_source_url`), the
+    ``text_unchanged_since`` field when it is present, with any value; the
+    date that it can prove is read in :func:`candidate_start_date_evidence`.
+    On a row whose ``source_url`` is a US Code URL
+    (:func:`is_us_code_source_url`), the
     top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` with a strict ISO date are
     skipped too.
     """
@@ -333,11 +334,7 @@ def metadata_start_dates(
             metadata.get(name), source_as_of
         ):
             unreadable.append(name)
-    return MetadataStartDates(
-        tuple(dates),
-        tuple(unreadable),
-        read_text_unchanged_since(metadata, source_as_of=source_as_of),
-    )
+    return MetadataStartDates(tuple(dates), tuple(unreadable))
 
 
 @dataclass(frozen=True)
@@ -499,7 +496,9 @@ class StartDateEvidence:
         It takes the place of the snapshot: it is a basis only when the field
         itself is the one thing that bars the snapshot. A text, a heading or
         another metadata field that states a date decides about the start, and
-        a text can stand before its rule applies ("beginning October 1").
+        a text can stand before its rule applies ("beginning October 1"). A
+        proof under a dated text is not set at all
+        (:func:`candidate_start_date_evidence`).
         """
 
         stated = self.stated_metadata
@@ -1722,10 +1721,7 @@ _BASIS_REQUIRES = (
     "`expression_date` of either that differs from its `source_as_of` "
     "(`metadata`; a revision or current-through date is no basis while an "
     "effective-date field states a date, readable or not, or an "
-    "effective-date note prints one), is exactly the date since which "
-    "`text_unchanged_since` of the corpus row proves the text unchanged while "
-    "nothing else states a date (`unchanged_since`; a unit composed of "
-    "component rows has none), or is `source_as_of` or the evidence "
+    "effective-date note prints one), or is `source_as_of` or the evidence "
     "floor while the unit text, the heading recorded on its row and the "
     "metadata state no date (`snapshot`)"
 )
@@ -2494,9 +2490,7 @@ def _merged_metadata_start_dates(
     is not one ``YYYY-MM-DD`` date, states something about the text's date
     that is not one date of this unit (:data:`COMPONENT_SOURCE_AS_OF_FIELD`
     and :data:`COMPONENT_EXPRESSION_DATE_FIELD` as unreadable fields). Each
-    bars the snapshot. A text composed of component rows has no
-    ``unchanged_since``: the row dates do not show a row that was removed
-    between them.
+    bars the snapshot.
     """
 
     dates: list[tuple[str, date]] = []
@@ -2527,12 +2521,47 @@ def _merged_metadata_start_dates(
             item = (COMPONENT_EXPRESSION_DATE_FIELD, expression)
             if item not in dates:
                 dates.append(item)
-    return MetadataStartDates(
-        tuple(dates),
-        tuple(unreadable),
-        # With no component rows, `read` is what the unit's own row states.
-        None if components else read.unchanged_since,
+    return MetadataStartDates(tuple(dates), tuple(unreadable))
+
+
+def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
+    """Whether the text above a unit is proven, whole, and prints no date.
+
+    A dated lead-in ("Beginning October 1, 2026, the following apply:") stands
+    in an ancestor row and dates the paragraphs under it, although their own
+    text and the lead-in stood unchanged for longer. The ancestors' headings
+    and own text are read (:mod:`axiom_encode.harness.surrounding_context`).
+    Text that cannot be separated from its paragraphs, as for a unit that is a
+    slice of a stored row, is not proven.
+    """
+
+    from axiom_encode.corpus_resolver import (
+        iter_active_local_corpus_rows,
+        parent_citation_paths,
     )
+    from axiom_encode.harness.surrounding_context import ancestor_texts
+
+    parents = parent_citation_paths(corpus_citation_path)
+    if not parents:
+        return True
+    jurisdiction, document_class = corpus_citation_path.split("/")[:2]
+    try:
+        rows = {
+            row.row.citation_path: row
+            for row in iter_active_local_corpus_rows(
+                release,
+                jurisdiction=jurisdiction,
+                document_class=document_class,
+                include_bodyless=True,
+            )
+            if (row.row.citation_path + "/").startswith(parents[-1] + "/")
+        }
+        above = ancestor_texts(corpus_citation_path, rows)
+    except Exception:  # noqa: BLE001 - an unread row is never a pass
+        return False
+    texts = [rows[path].heading or "" for path in parents if path in rows]
+    texts += [piece for item in above.ancestors for piece in item.pieces]
+    return not above.unproven and not any(map(text_prints_any_date, texts))
 
 
 def corpus_unit_metadata(
@@ -2604,18 +2633,29 @@ def candidate_start_date_evidence(
         if is_manual_citation(corpus_citation_path)
         else None
     )
+    stated = (
+        None
+        if resolved is None or components is None
+        else _merged_metadata_start_dates(
+            resolved.selected_record,
+            components,
+            source_as_of=evidence.source_as_of,
+        )
+    )
+    if stated is not None and not components:
+        # A composed text has no proved date: a row that was removed between
+        # its rows shows in none of them.
+        since = read_text_unchanged_since(
+            resolved.selected_record.metadata,
+            citation_path=resolved.selected_record.row.citation_path,
+            source_as_of=evidence.source_as_of,
+        )
+        if since is not None and _text_above_is_dateless(corpus_citation_path, release):
+            stated = replace(stated, unchanged_since=since)
     return replace(
         evidence,
         basis_rule=True,
-        stated_metadata=(
-            None
-            if resolved is None or components is None
-            else _merged_metadata_start_dates(
-                resolved.selected_record,
-                components,
-                source_as_of=evidence.source_as_of,
-            )
-        ),
+        stated_metadata=stated,
         publisher_heading=heading,
         row_heading=corpus_unit_row_heading(
             corpus_citation_path, release, attestation=attestation

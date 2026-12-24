@@ -13,6 +13,9 @@ override a regulation whose text did not change; that is a separate check.
 
 Every value that this reader does not know is no proof. A new comparison
 method, another publisher or another key needs a reviewed change here.
+
+The addresses must be the exact eCFR addresses of the row's own section on the
+proved date, so a proof of another section, or of another day, is no proof.
 """
 
 from __future__ import annotations
@@ -21,16 +24,18 @@ import re
 from collections.abc import Mapping
 from datetime import date
 from typing import Any
-from urllib.parse import urlsplit
 
 FIELD = "text_unchanged_since"
 #: The comparison methods that the corpus writes for eCFR rows.
 COMPARED_KINDS = ("ecfr-renderer-paragraph-blocks",)
-COMPARED_TEXTS = (
-    "paragraph_with_the_text_above_it",
-    "section_without_its_notes",
+COMPARED_PARAGRAPH = "paragraph_with_the_text_above_it"
+COMPARED_SECTION = "section_without_its_notes"
+#: eCFR serves no earlier version, so no earlier day can be compared.
+FIRST_SERVED = date(2017, 1, 1)
+_ECFR_ROW = re.compile(
+    r"us/regulation/(?P<title>[0-9]+)/(?P<part>[0-9A-Za-z]+)/(?P<section>[^/]+)"
+    r"(?P<paragraph>/.+)?"
 )
-PUBLISHER_HOST = "www.ecfr.gov"
 _FIELDS = frozenset(
     {
         "date",
@@ -56,32 +61,38 @@ def _iso_date(value: object) -> date | None:
         return None
 
 
-def _is_publisher_url(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    try:
-        parts = urlsplit(value)
-    except ValueError:
-        return False
-    return parts.scheme == "https" and parts.netloc == PUBLISHER_HOST
+def _expected(citation_path: object, since: date) -> tuple[str, str, str] | None:
+    """The version address, change list address and compared text of a row."""
+
+    row = _ECFR_ROW.fullmatch(citation_path) if isinstance(citation_path, str) else None
+    if row is None:
+        return None
+    title, part = row["title"], row["part"]
+    return (
+        f"https://www.ecfr.gov/api/renderer/v1/content/enhanced/{since}/title-{title}"
+        f"?part={part}&section={part}.{row['section']}",
+        f"https://www.ecfr.gov/api/versioner/v1/versions/title-{title}.json"
+        f"?part={part}",
+        COMPARED_PARAGRAPH if row["paragraph"] else COMPARED_SECTION,
+    )
 
 
 def _is_digest(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
-def _member(value: object, known: tuple[str, ...]) -> bool:
-    return isinstance(value, str) and value in known
-
-
 def read_text_unchanged_since(
-    metadata: Mapping[str, Any], *, source_as_of: date | None
+    metadata: Mapping[str, Any],
+    *,
+    citation_path: str | None,
+    source_as_of: date | None,
 ) -> date | None:
     """The proved date of one corpus row, or ``None`` when it proves nothing.
 
-    The value must be one object with exactly the known keys, the period must
-    end on the row's own capture day (``source_as_of``), and it must not start
-    after it.
+    ``citation_path`` is the path of the row that holds ``metadata``. The value
+    must be one object with exactly the known keys and the addresses of that
+    row, the period must end on the row's own capture day (``source_as_of``),
+    and it must not start after it or before eCFR's first version.
     """
 
     value = metadata.get(FIELD)
@@ -92,19 +103,22 @@ def read_text_unchanged_since(
         return None
     if not isinstance(changes, Mapping) or set(changes) != _CHANGE_LIST_FIELDS:
         return None
+    since, through = _iso_date(value["date"]), _iso_date(value["through"])
+    if since is None or through is None or through != source_as_of:
+        return None
+    if not FIRST_SERVED <= since <= through:
+        return None
+    expected = _expected(citation_path, since)
+    stated = (version["renderer_url"], changes["url"], value["compared"])
+    if expected is None or stated != expected:
+        return None
     if not (
-        _member(version["kind"], COMPARED_KINDS)
-        and _member(value["compared"], COMPARED_TEXTS)
+        version["kind"] in COMPARED_KINDS
         and isinstance(value["start_of_history"], bool)
-        and _is_publisher_url(version["renderer_url"])
-        and _is_publisher_url(changes["url"])
         and _is_digest(version["content_sha256"])
         and _is_digest(changes["sha256"])
         and _iso_date(version["retrieved"]) is not None
         and _iso_date(changes["retrieved"]) is not None
     ):
-        return None
-    since, through = _iso_date(value["date"]), _iso_date(value["through"])
-    if since is None or through is None or through != source_as_of or since > through:
         return None
     return since

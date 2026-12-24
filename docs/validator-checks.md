@@ -525,16 +525,21 @@ versions), in this order (`start_basis`):
   The corpus compared the publisher's version of the section on every date of
   eCFR's change list and wrote the first day of the unbroken period, with its
   evidence, as `text_unchanged_since` on the row. The field takes the place of
-  the snapshot: where it is present the snapshot is barred, and its date is a
-  basis only when nothing else states a date (the conditions of `snapshot`
-  below, without this field). No earlier and no later day has this basis. The
-  value must be one object with exactly the known keys and a known comparison
-  method, and its period must end on the row's `source_as_of`; every other
-  value proves nothing and still bars the snapshot. A sliced unit takes the
-  date of its stored parent. A composed unit has no such date, because a row
-  that was removed shows in none of the others. The date is a fact about text
-  ("in force at least since"), not an effective date, and it does not say that
-  no statute overrides the text. The encoder prompt does not offer it yet.
+  the snapshot: where it is present, with any value, the snapshot is barred,
+  and its date is a basis only when nothing else states a date (the conditions
+  of `snapshot` below, without this field). No earlier and no later day has
+  this basis. The value must be one object with exactly the known keys, a
+  known comparison method and the exact eCFR addresses of the row's own
+  section on that day, and its period must end on the row's `source_as_of`.
+  The text above the unit must be proven and must print no date, because a
+  dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
+  paragraphs under it. A slice of a stored row and a unit composed of several
+  rows have no such date: the text above a slice is not separated from it, and
+  a row that was removed shows in none of the others. The date is a fact about
+  text ("in force at least since"), not an effective date, and it does not say
+  that no statute overrides the text. The encoder prompt and the text of the
+  two checks do not name this basis yet, because the model reads both; the
+  issue of a unit that has such a date names it.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare

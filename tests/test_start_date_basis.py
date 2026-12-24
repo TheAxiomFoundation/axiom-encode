@@ -1,8 +1,8 @@
 """The start basis of a new candidate (#2212, strict option A).
 
-A start is supported only when code computes one of four bases for it from
-the unit's own evidence: ``printed``, ``heading``, ``metadata`` or
-``snapshot``. Every citation, text and date here is synthetic.
+A start is supported only when code computes a basis for it from the unit's
+own evidence: ``printed``, ``heading``, ``metadata`` or ``snapshot``
+(``unchanged_since``: ``test_text_unchanged_since.py``). Every citation, text and date here is synthetic.
 """
 
 from __future__ import annotations

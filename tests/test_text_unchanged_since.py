@@ -18,10 +18,8 @@ from axiom_encode.harness.text_unchanged_since import (
     read_text_unchanged_since,
 )
 from tests.test_start_date_basis import (
-    PARENT,
     PARENT_BODY,
     SILENT,
-    SLICE,
     SNAPSHOT,
     SNAPSHOT_CHECK,
     WITHOUT,
@@ -33,20 +31,21 @@ from tests.test_start_date_basis import (
     module,
 )
 
-UNIT = "us/regulation/7/273/9/d"
+SECTION = "us/regulation/7/273/9"
+UNIT = SECTION + "/d"
 SINCE = "2017-01-01"
 
 
-def proof(**changes) -> dict:
-    """The field as the corpus writes it for a paragraph row."""
+def proof(since: str = SINCE, **changes) -> dict:
+    """The field as the corpus writes it for a paragraph row of the section."""
 
     value = {
-        "date": SINCE,
+        "date": since,
         "through": "2026-07-17",
         "compared_version": {
             "kind": "ecfr-renderer-paragraph-blocks",
             "renderer_url": "https://www.ecfr.gov/api/renderer/v1/content/enhanced/"
-            "2017-01-01/title-7?part=273&section=273.9",
+            f"{since}/title-7?part=273&section=273.9",
             "content_sha256": "a" * 64,
             "retrieved": "2026-12-22",
         },
@@ -130,7 +129,7 @@ def test_without_the_field_nothing_changes(tmp_path):
     ],
 )
 def test_a_date_in_the_text_decides(tmp_path, body):
-    ev = unit(tmp_path, {FIELD: proof(date="2025-10-01")}, body=body)
+    ev = unit(tmp_path, {FIELD: proof("2025-10-01")}, body=body)
     assert ev.unchanged_since_start(body) is None
     assert found(module("2025-10-01"), ev, citation=UNIT, text=body) == [
         (WITHOUT, "2025-10-01")
@@ -187,10 +186,13 @@ BAD = {
     "new-key": proof(note="checked by hand"),
     "new-version-key": _nested("compared_version", "note", "x"),
     "new-change-list-key": _nested("change_list", "kind", "uscode-source-credit"),
-    "short-date": proof(date="2017-1-1"),
-    "no-calendar-date": proof(date="2017-02-30"),
-    "timestamp": proof(date="2017-01-01T00:00:00Z"),
-    "after-through": proof(date="2026-07-18"),
+    "short-date": proof("2017-1-1"),
+    "no-calendar-date": proof("2017-02-30"),
+    "timestamp": proof("2017-01-01T00:00:00Z"),
+    "after-through": proof("2026-07-18"),
+    "before-the-first-version": proof("2016-12-31"),
+    "scaffold": proof("0001-01-01"),
+    "another-day-than-the-version": proof(date="2018-03-03"),
     "through-before-capture": proof(through="2026-07-16"),
     "through-after-capture": proof(through="2026-07-18"),
     "unknown-kind": _nested(
@@ -200,18 +202,30 @@ BAD = {
         "compared_version", "kind", ["ecfr-renderer-paragraph-blocks"]
     ),
     "unknown-compared": proof(compared="paragraph"),
+    "section-comparison": proof(compared="section_without_its_notes"),
     "history-text": proof(start_of_history="true"),
     "history-number": proof(start_of_history=1),
     "bad-version-digest": _nested("compared_version", "content_sha256", "A" * 64),
     "short-list-digest": _nested("change_list", "sha256", "b" * 63),
-    "version-host": _nested(
-        "compared_version", "renderer_url", "https://www.ecfr.gov.example.org/x"
+    "another-section": _nested(
+        "compared_version",
+        "renderer_url",
+        "https://www.ecfr.gov/api/renderer/v1/content/enhanced/"
+        "2017-01-01/title-7?part=273&section=273.90",
     ),
-    "version-user": _nested(
-        "compared_version", "renderer_url", "https://www.ecfr.gov@example.org/x"
+    "another-host": _nested(
+        "compared_version",
+        "renderer_url",
+        "https://www.ecfr.gov.example.org/api/renderer/v1/content/enhanced/"
+        "2017-01-01/title-7?part=273&section=273.9",
     ),
-    "list-scheme": _nested("change_list", "url", "http://www.ecfr.gov/api"),
+    "another-part-list": _nested(
+        "change_list",
+        "url",
+        "https://www.ecfr.gov/api/versioner/v1/versions/title-7.json?part=274",
+    ),
     "list-url-number": _nested("change_list", "url", 7),
+    "version-retrieved": _nested("compared_version", "retrieved", "22 December 2026"),
     "retrieved": _nested("change_list", "retrieved", "22 December 2026"),
 }
 
@@ -219,9 +233,9 @@ BAD = {
 @pytest.mark.parametrize("value", list(BAD.values()), ids=list(BAD))
 def test_a_field_that_the_reader_does_not_know_proves_nothing(value):
     # The value never proves a date, and it still bars the snapshot.
-    assert read_text_unchanged_since({FIELD: value}, source_as_of=SNAPSHOT) is None
+    row = {"citation_path": UNIT, "source_as_of": SNAPSHOT}
+    assert read_text_unchanged_since({FIELD: value}, **row) is None
     read = metadata_start_dates({FIELD: value}, source_as_of=SNAPSHOT)
-    assert read.unchanged_since is None
     assert read.unreadable_fields == (FIELD,)
     assert read.states_a_date
 
@@ -234,31 +248,95 @@ def test_a_bad_field_leaves_the_unit_without_a_start(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    ("path", "read"),
+    [
+        (UNIT, date(2017, 1, 1)),
+        (UNIT + "/1/ii", date(2017, 1, 1)),
+        # A section row is compared as a section.
+        (SECTION, None),
+        ("us/regulation/7/273/90/d", None),
+        ("us/regulation/42/273/9/d", None),
+        ("us/statute/7/273/9/d", None),
+        ("us-az/manual/des/faa/page-9", None),
+        ("nz/regulation/7/273/9/d", None),
+        (None, None),
+    ],
+)
+def test_the_proof_is_of_the_row_that_holds_it(path, read):
+    assert (
+        read_text_unchanged_since(
+            {FIELD: proof()}, citation_path=path, source_as_of=SNAPSHOT
+        )
+        == read
+    )
+
+
 def test_the_capture_day_of_the_row_is_needed():
-    assert read_text_unchanged_since({FIELD: proof()}, source_as_of=None) is None
+    assert (
+        read_text_unchanged_since(
+            {FIELD: proof()}, citation_path=UNIT, source_as_of=None
+        )
+        is None
+    )
 
 
-def test_a_section_row_and_a_slice_of_it(tmp_path):
+def test_a_section_row(tmp_path):
     value = proof(compared="section_without_its_notes", start_of_history=False)
-    rows = [_row(PARENT, body=PARENT_BODY, metadata={FIELD: value})]
-    _release, _attestation, body, ev = _candidate(tmp_path, rows, SLICE)
-    # A text that stood unchanged holds an unchanged slice.
-    assert found(module(SINCE), ev, citation=SLICE, text=body) == []
+    ev = unit(tmp_path, {FIELD: value}, citation=SECTION)
+    assert found(module(SINCE, cite=SECTION), ev, citation=SECTION) == []
+
+
+def _below(tmp_path, lead_in, heading=None):
+    """The unit under a section row that prints ``lead_in`` before it."""
+
+    section = _row(SECTION, body=f"{lead_in}\n(d) {SILENT}", heading=heading)
+    rows = [section, _row(UNIT, body=f"(d) {SILENT}", metadata={FIELD: proof()})]
+    return _candidate(tmp_path, rows, UNIT)[2:]
+
+
+def test_the_text_above_the_unit_decides(tmp_path):
+    body, ev = _below(tmp_path / "silent", "The following deductions apply:")
+    assert found(module(SINCE), ev, citation=UNIT, text=body) == []
+    body, ev = _below(
+        tmp_path / "dated", "Beginning October 1, 2026, the following apply:"
+    )
+    assert ev.unchanged_since_start(body) is None
+    assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
+    body, ev = _below(
+        tmp_path / "heading",
+        "The following deductions apply:",
+        heading="Deductions from October 1, 2026",
+    )
+    assert ev.unchanged_since_start(body) is None
+
+
+def test_text_above_that_is_not_proven_decides(tmp_path):
+    # Paragraph (c) has no row, so its text is not separated from the lead-in.
+    body, ev = _below(tmp_path, "(c) The agency pays it.")
+    assert ev.unchanged_since_start(body) is None
+
+
+def test_a_slice_of_a_stored_row_has_no_proved_date(tmp_path):
+    # The text above a slice is not separated from it.
+    value = proof(compared="section_without_its_notes")
+    rows = [_row(SECTION, body=PARENT_BODY, metadata={FIELD: value})]
+    _release, _attestation, body, ev = _candidate(tmp_path, rows, SECTION + "/a")
+    assert ev.stated_metadata.unreadable_fields == (FIELD,)
+    assert ev.unchanged_since_start(body) is None
 
 
 def test_a_composed_text_has_no_proved_date(tmp_path):
     # A paragraph that was removed between the two rows shows in neither.
     rows = [
-        {**_row(PARENT, body=None), "body": None},
-        _row(PARENT + "/1", body=PARENT_BODY, metadata={FIELD: proof()}),
-        _row(PARENT + "/2", metadata={FIELD: proof()}),
+        {**_row(UNIT, body=None), "body": None},
+        _row(UNIT + "/1", body=PARENT_BODY, metadata={FIELD: proof()}),
+        _row(UNIT + "/2", metadata={FIELD: proof()}),
     ]
-    _release, _attestation, body, ev = _candidate(tmp_path, rows, PARENT)
+    _release, _attestation, body, ev = _candidate(tmp_path, rows, UNIT)
     assert ev.unchanged_since_start(body) is None
-    assert found(module(SINCE, cite=PARENT), ev, citation=PARENT, text=body) == [
-        (WITHOUT, SINCE)
-    ]
-    assert found(module("2026-08-01", cite=PARENT), ev, citation=PARENT, text=body) == [
+    assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
+    assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == [
         (SNAPSHOT_CHECK, "2026-08-01")
     ]
 
@@ -268,15 +346,22 @@ def test_the_prompt_does_not_offer_the_proved_date(tmp_path):
 
     from tests.test_evals import _write_test_corpus_release
 
-    rows = [_row(PARENT, body=PARENT_BODY, metadata={FIELD: proof(date="2019-04-16")})]
+    rows = [_row(UNIT, metadata={FIELD: proof("2019-04-16")})]
     release = _write_test_corpus_release(tmp_path, rows)
-    resolved, workspace, prompt = _sliced_workspace(tmp_path, release, SLICE)
-    assert workspace.start_date_evidence == _validator_evidence(release, resolved)
-    assert workspace.start_date_evidence.unchanged_since_start(resolved.body) == date(
-        2019, 4, 16
-    )
+    resolved, workspace, prompt = _sliced_workspace(tmp_path, release, UNIT)
+    evidence = workspace.start_date_evidence
+    assert evidence == _validator_evidence(release, resolved)
+    assert evidence.unchanged_since_start(resolved.body) == date(2019, 4, 16)
     # The row metadata is shown as it is stored; the start rule names no date.
     before, metadata = prompt.split("=== BEGIN Provision metadata", 1)
     _metadata, after = metadata.split("=== END Provision metadata", 1)
     assert "unchanged_since" not in before + after
     assert "2019-04-16" not in before + after
+
+
+def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():
+    for check in (
+        sde.CHECK_START_WITHOUT_BASIS,
+        sde.CHECK_SNAPSHOT_START_WITH_STATED_DATE,
+    ):
+        assert "unchanged_since" not in check.requires + check.fix
