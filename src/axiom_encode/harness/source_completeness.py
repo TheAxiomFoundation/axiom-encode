@@ -46267,14 +46267,16 @@ def _condition_cues_read_uk_text() -> bool:
     return namespace == "uk" or namespace.startswith("uk-")
 
 
+# Corpus paths identify jurisdictions, including subdivisions such as us-ca.
+_ENGLISH_SOURCE_JURISDICTIONS = frozenset({"ca", "nz", "uk", "us"})
+
+
 def _is_english_verb_falls(match: re.Match[str]) -> bool:
-    """Exclude the verb in ``the day falls within a week`` from a UK corpus.
-
-    "falls" joins a condition to a rule only in German. Other corpora keep the
-    cue, and so does text with no citation path, since nothing says its language.
-    """
-
-    return match.group(0).lower() == "falls" and _condition_cues_read_uk_text()
+    """Keep German 'falls' (if) when the source language is unknown."""
+    if match.group(0).lower() != "falls":
+        return False
+    namespace = _CONDITION_CUE_CITATION_PATH.get().partition("/")[0]
+    return namespace.partition("-")[0] in _ENGLISH_SOURCE_JURISDICTIONS
 
 
 @functools.lru_cache(maxsize=4096)
