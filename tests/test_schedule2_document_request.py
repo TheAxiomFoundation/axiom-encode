@@ -32,21 +32,25 @@ def rules_of(payload):
     return {r["name"]: r for r in payload["rules"] if r["kind"] == "derived"}
 
 
+def witnesses_of(payload, cases):
+    rules = rules_of(payload)
+    asserted = {
+        n: [c for c in cases if n in s._test_case_output_names(c)] for n in rules
+    }
+    env = s._constant_rule_environment(payload)
+    witnesses = s._toggled_formula_boolean_selectors(
+        rules, asserted_by_rule=asserted, formula_environment=env
+    )
+    return asserted, env, witnesses
+
+
 @functools.cache
 def context():
     """The unchanged candidate's rules, cases, constants and witnesses.
 
     Shared by every test: a test changes only its own copy of ``PAYLOAD``.
     """
-    rules = rules_of(PAYLOAD)
-    asserted = {
-        n: [c for c in CASES if n in s._test_case_output_names(c)] for n in rules
-    }
-    env = s._constant_rule_environment(PAYLOAD)
-    witnesses = s._toggled_formula_boolean_selectors(
-        rules, asserted_by_rule=asserted, formula_environment=env
-    )
-    return rules, asserted, env, witnesses
+    return rules_of(PAYLOAD), *witnesses_of(PAYLOAD, CASES)
 
 
 def witness():
@@ -58,6 +62,10 @@ def witness():
 
 
 def relevant(payload=PAYLOAD, branch=BRANCH, w=None, body=BODY, citation=CITATION):
+    if payload is not PAYLOAD:
+        # A changed candidate must still be readable for witnesses. All its
+        # cases take seconds; what they show does not enter the answer below.
+        witnesses_of(payload, CASES[:4])
     return s._document_request_selector_is_relevant(
         branch,
         w or witness(),
