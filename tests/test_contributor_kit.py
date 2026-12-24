@@ -2000,7 +2000,7 @@ def test_the_queue_refuses_to_start_a_held_unit_without_the_kit_check(
     """The heartbeat that marks the units ``encoding`` is the second guard."""
 
     pa = [cite("pa", n) for n in range(1, 5)]
-    monkeypatch.setattr(kit.Kit, "recheck_holds", lambda self, leases: (leases, []))
+    monkeypatch.setattr(kit.Kit, "recheck_holds", lambda self, leases: (leases, [], []))
 
     def hold_after_claim() -> dict:
         hold_by_hand(tmp_path / "store", clock, [pa[2]])
@@ -2214,7 +2214,14 @@ def test_a_refused_hold_report_releases_the_lease(
     assert only.split(",") == pa[1:]
     assert any("hold report on" in line and "released" in line for line in lines)
     assert state_of(queue, pa[0])["state"] == "ready"
-    assert record["batches"][0]["outcomes"]["held"] == 1
+    [batch] = record["batches"]
+    assert batch["outcomes"].get("held") is None
+    assert batch["outcomes"]["released"] == 1
+    assert batch["held"] == [] and batch["released"] == [pa[0]]
+    saved = json.loads(
+        (tmp_path / "results" / "run-20261224T120007Z" / "kit-run.json").read_text()
+    )
+    assert saved["batches"][0]["released"] == [pa[0]]
 
 
 def test_a_failed_hold_report_stops_the_batch(
@@ -2261,3 +2268,62 @@ def test_a_failed_hold_report_stops_the_batch(
             .get(citation)
         )
         assert entry is None or entry["state"] == "ready"
+
+
+def damage_hold_list(store_root: Path, clock: Clock) -> None:
+    store = LocalFileStore(store_root, clock=clock)
+    snapshot = store.snapshot()
+    store.commit(snapshot.revision, {"lists/holds.json": {"schema": "x"}}, "damage")
+
+
+def test_a_damaged_hold_list_during_a_run_stops_it(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 7)]
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "tree"}}, [], person="owner"
+    )
+
+    class DamagingRunner(FakeRunner):
+        def __call__(self, call, on_wait, every):
+            if not self.calls:
+                damage_hold_list(tmp_path / "store", clock)
+            return super().__call__(call, on_wait, every)
+
+    runner = DamagingRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120009Z",
+        out=lines.append,
+    ).run(max_batches=3)
+    assert len(runner.calls) == 1
+    first, stopped = record["batches"]
+    assert [x["citation"] for x in first["claimed"]] == pa[:4]
+    assert stopped["claimed"] == []
+    assert stopped["stop"] == [
+        "the hold list is damaged; run the kit again after the queue owner's "
+        "next hold publish"
+    ]
+    saved = json.loads(
+        (tmp_path / "results" / "run-20261224T120009Z" / "kit-run.json").read_text()
+    )
+    assert saved["batches"][-1]["stop"] == stopped["stop"]
+    # A new run refuses at the start and names the damage.
+    with pytest.raises(kit.KitError, match="the hold list is damaged"):
+        kit.Kit(make_cfg(tmp_path), queue).packages()
+
+
+def test_a_refused_release_is_logged_not_raised(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    lines: list[str] = []
+    k = kit.Kit(make_cfg(tmp_path), queue, out=lines.append)
+    k._release(
+        [{"citation": cite("pa", 1), "lease_id": "income_tax-us-pa.nolease0000"}]
+    )
+    assert any(
+        line.startswith(f"kit: release of {cite('pa', 1)} refused") for line in lines
+    )

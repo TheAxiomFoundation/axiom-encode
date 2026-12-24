@@ -267,6 +267,13 @@ def _parser() -> argparse.ArgumentParser:
         "file for. Without it, a publish that leaves out a source is refused.",
     )
     publish.add_argument(
+        "--repair",
+        action="store_true",
+        help="Publish over a stored list that is missing or fails its check, "
+        "even when that frees units that a hold blocked. The answer lists them "
+        "(repair_freed).",
+    )
+    publish.add_argument(
         "--allow-shrink",
         action="store_true",
         help="Publish even when the holds of a source shrink by more than 20 percent.",
@@ -400,6 +407,7 @@ def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, An
         drop_sources=args.drop_source,
         clear=args.clear,
         allow_shrink=args.allow_shrink,
+        repair=args.repair,
     )
     read = {label: 0 for label in sources}
     for row in rows:

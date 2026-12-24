@@ -294,7 +294,7 @@ seed     --package ID --worklist FILE --rulespec DIR [--open-prs FILE] --person 
 build    --corpus DIR --rulespec DIR [--open-prs FILE] [--package ID ...] --person P
 status   [--json] [--encoder-version V]
 holds publish [--queue-file [LABEL=]FILE ...] [--signing-file [LABEL=]FILE ...]
-         [--drop-source LABEL ...] [--allow-shrink] [--clear] --person P
+         [--drop-source LABEL ...] [--allow-shrink] [--repair] [--clear] --person P
 holds show [--json]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
@@ -377,9 +377,14 @@ axiom-encode queue ... holds show [--json]
   | A source of the published list has no file in this publish | `--drop-source LABEL` for each source to remove |
   | The holds of a source shrink by more than 20 percent | `--allow-shrink` |
   | The publish has no file | `--clear`, the only way to empty the list |
+  | The stored list is missing or fails its check, and the publish would free a unit that a hold blocked | `--repair`; the answer lists the freed units (`repair_freed`) |
 
   The answer gives the holds per source before and after (`per_source`), and
-  stderr prints one line per source.
+  stderr prints one line per source. A source whose rows all fall outside
+  the queue gives zero holds; if it had holds before, that publish needs
+  `--allow-shrink`. Without a stored list the first two guards cannot
+  compare, so the `--repair` guard stops a publish that would silently free
+  held units.
 - **Two file formats**, read by their header. Any bad line, an unknown header,
   or a `# rows: N` line that is not the number of rows refuses the whole
   publish; the queue is then unchanged.
@@ -419,7 +424,8 @@ axiom-encode queue ... holds show [--json]
   `build` print a warning. Publish again after every seed or build.
 - With no published list, nothing is held and nothing is checked. A list that
   fails its check stops every claim; `status` shows it as damaged and every
-  package as blocked, and the next publish repairs it.
+  package as blocked. A publish replaces it; when that publish would free a
+  unit that a hold blocked, it needs `--repair` (see the guards above).
 
 What a hold does:
 

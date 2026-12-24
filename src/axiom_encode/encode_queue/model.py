@@ -142,9 +142,18 @@ class QueueError(Exception):
     """A queue request that is refused. The queue is unchanged."""
 
 
-class StaleHoldsError(QueueError):
+class HoldListError(QueueError):
+    """A claim that waits for the next publish of the hold list."""
+
+
+class StaleHoldsError(HoldListError):
     """A claim on a package whose members changed since the hold list was
     published. The claim waits for the next publish."""
+
+
+class DamagedHoldsError(HoldListError):
+    """The stored hold list fails its check. Nothing is claimed until the
+    next publish repairs it."""
 
 
 def utc_now() -> datetime:

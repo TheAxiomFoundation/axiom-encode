@@ -2615,3 +2615,78 @@ def test_status_shows_a_damaged_hold_list_and_seed_still_warns(tmp_path, capsys)
     # The warning after a seed or build does not fail the command.
     [warning] = _holds_warning(queue)
     assert "fails its check" in warning
+
+
+@pytest.mark.parametrize("damage", ["damaged", "deleted"])
+def test_a_publish_over_a_lost_list_frees_held_units_only_with_repair(store, damage):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    claim(queue, count=2)
+    sources = {
+        "s1": {"kind": "queue", "match": "unit"},
+        "s2": {"kind": "signing", "match": "unit"},
+    }
+    rows = [
+        {"citation": A, "class": "x", "source": "s1"},
+        {"citation": B, "class": "y", "source": "s2"},
+    ]
+    assert sorted(queue.publish_holds(sources, rows, person="alice")["blocked"]) == [
+        A,
+        B,
+    ]
+    snapshot = store.snapshot()
+    store.commit(
+        snapshot.revision,
+        {
+            model.list_doc(model.HOLDS_LIST): (
+                {"schema": "other"} if damage == "damaged" else None
+            )
+        },
+        damage,
+    )
+    # Without the stored list no guard can see that s2 was left out: refused.
+    with pytest.raises(QueueError, match=r"free 1 units that a hold blocked \(.*b\)"):
+        queue.publish_holds({"s1": sources["s1"]}, rows[:1], person="alice")
+    with pytest.raises(QueueError, match="publish with repair"):
+        queue.publish_holds({}, [], person="alice", clear=True)
+    assert ledger(queue)[B]["state"] == "blocked"
+    # A publish that frees nothing needs no repair.
+    result = queue.publish_holds(sources, rows, person="alice")
+    assert result["repair_freed"] == [] and result["freed"] == []
+    # With repair, the answer names the units it freed.
+    store.commit(
+        store.snapshot().revision,
+        {
+            model.list_doc(model.HOLDS_LIST): (
+                {"schema": "other"} if damage == "damaged" else None
+            )
+        },
+        damage,
+    )
+    result = queue.publish_holds(
+        {"s1": sources["s1"]}, rows[:1], person="alice", repair=True
+    )
+    assert result["repair_freed"] == [B] and result["freed"] == [B]
+    assert B not in ledger(queue)
+    assert ledger(queue)[A]["state"] == "blocked"
+
+
+def test_the_cli_repair_flag(tmp_path, capsys):
+    store_dir = tmp_path / "q"
+    store = LocalFileStore(store_dir)
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    claim(queue, count=2)
+    one = tmp_path / "one.tsv"
+    one.write_text(f"unit\tclass\n{A}\tx\n{B}\tx\n")
+    argv = ("holds", "publish", "--signing-file", str(one), "--person", "alice")
+    assert run_queue(["--store-dir", str(store_dir), *argv]) == 0
+    capsys.readouterr()
+    store.commit(
+        store.snapshot().revision, {model.list_doc(model.HOLDS_LIST): None}, "lost"
+    )
+    one.write_text(f"unit\tclass\n{A}\tx\n")
+    assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
+    assert "publish with repair" in capsys.readouterr().err
+    code, result = run(capsys, store_dir, *argv, "--repair")
+    assert code == 0 and result["repair_freed"] == [B]

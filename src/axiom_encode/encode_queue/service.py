@@ -161,7 +161,14 @@ class _Work:
         return True
 
     def hold_index(self) -> model.HoldIndex:
-        document = self.published_list(model.HOLDS_LIST)
+        try:
+            document = self.published_list(model.HOLDS_LIST)
+        except model.DamagedHoldsError:
+            raise
+        except QueueError as error:
+            raise model.DamagedHoldsError(
+                f"the hold list is damaged: {error}"
+            ) from None
         cached = getattr(self, "_hold_index", None)
         if cached is None or cached[0] is not document:
             self._hold_index = (document, model.HoldIndex(document))
@@ -681,6 +688,7 @@ class EncodeQueue:
         drop_sources: tuple[str, ...] | list[str] = (),
         clear: bool = False,
         allow_shrink: bool = False,
+        repair: bool = False,
     ) -> dict[str, Any]:
         """Replace the hold list with ``rows``, in one commit.
 
@@ -703,7 +711,11 @@ class EncodeQueue:
           refused unless ``drop_sources`` names it;
         - a source whose holds shrink by more than 20 percent is refused
           unless ``allow_shrink``;
-        - only ``clear`` (with no source) publishes an empty list.
+        - only ``clear`` (with no source) publishes an empty list;
+        - when the stored list is missing or fails its check, the two guards
+          above cannot compare, so a publish that would free a unit blocked
+          by a hold is refused unless ``repair``; the answer lists the units
+          it freed (``repair_freed``).
 
         In the same commit:
 
@@ -897,8 +909,19 @@ class EncodeQueue:
                     else:
                         continue
                     work.touch(model.ledger_doc(package))
+            if previous is None and freed and not repair:
+                # The list that blocked these units is gone or damaged, so
+                # nothing shows that this publish means to free them.
+                shown = ", ".join(freed[:10]) + (" ..." if len(freed) > 10 else "")
+                raise QueueError(
+                    f"the stored hold list is missing or damaged, and this "
+                    f"publish would free {len(freed)} units that a hold "
+                    f"blocked ({shown}); check the files, then publish with "
+                    "repair"
+                )
             result = {
                 "changed": changed or bool(blocked or freed or refreshed),
+                "repair_freed": freed if previous is None else [],
                 "holds": len(kept),
                 "per_source": per_source,
                 "outside_queue": outside,
@@ -978,7 +1001,9 @@ class EncodeQueue:
                     work.rollback(saved)
                     refusal = {"ok": False, "error": str(error)}
                     if isinstance(error, model.StaleHoldsError):
-                        refusal["stale_holds"] = True
+                        refusal["hold_list"] = "stale"
+                    elif isinstance(error, model.DamagedHoldsError):
+                        refusal["hold_list"] = "damaged"
                     results.append(refusal)
             summary = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
             owner = next(
@@ -996,8 +1021,10 @@ class EncodeQueue:
     def _one(self, op: dict[str, Any]) -> dict[str, Any]:
         result = self.apply([{k: v for k, v in op.items() if v is not None}])[0]
         if not result["ok"]:
-            if result.get("stale_holds"):
+            if result.get("hold_list") == "stale":
                 raise model.StaleHoldsError(result["error"])
+            if result.get("hold_list") == "damaged":
+                raise model.DamagedHoldsError(result["error"])
             raise QueueError(result["error"])
         return result
 

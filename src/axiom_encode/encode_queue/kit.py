@@ -1008,6 +1008,8 @@ class BatchResult:
     # Units on the hold list: passed over by a dry-run preview, or blocked
     # by the check right before the encode (no attempt).
     held: list[dict[str, Any]] = field(default_factory=list)
+    # Units whose hold report the queue refused: released, never encoded.
+    released: list[str] = field(default_factory=list)
 
 
 class Kit:
@@ -1122,6 +1124,12 @@ class Kit:
             )
         if not chosen:
             raise KitError(f"no package of the queue is assigned to {self.cfg.person}")
+        damaged = (status.get("holds") or {}).get("damaged")
+        if damaged:
+            raise KitError(
+                f"the hold list is damaged ({damaged}); ask the queue owner to "
+                "publish it again (queue holds publish)"
+            )
         stale = [
             p["id"]
             for p in status["packages"]
@@ -1177,14 +1185,18 @@ class Kit:
                     lease_seconds=self.cfg.lease_seconds,
                     request_id=request,
                 )
-            except model.StaleHoldsError:
-                # A seed or build during this run changed the package; its
-                # holds wait for the owner's next publish. Give back what
-                # this batch already claimed and stop the run.
+            except model.HoldListError as error:
+                # A seed or build during this run changed the package, or the
+                # list was damaged: the claims wait for the owner's next
+                # publish. Give back what this batch already claimed and stop.
                 self._release(claimed)
+                what = (
+                    "the hold list is damaged"
+                    if isinstance(error, model.DamagedHoldsError)
+                    else f"package {package} changed after the hold list was published"
+                )
                 raise KitError(
-                    f"package {package} changed after the hold list was "
-                    "published; run the kit again after the queue owner's next "
+                    f"{what}; run the kit again after the queue owner's next "
                     "hold publish"
                 ) from None
         return claimed
@@ -1196,7 +1208,7 @@ class Kit:
         if not leases:
             return
         try:
-            self.queue.apply(
+            answers = self.queue.apply(
                 [
                     {
                         "op": "release",
@@ -1212,6 +1224,13 @@ class Kit:
                 f"kit: release not sent ({error}); the {len(leases)} reserved "
                 "leases expire with no attempt"
             )
+            return
+        for lease, answer in zip(leases, answers, strict=True):
+            if not answer.get("ok"):
+                self.out(
+                    f"kit: release of {lease['citation']} refused "
+                    f"({answer.get('error')}); its lease expires"
+                )
 
     def heartbeat(
         self,
@@ -1267,13 +1286,14 @@ class Kit:
 
     def recheck_holds(
         self, leases: list[dict[str, Any]]
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
         """Right before the encode: read the hold list again from the store.
 
         A unit that was held after its claim is reported ``blocked`` with
         the category ``queue-hold`` (not an attempt; its lease ends) and is
-        not given to the runner. Returns (units to run, held units). A list
-        that cannot be read refuses the batch (fail closed).
+        not given to the runner. Returns (units to run, held units, units
+        whose report was refused and whose lease was released). A list that
+        cannot be read refuses the batch (fail closed).
         """
 
         try:
@@ -1305,7 +1325,7 @@ class Kit:
                 }
             )
         if not ops:
-            return keep, held
+            return keep, held, []
         try:
             answers = self.queue.apply(ops)
         except (QueueError, GitHubApiError, GitHubUnknownResult) as error:
@@ -1320,7 +1340,8 @@ class Kit:
                 )
         # A refused report leaves the lease open: give it back, never run it.
         self._release([x for x in leases if x["citation"] in refused])
-        return keep, held
+        held = [x for x in held if x["citation"] not in refused]
+        return keep, held, refused
 
     # -- one batch
     def batch(self, number: int, packages: list[str], dry_run: bool) -> BatchResult:
@@ -1330,6 +1351,7 @@ class Kit:
         except KitError as error:
             return BatchResult(name, [], [], [], Counter(), [str(error)], True, None)
         held: list[dict[str, Any]] = []
+        released: list[str] = []
         if dry_run:
             held = list(self.previewed_held)
             for x in held:
@@ -1344,7 +1366,7 @@ class Kit:
             if not dry_run:
                 # The last look at the hold list before the units are marked
                 # ``encoding``: a unit held since its claim never starts.
-                leases, held = self.recheck_holds(leases)
+                leases, held, released = self.recheck_holds(leases)
                 for x in held:
                     self.out(f"kit: {name}: held, not encoded: {_held_line(x)}")
         except KitError as error:
@@ -1377,6 +1399,9 @@ class Kit:
             if held:
                 later.held = held + later.held
                 later.outcomes["held"] += len(held)
+            if released:
+                later.released = released + later.released
+                later.outcomes["released"] += len(released)
             return later
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
@@ -1446,8 +1471,18 @@ class Kit:
                         "held" if c in held_now else "lease_lost" for c in lost
                     )
                     outcomes["held"] += len(held)
+                    outcomes["released"] += len(released)
                     return BatchResult(
-                        name, leases, [], [], +outcomes, [], False, None, held
+                        name,
+                        leases,
+                        [],
+                        [],
+                        +outcomes,
+                        [],
+                        False,
+                        None,
+                        held,
+                        released,
                     )
         self.out(
             f"kit: {name}: {len(leases)} units "
@@ -1511,7 +1546,11 @@ class Kit:
             stop.append("interrupted")
         if held:
             outcomes["held"] += len(held)
-        return BatchResult(name, leases, ops, answers, outcomes, stop, hard, code, held)
+        if released:
+            outcomes["released"] += len(released)
+        return BatchResult(
+            name, leases, ops, answers, outcomes, stop, hard, code, held, released
+        )
 
     def run(self, *, dry_run: bool = False, max_batches: int | None = None) -> dict:
         packages = self.packages()
@@ -1565,6 +1604,7 @@ class Kit:
                     "stop": b.stop,
                     "runner_exit": b.runner_exit,
                     "held": b.held,
+                    "released": b.released,
                 }
                 for b in batches
             ],

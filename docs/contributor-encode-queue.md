@@ -147,8 +147,9 @@ Holds:
 
 - `run` also refuses to start when the owner seeded or built one of your
   packages after the last publish of the hold list. Ask the owner to publish
-  it again (`queue holds publish`). If that seed or build comes during a
-  run, the next claim is refused: the kit gives back the units that batch
+  it again (`queue holds publish`). It refuses too when the hold list is
+  damaged. If that seed or build, or the damage, comes during a run, the
+  next claim is refused: the kit gives back the units that batch
   already claimed and stops, with the reason in the summary and in
   `kit-run.json`. Run the kit again after the owner's next hold publish.
 - The kit reads the hold list again after the claim, right before the units
@@ -161,7 +162,8 @@ Holds:
 - If the hold list cannot be read, or the queue does not take the kit's
   report of a held unit, the kit releases the batch and stops. If the queue
   refuses the report of one held unit (the hold was removed in between), the
-  kit releases that lease and does not encode the unit.
+  kit releases that lease and does not encode the unit; the run record lists
+  it under `released`, and the outcomes count it as `released`.
 - `run --dry-run` prints `held, not previewed: <unit> (<hold>)` for each held
   unit that a claim passes over.
 
