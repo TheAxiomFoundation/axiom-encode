@@ -955,40 +955,59 @@ candidate_review_record=not_written status=<status> advisory_findings=<N> reason
 ```
 
 **Only `written status=passed` admits a candidate.** Then commit the module
-and its companion test unchanged and go on with step 2. A record with the
-status `failed` (or `partial`) is at the same path. It admits nothing, and no
-candidate goes into a train with it: it exists so that the verdict stays known.
-The option adds no model call, changes no prompt, and never changes the result
-of the encode.
+and its companion test unchanged and go on with step 2. Any other written
+record is at the same path and admits nothing. It exists so that the verdict
+stays known, and no candidate goes into a train with it. The option adds no
+model call, changes no prompt, and never changes the result of the encode.
 
-- A `passed` record is written only for a clean candidate, and only when the
-  check of the signing run admits it for the exact bytes on disk. A `failed`
-  record is also written for a candidate that is not clean. A review that came
-  to no verdict (`status=unavailable`), or no review (`status=none`), leaves
-  no file.
-- **A second review of the same bytes.** Nothing searches a directory for
-  records. The publisher counts a review only when its file is given to it:
-  hand each written record, also a `failed` one, to
-  `scripts/publish_candidate_review.py --record <file>` with the ledger of the
-  review machine, before any other review of the same bytes. The review is
-  then in the ledger, also when nobody is enrolled and nothing is published,
-  and a later record for the same bytes is refused. `create` itself does not
-  read the ledger: a runner that has a `failed` record must not call it for
-  the same bytes.
-- A repair or a retry makes a new review; the record is the last one's, for
-  the last bytes, and `run.attempt` counts the reviews of that run.
+| `status` | Meaning | File |
+|---|---|---|
+| `passed` | The review passed. | Only for a clean candidate, and only when the check of the signing run admits the record for the exact bytes on disk. |
+| `failed`, `partial` | The review did not pass. | `failed` also for a candidate that is not clean. |
+| `error` | The review did not pass, and its findings are withheld (a local detail, or more than 64 findings). The field `error` says why, without finding text. | Yes. |
+| `unavailable` | The review came to no verdict for the bytes on disk. | No. |
+| `unbound` | A review ran, but the module can have no record (for example zero rules). | No. |
+| `none` | No reviewer ran on the final candidate. | No. |
+
+**A second review of the same bytes.** Only the publisher refuses one: a later
+record for the same bytes is refused by `scripts/publish_candidate_review.py`,
+and only when the first record was given to it. The check of the signing run
+reads no ledger, and `create` reads none either. So for a train that an owner
+dispatches, the rule for the runner is the only guard: a runner that has a
+record that did not pass must not review the same bytes again, and must not
+use a later pass for them.
+
+The publisher searches no directory. Hand a record over with `--record <file>`
+and the ledger of the review machine: one file for each call, in the order in
+which the reviews were made. The review is then in the ledger, also when
+nobody is enrolled and nothing is published. The publisher takes at most three
+versions of one module (`MAX_REVIEWS_PER_MODULE`), and each record it was
+given counts, also one of a failed encode. The recommended rule is therefore:
+hand over the record of each candidate that passed validation, whether its
+review passed or not. Keep the record of a candidate that is not clean with
+its attempt.
+
+Limits and conditions:
+
+- A repair or a retry makes a new review. The record is the last one's, for
+  the last bytes. A failed review of bytes that a repair or a retry replaced
+  leaves no record; only `run.attempt`, which counts the reviews of that run,
+  shows that there was one.
 - `reviewed.commit` is null, because the candidate is in no commit yet. The
   two file digests bind the review. `encoder.commit` is the commit at the
   start of the run.
 - The reviewer inside `encode` also reads the advisory validator findings of
   the run; `create` has none to show. `advisory_findings` in the output line
-  says how many there were. The v1 record has no field for them, only the
-  digest of the prompt really sent; a v2 schema should add one. The signing
-  run compares neither. It takes the record in the pull request body, and
-  refuses the unit when the body holds two.
-- A finding that holds a machine-local path or an e-mail address leaves no
-  record; so does the login name in a path or before an `@`. The raw output is
-  not searched: keep it local.
+  counts all of them; the prompt shows at most 10 and gives the number of the
+  others. The v1 record has no field for them, only the digest of the prompt
+  really sent; a v2 schema should add one. The signing run compares neither.
+  It takes the record in the pull request body, and refuses the unit when the
+  body holds two.
+- No finding text with a machine-local path, an e-mail address, or the login
+  name in a path or before an `@` is written: a passed review with such a
+  finding leaves no record, any other an `error` record. A login name alone in
+  a sentence is not found and is written, because it can be an ordinary word.
+  The raw output is not searched: keep it local.
 - The file must not exist, its directory must, and it must be outside the
   RuleSpec checkout. This is checked before the first model call. The option
   is refused with `--apply`, with `--skip-reviewers` and for a replacement,
