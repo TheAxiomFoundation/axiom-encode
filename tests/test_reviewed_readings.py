@@ -934,6 +934,12 @@ def first_version(rule, **change):
     return lambda p, c: p["rules"][rule]["versions"][0].update(change)
 
 
+def atom_path(rule, atom, path):
+    return lambda p, c: p["rules"][rule]["metadata"]["proof"]["atoms"][atom].update(
+        path=path
+    )
+
+
 def quote(rule, atom, **change):
     def edit(payload, cases):
         atoms = payload["rules"][rule]["metadata"]["proof"]["atoms"]
@@ -960,56 +966,38 @@ def second_rule(formula, results):
     return edit
 
 
-def total_of_a_covering_rule(payload, cases):
-    """The total reads a rule for the clause, which has the name of the fact."""
-    add_rule("stated_award", name="base_amount_award")(payload, cases)
-    add_rule("base_amount_award", name="total")(payload, cases)
-    for case in cases:
-        case["output"].update(base_amount_award=4150, total=4150)
-
-
 def relation_of_the_clause(payload, cases):
     add_rule("other > 0", name="members", kind="derived_relation")(payload, cases)
     del payload["rules"][-1]["dtype"]
 
 
-def parameter_named_for_the_fact(payload, cases):
-    payload["rules"][STATED]["name"] = "award_for_zero_base_amount"
-    first_version(AWARD, formula="award_for_zero_base_amount")(payload, cases)
-    add_rule("award_for_zero_base_amount > 5", name="is_high", dtype="Judgment")(
-        payload, cases
-    )
+def other_parameter(value="9999", **version):
+    def edit(payload, cases):
+        add_rule(value, name="other_award", kind="parameter")(payload, cases)
+        payload["rules"][-1]["versions"][0].update(version)
+
+    return edit
 
 
-def early_parameter(payload, cases):
-    add_rule("9999", name="other_award", kind="parameter")(payload, cases)
-    payload["rules"][-1]["versions"][0]["effective_from"] = "2010-01-01"
+def second_version(rule):
+    def edit(payload, cases):
+        made = payload["rules"][rule]
+        made["versions"].append(dict(made["versions"][0], effective_from="2022-01-01"))
+        made["versions"][0]["effective_to"] = "2021-12-31"
+        atoms = made["metadata"]["proof"]["atoms"]
+        atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
 
-
-def second_version(payload, cases):
-    award = payload["rules"][0]
-    award["versions"].append(dict(award["versions"][0], effective_from="2022-01-01"))
-    award["versions"][0]["effective_to"] = "2021-12-31"
-    atoms = award["metadata"]["proof"]["atoms"]
-    atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
+    return edit
 
 
 def later_case(payload, cases):
-    second_version(payload, cases)
+    second_version(AWARD)(payload, cases)
     cases.append(dict(cases[1], period="2023"))
 
 
-def proof_of_one_version(rule, atom):
-    """Everything holds for both versions, but the second lacks one quote."""
-
-    def edit(payload, cases):
-        later_amount(payload, cases)
-        payload["rules"][STATED]["versions"][1]["formula"] = "4150"
-        cases[2]["output"] = dict(award=4150)
-        if atom is not None:
-            del payload["rules"][rule]["metadata"]["proof"]["atoms"][2 + atom]
-
-    return edit
+def second_version_of_the_parameter(payload, cases):
+    second_version(STATED)(payload, cases)
+    cases.append(dict(cases[1], period="2023"))
 
 
 def asserts_the_parameter(year):
@@ -1047,29 +1035,25 @@ def two_rules_of_one_name(formula):
     return edit
 
 
-def reads_in_a_test(formula, *helpers):
-    """A yes-or-no rule of the clause reads this. It gives no amount itself."""
+def shorter(name, day):
+    """Both versions lie inside the dates of the law, but one isn't in force in 2021."""
+    return lambda p, c: [
+        r["versions"][0].update(day) for r in p["rules"] if r["name"] == name
+    ]
+
+
+def every_output(key, value=4150):
+    return lambda p, c: [case.update(output={key: value}) for case in c]
+
+
+def sets(key, award):
+    """The second case sets this input. The first case still shows the amount."""
 
     def edit(payload, cases):
-        add_rule(formula, name="is_special", dtype="Judgment")(payload, cases)
-        for name, kind, value in helpers:
-            add_rule(value, name=name, kind=kind, source="Unrelated", metadata={})(
-                payload, cases
-            )
+        cases[1]["input"][key] = award
+        cases[1]["output"]["award"] = award
 
     return edit
-
-
-def later_amount(payload, cases):
-    later_case(payload, cases)
-    stated = payload["rules"][1]
-    stated["versions"].append(
-        dict(stated["versions"][0], effective_from="2022-01-01", formula="4200")
-    )
-    stated["versions"][0]["effective_to"] = "2021-12-31"
-    atoms = stated["metadata"]["proof"]["atoms"]
-    atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
-    cases[2]["output"] = dict(award=4200)
 
 
 @pytest.mark.parametrize(
@@ -1084,8 +1068,30 @@ def later_amount(payload, cases):
         (asserts_the_parameter("2019"), False),
         (asserts_the_parameter("2021"), True),
         (asserts_the_parameter("2026"), False),
-        # A case that sets the parameter itself shows nothing.
-        (lambda p, c: [case["input"].update(stated_award=1) for case in c], False),
+        # Each of the two has to be in force on the day of a case.
+        (shorter("stated_award", dict(effective_from="2024-01-01")), False),
+        (shorter("stated_award", dict(effective_to="2020-12-31")), False),
+        (
+            shorter(
+                "stated_award",
+                dict(effective_from="2024-01-01", effective_to="2022-01-01"),
+            ),
+            False,
+        ),
+        (shorter("award", dict(effective_from="2024-01-01")), False),
+        # No case sets the parameter or the rule, whatever the others show.
+        (sets("stated_award", 99), False),
+        (sets("us:statutes/99/777/a#stated_award", 4150), False),
+        (sets("award", 4150), False),
+        # Another module's output isn't the award, and two values are none.
+        (every_output("us:statutes/99/777/a#award"), True),
+        (every_output("ca/statute/8#award"), False),
+        (every_output("us:statutes/99/778#award"), False),
+        (
+            lambda p, c: c[1]["output"].update({"us:statutes/99/777/a#award": 4150}),
+            False,
+        ),
+        (every_output("total"), False),
         # Both rules quote the law that fixes the fact.
         (quote(AWARD, 1, excerpt="the base amount"), False),
         (quote(AWARD, 1, corpus_citation_path=CITE), False),
@@ -1094,52 +1100,37 @@ def later_amount(payload, cases):
         (quote(AWARD, 1, excerpt=f"It is false that {FIX['excerpt']}."), False),
         (quote(STATED, 1, excerpt=f"It is false that {FIX['excerpt']}."), False),
         (quote(AWARD, 1, excerpt="the base  amount\nis zero"), True),
-        # Each version quotes that law, and each amount the place that prints it.
-        (proof_of_one_version(AWARD, None), True),
-        (proof_of_one_version(AWARD, 1), False),
-        (proof_of_one_version(STATED, 1), False),
-        (proof_of_one_version(STATED, 0), False),
-        # The parameter quotes the place that prints the amount.
+        # Another spelling of the same place in the proof, and another place.
+        (atom_path(AWARD, 1, "versions.formula"), True),
+        (atom_path(AWARD, 1, "versions[1].formula"), False),
+        (atom_path(STATED, 0, "versions[0].effective_from"), False),
+        # Both quote the place that prints the amount.
+        (quote(AWARD, 0, excerpt="."), False),
+        (quote(AWARD, 0, excerpt="war"), False),
+        (quote(AWARD, 0, excerpt="If the base amount is zero"), False),
+        (quote(AWARD, 0, excerpt="$4,150"), True),
         (quote(STATED, 0, excerpt="If the base amount is zero"), False),
         (quote(STATED, 0, excerpt="The net cost is added."), False),
         (quote(STATED, 0, excerpt="the award is  $4,150"), True),
         (quote(STATED, 0, corpus_citation_path="us/statute/99/777"), False),
         (lambda p, c: p["rules"][STATED].update(kind="derived"), False),
         (lambda p, c: p["rules"][STATED].update(versions=[]), False),
-        # Another parameter, with a formula, is no obstacle.
-        (add_rule("stated_award / 2", name="half_award", kind="parameter"), True),
-        (parameter_named_for_the_fact, True),
-        # Each version has a case of its own, and the same amount.
-        (second_version, False),
-        (later_case, True),
-        (later_amount, False),
+        (lambda p, c: p["rules"][STATED].update(name="base_amount_award"), False),
+        # Only one parameter and one rule, each with one version.
+        (other_parameter(), False),
+        (other_parameter("0.01", effective_from="2010-01-01"), False),
+        (later_case, False),
+        (second_version_of_the_parameter, False),
         (another_amount, False),
-        # A second parameter that quotes the clause, from before the dates.
-        (early_parameter, False),
-        # A second rule for the clause.
+        (first_version(STATED, formula="4200"), False),
+        (first_version(STATED, formula="an amount"), False),
         (second_rule("net_cost", (0, 10)), False),
-        (second_rule("stated_award", (4150, 4150)), True),
-        (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), True),
-        (relation_of_the_clause, True),
+        (second_rule("stated_award", (4150, 4150)), False),
+        (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), False),
+        (relation_of_the_clause, False),
         (only_a_relation(), False),
         (only_a_relation(STATED), False),
         (two_rules_of_one_name("net_cost"), False),
-        # A yes-or-no rule can't read the fact, also not through another rule.
-        (reads_in_a_test("base_amount > 0"), False),
-        (reads_in_a_test("# base_amount\nnet_cost > 0"), True),
-        (
-            reads_in_a_test("helper > 0", ("helper", "derived", "base_amount")),
-            False,
-        ),
-        (
-            reads_in_a_test(
-                "extra > 0",
-                ("extra", "parameter", "ordinary_base_amount"),
-                ("ordinary_base_amount", "parameter", "2000"),
-            ),
-            False,
-        ),
-        (total_of_a_covering_rule, True),
         (lambda p, c: p["rules"][AWARD].update(dtype="Decimal"), False),
         # The assertion disagrees with the module.
         (lambda p, c: [case["output"].update(award=1) for case in c], False),
@@ -1230,7 +1221,7 @@ def nested(*rules):
     return payload
 
 
-@pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
+@pytest.mark.parametrize("formula", ["award", "net_cost"])
 @pytest.mark.parametrize(
     "text,place,quote",
     [
@@ -1247,7 +1238,7 @@ def nested(*rules):
     ],
 )
 def test_a_fixed_fact_binds_each_rule_of_the_clause(
-    monkeypatch, text, place, quote, formula, passes
+    monkeypatch, text, place, quote, formula
 ):
     """A second rule cites a part of the clause, or more. It may ignore the amount."""
     _text, rule, payload = two_items("")
@@ -1263,17 +1254,29 @@ def test_a_fixed_fact_binds_each_rule_of_the_clause(
         under_the_law(rule("award", "stated_award", home, FIXED)),
         under_the_law(rule("final_award", formula, place, quote)),
     ]
-    cases = one_case(award=4150, final_award=4150 if passes else 7)
+    cases = one_case(award=4150, final_award=4150 if formula == "award" else 7)
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
-    assert asks_for_a_pair(found) is not passes
+    assert asks_for_a_pair(found)
+    # Without that rule, or with it for paragraph (a), the module passes.
+    final = payload["rules"].pop()
+    del cases[0]["output"]["final_award"]
+    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+    assert not asks_for_a_pair(found)
+    if text == NESTED:
+        final.update(source="99 USC 777(a)(a)")
+        final["metadata"]["proof"]["atoms"][0]["source"]["excerpt"] = (
+            "The blue gain is paid."
+        )
+        payload["rules"].append(final)
+        cases[0]["output"]["final_award"] = 4150 if formula == "award" else 7
+        found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
+        assert not asks_for_a_pair(found)
 
 
-@pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
+@pytest.mark.parametrize("formula", ["award", "net_cost"])
 @pytest.mark.parametrize("dtype", ["Money", "money", "Decimal", "Integer", None])
 @pytest.mark.parametrize("cite", [CITE, CITE + "/b", "us/statute/99/777"])
-def test_a_quote_under_a_nearby_path_binds_its_rule(
-    monkeypatch, cite, dtype, formula, passes
-):
+def test_a_quote_under_a_nearby_path_binds_its_rule(monkeypatch, cite, dtype, formula):
     """The rule quotes the clause, but its proof cites a part of the text, or more."""
     payload = nested(
         ("award", "stated_award", "(b)", FIXED), ("final_award", formula, "", FIXED)
@@ -1281,9 +1284,9 @@ def test_a_quote_under_a_nearby_path_binds_its_rule(
     final = payload["rules"][-1]
     final["dtype"] = dtype
     final["metadata"]["proof"]["atoms"][0]["source"]["corpus_citation_path"] = cite
-    cases = one_case(award=4150, final_award=4150 if passes else 7)
+    cases = one_case(award=4150, final_award=4150 if formula == "award" else 7)
     found = findings(monkeypatch, NESTED, payload, cases, entry(NESTED, FIXED))
-    assert asks_for_a_pair(found) is not passes
+    assert asks_for_a_pair(found)
 
 
 @pytest.mark.parametrize("quote,passes", [(FIXED, True), (FEE, False)])
@@ -1330,17 +1333,14 @@ def test_a_fixed_fact_with_no_last_date(monkeypatch):
     payload["rules"][0]["versions"][0]["effective_from"] = "2019-01-01"
     found = str(findings(monkeypatch, text, payload, cases, row))
     assert "within 2020-01-01 to any later date" in found
-    assert "None may read a value matching base amount" in found
-    assert f"must quote exactly `{FIX['excerpt']}` of {FIX['citation_path']}" in found
+    assert f"and exactly `{FIX['excerpt']}` of {FIX['citation_path']}" in found
 
 
 def test_a_fixed_fact_settles_only_the_clause_of_its_entry(monkeypatch):
     """Paragraph (b) repeats the clause of (a). It needs an entry of its own."""
     text = f"(a) The blue gain is paid. {FIXED}\n\n(b) The net cost is paid. {FIXED}"
-    payload = nested(
-        ("award", "stated_award", "(a)", FIXED), ("grant", "stated_award", "(b)", FIXED)
-    )
-    cases = one_case(award=4150, grant=4150)
+    payload = nested(("award", "stated_award", "(a)", FIXED))
+    cases = one_case(award=4150)
     row = entry(text, FIXED)
     rows = [json.dumps(row), json.dumps(row | dict(physical_start=text.rindex(FIXED)))]
     for count, asks in ((1, True), (2, False)):
@@ -1475,6 +1475,21 @@ def test_a_fixed_phrase_states_the_fact_and_the_amount_alone(text):
         rr.parse(fixed_row(text))
 
 
+@pytest.mark.parametrize("printed", ["$0.50", "$41.50", "$500", "$1,234,567.89"])
+def test_a_fixed_result_is_whole_dollars_or_has_cents(monkeypatch, printed):
+    assert rr.parse(fixed_row(FIXED.replace("$4,150", printed), result=printed))
+    text, payload, cases = fixed_unit()
+    text = text.replace("$4,150", printed)
+    payload = json.loads(json.dumps(payload).replace("$4,150", printed))
+    value = printed.strip("$").replace(",", "")
+    payload["rules"][STATED]["versions"][0]["formula"] = value
+    for case in cases:
+        case["output"] = dict(award=float(value))
+    row = json.loads(fixed_row(FIXED.replace("$4,150", printed), result=printed))
+    row["source_text_sha256"] = rr.text_sha256(text)
+    assert not asks_for_a_pair(findings(monkeypatch, text, payload, cases, row))
+
+
 @pytest.mark.parametrize(
     "printed,result",
     [
@@ -1482,6 +1497,12 @@ def test_a_fixed_phrase_states_the_fact_and_the_amount_alone(text):
         ("$4,150,000", "$4,150"),
         ("25 percent", "25"),
         ("$0", "$0"),
+        ("$0.00", "$0.00"),
+        # An amount that can be read two ways.
+        ("$0,01", "$0,01"),
+        ("$4,,150", "$4,,150"),
+        ("$4,150,", "$4,150,"),
+        ("$41.5", "$41.5"),
     ],
 )
 def test_a_fixed_result_is_a_whole_dollar_amount(printed, result):
@@ -1546,14 +1567,22 @@ def test_a_finding_on_another_clause_gets_no_hint_on_a_fixed_fact(listed, hint):
     assert ("a law fixes the fact" in issues[0]) is hint
 
 
+@pytest.mark.parametrize("push", [False, True])
+def test_a_pending_entry_works_in_a_local_run_only(monkeypatch, push):
+    """An author can try an entry before its review. A push refuses it."""
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    if push:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    text, payload, cases = fixed_unit()
+    row = entry(text, FIXED) | dict(reviewer="pending-owner-review", reviewed_at=None)
+    found = findings(monkeypatch, text, payload, cases, row)
+    assert asks_for_a_pair(found) is push
+
+
 @pytest.mark.parametrize(
     "author,reviewer",
-    [
-        ("Jane Doe", "Jane  Doe"),
-        ("Jane Doe", " jane doe"),
-        ("A", "pending-owner-review "),
-    ]
-    + [("A", "Pending-Owner-Review")],
+    [("Jane Doe", "Jane  Doe"), ("Jane Doe", " jane doe")]
+    + [("A", "pending-owner-review "), ("A", "Pending-Owner-Review")],
 )
 def test_spaces_and_capitals_make_no_other_reviewer(monkeypatch, author, reviewer):
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")

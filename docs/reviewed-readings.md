@@ -22,7 +22,7 @@ amounts, use a pair that moves the operand alone, or two cases in which the
 operand sets the output. Parameters cannot qualify. A rule covers a numeric
 phrase as it does today. For a condition, a rule covers the lettered or numbered
 clause that holds the phrase; words before the first such clause belong to the
-rules that cite the unit. One covering rule is enough, except for `fixed_by_law`.
+rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes no second one.
 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
   the phrase. It doesn't examine whether the words are a class or whether the
@@ -77,45 +77,40 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   that is zero, with the word written twice if there is only one: `[["levy","levy"]]`.
   Other groups can name an amount that the clause sets aside.
 
-  Three demands take the place of the pair. They bind each rule of the clause: a rule
-  with a citation that the check reads as the clause or a part of it, and a rule that
-  quotes any words of the phrase, under the path of the source, of a part of it or of a
-  text that holds it. The quote must be verbatim, apart from its spaces.
-  * Every version of such a rule starts and ends inside the dates and quotes the excerpt
-    of the fixing law, and no other words with it, in a formula proof. The periods of
-    its assertions start inside them too. A version needs an end only if `to` has a
-    date.
-  * A parameter holds the printed amount in each of its versions. It quotes the
-    words that print the amount, and the fixing law, and fits the dates. Any other
-    parameter that quotes words of the phrase quotes that law and fits the dates too.
-    A parameter that only cites the clause isn't bound.
-  * Such a rule for an amount gives the stated amount and no more: in each version its
-    formula is the name of that parameter, or of another such rule. Each version has a
-    case that asserts the amount, and no case asserts another. A rule with the `dtype`
-    `Judgment` and a relation give no amount. At least one rule with the `dtype` `Money`
-    quotes words of the phrase. No rule of the clause reads a name that matches
-    `operand_words`, directly or through local rules and parameters, except that
-    parameter and other rules of the clause.
+  In place of the pair, the module has one parameter and one rule for the clause, and no
+  others. A rule is one for the clause if the check reads its citation as the clause or
+  a part of it, or if it quotes any words of the phrase, under the path of the source,
+  of a part of it or of a text that holds it. A parameter counts if it quotes such
+  words.
+  * Each of the two has one version. It starts and ends inside the dates, and needs an
+    end only if `to` has a date.
+  * The formula proof of each quotes the place that prints the amount, and the excerpt
+    of the fixing law with no other words.
+  * The parameter holds the printed amount, as the check for numbers reads it. The rule
+    is a derived rule with the `dtype` `Money`, and its formula is the parameter's name
+    alone.
+  * At least one case asserts the rule. Every assertion on either of the two is the
+    printed amount, names no other module, and falls on a day when both are in force and
+    the law fixes the fact. No case sets either of them as an input.
 
-  So give the clause a rule of its own, and let the rules of other clauses read it. The
-  check doesn't examine those other rules: whether the rule that pays reads the rule of
-  the clause, under which condition, or what it adds. Nor does it examine whether the
-  law fixes the fact for everyone and every year between the dates, whether the printed
-  amount is still the law, or whom, for which period, in which unit and in which years a
-  rule gives it. Other rules of
-  the module may cover years outside the dates, and may leave the clause out there. A
-  rule that quotes no words of the phrase and cites the clause in a way that the check
-  can't read, such as with a section sign, isn't bound.
+  Rules of other clauses read this rule. The check doesn't examine what they do with it:
+  whether the rule that pays reads it, under which condition, or what it adds. Nor does
+  it examine whether the law fixes the fact for everyone and every year between the
+  dates, whether the printed amount is still the law, or whom, for which period, in
+  which unit and in which years the rule gives it. A rule that quotes no words of the
+  phrase and cites the clause in a way that the check can't read, such as with a section
+  sign, doesn't count, and neither does a parameter that only cites the clause.
 
   Some right modules keep the demand for a pair. They have one of these:
-  * a rule of the clause for another amount, such as the amount of one of its items or
-    of another sentence of a unit without numbered clauses;
+  * a second rule of the clause, a yes-or-no rule included, or a rule for another
+    amount, such as one of its items or another sentence of a unit without numbered
+    clauses;
   * a rule for an item after the phrase that the check reads as part of the same clause,
     such as the inflation rule of 26 USC 642(b)(2)(C)(iii)(II) for (iii)(I): it can be a
     deferred output;
-  * a version of a rule of the clause from before the dates;
-  * a rule of the clause that does more than give the amount: it adds, takes a limit or a
-    share, or tests a condition;
+  * a second version, or one from before the dates;
+  * a rule of the clause that does more than give the amount: it adds, takes a limit or
+    a share, or tests a condition;
   * a heading with the condition word that ends with a period, or that stands on a line
     of its own above a numbered item. The check reads it as a clause of its own.
 
