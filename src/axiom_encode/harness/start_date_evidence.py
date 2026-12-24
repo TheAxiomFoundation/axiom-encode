@@ -1120,10 +1120,10 @@ def text_prints_any_date(text: str) -> bool:
 def _date_matches(text: str) -> Iterator[tuple[int, int]]:
     """Each match of the patterns of :func:`text_prints_any_date`, unsorted."""
 
-    without_sections = _without_section_numbers(text)
+    without_years = _without_name_and_section_years(text)
     for pattern, read in (
-        (_ANY_DATE, without_sections),
-        (_MAY_DATE, without_sections),
+        (_ANY_DATE, without_years),
+        (_MAY_DATE, without_years),
         (_METADATA_DATE, text),
         (_MAY_DATE, text),
         (_DAY_WITHOUT_YEAR, text),
