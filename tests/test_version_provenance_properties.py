@@ -210,6 +210,7 @@ class _Tree:
     lock_dep: int = 0
     py_dep: int = 0
     docs: int = 0
+    changelog: int = 0
 
     def files(self) -> dict[str, str]:
         dependencies = f'dependencies = ["dep{self.py_dep}"]\n' if self.py_dep else ""
@@ -230,6 +231,7 @@ class _Tree:
                 f'source = {{ editable = "." }}\n{lock_dep}'
             ),
             "docs.md": f"{self.docs}\n",
+            "CHANGELOG.md": f"{self.changelog}\n",
         }
         if self.extra:
             files[self.extra] = "EXTRA = 1\n"
@@ -288,7 +290,29 @@ class _History:
         tree = self._edited(self.tree(self.main[-1]), edit)
         self.main.append(self._commit((self.main[-1],), tree, date))
 
+    def _late_bump(self, main_edits: list[tuple], extra: str) -> None:
+        """A bump commit on main's head; main moves on; then the bump merges."""
+        self.changes += 1
+        start = self.main[-1]
+        bumped = {"version": f"0.20.{self.changes}", "changelog": self.changes}
+        tree = replace(self.tree(start), **bumped)
+        if extra == "commit":  # not a bump: its commit carries an encoder change
+            tree = replace(tree, encoder=self.changes)
+        side = self._commit((start,), tree, self.clock + 1)
+        for edit in main_edits:
+            self.clock += 60
+            self._on_main(edit, self.clock)
+        self.clock += 60
+        merged = replace(self.tree(self.main[-1]), **bumped)
+        if extra:  # "merge": the merge itself adds the encoder change
+            self.changes += 1
+            merged = replace(merged, encoder=self.changes)
+        self.main.append(self._commit((self.main[-1], side), merged, self.clock))
+
     def apply(self, operation: tuple) -> None:
+        if operation[0] == "late_bump":
+            self._late_bump(*operation[1:])
+            return
         if operation[0] != "merge":
             self.clock += 60
             self._on_main(operation, self.clock)
@@ -389,7 +413,19 @@ _MERGES = st.tuples(
     st.sampled_from(["main", "side"]),  # the merge's other files
     st.booleans(),  # the side branch's commits are newer than main's
 )
-_OPERATIONS = st.lists(st.one_of(_EDITS, _MERGES), min_size=1, max_size=7)
+_LATE_BUMPS = st.tuples(
+    st.just("late_bump"),
+    st.lists(_EDITS, max_size=2),  # what lands between the bump's base and its merge
+    st.sampled_from(["", "", "commit", "merge"]),
+)
+_OPERATIONS = st.lists(st.one_of(_EDITS, _MERGES, _LATE_BUMPS), min_size=1, max_size=7)
+# An encoder change lands between the bump's base and its merge, then another.
+_LATE_BUMP = [("late_bump", [("encoder",)], "")]
+_LATE_BUMP_THEN_A_CHANGE = [*_LATE_BUMP, ("docs",), ("encoder",)]
+_LATE_BUMPS_THAT_ARE_NONE = [
+    ("late_bump", [("encoder",)], "commit"),
+    ("late_bump", [("encoder",)], "merge"),
+]
 
 _REVIEW_NON_NUMERIC_HEAD = [("version", "0.2.11rc1")]
 _REVIEW_LEFT_AND_DECLARED_AGAIN = [
@@ -499,6 +535,9 @@ def test_a_leading_space_keeps_a_path_outside_the_encoder(redeclaration: bool):
 @example(operations=_REVIEW_NON_NUMERIC_HEAD)
 @example(operations=_REVIEW_LEFT_AND_DECLARED_AGAIN)
 @example(operations=_REVIEW_RESTORING_MERGE)
+@example(operations=_LATE_BUMP)
+@example(operations=_LATE_BUMP_THEN_A_CHANGE)
+@example(operations=_LATE_BUMPS_THAT_ARE_NONE)
 def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
     operations: list[tuple],
 ):
@@ -545,6 +584,8 @@ def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
 @settings(max_examples=8, **_HISTORY_SETTINGS)
 @given(operations=_OPERATIONS)
 @example(operations=_REVIEW_LEFT_AND_DECLARED_AGAIN)
+@example(operations=_LATE_BUMP_THEN_A_CHANGE)
+@example(operations=_LATE_BUMPS_THAT_ARE_NONE)
 def test_one_version_names_one_encoder_state_on_main(operations: list[tuple]):
     note(f"operations={operations!r}")
     with _written(operations) as (history, repo, _root):

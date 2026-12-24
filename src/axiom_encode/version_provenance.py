@@ -1,7 +1,9 @@
 """Encoder version provenance at any git ref, with no third-party imports.
 
 The encoder version must name exactly one encoder state: an encoder-affecting
-file may not change after the latest commit that increased the version. The
+file may not change after the latest commit that increased the version, or
+after the merge that landed that commit on ``main`` when the merge is exactly a
+version bump (``counted_from``). The
 ``--apply`` guard in ``cli.py`` and the provisioner enforce this at ``HEAD``.
 This module checks the same rule at any ref, so that
 
@@ -309,7 +311,8 @@ def is_versioned_path(path: str) -> bool:
 
 
 def unversioned_changes(repo: Path, ref: str = "HEAD") -> list[str]:
-    """Encoder-affecting paths that changed at ``ref`` after its latest bump.
+    """Encoder-affecting paths that changed at ``ref`` after its latest bump
+    (after the merge that landed it, see ``counted_from``).
 
     Deletions and both sides of a move count, and ``-z`` keeps non-ASCII names
     unquoted, as in cli and the provisioner. Raises ``ValueError`` when the
@@ -328,8 +331,9 @@ def unversioned_changes(repo: Path, ref: str = "HEAD") -> list[str]:
     bump = latest_version_commit(repo, ref)
     if bump is None:
         raise ValueError(f"no committed encoder version bump is reachable from {ref}")
-    changed = set(_changed_since(repo, bump, ref))
-    changed.update(main_history_changes(repo, ref, bump, versions["pyproject"]))
+    start = counted_from(repo, ref, bump, versions["pyproject"])
+    changed = set(_changed_since(repo, start, ref))
+    changed.update(main_history_changes(repo, ref, start, versions["pyproject"]))
     return sorted(changed)
 
 
@@ -499,6 +503,40 @@ def _blob(repo: Path, commit: str, path: str) -> str | None:
         return None
 
 
+def counted_from(
+    repo: Path,
+    ref: str,
+    bump: str,
+    version: str,
+    *,
+    environment: dict[str, str] | None = None,
+) -> str:
+    """The commit after which an encoder change needs a new version: ``bump``,
+    or the merge that brought it to main when that merge is exactly a bump.
+
+    The bump workflow writes its commit on the main head it sees. A pull request
+    that is ahead of the bump in the merge queue lands between that head and
+    the bump's merge. On main's first-parent line the version starts at the
+    merge, so it still names one encoder state there: the merge's own, which
+    holds that pull request. Changes after the merge need a new bump, as before.
+
+    Only ``ref``'s first-parent arrival at ``version`` can count, and only when
+    ``_bump_landing_refusal`` finds nothing. Any other merge, such as one of a
+    pull request with a hand bump, counts from ``bump`` as before. The
+    ``--apply`` guard calls this function; the provisioner keeps its own copy.
+    """
+    arrival = _first_parent_arrival(
+        first_parent_versions(repo, ref, environment), version
+    )
+    if arrival is None or arrival == bump:
+        return bump
+    if _parents(repo, arrival, environment)[1:] != [bump]:
+        return bump
+    if _bump_landing_refusal(repo, arrival, environment) is not None:
+        return bump
+    return arrival
+
+
 def main_history_changes(
     repo: Path,
     ref: str,
@@ -518,6 +556,8 @@ def main_history_changes(
        main's first-parent line, for example a merge that kept a pull request's
        older hand bump. Its number may already name another state, so the
        version files need a bump.
+    ``bump`` is the commit the rule counts from (``counted_from``).
+
     2. Main first reached this version at another commit than ``bump``, for
        example the bump workflow's commit when a merged branch carries its own
        hand bump to the same number. Encoder changes after that commit run
@@ -680,7 +720,7 @@ _REGULAR_FILE = "100644"
 
 
 def _raw_diff(
-    repo: Path, old: str, new: str
+    repo: Path, old: str, new: str, environment: dict[str, str] | None = None
 ) -> list[tuple[str, str, str, str, str, str]]:
     """``(old mode, new mode, old blob, new blob, status, path)`` per changed
     path: every path, no rename pairing, no hidden submodule."""
@@ -697,6 +737,7 @@ def _raw_diff(
         "--no-textconv",
         old,
         new,
+        environment=environment,
     )
     fields = out.split("\0")
     entries = []
@@ -709,17 +750,96 @@ def _raw_diff(
     return entries
 
 
-def _blob_bytes(repo: Path, oid: str) -> bytes:
+def _blob_bytes(
+    repo: Path, oid: str, environment: dict[str, str] | None = None
+) -> bytes:
     return subprocess.run(
         [_git_binary(), "-C", str(repo), "cat-file", "blob", oid],
         capture_output=True,
         check=True,
-        env=_git_environment(),
+        env=environment if environment is not None else _git_environment(),
     ).stdout
 
 
-def _parents(repo: Path, commit: str) -> list[str]:
-    return _git(repo, "rev-list", "--parents", "-n", "1", commit).split()[1:]
+def _parents(
+    repo: Path, commit: str, environment: dict[str, str] | None = None
+) -> list[str]:
+    return _git(
+        repo, "rev-list", "--parents", "-n", "1", commit, environment=environment
+    ).split()[1:]
+
+
+def _bump_landing_refusal(
+    repo: Path, merge: str, environment: dict[str, str] | None = None
+) -> str | None:
+    """Why the merge commit ``merge`` does not land exactly a version bump, or
+    None when it does. Read from the commits, never from a name or a title:
+
+    1. ``merge`` has two parents, the base and the bump commit. The bump commit
+       has one parent, and that parent is on the base's first-parent line, so it
+       was a main head.
+    2. The bump commit changes exactly ``BUMP_FILES``, each a regular file
+       before and after (mode 100644, status M).
+    3. The merge changes its base by the same files, from the same blobs to the
+       same blobs: the landed tree is the base plus the bump and nothing else.
+    4. In each version file only the encoder version differs, so the bump
+       carries no dependency, hash or source change.
+
+    Conditions 1 to 4 of ``bump_pull_request_refusal``, which CI applies before
+    the merge, with a stricter condition 1. That proof also regenerates the
+    changelog text, which is no encoder state.
+    """
+    parents = _parents(repo, merge, environment)
+    if len(parents) != 2:
+        return f"{merge[:12]} is not a two-parent merge"
+    base, head = parents
+    head_parents = _parents(repo, head, environment)
+    if len(head_parents) != 1:
+        return "the merged head is not one commit on a single parent"
+    (start,) = head_parents
+    main_line = _git(
+        repo, "rev-list", "--first-parent", base, environment=environment
+    ).split()
+    if start not in main_line:
+        return "the merged head's parent is not on the base's first-parent line"
+    bumped = sorted(_raw_diff(repo, start, head, environment), key=lambda e: e[5])
+    if [entry[5] for entry in bumped] != sorted(BUMP_FILES):
+        return f"the merged head does not change exactly {', '.join(BUMP_FILES)}"
+    if any(
+        entry[:2] + entry[4:5] != (_REGULAR_FILE, _REGULAR_FILE, "M")
+        for entry in bumped
+    ):
+        return "the merged head changes a bump file's type or mode"
+    if sorted(_raw_diff(repo, base, merge, environment), key=lambda e: e[5]) != bumped:
+        return "the merge changes the base by more or less than the bump"
+    blobs = {entry[5]: (entry[2], entry[3]) for entry in bumped}
+    declared = _first(
+        _PYPROJECT_VERSION,
+        _blob_bytes(repo, blobs["pyproject.toml"][1], environment).decode(
+            "utf-8", "replace"
+        ),
+    )
+    if not declared:
+        return "pyproject.toml declares no version in the merged head"
+    for path, pattern in _VERSION_PATTERNS.items():
+        old, new = (_blob_bytes(repo, oid, environment) for oid in blobs[path])
+        if _with_version(old, pattern, declared) != new:
+            return f"{path} changes more than the encoder version"
+    return None
+
+
+def _with_version(
+    content: bytes, pattern: re.Pattern[str], version: str
+) -> bytes | None:
+    """``content`` with its declared version replaced, or None without one."""
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    match = pattern.search(text)
+    if match is None:
+        return None
+    return (text[: match.start(1)] + version + text[match.end(1) :]).encode("utf-8")
 
 
 def bump_pull_request_refusal(repo: Path, ref: str = "HEAD") -> str | None:
@@ -744,8 +864,10 @@ def bump_pull_request_refusal(repo: Path, ref: str = "HEAD") -> str | None:
        entry, so no dependency, hash or source changes.
     5. ``bump`` run on P's files and history writes the head's four files byte
        for byte.
-    6. The version files agree at ``ref``, and no encoder change at ``ref`` is
-       left unversioned.
+    6. The version files agree at ``ref``, and the base has no encoder change
+       that is newer than the bump. ``counted_from`` accepts such a merge once
+       it is on main; here it means that the pull request is behind its base,
+       and the full suite runs.
     """
     if _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true":
         return f"{repo} is a shallow clone; the proof needs full history"
@@ -835,7 +957,9 @@ def bump_pull_request_refusal(repo: Path, ref: str = "HEAD") -> str | None:
     if set(versions.values()) != {version}:
         return f"the version files disagree at {ref}: {versions}"
     try:
-        pending = unversioned_changes(repo, merge)
+        pending = sorted(
+            {*unversioned_changes(repo, merge), *_changed_since(repo, head, merge)}
+        )
     except ValueError as exc:
         return str(exc)
     if pending:

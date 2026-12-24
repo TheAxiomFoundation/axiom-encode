@@ -810,6 +810,176 @@ def test_two_encoder_trees_on_one_version_need_a_bump_in_every_copy(
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
 
+# --- A bump that lands behind another pull request ------------------------------
+
+
+def _write_file(path: str, text: str):
+    def write(repo: Path) -> None:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+
+    return write
+
+
+def _nothing(_repo: Path) -> None:
+    return None
+
+
+def _late_bump(
+    repo: Path,
+    *,
+    between=_write_file("src/axiom_encode/ahead.py", "AHEAD = 1\n"),
+    in_bump=_nothing,
+    second_commit=None,
+    in_merge=_nothing,
+) -> tuple[str, str]:
+    """The bump workflow bumps main; ``between`` lands first; the bump merges.
+
+    Returns the bump commit and its merge on main.
+    """
+    _change_encoder(repo, 1)
+    _git(repo, "checkout", "-qb", "bump")
+    version_provenance.bump(repo)
+    in_bump(repo)
+    _commit(repo, "Bump encoder version to 0.2.11")
+    if second_commit is not None:
+        second_commit(repo)
+        _commit(repo, "one more commit")
+    bump = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    between(repo)
+    _commit(repo, "a pull request ahead of the bump")
+    _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
+    in_merge(repo)
+    if _git(repo, "status", "--porcelain"):
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "--amend", "--no-edit")
+    return bump, _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_bump_that_lands_behind_a_pull_request_covers_it_in_every_copy(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, merge = _late_bump(repo)
+    # The pull request is newer than the bump's own commit, and part of the
+    # state that main's first commit at this version holds.
+    assert version_provenance._changed_since(repo, bump, merge) == [
+        "src/axiom_encode/ahead.py"
+    ]
+    assert version_provenance.latest_version_commit(repo) == bump
+    assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == merge
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+    # The next bump lists the pull request, which this one does not name.
+    (repo / "docs.md").write_text("docs\n")
+    _commit(repo, "docs")
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+@pytest.mark.parametrize(
+    "path", ["src/axiom_encode/ahead.py", "src/axiom_encode/later.py", "uv.lock"]
+)
+def test_an_encoder_change_after_the_bumps_merge_needs_a_new_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+):
+    _late_bump(repo)
+    with (repo / path).open("a") as changed:
+        changed.write("# later\n")
+    _commit(repo, "an encoder change after the merge")
+    assert version_provenance.unversioned_changes(repo) == [path]
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def _executable(repo: Path) -> None:
+    (repo / "uv.lock").chmod(0o755)
+
+
+_POSING_BUMPS = {
+    "the merge adds an encoder change": {
+        "in_merge": _write_file("src/axiom_encode/evil.py", "EVIL = 1\n")
+    },
+    "the merge adds a script": {"in_merge": _write_file("scripts/evil.py", "x\n")},
+    "the merge changes the changelog": {
+        "in_merge": _write_file("CHANGELOG.md", "other text\n")
+    },
+    "the bump commit adds an encoder change": {
+        "in_bump": _write_file("src/axiom_encode/evil.py", "EVIL = 1\n")
+    },
+    "the bump commit adds a document": {"in_bump": _write_file("docs.md", "docs\n")},
+    "the bump commit leaves the changelog": {
+        "in_bump": lambda repo: _git(repo, "checkout", "HEAD", "--", "CHANGELOG.md")
+    },
+    "the bump commit adds a dependency": {
+        "in_bump": lambda repo: (repo / "uv.lock").write_text(
+            (repo / "uv.lock").read_text()
+            + '\n[[package]]\nname = "requests"\nversion = "2.32.5"\n'
+        )
+    },
+    "the bump commit makes a file executable": {"in_bump": _executable},
+    "the branch has a second commit": {
+        "second_commit": _write_file("docs.md", "docs\n")
+    },
+}
+
+
+@pytest.mark.parametrize("case", _POSING_BUMPS)
+def test_a_merge_that_is_not_exactly_a_bump_counts_from_its_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+):
+    _bump, merge = _late_bump(repo, **_POSING_BUMPS[case])
+    commit = version_provenance.latest_version_commit(repo)
+    assert version_provenance.counted_from(repo, merge, commit, "0.2.11") == commit
+    assert "src/axiom_encode/ahead.py" in version_provenance.unversioned_changes(repo)
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_bump_written_on_a_commit_beside_main_counts_from_its_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Its parent reached main through a merge, so it never was a main head."""
+    _git(repo, "checkout", "-qb", "feature")
+    _change_encoder(repo, 1)
+    _git(repo, "checkout", "-qb", "bump")
+    version_provenance.bump(repo)
+    bump = _commit(repo, "bump on the feature branch")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "src/axiom_encode/ahead.py").write_text("AHEAD = 1\n")
+    _commit(repo, "main moves on")
+    _git(repo, "merge", "-q", "--no-ff", "feature", "-m", "merge feature")
+    _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
+    assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_dependency_that_lands_ahead_of_the_bump_makes_its_merge_the_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """The merge then writes version files that neither parent has, so git lists
+    the merge itself as the commit that increased main's version."""
+
+    def dependency(repo: Path) -> None:
+        with (repo / "uv.lock").open("a") as lock:
+            lock.write('\n\n[[package]]\nname = "requests"\nversion = "2.32.5"\n')
+
+    _bump, merge = _late_bump(repo, between=dependency)
+    assert version_provenance.latest_version_commit(repo) == merge
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+def test_counting_from_the_merge_reads_in_the_callers_environment(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    bump, merge = _late_bump(repo)
+    environment = Names(version_provenance._git_environment())
+    # A read that built its own environment would fail here.
+    monkeypatch.setattr(version_provenance, "_git_environment", None)
+    assert (
+        version_provenance.counted_from(
+            repo, "HEAD", bump, "0.2.11", environment=environment
+        )
+        == merge
+    )
+
+
 def test_cat_file_output_after_a_non_blob_is_still_read(repo: Path):
     # pyproject.toml as a directory at one commit: its tree content must be
     # skipped, so the next commit's version still reads right.
@@ -1272,6 +1442,28 @@ def test_an_unversioned_head_signs_from_the_latest_bump(repo: Path, tmp_path: Pa
     completed = _run_script("signing-commit", "--repo", str(repo), "--ref", head)
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == bump
+
+
+def test_a_run_signs_from_the_merge_of_a_bump_that_landed_late(
+    repo: Path, tmp_path: Path
+):
+    _signing_repo(repo)
+    _encoder_merge(repo, "first")
+    _git(repo, "checkout", "-qb", "bump-2")
+    assert version_provenance.bump(repo) == "0.2.12"
+    bump = _commit(repo, "Bump encoder version to 0.2.12")
+    _git(repo, "checkout", "-q", "main")
+    ahead = _encoder_merge(repo, "ahead")
+    _git(repo, "merge", "-q", "--no-ff", "bump-2", "-m", "Merge bump-2")
+    merge = _git(repo, "rev-parse", "HEAD")
+    head = _encoder_merge(repo, "behind")
+
+    assert version_provenance.signing_commit(repo, merge) == merge
+    assert version_provenance.signing_commit(repo, head) == merge
+    assert _provisioner_accepts(repo, tmp_path / "home", head, merge)
+    # Never from the bump's own commit, nor from the merge ahead of it.
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, bump)
+    assert not _provisioner_accepts(repo, tmp_path / "home3", head, ahead)
 
 
 def test_head_only_refuses_an_unversioned_head(repo: Path):

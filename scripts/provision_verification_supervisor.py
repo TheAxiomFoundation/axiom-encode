@@ -1591,21 +1591,27 @@ def _own_encoder_git_directory(encoder_git_root: Path, staging: Path) -> Path:
     return git_dir
 
 
+_ENCODER_VERSION_PATTERNS = {
+    "pyproject.toml": re.compile(r'(?m)^version\s*=\s*"([^"]+)"\s*$'),
+    "src/axiom_encode/__init__.py": re.compile(r'(?m)^__version__\s*=\s*"([^"]+)"\s*$'),
+    "uv.lock": re.compile(
+        r'(?ms)^\[\[package\]\]\s*^name\s*=\s*"axiom-encode"\s*^version\s*=\s*"([^"]+)"'
+    ),
+}
+
+
 def _extract_pyproject_version(content: str) -> str | None:
-    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"\s*$', content)
+    match = _ENCODER_VERSION_PATTERNS["pyproject.toml"].search(content)
     return match.group(1) if match else None
 
 
 def _extract_package_init_version(content: str) -> str | None:
-    match = re.search(r'(?m)^__version__\s*=\s*"([^"]+)"\s*$', content)
+    match = _ENCODER_VERSION_PATTERNS["src/axiom_encode/__init__.py"].search(content)
     return match.group(1) if match else None
 
 
 def _extract_uv_lock_version(content: str) -> str | None:
-    block = re.search(
-        r'(?ms)^\[\[package\]\]\s*^name\s*=\s*"axiom-encode"\s*^version\s*=\s*"([^"]+)"',
-        content,
-    )
+    block = _ENCODER_VERSION_PATTERNS["uv.lock"].search(content)
     return block.group(1) if block else None
 
 
@@ -1685,7 +1691,8 @@ def _require_snapshot_version_bump(
     trusted_git: Path, git_dir: Path, home: Path, commit: str
 ) -> str:
     """Preserve, against the attested snapshot, the invariant that no encoder
-    file changed after the latest version bump.
+    file changed after the latest version bump (after the merge that landed it,
+    see ``_version_counted_from``). Returns the bump commit.
 
     This is the same guard cli.py enforces in Git mode, run here at provision
     time against the root-owned history so the runtime does not re-derive it by
@@ -1744,6 +1751,9 @@ def _require_snapshot_version_bump(
             "refusing to provision: no committed encoder version bump is reachable "
             f"from {commit[:12]} (check the encoder out with full history)"
         )
+    counted_from = _version_counted_from(
+        trusted_git, git_dir, home, commit, version_commit
+    )
     changed = (
         _hardened_git(
             trusted_git,
@@ -1754,7 +1764,7 @@ def _require_snapshot_version_bump(
             "--no-renames",
             "--diff-filter=ACDMRT",
             "-z",
-            version_commit,
+            counted_from,
             commit,
         )
         .decode("utf-8")
@@ -1767,7 +1777,7 @@ def _require_snapshot_version_bump(
     )
     unversioned = sorted(
         set(unversioned)
-        | _main_history_unversioned(trusted_git, git_dir, home, commit, version_commit)
+        | _main_history_unversioned(trusted_git, git_dir, home, commit, counted_from)
     )
     if unversioned:
         raise SystemExit(
@@ -1984,6 +1994,127 @@ def _first_parent_pyproject_versions(
     return history
 
 
+def _first_parent_arrival(
+    history: list[tuple[str, str | None]], version: str | None
+) -> str | None:
+    """The oldest first-parent commit at which main came to declare ``version``.
+    ``history`` is newest first, so walk it from the end."""
+    for index, (each, declared) in reversed(list(enumerate(history))):
+        if declared != version:
+            continue
+        older = history[index + 1][1] if index + 1 < len(history) else None
+        if older != version:
+            return each
+    return None
+
+
+def _version_counted_from(
+    trusted_git: Path, git_dir: Path, home: Path, commit: str, version_commit: str
+) -> str:
+    """version_provenance.counted_from on the root-owned history: the bump, or
+    the merge that brought it to main when that merge is exactly a bump.
+
+    A pull request that lands between the main head a bump was written on and
+    the bump's merge is part of the state that the version names on main.
+    """
+    version = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
+        "pyproject"
+    )
+    arrival = _first_parent_arrival(
+        _first_parent_pyproject_versions(trusted_git, git_dir, home, commit), version
+    )
+    if (
+        arrival is not None
+        and arrival != version_commit
+        and _lands_exactly_the_bump(trusted_git, git_dir, home, arrival, version_commit)
+    ):
+        return arrival
+    return version_commit
+
+
+def _lands_exactly_the_bump(
+    trusted_git: Path, git_dir: Path, home: Path, merge: str, bump: str
+) -> bool:
+    """The four conditions of version_provenance._bump_landing_refusal, with
+    ``bump`` as the merged head."""
+
+    def git(*args: str) -> str:
+        return _hardened_git_text(trusted_git, git_dir, home, *args)
+
+    def parents(each: str) -> list[str]:
+        return git("rev-list", "--parents", "-n", "1", each).split()[1:]
+
+    def raw_diff(old: str, new: str) -> dict[str, tuple[str, ...]]:
+        fields = (
+            _hardened_git(
+                trusted_git,
+                git_dir,
+                home,
+                "diff",
+                "--raw",
+                "-z",
+                "--no-abbrev",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "--no-relative",
+                "--no-ext-diff",
+                "--no-textconv",
+                old,
+                new,
+            )
+            .decode("utf-8", "surrogateescape")
+            .split("\0")
+        )
+        return {
+            fields[index + 1]: tuple(fields[index].lstrip(":").split())
+            for index in range(0, len(fields) - 1, 2)
+        }
+
+    merged = parents(merge)
+    if len(merged) != 2 or merged[1] != bump:
+        return False
+    base = merged[0]
+    starts = parents(bump)
+    if len(starts) != 1:
+        return False
+    if starts[0] not in git("rev-list", "--first-parent", base).split():
+        return False
+    bumped = raw_diff(starts[0], bump)
+    if set(bumped) != {*_ENCODER_VERSION_FILES, "CHANGELOG.md"}:
+        return False
+    if any(
+        len(entry) != 5 or (*entry[:2], entry[4]) != ("100644", "100644", "M")
+        for entry in bumped.values()
+    ):
+        return False
+    if raw_diff(base, merge) != bumped:
+        return False
+
+    def content(oid: str) -> str:
+        return _hardened_git(
+            trusted_git, git_dir, home, "cat-file", "blob", oid
+        ).decode("utf-8")
+
+    try:
+        texts = {
+            path: (content(bumped[path][2]), content(bumped[path][3]))
+            for path in _ENCODER_VERSION_PATTERNS
+        }
+    except UnicodeDecodeError:
+        return False
+    declared = _extract_pyproject_version(texts["pyproject.toml"][1])
+    if not declared:
+        return False
+    for path, pattern in _ENCODER_VERSION_PATTERNS.items():
+        old, new = texts[path]
+        match = pattern.search(old)
+        if match is None:
+            return False
+        if old[: match.start(1)] + declared + old[match.end(1) :] != new:
+            return False
+    return True
+
+
 def _main_history_unversioned(
     trusted_git: Path, git_dir: Path, home: Path, commit: str, version_commit: str
 ) -> set[str]:
@@ -2009,15 +2140,7 @@ def _main_history_unversioned(
     # A head version that is not numeric reads as below every numeric one.
     if keys and (current_key is None or max(keys) > current_key):
         unversioned.update(_ENCODER_VERSION_FILES)
-    # The oldest arrival: history is newest first, so walk it from the end.
-    arrival = None
-    for index, (each, version) in reversed(list(enumerate(history))):
-        if version != current:
-            continue
-        older = history[index + 1][1] if index + 1 < len(history) else None
-        if older != current:
-            arrival = each
-            break
+    arrival = _first_parent_arrival(history, current)
     if arrival is not None and arrival != version_commit:
         changed = (
             _hardened_git(
