@@ -79,6 +79,9 @@
     "us-co/regulations/9-ccr-2503-6/3.600.32.yaml": [
       "0001-01-01"
     ],
+    "us-dc/statutes/4/4-205/49.yaml": [
+      "2026-01-01"
+    ],
     "us-de/regulations/title-16/4000-financial-responsibility/4002/4.yaml": [
       "0001-01-01"
     ],
@@ -190,6 +193,12 @@
     ],
     "us/regulations/42-cfr/457/1190.yaml": [
       "0001-01-01"
+    ],
+    "us/statutes/26/3111/e.yaml": [
+      "2026-01-01"
+    ],
+    "us/statutes/26/3111/f.yaml": [
+      "2026-01-01"
     ],
     "us/statutes/42/1382/c/1.yaml": [
       "1974-01-01"

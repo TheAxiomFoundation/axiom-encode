@@ -361,6 +361,34 @@ def test_a_doubtful_module_or_a_scaffold_is_not_carried(monkeypatch):
     assert "scaffold" in message
 
 
+@pytest.mark.parametrize("start", ["2026-07-17", "2026-08-01"])
+def test_a_capture_date_is_never_carried(monkeypatch, start):
+    """``source_as_of`` and the floor, although the old module holds them."""
+    source = {"source_as_of": date(2026, 7, 17), "expression_date": date(2026, 7, 17)}
+    use(monkeypatch, record())
+    [(check, message)] = refused(start=start, **source)
+    assert check == SNAPSHOT_CHECK
+    assert f"`{start}` is a capture date" in message
+    # The record itself is good, and a silent text gives the snapshot basis.
+    assert refused(**source) == []
+    assert refused(start=start, text="The member gets an annuity.", **source) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "us-dc/statutes/4/4-205/49.yaml",
+        "us/statutes/26/3111/e.yaml",
+        "us/statutes/26/3111/f.yaml",
+    ],
+)
+def test_a_module_with_an_older_capture_date_is_on_the_list(monkeypatch, path):
+    use(monkeypatch, record())
+    [(check, message)] = refused(start="2026-01-01", path=path)
+    assert check == WITHOUT
+    assert "list of doubtful starts" in message
+
+
 @pytest.mark.parametrize("path", ["us/statutes/42/1397jj/c/1.yaml", PATH])
 @pytest.mark.parametrize("start", ["1974-01-01", "2024-01-01"])
 def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, path):

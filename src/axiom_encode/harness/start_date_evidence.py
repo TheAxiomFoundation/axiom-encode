@@ -2555,7 +2555,9 @@ def replacement_carry_refusal(
     same date for the one rule with the same name, at the same version and
     start key. A changed name, a moved date and a repeated name carry nothing.
     Neither does a default date of earlier encodes (:data:`DEFAULT_STARTS`), in
-    any module, nor a module on the list of known unsupported starts
+    any module, nor the capture date of the release
+    (:attr:`StartDateEvidence.snapshot_dates`; a silent source gives it the
+    snapshot basis), nor a module on the list of known unsupported starts
     (:func:`doubtful_start_modules`), nor a manual unit: a later ``validate
     --require-complete-source-unit`` has no attestation and no replaced module,
     and it refuses such a start in a manual unit that prints no date
@@ -2582,6 +2584,11 @@ def replacement_carry_refusal(
         return "the `0001-01-01` scaffold is no date"
     if start in DEFAULT_STARTS:
         return f"earlier encodes wrote `{start}` by default"
+    if start in evidence.snapshot_dates:
+        return (
+            f"`{start}` is a capture date of the source; only the snapshot basis "
+            "supports it, and the source must then state no date"
+        )
     if not evidence.unit_citation_paths:
         return "the requested corpus path of the unit is not known"
     requested = evidence.unit_citation_paths[0]

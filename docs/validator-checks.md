@@ -639,6 +639,11 @@ no start (`replacement_carry_refusal`). All of these hold:
   another basis (a printed date, the heading or the metadata).
   `manifest:start-basis/shape` refuses the label `carried` on these three dates
   too.
+- The date is not a capture date of the release (`source_as_of`, or the first of
+  the month after it), with or without a reading record: only the `snapshot`
+  basis supports it. The check does not know the capture date of an older
+  release. The statute modules on main that keep one are in
+  `doubtful_starts.json`.
 - The unit is not a manual unit. A later `validate
   --require-complete-source-unit` has no attestation and no replaced module, and
   it refuses a start without support in a manual unit that prints no date
