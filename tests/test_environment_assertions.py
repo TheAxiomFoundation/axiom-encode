@@ -167,9 +167,11 @@ from __future__ import annotations
 
 import ast
 import builtins
+import contextlib
 import copy
 import dataclasses
 import functools
+import gc
 import inspect
 import json
 import os
@@ -645,20 +647,21 @@ def _is_fail(node: ast.AST, fails: Iterable[str] = ()) -> bool:
 
 def _locals(function: ast.AST) -> set[str]:
     """The names ``function``, or a function within it, binds as its own."""
+    every = list(ast.walk(function))
     shared = {
         name
-        for node in ast.walk(function)
+        for node in every
         if isinstance(node, (ast.Global, ast.Nonlocal))
         for name in node.names
     }
     stored = {
         node.id
-        for node in ast.walk(function)
+        for node in every
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del))
     }
     parameters = {
         argument.arg
-        for node in ast.walk(function)
+        for node in every
         if isinstance(node, FUNCTIONS)
         for argument in _all_parameters(node)
     }
@@ -1099,6 +1102,8 @@ class _Check:
         recorded: bool = False,
     ) -> None:
         self.tree = tree
+        # Walked once: a module is large, and nothing below changes its tree.
+        every = list(ast.walk(tree))
         # Each function's code object, by name and first line (a decorated
         # function's starts at its first decorator).
         self.codes = {
@@ -1111,12 +1116,12 @@ class _Check:
         self.recorded = recorded
         self.called = {
             node.func.id
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
         self.aliases = {
             alias.asname or alias.name
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.ImportFrom) and node.module == "os"
             for alias in node.names
             if alias.name in {"environ", "environb"}
@@ -1125,7 +1130,7 @@ class _Check:
         # does not make the ``os`` module something pytest prints.
         self.imports = {
             alias.asname or alias.name.partition(".")[0]
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, (ast.Import, ast.ImportFrom))
             for alias in node.names
         }
@@ -1135,7 +1140,7 @@ class _Check:
         # (``os, sys = sys, os``), so each holds every module it may be, and
         # the sets only grow.
         self.modules: dict[str, set[str]] = {}
-        for node in ast.walk(tree):
+        for node in every:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     self.modules.setdefault(
@@ -1148,7 +1153,7 @@ class _Check:
         # Each name an assignment binds, with what it is bound to.
         paired = [
             (target.id, value)
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr))
             and node.value is not None
             for whole in (
@@ -1184,7 +1189,7 @@ class _Check:
         while True:
             bound = {
                 target.id
-                for node in ast.walk(tree)
+                for node in every
                 if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr))
                 and node.value is not None
                 for whole in (
@@ -1200,7 +1205,7 @@ class _Check:
         # the module binds them to (``_REAL_RUN = subprocess.run``).
         self.spawners = {
             alias.asname or alias.name
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.ImportFrom)
             for alias in node.names
             if (node.module, alias.name) in SPAWNERS
@@ -1208,7 +1213,7 @@ class _Check:
         while True:
             bound = {
                 target.id
-                for node in ast.walk(tree)
+                for node in every
                 if isinstance(node, ast.Assign)
                 and isinstance(node.value, (ast.Name, ast.Attribute))
                 and self._launcher(_dotted(node.value))
@@ -1222,10 +1227,13 @@ class _Check:
         # them each function is in. A function's parameters and names live in
         # that one's scope.
         self.functions = list(_outermost(tree))
+        self.within = {
+            function: list(ast.walk(function)) for function in self.functions
+        }
         self.outer = {
             node: function
-            for function in self.functions
-            for node in ast.walk(function)
+            for function, nodes in self.within.items()
+            for node in nodes
             if isinstance(node, FUNCTIONS)
         }
         self.helpers = {node.name: node for node in _defs(tree.body)}
@@ -1235,16 +1243,14 @@ class _Check:
         # Every class, the class each method is defined in, and each name's
         # methods: a read of that attribute off anything may find one. A lambda
         # given to a keyword, or stored on an attribute, counts as one.
-        every_class = [
-            node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
-        ]
+        every_class = [node for node in every if isinstance(node, ast.ClassDef)]
         self.method_classes = {
             method: owner for owner in every_class for method in _defs(owner.body)
         }
         self.methods: dict[str, list[ast.AST]] = {}
         for method in self.method_classes:
             self.methods.setdefault(method.name, []).append(method)
-        for node in ast.walk(tree):
+        for node in every:
             if isinstance(node, ast.keyword) and isinstance(node.value, ast.Lambda):
                 if node.arg:
                     self.methods.setdefault(node.arg, []).append(node.value)
@@ -1257,7 +1263,7 @@ class _Check:
         # The original names of those the module imports under another.
         self.imported = {
             alias.asname: alias.name
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.ImportFrom)
             for alias in node.names
             if alias.asname
@@ -1265,7 +1271,7 @@ class _Check:
         # The function or lambda each node is in. A function's decorators,
         # defaults and annotations are evaluated where it is defined.
         self.enclosing: dict[ast.AST, ast.AST | None] = {}
-        for node in ast.walk(tree):
+        for node in every:
             body = getattr(node, "body", []) if isinstance(node, FUNCTIONS) else []
             inner = {id(part) for part in (body if isinstance(body, list) else [body])}
             for child in ast.iter_child_nodes(node):
@@ -1290,14 +1296,14 @@ class _Check:
         # of one only where every binding of it is a call to that class. The
         # first parameter of a method is read from the method.
         bindings: dict[str, list[ast.AST]] = {}
-        for node in ast.walk(tree):
+        for node in every:
             if name := _binds(node):
                 bindings.setdefault(name, []).append(node)
         self.bound = set(bindings)
         self.bindings = bindings
         star = any(
             alias.name == "*"
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.ImportFrom)
             for alias in node.names
         )
@@ -1310,7 +1316,7 @@ class _Check:
         # Probe``) is known as that class.
         assigned = {
             id(target): node.value.id
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, (ast.Assign, ast.AnnAssign))
             and isinstance(node.value, ast.Name)
             for target in (
@@ -1331,18 +1337,10 @@ class _Check:
         # Names a class statement binds, known or not.
         self.class_names = {node.name for node in every_class}
         self.every_class = every_class
-        self.orders: dict[int, list[object] | None] = {}
-        self.receivers: dict[int, list[ast.ClassDef] | None] = {}
-        self.possible: dict[int, list[ast.ClassDef]] = {}
-        self.metaclass_type: dict[int, bool] = {}
-        self.printing: dict[int, bool] = {}
-        self.as_name: dict[ast.AST, bool] = {}
-        self.apart: dict[ast.AST, list[ast.expr]] = {}
-        self.handed: dict[ast.AST, bool] = {}
-        self.hidden_base: set[str] | None = None
+        self._forget()
         built = {
             id(target): node.value.func.id
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, (ast.Assign, ast.AnnAssign))
             and isinstance(node.value, ast.Call)
             and isinstance(node.value.func, ast.Name)
@@ -1366,11 +1364,11 @@ class _Check:
         # Where such a name is not a constant, it may be any.
         self.overridden = {
             node.attr
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load)
         }
         self.overrides_all = False
-        for node in ast.walk(tree):
+        for node in every:
             if isinstance(node, ast.ClassDef):
                 self.overridden |= _bound_in(node.body)
             elif isinstance(node, ast.Subscript) and _namespace(node.value):
@@ -1417,7 +1415,7 @@ class _Check:
             if name not in self.class_valued and self._of_class(value)
         }:
             self.class_valued |= found
-        for node in ast.walk(tree):
+        for node in every:
             if isinstance(node, ast.Attribute) and self._of_class(node.value):
                 self._unbind(node.value, node.attr)
             elif isinstance(node, ast.Subscript) and _namespace(node.value):
@@ -1454,7 +1452,7 @@ class _Check:
         # The names this module calls ``pytest.fail`` by.
         self.fails = {
             alias.asname or alias.name
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.ImportFrom) and node.module == "pytest"
             for alias in node.names
             if alias.name == "fail"
@@ -1464,7 +1462,7 @@ class _Check:
         # function of a name it is passed.
         hidden = [
             argument
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.Call) and _name(node) == HIDES
             for argument in node.args
         ]
@@ -1473,7 +1471,7 @@ class _Check:
             id(argument) for argument in hidden if isinstance(argument, ast.Lambda)
         } | {
             id(node)
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name in names
         }
@@ -1481,15 +1479,11 @@ class _Check:
         # function read so may be passed, returned or installed, and then
         # called by code out of view (see ``_handed``).
         self.parents = {
-            id(child): node
-            for node in ast.walk(tree)
-            for child in ast.iter_child_nodes(node)
+            id(child): node for node in every for child in ast.iter_child_nodes(node)
         }
-        callees = {
-            id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)
-        }
+        callees = {id(node.func) for node in every if isinstance(node, ast.Call)}
         self.reads: dict[str, list[ast.Name]] = {}
-        for node in ast.walk(tree):
+        for node in every:
             if (
                 isinstance(node, ast.Name)
                 and isinstance(node.ctx, ast.Load)
@@ -1498,12 +1492,11 @@ class _Check:
                 self.reads.setdefault(node.id, []).append(node)
         self.handed_attributes = {
             node.attr
-            for node in ast.walk(tree)
+            for node in every
             if isinstance(node, ast.Attribute)
             and isinstance(node.ctx, ast.Load)
             and id(node) not in callees
         }
-        self.handing: dict[int, bool] = {}
         # Records, whose instances print their fields (such as
         # ``CliInvocation``), by the dotted name this module uses: their
         # fields.
@@ -1522,6 +1515,74 @@ class _Check:
                     grew = True
             if not grew:
                 break
+        # The module's own globals, which its functions may store into or
+        # bind (``global SHARED``).
+        module_names = {
+            target.id
+            for node in _defined(tree.body)
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+            for target in (
+                node.targets if isinstance(node, ast.Assign) else [node.target]
+            )
+            if isinstance(target, ast.Name)
+        } | {
+            name
+            for node in every
+            if isinstance(node, ast.Global)
+            for name in node.names
+        }
+        self.inner = {
+            function: [
+                node for node in self.within[function] if isinstance(node, FUNCTIONS)
+            ]
+            for function in self.functions
+        }
+        self.launching = {
+            node: _launches(node) for nodes in self.inner.values() for node in nodes
+        }
+        self.binding = {
+            function: [
+                node for node in self.within[function] if isinstance(node, BINDING)
+            ]
+            for function in self.functions
+        }
+        self.shared = {
+            function: module_names - _locals(function) for function in self.functions
+        }
+        self.module_nodes = [
+            node for node in _own_nodes(tree) if isinstance(node, BINDING)
+        ]
+        self.class_nodes = {
+            owner: [node for node in _own_nodes(owner) if isinstance(node, BINDING)]
+            for owner in every_class
+        }
+        self._follow(fixtures)
+
+    def with_recorded(self, fixtures: Mapping[str, set[Path_]] | None) -> _Check:
+        """This check with ``recorded`` on. Only what the module's code passes
+        around is followed again: its structure is the same."""
+        self.recorded = True
+        self._forget()
+        self._follow(fixtures)
+        return self
+
+    def _forget(self) -> None:
+        """Start the answers that are kept as they are asked for."""
+        self.orders: dict[int, list[object] | None] = {}
+        self.receivers: dict[int, list[ast.ClassDef] | None] = {}
+        self.possible: dict[int, list[ast.ClassDef]] = {}
+        self.metaclass_type: dict[int, bool] = {}
+        self.printing: dict[int, bool] = {}
+        self.as_name: dict[ast.AST, bool] = {}
+        self.apart: dict[ast.AST, list[ast.expr]] = {}
+        self.handed: dict[ast.AST, bool] = {}
+        self.hidden_base: set[str] | None = None
+        self.handing: dict[int, bool] = {}
+
+    def _follow(self, fixtures: Mapping[str, set[Path_]] | None) -> None:
+        """Follow environments through the module until nothing changes."""
+        every_class = self.every_class
+        module_nodes = self.module_nodes
         # What each function returns or yields, and what it stores into each
         # of its parameters (such as a fake ``main`` installer filling the
         # caller's record).
@@ -1541,47 +1602,10 @@ class _Check:
         self.built: dict[object, set[Path_]] = {}
         # What the module's calls pass each function's parameters.
         self.into: dict[ast.AST, dict[str, set[Path_]]] = {}
-        # The module's own globals, which its functions may store into or
-        # bind (``global SHARED``).
-        module_names = {
-            target.id
-            for node in _defined(tree.body)
-            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
-            for target in (
-                node.targets if isinstance(node, ast.Assign) else [node.target]
-            )
-            if isinstance(target, ast.Name)
-        } | {
-            name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Global)
-            for name in node.names
-        }
         self.passing = False
         self.globals = _Scope()
         self.globals.hidden = self._hidden(None)
         self.scopes: dict[ast.AST, _Scope] = {}
-        self.inner = {
-            function: [
-                node for node in ast.walk(function) if isinstance(node, FUNCTIONS)
-            ]
-            for function in self.functions
-        }
-        self.launching = {
-            node: _launches(node) for nodes in self.inner.values() for node in nodes
-        }
-        self.binding = {
-            function: [node for node in ast.walk(function) if isinstance(node, BINDING)]
-            for function in self.functions
-        }
-        self.shared = {
-            function: module_names - _locals(function) for function in self.functions
-        }
-        module_nodes = [node for node in _own_nodes(tree) if isinstance(node, BINDING)]
-        self.class_nodes = {
-            owner: [node for node in _own_nodes(owner) if isinstance(node, BINDING)]
-            for owner in every_class
-        }
         changed = True
         while changed:
             self.passing = False
@@ -3946,7 +3970,7 @@ class _Check:
                 frame.lineno for frame in frames if self._arguments_hold(frame, scope)
             )
             if not self.recorded or launches:
-                self._scan(list(ast.walk(function)), scope, launches, lines)
+                self._scan(self.within[function], scope, launches, lines)
         if not self.recorded:
             # The module's and its classes' bodies run as it is collected.
             self._scan(list(_own_nodes(self.tree)), self.globals, False, lines)
@@ -4076,11 +4100,12 @@ def environment_leaks(
     ``fixture_environments``).
     """
     tree = ast.parse(source)
-    lines = set(_Check(tree, fixtures).leaks())
+    check = _Check(tree, fixtures)
+    lines = set(check.leaks())
     # A fake may record calls in a fixture, a helper or a class that does not
     # itself launch anything; a test that does launch reads them back.
     if _launches(tree):
-        lines |= set(_Check(tree, fixtures, recorded=True).leaks())
+        lines |= set(check.with_recorded(fixtures).leaks())
     return sorted(lines)
 
 
@@ -4107,18 +4132,42 @@ def _conftest_fixtures(directory: Path) -> dict[str, set[Path_]]:
     return fixtures
 
 
+@contextlib.contextmanager
+def _collected_by_hand() -> Iterator[None]:
+    """Collect garbage only when asked, and only what is made from here on.
+
+    A module's tree is hundreds of thousands of objects. Left on, the collector
+    goes through them, and all the suite holds by now, again and again.
+    """
+    was_on = gc.isenabled()
+    gc.disable()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
+        if was_on:
+            gc.enable()
+
+
 def test_no_failing_assert_prints_a_whole_environment() -> None:
-    leaks = [
-        f"{path.relative_to(REPO)}:{line}"
-        for path in sorted(TESTS.rglob("*.py"))
-        if "fixtures" not in path.relative_to(TESTS).parts
-        # The helpers' frames that are passed an environment are hidden from
-        # pytest's traceback, ``Names``'s own apart, which hold a ``Names``.
-        and path != TESTS / "environment_assertions.py"
-        for line in environment_leaks(
-            path.read_text(encoding="utf-8"), _conftest_fixtures(path.parent)
-        )
-    ]
+    leaks: list[str] = []
+    with _collected_by_hand():
+        for path in sorted(TESTS.rglob("*.py")):
+            # The helpers' frames that are passed an environment are hidden from
+            # pytest's traceback, ``Names``'s own apart, which hold a ``Names``.
+            if (
+                "fixtures" in path.relative_to(TESTS).parts
+                or path == TESTS / "environment_assertions.py"
+            ):
+                continue
+            leaks += [
+                f"{path.relative_to(REPO)}:{line}"
+                for line in environment_leaks(
+                    path.read_text(encoding="utf-8"), _conftest_fixtures(path.parent)
+                )
+            ]
+            gc.collect()
     # Reduce the environment to names first; see tests/environment_assertions.py.
     assert leaks == []
 

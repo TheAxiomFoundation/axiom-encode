@@ -15,9 +15,9 @@ list:
   recognizer has something to detect and the test fails if it stops working
   or widens.
 
-The numeric tokenizer is cached, so the cache is cleared before each side;
-otherwise the second side would reuse the first side's tokenization and the
-month half could never differ.
+The numeric tokenizer is cached. The second side reuses the first side's
+tokenization only of a text in which no month name was found (``_Tokenizer``);
+otherwise the month half could never differ.
 
 Invariant: the recognizers may only *ground* or *exempt*; they never add a
 recall obligation. So with them on, every source numeric inventory is
@@ -30,6 +30,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from axiom_encode.harness import validator_pipeline as vp
 from tests.test_hebrew_month_and_index_selector_grounding import (
@@ -130,16 +131,64 @@ def _control_verdicts() -> dict[str, dict[str, object]]:
     }
 
 
+def _fast_safe_load(stream):
+    """``yaml.safe_load`` through libyaml, where PyYAML was built with it."""
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
+class _Tokenizer:
+    """The validator's tokenizer, which keeps the texts without a month name.
+
+    The recognizers reach a tokenization only through
+    ``_iter_hebrew_gregorian_month_matches``. Where every call of it finds
+    nothing, turning it off changes nothing, so both sides share the result.
+    Any other text is tokenized again on each side.
+    """
+
+    def __init__(self) -> None:
+        self.tokenize = vp._tokenize_numeric_occurrences_from_text.__wrapped__
+        self.months = vp._iter_hebrew_gregorian_month_matches
+        self.shared: dict[tuple[str, str], object] = {}
+        self.dated: dict[tuple[str, str], object] = {}
+        self.found = 0
+
+    def find_months(self, *args, **kwargs):
+        matches = list(self.months(*args, **kwargs))
+        self.found += len(matches)
+        return matches
+
+    def __call__(self, text: str, *, profile: str = "legacy"):
+        key = (text, profile)
+        if key in self.shared:
+            return self.shared[key]
+        if key not in self.dated:
+            found = self.found
+            result = self.tokenize(text, profile=profile)
+            if self.found == found:
+                self.shared[key] = result
+                return result
+            self.dated[key] = result
+        # A text tokenized within another passes its months on to it.
+        self.found += 1
+        return self.dated[key]
+
+
 def _on_and_off(compute):
-    """``compute()`` with both recognizers off, then on, each on a cold cache."""
-    vp._tokenize_numeric_occurrences_from_text.cache_clear()
+    """``compute()`` with both recognizers off, then on.
+
+    Both sides load YAML through libyaml. The validator loads each module about
+    six times, and the pure-Python loader took three quarters of the time.
+    """
+    tokenizer = _Tokenizer()
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(yaml, "safe_load", _fast_safe_load)
+        patch.setattr(vp, "_tokenize_numeric_occurrences_from_text", tokenizer)
+        patch.setattr(vp, "_iter_hebrew_gregorian_month_matches", tokenizer.find_months)
+        after = compute()
+        tokenizer.dated.clear()
         patch.setattr(vp, "_iter_hebrew_gregorian_month_matches", lambda *_a, **_k: [])
         patch.setattr(vp, "_rulespec_index_selectors", lambda *_a, **_k: frozenset())
         before = compute()
-    vp._tokenize_numeric_occurrences_from_text.cache_clear()
-    after = compute()
-    vp._tokenize_numeric_occurrences_from_text.cache_clear()
     return before, after
 
 
