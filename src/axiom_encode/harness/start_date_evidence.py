@@ -789,6 +789,58 @@ _US_CODE_NUMBER_YEAR = re.compile(
 )
 
 
+# The year in the name of an Act that only names a law ("payments under Title I
+# of the Domestic Volunteer Service Act of 1973"), in three forms only. The
+# name stands as the law that something is paid or required under, that defines
+# or describes something, or that something accords with:
+# - a noun of :data:`_UNDER_AN_ACT`, "under", an optional locator ("section
+#   6(d)(2) of the") and the name;
+# - "defined in" or "described in", a locator and the name;
+# - "in accordance with", a locator and the name.
+# The name is capitalized words before "Act of" and one year. A text with a
+# word that can date something (:data:`_CAN_DATE`, anywhere in the unit) keeps
+# every Act year; that list only narrows. Any other year of an Act or of a
+# public law stays a stated date (7 U.S.C. 2016(f)(3): "Effective on the date
+# of enactment of the ... Act of 2008").
+_UNDER_AN_ACT = (
+    r"(?:[Pp]rograms?|[Pp]ayments?|[Bb]enefits?|[Aa]llowances?|[Aa]ssistance"
+    r"|[Rr]equirements?)"
+)
+_ACT_LOCATOR = (
+    rf"(?:[Ss]ection|[Tt]itle|[Pp]art|[Ss]ubtitle){_SPACE}(?:\d{{1,4}}[a-z]?|[IVX]{{1,6}}|[A-Z])"
+    rf"(?:\([A-Za-z0-9]{{1,5}}\))*(?:{_SPACE}\([^()\d]{{1,60}}\))?{_SPACE}of{_SPACE}"
+)
+_ACT_NAME = (
+    rf"(?:the{_SPACE})?(?:[A-Z][\w'\u2019-]*\.?,?{_SPACE}"
+    rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*\.?),?{_SPACE}){{0,12}}?)"
+    rf"Act{_SPACE}of{_SPACE}(?P<year>(?:19|20)\d{{2}})"
+    r"(?!\d|\s*[-\u2013\u2014/]\s*\d)"
+)
+_ACT_NAME_YEAR = re.compile(
+    rf"(?<![\w-])(?:{_UNDER_AN_ACT}{_SPACE}under{_SPACE}(?:{_ACT_LOCATOR})?"
+    rf"|(?:(?:defined|described){_SPACE}in|[Ii]n{_SPACE}accordance{_SPACE}with)"
+    rf"{_SPACE}{_ACT_LOCATOR})"
+    rf"{_ACT_NAME}"
+)
+_CAN_DATE = re.compile(
+    r"\b(?:effect(?:s|ive\w*)?|eff|enact\w*|pass(?:age|ed)|became|becom(?:es?|ing)"
+    r"|adopt\w*|since|after|before|prior|previous\w*|earlier|later|until|till"
+    r"|through|upon|as\s+of|first\s+(?:time|appl\w*)|beg[aiu]n\w*|commenc\w*"
+    r"|start\w*|expir\w*|sunset\w*|terminat\w*|dates?|dated|in\s+force|operative"
+    r"|retroactiv\w*|amend(?:s|ed|ing|ments?)?|repeal\w*|revis\w*|new|now"
+    r"|(?:fiscal|calendar|tax|taxable|plan|program)\s+years?)\b",
+    re.IGNORECASE,
+)
+
+
+def _act_name_years(text: str) -> Iterator[tuple[int, int]]:
+    """The years in a form of :data:`_ACT_NAME_YEAR`; none in a text that can date."""
+
+    if _CAN_DATE.search(text) is None:
+        for found in _ACT_NAME_YEAR.finditer(text):
+            yield found.span("year")
+
+
 def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
     """The year-shaped section numbers of each closed list of sections.
 
@@ -836,13 +888,14 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
                 yield start + member.start("number"), start + member.end("number")
 
 
-def _without_section_numbers(text: str) -> str:
-    """``text`` with each year that is a section number blanked."""
+def _without_name_and_section_years(text: str) -> str:
+    """``text`` with each year blanked that is a section number or only names an Act."""
 
     spans = {
         *(match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)),
         *(match.span("year") for match in _US_CODE_NUMBER_YEAR.finditer(text)),
         *_listed_section_years(text),
+        *_act_name_years(text),
     }
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
@@ -859,12 +912,12 @@ def text_prints_any_date(text: str) -> bool:
     the snapshot. So does a day of a month without a year (``(October 1)``,
     ``1 October``). The year of an Act's name or of a public law citation is a
     year like any other, but a year behind a hyphen (``P.L.260-2013``) is not
-    read; nor is a section number in a form of
-    :func:`_without_section_numbers`.
+    read; nor is a section number, or the year of an Act that only names a law,
+    in a form of :func:`_without_name_and_section_years`.
     """
 
     return (
-        _legacy_text_prints_any_date(_without_section_numbers(text))
+        _legacy_text_prints_any_date(_without_name_and_section_years(text))
         or metadata_text_prints_date(text)
         or bool(_DAY_WITHOUT_YEAR.search(text))
     )
