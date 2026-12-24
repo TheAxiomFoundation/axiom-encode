@@ -2229,6 +2229,16 @@ def _version_start(version: Mapping[str, Any]) -> date | str | None:
     return repr(raw) if not isinstance(raw, str) else raw
 
 
+def _version_end(version: Mapping[str, Any]) -> date | str | None:
+    """The end of one version, read as :func:`_version_start` reads the start.
+
+    ``to`` is the serde alias of ``effective_to`` at the CI engine pin; the
+    compiler refuses a version with both.
+    """
+
+    return _version_start({"from": version.get("effective_to", version.get("to"))})
+
+
 @dataclass(frozen=True)
 class _StatedStart:
     """One stated start of an effective version, and where it stands."""
@@ -2237,6 +2247,7 @@ class _StatedStart:
     rule_index: int
     field: str
     start: date | str
+    end: date | str | None = None
 
     @property
     def rule_name(self) -> str:
@@ -2288,7 +2299,9 @@ def _stated_starts(payload: Mapping[str, Any]) -> Iterator[_StatedStart]:
         for version, field in selected:
             start = _version_start(version)
             if start is not None:
-                yield _StatedStart(rule, rule_index, field, start)
+                yield _StatedStart(
+                    rule, rule_index, field, start, _version_end(version)
+                )
 
 
 def _version_starts(
@@ -2535,6 +2548,41 @@ def _starts_of(content: str, rule_name: str | None = None) -> set[date]:
     }
 
 
+def _dropped_period(replaced: str, new: str, rule_name: str) -> str | None:
+    """What the new module drops of the rule's old periods; ``None`` for nothing.
+
+    Without an old start or an old end, the content of one version would cover
+    the period of another, or a time after the old rule ended. A start that is
+    no readable date counts too, as its text. A new end on a version that had
+    none only shortens it.
+    """
+
+    def periods(content: str) -> list[_StatedStart]:
+        return [
+            stated
+            for stated in _stated_starts(_engine_start_payload(content))
+            if stated.rule_name == rule_name
+        ]
+
+    old, now = periods(replaced), periods(new)
+    starts = {stated.start for stated in now}
+    for stated in sorted(old, key=lambda item: str(item.start)):
+        if stated.start not in starts:
+            return (
+                f"has another start of `{rule_name}` (`{stated.start}`) that the "
+                "new module does not write"
+            )
+    for stated in old:
+        if stated.end is not None and (stated.start, stated.end) not in {
+            (item.start, item.end) for item in now
+        }:
+            return (
+                f"ends the version of `{rule_name}` from `{stated.start}` on "
+                f"`{stated.end}`, and the new module does not"
+            )
+    return None
+
+
 def replacement_carry_refusal(
     evidence: StartDateEvidence,
     *,
@@ -2554,8 +2602,9 @@ def replacement_carry_refusal(
     text of the rule prints a date, and (3) the replaced module writes the
     same date for the one rule with the same name, at the same version and
     start key. A changed name, a moved date and a repeated name carry nothing,
-    and no start of a rule is carried when the new module drops another start of
-    that rule: today's content would reach back over the dropped version.
+    and no start of a rule is carried when the new module drops another start or
+    an end date of that rule (:func:`_dropped_period`): today's content would
+    cover the dropped version, or a time after the old rule ended.
     Neither does a default date of earlier encodes (:data:`DEFAULT_STARTS`), in
     any module, nor the capture date of the release
     (:attr:`StartDateEvidence.snapshot_dates`; a silent source gives it the
@@ -2652,14 +2701,11 @@ def replacement_carry_refusal(
                     f"the reviewed date reading says that `{text[slice(*place)]}` is "
                     f"no start of `{rule_name}`, but the rule has the start `{stated}`"
                 )
-    dropped = _starts_of(replaced.content, rule_name) - _starts_of(
-        raw_content, rule_name
-    )
-    if dropped:
+    dropped = _dropped_period(replaced.content, raw_content, rule_name)
+    if dropped is not None:
         return (
-            f"the replaced module has another start of `{rule_name}` "
-            f"(`{min(dropped)}`) that the new module does not write, so this start "
-            "would give one version's content to the period of another"
+            f"the replaced module {dropped}, so this start would give one "
+            "version's content to a period that is not its own"
         )
     return None
 
