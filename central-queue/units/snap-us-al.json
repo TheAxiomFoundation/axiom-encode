@@ -1,10 +1,10 @@
 {
- "built_at": "2026-12-21T14:39:23Z",
+ "built_at": "2026-12-24T09:29:16Z",
  "inputs": {
-  "corpus_ref": "7822462a7bb07222decc2896a86650f1208ca354",
+  "corpus_ref": "fb7f0aa4f0e854b774f969e9c51a9cefa3fd969a",
   "open_prs_listed": true,
-  "rulespec_ref": "cabb10782c6d6de937ed08cbbd8f6d019ca16f57",
-  "worklist_sha256": "1e5b56f020dfef26d2daee5e592b15b9c4146de9fa2cb7cc57c033220d323d67"
+  "rulespec_ref": "78458d6086a7cd6eeab59a63b2c84c14afc69c87",
+  "worklist_sha256": "a77657803832e7dfee440e61e1eaa50f4a5581e0bb264576c6c078e2d9908f20"
  },
  "on_main": 0,
  "package": "snap-us-al",
@@ -31,44 +31,36 @@
    "rank": 5
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-17-simplified-reporting-procedures-for-all-households/1705",
+   "citation": "us-al/manual/dhr/poe/chapter-05-students/501",
    "rank": 6
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-05-students/501",
+   "citation": "us-al/manual/dhr/poe/chapter-01-household-concept/102",
    "rank": 7
   },
   {
-   "citation": "us-al/regulation/660-4/7/04/block-1",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/203",
    "rank": 8
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-01-household-concept/102",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/204",
    "rank": 9
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/203",
+   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/207",
    "rank": 10
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/204",
+   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/709",
    "rank": 11
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-02-application-processing/207",
+   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1405",
    "rank": 12
   },
   {
-   "citation": "us-al/manual/dhr/poe/chapter-07-work-requirements/709",
-   "rank": 13
-  },
-  {
-   "citation": "us-al/manual/dhr/poe/chapter-14-recertification/1405",
-   "rank": 14
-  },
-  {
    "citation": "us-al/manual/dhr/poe/chapter-15-fair-hearings/1506",
-   "rank": 15
+   "rank": 13
   }
  ]
 }
