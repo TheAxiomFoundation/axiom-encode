@@ -243,11 +243,30 @@ def _pyproject_versions(
         env=environment if environment is not None else _git_environment(),
     )
     data, offset, versions = completed.stdout, 0, []
-    for _ in commits:
+    for commit in commits:
         end = data.index(b"\n", offset)
         header = data[offset:end].decode().split()
         offset = end + 1
         if len(header) != 3:  # "<object> missing": no content follows
+            # git says "missing" for a path that the tree does not list and
+            # for a listed blob that the repository lacks. Only the first is
+            # "declares no version"; reading the second one raises.
+            if _git(
+                repo,
+                "ls-tree",
+                "--full-tree",
+                commit,
+                "--",
+                "pyproject.toml",
+                environment=environment,
+            ):
+                _git(
+                    repo,
+                    "cat-file",
+                    "-e",
+                    f"{commit}:pyproject.toml",
+                    environment=environment,
+                )
             versions.append(None)
             continue
         size = int(header[2])
@@ -550,14 +569,13 @@ def main_history_changes(
     One version must name one encoder state on main as well (axiom-encode#2051
     review). Two cases need a bump beyond the latest-bump rule, both from
     hand-picked versions. The ``--apply`` guard and the provisioner apply the
-    same two rules.
+    same two rules. ``bump`` is the commit that the rule counts from
+    (``counted_from``).
 
     1. The head declares a version below the highest numeric declaration on
        main's first-parent line, for example a merge that kept a pull request's
        older hand bump. Its number may already name another state, so the
        version files need a bump.
-    ``bump`` is the commit the rule counts from (``counted_from``).
-
     2. Main first reached this version at another commit than ``bump``, for
        example the bump workflow's commit when a merged branch carries its own
        hand bump to the same number. Encoder changes after that commit run
@@ -724,21 +742,29 @@ def _raw_diff(
 ) -> list[tuple[str, str, str, str, str, str]]:
     """``(old mode, new mode, old blob, new blob, status, path)`` per changed
     path: every path, no rename pairing, no hidden submodule."""
-    out = _git(
-        repo,
-        "diff",
-        "--raw",
-        "-z",
-        "--no-abbrev",
-        "--no-renames",
-        "--ignore-submodules=none",
-        "--no-relative",
-        "--no-ext-diff",
-        "--no-textconv",
-        old,
-        new,
-        environment=environment,
-    )
+    # A path that is not UTF-8 is still a path: a strict decode would turn it
+    # into an error, and an error can read as an unversioned commit.
+    out = subprocess.run(
+        [
+            _git_binary(),
+            "-C",
+            str(repo),
+            "diff",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--no-relative",
+            "--no-ext-diff",
+            "--no-textconv",
+            old,
+            new,
+        ],
+        capture_output=True,
+        check=True,
+        env=environment if environment is not None else _git_environment(),
+    ).stdout.decode("utf-8", "surrogateescape")
     fields = out.split("\0")
     entries = []
     for index in range(0, len(fields) - 1, 2):
@@ -777,7 +803,9 @@ def _bump_landing_refusal(
 
     1. ``merge`` has two parents, the base and the bump commit. The bump commit
        has one parent, and that parent is on the base's first-parent line, so it
-       was a main head.
+       was a main head. Every first-parent commit after it up to the base is a
+       two-parent merge, as the merge queue makes them: plain commits in a
+       private checkout get no version from a bump that is merged into it.
     2. The bump commit changes exactly ``BUMP_FILES``, each a regular file
        before and after (mode 100644, status M).
     3. The merge changes its base by the same files, from the same blobs to the
@@ -797,11 +825,22 @@ def _bump_landing_refusal(
     if len(head_parents) != 1:
         return "the merged head is not one commit on a single parent"
     (start,) = head_parents
-    main_line = _git(
-        repo, "rev-list", "--first-parent", base, environment=environment
-    ).split()
-    if start not in main_line:
+    main_line = [
+        line.split()
+        for line in _git(
+            repo,
+            "rev-list",
+            "--first-parent",
+            "--parents",
+            base,
+            environment=environment,
+        ).splitlines()
+    ]
+    commits = [each[0] for each in main_line]
+    if start not in commits:
         return "the merged head's parent is not on the base's first-parent line"
+    if any(len(each) != 3 for each in main_line[: commits.index(start)]):
+        return "a commit that is not a two-parent merge landed ahead of the bump"
     bumped = sorted(_raw_diff(repo, start, head, environment), key=lambda e: e[5])
     if [entry[5] for entry in bumped] != sorted(BUMP_FILES):
         return f"the merged head does not change exactly {', '.join(BUMP_FILES)}"

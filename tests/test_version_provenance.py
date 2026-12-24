@@ -832,6 +832,7 @@ def _late_bump(
     in_bump=_nothing,
     second_commit=None,
     in_merge=_nothing,
+    by_merge: bool = True,
 ) -> tuple[str, str]:
     """The bump workflow bumps main; ``between`` lands first; the bump merges.
 
@@ -847,8 +848,13 @@ def _late_bump(
         _commit(repo, "one more commit")
     bump = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "main")
+    if by_merge:
+        _git(repo, "checkout", "-qb", "ahead")
     between(repo)
     _commit(repo, "a pull request ahead of the bump")
+    if by_merge:
+        _git(repo, "checkout", "-q", "main")
+        _git(repo, "merge", "-q", "--no-ff", "ahead", "-m", "merge ahead")
     _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
     in_merge(repo)
     if _git(repo, "status", "--porcelain"):
@@ -915,6 +921,19 @@ _POSING_BUMPS = {
         )
     },
     "the bump commit makes a file executable": {"in_bump": _executable},
+    "the bump commit adds a project dependency": {
+        "in_bump": lambda repo: (repo / "pyproject.toml").write_text(
+            (repo / "pyproject.toml").read_text() + 'dependencies = ["requests"]\n'
+        )
+    },
+    "the bump commit adds code beside the version": {
+        "in_bump": lambda repo: (repo / "src/axiom_encode/__init__.py").write_text(
+            (repo / "src/axiom_encode/__init__.py").read_text() + "EVIL = 1\n"
+        )
+    },
+    "plain commits lie ahead of the bump, as in a private checkout": {
+        "by_merge": False
+    },
     "the branch has a second commit": {
         "second_commit": _write_file("docs.md", "docs\n")
     },
@@ -942,9 +961,8 @@ def test_a_bump_written_on_a_commit_beside_main_counts_from_its_commit(
     version_provenance.bump(repo)
     bump = _commit(repo, "bump on the feature branch")
     _git(repo, "checkout", "-q", "main")
-    (repo / "src/axiom_encode/ahead.py").write_text("AHEAD = 1\n")
-    _commit(repo, "main moves on")
-    _git(repo, "merge", "-q", "--no-ff", "feature", "-m", "merge feature")
+    _encoder_merge(repo, "ahead")
+    _git(repo, "merge", "-q", "--no-ff", "feature", "-X", "ours", "-m", "merge feature")
     _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
     assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == bump
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
@@ -963,6 +981,110 @@ def test_a_dependency_that_lands_ahead_of_the_bump_makes_its_merge_the_bump(
     _bump, merge = _late_bump(repo, between=dependency)
     assert version_provenance.latest_version_commit(repo) == merge
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+def _merge_commit(repo: Path, *parents: str) -> str:
+    """HEAD's tree as one more merge commit, with these parents."""
+    options = [option for parent in parents for option in ("-p", parent)]
+    commit = _git(repo, "commit-tree", "HEAD^{tree}", *options, "-m", "merge")
+    _git(repo, "reset", "-q", "--hard", commit)
+    return commit
+
+
+def test_an_octopus_or_a_swapped_merge_counts_from_the_bumps_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, merge = _late_bump(repo)
+    base = _git(repo, "rev-parse", f"{merge}^1")
+    side = _git(repo, "rev-parse", "ahead")
+    for parents in ((base, bump, side), (base, side, bump)):
+        octopus = _merge_commit(repo, *parents)
+        assert version_provenance.counted_from(repo, octopus, bump, "0.2.11") == bump
+        assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+    swapped = _merge_commit(repo, bump, base)
+    assert version_provenance.counted_from(repo, swapped, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_path_that_is_not_utf8_gets_one_verdict(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A pull request with its own version and such a path lands as before."""
+    base = _git(repo, "rev-parse", "HEAD")
+    _write_version(repo, "0.2.11")
+    _git(repo, "add", "-A")
+    blob = _git(repo, "rev-parse", "HEAD:CHANGELOG.md")
+    subprocess.run(
+        ["git", "-C", str(repo), "update-index", "-z", "--index-info"],
+        input=f"100644 {blob}\t".encode() + b"docs/\xff.md\0",
+        check=True,
+        capture_output=True,
+    )
+    _git(repo, "commit", "-qm", "version and an odd path")
+    # No checkout: some file systems cannot hold a file of that name.
+    merge = _git(
+        repo, "commit-tree", "HEAD^{tree}", "-p", base, "-p", "HEAD", "-m", "merge"
+    )
+    _git(repo, "update-ref", "refs/heads/main", merge)
+    assert version_provenance.unversioned_changes(repo, merge) == []
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+def test_a_missing_blob_in_the_version_history_is_a_failure(repo: Path, tmp_path: Path):
+    """Not "declares no version", which would hide an earlier declaration."""
+    first = _git(repo, "rev-parse", "HEAD")
+    _late_bump(repo)
+    blob = _git(repo, "rev-parse", f"{first}:pyproject.toml")
+    (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        version_provenance.first_parent_versions(repo)
+    with pytest.raises(provisioner._HardenedGitFailure):
+        provisioner._first_parent_pyproject_versions(
+            Path(shutil.which("git")), repo / ".git", tmp_path / "home", "HEAD"
+        )
+
+
+@pytest.mark.parametrize("command", ["rev-list --first-parent", "diff --raw", "blob"])
+def test_a_git_failure_while_proving_the_landing_is_never_an_answer(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
+):
+    bump, merge = _late_bump(repo)
+    wrapper = tmp_path / "failing-git"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        f'case " $* " in *" {command} "*) '
+        'echo "fatal: simulated I/O error" >&2; exit 128;; esac\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    with pytest.raises(provisioner._HardenedGitFailure, match="simulated I/O"):
+        provisioner._version_counted_from(
+            wrapper, repo / ".git", tmp_path / "home", merge, bump
+        )
+    monkeypatch.setattr(version_provenance, "_git_binary", lambda: str(wrapper))
+    with pytest.raises(subprocess.CalledProcessError):
+        version_provenance.counted_from(repo, merge, bump, "0.2.11")
+
+
+def test_the_apply_guard_counts_in_its_own_environment(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _late_bump(repo)
+    monkeypatch.setattr(cli, "__version__", "0.2.11")
+    monkeypatch.setenv("CANARY_SECRET", "x")
+    seen: list[Mapping[str, str] | None] = []
+    real = version_provenance.counted_from
+
+    @hides_environment
+    def spy(*args, environment=None, **kwargs):
+        seen.append(environment)
+        return real(*args, environment=environment, **kwargs)
+
+    monkeypatch.setattr(version_provenance, "counted_from", spy)
+    cli._require_axiom_encode_version_provenance(repo)
+    assert len(seen) == 1 and seen[0] is not None
+    changed = changed_names(cli._read_only_git_environment(), seen[0])
+    assert changed == []
 
 
 def test_counting_from_the_merge_reads_in_the_callers_environment(

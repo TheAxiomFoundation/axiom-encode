@@ -299,12 +299,19 @@ class _History:
         if extra == "commit":  # not a bump: its commit carries an encoder change
             tree = replace(tree, encoder=self.changes)
         side = self._commit((start,), tree, self.clock + 1)
-        for edit in main_edits:
+        for edit in main_edits:  # each lands by a merge, or as a plain commit
             self.clock += 60
-            self._on_main(edit, self.clock)
+            if extra == "plain":
+                self._on_main(edit, self.clock)
+                continue
+            landed = self._edited(self.tree(self.main[-1]), edit)
+            ahead = self._commit((start,), landed, self.clock)
+            self.main.append(
+                self._commit((self.main[-1], ahead), landed, self.clock + 1)
+            )
         self.clock += 60
         merged = replace(self.tree(self.main[-1]), **bumped)
-        if extra:  # "merge": the merge itself adds the encoder change
+        if extra in ("commit", "merge"):  # the merge adds an encoder change
             self.changes += 1
             merged = replace(merged, encoder=self.changes)
         self.main.append(self._commit((self.main[-1], side), merged, self.clock))
@@ -416,7 +423,7 @@ _MERGES = st.tuples(
 _LATE_BUMPS = st.tuples(
     st.just("late_bump"),
     st.lists(_EDITS, max_size=2),  # what lands between the bump's base and its merge
-    st.sampled_from(["", "", "commit", "merge"]),
+    st.sampled_from(["", "", "commit", "merge", "plain"]),
 )
 _OPERATIONS = st.lists(st.one_of(_EDITS, _MERGES, _LATE_BUMPS), min_size=1, max_size=7)
 # An encoder change lands between the bump's base and its merge, then another.
@@ -425,6 +432,7 @@ _LATE_BUMP_THEN_A_CHANGE = [*_LATE_BUMP, ("docs",), ("encoder",)]
 _LATE_BUMPS_THAT_ARE_NONE = [
     ("late_bump", [("encoder",)], "commit"),
     ("late_bump", [("encoder",)], "merge"),
+    ("late_bump", [("encoder",)], "plain"),
 ]
 
 _REVIEW_NON_NUMERIC_HEAD = [("version", "0.2.11rc1")]

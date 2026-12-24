@@ -1780,9 +1780,12 @@ def _require_snapshot_version_bump(
         | _main_history_unversioned(trusted_git, git_dir, home, commit, counted_from)
     )
     if unversioned:
+        landed = (
+            f", landed by {counted_from[:12]}" if counted_from != version_commit else ""
+        )
         raise SystemExit(
             "refusing to provision: encoder files changed after the latest version "
-            f"bump ({version_commit[:12]}) without a bump: {', '.join(unversioned)}"
+            f"bump ({version_commit[:12]}{landed}) without a bump: {', '.join(unversioned)}"
         )
     return version_commit
 
@@ -1990,6 +1993,14 @@ def _first_parent_pyproject_versions(
                     data[offset : offset + size].decode("utf-8", "replace")
                 )
             offset += size + 1
+        elif _hardened_git(
+            trusted_git, git_dir, home, "ls-tree", each, "--", "pyproject.toml"
+        ):
+            # "missing", but the tree lists it: the repository lacks the blob.
+            # That is a failure, not "declares no version"; the read refuses.
+            _hardened_git(
+                trusted_git, git_dir, home, "cat-file", "-e", f"{each}:pyproject.toml"
+            )
         history.append((each, version))
     return history
 
@@ -2077,7 +2088,15 @@ def _lands_exactly_the_bump(
     starts = parents(bump)
     if len(starts) != 1:
         return False
-    if starts[0] not in git("rev-list", "--first-parent", base).split():
+    main_line = [
+        line.split()
+        for line in git("rev-list", "--first-parent", "--parents", base).splitlines()
+    ]
+    commits = [each[0] for each in main_line]
+    if starts[0] not in commits:
+        return False
+    # Only merges may have landed ahead of the bump, as the merge queue lands.
+    if any(len(each) != 3 for each in main_line[: commits.index(starts[0])]):
         return False
     bumped = raw_diff(starts[0], bump)
     if set(bumped) != {*_ENCODER_VERSION_FILES, "CHANGELOG.md"}:
