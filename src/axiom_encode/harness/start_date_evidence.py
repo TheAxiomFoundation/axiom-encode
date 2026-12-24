@@ -72,7 +72,7 @@ sheet name); those never count.
 *The start basis of a new candidate (#2212, strict option A).* A run that
 validates a new candidate (the encoder's resolver attestation is supplied)
 uses one positive rule for every corpus document class: a start is supported
-only when one of four bases holds, computed by code from
+only when a basis holds, computed by code from
 :class:`StartDateEvidence`, never written by the model
 (:func:`start_basis`):
 
@@ -85,6 +85,16 @@ only when one of four bases holds, computed by code from
 * ``snapshot``: it is ``source_as_of`` or the evidence floor, and the body,
   the heading and the metadata state no date at all
   (:meth:`StartDateEvidence.snapshot_barriers`).
+
+One more basis exists for a block of an Arizona DES manual page only (owner
+decision of 24 December 2026, new candidates only):
+
+* ``page_line``: the last line of the page's last block prints ``last revised
+  <date> effective <date>``, the start is that effective date, and an
+  ``effective_period`` proof atom of the rule quotes the line under the last
+  block's path (:class:`PageLine`, :meth:`StartDateEvidence.page_line_refusal`).
+  While a page has such a line, the snapshot and the ``expression_date`` are no
+  basis for a rule of that page, and no start is carried.
 
 Nothing else is support: not the ``0001-01-01`` scaffold, not a date that
 equals a start of a context or imported module, not a date derived from a
@@ -110,6 +120,7 @@ import yaml
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.harness import reviewed_date_readings
 from axiom_encode.harness.proof_validator import (
+    collapse_evidence_whitespace,
     proof_source_evidence_texts,
     rule_proof_atoms,
 )
@@ -119,21 +130,23 @@ SCAFFOLD_START = date(1, 1, 1)
 # The dates that earlier encodes wrote when they had none. A replacement never
 # carries one of them (:func:`replacement_carry_refusal`).
 DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(2024, 1, 1)})
-# No signed manifest labels one of these dates ``carried``.
+# No signed manifest labels one of these dates ``carried`` or ``page_line``.
 NEVER_CARRIED_STARTS = DEFAULT_STARTS | {SCAFFOLD_START}
 MANUAL_DOCUMENT_CLASS = "manual"
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
-# The four start bases (#2212). Code computes them; the model never writes one.
+# The start bases (#2212). Code computes them; the model never writes one.
 START_BASIS_PRINTED = "printed"
 START_BASIS_HEADING = "heading"
 START_BASIS_METADATA = "metadata"
+START_BASIS_PAGE_LINE = "page_line"
 START_BASIS_SNAPSHOT = "snapshot"
 START_BASES = (
     START_BASIS_PRINTED,
     START_BASIS_HEADING,
     START_BASIS_METADATA,
+    START_BASIS_PAGE_LINE,
     START_BASIS_SNAPSHOT,
 )
 # The start of a replaced module, kept by a reviewed replacement because the
@@ -347,6 +360,38 @@ class ReplacedModule:
 
 
 @dataclass(frozen=True)
+class PageLine:
+    """The effective-date line of the unit's Arizona manual page.
+
+    Built by :func:`corpus_page_line` only for a page that prints ``last
+    revised`` with an effective date, or that could not be read. ``start`` is
+    the date after ``effective``, or ``None`` with the ``refusal`` that says
+    why the line gives no start. A refused line still bars the snapshot, the
+    ``expression_date`` and a carried start: the page dates its text.
+    """
+
+    # The corpus path of the page's last block, which prints the line.
+    citation_path: str
+    text: str
+    start: date | None
+    refusal: str | None = None
+    # The whole text of the last block.
+    block_text: str = ""
+
+    @property
+    def barrier(self) -> str:
+        if self.refusal is not None:
+            return (
+                "the effective-date line of the unit's manual page gives no start ("
+                f"{self.refusal})"
+            )
+        return (
+            f"the last line of the unit's manual page, `{self.text}` in "
+            f"`{self.citation_path}`, states an effective date"
+        )
+
+
+@dataclass(frozen=True)
 class StartDateEvidence:
     """The unit's corpus metadata dates, ``source_as_of`` and ``expression_date``.
 
@@ -384,6 +429,10 @@ class StartDateEvidence:
     manifest can label the start; ``None`` everywhere else). A start with no
     basis of its own may then have the basis ``carried``
     (:func:`replacement_carry_refusal`).
+
+    ``page_line`` is the effective-date line of the unit's Arizona manual page
+    (:func:`corpus_page_line`; a new candidate only), or ``None`` when the
+    unit is no block of such a page or the page has no such line.
     """
 
     source_as_of: date | None
@@ -397,6 +446,65 @@ class StartDateEvidence:
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
     replaced_module: ReplacedModule | None = None
+    page_line: PageLine | None = None
+
+    @property
+    def text_expression_date(self) -> date | None:
+        """The ``expression_date`` when it dates the text, else ``None``.
+
+        It does when it differs from ``source_as_of``, except on a manual page
+        with an effective-date line (:attr:`page_line`): there the
+        ``expression_date`` is the revision date, and the line dates the text.
+        """
+
+        if (
+            self.page_line is not None
+            or self.source_as_of is None
+            or self.expression_date == self.source_as_of
+        ):
+            return None
+        return self.expression_date
+
+    def page_line_refusal(self, source_text: str) -> str | None:
+        """Why the page's line gives this unit no start; ``None`` when it does.
+
+        A date or a start word in the unit's own text, or a dated heading, goes
+        first: the unit may state another start, and code cannot show that it
+        does not. A default date of earlier encodes never has this basis.
+        """
+
+        line = self.page_line
+        if line is None:
+            return "the unit's page has no effective-date line"
+        if line.refusal is not None or line.start is None:
+            return line.refusal or "the line has no readable date"
+        if line.start in NEVER_CARRIED_STARTS:
+            return f"earlier encodes wrote `{line.start}` by default"
+        if len(self.unit_citation_paths) != 1:
+            return "the unit is not one whole block of the page"
+        # The wide reader: it holds every place of `text_prints_any_date`.
+        if carry_date_spans(scanned_source_text(source_text)):
+            return "the unit's own text prints a date or words that date a start"
+        if self._heading_dates_the_text():
+            return "the unit's recorded heading dates its text"
+        return None
+
+    def page_line_start(self, source_text: str) -> date | None:
+        """The start that the page's line gives this unit, or ``None``."""
+
+        if self.page_line is None or self.page_line_refusal(source_text) is not None:
+            return None
+        return self.page_line.start
+
+    def _heading_dates_the_text(self) -> bool:
+        return any(
+            heading is not None
+            and (
+                heading_effective_date(heading) is not None
+                or heading_looks_dated(heading)
+            )
+            for heading in (self.publisher_heading, self.row_heading)
+        )
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -437,17 +545,13 @@ class StartDateEvidence:
         """The dates the corpus metadata states for this unit's text.
 
         The stated fields that are a basis (:attr:`metadata_basis_fields`),
-        and the ``expression_date`` when it differs from ``source_as_of``:
-        the corpus then dates the text apart from the snapshot.
+        and the ``expression_date`` when it dates the text apart from the
+        snapshot (:attr:`text_expression_date`).
         """
 
         dates = {value for _name, value in self.metadata_basis_fields}
-        if (
-            self.expression_date is not None
-            and self.source_as_of is not None
-            and self.expression_date != self.source_as_of
-        ):
-            dates.add(self.expression_date)
+        if self.text_expression_date is not None:
+            dates.add(self.text_expression_date)
         return frozenset(dates)
 
     @property
@@ -467,8 +571,9 @@ class StartDateEvidence:
         heading recorded on the unit's row dates the text (it states no
         start, :func:`heading_effective_date`, and does not look dated,
         :func:`heading_looks_dated`), the row metadata was read and states
-        none, the ``expression_date`` equals ``source_as_of``, and both dates
-        are readable. Every unproven case is a barrier.
+        none, the ``expression_date`` equals ``source_as_of``, both dates
+        are readable, and the unit's Arizona manual page has no effective-date
+        line (:attr:`page_line`). Every unproven case is a barrier.
         """
 
         barriers: list[str] = []
@@ -480,14 +585,7 @@ class StartDateEvidence:
             )
         if text_prints_any_date(source_text):
             barriers.append(TEXT_PRINTS_A_DATE)
-        if any(
-            heading is not None
-            and (
-                heading_effective_date(heading) is not None
-                or heading_looks_dated(heading)
-            )
-            for heading in (self.publisher_heading, self.row_heading)
-        ):
+        if self._heading_dates_the_text():
             barriers.append(
                 "the unit's recorded publisher heading dates the unit's text"
             )
@@ -501,6 +599,8 @@ class StartDateEvidence:
             and self.expression_date != self.source_as_of
         ):
             barriers.append("the corpus `expression_date` differs from `source_as_of`")
+        if self.page_line is not None:
+            barriers.append(self.page_line.barrier)
         return tuple(barriers)
 
     def snapshot_permitted(self, source_text: str) -> bool:
@@ -516,7 +616,7 @@ class StartDateEvidence:
         stated), their one date when they agree. When they disagree, no
         single date is named (every stated date is still a ``metadata``
         basis). Without a stated field, the ``expression_date`` when it
-        differs from ``source_as_of``.
+        dates the text (:attr:`text_expression_date`).
         """
 
         values = {
@@ -528,13 +628,7 @@ class StartDateEvidence:
             return next(iter(values))
         if values:
             return None
-        if (
-            self.expression_date is not None
-            and self.source_as_of is not None
-            and self.expression_date != self.source_as_of
-        ):
-            return self.expression_date
-        return None
+        return self.text_expression_date
 
     @property
     def evidence_floor(self) -> date | None:
@@ -1924,6 +2018,170 @@ def corpus_publisher_heading(
     return publisher_heading_in_records(units[0], records)
 
 
+# A block of a page of the Arizona DES manual (its FAA chapters).
+_AZ_PAGE_BLOCK = re.compile(
+    r"(?P<page>us-az/manual/des/faa[0-9]+/[^/]+)/block-(?P<number>[1-9][0-9]*)"
+)
+# Arizona's form of the line, the whole last line of a page.
+_AZ_PAGE_LINE = re.compile(
+    r"last revised (?P<revised>[0-9]{2}/[0-9]{2}/[0-9]{4});? "
+    r"effective (?P<effective>[0-9]{2}/[0-9]{2}/[0-9]{4})"
+)
+_LAST_REVISED = re.compile(r"last\s+revised", re.IGNORECASE)
+# ``effective`` in any form, also ``eff.`` and ``effect``.
+_EFFECTIVE_WORD = re.compile(r"\beff(?:ect|\b)", re.IGNORECASE)
+
+
+def _states_revision_and_effect(text: str) -> bool:
+    """Whether ``text`` prints ``last revised`` together with an effective word.
+
+    The effective word stands in the same line or after it, or starts the
+    nonblank line before it.
+    """
+
+    lines = [line for line in text.splitlines() if line.strip()]
+    return any(
+        _LAST_REVISED.search(line)
+        and (
+            _EFFECTIVE_WORD.search("\n".join(lines[index:]))
+            or (index and re.match(r"\W*eff(?:ect|\b)", lines[index - 1], re.I))
+        )
+        for index, line in enumerate(lines)
+    )
+
+
+def _us_date(value: str) -> date | None:
+    try:
+        return datetime.strptime(value, "%m/%d/%Y").date()
+    except ValueError:
+        return None
+
+
+def corpus_page_line(
+    corpus_citation_path: str,
+    release: object,
+    *,
+    attestation: object,
+    source_as_of: date | None,
+) -> PageLine | None:
+    """The effective-date line of the unit's Arizona manual page, or ``None``.
+
+    ``None`` for a unit that is no block of an Arizona DES manual page, and
+    for a page without ``last revised`` together with an effective word (a
+    page with only ``last revised <date>`` stays as it is). The page is read
+    from the bound release, as the unit's heading and metadata are: the unit
+    must be the attested row (:func:`_attested_resolved_path`,
+    :func:`_is_attested_row`). The line gives a start only when all hold, and
+    every unproven case is a :class:`PageLine` with a ``refusal``:
+
+    * every block of the page stands in the unit's own provisions file (same
+      file and digest), and the blocks are whole: numbered 1 to N without a
+      gap or a repeat, with N as the ``block_count`` of each row;
+    * ``last revised`` stands once on the page, in block N;
+    * the last nonblank line of block N is exactly ``last revised MM/DD/YYYY
+      effective MM/DD/YYYY``, with or without ``;`` before ``effective``, and
+      both dates are real;
+    * the effective date is not after ``source_as_of``, the only fixed date
+      that the start-basis rule has: a later date is a future start for the
+      text that the corpus captured.
+    """
+
+    from axiom_encode.corpus_resolver import (
+        LocalCorpusRelease,
+        iter_active_local_corpus_rows,
+    )
+
+    resolved_path = _attested_resolved_path(corpus_citation_path, release, attestation)
+    unit_path = resolved_path or corpus_citation_path
+    match = _AZ_PAGE_BLOCK.fullmatch(unit_path or "")
+    # Without a bound release there is no page to read, and no row metadata
+    # either: the snapshot is barred there already.
+    if match is None or not isinstance(release, LocalCorpusRelease):
+        return None
+    unread = PageLine(unit_path, "", None, "the page could not be read")
+    if resolved_path is None:
+        return unread
+    try:
+        records = tuple(
+            iter_active_local_corpus_rows(
+                release,
+                jurisdiction="us-az",
+                document_class=MANUAL_DOCUMENT_CLASS,
+                include_bodyless=True,
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unread page is never a pass
+        return unread
+    blocks = sorted(
+        (
+            (int(block["number"]), record)
+            for record in records
+            if (block := _AZ_PAGE_BLOCK.fullmatch(record.row.citation_path))
+            and block["page"] == match["page"]
+        ),
+        key=lambda item: item[0],
+    )
+    units = [r for _number, r in blocks if r.row.citation_path == resolved_path]
+    if len(units) != 1 or not _is_attested_row(
+        units[0].row, attestation, resolved_path
+    ):
+        return unread
+    if not any(_states_revision_and_effect(r.body or "") for _number, r in blocks):
+        return None
+
+    last = blocks[-1][1]
+    body = last.body or ""
+    text = next((s.strip() for s in reversed(body.splitlines()) if s.strip()), "")
+
+    def refused(reason: str) -> PageLine:
+        return PageLine(last.row.citation_path, text, None, reason, body)
+
+    file = (units[0].row.provision_file, units[0].row.provision_file_sha256)
+    if any(
+        (r.row.provision_file, r.row.provision_file_sha256) != file
+        for _number, r in blocks
+    ):
+        return refused("the blocks of the page stand in more than one provisions file")
+    if [number for number, _r in blocks] != list(range(1, len(blocks) + 1)) or any(
+        r.metadata.get("block_count") != len(blocks) for _number, r in blocks
+    ):
+        return refused("the corpus does not hold every block of the page")
+    if sum(len(_LAST_REVISED.findall(r.body or "")) for _number, r in blocks) != 1:
+        return refused("`last revised` stands more than once on the page")
+    line = _AZ_PAGE_LINE.fullmatch(text)
+    if line is None:
+        return refused(
+            "the last line of the page is not `last revised MM/DD/YYYY effective "
+            "MM/DD/YYYY`"
+        )
+    effective = _us_date(line["effective"])
+    if effective is None or _us_date(line["revised"]) is None:
+        return refused("the line prints a date that does not exist")
+    if source_as_of is None or effective > source_as_of:
+        return refused("the effective date is after the corpus `source_as_of`")
+    return PageLine(last.row.citation_path, text, effective, None, body)
+
+
+def _cites_page_line(rule: Mapping[str, Any], line: PageLine) -> bool:
+    """Whether a start-date proof atom of ``rule`` quotes the page's line.
+
+    The atom has ``kind: effective_period``, cites the page's last block and
+    quotes the whole line, equal up to whitespace as proof validation compares
+    a quote (:func:`collapse_evidence_whitespace`).
+    """
+
+    return any(
+        str(atom.get("kind") or "").strip() == START_DATE_PROOF_KIND
+        and _atom_citation_path(atom) == line.citation_path
+        and any(
+            collapse_evidence_whitespace(text)
+            == collapse_evidence_whitespace(line.text)
+            for _field, text in proof_source_evidence_texts(atom.get("source"))
+        )
+        for atom in rule_proof_atoms(rule)
+    )
+
+
 _SITE = "axiom_encode/harness/start_date_evidence.py:date_silent_start_issues"
 _START_FIELD = "rules[].versions[].effective_from"
 
@@ -2036,7 +2294,9 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "applies a rule only from its first start, so a scaffold silently "
         "applies today's text to every past period, and a copied date is "
         "arbitrary; compile, the other checks and the companion tests all "
-        "pass on it."
+        "pass on it. On a block of an Arizona DES manual page, the effective "
+        "date in the page's last line can also be a basis (`page_line`); the "
+        "issue then names the date and the proof atom that it needs."
     ),
     fix=_BASIS_FIX,
     cause="encoder_output",
@@ -2067,7 +2327,9 @@ CHECK_SNAPSHOT_START_WITH_STATED_DATE = declare_check(
         "The evidence floor only rounds the corpus snapshot date to a month. "
         "When the unit's text, heading or metadata states a date, that date "
         "dates the text, and a snapshot start hides it: the module claims the "
-        "text starts at the capture, which no evidence says."
+        "text starts at the capture, which no evidence says. The effective "
+        "date in the last line of an Arizona DES manual page also dates every "
+        "block of that page."
     ),
     fix=_BASIS_FIX,
     cause="encoder_output",
@@ -3082,7 +3344,8 @@ def candidate_start_date_evidence(
     ``source_metadata``; the unit's row metadata, the heading recorded on its
     row and, for a manual unit, its witnessed publisher heading come from the
     bound release, only for the attested row (:func:`corpus_unit_metadata`,
-    :func:`corpus_unit_row_heading`, :func:`corpus_publisher_heading`). The
+    :func:`corpus_unit_row_heading`, :func:`corpus_publisher_heading`); so does
+    the effective-date line of an Arizona manual page (:func:`corpus_page_line`). The
     validator, the encoder prompt and the promotion manifest writer all build
     the evidence here.
     """
@@ -3125,6 +3388,12 @@ def candidate_start_date_evidence(
             corpus_citation_path, release, attestation=attestation
         ),
         unit_citation_paths=tuple(unit_paths),
+        page_line=corpus_page_line(
+            corpus_citation_path,
+            release,
+            attestation=attestation,
+            source_as_of=evidence.source_as_of,
+        ),
     )
 
 
@@ -3134,6 +3403,7 @@ def start_basis(
     *,
     source_text: str,
     proof_texts: Sequence[str] = (),
+    page_line_cited: bool = False,
 ) -> str | None:
     """The code-computed basis of one start date, or ``None`` when it has none.
 
@@ -3144,7 +3414,10 @@ def start_basis(
     ``heading`` (the witnessed heading states it
     in the effective-label shape), ``metadata`` (a date the corpus row
     metadata states, or the ``expression_date`` when it differs from
-    ``source_as_of``), ``snapshot`` (``source_as_of`` or the evidence floor,
+    ``source_as_of``), ``page_line`` (the effective date in the last line of
+    the unit's Arizona manual page, :meth:`StartDateEvidence.page_line_start`,
+    when ``page_line_cited`` says that a proof atom of the rule quotes the
+    line), ``snapshot`` (``source_as_of`` or the evidence floor,
     only while nothing states a date). The scaffold never has a basis, and a
     date that equals another module's start gets none from that match.
     """
@@ -3162,6 +3435,8 @@ def start_basis(
         return START_BASIS_HEADING
     if start in evidence.metadata_dates:
         return START_BASIS_METADATA
+    if page_line_cited and start == evidence.page_line_start(source_text):
+        return START_BASIS_PAGE_LINE
     if start in evidence.snapshot_dates and evidence.snapshot_permitted(source_text):
         return START_BASIS_SNAPSHOT
     return None
@@ -3208,6 +3483,8 @@ def module_start_bases(
         basis: str | None = None
         carry_refusal: str | None = None
         proof_texts: tuple[str, ...] = ()
+        page_line = evidence.page_line
+        page_line_cited = False
         if isinstance(start, date):
             proof_rule = (
                 proof_rules[stated.rule_index]
@@ -3222,8 +3499,21 @@ def module_start_bases(
                         unit_text=source_text,
                     )
                 )
+                if page_line is not None:
+                    # The page's last block is not this unit's own evidence,
+                    # also when an atom quotes it under this unit's path.
+                    proof_texts = tuple(
+                        text
+                        for text in proof_texts
+                        if not _inside(text, page_line.block_text)
+                    )
+                    page_line_cited = _cites_page_line(proof_rule, page_line)
             basis = start_basis(
-                evidence, start, source_text=source_text, proof_texts=proof_texts
+                evidence,
+                start,
+                source_text=source_text,
+                proof_texts=proof_texts,
+                page_line_cited=page_line_cited,
             )
         if (
             basis is None
@@ -3257,12 +3547,8 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     fields: dict[date, list[str]] = {}
     for name, value in evidence.metadata_basis_fields:
         fields.setdefault(value, []).append(name)
-    if (
-        evidence.expression_date is not None
-        and evidence.source_as_of is not None
-        and evidence.expression_date != evidence.source_as_of
-    ):
-        fields.setdefault(evidence.expression_date, []).append("expression_date")
+    if evidence.text_expression_date is not None:
+        fields.setdefault(evidence.text_expression_date, []).append("expression_date")
     return fields
 
 
@@ -3287,6 +3573,16 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
                 f"`{value}` (corpus `{'`, `'.join(names)}`)"
                 for value, names in sorted(metadata.items())
             )
+        )
+    line = evidence.page_line
+    if line is not None:
+        refusal = evidence.page_line_refusal(source_text)
+        parts.append(
+            f"`page_line`: `{line.start}`, for a rule with an "
+            f"`{START_DATE_PROOF_KIND}` proof atom that cites "
+            f"`{line.citation_path}` and quotes exactly its last line `{line.text}`"
+            if refusal is None
+            else f"`page_line`: none, because {refusal}"
         )
     barriers = evidence.snapshot_barriers(source_text)
     if not barriers:
@@ -3313,7 +3609,7 @@ def start_basis_issues(
 
     Scope: a corpus citation of any document class. With amendment or
     commencement context, an authenticated commencement date (not one of the
-    four bases) can date the text, so only the scaffold is refused there: it
+    bases) can date the text, so only the scaffold is refused there: it
     never has a basis. A reviewed replacement is also refused the starts of
     :func:`unsupported_replacement_starts`. One issue per distinct refused value. A snapshot date
     (``source_as_of`` or the evidence floor) that the snapshot barriers

@@ -714,8 +714,24 @@ _PAGE_BLOCK_USE = """\
   apply to this unit."""
 
 
-def encoder_guidance(context: SurroundingContext | None) -> str:
-    """The encoder prompt section; empty when there is no text to give."""
+_PAGE_LINE_USE = """\
+- One line of this text gives a start: `{line}` under
+  `{path}`. The start-date rule of this prompt names its
+  date and its proof atom, and decides over the two items above for that line only.
+"""
+
+
+def encoder_guidance(
+    context: SurroundingContext | None,
+    *,
+    page_line: tuple[str, str] | None = None,
+) -> str:
+    """The encoder prompt section; empty when there is no text to give.
+
+    ``page_line`` is ``(path of the page's last block, line)`` when the last
+    line of the unit's Arizona manual page gives its start
+    (``start_date_evidence.PageLine``). Without it the section is unchanged.
+    """
 
     text = context.text if context is not None else ""
     if context is not None and context.incomplete:
@@ -733,6 +749,9 @@ that the page was not shown, and do not state that no such limit exists.
     else:
         what = "the own text of the units that contain this unit, outermost first"
         use, owner = _ANCESTOR_USE, "ancestor"
+    line_use = (
+        _PAGE_LINE_USE.format(path=page_line[0], line=page_line[1]) if page_line else ""
+    )
     return f"""
 Surrounding context (`./{SURROUNDING_CONTEXT_FILE_NAME}`): {what}.
 Each part stands under its corpus citation path. It is authoritative for how this
@@ -755,7 +774,7 @@ unit applies.
   not an amount, not a start date and not an `else: 0`. Do not defer a rule, and
   do not require an import, only because its direction or condition is printed
   here and not in `./source.txt`.
-=== BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
+{line_use}=== BEGIN {SURROUNDING_CONTEXT_FILE_NAME} ===
 {text.rstrip()}
 === END {SURROUNDING_CONTEXT_FILE_NAME} ===
 """

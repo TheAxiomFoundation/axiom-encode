@@ -226,7 +226,7 @@
       "severity": "important",
       "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
       "title": "Snapshot start used while the unit states a date",
-      "why": "The evidence floor only rounds the corpus snapshot date to a month. When the unit's text, heading or metadata states a date, that date dates the text, and a snapshot start hides it: the module claims the text starts at the capture, which no evidence says."
+      "why": "The evidence floor only rounds the corpus snapshot date to a month. When the unit's text, heading or metadata states a date, that date dates the text, and a snapshot start hides it: the module claims the text starts at the capture, which no evidence says. The effective date in the last line of an Arizona DES manual page also dates every block of that page."
     },
     {
       "category": "complete-source-unit:effective-date",
@@ -262,7 +262,7 @@
       "severity": "important",
       "site": "axiom_encode/harness/start_date_evidence.py:start_basis_issues",
       "title": "Start date of a new candidate has no basis in its unit's evidence",
-      "why": "A start with no basis in the unit's own evidence is a scaffold, a date copied from a neighbouring module or a guess. The engine applies a rule only from its first start, so a scaffold silently applies today's text to every past period, and a copied date is arbitrary; compile, the other checks and the companion tests all pass on it."
+      "why": "A start with no basis in the unit's own evidence is a scaffold, a date copied from a neighbouring module or a guess. The engine applies a rule only from its first start, so a scaffold silently applies today's text to every past period, and a copied date is arbitrary; compile, the other checks and the companion tests all pass on it. On a block of an Arizona DES manual page, the effective date in the page's last line can also be a basis (`page_line`); the issue then names the date and the proof atom that it needs."
     },
     {
       "category": "complete-source-unit:formula-output",
@@ -2011,11 +2011,11 @@
       "fix": "Promote the module again with the writer that computes the start basis from the unit's corpus evidence; never edit a signed manifest.",
       "gate": "manifest",
       "id": "manifest:start-basis/shape",
-      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata` or `snapshot`; `carried` only in the manifest of a reviewed replacement, and never for `0001-01-01`, `1974-01-01` or `2024-01-01`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
+      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata`, `page_line` or `snapshot`; `carried` only in the manifest of a reviewed replacement; neither `page_line` nor `carried` for `0001-01-01`, `1974-01-01` or `2024-01-01`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
       "severity": "important",
       "site": "axiom_encode/start_basis_manifest.py:shape_problems",
       "title": "Signed start basis of a promotion manifest is malformed",
-      "why": "The start basis tells a reader of a landed module whether its start is printed, headed, metadata-stated or the snapshot floor. A malformed label would sign a basis that no code computed."
+      "why": "The start basis tells a reader of a landed module whether its start is printed, headed, metadata-stated, printed in the last line of its manual page or the snapshot floor. A malformed label would sign a basis that no code computed."
     },
     {
       "category": "migrate:waiver-transition",

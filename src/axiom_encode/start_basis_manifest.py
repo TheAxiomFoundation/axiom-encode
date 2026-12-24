@@ -3,8 +3,9 @@
 A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
-(``printed``, ``heading``, ``metadata`` or ``snapshot``; in the manifest of a
-reviewed replacement also ``carried``, the start of the replaced module). Code
+(``printed``, ``heading``, ``metadata``, ``page_line`` or ``snapshot``; in the
+manifest of a reviewed replacement also ``carried``, the start of the replaced
+module). Code
 computes the basis from the unit's corpus evidence
 (:func:`axiom_encode.harness.start_date_evidence.start_basis`); the model
 never writes it, and the module bytes do not carry it. A reader of a landed
@@ -37,6 +38,7 @@ from axiom_encode.harness.start_date_evidence import (
     REPLACEMENT_START_BASES,
     START_BASES,
     START_BASIS_CARRIED,
+    START_BASIS_PAGE_LINE,
     ReplacedModule,
     StartDateEvidence,
     candidate_start_date_evidence,
@@ -68,14 +70,16 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
-        "(`printed`, `heading`, `metadata` or `snapshot`; `carried` only in "
-        "the manifest of a reviewed replacement, and never for `0001-01-01`, "
+        "(`printed`, `heading`, `metadata`, `page_line` or `snapshot`; "
+        "`carried` only in the manifest of a reviewed replacement; neither "
+        "`page_line` nor `carried` for `0001-01-01`, "
         "`1974-01-01` or `2024-01-01`), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
         "The start basis tells a reader of a landed module whether its start "
-        "is printed, headed, metadata-stated or the snapshot floor. A "
+        "is printed, headed, metadata-stated, printed in the last line of "
+        "its manual page or the snapshot floor. A "
         "malformed label would sign a basis that no code computed."
     ),
     fix=(
@@ -129,10 +133,11 @@ def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
             problems.append(f"{where}.effective_from must be a YYYY-MM-DD date")
         if entry["basis"] not in admitted:
             problems.append(f"{where}.basis must be one of {list(admitted)}")
-        elif entry["basis"] == START_BASIS_CARRIED and start in {
-            item.isoformat() for item in NEVER_CARRIED_STARTS
-        }:
-            problems.append(f"{where}: the start {start} is never `carried`")
+        elif entry["basis"] in (
+            START_BASIS_CARRIED,
+            START_BASIS_PAGE_LINE,
+        ) and start in {item.isoformat() for item in NEVER_CARRIED_STARTS}:
+            problems.append(f"{where}: the start {start} is never `{entry['basis']}`")
     return problems
 
 
