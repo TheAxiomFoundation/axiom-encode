@@ -53,9 +53,17 @@ TEXTS = {
 WITHOUT = CHECK_START_WITHOUT_BASIS.id
 
 
-def bound(**metadata) -> list[SimpleNamespace]:
+def bound(
+    *, required: bool = True, tier: str = "structured", **metadata
+) -> list[SimpleNamespace]:
     return [
-        SimpleNamespace(citation_path=NOTICE, body=TEXTS[NOTICE], metadata=metadata)
+        SimpleNamespace(
+            citation_path=NOTICE,
+            body=TEXTS[NOTICE],
+            metadata=metadata,
+            required_for_target=required,
+            match_tier=tier,
+        )
     ]
 
 
@@ -165,6 +173,9 @@ def test_a_right_date_needs_its_proof():
         # An end, also when the quote cuts "no longer" away.
         ("2024-06-30", NEW_PAGE, "The limit is no longer effective 06/30/2024."),
         ("2024-06-30", NEW_PAGE, "effective 06/30/2024."),
+        ("2024-06-30", NEW_PAGE, "Effective 06/30/2024."),
+        # No day of the calendar.
+        ("2025-13-01", OLD_PAGE, "Effective 10/01/2025"),
         ("0001-01-01", NOTICE, "Effective 03/01/2026"),
     ],
 )
@@ -180,6 +191,8 @@ def test_a_proof_supports_its_own_version_only():
     # A proof without an index: one version only.
     assert refused(NEW, paths=("effective_from",)) == []
     assert refused(OLD, NEW, paths=("effective_from", second)) == ["2025-10-01"]
+    # The proof of an end is no proof of the start.
+    assert refused(NEW, paths=("versions[0].effective_to",)) == ["2026-03-01"]
 
 
 def test_the_commencement_date_of_a_bound_document_passes():
@@ -191,6 +204,40 @@ def test_the_commencement_date_of_a_bound_document_passes():
         assert refused(("2025-07-01", None, None), documents=documents) == [
             "2025-07-01"
         ]
+
+
+def test_the_commencement_date_of_another_provision_does_not_count():
+    start = ("2025-07-01", None, None)
+    for documents in (
+        bound(required=False, commencement_date="2025-07-01"),
+        bound(tier="name", commencement_date="2025-07-01"),
+    ):
+        assert refused(start, documents=documents) == ["2025-07-01"]
+
+
+def test_the_scaffold_never_passes():
+    notice = [
+        SimpleNamespace(
+            citation_path=NOTICE,
+            body="Effective 1/1/01, the limit applies.",
+            metadata={"commencement_date": "0001-01-01"},
+            required_for_target=True,
+            match_tier="structured",
+        )
+    ]
+    quote = "Effective 1/1/01, the limit applies."
+    assert refused(("0001-01-01", NOTICE, quote), documents=notice) == ["0001-01-01"]
+    assert refused(("1901-01-01", NOTICE, quote), documents=notice) == ["1901-01-01"]
+    assert refused(("2001-01-01", NOTICE, quote), documents=notice) == []
+
+
+def test_only_manual_pages_and_never_the_parent_of_the_unit():
+    starts = amendment_starts(bound(), {}, lambda path: "Effective 07/01/2025")
+    assert starts.text_of(OLD_PAGE, (UNIT,)) is not None
+    parent = UNIT.rpartition("/")[0]
+    assert starts.text_of(parent, (UNIT, parent)) is None
+    policy = "us-zz/policy/agency/page-1"
+    assert starts.text_of(policy, ("us-zz/policy/agency/page-2",)) is None
 
 
 def test_without_a_release_only_the_bound_documents_count():
@@ -212,11 +259,21 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Effective 03/01/2026", True),
         ("The limit is effective March 1, 2026.", True),
         ("Effective\n03/01/2026", True),
-        ("effective 03/2026", True),
+        ("Effective 03/2026", True),
+        ("Effective 3/1/26", True),
+        ("The limit shall be effective 03/01/2026.", True),
         ("Effective for the month of March 2026", True),
-        ("for the benefit month of March 2026 and ongoing", True),
+        ("For the benefit month of March 2026 and ongoing", True),
         ("not effective 03/01/2026", False),
         ("non-effective 03/01/2026", False),
+        ("The rule will no longer be effective 03/01/2026", False),
+        ("The rule shall cease to be effective 03/01/2026", False),
+        ("The rule will not be effective 03/01/2026", False),
+        ("The rule is repealed, effective 03/01/2026", False),
+        ("Discontinued (effective 03/01/2026)", False),
+        ("The rule is no longer\n\neffective 03/01/2026", False),
+        ("Income Limits Effective March 1, 2026", False),
+        ("The rule takes effect March 1, 2026", False),
         ("until the benefit month of 03/2026 and ongoing", False),
         ("for the benefit month of 03/2026", False),
         ("Effective 15/03/2026", False),
@@ -271,3 +328,24 @@ def test_the_pipeline_reads_pages_of_the_bound_release_only(monkeypatch):
     monkeypatch.setattr(vp, "resolve_local_corpus_source", resolve)
     assert pipeline._release_page_text(OLD_PAGE) == TEXTS[OLD_PAGE]
     assert pipeline._release_page_text(NEW_PAGE) is None
+
+    # The evidence of a run carries the bound documents and this reader.
+    pipeline.source_metadata = {}
+    pipeline.repair_predecessor_rulespec = None
+    pipeline.amendment_documents = tuple(bound(commencement_date="2026-03-01"))
+    pipeline.amendment_source_texts = {NOTICE: TEXTS[NOTICE]}
+    monkeypatch.setattr(
+        vp,
+        "candidate_start_date_evidence",
+        lambda *_args, amendment_context, **_kwargs: StartDateEvidence(
+            None, None, amendment_context=amendment_context, basis_rule=True
+        ),
+    )
+    starts = pipeline._complete_source_start_date_evidence(UNIT).amendment_starts
+    assert starts.commencement_dates == (date(2026, 3, 1),)
+    assert starts.text_of(NOTICE, (UNIT,)) == TEXTS[NOTICE]
+    assert starts.text_of(OLD_PAGE, (UNIT,)) == TEXTS[OLD_PAGE]
+    pipeline.amendment_documents = ()
+    pipeline.amendment_source_texts = {}
+    evidence = pipeline._complete_source_start_date_evidence(UNIT)
+    assert evidence.amendment_starts is None

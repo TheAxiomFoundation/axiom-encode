@@ -2022,10 +2022,11 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
         "context a start without a basis passes only when it is the "
-        "`commencement_date` of a bound document, or when an "
-        "`effective_period` proof atom of the same version quotes a bound "
-        "document, or another page of the unit's manual, and the quote and "
-        "that page print the date as an effective date. A reviewed repair of a signed "
+        "`commencement_date` of a bound document that targets the unit, or "
+        "when an `effective_period` proof atom of the same version quotes a "
+        "bound document, or another manual page of the same publisher, and "
+        "the quote and that page both state the date after `effective` at "
+        "the start of a statement. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
         "index and label, version and start key, in files where no two rules "
@@ -3069,8 +3070,9 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
             )
             + f"a date that an `{START_DATE_PROOF_KIND}` proof atom of the same "
             "version (`path: versions[N].effective_from`) quotes from a bound "
-            "amendment document, or from another page of this manual, that "
-            'prints "effective" with the date'
+            "amendment document, or from another manual page of the same "
+            "publisher, where the text that states the start opens with "
+            '"Effective" and the date (or has "is effective" and the date)'
         )
     return "; ".join(parts)
 

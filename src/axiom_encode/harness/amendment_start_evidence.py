@@ -5,14 +5,17 @@ come from outside the unit. Before this module such a run accepted every date
 but the scaffold. Now a start that has no basis of its own
 (``start_date_evidence.start_basis``) needs one of two supports:
 
-- the ``commencement_date`` of a bound document (authenticated row metadata);
+- the ``commencement_date`` of a bound document that targets the unit by its
+  citation (authenticated row metadata);
 - an ``effective_period`` proof atom of the same version that quotes a bound
-  document, or another page of the unit's own manual in the bound release,
+  document, or another manual page of the same publisher in the bound release,
   where the quote and the page's own text both print the date as an effective
   date (:func:`prints_effective_date`).
 
-Known limit: the code sees that the page dates something by that day, not that
-the day belongs to this rule. The proof names the text for a reader.
+Known limits: the code sees that the page dates something by that day, not that
+the day belongs to this rule, or that it is a start ("The waiver ended. Effective
+01/31/2026"). The proof names the text for a reader. "Takes effect" and "comes
+into force" are not read: such a unit needs a ``commencement_date``.
 """
 
 from __future__ import annotations
@@ -32,17 +35,21 @@ from axiom_encode.harness.proof_validator import (
 _ATOM_KIND = "effective_period"
 _VERSION_INDEX = re.compile(r"versions\[(\d+)\](?:\.|$)")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-# jurisdiction, document class and the publisher's manual ("us-az/manual/des").
-_MANUAL_DEPTH = 3
+# jurisdiction, document class and publisher ("us-az/manual/des").
+_PUBLISHER_DEPTH = 3
+_SCAFFOLD_START = date(1, 1, 1)
 
-# What may stand in front of the words that date the start: nothing, a
-# character that is no letter, or a form of "be" or "become". So "no longer
-# effective 06/30/2024" and "not effective until" date no start.
+# "Effective" (or "for the benefit month of") must open its statement: with a
+# capital at the start of a paragraph, after the end of a clause, or after "is",
+# "shall be" or another plain form. After any other word the date is not read, so
+# "no longer effective", "will not be effective" and "is repealed, effective" date
+# no start. Many right headings ("Income Limits Effective October 1, 2025") are not
+# read either: the strict side.
 _CLAUSE_OPENS = re.compile(
-    r"(?:^|[\d_]|[^\w\s]|\b(?:is|are|was|were|be|becomes?|became))\s*$",
+    r"(?:[.;:\u2022\u25cf\u25aa]|\b(?:is|are|was|were|becomes?|became|(?:shall|will) be))"
+    r"\s*$",
     re.IGNORECASE,
 )
-_HYPHEN_BEFORE = re.compile(r"\w[-\u2010\u2011]$")
 
 
 @dataclass(frozen=True)
@@ -58,8 +65,9 @@ class AmendmentStarts:
     def text_of(self, citation_path: str, unit_paths: Sequence[str]) -> str | None:
         """The text that a proof may quote for a start, or ``None``.
 
-        A bound document, or another page of the unit's manual. The unit
-        itself is read by the ordinary bases.
+        A bound document, or another manual page of the unit's publisher. The
+        unit itself, or the stored parent of a slice, is read by the ordinary
+        bases only.
         """
 
         if citation_path in unit_paths:
@@ -67,11 +75,13 @@ class AmendmentStarts:
         for path, text in self.texts:
             if path == citation_path and text.strip():
                 return text
-        manual = citation_path.split("/")[:_MANUAL_DEPTH]
+        manuals = citation_path.split("/")[:_PUBLISHER_DEPTH]
         if (
             self.page_text is None
-            or manual[1:2] != ["manual"]
-            or not any(path.split("/")[:_MANUAL_DEPTH] == manual for path in unit_paths)
+            or manuals[1:2] != ["manual"]
+            or not any(
+                path.split("/")[:_PUBLISHER_DEPTH] == manuals for path in unit_paths
+            )
         ):
             return None
         return self.page_text(citation_path)
@@ -82,7 +92,12 @@ def amendment_starts(
     texts: Mapping[str, str],
     page_text: Callable[[str], str | None] | None,
 ) -> AmendmentStarts:
-    """Collect the evidence of the run's bound amendment documents."""
+    """Collect the evidence of the run's bound amendment documents.
+
+    Discovery also binds other provisions of the same act, and documents that
+    match by name only. Their ``commencement_date`` can date another provision,
+    so it counts only for a document that targets this unit by its citation.
+    """
 
     found = dict(texts)
     commencement: list[date] = []
@@ -93,7 +108,11 @@ def amendment_starts(
             found.setdefault(path, body)
         metadata = getattr(document, "metadata", None)
         value = (
-            metadata.get("commencement_date") if isinstance(metadata, Mapping) else None
+            metadata.get("commencement_date")
+            if isinstance(metadata, Mapping)
+            and getattr(document, "required_for_target", False)
+            and getattr(document, "match_tier", None) != "name"
+            else None
         )
         if isinstance(value, date):
             value = value.isoformat()
@@ -123,8 +142,10 @@ def prints_effective_date(text: str, value: date) -> bool:
     for paragraph in re.split(r"\n\s*\n", text):
         folded = " ".join(paragraph.split())
         for match in dates._EFFECTIVE_FULL_DATE.finditer(folded):
-            if _opens(folded, match.start()) and dates._phrase_states(
-                match.group(), value
+            if (
+                _opens(folded, match.start())
+                and dates._phrase_states(match.group(), value)
+                and _year_window(match.group(), value)
             ):
                 return True
         if value.day == 1:
@@ -145,12 +166,17 @@ def prints_effective_date(text: str, value: date) -> bool:
     return False
 
 
+def _year_window(phrase: str, value: date) -> bool:
+    """A two-digit year ("3/1/26") is a year of this window, of no other century."""
+
+    return f"{value.year:04d}" in phrase or 1950 <= value.year < 2050
+
+
 def _opens(text: str, start: int) -> bool:
-    before = text[:start]
-    return (
-        _CLAUSE_OPENS.search(before) is not None
-        and _HYPHEN_BEFORE.search(before) is None
-    )
+    if not text[:start].strip():
+        # A lower-case word at the start can be the rest of a cut sentence.
+        return text[start].isupper()
+    return _CLAUSE_OPENS.search(text[:start]) is not None
 
 
 def amendment_start_supported(
@@ -163,9 +189,14 @@ def amendment_start_supported(
 ) -> bool:
     """Whether the bound documents support ``start`` of the version ``field``."""
 
-    if starts is None or not _ISO_DATE.fullmatch(start):
+    if starts is None:
         return False
-    value = date.fromisoformat(start)
+    try:
+        value = date.fromisoformat(start)
+    except ValueError:
+        return False
+    if value == _SCAFFOLD_START:
+        return False
     if value in starts.commencement_dates:
         return True
     if not isinstance(rule, Mapping):
@@ -196,13 +227,16 @@ def amendment_start_supported(
 def _names_version(
     atom: Mapping[str, Any], rule: Mapping[str, Any], field: str
 ) -> bool:
-    """Whether the atom proves the version of ``field``.
+    """Whether the atom proves the start of the version of ``field``.
 
     An atom without a version index proves the start of a rule that has one
     version only.
     """
 
-    named = _VERSION_INDEX.match(normalize_proof_location(str(atom.get("path") or "")))
+    location = normalize_proof_location(str(atom.get("path") or ""))
+    if location.rpartition(".")[2] == "effective_to":
+        return False
+    named = _VERSION_INDEX.match(location)
     version = _VERSION_INDEX.match(field)
     if named is not None:
         return version is not None and named.group(1) == version.group(1)

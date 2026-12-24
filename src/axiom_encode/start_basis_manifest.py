@@ -13,8 +13,9 @@ Rollout. The reader admits the field now and checks its shape. The writer is
 off (:data:`START_BASIS_WRITER_ENABLED`): a promotion manifest with the field
 fails the verifier of an older pinned encoder, so the writer is switched on
 only after the RuleSpec repositories pin an encoder whose verifier admits it.
-A unit with amendment context is out of the start-basis rule; its manifest
-carries no ``start_basis``.
+A start of a unit with amendment context can have its support in the bound
+documents (``harness.amendment_start_evidence``), which is none of these bases;
+its manifest carries no ``start_basis``.
 """
 
 from __future__ import annotations
