@@ -38,9 +38,10 @@ Rules (registered in ``numeric_recall_structural_labels``):
     ``Admin. Notice A-<n>-<n>`` and ``Policy Memo <n>-<n>-<n>``, with ``No.`` or
     ``#``. A number of two parts (``Administrative Notice 97-44``, ``Policy Memo
     82-4``) and a list after the plural (``Policy Memos 81-1, 81-5, and 81-13``)
-    also need an end of the citation behind them: a closing mark, ``dated``,
-    ``re:``, ``(Part``, ``and Admin`` or the end of the text. Name and number stand on one line. ``Memo
-    01/29/97`` is a date and is not read.
+    also need an end of the citation behind them: a closing mark, the end of the
+    text, ``dated``, ``re:``, ``(Part A``, ``and Admin``, or a comma before
+    ``dated``, ``issued``, ``Indexed`` or ``No. <n>``. Name and number stand on
+    one line. ``Memo 01/29/97`` is a date and is not read.
 ``citation/amendments-act-year``
     ``<Name> Act Amendments of <year>`` with two words of a name before ``Act``,
     and the amendments laws without ``Act`` in their name that
@@ -227,7 +228,7 @@ _US_CODE_SECTION = re.compile(
 # age"), so that a word of the citation must follow it.
 _CITATION_ENDS = (
     r"(?=[ \t]?[).;:](?!\d)|,[ \t]+(?:dated|issued|Indexed)\b|,[ \t]+No\.[ \t]*\d"
-    r"|[ \t]+(?:dated\b|re:|\([ \t]*Part\b|and[ \t]+Admin)|\s*\Z)"
+    r"|[ \t]+(?:dated\b|re:|\([ \t]*Part[ \t]+[A-Z0-9]|and[ \t]+Admin)|\s*\Z)"
 )
 
 

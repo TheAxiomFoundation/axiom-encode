@@ -422,7 +422,9 @@ def test_a_whole_federal_citation_leaves_recall(source, rule):
         # A unit after a comma or in parentheses.
         ("Administrative Notice 10-30 (days)", {10.0, 30.0}),
         ("Mail an Administrative Notice 10-13 (not more) days.", {10.0, 13.0}),
+        ("Policy Memo 82-4, No. 92-23", {92.0, 23.0}),
         ("Policy Memo 18-49 (years of age)", {18.0, 49.0}),
+        ("Policy Memo 10-20 (Part-time hours)", {10.0, 20.0}),
         ("Policy Memos 81-1 and 10-20 (hours a week)", {10.0, 20.0}),
         ("Policy Memo 18-49, years of age.", {18.0, 49.0}),
         ("Policy Memos 81-1, 81-5 and 30-60, consecutive days.", {30.0, 60.0}),
