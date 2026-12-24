@@ -179,6 +179,8 @@ import sys
 import types
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import pytest
@@ -4105,18 +4107,28 @@ def _conftest_fixtures(directory: Path) -> dict[str, set[Path_]]:
     return fixtures
 
 
-def test_no_failing_assert_prints_a_whole_environment() -> None:
-    leaks = [
+def _module_leaks(path: Path) -> list[str]:
+    """Where the test module at ``path`` may print a whole environment."""
+    fixtures = _conftest_fixtures(path.parent)
+    return [
         f"{path.relative_to(REPO)}:{line}"
+        for line in environment_leaks(path.read_text(encoding="utf-8"), fixtures)
+    ]
+
+
+def test_no_failing_assert_prints_a_whole_environment() -> None:
+    modules = [
+        path
         for path in sorted(TESTS.rglob("*.py"))
         if "fixtures" not in path.relative_to(TESTS).parts
         # The helpers' frames that are passed an environment are hidden from
         # pytest's traceback, ``Names``'s own apart, which hold a ``Names``.
         and path != TESTS / "environment_assertions.py"
-        for line in environment_leaks(
-            path.read_text(encoding="utf-8"), _conftest_fixtures(path.parent)
-        )
     ]
+    assert Path(__file__).resolve() in modules
+    # Each module is read on its own, so the machine's processors share them.
+    with ProcessPoolExecutor(mp_context=get_context("spawn")) as pool:
+        leaks = [leak for found in pool.map(_module_leaks, modules) for leak in found]
     # Reduce the environment to names first; see tests/environment_assertions.py.
     assert leaks == []
 
