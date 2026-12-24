@@ -2241,6 +2241,19 @@ def test_a_manifest_with_a_malformed_review_binding_is_refused(
     assert any(replacement_review.BINDING_SCHEMA in str(issue) for issue in issues)
 
 
+def test_a_replacement_manifest_without_a_review_binding_is_refused(
+    tmp_path, monkeypatch
+):
+    """No writer makes this form any more, so no reader admits it."""
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    del payload[cli.REPLACEMENT_REVIEW_FIELD]
+    issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+    assert any("without replacement_review" in str(issue) for issue in issues)
+
+
 def test_a_review_binding_without_a_receipt_is_refused(tmp_path, monkeypatch):
     from tests.test_reviewed_replacement_receipt import Replacement
 

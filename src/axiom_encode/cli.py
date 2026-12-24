@@ -37245,16 +37245,16 @@ def _applied_manifest_tool_execution_issues(
 
 
 def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
-    """Shape of a signed manifest's replacement review binding, when present.
+    """Shape of a signed replacement manifest's review binding.
 
     Exactly the binding fields with the binding schema. The values are
     checked by the writer against the bytes it signed
     (``reviewed_replacement_review.binding_problems``); a reader here
-    refuses an empty, ``null`` or foreign member.
+    refuses an absent, empty, ``null`` or foreign member.
     """
 
     if REPLACEMENT_REVIEW_FIELD not in payload:
-        return []
+        return [f"holds a replacement receipt without {REPLACEMENT_REVIEW_FIELD}"]
     from . import reviewed_replacement_review as _replacement_review
 
     binding = payload[REPLACEMENT_REVIEW_FIELD]
@@ -37405,9 +37405,8 @@ def _applied_manifest_exact_schema_issues(
         # and the binding of its generalist review in replacement mode
         # (slice 4), which the writer always adds.
         variants = tuple(
-            fields | {_replacement_receipt.BINDING_FIELD} | extra
+            fields | {_replacement_receipt.BINDING_FIELD, REPLACEMENT_REVIEW_FIELD}
             for fields in variants
-            for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
         )
         issues.extend(
             ValidationIssue(
