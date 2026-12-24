@@ -2530,33 +2530,50 @@ def _merged_metadata_start_dates(
 # Three printed forms in the text above a unit that date nothing below it. Only
 # :func:`_text_above_is_dateless` drops them; every other reader counts them.
 #   1. The year in an Act's name ("the Food and Nutrition Act of 2008"), while
-#      the year is before the first day that ``text_unchanged_since`` can state.
+#      the year is before the first day that ``text_unchanged_since`` can state
+#      and the text speaks of no enactment and no effective date ("ten years
+#      after enactment of the ... Act of 2008").
 #   2. A section number that looks like a year ("Section 1931 of the SSA").
 #   3. A yearly day: a day without a year directly beside "each", "each year"
 #      or "preceding" ("each October 1", "April 15 each year").
 _UNDATING_FORMS = re.compile(
-    r"(?P<act>\b[A-Z][A-Za-z-]* Act of )(?P<year>(?:19|20)\d\d)(?![\w/-])"
-    r"|(?P<section>\b[Ss]ections? )(?:19|20)\d\d(?:\([A-Za-z0-9]{1,5}\))* (?=of )"
-    rf"|\b(?P<yearly>each|preceding) {_MONTH_NAME} {_MONTH_DAY}(?![\w/-]|,? ?\d)"
-    rf"|\b{_MONTH_NAME} {_MONTH_DAY}(?P<after>,? (?:of )?each year\b)"
+    rf"\b(?!(?:The|An?)\b)[A-Z][A-Za-z-]{{0,40}}{_SPACE}Act{_SPACE}of{_SPACE}"
+    r"(?P<year>(?:19|20)\d\d)(?![\w/–-])"
+    rf"|(?<!\bthis )\b[Ss]ections?{_SPACE}(?:19|20)\d\d"
+    rf"(?:\([A-Za-z0-9]{{1,5}}\))*(?={_SPACE}of\s)"
+    rf"|\b(?:each|preceding){_SPACE}{_MONTH_NAME}{_SPACE}{_MONTH_DAY}"
+    r"(?![\w/–-]|[,.]?\s*['’]?\d)"
+    rf"|\b{_MONTH_NAME}{_SPACE}{_MONTH_DAY},?{_SPACE}(?:of{_SPACE})?each{_SPACE}year\b"
+)
+_ENACTMENT_OR_EFFECT = re.compile(r"enact|effective", re.IGNORECASE)
+# A year that :func:`text_prints_any_date` does not read: in a pair
+# ("2027-2028", "tax years 2026,2027") or with two digits ("SY 27-28", "'26").
+_LEFTOVER_YEAR = re.compile(
+    r"(?<!\d)(?:19|20)\d\d(?!\d)|['’]\d\d(?!\d)"
+    r"|\b(?:[SFC]Y|years?)\s*\d\d(?!\d)",
+    re.IGNORECASE,
 )
 
 
-def _without_undating_forms(text: str) -> str:
-    """``text`` without the three forms; whatever else it prints stays.
+def _dated_beside_undating_forms(text: str) -> bool:
+    """Whether ``text`` prints a date or year outside the three forms.
 
-    A text that prints one of the forms and another date or year is therefore
-    still a dated text as a whole ("each October 1, beginning in 2027").
+    A text that prints one of the forms and any other date or year is still a
+    dated text as a whole ("each October 1, beginning in 2027"). The rest is
+    read more strictly than the unit's own text: no year may be left in it, also
+    not in a form that :func:`text_prints_any_date` does not read.
     """
+
+    says_effect = _ENACTMENT_OR_EFFECT.search(text) is not None
 
     def drop(match: re.Match[str]) -> str:
         year = match["year"]
-        if year is not None and int(year) >= FIRST_SERVED.year:
+        if year is not None and (says_effect or int(year) >= FIRST_SERVED.year):
             return match.group(0)
-        kept = match["act"] or match["section"] or match["yearly"] or match["after"]
-        return f"{kept} "
+        return " \N{SECTION SIGN} "
 
-    return _UNDATING_FORMS.sub(drop, " ".join(text.split()))
+    rest = _UNDATING_FORMS.sub(drop, text)
+    return text_prints_any_date(rest) or _LEFTOVER_YEAR.search(rest) is not None
 
 
 def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
@@ -2604,9 +2621,7 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
         return False
     texts = [rows[path].heading or "" for path in parents if path in rows]
     texts += [piece for item in above.ancestors for piece in item.pieces]
-    return not above.unproven and not any(
-        text_prints_any_date(_without_undating_forms(text)) for text in texts
-    )
+    return not above.unproven and not any(map(_dated_beside_undating_forms, texts))
 
 
 def corpus_unit_metadata(
