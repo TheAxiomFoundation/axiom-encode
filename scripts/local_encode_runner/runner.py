@@ -66,9 +66,13 @@ INFRA = "infra_error"
 TIMEOUT = "timeout"
 RATE_LIMITED = "rate_limited"
 UNKNOWN = "unknown"
-# Validated module with `status: deferred`, `rules: []` and so no companion tests.
+# Validated module with `status: deferred`, `rules: []` and so no companion tests, or a
+# validated deferral-only module (encode status `standalone_deferred_only`).
 # Terminal, never counted as a clean candidate.
 DEFERRED = "deferred_module"
+# `outcome.status` of a validated deferral-only encode without apply
+# (axiom_encode.harness.non_computational.DEFERRED_ONLY_STATUS). A tuple, not an outcome name.
+DEFERRED_ONLY_STATUSES = ("standalone_deferred_only",)
 INTERRUPTED = "interrupted"
 # The encoder's pre-encode gate stopped the unit before any model call: its page has more text around the
 # unit than the input may hold. Terminal for the unit, uses no attempt; it waits for a page split.
@@ -1071,6 +1075,14 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
     if exit_code != 0 and not console["run_id"] and db_row is None:
         tail_lines = [line for line in console_text.strip().splitlines() if line.strip()]
         result.update(outcome=INFRA, infra_kind="setup", outcome_detail=(tail_lines[-1][:300] if tail_lines else ""))
+        return result
+    if exit_code == 0 and outcome_json.get("status") in DEFERRED_ONLY_STATUSES:
+        status = outcome_json["status"]
+        if candidate is not None and candidate.stat().st_size > 0:
+            result["outcome"] = DEFERRED
+            result["outcome_detail"] = f"validated deferral-only module ({status})"
+        else:
+            result["outcome_detail"] = f"exit 0, status {status} but no candidate file generated/*/{tail}"
         return result
     if exit_code == 0:
         missing = []

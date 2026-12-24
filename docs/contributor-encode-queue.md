@@ -146,6 +146,12 @@ and reported. Results go to `results_root`; a summary prints at the end.
   goes back. After: blocked as `limit-before-verdict` or `limit-after-verdict`.
 - **Many timeouts:** lower `workers`. **One check refused most of a batch:**
   stop and report it (see below).
+- **A unit ended as `unknown`:** the runner did not recognise how its encode
+  ended. The unit is blocked and the run stops after the batch; the message
+  names the encode status. Report it before you run again. (A validated
+  module that only defers its outputs, encode status
+  `standalone_deferred_only`, is recorded as `deferred_module`, not as
+  `unknown`.)
 - **Ctrl-C, or a crash** (then `contributor recover --run F`): started units block.
 
 ## Publish candidates

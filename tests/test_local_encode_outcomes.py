@@ -253,3 +253,58 @@ def test_the_serial_runner_moves_no_counter_on_the_stop(runner, tmp_path, monkey
         monkeypatch.setattr(Serial, name, lambda *_args, **_kwargs: None)
     assert "2 consecutive infrastructure failures" in str(Serial().run())
     assert list(done) == ["a", "b", "c"]
+
+
+_DEFERRED_ONLY_MODULE = """format: rulespec/v1
+module:
+  summary: The amount is set by the State agency.
+  deferred_outputs:
+    - name: state_amount
+      reason: the source names no value
+rules: []
+"""
+
+
+def _deferred_only(runner, tmp_path, *, final_success, write=True):
+    if write:
+        folder = tmp_path / "generated" / "rulespec-us" / "policies" / "x"
+        folder.mkdir(parents=True)
+        (folder / "block-2.yaml").write_text(_DEFERRED_ONLY_MODULE)
+    console = (
+        "  run_id=abc123\n  success=True\n  compile=yes ci=yes\n"
+        f"  outcome=standalone_deferred_only final_success={final_success}\n"
+    )
+    row = {
+        "outcome": {
+            "status": "standalone_deferred_only",
+            "final_success": final_success,
+            "primary_error": None,
+        }
+    }
+    return _classify(runner, tmp_path, row, exit_code=0, console=console)
+
+
+@pytest.mark.parametrize("final_success", [True, False])
+def test_a_deferral_only_encode_is_a_deferred_module(runner, tmp_path, final_success):
+    """A stored `standalone_deferred_only` result is final, never `unknown`.
+
+    `unknown` uses the unit's attempt; under one attempt per unit a
+    deferral-only module would be recorded as an unexplained failure.
+    """
+
+    result = _deferred_only(runner, tmp_path, final_success=final_success)
+    assert result["outcome"] == runner.DEFERRED
+    assert "standalone_deferred_only" in result["outcome_detail"]
+    state = runner.unit_state([{"outcome": result["outcome"]}], 1, 3)
+    assert state["terminal"] and state["result"] == runner.DEFERRED
+
+
+def test_a_deferral_only_status_without_its_module_stays_unknown(runner, tmp_path):
+    result = _deferred_only(runner, tmp_path, final_success=True, write=False)
+    assert result["outcome"] == runner.UNKNOWN
+
+
+def test_the_runner_reads_the_encoders_deferral_only_status(runner):
+    from axiom_encode.harness.non_computational import DEFERRED_ONLY_STATUS
+
+    assert runner.DEFERRED_ONLY_STATUSES == (DEFERRED_ONLY_STATUS,)

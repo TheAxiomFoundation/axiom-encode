@@ -1,0 +1,1 @@
+The local encode runner records a validated deferral-only encode (status `standalone_deferred_only`) as `deferred_module`, not as `unknown`, so a contributor's one attempt per unit no longer ends as an unexplained failure. A contributor run now stops after a batch in which a unit ended as `unknown`, with a message that names the unit and its encode status.
