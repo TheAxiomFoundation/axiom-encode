@@ -26115,6 +26115,13 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     return issues
 
 
+#: "An employee on family leave is eligible" is about the employee. Only the
+#: second look leaves the name of the leave out, so no finding goes away.
+_FAMILY_LEAVE_NAME_PATTERN = re.compile(
+    r"\bfamily(?=\s+(?:and\s+medical\s+)?leave\b)", re.IGNORECASE
+)
+
+
 def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
     """The rule with each proof text that proof validation reads as an excerpt.
 
@@ -26125,7 +26132,10 @@ def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
     atoms: list[dict[str, Any]] = []
     for atom in rule_proof_atoms(rule):
         source = atom.get("source")
-        texts = [text for _field, text in proof_source_evidence_texts(source)]
+        texts = [
+            _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
+            for _field, text in proof_source_evidence_texts(source)
+        ]
         if not isinstance(source, dict) or not texts:
             atoms.append(atom)
             continue

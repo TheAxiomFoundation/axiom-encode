@@ -150,3 +150,64 @@ def test_a_quote_opens_no_exemption(citation, entity, formula, excerpt, quote):
 @pytest.mark.parametrize("quote", ["", "  ", 7, None])
 def test_a_quote_without_text_is_no_evidence(quote):
     assert issues(document(atom(quote=quote), summary=UNIT_TEXT)) == []
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"excerpt": UNIT_TEXT, "quote": "The rule applies."},
+        {"excerpt": "The rule applies.", "quote": UNIT_TEXT},
+    ],
+)
+def test_either_field_can_name_the_scope(place, fields):
+    assert refused(document(atom(**fields), place=place))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"excerpt": UNIT_TEXT, "quote": PERSON_TEXT},
+        {"excerpt": PERSON_TEXT, "quote": UNIT_TEXT},
+    ],
+)
+def test_a_rule_level_atom_that_names_two_scopes_gives_no_finding(fields):
+    assert issues(document(atom(**fields), place="rule")) == []
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("leave", ["family leave", "Family and Medical Leave"])
+def test_the_name_of_a_leave_is_no_family(place, leave):
+    text = f"An employee on {leave} is eligible for the benefit."
+    assert issues(document(atom(quote=text), place=place)) == []
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The family is eligible for the benefit.",
+        "The family is eligible for the family leave benefit.",
+    ],
+)
+def test_a_family_that_is_eligible_is_still_a_unit(place, text):
+    assert refused(document(atom(quote=text), place=place))
+
+
+def test_each_rule_of_a_module_keeps_its_finding():
+    def rule(name, entity, text):
+        found = yaml.safe_load(document(atom(quote=text), entity=entity))["rules"][0]
+        return {**found, "name": name}
+
+    content = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "rules": [
+                rule("first", "Person", UNIT_TEXT),
+                rule("second", "Household", PERSON_TEXT),
+                rule("clean", "Person", PERSON_TEXT),
+            ],
+        }
+    )
+    first, second = issues(content)
+    assert "`first`" in first and "`second`" in second

@@ -1,1 +1,1 @@
-Compare whom a rule is for with its proof text also when the proof atom holds the text in `quote`, or stands under `rules[].proof`, as proof validation accepts. These rules passed the source scope check without being compared.
+Read a proof text in `quote`, or in an atom under `rules[].proof`, in the source scope check, as proof validation does. The check ignored these texts, so a rule could pass without being compared with them.
