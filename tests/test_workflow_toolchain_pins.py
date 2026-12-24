@@ -1779,18 +1779,29 @@ def test_uv_is_installed_in_three_tries():
         for where, steps in jobs.items()
         if (problems := _uv_try_problems(steps))
     } == {}
-    installs = [
-        where
+    # The condition of the first try, for each job that installs uv.
+    conditions = {
+        where: step.get("if")
         for where, steps in jobs.items()
-        if any(s.get("uses", "").startswith("astral-sh/setup-uv@") for s in steps)
-    ]
-    assert len(installs) >= 15
+        for step in steps
+        if step.get("id") == "uv-try-1"
+    }
+    assert len(conditions) == 19
+    assert {where: value for where, value in conditions.items() if value} == {
+        "snap-dispatch-queue.yml:queue": "env.ACTION == 'build'",
+        "validate-snap-queue-activation.yml:validate": (
+            "${{ steps.transition.outputs.initial == 'true' }}"
+        ),
+        "verifier-drift.yml:report": "steps.select.outputs.run == 'true'",
+    }
 
 
 @pytest.mark.parametrize(
     "mutation",
     [
         lambda steps, at: steps.__delitem__(slice(at + 1, at + 5)),
+        lambda steps, at: steps.__delitem__(slice(at, at + 5)),
+        lambda steps, at: steps[at].update({"if": "false"}),
         lambda steps, at: steps[at + 4].update({"continue-on-error": True}),
         lambda steps, at: steps[at + 4].update({"if": "always()"}),
         lambda steps, at: steps[at + 4].pop("if"),
@@ -1802,6 +1813,8 @@ def test_uv_is_installed_in_three_tries():
     ],
     ids=[
         "one-try",
+        "no-install",
+        "first-never",
         "third-may-fail",
         "third-always",
         "third-unconditional",
