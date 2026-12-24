@@ -95,6 +95,17 @@ def test_another_position_keeps_every_demand(line):
     assert _readings(source, citation, pages) == _readings(source, citation, None)
 
 
+@pytest.mark.parametrize(
+    "date", ["March 1, 20", "March 1, 202", "3/1/20", "3-1-20", "3/1-2020"]
+)
+def test_a_number_after_an_incomplete_date_keeps_its_demand(date):
+    """``March 1, 20 20`` can be a year that the text extraction split."""
+
+    line = f"Effective Date: {date} {{n}} Approval Date: x"
+    pages = siblings(line, offset=14)
+    assert released(page(line, 20), _page(DOC, 6), pages) == []
+
+
 def test_a_year_is_never_a_counter():
     line = "Effective Date: {n} Approval Date:"
     pages = siblings(line, offset=2015)

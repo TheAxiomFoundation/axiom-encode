@@ -129,11 +129,12 @@ _DATED = re.compile(
     re.IGNORECASE,
 )
 #: A bare number between the labels ``Effective Date:`` (with or without its
-#: whole date) and ``Approval Date:``.
+#: whole date) and ``Approval Date:``. The year has four digits: after a shorter
+#: one the number can be the rest of a split year (``3/1/20 20``).
 _BETWEEN_DATE_LABELS = re.compile(
     r"(?<![^ \t])Effective[ \t]+Date:[ \t]*"
     rf"(?:(?:{_MONTH}\.?[ \t]+[0-9]{{1,2}},?[ \t]+[0-9]{{4}}"
-    r"|[0-9]{1,2}([-/])[0-9]{1,2}\1(?:[0-9]{4}|[0-9]{2}))[ \t]+)?"
+    r"|[0-9]{1,2}([-/])[0-9]{1,2}\1[0-9]{4})[ \t]+)?"
     r"(?P<counter>[0-9]{1,3})[ \t]+Approval[ \t]+Date:",
     re.IGNORECASE,
 )
