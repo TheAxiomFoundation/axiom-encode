@@ -1058,14 +1058,14 @@ def compilation_snapshot(
 
 def _numbers_of_the_law(evidence: SameCaseEvidence, content: str) -> set[str]:
     """The imported names whose rule is a number in every version, whatever the case."""
-    imports = {ref: ref.split("#")[-1] for ref in _payload(content.encode())["imports"]}
-    program = json.loads(evidence.artifact_bytes).get("program", {})
+    names = {ref: ref.split("#")[-1] for ref in _payload(content.encode())["imports"]}
+    rules = json.loads(evidence.artifact_bytes).get("program", {}).get("derived", [])
     found = set()
-    for rule in program.get("derived", []):
+    for rule in rules:
         versions = json.dumps([v.get("expr") for v in rule.get("versions", [])])
         kinds = set(re.findall(r'"kind": "(\w+)"', versions))
         if kinds and kinds <= {"literal", "decimal", "integer", "parameter_lookup"}:
-            found.add(imports.get(rule.get("id")))
+            found.add(names.get(rule.get("id")))
     return found
 
 
@@ -1158,7 +1158,6 @@ def formula_witnesses(
                         pending.append(child)
             if not reached_imports:
                 continue
-            of_the_law = _numbers_of_the_law(evidence, content)
             if not does_only_what_is_printed(
                 name,
                 case,
@@ -1166,22 +1165,32 @@ def formula_witnesses(
                 source_text=kwargs["source_text"],
                 citation=kwargs["corpus_citation_path"],
                 rules=principal,
-                law_numbers=s._formula_environment_for_case(constants, case)
-                | {n: v for n, v in imported.items() if n in of_the_law},
-                case_amounts={n: v for n, v in imported.items() if n not in of_the_law},
-                extract_numeric_occurrences=kwargs["extract_numeric_occurrences"],
-                numeric_value_is_grounded=kwargs["numeric_value_is_grounded"],
             ):
                 if declined is not None:
                     declined.add(branch)
                 continue
+            # An amount that the case sets is an input like any other, so it can't
+            # stand for a number that the source prints. A number of the law can.
+            law = _numbers_of_the_law(evidence, content)
+            facts = {n: value for n, value in imported.items() if n not in law}
+            given = {**case, "input": {**case["input"], **facts}}
+            environment = {n: v for n, v in environment.items() if n not in facts}
+            execution = s._case_formula_execution(
+                principal[name],
+                given,
+                formula_environment=environment,
+                dependency_environment=dependencies,
+            )
             private = dict(kwargs)
             private.update(
                 rule_names={name},
-                asserted_by_rule={name: [case]},
+                asserted_by_rule={name: [given]},
                 formula_environment=environment,
-                dependency_cache={id(case): dependencies},
-                execution_cache={(name, id(case)): execution},
+                dependency_cache={id(given): dependencies},
+                execution_cache={(name, id(given)): execution},
             )
-            witnesses.update(s._formula_branch_test_witnesses(branch, **private))
+            witnesses.update(
+                (rule, key.replace(f"case:{id(given)}", f"case:{id(case)}"))
+                for rule, key in s._formula_branch_test_witnesses(branch, **private)
+            )
     return witnesses

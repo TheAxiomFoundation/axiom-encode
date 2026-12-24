@@ -4,7 +4,6 @@ Every line and module here is made up, and every amount is worked out by hand.
 ``reported`` is an imported amount: only the engine's record gives its value.
 """
 
-import hashlib
 import subprocess
 
 import pytest
@@ -17,58 +16,60 @@ from tests.real_engine import binding_receipt
 from tests.test_cli import _bind_test_corpus_release
 
 LAW = "ca/policy/test/consumer"
+HERE, THERE = "ca:policies/test/consumer", "ca:policies/test/provider"
 LINE_2 = "Line 2: enter reported."
 SUM = "Line 3: Line 2 plus local_amount."
 FLOOR = 'Line 3: Line 2 minus local_amount (if negative, enter "0").'
 RATE = "Line 3: 5 percent of line 2."
 GATED = "The credit of a covered person is 5 percent of line 2."
+AMOUNT = {"entity": "Person", "period": "Year", "dtype": "Money", "unit": "CAD"}
 
 
-def _rule(name, formula, words, citation=LAW, dtype="Money"):
-    proof = {
-        "path": "versions[0].formula",
-        "kind": "formula",
-        "source": {"corpus_citation_path": citation, "excerpt": words},
-    }
+def _rule(name, formula, words, citation=LAW):
+    source = {"corpus_citation_path": citation, "excerpt": words}
+    atom = {"path": "versions[0].formula", "kind": "formula", "source": source}
     return {
-        **{"name": name, "kind": "derived", "entity": "Person", "period": "Year"},
-        **{"dtype": dtype, "source": words, "metadata": {"proof": {"atoms": [proof]}}},
-        **({"unit": "CAD"} if dtype == "Money" else {}),
+        **{"name": name, "kind": "derived", **AMOUNT, "source": words},
+        "metadata": {"proof": {"atoms": [atom]}},
         "versions": [{"effective_from": "2031-01-01", "formula": formula}],
     }
 
 
-def _shown(monkeypatch, line, rules, values, imported, of_the_law=()):
-    """Whether the record of one case shows ``line`` for the rule ``out``."""
-    body = f"{LINE_2} {line}"
-    names = {name: _rule(name, *rule) for name, rule in rules.items()}
+def _shown(monkeypatch, line, out, result, line_2="reported", value=20, **more):
+    """Whether the record of one case shows ``line`` for the rule ``out``.
+
+    Line 2 has ``value``, and ``reported`` is 20. The household gives local_amount 7.
+    """
+    law, facts = more.pop("law", set()), {"reported": 20, **more}
+    rules = {"line_2": _rule("line_2", line_2, LINE_2), "out": _rule("out", out, line)}
+    values, start = {"line_2": value, "out": result}, len(LINE_2) + 1
     case = {"period": 2031, "input": {"local_amount": 7}, "output": values}
     evidence = execution.SameCaseEvidence((), "", None, "", "", "", b"", ())
-    monkeypatch.setattr(type(evidence), "values", lambda *_: (imported, values))
-    monkeypatch.setattr(execution, "_numbers_of_the_law", lambda *_: set(of_the_law))
-    start = len(LINE_2) + 1
-    clause = sc.SourceStructureBranch((), "formula-clause", "", line, start, len(body))
-    return bool(
-        execution.formula_witnesses(
-            evidence,
-            clause,
-            content="",
-            source_text=body,
-            corpus_citation_path=LAW,
-            principal_rules=names,
-            rule_names={"out"},
-            asserted_by_rule={"out": [case]},
-            formula_environment={},
-            extract_numeric_occurrences=vp.extract_typed_numeric_occurrences_from_text,
-            numeric_value_is_grounded=vp.numeric_value_is_grounded,
-        )
+    monkeypatch.setattr(type(evidence), "values", lambda *_: (facts, values))
+    monkeypatch.setattr(execution, "_numbers_of_the_law", lambda *_: law)
+    clause = sc.SourceStructureBranch(
+        (), "formula-clause", "line", line, start, start + len(line)
     )
+    shown = execution.formula_witnesses(
+        evidence,
+        clause,
+        content="",
+        source_text=f"{LINE_2} {line}",
+        corpus_citation_path=LAW,
+        principal_rules=rules,
+        rule_names={"out"},
+        asserted_by_rule={"out": [case]},
+        formula_environment={},
+        extract_numeric_occurrences=vp.extract_typed_numeric_occurrences_from_text,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+    return bool(shown)
 
 
+# Each formula comes with its result for line 2 = 20 and local_amount = 7.
 @pytest.mark.parametrize(
     ("line", "right", "wrong"),
     [
-        # Line 2 is 20 and local_amount 7. Each formula comes with its result.
         (
             SUM,
             {"line_2 + local_amount": 27, "local_amount + line_2": 27},
@@ -111,69 +112,61 @@ def _shown(monkeypatch, line, rules, values, imported, of_the_law=()):
             {"min(line_2, local_amount)": 7},
             {"max(line_2, local_amount)": 20, "line_2": 20, "line_2 - 13": 7},
         ),
-        # Words that print an operation which can't be counted show no formula.
+        # The words print an operation that can't be counted, so no formula is shown.
         (
-            "Line 3: Line 2 plus the levy for each month.",
+            "Line 3: Line 2 plus a levy for each month.",
             {},
             {"line_2 + local_amount": 27},
         ),
+        # The words print a condition that the formula leaves out.
+        ("Line 3: If you ask, line 2 plus 7.", {}, {"line_2 + 7": 27}),
     ],
 )
 def test_a_record_shows_the_printed_operation_and_no_more(
     monkeypatch, line, right, wrong
 ):
-    for formula, result in (right | wrong).items():
-        rules = {"line_2": ("reported", LINE_2), "out": (formula, line)}
-        values = {"line_2": 20, "out": result}
-        shown = _shown(monkeypatch, line, rules, values, {"reported": 20})
-        assert shown == (formula in right), formula
+    for formula, result in {**right, **wrong}.items():
+        assert _shown(monkeypatch, line, formula, result) == (formula in right), formula
 
 
 @pytest.mark.parametrize(
-    ("line_2", "result", "right"),
+    ("line_2", "value", "right"),
     [
         ("reported", 20, True),
         ("reported * 2", 40, False),
         ("max(0, reported)", 20, False),
     ],
 )
-def test_a_line_that_the_rule_reads_does_no_more_either(
-    monkeypatch, line_2, result, right
+def test_a_line_that_the_rule_reads_adds_nothing_either(
+    monkeypatch, line_2, value, right
 ):
-    rules = {"line_2": (line_2, LINE_2), "out": ("line_2 + local_amount", SUM)}
-    values = {"line_2": result, "out": result + 7}
-    assert _shown(monkeypatch, SUM, rules, values, {"reported": 20}) == right
+    out = "line_2 + local_amount"
+    assert _shown(monkeypatch, SUM, out, value + 7, line_2, value) == right
 
 
 @pytest.mark.parametrize(
-    ("formula", "fact", "right"),
+    ("out", "result", "fact", "right"),
     [
-        ("if person_is_covered: line_2 * 0.05 else: 0", True, True),
-        ("if person_is_covered: line_2 * 0.05 else: line_2", True, False),
-        ("if person_is_foreign: line_2 * 0.05 else: 0", True, False),
-        ("if not person_is_covered: line_2 * 0.05 else: 0", False, False),
-        ("if person_is_covered: line_2 * 0.05 + 1 else: 0", True, False),
+        ("if person_is_covered: line_2 * 0.05 else: 0", 1, True, True),
+        ("if person_is_covered: line_2 * 0.05 else: line_2", 1, True, False),
+        ("if person_is_covered: line_2 * 0.05 + 1 else: 0", 2, True, False),
+        ("if person_is_foreign: line_2 * 0.05 else: 0", 1, True, False),
+        ("if not person_is_covered: line_2 * 0.05 else: 0", 1, False, False),
     ],
 )
-def test_a_condition_needs_its_printed_words(monkeypatch, formula, fact, right):
-    rules = {"line_2": ("reported", LINE_2), "out": (formula, GATED)}
-    values = {"line_2": 20, "out": 2 if "+ 1" in formula else 1}
-    imported = {"reported": 20, formula.partition(":")[0].split()[-1]: fact}
-    assert _shown(monkeypatch, GATED, rules, values, imported) == right
+def test_a_condition_needs_its_printed_words(monkeypatch, out, result, fact, right):
+    facts = {"person_is_covered": fact, "person_is_foreign": fact}
+    assert _shown(monkeypatch, GATED, out, result, **facts) == right
 
 
 def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
     monkeypatch,
 ):
-    line = "Line 3: 20 plus local_amount."
-    rules = {"line_2": ("reported", LINE_2), "out": ("line_2 + local_amount", line)}
-    world = (line, rules, {"line_2": 20, "out": 27}, {"reported": 20})
-    assert not _shown(monkeypatch, *world)
-    assert _shown(monkeypatch, *world, of_the_law={"reported"})
+    clause = ("Line 3: 20 plus local_amount.", "line_2 + local_amount", 27)
+    assert not _shown(monkeypatch, *clause)
+    assert _shown(monkeypatch, *clause, law={"reported"})
 
 
-# The cases of the issue, run by the pipeline: gross is 5, so line 2 is 5, and
-# local_amount is 7.
 @pytest.mark.parametrize(
     ("line", "out", "line_2", "provider", "amounts", "right"),
     [
@@ -205,58 +198,48 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
         ),
     ],
 )
-def test_the_real_engine_shows_only_the_printed_operation(
+def test_the_cases_of_the_issue_on_the_real_engine(
     tmp_path, real_engine, line, out, line_2, provider, amounts, right
 ):
-    here, there = "ca:policies/test/consumer", "ca:policies/test/provider"
-    body, words = f"{LINE_2} {line}", "Reported: enter the gross amount, or 5."
-    checkout = tmp_path.resolve() / "rulespec-ca"
-    folder = checkout / "ca/policies/test"
-    folder.mkdir(parents=True)
+    """Gross is 5, so line 2 is 5, and local_amount is 7."""
+    root, body = tmp_path.resolve(), f"{LINE_2} {line}"
+    checkout = root / "rulespec-ca"
+    module = checkout / "ca/policies/test/consumer.yaml"
+    module.parent.mkdir(parents=True)
 
-    def write(name, citation, text, rules, inputs, imports):
-        source = {
-            "corpus_citation_path": citation,
-            "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
-        }
-        amount = {"entity": "Person", "period": "Year", "dtype": "Money", "unit": "CAD"}
-        module = {
+    def write(path, citation, rules, name, **imports):
+        law = {
             "format": "rulespec/v1",
-            "module": {"source_verification": source},
+            "module": {"source_verification": {"corpus_citation_path": citation}},
             "units": [{"name": "CAD", "kind": "currency", "minor_units": 2}],
-            "imports": imports,
-            "inputs": [{"name": item, **amount} for item in inputs],
-            "rules": rules,
+            **{**imports, "inputs": [{"name": name, **AMOUNT}], "rules": rules},
         }
-        (folder / f"{name}.yaml").write_text(yaml.safe_dump(module, sort_keys=False))
+        path.write_text(yaml.safe_dump(law, sort_keys=False))
 
-    other = LAW.replace("consumer", "provider")
+    other, words = "ca/policy/test/provider", "Reported: the gross amount, or 5."
     reported = [_rule("reported", provider, words, other)]
-    write("provider", other, words, reported, ["gross"], [])
+    write(module.with_name("provider.yaml"), other, reported, "gross")
     rules = [_rule("line_2", line_2, LINE_2), _rule("out", out, line)]
-    write("consumer", LAW, body, rules, ["local_amount"], [f"{there}#reported"])
-    gross = {f"{there}#input.gross": 5} if provider == "gross" else {}
+    write(module, LAW, rules, "local_amount", imports=[f"{THERE}#reported"])
+    gross = {f"{THERE}#input.gross": 5} if provider == "gross" else {}
+    period = {"period_kind": "tax_year", "start": "2031-01-01", "end": "2031-12-31"}
     case = {
-        "name": "case",
-        "period": {
-            **{"period_kind": "tax_year", "start": "2031-01-01", "end": "2031-12-31"}
-        },
-        "input": {f"{here}#input.local_amount": 7, **gross},
-        "output": {f"{here}#line_2": amounts[0], f"{here}#out": amounts[1]},
+        **{"name": "case", "period": period},
+        "input": {f"{HERE}#input.local_amount": 7, **gross},
+        "output": {f"{HERE}#line_2": amounts[0], f"{HERE}#out": amounts[1]},
     }
-    (folder / "consumer.test.yaml").write_text(yaml.safe_dump([case]))
+    module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
     release = _bind_test_corpus_release(
-        checkout, tmp_path.resolve() / "corpus", citation_path=LAW, body=body
+        checkout, root / "corpus", citation_path=LAW, body=body
     )
-    person = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
-    for arguments in (["init", "-q"], ["add", "."], [*person, "commit", "-qm", "law"]):
-        subprocess.run(["git", *arguments], cwd=checkout, check=True)
+    author = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    for command in (["init", "-q"], ["add", "."], [*author, "commit", "-qm", "law"]):
+        subprocess.run(["git", *command], cwd=checkout, check=True)
     pipeline = vp.ValidatorPipeline(
         checkout / "ca",
         real_engine.root,
         local_corpus_release=release,
         enable_oracles=False,
-        max_workers=1,
         require_complete_source_unit=True,
         source_text=body,
         source_citation_path=LAW,
@@ -266,10 +249,8 @@ def test_the_real_engine_shows_only_the_printed_operation(
         vp._authoritative_corpus_scope(release),
         vp._authoritative_rulespec_dependency_scope(()),
     ):
-        issues = pipeline._run_rulespec_ci(folder / "consumer.yaml").issues
+        issues = pipeline._run_rulespec_ci(module).issues
     found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
     assert len(found) == (not right)
-    if right:
-        assert not issues
-    else:
-        assert "The engine's record of a case is not enough here." in found[0]
+    assert right or "The engine's record of a case is not enough here." in found[0]
+    assert found or not issues

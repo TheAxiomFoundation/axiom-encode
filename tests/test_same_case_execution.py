@@ -343,8 +343,9 @@ def test_same_case_replay_uses_private_caches(world, monkeypatch):
         for key, value in context.items():
             assert kwargs[key] is value
         observed.append(kwargs)
-        assert kwargs["dependency_cache"] == {id(world.case): {"out": Decimal(10)}}
-        return {("out", "case:" + str(id(world.case)))}
+        ((case, values),) = kwargs["dependency_cache"].items()
+        assert values == {"out": Decimal(10)}
+        return {("out", f"case:{case}")}
 
     monkeypatch.setattr(s, "_formula_branch_test_witnesses", witness)
     branch = s.SourceStructureBranch(
@@ -362,7 +363,8 @@ def test_same_case_replay_uses_private_caches(world, monkeypatch):
         numeric_value_is_grounded=numeric_value_is_grounded,
         **context,
     )
-    assert e.formula_witnesses(world.evidence, branch, **kwargs)
+    shown = {("out", f"case:{id(world.case)}")}
+    assert e.formula_witnesses(world.evidence, branch, **kwargs) == shown
     assert kwargs["formula_environment"] == {}
     assert "dependency_cache" not in kwargs
     assert len(observed) == 1
