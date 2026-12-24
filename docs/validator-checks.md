@@ -507,25 +507,32 @@ versions), in this order (`start_basis`):
   the month of March 2026`, `(03/2026)`). A date derived from a printed one
   (the day after it, also the day after the end of a printed period, or the
   first day of a printed year or fiscal year) is not printed.
-  In a statute or regulation (not the tariff schedule, `us/statute/hts`) the
-  words around the date must also make it a start (`printed_date_role`), in the
-  unit text and in an outside text. The forms are closed: directly before the
-  date stands `effective`, `eff.`, `operative`, `beginning`, `commencing`,
-  `starting`, `takes effect` or `into force`; or a period and `on or after`
-  (`for months on or after`); or `on or after` or `as of` at the start of a
-  sentence or paragraph, also behind an exception; or an amount and `on` (`to
-  $1,600 on`). Or the date is the first of two dates of a period. Or the text
-  prints the date and also says `beginning after` the day before it. An end or
-  a limit takes the basis away: `repeal`, `expire`, `terminate`, `sunset` or
-  `cease` in the clause, or `before`, `until`, `end`, `not`, `no` or `unless`
-  after its last comma. So `lawfully residing in the United States on August 22,
-  1996`, `until January 1, 2005`, `by September 30, 2006` and `convictions after
-  August 22, 1996` are no start. Known costs: `sales made on or after`, a change
-  day behind a bare `on`, an administrative history such as `(7-1-24)` and a
-  register citation are refused too, although some of them are starts. Known
-  limits: a form does not prove which rule of the unit it dates, and
-  `effective` in a history note dates one amendment of the text. A date that is
-  no start still says that the unit is not silent, so it bars the snapshot.
+  In a statute or regulation (not in `legislation`, `rulemaking` or the tariff
+  schedule, `us/statute/hts`) the words around the date must also make it a
+  start (`printed_date_role`), in the unit text and in an outside text. The
+  forms are closed. Directly before the date stands `effective`, `eff.`,
+  `operative`, `beginning`, `commencing`, `starting`, `takes effect`, `into
+  force`, `with effect from` or `applies on and after`; or `for` and a period
+  and `on or after` (`for months on or after`); or, with its capital at the start
+  of the text or of a sentence, `On or after`, `As of` or `From`, also behind an
+  exception without an inner comma (`Except as provided in subsection (3), on and
+  after`); or a change of an amount (`increased to $1,600 on`). Or the text prints
+  the date and also says `beginning after` the day before it. These take the basis
+  away: the end of a rule (`repeal`, `expire`, `terminate`, `sunset`, `cease`,
+  `discontinue`, `suspend`, `void`, `no longer`, `shall not apply`) in the clause
+  before the date or in the next 120 characters of its sentence; `before`,
+  `until`, `end`, `not`, `no` or `unless` after the last comma before the date;
+  and `example` in the 400 characters before it. So `lawfully residing in the
+  United States on August 22, 1996`, `until January 1, 2005`, `by September 30,
+  2006` and `convictions after August 22, 1996` are no start. Known costs, right
+  starts that are refused: `sales made on or after`, a change day behind a bare
+  `on`, `shall be in effect on`, `retroactive to`, a period in a heading without a
+  start word, a start that stands in a list item, an administrative history such
+  as `(7-1-24)` and a register citation. Known limits: a form does not prove which
+  rule of the unit it dates; `the State plan effective July 16, 1996` and a period
+  that belongs to a person also pass; `effective` in a history note dates one
+  amendment of the text. A date that is no start still says that the unit is not
+  silent, so it bars the snapshot.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field

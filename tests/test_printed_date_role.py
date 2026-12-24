@@ -70,6 +70,31 @@ def refused(tmp_path, start, text, *, unit=STATUTE):
         ("1996-07-01", "The State plan in effect on July 1, 1996, applies."),
         ("2010-04-01", "The household is exempt. 13 DE Reg. 1335 (04/01/10)"),
         ("2025-10-01", "beginning no later than October 1, 2025, the family pays."),
+        # A list item, or a clause inside a sentence, is no start of a sentence.
+        ("2001-01-01", "who were born— (i) on or after January 1, 2001, or"),
+        (
+            "2008-08-05",
+            "Subject to section 3, any organization that, as of August 5, 2008, "
+            "owes taxes pays them.",
+        ),
+        (
+            "1996-08-22",
+            "Except for an alien who entered the United States, on or after August "
+            "22, 1996, no alien is eligible.",
+        ),
+        ("1996-08-22", "The alien was absent for 90 days on or after August 22, 1996."),
+        ("1996-08-22", "It counts for 3 months on or after August 22, 1996."),
+        # An end after the date, or in the sentence before it.
+        ("2027-01-01", "Effective January 1, 2027, this section is repealed."),
+        ("2027-01-01", "Beginning January 1, 2027, the paragraph no longer applies."),
+        ("2026-06-30", "(b) Repealed. Effective June 30, 2026."),
+        ("2020-01-01", "The credit is no longer allowed, effective January 1, 2020."),
+        ("2020-01-01", "The rule is discontinued, effective January 1, 2020."),
+        # A period of service, an amount that a person has, an example.
+        ("1964-08-05", "served during the period August 5, 1964, through May 7, 1975"),
+        ("1989-01-01", "The resources amounted to $2,000 on January 1, 1989."),
+        ("2020-01-01", "Example 1. A has a year beginning January 1, 2020."),
+        ("2009-01-01", "beginning before January 1, 2009, the rate is 5 percent."),
     ],
 )
 def test_a_date_that_starts_nothing_is_no_basis(tmp_path, start, text):
@@ -102,7 +127,14 @@ def test_a_date_that_starts_nothing_is_no_basis(tmp_path, start, text):
             "shall be $2,250 prior to January 1, 1985, and shall be increased to "
             "$2,400 on January 1, 1985",
         ),
-        ("2023-07-01", "The quarters from July 1, 2023, through June 30, 2024, count."),
+        ("2020-12-01", "(iii) From December 1, 2020 until November 30, 2021, $5.25."),
+        ("2025-10-01", "This section applies on and after October 1, 2025."),
+        ("2025-10-01", "Order No. 12 effective October 1, 2025. The rate is $5."),
+        (
+            "2014-07-01",
+            "(1) Notwithstanding section 39-26-711.5, on and after July 1, 2014, "
+            "sales are exempt.",
+        ),
         (
             "2012-01-01",
             "(b) After 2008 and before January 1, 2012, 20%. (c) For tax years that "
@@ -115,11 +147,36 @@ def test_a_start_form_is_a_basis(tmp_path, start, text):
 
 
 def test_a_cut_text_is_no_start_of_a_paragraph(tmp_path):
-    long = "for a household that applies in the State and pays rent " * 7
-    text = f"The rule holds {long}"
-    assert len(text) == 407
-    text = f"{'x' * 7}{text[7:]} on and after January 1, 2011, a tax is due."
-    assert refused(tmp_path, "2011-01-01", text)
+    lead = "Notwithstanding ".ljust(400 - len(", on and after "), "a")
+    lead += ", on and after "
+    assert len(lead) == 400
+    rule = f"{lead}January 1, 2011, a tax is due."
+    assert not refused(tmp_path / "whole", "2011-01-01", rule)
+    assert refused(tmp_path / "cut", "2011-01-01", f"the agency, {rule}")
+
+
+def test_the_day_before_needs_the_printed_day_and_no_end(tmp_path):
+    text = "For tax years that begin after December 31, 2011, 6 percent."
+    _release, _attestation, body, ev = _candidate(
+        tmp_path, [_row(STATUTE, body=text)], STATUTE
+    )
+    issues = found(module("2012-01-01", cite=STATUTE), ev, citation=STATUTE, text=body)
+    assert issues == [(WITHOUT, "2012-01-01")]
+    ended = (
+        "The credit before January 1, 2012, is repealed for years that begin after "
+        "December 31, 2011."
+    )
+    assert refused(tmp_path / "ended", "2012-01-01", ended)
+
+
+def test_the_prompt_names_the_start_words_only_where_they_count():
+    from axiom_encode.harness.eval_prompt_surface import render_start_basis_guidance
+    from axiom_encode.harness.printed_date_role import START_WORDS_TEXT
+
+    dates = {"source_as_of": date(2026, 7, 17), "evidence_floor": date(2026, 8, 1)}
+    text = render_start_basis_guidance(**dates, printed_start_words=START_WORDS_TEXT)
+    assert f"a printed date is a start {START_WORDS_TEXT}" in text
+    assert "residing on" not in render_start_basis_guidance(**dates)
 
 
 def test_the_capture_day_stays_barred(tmp_path):

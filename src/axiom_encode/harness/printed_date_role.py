@@ -13,33 +13,37 @@ from collections.abc import Iterable, Sequence
 
 START_WORDS_TEXT = (
     'only behind words that start a rule, such as "effective", "beginning", '
-    '"for months on or after" or "to $50 on", or as the first date of a period; '
-    '"residing on", "until" and "before" start nothing'
+    '"for months on or after" or "increased to $50 on"; "residing on", "until" '
+    'and "before" start nothing'
 )
 
 _SPACE = re.compile(r"\s+")
 
-_TIME = (
-    r"(?:(?:fiscal|calendar|taxable|tax|benefit|plan|program|school|award)\s+)?"
-    r"(?:years?|months?|quarters?|periods?|weeks?|days?)"
-)
+_PERIODS = r"(?:years?|months?|quarters?|periods?)"
+_AFTER = r"on\s+(?:or|and)\s+after"
 _JOIN = r"(?:\s+(?:on|as\s+of|from|with|in|the|and\s+after|or\s+after))*"
-# Directly before the date. "In effect on", "after", "since" and "as of" alone
-# are not here: they date a plan, an event or a group.
+# Directly before the date. "In effect on", "after", "since" and "as of" inside
+# a sentence are not here: they date a plan, an event or a group.
 _START_LEAD = re.compile(
     r"(?:"
-    rf"\beffective(?:\s+date)?(?:\s+(?:is|for|{_TIME}))*{_JOIN}\s*[:,]?"
+    rf"\beffective(?:\s+date)?(?:\s+(?:is|for|{_PERIODS}))*{_JOIN}\s*[:,]?"
     r"|\beff(?:\.|\b)(?:\s+date)?\s*[:,]?"
     rf"|\boperative(?:\s+date)?{_JOIN}\s*[:,]?"
     rf"|\b(?:beginning|commencing|starting|begins?|commences?|starts?){_JOIN}"
     rf"|\b(?:takes?|taking|took)\s+effect{_JOIN}"
     rf"|\b(?:comes?|coming|came|enters?|entering|entered)\s+into\s+force{_JOIN}"
-    rf"|\b{_TIME}\s+on\s+(?:or|and)\s+after"
-    # At the start of a sentence or paragraph, also behind an exception:
-    # "(1) Except as provided in subsection (3), on and after".
-    r"|(?:^|[.;:\u2014]\)?)\s*(?:\([0-9A-Za-z]{1,5}\)\s*)*"
-    r"(?:(?:except|notwithstanding|subject\s+to)\b(?:[^.;:\u2014]|\.(?=\d))*,\s*)?"
-    r"(?:on\s+(?:or|and)\s+after|as\s+of)"
+    r"|\bwith\s+effect\s+from"
+    rf"|\bappl(?:y|ies)\s+{_AFTER}"
+    # "for months on or after", never "for 3 months on or after"
+    r"|\b(?:for|to)\s+(?:(?:all|any|each|the|fiscal|calendar|taxable|tax|benefit)\s+)*"
+    rf"{_PERIODS}\s+{_AFTER}"
+    # With its capital at the start of the text or of a sentence, also behind an
+    # exception: "(1) Except as provided in subsection (3), on and after".
+    r"|(?:^|\.\)?\s)\s*(?:\([0-9A-Za-z]{1,5}\)\s*)*(?-i:"
+    r"(?:On\s+(?:or|and)\s+after|As\s+of|From(?:\s+and\s+after)?)"
+    r"|(?:Except\s+as\s+(?:otherwise\s+)?(?:provided|allowed|permitted|specified)"
+    r"|Notwithstanding|Subject\s+to)\b(?:[^,.;:\u2014]|\.(?=\d))*,\s*"
+    r"(?:on\s+(?:or|and)\s+after|as\s+of|from))"
     r")\s*$",
     re.IGNORECASE,
 )
@@ -49,34 +53,38 @@ _DAY_BEFORE_LEAD = re.compile(
     r"\s+after\s*$",
     re.IGNORECASE,
 )
-# "increased to $1,600 on January 1, 1985"
+# "shall be increased to $1,600 on January 1, 1985, to $1,700 on"
 _AMOUNT_LEAD = re.compile(
+    r"\b(?:increas|decreas|reduc|rais|lower|adjust|chang)\w*\b[^.;:\u2014]*"
     r"\b(?:to|by)\s+(?:\$\s?\d[\d,]*(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:percent\b|%))"
     r"\s*,?\s+on\s*$",
     re.IGNORECASE,
 )
-_ANY_DATE = (
-    r"(?:(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?\s+"
-    r"(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:19|20)\d\d"
-    r"|\d{1,2}[/-]\d{1,2}[/-](?:(?:19|20)\d\d|\d\d)|(?:19|20)\d\d-\d\d-\d\d)"
-)
-# The first date of a period: "July 1, 2023, through June 30, 2024".
-_RANGE_TAIL = re.compile(
-    rf"\s*,?\s*(?:to|through|thru|until|[-\u2010-\u2015])\s*{_ANY_DATE}",
+# These make the date an end, a limit or an example. They only take the basis
+# away. The end of a rule counts in the whole clause before the date and in the
+# next words of the sentence ("is repealed, effective June 30, 2026", "Beginning January
+# 1, 2027, this paragraph no longer applies"), a limit only after the last comma
+# before the date ("but before January 1, 2006, and on or after").
+_RULE_END = re.compile(
+    r"\b(?:(?:repeal|rescind|rescission|expir|terminat|sunset|ceas|discontinu"
+    r"|suspend|void)\w*|no\s+longer|(?:shall|does|do|will)\s+not\s+apply)\b",
     re.IGNORECASE,
 )
-# These make the date an end or a limit. They only take the basis away. A
-# repeal counts in the whole clause ("is repealed, effective June 30, 2026"),
-# the other words after the last comma ("but before January 1, 2006, and on").
-_REPEAL = re.compile(
-    r"\b(?:repeal|rescind|rescission|expir|terminat|sunset|ceas)\w*", re.IGNORECASE
+_ENDED_BEFORE = re.compile(
+    r"\b(?:repealed|rescinded|expired|terminated)\s*[.)\]]+\s*"
+    r"[A-Za-z]+(?:\s+[a-z]+){0,3}\s*:?\s*$",
+    re.IGNORECASE,
 )
 _LIMIT = re.compile(
-    r"\b(?:end(?:s|ed|ing)?|before|prior\s+to|until|not|no|unless)\b", re.IGNORECASE
+    r"\b(?:end(?:s|ed|ing)?|before|prior\s+to|until|not|no(?!\.)|unless)\b",
+    re.IGNORECASE,
 )
+_EXAMPLE = re.compile(r"\bexamples?\b", re.IGNORECASE)
 _CLAUSE_END = re.compile(r"[;:\u2014\[]|[.)]\s+(?=[A-Z(])")
+_SENTENCE_END = re.compile(r"[.;](?=\s|$)")
 _COMMA = re.compile(r"\s?,\s")
 _READ = 400
+_READ_AFTER = 120
 
 
 def needs_start_words(citation_paths: Iterable[str]) -> bool:
@@ -104,33 +112,25 @@ def starts_a_rule(
     December 31, 2011" starts the period on a printed 1 January 2012.
     """
 
-    return any(_is_start(text, *span) for span in spans) or (
+    return any(_is_start(text, *span, _START_LEAD, _AMOUNT_LEAD) for span in spans) or (
         bool(spans)
-        and any(
-            _DAY_BEFORE_LEAD.search(before) and not _ends(before)
-            for before in (_text_before(text, start) for start, _end in day_before)
-        )
+        and any(_is_start(text, *span, _DAY_BEFORE_LEAD) for span in day_before)
     )
 
 
-def _text_before(text: str, start: int) -> str:
-    # The mark keeps a cut text from looking like the start of a paragraph.
+def _is_start(text: str, start: int, end: int, *leads: re.Pattern[str]) -> bool:
+    # The mark keeps a cut text from looking like the start of the text.
     cut = "\u2026" if start > _READ else ""
-    return cut + _SPACE.sub(" ", text[max(0, start - _READ) : start])
-
-
-def _is_start(text: str, start: int, end: int) -> bool:
-    before = _text_before(text, start)
-    if not (
-        _START_LEAD.search(before)
-        or _AMOUNT_LEAD.search(before)
-        or _RANGE_TAIL.match(_SPACE.sub(" ", text[end : end + 80]))
-    ):
+    before = cut + _SPACE.sub(" ", text[max(0, start - _READ) : start])
+    if not any(lead.search(before) for lead in leads):
         return False
-    return not _ends(before)
-
-
-def _ends(before: str) -> bool:
+    after = _SENTENCE_END.split(_SPACE.sub(" ", text[end : end + _READ_AFTER]))[0]
     clause = _CLAUSE_END.split(before.rstrip(" :\u2014"))[-1]
     last = _COMMA.split(clause.rstrip(" ,"))[-1]
-    return bool(_REPEAL.search(clause) or _LIMIT.search(last))
+    return not (
+        _RULE_END.search(clause)
+        or _RULE_END.search(after)
+        or _ENDED_BEFORE.search(before)
+        or _LIMIT.search(last)
+        or _EXAMPLE.search(before)
+    )

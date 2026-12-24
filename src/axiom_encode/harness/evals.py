@@ -15721,7 +15721,7 @@ Preferred principal output:
                 ),
                 printed_start_words=(
                     START_WORDS_TEXT
-                    if needs_start_words(start_date_evidence.unit_citation_paths)
+                    if needs_start_words((corpus_citation_path or "",))
                     else None
                 ),
                 preferred_start=(
