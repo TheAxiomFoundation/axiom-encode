@@ -48,6 +48,7 @@ Earlier work that this plan builds on, and does not repeat:
 | #2238, #2269, #2289, #2309, v6 writer | parked on 2026-11-24 | Not needed. |
 | #2360, candidate on an older `main` base | draft, off | Removes the one-candidate-for-each-`main`-head limit. |
 | #2508, #2509, #2520, #2521 | merged on 2026-12-11 | Condition 3 and the zero-rule rule. |
+| #2912, candidate validation before the approval | open on 2026-12-23 | A filter in front of the signing job; see the wiring step below. |
 
 ## The three conditions
 
@@ -648,6 +649,16 @@ review-fix cycle.
      other bytes.
    - `reads_after_preflight` counts the reads of an owner run. A harness run
      makes more, so the wiring must reserve its own number.
+   - #2912 adds the job `candidate_validation` before the signing approval.
+     For a harness run the encode job must keep it in `needs` and must keep
+     the condition on its result in `if`: that `if` starts with
+     `!cancelled()`, so `needs` alone stops nothing. The output
+     `reviewed_candidate_promotion` of the budget job must be `true` for such
+     a run, because `false` skips the validation and still admits the encode
+     job. Then a candidate that the present encoder refuses never reaches the
+     signing key. Its result is a filter and not evidence: the job is
+     unprotected, and the harness admission must not read it. The signing job
+     validates again on its own checkouts.
 6. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist
