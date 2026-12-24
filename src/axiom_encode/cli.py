@@ -12923,8 +12923,17 @@ def _reviewed_replacement_universe_tools(
     )
 
 
-def _trusted_reviewed_replacement_admission() -> dict:
-    """The run-scoped reviewed replacement admission, or refuse.
+def _trusted_reviewed_replacement_admission(
+    *, with_run: bool = False
+) -> dict | tuple[dict, dict]:
+    """The run-scoped reviewed replacement admission and run admission, or refuse.
+
+    The writer member alone, or with ``with_run`` the pair. The run
+    admission (key ``reviewed_replacement_run``) is what the root
+    provisioner admitted: the protected run, its dispatcher, the reviews. It
+    names the same workflow commit, selector and record as the writer member;
+    the writer rechecks it live before signing
+    (``reviewed_replacement_run.revalidate_replacement_run``).
 
     Only the trusted runtime attestation carries it (key
     ``reviewed_replacement_admission``): the selector with the run id, the
@@ -12956,7 +12965,30 @@ def _trusted_reviewed_replacement_admission() -> dict:
         raise ValueError(
             "reviewed replacement admission is for another workflow commit"
         )
-    return live
+    run = attestation.get("reviewed_replacement_run")
+    if not isinstance(run, dict) or any(
+        run.get(key) != live[key] for key in ("workflow_commit", "selector", "record")
+    ):
+        raise ValueError(
+            "trusted runtime holds no reviewed replacement run admission for "
+            "this admission"
+        )
+    return (live, run) if with_run else live
+
+
+def _revalidate_reviewed_replacement_run(run_admission: dict) -> None:
+    """Recheck the run authorization live, or refuse before any signature."""
+
+    from .reviewed_pr_admission import AdmissionError
+    from .reviewed_replacement_run import revalidate_replacement_run
+
+    try:
+        revalidate_replacement_run(run_admission)
+    except AdmissionError as exc:
+        raise ValueError(
+            "reviewed replacement run authorization is no longer current: "
+            f"{exc}. Nothing was signed."
+        ) from exc
 
 
 def _reviewed_replacement_full_cascade(
@@ -13271,7 +13303,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     if git_output("rev-parse", "HEAD").decode().strip() != reviewed_ref:
         raise ValueError("reviewed candidate checkout does not match its exact ref")
 
-    live = _trusted_reviewed_replacement_admission()
+    live, run_admission = _trusted_reviewed_replacement_admission(with_run=True)
     selector_payload = live["selector"]
     if not isinstance(selector_payload, dict) or str(
         selector_payload.get("run_id")
@@ -13933,6 +13965,10 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     raise ValueError(
                         "reviewed replacement admission is no longer current"
                     )
+                # And the run authorization: the run still in progress with the
+                # same dispatcher, main still the base, the same review
+                # decision. A dismissed approval or a moved main refuses here.
+                _revalidate_reviewed_replacement_run(run_admission)
                 _sign_applied_encoding_manifest(payload, signing_broker)
                 manifest_bytes = (
                     json.dumps(payload, indent=2, sort_keys=True) + "\n"
