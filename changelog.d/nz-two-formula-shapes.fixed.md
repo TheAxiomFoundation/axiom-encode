@@ -1,0 +1,1 @@
+Accept a right formula for two exact New Zealand sentences, "reduced by N cents for every $1 of … income … that is more than $X a week" and "quarter of … contributions … up to a maximum amount of $Y", without asking it to use the number of a label or the $1.

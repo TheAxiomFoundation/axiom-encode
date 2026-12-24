@@ -902,6 +902,20 @@ four ways:
   over" and "and over". An adjective that only names an amount ("total
   instalments", "average cost") doesn't count, and neither does "at least" before
   a share or a count ("at least 35% of the care").
+- Two exact sentences are read although they state operations on that list
+  (`harness/nz_formula_shapes.py`): "the applicable rate of benefit must be reduced
+  by N cents for every $1 of the total income of the beneficiary and the
+  beneficiary's spouse or partner that is more than $X a week", also with two
+  limits, and "the amount of the tax credit is an amount equal to quarter of a
+  person's total member credit contributions ... up to a maximum amount of $Y".
+  The reduction must be the whole row and the quarter a whole subsection, so any
+  other word closes the reading. The rule's whole formula, with every branch and
+  the module's rules that it reads, must then give the stated amount for every
+  value of one unknown amount. It must not round, call another function, or read
+  a further amount or condition. With two limits it reads one condition, whose
+  name shares a word with the kind of benefit that has the limit. A rule that
+  takes the reduction off a rate isn't read. The check doesn't know what the
+  rule's own name or the amount's name stands for.
 - A clause that divides by a number the check can't place or read whole has no
   second reading either. The number must directly follow the first "by" after
   "dividing" (not so in "dividing the levy by the weeks and reducing the result

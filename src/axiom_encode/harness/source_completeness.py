@@ -121,6 +121,10 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     running_header_discharges,
     structural_label_discharges,
 )
+from axiom_encode.harness.nz_formula_shapes import (
+    formula_shape,
+    formula_states_shape,
+)
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -280,6 +284,10 @@ class SourceStructureBranch:
         default=None, compare=False, repr=False
     )
     rules_without_stray_numbers: frozenset[str] = dataclass_field(
+        default=frozenset(), compare=False, repr=False
+    )
+    # The rules that no other rule with a stray number reads.
+    rules_without_stray_readers: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
 
@@ -10839,7 +10847,8 @@ def _analyze_rulespec_payload(
     )
     application_heading = None
     if publisher_spans is not None or (corpus_citation_path or "").startswith("nz/"):
-        rules_without_stray_numbers = _rules_without_stray_numbers(
+        stray_search = functools.partial(
+            _rules_without_stray_numbers,
             named_rules,
             publisher_spans
             or PublisherSpans(corpus_citation_path, source_text, (), ()),
@@ -10847,11 +10856,25 @@ def _analyze_rulespec_payload(
             extract_numeric_occurrences=extract_numeric_grounding_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
         )
+        rules_without_stray_numbers = stray_search()
+        rules_without_stray_readers = rules_without_stray_numbers
+        # A quarter may be a division by 4, though the row also numbers a subsection 4.
+        if (corpus_citation_path or "").startswith("nz/") and any(
+            shape is not None and shape.cap is not None
+            for shape in (
+                formula_shape(source_text, branch.start, branch.end, _states_operation)
+                for branch in formula_branches
+            )
+        ):
+            rules_without_stray_readers = frozenset(
+                name for name in named_rules if name in stray_search(proven=name)
+            )
         formula_branches = tuple(
             replace(
                 branch,
                 publisher_spans=publisher_spans,
                 rules_without_stray_numbers=rules_without_stray_numbers,
+                rules_without_stray_readers=rules_without_stray_readers,
             )
             for branch in formula_branches
         )
@@ -37343,6 +37366,17 @@ _REDUCTION_PAST_A_LABEL = re.compile(
     r"[^.;]{0,200}#[^.;]{0,200}\bby\b",
     re.IGNORECASE,
 )
+
+
+def _states_operation(text: str) -> bool:
+    """Whether the words state an operation, read or unread."""
+    return bool(
+        _UNREAD_OPERATION.search(text)
+        or _formula_operation_kinds(text)
+        or any(pattern.search(text) for pattern in _MARKED_CLAUSE_OPERATIONS.values())
+    )
+
+
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
@@ -37434,6 +37468,44 @@ def _nz_mask_operands(
     return replace(branch, text=masked[offset:], computation_chapeaux=tuple(cues))
 
 
+def _nz_shape_reading(branch: SourceStructureBranch) -> SourceStructureBranch:
+    """Leave only the limits or the cap of a clause whose formula is proved."""
+
+    def amounts(text: str) -> str:
+        return re.sub(r"\d+ cents for every \$1 of|\bquarter of", " ", text, flags=re.I)
+
+    return replace(
+        branch,
+        text=amounts(branch.text),
+        computation_chapeaux=tuple(
+            (start, end, amounts(cue))
+            for start, end, cue in branch.computation_chapeaux
+        ),
+    )
+
+
+def _nz_shape_rule_text(
+    rules: Mapping[str, dict[str, Any]], name: str, case: dict[str, Any]
+) -> str | None:
+    """A rule's formula, or ``None`` when the name is no rule of the module.
+
+    It is empty, which no proof reads, when the rule rounds or when its versions
+    have different formulas, because a case reaches only one of them.
+    """
+
+    if name not in rules:
+        return None
+    versions = rules[name].get("versions")
+    texts = {
+        str(version.get("formula")).strip()
+        for version in (versions if isinstance(versions, list) else ())
+        if isinstance(version, dict)
+    }
+    if rules[name].get("rounding") is not None or len(texts) != 1:
+        return ""
+    return _rule_formula_text_for_case(rules[name], case) or ""
+
+
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
@@ -37442,6 +37514,8 @@ def _formula_clause_readings(
     rule_name: str,
     formula: str,
     environment: dict[str, Any],
+    source_text: str = "",
+    rule_text: Callable[[str], str | None] | None = None,
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
     """Read a formula clause as printed, then without its labels.
 
@@ -37464,11 +37538,22 @@ def _formula_clause_readings(
       unseen);
     - a rule gets no second reading when a stray number is used in it, before it
       or after it (``_rules_without_stray_numbers``).
+
+    Two exact New Zealand sentences are read all the same (`nz_formula_shapes`). The
+    rule's whole formula, which ``rule_text`` gives, is then compared with the one
+    that the sentence states, and no other rule may use a stray number on it.
     """
 
     yield branch, operation_kinds
     marks = branch.publisher_spans
-    if rule_name not in branch.rules_without_stray_numbers:
+    shape = None
+    if rule_text is not None and path.startswith("nz/"):
+        shape = formula_shape(source_text, branch.start, branch.end, _states_operation)
+    if rule_name not in (
+        branch.rules_without_stray_readers
+        if shape is not None and shape.cap is not None
+        else branch.rules_without_stray_numbers
+    ):
         return
     parts = ((branch.start, branch.end, branch.text), *branch.computation_chapeaux)
     numbered_marks = []
@@ -37508,6 +37593,14 @@ def _formula_clause_readings(
     )
     if labels:
         reading = _nz_mask_operands(reading, labels)
+    if shape:
+        whole = rule_text(rule_name)
+        if whole is not None and formula_states_shape(
+            shape, whole, environment, rule_text
+        ):
+            # The proof holds the $1 and the quarter, so nothing asks for them here.
+            yield _nz_shape_reading(reading), frozenset()
+        return
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
@@ -37555,6 +37648,7 @@ def _rules_without_stray_numbers(
     constants: Iterable[tuple[str, float]],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     numeric_value_is_grounded: NumericGroundingPredicate,
+    proven: str | None = None,
 ) -> frozenset[str]:
     """The names of the rules that no stray number touches.
 
@@ -37571,6 +37665,9 @@ def _rules_without_stray_numbers(
     names. A relation has two more names, its ``member_relation`` and its
     ``entity``, and one whose source this module doesn't declare can't be
     followed, so it counts as holding a stray number.
+
+    ``proven`` is a rule whose own formula is proved in another way, with what it
+    reads. Only a rule that reads it can spoil it.
     """
 
     row = marks.body.strip()
@@ -37639,8 +37736,11 @@ def _rules_without_stray_numbers(
             source = str(relation.get("source_relation", relation.get("source")))
             if source.rpartition("#")[2].removeprefix("relation.") not in rules:
                 using.add(name)
+    using.discard(proven)
     while more := {
-        name for name, names in reads.items() if name not in using and names & using
+        name
+        for name, names in reads.items()
+        if name not in using and name != proven and names & using
     }:
         using |= more
     refused = set(using)
@@ -37787,6 +37887,8 @@ def _formula_execution_is_source_branch_witness(
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
                 path=corpus_citation_path or "",
+                source_text=source_text,
+                rule_text=lambda name: _nz_shape_rule_text(principal_rules, name, case),
             )
         )
 
