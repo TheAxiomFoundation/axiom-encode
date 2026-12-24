@@ -19,7 +19,10 @@ import tokenize
 from collections.abc import Iterable, Sequence
 from datetime import date
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from axiom_encode.reviewed_replacement_pin_cascade import Publication
 
 COUNTRY_PATTERN = re.compile(r"[a-z]{2}")
 COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
@@ -4744,6 +4747,192 @@ def _authorized_retired_manifest_inventory_reconciliation(
     return candidates[0]
 
 
+def _regular_change_set(raw: bytes, *, label: str) -> dict[str, str]:
+    """{path: ``A``, ``M`` or ``D``} of one ``git diff --raw -z``.
+
+    Only a regular 0644 file may be added, changed or deleted: a mode change,
+    a symlink, a submodule or an unmerged entry refuses.
+    """
+
+    fields = raw.split(b"\0")
+    if len(fields) % 2 != 1 or fields[-1]:
+        raise ValueError(f"{label} change set is malformed")
+    supported = {
+        (b"A", b"000000", b"100644"),
+        (b"M", b"100644", b"100644"),
+        (b"D", b"100644", b"000000"),
+    }
+    changes: dict[str, str] = {}
+    for position in range(0, len(fields) - 1, 2):
+        metadata = fields[position].removeprefix(b":").split(b" ")
+        path = _safe_relative_path(
+            fields[position + 1].decode("utf-8"), label=f"{label} path"
+        ).as_posix()
+        if not fields[position].startswith(b":") or len(metadata) != 5:
+            raise ValueError(f"{label} change set is malformed")
+        if (metadata[4], metadata[0], metadata[1]) not in supported:
+            raise ValueError(f"{label} changes {path} as something else than a file")
+        if path in changes:
+            raise ValueError(f"{label} changes {path} twice")
+        changes[path] = metadata[4].decode("ascii")
+    return changes
+
+
+def verify_cascade_publication(
+    repo: Path,
+    manifest_path: PurePosixPath,
+    *,
+    candidate_commit: str,
+    rulespec_path: str | None = None,
+) -> "Publication":
+    """The publication of a pin cascade receipt in this checkout, or refuse.
+
+    Git and the working tree are read here; what is allowed is decided by
+    ``reviewed_replacement_pin_cascade.verify_publication``, which refuses
+    before any read while a switch of the lane is off. Used by ``stage``
+    before the signed changes are committed and by the workflow's packaging
+    step after it (docs/reviewed-pr-promotion.md, "Pin cascade publication").
+    """
+
+    from axiom_encode.reviewed_replacement_pin_cascade import verify_publication
+
+    diff = ("--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff")
+
+    def installed_changes() -> dict[str, str]:
+        changes = _regular_change_set(
+            _publication_git(
+                repo,
+                "diff",
+                *diff,
+                "--ignore-submodules=none",
+                candidate_commit,
+                "--",
+            ),
+            label="cascade publication",
+        )
+        untracked = _publication_git(
+            repo, "ls-files", "--others", "--exclude-standard", "-z"
+        )
+        for raw_path in untracked.split(b"\0"):
+            if not raw_path:
+                continue
+            path = _safe_relative_path(
+                raw_path.decode("utf-8"), label="untracked publication path"
+            ).as_posix()
+            if path in changes:
+                raise ValueError(f"cascade publication changes {path} twice")
+            changes[path] = "A"
+        return changes
+
+    def candidate_changes(base: str) -> dict[str, str]:
+        return _regular_change_set(
+            _publication_git(repo, "diff", *diff, base, candidate_commit, "--"),
+            label="cascade candidate",
+        )
+
+    def read_head(path: str) -> tuple[bytes | None, list[str]]:
+        relative = _safe_relative_path(path, label="cascade publication path")
+        try:
+            if not _checkout_path_exists_without_indirection(
+                repo, relative, label="cascade publication path"
+            ):
+                return None, []
+            return (
+                _read_bounded_regular(
+                    repo,
+                    relative,
+                    label="cascade publication file",
+                    max_bytes=10 * 1024 * 1024,
+                ),
+                [],
+            )
+        except (OSError, ValueError) as exc:
+            return None, [f"cannot read {path} safely: {exc}"]
+
+    def read_commit(commit: str, path: str) -> tuple[bytes | None, list[str]]:
+        relative = _safe_relative_path(path, label="cascade base path")
+        raw = _regular_blob_at(repo, commit, relative)
+        if raw is None and _publication_git(
+            repo, "ls-tree", "-z", "--full-tree", commit, "--", path
+        ):
+            return None, [f"{path} at {commit} is not a regular file"]
+        return raw, []
+
+    def is_ancestor(base: str, commit: str) -> bool:
+        try:
+            _publication_git(repo, "merge-base", "--is-ancestor", base, commit)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:
+                raise
+            return False
+        return True
+
+    def list_tree(commit: str) -> bytes:
+        return _publication_git(
+            repo, "ls-tree", "-r", "-l", "-z", "--full-tree", commit
+        )
+
+    try:
+        publication = verify_publication(
+            manifest_path.as_posix(),
+            rulespec_path=rulespec_path,
+            candidate_commit=candidate_commit,
+            installed_changes=installed_changes,
+            candidate_changes=candidate_changes,
+            read_head=read_head,
+            read_commit=read_commit,
+            is_ancestor=is_ancestor,
+            list_tree=list_tree,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("cannot read the cascade publication from Git") from exc
+    # The path rule of every ordinary promotion, for each module of the set.
+    for path in sorted(publication.candidate):
+        _validate_rulespec_path(repo, PurePosixPath(path), label=f"cascade path {path}")
+    return publication
+
+
+def _authorized_cascade_paths(
+    repo: Path, manifest_payloads: dict[PurePosixPath, dict[str, object]]
+) -> set[PurePosixPath] | None:
+    """The paths of a pin cascade publication, or None when it is not one.
+
+    One changed manifest of a cascade makes the whole change a cascade: then
+    exactly the owner manifests that its receipt names are publishable, and
+    no rule of an ordinary promotion applies.
+    """
+
+    from axiom_encode.reviewed_replacement_pin_cascade import (
+        PIN_REFRESH_FIELD,
+        PIN_REFRESH_TOOL,
+        belongs_to_cascade,
+    )
+
+    members = {
+        path: payload
+        for path, payload in manifest_payloads.items()
+        if belongs_to_cascade(payload)
+    }
+    if not members:
+        return None
+    receipts = [
+        path
+        for path, payload in members.items()
+        if payload.get("tool") != PIN_REFRESH_TOOL and PIN_REFRESH_FIELD not in payload
+    ]
+    if len(receipts) != 1:
+        raise ValueError(
+            "pin refresh manifests require exactly one replacement receipt with "
+            "a pin cascade"
+        )
+    publication = verify_cascade_publication(
+        repo,
+        receipts[0],
+        candidate_commit=_publication_commit(repo, "HEAD", label="cascade candidate"),
+    )
+    return {PurePosixPath(path) for path in publication.installed}
+
+
 def authorized_changed_paths(
     repo: Path,
     *,
@@ -4801,6 +4990,9 @@ def authorized_changed_paths(
         if payload.get("schema_version") != "axiom-encode/applied-rulespec/v5":
             raise ValueError(f"changed manifest has an unsupported schema: {relative}")
         manifest_payloads[relative] = payload
+    cascade_paths = _authorized_cascade_paths(repo, manifest_payloads)
+    if cascade_paths is not None:
+        return cascade_paths
     legacy_manifests = {
         relative
         for relative, payload in manifest_payloads.items()
