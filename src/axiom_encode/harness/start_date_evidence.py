@@ -2837,6 +2837,51 @@ def _merged_metadata_start_dates(
     return MetadataStartDates(tuple(dates), tuple(unreadable))
 
 
+_GUIDANCE_DAY = (
+    r"(?:January|February|March|April|May|June|July|August|September|October"
+    r"|November|December) [0-9]{1,2}, [0-9]{4}"
+)
+_GUIDANCE_CITATION = r"[0-9]{1,3} FR [0-9]{1,6}"
+#: The one form of a section footnote that dates nothing: it points to a guidance
+#: document, and its only date is the day that document was published. No other
+#: wording is read; a new one needs a reviewed change here.
+_GUIDANCE_FOOTNOTE = re.compile(
+    r"\[(?P<number>[1-9][0-9]?)\] For guidance, see (?P<title>[A-Za-z0-9 ]+?) published "
+    rf"(?:{_GUIDANCE_DAY} \({_GUIDANCE_CITATION}\)"
+    rf"|at {_GUIDANCE_CITATION} on {_GUIDANCE_DAY})\."
+)
+_FOOTNOTE_MARK = re.compile(r"\[[0-9]+\]")
+
+
+def _is_guidance_footnotes(piece: str, section_body: str) -> bool:
+    """Whether ``piece`` is nothing but the guidance footnotes that end a section.
+
+    eCFR prints a section's footnotes behind its last paragraph, so they stand
+    in the section's own text although each belongs to the place that prints
+    its number. The piece must end the section, hold one footnote per block,
+    numbered from 1 without a gap, each in the form of
+    :data:`_GUIDANCE_FOOTNOTE`, and the section must print every number before
+    them. Any other block or word keeps the whole piece as text of the section.
+    """
+
+    body = section_body.rstrip()
+    if not body.endswith(piece):
+        return False
+    notes = [
+        _GUIDANCE_FOOTNOTE.fullmatch(block.strip())
+        for block in re.split(r"\n[ \t]*\n", piece)
+    ]
+    if any(
+        note is None
+        or int(note["number"]) != number
+        or text_prints_any_date(note["title"])
+        for number, note in enumerate(notes, 1)
+    ):
+        return False
+    before = body[: -len(piece)]
+    return all(f"[{number}]" in before for number in range(1, len(notes) + 1))
+
+
 def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     """Whether the text above a unit is proven, whole, and prints no date.
 
@@ -2848,6 +2893,11 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     slice of a stored row, is not proven. Every ancestor from the section down
     must be a stored row with text: ``ancestor_texts`` reports only the text
     that it reads, not a row that is missing.
+
+    The guidance footnotes at the end of the section
+    (:func:`_is_guidance_footnotes`) count only for a unit whose text, or the
+    text above it, prints a footnote number: their text is not part of what the
+    corpus compared for the unit.
     """
 
     from axiom_encode.corpus_resolver import (
@@ -2880,7 +2930,20 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return False
     texts = [rows[path].heading or "" for path in parents if path in rows]
-    texts += [piece for item in above.ancestors for piece in item.pieces]
+    notes: list[str] = []
+    for item in above.ancestors:
+        pieces = list(item.pieces)
+        if (
+            item.citation_path.count("/") == 4
+            and pieces
+            and _is_guidance_footnotes(pieces[-1], rows[item.citation_path].body)
+        ):
+            notes.append(pieces.pop())
+        texts += pieces
+    if notes and any(
+        map(_FOOTNOTE_MARK.search, [*texts, rows[corpus_citation_path].body or ""])
+    ):
+        texts += notes
     return not above.unproven and not any(map(text_prints_any_date, texts))
 
 

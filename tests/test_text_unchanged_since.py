@@ -356,6 +356,99 @@ def test_text_above_that_is_not_proven_decides(tmp_path):
     assert ev.unchanged_since_start(body) is None
 
 
+NOTE_1 = "[1] For guidance, see the Interim Guidance published November 17, 1997 (62 FR 61344)."
+NOTE_2 = (
+    "[2] For guidance, see Exhibit B to Attachment 5 of the Interim Guidance "
+    "published at 62 FR 61344 on November 17, 1997."
+)
+
+
+def _with_notes(
+    tmp_path,
+    *notes,
+    unit_text=SILENT,
+    other="A citizen [1] or a spouse [2].",
+    behind="",
+):
+    """The unit (d) in a section that ends with ``notes`` behind its paragraphs."""
+
+    body = "\n\n".join(
+        (f"(c) {other}", f"(d) {unit_text}", *notes, *([behind] if behind else []))
+    )
+    rows = [
+        _row(SECTION, body=body),
+        _row(SECTION + "/c", body=f"(c) {other}"),
+        _row(UNIT, body=f"(d) {unit_text}", metadata={FIELD: proof()}),
+    ]
+    release, _attestation, text, ev = _candidate(tmp_path, rows, UNIT)
+    assert (ev.unchanged_since_start(text) is not None) == sde._text_above_is_dateless(
+        UNIT, release
+    )
+    return ev.unchanged_since_start(text)
+
+
+def test_guidance_footnotes_of_other_paragraphs_do_not_decide(tmp_path):
+    assert _with_notes(tmp_path, NOTE_1, NOTE_2) == date(2017, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "case",
+    {
+        "the unit prints the number": dict(unit_text=SILENT + " [1]"),
+        "a dated last paragraph": dict(
+            behind="This section applies from October 1, 2026."
+        ),
+        "a dated last sentence": dict(
+            notes=(NOTE_1, NOTE_2 + " This section applies from October 1, 2026.")
+        ),
+        "a start in a footnote": dict(
+            notes=(NOTE_1, "[2] Paragraph (d) takes effect on October 1, 2026.")
+        ),
+        "a start in the title": dict(
+            notes=(
+                NOTE_1,
+                NOTE_2.replace("Exhibit B", "the rule effective October 2026"),
+            )
+        ),
+        "a second date": dict(
+            notes=(NOTE_1, NOTE_2.replace("1997.", "1997, effective May 1, 2026."))
+        ),
+        "a date without its citation": dict(
+            notes=("[1] For guidance, see the memo published May 1, 2026.", NOTE_2)
+        ),
+        "a gap in the numbers": dict(notes=(NOTE_1, NOTE_2.replace("[2]", "[3]"))),
+        "a number twice": dict(notes=(NOTE_1, NOTE_1)),
+        "not from one": dict(notes=(NOTE_2,)),
+        "a number that no paragraph prints": dict(other="A citizen [1] only."),
+        "a dated block between": dict(
+            notes=(NOTE_1, "In force from October 1, 2026.", NOTE_2)
+        ),
+    }.items(),
+    ids=lambda case: case[0],
+)
+def test_other_text_at_the_end_of_a_section_decides(tmp_path, case):
+    given = dict(case[1])
+    notes = given.pop("notes", (NOTE_1, NOTE_2))
+    assert _with_notes(tmp_path, *notes, **given) is None
+
+
+def test_a_footnote_number_in_the_text_above_the_unit_decides(tmp_path):
+    def start(name, lead_in):
+        path = UNIT + "/1"
+        paragraph = f"(d) {lead_in}\n\n(1) {SILENT}"
+        rows = [
+            _row(SECTION, body="\n\n".join(("(c) As cited [1].", paragraph, NOTE_1))),
+            _row(SECTION + "/c", body="(c) As cited [1]."),
+            _row(UNIT, body=paragraph),
+            _row(path, body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        ]
+        _release, _attestation, text, ev = _candidate(tmp_path / name, rows, path)
+        return ev.unchanged_since_start(text)
+
+    assert start("plain", "The following apply:") == date(2017, 1, 1)
+    assert start("cited", "The following [1] apply:") is None
+
+
 def _deep(tmp_path, *others):
     """The unit (d)(3) with the rows ``others`` above it."""
 
