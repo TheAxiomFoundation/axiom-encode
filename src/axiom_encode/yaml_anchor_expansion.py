@@ -37,9 +37,14 @@ from .yaml_serialization import is_yaml12_core_non_string
 MAX_EXPANDED_BYTES = 512 * 1024
 
 _STR_TAG = "tag:yaml.org,2002:str"
-_FLOW_INDICATORS = frozenset(",[]{}")
+# PyYAML does not read `?` in an unquoted flow scalar.
+_FLOW_INDICATORS = frozenset(",[]{}?")
 _BLANKS = " \t"
 _BREAKS = "\r\n\x85\u2028\u2029"
+# What may follow the place of a literal block: the end of the line and empty
+# lines, but no comment, line of blanks or missing final line break, which could
+# become a part of the block.
+_LITERAL_MAY_STAND_BEFORE = re.compile(r"(?:\r?\n)++(?![ \t]*(?:#|[\r\n])|[ \t]+\Z)")
 
 
 class _NotExpandable(Exception):
@@ -112,8 +117,6 @@ class _Writer:
         if not written:
             # The engine reads an empty value of a text field as an empty text
             # and `null` as a word, so an empty value has to stay empty.
-            if flow:
-                raise _NotExpandable("an empty value in a flow collection")
             self._spend(" ")
             return ""
         one_line = not any(char in _BREAKS for char in written)
@@ -213,12 +216,7 @@ def _alias_text(alias: _Alias, writer: _Writer) -> str:
         return writer.key(node)
     if alias.place == "flow":
         return writer.flow(node)
-    rest = re.match(r"[ \t]*", writer.text[alias.end :]).end() + alias.end
-    # A comment behind the alias, or on the next line that is not blank, could
-    # become a part of a literal block.
-    writer.literals = (
-        rest == len(writer.text) or writer.text[rest] in _BREAKS
-    ) and not writer.text[rest:].lstrip().startswith("#")
+    writer.literals = bool(_LITERAL_MAY_STAND_BEFORE.match(writer.text, alias.end))
     if alias.place == "item":
         return writer.item(node, alias.column)
     return writer.value(node, alias.column + 2)
@@ -269,6 +267,9 @@ def _edits(text: str, aliased: list[yaml.Node]) -> list[tuple[int, int, str]]:
                 place = "value"
             else:
                 place = "key"
+            blanks = re.compile(r"[ \t]*(?=[\r\n]|\Z)").match(text, end)
+            if blanks:
+                end = blanks.end()
             aliases.append(_Alias(start, end, aliased[len(aliases)], place, column))
         previous = token
     writer = _Writer(text, scalars, "\r\n" if "\r\n" in text else "\n")

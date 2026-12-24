@@ -51,7 +51,7 @@ def _lexical(text: str, loader) -> list:
     def walk(node):
         if isinstance(node, yaml.ScalarNode):
             value = node.value
-            plain = not node.style and not set(value) & set(" ,[]{}")
+            plain = not node.style and not set(value) & set(" ,?[]{}")
             found.append((value, plain))
         elif isinstance(node, yaml.SequenceNode):
             found.append("[")
@@ -322,6 +322,14 @@ c:
         "- &m\n  x: 1\n- *m\n",
         "- &m x: 1\n  y: 2\n- *m\n",
         "a: &unused 1\nb: 2\n",
+        # Blanks behind an alias, a line of blanks below it, no final line break.
+        "a: &f |\n  x\nb: *f  \nc: 1\n",
+        "a: &m\n  f: |-\n    x\nb:\n  - *m  \n  - 1\n",
+        "a: &f |\n  x\nb: *f\n\n     \nc: 1\n",
+        "a: &f |\n  x\nb: *f",
+        "a: &f |\n  x\nb: *f\n   ",
+        "a: &u https://example.org/a?b=1\nb: {url: *u}\nc: *u\n",
+        "a: &e\nb: {x: *e}\n",
         "a: &c 1\r\nm: &m\r\n  x: *c\r\nn: *m\r\n",
         "a: &m\n  x: 1\nb: *m",
         "a:\n  &m\n  x: 1\nb:\n  *m\n",
@@ -334,6 +342,11 @@ def test_each_form_is_written_out_with_the_same_meaning(text):
 def test_a_comment_below_an_alias_of_a_literal_block_stays_a_comment():
     text = "a: &f |\n  x\nb: *f\n\n    # note\nc: 1\n"
     assert _assert_written_out(text) == ('a: |\n  x\nb: "x\\n"\n\n    # note\nc: 1\n')
+
+
+def test_blanks_behind_an_alias_keep_a_literal_block():
+    text = "a: &f |\n  x\nb: *f  \nc: 1\n"
+    assert _assert_written_out(text) == "a: |\n  x\nb: |\n  x\nc: 1\n"
 
 
 def test_types_survive_by_value():
@@ -375,7 +388,7 @@ def test_types_survive_by_value():
         "a: &q 1\nb: *q\n c: [\n",
         "a: &q 2026-02-30\nb: *q\n",
         "a: &q =\nb: *q\n",
-        # An empty value has no form in a flow list, and `null` is another text.
+        # An empty value has no form in a flow list.
         "a: &e\nb: [*e]\n",
         # A mapping as a key.
         "a: &m {x: 1}\n? *m\n: 1\n",
@@ -492,7 +505,7 @@ _WORDS = st.lists(
 _PLAIN = st.sampled_from(
     "0 1 -7 1.50 .5 1e5 1_000 0o17 0x1F 010 1:30 yes No true FALSE null ~ 2026-10-01 "
     "2026-10-01T10:00:00Z .inf .nan word two_words 12abc".split()
-    + ["two words", "one, two", "it's $5", ""]
+    + ["two words", "who? me", "one, two", "it's $5", ""]
 )
 
 
@@ -559,7 +572,9 @@ def _document(draw) -> str:
             )
         )
         if draw(st.booleans()):
-            lines.append(" " * draw(st.integers(0, 8)) + "# below")
+            lines.append(
+                " " * draw(st.integers(0, 8)) + draw(st.sampled_from(["", "#"]))
+            )
     return "\n".join(lines) + "\n"
 
 
