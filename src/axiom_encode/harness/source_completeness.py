@@ -14171,60 +14171,6 @@ def _source_scope_identifies_blocker(
     return False
 
 
-# `of this title` closes a relative citation. The U.S. Code text prints its
-# footnote number between the two: `section 662(e) 4 of this title`.
-_OF_THIS_TITLE = r"(?:(?:\s+\d{1,2})?\s+of\s+this\s+title\b)?"
-# The whole clause only refers a term to the cited provision: `the term "X" has
-# the meaning given such term in section 802 of title 21`.
-_TERM_MEANING_REFERENCE = re.compile(
-    r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?the\s+term\s+[“\"][^“”\"]{1,120}[”\"]\s+"
-    r"has\s+the\s+(?:same\s+)?meaning\s+given\s+(?:to\s+)?(?:such|that|the)\s+term\s+"
-    r"(?:in|by|under)\s+",
-    flags=re.IGNORECASE,
-)
-# A session-law citation right in front of its bracketed codification: `section
-# 13(c)(3)(A) of the Food and Nutrition Act of 2008 [ 7 U.S.C. 2022(c)(3)(A) ]`.
-_BRACKETED_CODIFICATION_LEAD = re.compile(
-    r"\bsection\s+\d+[A-Za-z]?(?P<tail>(?:\([A-Za-z0-9]+\))*)\s+of\s+"
-    r"(?:such|that|the(?:\s+(?:[A-Z][\w’'-]*,?|and|of|for|to|the)){1,15})\s+"
-    r"Act(?:\s+of\s+(?:19|20)\d\d)?\s*\[\s*$"
-)
-
-
-def _clause_citation_count(clause: str) -> int:
-    """Count the citations in a clause: `section N`, `T U.S.C. N` and CFR forms.
-
-    The forms that this count guards bind only when the clause has no other
-    citation: one deferral would not name everything that the clause needs.
-    """
-
-    return (
-        len(_RELATIVE_USC_DEFERRAL_DEPENDENCY.findall(clause))
-        + len(_USC_DEFERRAL_DEPENDENCY.findall(clause))
-        + len(_cfr_dependency_citations(clause, unit_title=_CFR_SPAN_ONLY_TITLE))
-    )
-
-
-def _bracketed_codification_lead(
-    before: str, after: str, *, reference: str
-) -> str | None:
-    """The text in front of a session-law citation that the reference codifies.
-
-    None unless the reference is the whole content of the bracket that follows
-    the citation, and both name the same paragraph.
-    """
-
-    lead = _BRACKETED_CODIFICATION_LEAD.search(before)
-    if lead is None or re.match(r"\s*\]", after) is None:
-        return None
-    paragraph = re.sub(r"\s+", "", reference)
-    if not lead.group("tail") or not paragraph.endswith(lead.group("tail")):
-        return None
-    if paragraph[: -len(lead.group("tail"))].endswith(")"):
-        return None
-    return before[: lead.start()]
-
-
 def _source_clause_links_dependency(
     clause: str,
     *,
@@ -14240,31 +14186,12 @@ def _source_clause_links_dependency(
     it (a parenthesis or a comma) follows the citation, or, for a phrase with no
     opening mark, the clause ends there. The scope negation that
     already resets ``in accordance with`` (`_source_link_scope_has_unreset_negation`,
-    for example ``other than`` or ``except``) resets it too. Two more forms link
-    it: a clause that only gives a term the meaning of the cited provision, and
-    a bracket that repeats, as a U.S.C. citation, a linked citation of an Act.
+    for example ``other than`` or ``except``) resets it too.
     """
 
     before = clause[:reference_start]
     after = clause[reference_end:]
     if allow_definitional_link:
-        codified = _bracketed_codification_lead(
-            before, after, reference=clause[reference_start:reference_end]
-        )
-        # The bracket only repeats the citation in front of it, so the words in
-        # front of that citation link both.
-        if (
-            codified is not None
-            and _clause_citation_count(clause) == 2
-            and _source_clause_links_dependency(
-                codified, reference_start=len(codified), reference_end=len(codified)
-            )
-        ):
-            return True
-        if _TERM_MEANING_REFERENCE.fullmatch(before) and re.fullmatch(
-            rf"{_OF_THIS_TITLE}\s*(?:[.;]|,\s*(?:and|or)?)?\s*", after
-        ):
-            return True
         definitional_link = re.search(
             r"\bas\s+defined\s+(?:in|at|by)\s*$", before, flags=re.IGNORECASE
         )
@@ -14278,8 +14205,6 @@ def _source_clause_links_dependency(
         closing = {"(": r"\s*\).*", ",": r"\s*,.*|\s*[.;]?\s*"}.get(
             opening, r"\s*[.;]?\s*"
         )
-        if _clause_citation_count(clause) == 1:
-            closing = rf"{_OF_THIS_TITLE}(?:{closing})"
         if (
             definitional_link is not None
             and re.fullmatch(closing, after, flags=re.DOTALL)
@@ -14376,6 +14301,89 @@ def _source_clause_links_dependency(
     )
 
 
+# A unit whose whole text is one reference: a term or an amount that another
+# provision sets. Each form reads the unit from its first to its last character,
+# so an exception, a second citation, a number or a rule beside the reference
+# leaves the unit outside the form.
+_REFERENCE_SECTION = (
+    r"(?P<section>\d+[a-z]{0,2}(?:-\d+)?)(?P<tail>(?:\([A-Za-z0-9]+\))*)"
+)
+_REFERENCE_START = r"\s*(?:\([0-9A-Za-z]{1,4}\)\s*)?"
+_REFERENCE_END = r"\s*(?:(?:[.;]|[,;]\s*(?:and|or))\s*)?"
+# `the amount ... ` or `any amount ...`: no digit and no clause stop.
+_REFERENCE_AMOUNT = r"(?P<lead>(?:the|any)\s+amount\b[^\d.;:§\n]{0,400}?)"
+# `of this title`, with the footnote number that the U.S. Code text prints.
+_OF_THIS_TITLE = r"(?:\s\d{1,2})?\s+of\s+this\s+title"
+_WHOLE_UNIT_USC_REFERENCES = (
+    # the term "X" has the meaning given such term in section 802 of title 21
+    re.compile(
+        rf"{_REFERENCE_START}the\s+term\s+[“\"][^“”\"\n]{{1,120}}[”\"]\s+has\s+the\s+"
+        r"(?:same\s+)?meaning\s+given\s+(?:to\s+)?(?:such|that|the)\s+term\s+in\s+"
+        rf"section\s+{_REFERENCE_SECTION}"
+        rf"(?:\s+of\s+title\s+(?P<title>\d+)|{_OF_THIS_TITLE}){_REFERENCE_END}",
+        flags=re.IGNORECASE,
+    ),
+    # any amount ... through legal process (as defined in section 662(e) of this title)
+    re.compile(
+        rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}\s*\(as\s+defined\s+in\s+"
+        rf"section\s+{_REFERENCE_SECTION}{_OF_THIS_TITLE}\s*\){_REFERENCE_END}",
+        flags=re.IGNORECASE,
+    ),
+    # any amount ... pursuant to section 13(c) of such Act [ 7 U.S.C. 2022(c) ]
+    re.compile(
+        rf"{_REFERENCE_START}{_REFERENCE_AMOUNT}\s+(?:under|pursuant\s+to)\s+"
+        r"section\s+\d+[a-z]?(?P<act_tail>(?:\([A-Za-z0-9]+\))+)\s+of\s+"
+        r"(?:such|the(?:\s+(?!Act\b)[A-Za-z][\w’'-]*){1,12})\s+Act"
+        r"(?:\s+of\s+(?:19|20)\d\d)?\s*"
+        rf"\[\s*(?P<title>\d+)\s+U\.S\.C\.\s+{_REFERENCE_SECTION}\s*\]{_REFERENCE_END}",
+        flags=re.IGNORECASE,
+    ),
+)
+# These words only narrow the amount forms: the unit then states a verb, a
+# computation, an exception or another reference of its own.
+_REFERENCE_AMOUNT_OWN_RULE = re.compile(
+    r"\b(?:shall|may|must|will|is|are|was|were|be\s+(?:equal|reduced|increased)|not|no|"
+    r"except|excluding|unless|other\s+than|without|if(?!\s+any\s*\))|when|"
+    r"lesser|greater|less|more|half|percent|percentage|plus|minus|times|sum|"
+    r"exceed\w*|excess|multipl\w*|divid\w*|equal\w*|"
+    r"sections?|subsections?|paragraphs?|subparagraphs?|clauses?|chapters?|parts?|"
+    r"titles?|public\s+law)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _unit_is_one_usc_reference(
+    source_scope_text: str,
+    *,
+    title: str,
+    section: str,
+    fragments: tuple[str, ...],
+    unit_title: bool,
+) -> bool:
+    """Whether the deferred text is one of the whole-unit reference forms.
+
+    ``unit_title`` says that the dependency is in the title of the unit, which
+    `of this title` needs.
+    """
+
+    for form in _WHOLE_UNIT_USC_REFERENCES:
+        match = form.fullmatch(source_scope_text)
+        if match is None:
+            continue
+        groups = match.groupdict()
+        named_title = groups.get("title")
+        if (
+            (named_title != title if named_title else not unit_title)
+            or normalize_rulespec_path_segment(match["section"].lower()) != section
+            or _usc_dependency_fragments(match) != fragments
+            or groups.get("act_tail", match["tail"]) != match["tail"]
+            or _REFERENCE_AMOUNT_OWN_RULE.search(groups.get("lead") or "")
+        ):
+            continue
+        return True
+    return False
+
+
 def _source_scope_cites_usc_dependency(
     source_scope_text: str,
     *,
@@ -14387,6 +14395,14 @@ def _source_scope_cites_usc_dependency(
     """Return whether an operative source clause cites the same USC provision."""
 
     normalized_section = normalize_rulespec_path_segment(section.lower())
+    if _unit_is_one_usc_reference(
+        source_scope_text,
+        title=title,
+        section=normalized_section,
+        fragments=fragments,
+        unit_title=allow_relative_reference,
+    ):
+        return True
     qualified_references = _qualified_usc_dependencies(source_scope_text)
     references: list[re.Match[str]] = list(qualified_references)
     if allow_relative_reference:

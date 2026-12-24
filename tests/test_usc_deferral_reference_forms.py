@@ -1,146 +1,203 @@
-"""U.S. Code wordings that bind a deferral to the provision that they cite."""
+"""A unit whose whole text is one U.S. Code reference binds a deferral to it."""
 
 from __future__ import annotations
+
+import time
 
 import pytest
 
 from axiom_encode.harness.source_completeness import (
     _reason_dependency_is_source_bound,
+    _unit_is_one_usc_reference,
 )
 
 SNAP = "Cannot be computed until 7 U.S.C. 2022(c)(3)(A) is encoded."
 LEGAL = "Cannot be computed until 42 U.S.C. 662(e) is encoded."
 DRUG = "Cannot be computed until 21 U.S.C. 802 is encoded."
 
-ACT = "section 13(c)(3)(A) of the Food and Nutrition Act of 2008"
-AGREEMENT = "the amount determined pursuant to an agreement submitted under "
-TERM = "the term “controlled substance” has the meaning given such term in "
-PROCESS = "any amount required to be withheld through legal process "
+ACT = (
+    "section 13(c)(3)(A) of the Food and Nutrition Act of 2008 "
+    "[ 7 U.S.C. 2022(c)(3)(A) ]"
+)
+SUCH = "section 13(c)(3)(A) of such Act [ 7 U.S.C. 2022(c)(3)(A) ]"
+AGREED = (
+    "the amount (if any) determined pursuant to an agreement submitted to the "
+    "State agency under "
+)
+LEVIED = "any amount otherwise required to be withheld through legal process "
+W = "(as defined in section 662(e) of this title)"
+T = (
+    "the term “controlled substance” has the meaning given such term in "
+    "section 802 of title 21"
+)
 
 
-def _bound(source: str, reason: str) -> bool:
-    return _reason_dependency_is_source_bound(
-        reason, source, corpus_citation_path="us/statute/42/503/d/2"
-    )
+def _bound(source: str, reason: str, unit: str = "us/statute/42/503/d/2") -> bool:
+    return _reason_dependency_is_source_bound(reason, source, corpus_citation_path=unit)
 
 
 @pytest.mark.parametrize(
     ("source", "reason"),
     [
-        (f"{AGREEMENT}{ACT} [ 7 U.S.C. 2022(c)(3)(A) ], or", SNAP),
-        (f"{AGREEMENT}section 13(c)(3)(A) of such Act [7 U.S.C. 2022(c)(3)(A)];", SNAP),
-        (f"{PROCESS}(as defined in section 662(e) of this title), and", LEGAL),
-        (f"{PROCESS}(as defined in section 662(e) 4 of this title), and", LEGAL),
-        (f"{PROCESS}as defined in section 662(e) of this title.", LEGAL),
-        (f"{TERM}section 802 of title 21 .", DRUG),
-        (f"(B) {TERM}section 802 of title 21; and", DRUG),
-        (f"{TERM}section 662(e) of this title.", LEGAL),
+        (f"{AGREED}{ACT}, or", SNAP),
+        (f"(II) {AGREED}{ACT}; and\n", SNAP),
+        (f"any amount required to be deducted pursuant to {SUCH}, and", SNAP),
+        (f"{LEVIED}{W}, and", LEGAL),
+        (f"{LEVIED}(as defined in section 662(e) 4 of this title), and", LEGAL),
+        (f"{LEVIED}(as defined in section 662(e) 12 of this title).", LEGAL),
+        (f"{T} .", DRUG),
+        (f"(B) {T}; and", DRUG),
+        (f"The{T[3:]}", DRUG),
+        (T.replace("the meaning", "the same meaning"), DRUG),
+        (T.replace("802 of title 21", "662(e) of this title"), LEGAL),
     ],
 )
-def test_the_reference_binds(source, reason):
+def test_a_unit_that_is_one_reference_binds(source, reason):
     assert _bound(source, reason)
 
 
 @pytest.mark.parametrize(
     ("label", "source", "reason"),
     [
-        ("other paragraph", f"{AGREEMENT}{ACT} [ 7 U.S.C. 2022(c)(3)(B) ], or", SNAP),
+        # Another provision.
         (
-            "bracket names another paragraph than the Act citation",
-            f"{AGREEMENT}section 13(c)(3)(B) of such Act [ 7 U.S.C. 2022(c)(3)(A) ], or",
+            "bracket of another paragraph",
+            f"{AGREED}{ACT}, or".replace("A) ]", "B) ]"),
             SNAP,
         ),
         (
-            "bracket names a deeper paragraph than the Act citation",
-            f"{AGREEMENT}section 13(3)(A) of such Act [ 7 U.S.C. 2022(c)(3)(A) ], or",
+            "Act citation of another paragraph",
+            f"{AGREED}{SUCH}, or".replace("13(c)(3)(A)", "13(c)(3)(B)"),
             SNAP,
         ),
         (
-            "bracket holds more than the citation",
-            f"{AGREEMENT}{ACT} [ 7 U.S.C. 2022(c)(3)(A) note ], or",
+            "Act citation of a shallower paragraph",
+            f"{AGREED}{SUCH}, or".replace("13(c)(3)(A)", "13(3)(A)"),
             SNAP,
         ),
         (
-            "no link in front of the Act",
-            f"a report on {ACT} [7 U.S.C. 2022(c)(3)(A)].",
+            "Act citation without a paragraph",
+            f"{AGREED}{SUCH}, or".replace("13(c)(3)(A)", "13"),
             SNAP,
+        ),
+        ("other section", T.replace("802", "803"), DRUG),
+        ("other title", T.replace("title 21", "title 20"), DRUG),
+        ("another title", f"{LEVIED}{W}".replace("this title", "title 21"), LEGAL),
+        ("another Act", f"{LEVIED}{W}".replace("this title", "this Act"), LEGAL),
+        ("this chapter", f"{LEVIED}{W}".replace("this title", "this chapter"), LEGAL),
+        ("no footnote", f"{LEVIED}{W}".replace("662(e)", "662(e) 104"), LEGAL),
+        ("joined footnote", f"{LEVIED}{W}".replace("662(e)", "662(e)4"), LEGAL),
+        # More text after the reference.
+        ("exception, same line", f"{T}, except that alcohol is included.", DRUG),
+        ("exception after a semicolon", f"{T}; except that alcohol is included.", DRUG),
+        ("exception on the next line", f"{T},\nexcept that alcohol is included.", DRUG),
+        ("exception in a sentence", f"{T}. Such term does not include alcohol.", DRUG),
+        ("addition", f"{T}, and alcohol.", DRUG),
+        ("next branch", f"(A) {T}, and\n(B) the benefit is $50.", DRUG),
+        (
+            "exception to the amount",
+            f"{LEVIED}{W}, except that alimony is included",
+            LEGAL,
         ),
         (
-            "negated link in front of the Act",
-            f"an amount not set in accordance with {ACT} [ 7 U.S.C. 2022(c)(3)(A) ].",
+            "note in the bracket",
+            f"{AGREED}{ACT}, or".replace("(A) ]", "(A) note ]"),
             SNAP,
         ),
+        # More text in front of the reference.
+        ("condition in front", f"Except as provided in paragraph (3),\n{T}.", DRUG),
+        ("rule in front", f"The State shall reduce the benefit.\n(2) {T}.", DRUG),
+        ("negated meaning", T.replace("has the", "does not have the"), DRUG),
         (
-            "second citation beside the bracket",
-            f"withheld under section 9(a) of such Act, or under {ACT} "
-            "[ 7 U.S.C. 2022(c)(3)(A) ], or",
+            "pointer with a rule",
+            f"For the recovery of overissuances, see {ACT}, and the State agency "
+            "shall not reduce the weekly benefit of a minor.",
             SNAP,
         ),
+        ("no link", f"the amount in a report on {ACT}.", SNAP),
+        ("no amount", f"a report submitted under {ACT}.", SNAP),
         (
             "bracket without an Act",
-            "amounts under a plan [ 7 U.S.C. 2022(c)(3)(A) ].",
+            "any amount under a plan [ 7 U.S.C. 2022(c)(3)(A) ].",
+            SNAP,
+        ),
+        # A computation or a rule of the unit's own.
+        (
+            "duty",
+            f"The State agency shall deduct the amount determined under {ACT}.",
             SNAP,
         ),
         (
-            "second citation in the clause",
+            "percent",
+            f"the amount equal to 50 percent of support obligations {W}.",
+            LEGAL,
+        ),
+        ("percent in words", f"the amount of fifty percent of the support {W}.", LEGAL),
+        (
+            "lesser of",
+            f"any amount that is the lesser of the debt and the levy {W}.",
+            LEGAL,
+        ),
+        ("negation", f"any amount not withheld under {ACT}.", SNAP),
+        ("other than", f"any amount other than support {W}.", LEGAL),
+        (
+            "condition",
+            f"any amount withheld, if the individual agrees, under {ACT}.",
+            SNAP,
+        ),
+        # A second citation.
+        ("second U.S.C.", f"{AGREED}{ACT} or 26 U.S.C. 6402(f).", SNAP),
+        (
+            "U.S.C. in front",
+            f"any amount under 26 U.S.C. 6305(a) and support {W}, and",
+            LEGAL,
+        ),
+        ("taxes too", f"{LEVIED}{W} and taxes described in 26 U.S.C. 6402(f).", LEGAL),
+        ("public law", f"{AGREED}{ACT} and Pub. L. 104-193, or", SNAP),
+        ("paragraph", f"any amount under paragraph (b) and support {W}.", LEGAL),
+        ("chapter", f"any amount under chapter VII and support {W}.", LEGAL),
+        (
+            "second Act",
+            f"any amount under section 9(a) of such Act, or under {ACT}.",
+            SNAP,
+        ),
+        (
+            "bracket of the second Act",
+            "the amount determined under section 13(c)(3)(A) of the Social Security "
+            "Act and the Food and Nutrition Act of 2008 [ 7 U.S.C. 2022(c)(3)(A) ].",
+            SNAP,
+        ),
+        (
+            "second defined service",
             "case management services (as defined in section 662(e) of this title) "
             "and services described in section 1396a(z)(2)(F) of this title;",
             LEGAL,
         ),
-        (
-            "a CFR citation in the clause",
-            f"{PROCESS}(as defined in section 662(e) of this title) under 45 CFR 303.100;",
-            LEGAL,
-        ),
-        (
-            "another title",
-            f"{PROCESS}(as defined in section 662(e) of title 21), and",
-            LEGAL,
-        ),
-        (
-            "another Act",
-            f"{PROCESS}(as defined in section 662(e) of this Act), and",
-            LEGAL,
-        ),
-        (
-            "a number that is no footnote",
-            f"{PROCESS}(as defined in section 662(e) 104 of this title), and",
-            LEGAL,
-        ),
-        (
-            "the phrase does not close",
-            f"{PROCESS}(as defined in section 662(e) of this title and by the State), and",
-            LEGAL,
-        ),
-        (
-            "negated definition",
-            f"{PROCESS}(other than as defined in section 662(e) of this title), and",
-            LEGAL,
-        ),
-        (
-            "the definition adds to the term",
-            f"{TERM}section 802 of title 21, and marihuana.",
-            DRUG,
-        ),
-        (
-            "the definition has an exception",
-            f"{TERM}section 802 of title 21, except that alcohol is included.",
-            DRUG,
-        ),
-        (
-            "a rule in front of the term",
-            f"A State may test, and {TERM}section 802 of title 21.",
-            DRUG,
-        ),
-        ("other section", f"{TERM}section 803 of title 21.", DRUG),
-        ("other title", f"{TERM}section 802 of title 20.", DRUG),
-        (
-            "negated meaning",
-            "the term “controlled substance” does not have the meaning given such "
-            "term in section 802 of title 21.",
-            DRUG,
-        ),
     ],
 )
-def test_known_bad_wordings_stay_refused(label, source, reason):
+def test_known_bad_texts_stay_refused(label, source, reason):
     assert not _bound(source, reason), label
+
+
+def test_of_this_title_needs_the_title_of_the_unit():
+    source = f"{LEVIED}{W}, and"
+    assert _bound(source, LEGAL)
+    assert not _bound(source, LEGAL, unit="us/statute/26/24/c")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "the amount " + "under section 1(a) of the " * 2000,
+        "the amount" + " " * 40000,
+        "any amount " + "(as defined in " * 3000,
+        T + " " * 40000 + "x",
+        "the amount under section 1(a) of the " + "Food " * 8000,
+    ],
+)
+def test_long_texts_are_read_fast(source):
+    start = time.perf_counter()
+    assert not _unit_is_one_usc_reference(
+        source, title="7", section="2022", fragments=("c",), unit_title=False
+    )
+    assert time.perf_counter() - start < 5
