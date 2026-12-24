@@ -47,6 +47,10 @@ def test_requires_omitted_outputs(status, count, outputs):
     assert "remove `module.status` and encode the whole unit" in issue
     feedback = evals._format_validation_retry_feedback(issues)
     assert str(issue) in feedback
+    assert (
+        "Encode the whole unit and remove `module.status`. Only for a deferral ground"
+        in " ".join(feedback.split())
+    )
     assert CHECK in feedback
 
 
