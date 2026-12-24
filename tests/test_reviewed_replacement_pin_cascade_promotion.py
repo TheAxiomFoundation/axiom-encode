@@ -1,4 +1,4 @@
-"""The pin cascade through the replacement writer, end to end (switched off).
+"""The pin cascade through the replacement writer, end to end (writer off).
 
 A synthetic tree: the primary ``f``, a pinner ``g`` (depth 1, a v1 owner in
 the jurisdiction layout), a pinner of the pinner ``h`` (depth 2, no owner)

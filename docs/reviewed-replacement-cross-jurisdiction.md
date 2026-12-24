@@ -1038,8 +1038,8 @@ engine (option 2).
 
 ## 14. Remaining work after the program engine is provisioned
 
-Done on this branch, switched off: the validator, the writer, the receipt
-field, the guard's read-set checks, the removal of the resolver, real-tool
+Done: the validator, the receipt field and the guard's read-set checks
+(switched on), the writer (switched off), the removal of the resolver, real-tool
 tests and mutation testing. Remaining:
 
 1. The workflow slice: turn on the program-engine provisioning, select the

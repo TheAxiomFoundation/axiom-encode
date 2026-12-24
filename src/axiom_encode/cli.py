@@ -908,7 +908,7 @@ _MODEL_CODEX_APPLY_PER_FILE_WAIVER_MANIFEST_FIELDS = (
 _REVIEWED_CANDIDATE_PER_FILE_WAIVER_MANIFEST_FIELDS = (
     _REVIEWED_CANDIDATE_MANIFEST_FIELDS - _PER_FILE_WAIVER_FIELD_SWAP[0]
 ) | _PER_FILE_WAIVER_FIELD_SWAP[1]
-# A pin refresh (switched off): the provenance, waiver and signature fields of
+# A pin refresh (no writer makes one yet): the provenance, waiver and signature fields of
 # a promotion, the pinner's applied files, and the replay binding instead of
 # a source attestation and a validation execution (the bytes are derived; the
 # whole-tree validation of the replacement covered them).
@@ -32589,7 +32589,7 @@ def _unreceipted_retirement_current_ownership_issues(
 #   signed re-encode of such a module is admitted (for ``old-layout``, with the
 #   deletion of the stale record), and it stays admitted after it. The three
 #   federal SNAP COLA tables are ``absent`` and need a re-encode or a split
-#   later, and the replacement and pin-refresh lanes are off today.
+#   later, and the writer of the replacement and pin-refresh lanes is off.
 #
 # To lock every first owner state, add the two other kinds here.
 RETIRED_SOURCE_METADATA_LOCKED_FIRST_OWNER_KINDS = frozenset(

@@ -1,4 +1,4 @@
-"""The publication of a signed pin cascade (switched off on main).
+"""The publication of a signed pin cascade (the writer is off on main).
 
 What a hosted run may stage, commit and package for a replacement whose
 receipt has a ``pin_cascade``: exactly the owner manifests the receipt names,

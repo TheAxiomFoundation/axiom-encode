@@ -48,15 +48,17 @@ repository setting. The steps of a turn-on pull request:
    change"). No other behavior changes.
    The lists come from a scan for tests that pin a shipped value
    (2026-12-19). In the readiness file, a flip of any one switch fails exactly
-   the two tests that read `SHIPPED`, and they pass after the `SHIPPED`
+   the tests that read `SHIPPED`, and they pass after the `SHIPPED`
    change (measured for each switch). The full test run of the turn-on PR is
    the final check: a test it shows that depends on the shipped value is a
    finding of that PR.
 2. Run the full review cycle (PR discipline in `CLAUDE.md`).
 3. Merge, then the automatic version bump.
 4. Where the switch changes what the rulespec-us guard reads (switches 1, 2
-   and 4), move the encoder pin of rulespec-us (`.axiom/workflow-toolchain.toml`)
-   to that version. A pin move invalidates signed manifests that are not yet
+   and 4), move both encoder pins of rulespec-us
+   (`.axiom/workflow-toolchain.toml`: `axiom_encode_ref` for the guard, and the
+   held verifier, `encoder_verifier_hold`) to that version. A pin that stays
+   behind keeps a reader on the old encoder, which refuses the new fields. A pin move invalidates signed manifests that are not yet
    landed, so it goes in its own window.
 
 `tests/test_reviewed_replacement_activation.py` is the readiness proof. Each
@@ -216,6 +218,13 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
   when a cascade is to land, and switch 4 when a pinner of it has an owner that
   is not generated, because its guard reads the same constants).
+  - **Signing-lane files.** Decide in the same pull request whether the other
+    modules that decide a replacement run also become
+    `version_provenance.SIGNING_LANE_FILES`: `auto_promotion_gate.py` (it holds
+    the enrolled review publishers), `candidate_review_status.py`,
+    `reviewed_replacement_review.py`, `reviewed_replacement_universe.py` and
+    `runtime_attestation.py`. Without that, the older versioned commit can sign
+    a replacement for up to 5 merges or 4 hours after a publisher was removed.
   - **Reviewer trust is still live and required** (checked again at turn-on):
     the writer enforces the `axiom/candidate-review` status of switch 1 (it
     rechecks the status list right before it signs and compares the digest
@@ -236,7 +245,10 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   `test_shipped_switches_refuse_a_valid_split`;
   `tests/test_reviewed_replacement_split_value.py`
   `test_shipped_switches_refuse_a_valid_plan` (these two stay true while the
-  split switch is off; change only their admission line).
+  split switch is off; change only their admission line);
+  `tests/test_reviewed_replacement_hosted.py` `test_the_shipped_lane_is_off`;
+  `tests/test_reviewed_replacement_pin_cascade.py`
+  `test_the_switch_is_on_and_pinned` (its admission line).
 
 ### 6. `REPLACEMENT_SPLIT_ENABLED`
 

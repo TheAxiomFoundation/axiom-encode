@@ -59,8 +59,9 @@ from .checks import ValidationIssue, declare_check
 #
 # A constant on encoder main, read at call time: no environment variable, CLI
 # flag, dispatch input or repository setting turns it. Turning it on is a
-# reviewed change of this line, and it has effect only while the three
-# switches of the replacement lane are also exactly ``True``.
+# reviewed change of this line. The readers of a signed pin refresh run with
+# this switch and the receipt switch (``readers_enabled``); everything that
+# makes one needs all three switches of the replacement lane too (``enabled``).
 PIN_CASCADE_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
 

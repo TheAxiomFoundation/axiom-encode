@@ -1,4 +1,4 @@
-"""The proof-pin cascade of a reviewed replacement (switched off on main).
+"""The proof-pin cascade of a reviewed replacement (readers on, writer off).
 
 Synthetic trees only: a primary table module, a pinner at depth 1, a pinner
 of the pinner at depth 2 and a module that holds a pre-existing stale pin.

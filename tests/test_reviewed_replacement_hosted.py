@@ -3,8 +3,8 @@
 The dispatch key, the run binding, the trusted runtime attestation members,
 the provisioner and the workflow wiring of ``promote-reviewed-candidate
 --replace``. Every test that needs the lane on replaces the two switch
-constants inside the test; the shipped values stay ``False`` and a test here
-proves that each entry point refuses while they are.
+constants inside the test; the shipped admission switch stays ``False`` and a
+test here proves that each entry point refuses while it is.
 """
 
 from __future__ import annotations
