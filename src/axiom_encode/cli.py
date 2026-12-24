@@ -227,6 +227,7 @@ from .engine_binding import (
     resolve_pinned_engine_binary,
 )
 from .failure_classes import PRE_ENCODE_BLOCKED_STATUS, failure_class_payload
+from .generalist_review_chunks import REVIEW_INCOMPLETE
 from .generalist_review_record import (
     CHECK_REVIEW_CONTENT,
     EMPTY_DEFERRED_COMPANION_TEST,
@@ -3810,8 +3811,10 @@ def main():
     manifest_census_parser = subparsers.add_parser(
         "manifest-census",
         help=(
-            "Report model-generated vs unmanifested coverage "
-            "for a rulespec repo's rule-bearing files (provenance drift stat)"
+            "Report how many of a rulespec repo's rule-bearing files have a "
+            "verified encoder-lane owner manifest for their current bytes: a "
+            "model run, reviewed promotion, reviewed repair or legacy migration. "
+            "A file with only another verified owner counts as unmanifested"
         ),
     )
     manifest_census_parser.add_argument(
@@ -3840,7 +3843,8 @@ def main():
         "--badge",
         action="store_true",
         help=(
-            "Emit a Shields endpoint badge JSON (encoder-generated share) "
+            "Emit a Shields endpoint badge JSON (share with an encoder-lane "
+            "owner: all four owner kinds, not only model runs) "
             "instead of the full census"
         ),
     )
@@ -9960,8 +9964,9 @@ def cmd_oracle_coverage(args):
     # Adopt it on whole-repo gates of repos known to carry content. It does NOT
     # help changed-file gates on established repos: there, whole-repo
     # total_outputs stays nonzero even when the changed-file filter matches
-    # nothing — that gate must reject an empty post-filter item set instead
-    # (tracked follow-up; see PR #1148 discussion).
+    # nothing. That gate must find the changed modules through this report's
+    # `root` and fail one whose executable outputs match no item, as
+    # TheAxiomFoundation/.github#115 and ci_parity._classifier_gate do.
     #
     # The decision keys off executable outputs ONLY. Program surfaces are the
     # fixed global PolicyEngine variable manifest — independent of --root — so
@@ -13360,9 +13365,13 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         or record.get("pr") != selector.pr
     ):
         raise ValueError("reviewed replacement admission does not match this operation")
-    # The record must be what a live re-verification admits now.
-    if replacement_admission.verify_replacement_candidate(selector) != record:
-        raise ValueError("reviewed replacement admission is no longer current")
+    # The record must be what a live re-verification admits now. Live: the
+    # PR and the main and branch refs; the objects named by id come from
+    # this checkout of the exact head (reviewed_replacement_admission,
+    # "Writer re-verification").
+    replacement_admission.reverify_replacement_candidate(
+        selector, record, checkout=repo_path
+    )
     generator = live["generator"]
     behavior_record = live["behavior_change_record"]
     if behavior_record is not None and not isinstance(behavior_record, dict):
@@ -13990,13 +13999,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     )
                 )
                 # Validation may take time: the PR must still be what was admitted.
-                if (
-                    replacement_admission.verify_replacement_candidate(selector)
-                    != record
-                ):
-                    raise ValueError(
-                        "reviewed replacement admission is no longer current"
-                    )
+                replacement_admission.reverify_replacement_candidate(
+                    selector, record, checkout=repo_path
+                )
                 # And the run authorization: the run still in progress with the
                 # same dispatcher, main still the base, the same review
                 # decision. A dismissed approval or a moved main refuses here.
@@ -16380,11 +16385,21 @@ def _manifest_census(
     expected_encoder_checkout: Path | None = None,
     local_corpus_release: LocalCorpusRelease | None = None,
 ) -> dict[str, object]:
-    """Compute model-generated and unmanifested rule-file counts.
+    """Count rule files by the kind of verified manifest that owns their bytes.
 
-    A file is ``encoder`` when a signature-valid manifest with a genuine
-    encoder backend (codex/openai/claude) records its current sha256;
-    otherwise it is ``unmanifested``. Legacy and unknown manifest backends are
+    A file is ``encoder`` when a verified manifest of one of ``_OWNER_KINDS``
+    records its current sha256; otherwise it is ``unmanifested``. That word
+    includes a file whose verified owner is of no such kind, for example a
+    pin refresh or a metadata migration of a legacy owner:
+    ``unmanifested_with_other_owner`` counts those files.
+    ``owner_kinds`` splits ``encoder``: ``model_run`` (the manifest or the one
+    that it carries records a codex/openai/claude backend),
+    ``reviewed_promotion``, ``reviewed_repair``, ``legacy_migration`` and
+    ``conflicting`` (owners of different kinds record the same bytes).
+    ``encoder_pct`` is therefore not the share that a model generated;
+    ``model_run_pct`` is the share with only a model run recorded: a file with
+    a model run and an owner of another kind is ``conflicting``. Legacy and
+    unknown manifest backends are
     invalid under the v5 hard cut and never receive a compatibility census
     category. Companion ``.test.yaml`` files are counted alongside their main
     rule file.
@@ -16429,33 +16444,51 @@ def _manifest_census(
             expected_encoder_identity=expected_encoder_identity,
             path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
         )
-    encoder = unmanifested = 0
+    unmanifested = unmanifested_with_other_owner = 0
+    owner_kinds = dict.fromkeys((*_OWNER_KINDS, _OWNER_CONFLICTING), 0)
     unmanifested_paths: list[str] = []
     for path in protected:
         current = repo_path / path
         expected_hashes = entries.get(path)
-        covered = bool(
+        kinds: set[str | None] = set()
+        if (
             expected_hashes
             and current.exists()
             and APPLIED_ENCODING_DELETED_MARKER not in expected_hashes
-            and _sha256_file(current) in expected_hashes
-        )
-        if covered and any(
-            record["is_generated"] is True for record in coverage.get(path, [])
         ):
-            encoder += 1
+            # Credit the records of the current bytes only: another manifest
+            # of the same path can hold the hash of older bytes.
+            current_sha256 = _sha256_file(current)
+            kinds = {
+                record["owner_kind"]
+                for record in coverage.get(path, [])
+                if record["sha256"] == current_sha256
+            }
+        if kinds - {None}:
+            # Owners of different kinds, an owner of no kind included, credit
+            # none of them.
+            kind = kinds.pop() if len(kinds) == 1 else _OWNER_CONFLICTING
+            owner_kinds[kind] += 1
         else:
             unmanifested += 1
+            unmanifested_with_other_owner += bool(kinds)
             unmanifested_paths.append(path)
     total = len(protected)
+    encoder = sum(owner_kinds.values())
     encoder_pct = round(100.0 * encoder / total, 1) if total else 0.0
+    model_run_pct = (
+        round(100.0 * owner_kinds[_OWNER_MODEL_RUN] / total, 1) if total else 0.0
+    )
     return {
         "repo": _repo_census_label(repo_path),
         "roots": list(roots),
         "total": total,
         "encoder": encoder,
         "unmanifested": unmanifested,
+        "unmanifested_with_other_owner": unmanifested_with_other_owner,
         "encoder_pct": encoder_pct,
+        "owner_kinds": owner_kinds,
+        "model_run_pct": model_run_pct,
         "unmanifested_paths": unmanifested_paths,
     }
 
@@ -16465,7 +16498,11 @@ def _repo_census_label(repo_path: Path) -> str:
 
 
 def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
-    """Render a Shields endpoint badge JSON for the encoder-generated share."""
+    """Render a Shields endpoint badge JSON for the share with an encoder-lane owner.
+
+    The share counts all four owner kinds, not only model runs. It leaves out
+    files with only another verified owner.
+    """
     pct = census.get("encoder_pct", 0.0)
     total = census.get("total", 0)
     if not total:
@@ -16478,7 +16515,7 @@ def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
         color = "orange"
     return {
         "schemaVersion": 1,
-        "label": "encoder-generated",
+        "label": "encoder-lane owners",
         "message": f"{pct}% ({census.get('encoder', 0)}/{total})",
         "color": color,
     }
@@ -17090,7 +17127,7 @@ def cmd_checks(args):
 
 
 def cmd_manifest_census(args):
-    """Report model-generated / unmanifested coverage."""
+    """Report owned and unmanifested rule files by owner kind."""
     repo_path = _resolve_canonical_rulespec_checkout(
         args.repo,
         label="RuleSpec checkout",
@@ -17117,9 +17154,18 @@ def cmd_manifest_census(args):
         output = json.dumps(census, indent=2, sort_keys=True) + "\n"
     else:
         output = (
-            f"{census['repo']}: {census['encoder_pct']}% encoder-generated "
+            f"{census['repo']}: {census['encoder_pct']}% encoder-lane owners "
             f"({census['encoder']}/{census['total']}); "
-            f"unmanifested={census['unmanifested']}\n"
+            f"unmanifested={census['unmanifested']} "
+            f"({census['unmanifested_with_other_owner']} with another verified "
+            "owner)\n"
+            f"only a model run recorded: {census['model_run_pct']}% "
+            f"({census['owner_kinds'][_OWNER_MODEL_RUN]}/{census['total']})\n"
+            + "".join(
+                f"{kind.replace('_', ' ')}: {census['owner_kinds'][kind]}\n"
+                for kind in census["owner_kinds"]
+                if kind != _OWNER_MODEL_RUN
+            )
         )
     out_path = getattr(args, "out", None)
     if out_path is not None:
@@ -36104,11 +36150,44 @@ def _normalized_manifest_backend(payload: dict) -> str:
     return str(payload.get("backend") or "").strip().lower()
 
 
-def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> bool:
+def _applied_manifest_counts_as_generated(payload: dict) -> bool:
     """Classify only payloads admitted by the v5 verifier, preserving lineage."""
 
+    return _applied_manifest_owner_kind(payload) is not None
+
+
+# How the owner manifest of a file says its bytes were made. Only a model run
+# records a backend; the other lanes sign reviewed or migrated bytes.
+_OWNER_MODEL_RUN = "model_run"
+_OWNER_REVIEWED_PROMOTION = "reviewed_promotion"
+_OWNER_REVIEWED_REPAIR = "reviewed_repair"
+_OWNER_LEGACY_MIGRATION = "legacy_migration"
+_OWNER_KINDS = (
+    _OWNER_REVIEWED_REPAIR,
+    _OWNER_REVIEWED_PROMOTION,
+    _OWNER_LEGACY_MIGRATION,
+    _OWNER_MODEL_RUN,
+)
+# Not a kind of one manifest: the census counts a file here when its matching
+# owners are of different kinds.
+_OWNER_CONFLICTING = "conflicting"
+_OWNER_KIND_BY_TOOL = {
+    APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL: _OWNER_LEGACY_MIGRATION,
+    APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL: _OWNER_REVIEWED_PROMOTION,
+    APPLIED_ENCODING_REVIEWED_REPAIR_TOOL: _OWNER_REVIEWED_REPAIR,
+}
+
+
+def _applied_manifest_owner_kind(payload: dict, *, depth: int = 0) -> str | None:
+    """The owner kind of a verified manifest, or None for a non-generator owner.
+
+    A path migration, a legacy replacement and a retired-source-metadata
+    migration have the kind of the manifest that they carry. So does a retained
+    legacy successor; it is a legacy migration if that manifest has no kind.
+    """
+
     if depth >= 32:
-        return False
+        return None
     tool = payload.get("tool")
     if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL or _PIN_REFRESH_FIELD_NAME in payload:
         # A pin refresh is its own owner kind, never a generator owner: it
@@ -36116,9 +36195,19 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
         # retired-source-metadata and path migrations, the census) refuse
         # it; the protected-content gate reads it through
         # ``_pin_refresh_owner_satisfies_provenance``.
-        return False
+        return None
+    if tool == APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
+        retained = payload.get("retained_successor_manifest")
+        kind = (
+            _applied_manifest_owner_kind(retained, depth=depth + 1)
+            if isinstance(retained, dict)
+            else None
+        )
+        return kind or _OWNER_LEGACY_MIGRATION
+    if isinstance(tool, str) and tool in _OWNER_KIND_BY_TOOL:
+        return _OWNER_KIND_BY_TOOL[tool]
     if _normalized_manifest_backend(payload) in APPLIED_ENCODING_GENERATED_BACKENDS:
-        return True
+        return _OWNER_MODEL_RUN
     for expected_tool, field in (
         (APPLIED_ENCODING_PATH_MIGRATION_TOOL, "migrated_manifest"),
         (APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL, "replacement_manifest"),
@@ -36131,17 +36220,12 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
                     # A legacy or absent prior owner (v3 plans) is recorded
                     # lineage, never generator ownership: a v1 payload is not
                     # v5-verified, whatever backend it names.
-                    return False
+                    return None
                 prior = prior.get("manifest")
-            return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
-                prior, depth=depth + 1
-            )
-    return tool in {
-        APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
-        APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
-        APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
-        APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
-    }
+            if not isinstance(prior, dict):
+                return None
+            return _applied_manifest_owner_kind(prior, depth=depth + 1)
+    return None
 
 
 def _manifest_coverage_by_file(
@@ -36163,8 +36247,9 @@ def _manifest_coverage_by_file(
     """Map each non-deleted covered file to a list of covering-manifest records.
 
     Each record is ``{"manifest": label, "backend": normalized_backend,
-    "is_generated": bool}`` where ``is_generated`` means the file is owned by
-    either a recognized encoder or an authenticated exact legacy migration.
+    "is_generated": bool, "owner_kind": kind or None, "sha256": recorded}``
+    where ``is_generated`` means the file has one of ``_OWNER_KINDS``: a model
+    run, a reviewed promotion, a reviewed repair or a legacy migration.
     Payloads come only from the canonical v5 verifier.
     """
     if expected_encoder_identity is None:
@@ -36197,7 +36282,8 @@ def _manifest_coverage_by_file(
         if issues or payload is None or root_prefix is None:
             continue
         backend = _normalized_manifest_backend(payload)
-        is_generated = _applied_manifest_counts_as_generated(payload)
+        owner_kind = _applied_manifest_owner_kind(payload)
+        is_generated = owner_kind is not None
         refresh = payload.get(_PIN_REFRESH_FIELD_NAME)
         pin_refresh_prior = (
             refresh.get("prior_owner_class")
@@ -36229,6 +36315,8 @@ def _manifest_coverage_by_file(
                     "manifest": Path(manifest_path).as_posix(),
                     "backend": backend,
                     "is_generated": is_generated,
+                    "owner_kind": owner_kind,
+                    "sha256": item.get("sha256"),
                     "pin_refresh_prior": pin_refresh_prior,
                     "metadata_migration_prior_kind": metadata_migration_prior_kind,
                 }
@@ -80454,7 +80542,9 @@ def _print_eval_metrics(result) -> None:
     elif _generalist_reviewer_failed_without_score(result.metrics):
         reviewer_issues = list(result.metrics.generalist_review_issues or [])
         detail = reviewer_issues[0] if reviewer_issues else "no score returned"
-        print(f"  generalist_review=error {detail[:300]}")
+        # The calls could not show the whole candidate, so none was made.
+        state = "incomplete" if detail.startswith(f"{REVIEW_INCOMPLETE}: ") else "error"
+        print(f"  generalist_review={state} {detail[:300]}")
         print(
             "WARNING: the generalist reviewer did not produce a review; "
             "this candidate was not reviewed.",

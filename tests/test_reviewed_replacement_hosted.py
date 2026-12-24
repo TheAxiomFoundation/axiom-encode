@@ -712,12 +712,12 @@ def test_the_status_reads_are_in_the_read_budget():
     assert run_binding.STATUS_READS == 1
     assert run_binding.reads_after_preflight() == (
         (4 + run_binding.CANDIDATE_READS + 1)
-        + 2 * run_binding.CANDIDATE_READS
+        + 2 * run_binding.CANDIDATE_REREADS
         + (4 + 1)
         + (4 + 1)
         + 1
     )
-    assert run_binding.reads_after_preflight() == 64
+    assert run_binding.reads_after_preflight() == 39
 
 
 # --- The attestation members --------------------------------------------------

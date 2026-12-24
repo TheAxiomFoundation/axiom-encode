@@ -234,7 +234,8 @@ def review_calls(
 ) -> list[dict[str, object]]:
     """The calls of one review, in order, as a record keeps them.
 
-    A chunked review reports its calls itself (``details["review_calls"]``).
+    A chunked review reports its calls itself (``details["review_calls"]``),
+    and an incomplete review reports there that it made none.
     A review of one call reports none; its single call is the review.
     ``prompt_sha256`` is the digest of the exact prompt of the call, so of
     everything that call was shown.
@@ -254,7 +255,7 @@ def review_calls(
         return float(value) if math.isfinite(value) else None
 
     reported = details.get("review_calls") if isinstance(details, Mapping) else None
-    if isinstance(reported, list) and reported:
+    if isinstance(reported, list):
         return [
             {
                 "index": call.get("index"),
