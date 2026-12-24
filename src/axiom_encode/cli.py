@@ -3809,8 +3809,9 @@ def main():
         "manifest-census",
         help=(
             "Report how many of a rulespec repo's rule-bearing files have a "
-            "verified owner manifest for their current bytes, split into model "
-            "runs, reviewed promotions, reviewed repairs and legacy migrations"
+            "verified encoder-lane owner manifest for their current bytes: a "
+            "model run, reviewed promotion, reviewed repair or legacy migration. "
+            "A file with only another verified owner counts as unmanifested"
         ),
     )
     manifest_census_parser.add_argument(
@@ -3839,8 +3840,8 @@ def main():
         "--badge",
         action="store_true",
         help=(
-            "Emit a Shields endpoint badge JSON (signed-provenance share: all "
-            "owner kinds, not only model runs) "
+            "Emit a Shields endpoint badge JSON (share with an encoder-lane "
+            "owner: all four owner kinds, not only model runs) "
             "instead of the full census"
         ),
     )
@@ -16235,10 +16236,14 @@ def _manifest_census(
     """Count rule files by the kind of verified manifest that owns their bytes.
 
     A file is ``encoder`` when a verified manifest of one of ``_OWNER_KINDS``
-    records its current sha256; otherwise it is ``unmanifested``.
+    records its current sha256; otherwise it is ``unmanifested``. That word
+    includes a file whose verified owner is of no such kind, for example a
+    pin refresh or a metadata migration of a legacy owner:
+    ``unmanifested_with_other_owner`` counts those files.
     ``owner_kinds`` splits ``encoder``: ``model_run`` (the manifest or the one
     that it carries records a codex/openai/claude backend),
-    ``reviewed_promotion``, ``reviewed_repair`` and ``legacy_migration``.
+    ``reviewed_promotion``, ``reviewed_repair``, ``legacy_migration`` and
+    ``conflicting`` (owners of different kinds record the same bytes).
     ``encoder_pct`` is therefore not the share that a model generated;
     ``model_run_pct`` is the share with a recorded model run. Legacy and unknown manifest backends are
     invalid under the v5 hard cut and never receive a compatibility census
@@ -16285,13 +16290,13 @@ def _manifest_census(
             expected_encoder_identity=expected_encoder_identity,
             path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
         )
-    unmanifested = 0
-    owner_kinds = dict.fromkeys(_OWNER_KINDS, 0)
+    unmanifested = unmanifested_with_other_owner = 0
+    owner_kinds = dict.fromkeys((*_OWNER_KINDS, _OWNER_CONFLICTING), 0)
     unmanifested_paths: list[str] = []
     for path in protected:
         current = repo_path / path
         expected_hashes = entries.get(path)
-        kinds: set[object] = set()
+        kinds: set[str | None] = set()
         if (
             expected_hashes
             and current.exists()
@@ -16305,11 +16310,14 @@ def _manifest_census(
                 for record in coverage.get(path, [])
                 if record["sha256"] == current_sha256
             }
-        kind = next((kind for kind in _OWNER_KINDS if kind in kinds), None)
-        if kind is not None:
+        if kinds - {None}:
+            # Owners of different kinds, an owner of no kind included, credit
+            # none of them.
+            kind = kinds.pop() if len(kinds) == 1 else _OWNER_CONFLICTING
             owner_kinds[kind] += 1
         else:
             unmanifested += 1
+            unmanifested_with_other_owner += bool(kinds)
             unmanifested_paths.append(path)
     total = len(protected)
     encoder = sum(owner_kinds.values())
@@ -16323,6 +16331,7 @@ def _manifest_census(
         "total": total,
         "encoder": encoder,
         "unmanifested": unmanifested,
+        "unmanifested_with_other_owner": unmanifested_with_other_owner,
         "encoder_pct": encoder_pct,
         "owner_kinds": owner_kinds,
         "model_run_pct": model_run_pct,
@@ -16335,9 +16344,10 @@ def _repo_census_label(repo_path: Path) -> str:
 
 
 def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
-    """Render a Shields endpoint badge JSON for the signed-provenance share.
+    """Render a Shields endpoint badge JSON for the share with an encoder-lane owner.
 
-    The share counts every owner kind, not only model runs.
+    The share counts all four owner kinds, not only model runs. It leaves out
+    files with another verified owner.
     """
     pct = census.get("encoder_pct", 0.0)
     total = census.get("total", 0)
@@ -16351,7 +16361,7 @@ def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
         color = "orange"
     return {
         "schemaVersion": 1,
-        "label": "signed provenance",
+        "label": "encoder-lane owners",
         "message": f"{pct}% ({census.get('encoder', 0)}/{total})",
         "color": color,
     }
@@ -16983,14 +16993,16 @@ def cmd_manifest_census(args):
         output = json.dumps(census, indent=2, sort_keys=True) + "\n"
     else:
         output = (
-            f"{census['repo']}: {census['encoder_pct']}% signed provenance "
+            f"{census['repo']}: {census['encoder_pct']}% encoder-lane owners "
             f"({census['encoder']}/{census['total']}); "
-            f"unmanifested={census['unmanifested']}\n"
+            f"unmanifested={census['unmanifested']} "
+            f"({census['unmanifested_with_other_owner']} with another verified "
+            "owner)\n"
             f"model run recorded: {census['model_run_pct']}% "
             f"({census['owner_kinds'][_OWNER_MODEL_RUN]}/{census['total']})\n"
             + "".join(
                 f"{kind.replace('_', ' ')}: {census['owner_kinds'][kind]}\n"
-                for kind in _OWNER_KINDS
+                for kind in census["owner_kinds"]
                 if kind != _OWNER_MODEL_RUN
             )
         )
@@ -35989,14 +36001,15 @@ _OWNER_MODEL_RUN = "model_run"
 _OWNER_REVIEWED_PROMOTION = "reviewed_promotion"
 _OWNER_REVIEWED_REPAIR = "reviewed_repair"
 _OWNER_LEGACY_MIGRATION = "legacy_migration"
-# In the order that decides a file with several matching owners: the model run
-# is last, so that a file is never credited to a model on a doubtful record.
 _OWNER_KINDS = (
     _OWNER_REVIEWED_REPAIR,
     _OWNER_REVIEWED_PROMOTION,
     _OWNER_LEGACY_MIGRATION,
     _OWNER_MODEL_RUN,
 )
+# Not a kind of one manifest: the census counts a file here when its matching
+# owners are of different kinds.
+_OWNER_CONFLICTING = "conflicting"
 _OWNER_KIND_BY_TOOL = {
     APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL: _OWNER_LEGACY_MIGRATION,
     APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL: _OWNER_REVIEWED_PROMOTION,
@@ -36108,8 +36121,8 @@ def _manifest_coverage_by_file(
         if issues or payload is None or root_prefix is None:
             continue
         backend = _normalized_manifest_backend(payload)
-        is_generated = _applied_manifest_counts_as_generated(payload)
         owner_kind = _applied_manifest_owner_kind(payload)
+        is_generated = owner_kind is not None
         refresh = payload.get(_PIN_REFRESH_FIELD_NAME)
         pin_refresh_prior = (
             refresh.get("prior_owner_class")
