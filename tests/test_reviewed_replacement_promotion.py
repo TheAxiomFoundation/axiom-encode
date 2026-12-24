@@ -978,7 +978,14 @@ def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
     real_review = run._review
 
     def stale(
-        relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
     ):
         return real_review(
             relative_path,
@@ -989,6 +996,7 @@ def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
             source_text=source_text,
             cwd=cwd,
             advisory_context=advisory_context,
+            surrounding_context=surrounding_context,
         )
 
     run._review = stale
