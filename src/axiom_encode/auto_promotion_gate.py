@@ -51,12 +51,12 @@ REVIEW_DESCRIPTION_PREFIX: Final = "records-sha256:"
 # The oldest encoder version whose review is accepted. Raise it in a reviewed
 # change whenever the reviewer (prompt, source text given to it, verdict
 # rule) changes in a way that makes earlier reviews unequal to present ones.
-REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2435"
+REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2436"
 
 # The most units of one automatic promotion. Not above the limit of one
 # signing run (``reviewed_pr_admission.MAX_PROMOTION_UNITS``); a test pins
-# that relation. Five while the signing run reads GitHub anonymously: it
-# needs ``35 + 4k`` of 60 requests an hour, plus the status pages.
+# that relation. One below that limit, to keep room in the anonymous request
+# budget of the run (docs/reviewed-pr-promotion.md) for the status pages.
 MAX_AUTO_UNITS: Final[int] = 5
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")

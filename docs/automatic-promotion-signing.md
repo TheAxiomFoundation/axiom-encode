@@ -46,7 +46,7 @@ Earlier work that this plan builds on, and does not repeat:
 | #2237, #2286, #2287, merge guard runner | open, answered on 2026-11-23, not reviewed again | Condition 2. |
 | #2238, #2269, #2289, #2309, v6 writer | parked on 2026-11-24 | Not needed. |
 | #2360, candidate on an older `main` base | draft, off | Removes the one-candidate-for-each-`main`-head limit. |
-| #2508, #2509, #2520, #2521 | open | Condition 3 and the zero-rule rule. |
+| #2508, #2509, #2520, #2521 | merged on 2026-12-11 | Condition 3 and the zero-rule rule. |
 
 ## The three conditions
 
@@ -160,7 +160,7 @@ wrote on the machine that encoded it. Writers that change a companion file:
 | apply | expected value := engine output (three repairs), typed input default | rewrites | removed by #2520 |
 | overlay loop | zero-branch append, splits, input fills, removal of assertions in dependents' tests | new and changed cases | stay on apply lanes; refused in promotion |
 
-Must be merged before activation: **#2508** (no new cases with default
+Merged, and needed before activation: **#2508** (no new cases with default
 expected values in a candidate) and **#2509** (the run result names every
 repair). Should follow: remove the oracle-hint completion, which sets an
 expected value from the rule under test. Not needed for automatic promotion:
@@ -169,7 +169,8 @@ the subject of #2520 and its follow-up.
 
 Limit: the gate cannot tell from bytes who wrote a test case. The trusted
 review reads the companion file, and the encoder version floor refuses a
-candidate reviewed before #2508.
+candidate reviewed before #2508: 0.2.2436 is the first version that contains
+it.
 
 ## Design
 
@@ -251,11 +252,12 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 
 ### Rate and cost
 
-- A signing run reads GitHub anonymously: `35 + 4k` of 60 requests an hour for
-  one address; the status read adds one page in the normal case. The reader
+- Since #2392 the preflight and the record reader of a signing run use the job
+  token, and `24 + 2k` anonymous reads remain, of 60 requests an hour for one
+  address (`docs/reviewed-pr-promotion.md`). Without the token it is
+  `35 + 4k`. The status read adds one page in the normal case; the reader
   stops at a fixed number of pages and refuses beyond it. The automatic lane
-  keeps `k` at most 5 (`MAX_AUTO_UNITS`) until authenticated reads exist
-  (#2369, #2392). The facts that the signing run adds for the `harness`
+  keeps `k` at most 5 (`MAX_AUTO_UNITS`). The facts that the signing run adds for the `harness`
   basis are not in this count: the RuleSpec merge queue is read through the
   GraphQL API, which needs a token, and the earlier automatic runs of the
   head through the Actions API of the encoder repository. Pull request 3
@@ -314,8 +316,8 @@ request does them.
 3. Revoke the unused RuleSpec repository secrets (the bulk token first).
 4. Decide R2 or R1. For R2, name the review publisher; the enrolment is a
    reviewed change of `TRUSTED_REVIEW_PUBLISHERS`.
-5. Merge #2508 and #2509, then pull requests 1 to 4, then a version bump.
-   Raise `REVIEW_MIN_ENCODER_VERSION` to the version that contains #2508.
+5. Merge pull requests 1 to 4, then a version bump. Decide whether reviewer
+   changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the
    signing key and a token that can open the lane pull request.
 7. Canaries on the hosted runner, switch still off for everything else:
