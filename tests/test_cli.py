@@ -48148,6 +48148,7 @@ class TestGuardGenerated:
             unverified.format("other"),
             missing.format("us/policies/plain.yaml"),
         ]
+        assert row_3[1].check == "guard:owner/unverified"
         assert set(row_4) - set(row_3) == {missing.format(hand)}
         assert set(row_3) <= set(row_4)
 

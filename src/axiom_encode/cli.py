@@ -567,6 +567,7 @@ from .owner_checks import (
 )
 from .owner_checks import (
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+    UNVERIFIED_OWNER_CHECK,
 )
 from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
@@ -31607,8 +31608,11 @@ def _guard_generated_change_issues(
                 # the same at the base and at the head. It starts with the
                 # manifest, as each issue that a re-pin allowance can name.
                 issues.append(
-                    f"{unverified_owners[path]} could not be verified, so {path} "
-                    "has no verified manifest"
+                    ValidationIssue(
+                        f"{unverified_owners[path]} could not be verified, so {path} "
+                        "has no verified manifest",
+                        check=UNVERIFIED_OWNER_CHECK,
+                    )
                 )
             elif all_files:
                 issues.append(
