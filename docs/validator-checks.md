@@ -507,6 +507,49 @@ versions), in this order (`start_basis`):
   the month of March 2026`, `(03/2026)`). A date derived from a printed one
   (the day after it, also the day after the end of a printed period, or the
   first day of a printed year or fiscal year) is not printed.
+  In a statute or regulation (not in `legislation`, `rulemaking` or the tariff
+  schedule, `us/statute/hts`) the words around the date must also make it a
+  start (`printed_date_role`), in the unit text and in an outside text. The
+  forms are closed. Directly before the date stands `effective`, `eff.`,
+  `operative`, `beginning`, `commencing`, `starting`, `takes effect`, `into
+  force`, `with effect from` or `this section applies on and after`; or `for` and a period
+  and `on or after` (`for months on or after`); or, with its capital at the start
+  of the text or of a sentence, `On or after`, `As of` or `From`, also behind an
+  exception without an inner comma (`Except as provided in subsection (3), on and
+  after`); or a change of an amount (`increased to $1,600 on`); or an event that
+  the rule is about and `on or after` (`purchased`, `occurring`, `medical
+  assistance`, a `return`, `claim` or `application` that is `filed`), when the clause has no `who`, `whom` or `whose`; or `on` with `and on each October 1 thereafter`
+  behind the date. Or the text prints
+  the date and also says `beginning after` the day before it. A version that
+  follows an earlier version of the same rule may also start on the day that ends
+  that one (`before January 1, 2026`, `prior to`, `until`, without `who` in the
+  clause): a credit for the years before 2026 is 0 from then on. These take the basis
+  away: the end of a rule (`repeal`, `expire`, `terminate`, `sunset`, `cease`,
+  `discontinue`, `suspend`, `void`, `eliminate`, `abolish`, `inoperative`, `no
+  longer`, `shall not apply`, `not be allowed`) in the clause
+  before the date or in the next 120 characters of its sentence; `before`,
+  `until`, `end`, `not`, `no` or `unless` after the last comma before the date;
+  and `example` in the 400 characters before it. `subsection (1) does not apply to`
+  behind the date starts an exception and is no end, and `at` or `as of the end of
+  the` fiscal year is none. So `lawfully residing in the
+  United States on August 22, 1996`, `until January 1, 2005`, `by September 30,
+  2006` and `convictions after August 22, 1996` are no start. Known costs, right
+  starts that are refused: an event in other words (`sales made on or after`, `bonds issued
+  on or after`: fresh readers found days there that start nothing), a day that
+  opens a sentence (`On June 30, 2011, the treasurer shall deduct`),
+  `tax years ending on or after December 31, 1987` (a yearly rule that starts on that
+  day misses the tax year 1987), the day after an event day (`placed in service after
+  December 31, 2021`), a change day behind a bare `on` inside a sentence, `shall be in effect on`, `retroactive to`, a period without a start word
+  (`for the period May 1, 1983, through July 31, 1984`), `from`, `as of` or `on and
+  after` inside a sentence, in a list item or behind a heading, an exception with
+  an inner comma, an amount without a change verb, a rule whose own text ends
+  something (`Effective October 1, 2025, the agency must terminate benefits`), an administrative history such
+  as `(7-1-24)` and a register citation. Known limits: a form does not prove which
+  rule of the unit it dates; `the State plan effective July 16, 1996` and a period
+  or an amount that belongs to a person also pass; `On and after January 1, 2027,
+  no credit is allowed` passes, because it can be the start of the new rule; `effective` in a history note dates one
+  amendment of the text. A date that is no start still says that the unit is not
+  silent, so it bars the snapshot.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
@@ -770,7 +813,8 @@ Known limits of the rule:
   rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
   shows that its rules began on the issue date. 2,781 corpus rows carry the
   stamp.
-- A printed date is accepted without a check of its role. The EncodeBench
+- Outside a statute or regulation, and in the tariff schedule, a printed date is
+  accepted without a check of its role. The EncodeBench
   window has two known wrong passes: the date of an example person
   (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
   as its start (`us/manual/ssa/poms/si/01130.680/block-3`). The class is

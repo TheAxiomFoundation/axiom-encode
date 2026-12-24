@@ -1156,7 +1156,7 @@ def test_a_dateless_row_heading_leaves_the_snapshot(tmp_path):
 
 
 def test_a_proof_atom_counts_only_when_it_cites_the_unit():
-    quote = "applications filed after October 1, 2008"
+    quote = "for months on or after October 1, 2008"
     own = evidence(unit_citation_paths=(STATUTE,))
     assert (
         found(module("2008-10-01", excerpt=quote, cite=STATUTE), own, citation=STATUTE)

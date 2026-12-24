@@ -1231,6 +1231,7 @@ def test_eval_prompt_for_a_manual_names_the_block_16_floor(tmp_path):
     assert "Never write the `0001-01-01` scaffold." in prompt
     assert "harness-only fallback" not in prompt
     assert "`metadata`:" not in prompt
+    assert "a printed date is a start only behind" not in prompt
 
 
 def test_eval_prompt_prefers_a_stated_metadata_date_over_the_floor(tmp_path):
@@ -1271,6 +1272,7 @@ def test_eval_prompt_for_a_dated_body_offers_no_snapshot_and_no_fallback(tmp_pat
     )
     assert START_RULE in prompt
     assert "because the unit text prints a date" in prompt
+    assert "a printed date is a start only behind" in prompt
     assert "`snapshot`: the evidence floor" not in prompt
     assert "stop with an explicit unresolved-context blocker" in prompt
     assert "Without a printed or heading date, use" not in prompt
