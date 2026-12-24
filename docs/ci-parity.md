@@ -432,15 +432,35 @@ named:
   a "not selected" note. After a validate-job failure, later gates still run
   for diagnostics, and each one notes that CI skips later steps on a leg with
   an earlier failure.
-- **Changed-file oracle coverage.** The changed-file step of all four pinned
-  workflows looks for `<repo>/<path>`, but the coverage report names files
-  relative to the checkout. Nothing matches, so the step passes "for 0
-  output(s)" whatever the report says. TheAxiomFoundation/.github#115 corrected
-  the shared workflow after these pins. For `34bcfab2` and `615c1df9`, `ci`
-  applies the corrected rule, so it can fail where CI passes: it finds the
-  changed modules through the report's `root`, and it fails one that defines
-  executable outputs but matches no report item. For `0effa6a5` and `6f11be26`,
-  `ci` runs the pinned script unchanged, so the step still passes.
+- **Changed-file oracle coverage.** For `34bcfab2` and `615c1df9`, the local
+  gate uses the report's root to match items to selected modules. It fails
+  if it cannot read a selected module or finds no item for a module with
+  named executable outputs. It rejects every matched unmapped output and
+  every matched comparable output without a companion test. For a `.yml`
+  module with a `.test.yml` companion, the reader looks for `.test.yaml`.
+  Rename both files to `.yaml` and rerun the check.
+
+  Coverage depends on file selection and the rule kinds the reader knows
+  (currently `parameter`, `derived` and `derived_relation` in `rulespec/v1`).
+  One item matches a module even if the report omits its other outputs.
+  The count measures matched report items. Belgium skips this check.
+
+  All four pinned workflows expect a repository prefix that checkout-relative
+  reports omit. For `0effa6a5` and `6f11be26`, the local runner executes the
+  original scripts. A pass for zero outputs proves nothing about the changed
+  files. Those steps can still fail for other reasons, including classifier errors.
+
+  Differences between the local classifier gate and the shared workflow
+  at `3b3813ff` (TheAxiomFoundation/.github#115) include the following.
+
+  - Local selection follows the older pins' toolchain modes and lacks the shared caller-input and shard filters.
+  - Local roots use literal whitespace-separated entries and exact `auto`. The shared workflow trims, normalizes and validates roots.
+  - Local auto discovery also allows top-level content roots and scans beyond the shared workflow's canonical jurisdiction subdirectories.
+  - Local selection preserves Git names in memory. The shared filter strips whitespace and splits its file list at newlines.
+  - Local output kinds come from the installed classifier. The shared script fixes the three kinds listed above.
+  - Local diagnostics combine module and item failures and explain the `.test.yml` case. The script stops at read errors or unmatched modules and caps lists at 50.
+  - Local success reports the item count. The script also counts changed files.
+  - Local JSON parsing precedes the Belgium skip. The script skips Belgium before parsing the report.
 - **Order.** File listings match CI's `find` as sets; `ci` walks the tree in a
   deterministic order, where CI's follows the filesystem's directory read
   order. Money-atom and obsolete-file verdicts do not depend on that order,
