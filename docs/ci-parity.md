@@ -435,10 +435,18 @@ named:
 - **Changed-file oracle coverage.** For `34bcfab2` and `615c1df9`, the local
   gate uses the report's root to match items to selected modules. It fails
   if it cannot read a selected module or finds no item for a module with
-  named executable outputs. It rejects every matched unmapped output and
-  every matched comparable output without a companion test. For a `.yml`
+  named executable outputs. It rejects every matched output that the report
+  calls unmapped, and every matched comparable output that it calls untested.
+  An output that the repository declares as pending passes. For a `.yml`
   module with a `.test.yml` companion, the reader looks for `.test.yaml`.
   Rename both files to `.yaml` and rerun the check.
+
+  Selection for these two pins follows the shared workflow's newer rule, not
+  the pins' own step. The pins skip every module below a folder named
+  `programs` and every file whose name Git quotes, such as one with an accent.
+  `ci` selects both for the validate, companion-test, proof and oracle gates,
+  so a change that passes CI can fail here. The waiver audit also gets the
+  plain names: a quoted name fails the pins' audit step in CI and passes here.
 
   Coverage depends on file selection and the rule kinds the reader knows
   (currently `parameter`, `derived` and `derived_relation` in `rulespec/v1`).
