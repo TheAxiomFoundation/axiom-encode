@@ -16245,7 +16245,9 @@ def _manifest_census(
     ``reviewed_promotion``, ``reviewed_repair``, ``legacy_migration`` and
     ``conflicting`` (owners of different kinds record the same bytes).
     ``encoder_pct`` is therefore not the share that a model generated;
-    ``model_run_pct`` is the share with a recorded model run. Legacy and unknown manifest backends are
+    ``model_run_pct`` is the share with only a model run recorded: a file with
+    a model run and an owner of another kind is ``conflicting``. Legacy and
+    unknown manifest backends are
     invalid under the v5 hard cut and never receive a compatibility census
     category. Companion ``.test.yaml`` files are counted alongside their main
     rule file.
@@ -16347,7 +16349,7 @@ def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
     """Render a Shields endpoint badge JSON for the share with an encoder-lane owner.
 
     The share counts all four owner kinds, not only model runs. It leaves out
-    files with another verified owner.
+    files with only another verified owner.
     """
     pct = census.get("encoder_pct", 0.0)
     total = census.get("total", 0)
@@ -16998,7 +17000,7 @@ def cmd_manifest_census(args):
             f"unmanifested={census['unmanifested']} "
             f"({census['unmanifested_with_other_owner']} with another verified "
             "owner)\n"
-            f"model run recorded: {census['model_run_pct']}% "
+            f"only a model run recorded: {census['model_run_pct']}% "
             f"({census['owner_kinds'][_OWNER_MODEL_RUN]}/{census['total']})\n"
             + "".join(
                 f"{kind.replace('_', ' ')}: {census['owner_kinds'][kind]}\n"

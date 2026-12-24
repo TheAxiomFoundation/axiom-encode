@@ -199,6 +199,13 @@ def test_a_model_run_has_no_credit_beside_another_owner_of_the_bytes(
     assert (result["encoder"], result["model_run_pct"]) == (1, 0.0)
 
 
+@pytest.mark.parametrize("owners", [(REPAIR, PROMOTION), (PROMOTION, REPAIR)])
+def test_a_repair_and_a_promotion_of_the_same_bytes_conflict(census, owners):
+    census.write("both", *((owner, None) for owner in owners))
+    result = census.run()
+    assert {k: n for k, n in result["owner_kinds"].items() if n} == {"conflicting": 1}
+
+
 def test_two_model_runs_of_the_same_bytes_are_one_model_run(census):
     census.write("twice", (MODEL, None), (moved(MODEL), None))
     result = census.run()
@@ -221,7 +228,7 @@ def test_the_summary_gives_the_model_run_share_its_own_line(census, capsys):
     assert capsys.readouterr().out == (
         "rulespec-be: 66.7% encoder-lane owners (2/3); "
         "unmanifested=1 (1 with another verified owner)\n"
-        "model run recorded: 33.3% (1/3)\n"
+        "only a model run recorded: 33.3% (1/3)\n"
         "reviewed repair: 1\n"
         "reviewed promotion: 0\n"
         "legacy migration: 0\n"
