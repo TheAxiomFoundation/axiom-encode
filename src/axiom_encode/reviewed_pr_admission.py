@@ -127,6 +127,10 @@ MULTI_UNIT_PROMOTION_ENABLED: Final[bool] = True
 # which only makes the preflight wait sooner. The limit of 6 units stays the
 # bound of a run without the token.
 # ``tests/test_multi_unit_promotion_admission.py`` pins the arithmetic.
+# A cut list replaces the two tree reads with at most 26 per admission.
+# With the job token, six units then cost at most 34 + 26 = 60 anonymous
+# reads. Without it even the usual three extra reads per pass exceed 60
+# for six units. Reserve the same extra reads for the provisioner's pass.
 MAX_PROMOTION_UNITS: Final[int] = 6
 ANONYMOUS_REQUESTS_PER_HOUR: Final = 60
 BATCH_SCHEMA: Final = "axiom-encode/live-reviewed-pr-batch-admission/v1"
@@ -256,7 +260,8 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # The preflight also waits BEFORE the budget is used up when its admission
 # passed but the budget left is too small for the reads the rest of the job
 # still takes (``reserve_reads``; ``reads_after_preflight``: ``23 + 2k``, and
-# one more when the run reads its review records): it waits for the
+# one more when the run reads its review records, plus the tree reads
+# beyond two for the provisioner to repeat this walk): it waits for the
 # stated reset, as the one wait of the job, and takes its admission again.
 # The later processes then start with a fresh budget instead of failing in
 # the middle of the job. The budget headers decide only whether to wait: the
@@ -630,6 +635,7 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         if response.status != 200:
             raise AdmissionError("GitHub admission query did not succeed")
         raw = response.read(MAX_RESPONSE_BYTES + 1)
+        _read_budget.size = len(raw)
         headers = getattr(response, "headers", None)
         _read_budget.value = _budget_text(headers)
         _read_budget.last = (*_budget_numbers(headers), _response_time(headers))
@@ -976,6 +982,189 @@ def _leaf_entries(tree: dict) -> dict[str, dict]:
         if entry["type"] != "tree":
             leaves[path] = entry
     return leaves
+
+
+_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+_MAX_TREE_READS = 26
+
+
+def _rebuilt_tree_id(children: list[dict]) -> str:
+    records = []
+    for entry in children:
+        try:
+            name = entry["path"].rpartition("/")[2].encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise AdmissionError("Git name is not UTF-8") from exc
+        key = name + (b"/" if entry["type"] == "tree" else b"")
+        record = (
+            entry["mode"].lstrip("0").encode()
+            + b" "
+            + name
+            + b"\0"
+            + bytes.fromhex(entry["sha"])
+        )
+        records.append((key, record))
+    body = b"".join(record for _, record in sorted(records))
+    return hashlib.sha1(f"tree {len(body)}\0".encode() + body).hexdigest()
+
+
+def _proved_folders(
+    answer: dict, sha: str, prefix: str, recursive: bool
+) -> dict[str, list[dict]]:
+    """Verify each listing against its parent, up to the requested id."""
+    if answer.get("sha") != sha:
+        raise AdmissionError("unexpected Git tree sha")
+    try:
+        _leaf_entries(answer)
+    except TypeError as exc:
+        # A JSON array or object in the type or mode field is unhashable.
+        raise AdmissionError("invalid Git tree entry") from exc
+    ids = {prefix: sha}
+    folders: dict[str, list[dict]] = {prefix: []}
+    for entry in answer["tree"]:
+        if not isinstance(entry["sha"], str) or "\0" in entry["path"]:
+            raise AdmissionError("invalid Git tree entry")
+        if not recursive and "/" in entry["path"]:
+            raise AdmissionError("invalid nested path in one-level tree")
+        if recursive and entry["type"] == "tree":
+            path = prefix + entry["path"] + "/"
+            ids[path] = entry["sha"]
+            folders[path] = []
+    for entry in answer["tree"]:
+        path = prefix + entry["path"]
+        parent = path[: path.rfind("/") + 1]
+        if parent not in folders:
+            raise AdmissionError("Git tree entry lacks a listed parent")
+        folders[parent].append(dict(entry, path=path))
+    for path, children in folders.items():
+        if _rebuilt_tree_id(children) != ids[path]:
+            raise AdmissionError("Git tree entries do not rebuild their id")
+    return folders
+
+
+def read_changed_folders(
+    fetch: Callable[[str], object],
+    root: str,
+    base_tree_id: str,
+    head_tree_id: str,
+    *,
+    max_reads: int,
+) -> tuple[dict, dict, int]:
+    """Return two listings for comparison only and the number of API reads.
+
+    A path absent from these lists may still exist under an equal folder.
+    """
+    reads = opened = 0
+    output = ([], [])
+    # If only one recursive answer is cut, retain the other side's proven
+    # listings. Descend in lockstep so equal folders stay opaque on both sides.
+    cached = ({}, {})
+
+    def read(sha: str, prefix: str, recursive: bool) -> dict | None:
+        nonlocal reads, opened
+        if reads >= max_reads:
+            raise AdmissionError("Git tree read limit exceeded")
+        reads += 1
+        suffix = "?recursive=1" if recursive else ""
+        answer = _object(fetch(f"{root}/git/trees/{sha}{suffix}"), "Git tree")
+        if answer.get("truncated") is True:
+            if recursive:
+                return None
+            raise AdmissionError("one-level Git tree truncated")
+        if answer.get("truncated") is not False:
+            raise AdmissionError("invalid Git tree truncated flag")
+        folders = _proved_folders(answer, sha, prefix, recursive)
+        opened += len(folders)
+        return folders
+
+    pending = [("", base_tree_id, head_tree_id)]
+    while pending:
+        prefix, base, head = pending.pop()
+        children = ({}, {})
+        for side, sha in enumerate((base, head)):
+            if sha is None or sha == _EMPTY_TREE:
+                continue
+            if prefix not in cached[side]:
+                folders = read(sha, prefix, True) if prefix else None
+                if folders is None:
+                    folders = read(sha, prefix, False)
+                cached[side].update(folders)
+            entries = cached[side].pop(prefix)
+            output[side].extend(entries)
+            children[side].update(
+                (e["path"], e["sha"]) for e in entries if e["type"] == "tree"
+            )
+        left, right = children
+        for path in sorted(left.keys() | right.keys(), reverse=True):
+            child = path + "/"
+            # Include all descendants when both complete answers already
+            # supplied them, even if the corresponding child ids match.
+            if left.get(path) != right.get(path) or (
+                child in cached[0] and child in cached[1]
+            ):
+                pending.append((child, left.get(path), right.get(path)))
+    print(f"GitHub tree walk: {reads} reads, {opened} opened folders", file=sys.stderr)
+    return (
+        {"truncated": False, "tree": output[0]},
+        {"truncated": False, "tree": output[1]},
+        reads,
+    )
+
+
+def _comparison_tree_id(item: dict) -> str:
+    commit = _object(item.get("commit"), "comparison commit")
+    sha = _object(commit.get("tree"), "comparison tree").get("sha")
+    if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{40}", sha):
+        raise AdmissionError("invalid comparison tree id")
+    return sha
+
+
+def _walk_comparison(
+    fetch: Callable[[str], object], root: str, comparison: dict, head: str, spent: int
+) -> tuple[dict, dict]:
+    commits = comparison.get("commits")
+    if not isinstance(commits, list):
+        raise AdmissionError("missing comparison commits")
+    matches = [c for c in commits if isinstance(c, dict) and c.get("sha") == head]
+    if len(matches) != 1:
+        raise AdmissionError("missing or ambiguous comparison head")
+    base_tree, head_tree, reads = read_changed_folders(
+        fetch,
+        root,
+        _comparison_tree_id(comparison["merge_base_commit"]),
+        _comparison_tree_id(matches[0]),
+        max_reads=_MAX_TREE_READS - spent,
+    )
+    _read_budget.extra_tree_reads = spent + reads - 2
+    return base_tree, head_tree
+
+
+def _whole_tree(
+    fetch: Callable[[str], object], root: str, commit: str, side: str
+) -> dict | None:
+    """Return None only for an explicitly cut listing."""
+    _read_budget.size = None
+    answer = _object(fetch(f"{root}/git/trees/{commit}?recursive=1"), f"{side} tree")
+    entries = answer.get("tree")
+    count = len(entries) if isinstance(entries, list) else 0
+    size = _read_budget.size
+    warning = count >= 90_000 or (size is not None and size >= 6_000_000)
+    # GitHub identifies a listing by sha. Keep the quiet contract of
+    # minimal providers that supply only entries and a completeness flag,
+    # except that warnings and cut listings are always reported.
+    if "sha" in answer or warning or answer.get("truncated") is True:
+        print(
+            ("warning: " if warning else "")
+            + f"GitHub {side} tree: {count} entries"
+            + (f", {size} bytes" if size is not None else "")
+            + " (limits: 100000 entries, 7000000 bytes)",
+            file=sys.stderr,
+        )
+    if answer.get("truncated") is True:
+        return None
+    if answer.get("truncated") is not False or not isinstance(entries, list):
+        raise AdmissionError(f"{side} tree cannot be inspected completely")
+    return answer
 
 
 def _require_immutable_delta(
@@ -1453,8 +1642,8 @@ def _read_at_one_moment(
       and the decision is refused. An admission passes ``0.0``: any sleep
       between its reads discards the pass.
     - With ``may_wait_for_reset`` and ``reserve_reads``, a pass that decided
-      but whose last read left fewer than ``reserve_reads`` requests in the
-      budget is discarded too: the stated reset is waited for (the one wait
+      but whose last read left fewer requests than the reserve (including
+      extra tree reads) is discarded too: the stated reset is waited for (the one wait
       of the process, within the same bounds) and the next pass reads
       everything again. A budget that is not stated, a reset beyond the
       bound, or a wait that was already used leaves the pass as it is.
@@ -1475,6 +1664,7 @@ def _read_at_one_moment(
         rerun_used = False
         for _ in range(_ONE_MOMENT_MAX_PASSES):
             waited_before = _reset_waits.waited
+            _read_budget.extra_tree_reads = 0
             _read_budget.last = None
             try:
                 result = read_all()
@@ -1496,13 +1686,16 @@ def _read_at_one_moment(
                     file=sys.stderr,
                 )
                 continue
+            reserve = reserve_reads
+            if type(reserve) is int and reserve > 0:
+                reserve += _read_budget.extra_tree_reads
             reserve_wait = (
-                _reserve_wait_seconds(reserve_reads) if _may_wait_for_reset else None
+                _reserve_wait_seconds(reserve) if _may_wait_for_reset else None
             )
             if reserve_wait is None:
                 return result
             print(
-                f"GitHub admission {label}: fewer than {reserve_reads} requests "
+                f"GitHub admission {label}: fewer than {reserve} requests "
                 f"are left for the rest of the job; waiting {reserve_wait:.0f}s "
                 "for the stated reset, then reading all of it again",
                 file=sys.stderr,
@@ -2089,11 +2282,10 @@ def _verify_reviewed_pr_once(
         raise AdmissionError("candidate branch moved")
     files = _pages(fetch, pr_path + "/files")
     expected = {path for unit in units for path in (unit.rulespec_path, unit.companion)}
-    base_tree = _object(fetch(f"{root}/git/trees/{base}?recursive=1"), "base tree")
-    if base_tree.get("truncated") is not False or not isinstance(
-        base_tree.get("tree"), list
-    ):
-        raise AdmissionError("base tree cannot be inspected completely")
+    tree = None
+    base_tree = _whole_tree(fetch, root, base, "base")
+    if base_tree is None:
+        base_tree, tree = _walk_comparison(fetch, root, comparison, selector.head, 1)
     if batch:
         on_main = {
             entry.get("path") for entry in base_tree["tree"] if isinstance(entry, dict)
@@ -2147,11 +2339,12 @@ def _verify_reviewed_pr_once(
 
     digests = {}
     contents = {}
-    tree = _object(
-        fetch(f"{root}/git/trees/{selector.head}?recursive=1"), "candidate tree"
-    )
-    if tree.get("truncated") is not False or not isinstance(tree.get("tree"), list):
-        raise AdmissionError("candidate tree cannot be inspected completely")
+    if tree is None:
+        tree = _whole_tree(fetch, root, selector.head, "candidate")
+        if tree is None:
+            base_tree, tree = _walk_comparison(
+                fetch, root, comparison, selector.head, 2
+            )
     entries = _require_immutable_delta(base_tree, tree, files, comparison)
     for path in sorted(expected):
         entry = entries.get(path, {})
