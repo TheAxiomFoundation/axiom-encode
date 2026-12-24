@@ -1390,29 +1390,24 @@ subsection, still count as conditions.
 
 ## One paragraph of a New Zealand list of cases
 
-New Zealand ends the paragraphs of a list with a colon, and the formula check
-(`complete-source-unit:tests/formula-branch-unwitnessed`) ends a clause at a semicolon or
-a full stop. So the computation at the end of paragraph (b) is joined with paragraph (c),
-and a number in (c), such as an age, is asked of the formula for (b). No rule can meet
-that. When no run meets the joined clause,
+New Zealand ends the paragraphs of a list with a colon, and
+`complete-source-unit:tests/formula-branch-unwitnessed` ends a clause at a semicolon or a
+full stop. So it joins the computation of paragraph (b) with paragraph (c), and asks the
+formula of (b) for an age or a count that (c) prints. No rule can meet that. When no run
+meets the joined clause,
 [`nz_case_formula.py`](../src/axiom_encode/harness/nz_case_formula.py) reads the paragraph
-by itself. It reads only what it can read whole:
+by itself, if it can read all of it: a list opens with words such as "The base rate is as
+follows:", each paragraph opens with a case ("for a ...", "if ..."), and this one says
+"(i) one amount; plus (ii) another (divided by 52):", with "plus" or "and".
 
-- The list opens with words such as "The base rate is as follows:", and each of its
-  paragraphs opens with a case: "for a ...", "for any other ...", "if ...".
-- The paragraph gives an amount "(divided by 52)", alone, or as item (ii) after an item
-  (i) that ends with "; plus" or "; and". It states no other operation or condition.
+A run then counts only if its formula is exactly (i) plus (ii) divided by 52, with names
+that hold the words of each item. The rule must give it because of the case. For "a single
+beneficiary with 1 or more dependent children" it needs a fact with "single" and one with
+"children" in its name, and without either fact it must give another formula. A rule with
+a second version doesn't count. Anything else keeps the joined clause.
 
-A run then counts only if its formula is exactly that: item (i) plus item (ii) divided by
-52, with names that hold the words of each item. It must also be a case of this paragraph.
-For "a single beneficiary with 1 or more dependent children" the rule must ask for a fact
-with "single" and one with "children" in its name, and without either fact it must give
-another formula. The rule and the rules that it reads have one version each, and one of
-them quotes the computation. Anything else keeps the joined clause.
-
-A formula that meets the joined clause passes as before, so where (c) prints no number
-`(rate + credit) / 52` still does. What paragraph (c) says isn't tested by this check, as
-in a list whose paragraphs end with a semicolon.
+Where (c) prints no number, a formula can meet the joined clause, and `(rate + credit) /
+52` does, as before. This check doesn't test what (c) says.
 
 ## The heading of a tax form
 

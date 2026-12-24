@@ -1,25 +1,10 @@
-"""Read the formula of one paragraph in a New Zealand list of cases (#3005).
+"""Read "(i) one amount; plus (ii) another (divided by 52)" in a list of cases (#3005).
 
-New Zealand ends the paragraphs of a list with a colon. The formula check ends a clause
-at a semicolon or a full stop. So it joins a computation at the end of one paragraph with
-the paragraphs below it, and asks its formula for their numbers too:
-
-    b
-    for a single beneficiary with 1 or more dependent children,—
-    i
-    the maximum weekly rate of a benefit ...; plus
-    ii
-    the maximum annual rate of family tax credit (divided by 52) ...:
-    c
-    for a beneficiary with a partner under the age of 18 years, ...
-
-No formula can meet that. This module reads the paragraph by itself, where it can read all
-of it: the list holds cases ("for ...", "if ..."), and the paragraph gives an amount
-divided by a number, alone or added to one other amount. A formula counts only if it is
-exactly that in a test case of this very paragraph, and only by the facts of the case.
+New Zealand ends the paragraphs of a list with a colon, and the formula check ends a
+clause at a semicolon or a full stop. So it joins the computation of paragraph (b) with
+paragraph (c), and asks the formula of (b) for the numbers of (c). No rule can meet that.
+This reads paragraph (b) by itself, but only where it can read all of it.
 """
-
-from __future__ import annotations
 
 import ast
 import re
@@ -27,26 +12,19 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-_LABEL_LINE = re.compile(
-    r"^[^\S\n]*([0-9]+[A-Z]*|[a-z]{1,4}|[A-Z]{1,2})[^\S\n]*$", re.MULTILINE
+_LABEL_LINE = re.compile(r"^[^\S\n]*(\d+[A-Z]*|[a-z]{1,4}|[A-Z]{1,2})[^\S\n]*$", re.M)
+_ITEMS = "(?: i(?: ii(?: iii)?)?)?"
+# "a", its items, "b", its items ... An "i" after "h" can be a letter or an item.
+_LIST = re.compile(
+    "a" + _ITEMS + "".join(f"(?: {c}{_ITEMS}" for c in "bcdefgh") + ")?" * 7
 )
-_DIVIDED_BY = re.compile(r"\(divided by ([1-9][0-9]*)\)")
-_LETTERS = "abcdefgh"  # An "i" after "h" can be a letter or a numeral.
-_NUMERALS = ("i", "ii", "iii", "iv", "v")
-# "For each child" adds up, so it opens no case of its own.
-_CASE = re.compile(
-    r"(?:for|if|where|when|in the case of|in any other case)\b"
-    r"(?!\s+(?:each|every|all|the\s+purposes?)\b)",
-    re.IGNORECASE,
-)
-# "The base rate is as follows:", and nothing that could make one amount of the cases.
-_OPENS_CASES = re.compile(
-    r"[^.;:\u2014]*\b(?:is|are|must\s+be)(?:\s+as\s+follows)?\s*[:\u2014]"
-)
+_DIVIDED = re.compile(r"\(divided by ([1-9]\d*)\)")
+# "For each child" adds up, so it is no case of its own.
+_CASE = re.compile(r"(?:for|if|where|when|in)\b(?!\s+(?:each|every|all|the)\b)", re.I)
+_OPENING = re.compile(r"[^.;:\u2014]*\b(?:is|are)(?:\s+as\s+follows)?\s*[:\u2014]")
 _ONE_AMOUNT = re.compile(
-    r"\b(?:sum|total|aggregate|amounts|formula|calculated|worked\s+out|both|all|each|"
-    r"every|together|\w+est|\w+er\s+of)\b",
-    re.IGNORECASE,
+    r"\b(?:sum|total|aggregate|amounts|formula|calculated|both|all|together|\w+est)\b",
+    re.I,
 )
 _NEGATIVE = re.compile(r"\b(?:not|no|never|neither|nor|without|unless|except)\b", re.I)
 _SMALL_WORDS = frozenset(
@@ -56,22 +34,13 @@ _SMALL_WORDS = frozenset(
 
 
 @dataclass(frozen=True)
-class _Part:
-    label: str
-    label_start: int
-    start: int
-    end: int
-
-
-@dataclass(frozen=True)
 class CaseFormula:
     """What one paragraph states, at ``start:end`` of the source text."""
 
     start: int
     end: int
     divisor: int
-    # The words that only the divided amount and only the other amount have (none if the
-    # quotient stands alone).
+    # The words that only the divided amount has, and those that only the other has.
     divided: frozenset[str]
     added: frozenset[str]
     # The words of this case that not every case of the list has.
@@ -80,48 +49,41 @@ class CaseFormula:
     at_least: int
 
     def is_formula(self, text: str, value_of: Callable[[ast.expr], Any]) -> bool:
-        """Whether a formula is this very quotient, or it plus the other amount."""
+        """Whether a formula is this sum: names, order of the steps and divisor."""
 
-        try:
-            node = ast.parse(text.strip(), mode="eval").body
-        except SyntaxError:
-            return False
-        if not self.added:
-            return self._is_quotient(node, value_of)
-        if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)):
-            return False
-        return any(
-            self._is_quotient(quotient, value_of)
-            and _names(other, self.added, self.divided)
-            for other, quotient in (
-                (node.left, node.right),
-                (node.right, node.left),
+        def names(node: ast.expr, mine: frozenset[str], other: frozenset[str]) -> bool:
+            words = _words(node.id) if isinstance(node, ast.Name) else frozenset()
+            return len(words & mine) > len(words & other)
+
+        node = ast.parse(text.strip(), mode="eval").body
+        return (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Add)
+            and any(
+                isinstance(quotient, ast.BinOp)
+                and isinstance(quotient.op, ast.Div)
+                and value_of(quotient.right) == self.divisor
+                and names(quotient.left, self.divided, self.added)
+                and names(other, self.added, self.divided)
+                for other, quotient in (
+                    (node.left, node.right),
+                    (node.right, node.left),
+                )
             )
         )
 
-    def _is_quotient(self, node: ast.expr, value_of: Callable[[ast.expr], Any]) -> bool:
-        return (
-            isinstance(node, ast.BinOp)
-            and isinstance(node.op, ast.Div)
-            and value_of(node.right) == self.divisor
-            and _names(node.left, self.divided, self.added)
-        )
-
-    def holds(self, name: str, value: Any) -> bool:
-        """Whether a fact says, by its name and value, that this case applies."""
+    def without(self, name: str, value: Any) -> Any:
+        """The value of a fact that no longer says that the case applies, if it does."""
 
         if not _words(name) & self.case:
-            return False
+            return None
         if isinstance(value, bool):
-            return value
-        try:
-            return value >= self.at_least
-        except TypeError:
-            return False
+            return False if value else None
+        if isinstance(value, int | float) and value >= self.at_least:
+            return self.at_least - 1
+        return None
 
     def is_named_by(self, facts: Iterable[str]) -> bool:
-        """Whether the facts name the whole case, such as "single" and "children"."""
-
         return self.case <= frozenset().union(*map(_words, facts))
 
 
@@ -133,121 +95,64 @@ def _words(text: str) -> frozenset[str]:
     )
 
 
-def _names(node: ast.expr, mine: frozenset[str], other: frozenset[str]) -> bool:
-    if not isinstance(node, ast.Name):
-        return False
-    words = _words(node.id)
-    return len(words & mine) > len(words & other)
-
-
 def read_case_formula(source_text: str, start: int, end: int) -> CaseFormula | None:
-    """Read the paragraph with the one computation of the clause at ``start:end``.
+    """Read the paragraph whose item (ii) opens the clause at ``start:end``."""
 
-    ``None`` if the clause holds no later paragraph, or anything isn't sure.
-    """
-
-    quotients = list(_DIVIDED_BY.finditer(source_text, start, end))
-    if len(quotients) != 1:
+    lines = list(_LABEL_LINE.finditer(source_text))
+    ends = [*(line.start() for line in lines[1:]), len(source_text)]
+    labels = [line[1] for line in lines]
+    texts = [source_text[a.end() : b].strip() for a, b in zip(lines, ends, strict=True)]
+    at = next((i for i, line in enumerate(lines) if line.start() >= start), 0)
+    if at < 2 or at + 1 == len(lines) or lines[at + 1].start() >= end:
         return None
-    parts = _parts(source_text)
-    at = next(i for i, part in enumerate(parts) if quotients[0].start() < part.end)
-    found = _list_of_cases(parts, at)
-    if found is None:
+    first = max((i for i in range(at) if labels[i] == "a"), default=0)
+    letters = _LIST.match(" ".join(labels[first:]))
+    if letters is None or (first and not labels[first - 1][0].isdigit()):
         return None
-    chapeau, cases = found
-    number = next(i for i, case in enumerate(cases) if at in case)
-    if at != cases[number][-1] or number + 1 == len(cases):
-        return None
-
-    def text(index: int) -> str:
-        return source_text[parts[index].start : parts[index].end].strip()
-
-    opening = text(chapeau)
-    phrases = [re.split(r"[,:;\u2014]", text(case[0]), maxsplit=1)[0] for case in cases]
-    computation = text(at)
+    paragraphs = [
+        i
+        for i in range(first, first + len(letters.group().split()))
+        if labels[i] in "abcdefgh"
+    ]
+    quotients = _DIVIDED.findall(texts[at])
     if (
-        parts[cases[number + 1][0]].label_start >= end
-        or not computation.endswith(":")
-        or not _OPENS_CASES.fullmatch(opening)
-        or _ONE_AMOUNT.search(opening)
-        or not _is_plain(opening)
-        or not all(_CASE.match(phrase) for phrase in phrases)
-        or _NEGATIVE.search(phrases[number])
-        or len(numbers := re.findall(r"\d+", phrases[number])) > 1
-        or (numbers and f"{numbers[0]} or more " not in phrases[number])
+        labels[at - 1 : at + 1] != ["i", "ii"]
+        or not {at - 2, at + 1} <= {*paragraphs}
+        or source_text[start : lines[at].start()].strip() not in {"plus", "and"}
+        or not texts[at].endswith(":")
+        or len(quotients) != 1
     ):
         return None
-    quotient = _DIVIDED_BY.sub(" ", computation)
-    if len(cases[number]) == 1:
-        # "for a red kite, the yearly levy (divided by 52):"
-        quotient = quotient[len(phrases[number]) :]
-        other = ""
-        piece = max(start, parts[at].label_start)
-    elif len(cases[number]) == 3:
-        # "for ...,— (i) one amount; plus (ii) the other (divided by 52):"
-        other, _, joint = text(cases[number][1]).rpartition(";")
-        if (
-            text(cases[number][0]).rstrip(" \t\r\n,:\u2014") != phrases[number]
-            or joint.strip() not in {"plus", "and"}
-            or source_text[start : parts[at].label_start].strip() != joint.strip()
-        ):
-            return None
-        piece = start
-    else:
+    opening = texts[first - 1] if first else source_text[: lines[0].start()].strip()
+    phrases = [re.split(r"[,:;\u2014]", texts[i])[0] for i in paragraphs]
+    phrase = phrases[paragraphs.index(at - 2)]
+    numbers = re.findall(r"\d+", phrase)
+    one, other = texts[at - 1].rpartition(";")[0], _DIVIDED.sub(" ", texts[at])
+    if (
+        not _OPENING.fullmatch(opening)
+        or _ONE_AMOUNT.search(opening)
+        or not all(map(_CASE.match, phrases))
+        or texts[at - 2].rstrip(",\u2014: ") != phrase
+        or _NEGATIVE.search(phrase)
+        or numbers != re.findall(r"(\d+) or more ", phrase)[:1]
+        or not all(map(_is_plain, (opening, one, other)))
+    ):
         return None
-    if not _is_plain(quotient) or not _is_plain(other):
-        return None
-    divided, added = _words(quotient), _words(other)
-    case = _words(phrases[number]) - frozenset.intersection(*map(_words, phrases))
+    case = _words(phrase) - frozenset.intersection(*map(_words, phrases))
     reading = CaseFormula(
-        piece,
-        parts[at].start + len(source_text[parts[at].start : parts[at].end].rstrip()),
-        int(quotients[0][1]),
-        divided - added,
-        added - divided,
+        start,
+        lines[at].end() + source_text[lines[at].end() : ends[at]].rindex(":") + 1,
+        int(quotients[0]),
+        _words(other) - _words(one),
+        _words(one) - _words(other),
         case - {"more", *numbers},
         int(numbers[0]) if numbers else 1,
     )
-    if not reading.case or not reading.divided or bool(other) != bool(reading.added):
-        return None
-    return reading
-
-
-def _parts(source_text: str) -> list[_Part]:
-    """The text cut at each line that holds only a label."""
-
-    labels = list(_LABEL_LINE.finditer(source_text))
-    starts = [(("", 0), 0), *(((m[1], m.start(1)), m.end()) for m in labels)]
-    ends = [*(m.start() for m in labels), len(source_text)]
-    return [
-        _Part(label, label_start, start, stop)
-        for ((label, label_start), start), stop in zip(starts, ends, strict=True)
-    ]
-
-
-def _list_of_cases(parts: list[_Part], at: int) -> tuple[int, list[list[int]]] | None:
-    """The lettered list around a part: its opening words, and the parts of each letter."""
-
-    for first, part in enumerate(parts):
-        opening = parts[first - 1].label if first else "-"
-        if part.label != "a" or not re.fullmatch(r"(?:[0-9]+[A-Z]*)?", opening):
-            continue
-        cases = [[first]]
-        for index in range(first + 1, len(parts)):
-            label, items = parts[index].label, len(cases[-1]) - 1
-            if label == dict(enumerate(_NUMERALS)).get(items):
-                cases[-1].append(index)
-            elif label == dict(enumerate(_LETTERS)).get(len(cases)):
-                cases.append([index])
-            else:
-                break
-        if first <= at <= cases[-1][-1]:
-            return first - 1, cases
-    return None
+    return reading if reading.case else None
 
 
 def _is_plain(text: str) -> bool:
-    """Whether a text names amounts without an operation or a condition."""
+    """Whether a text names an amount without an operation or a condition."""
 
     from . import source_completeness as sc
 

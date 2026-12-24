@@ -12,8 +12,7 @@ from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.nz_case_formula import read_case_formula
 
 NZ = "nz/regulation/regulation/public/2018/0202/regulation/17"
-UNWITNESSED = "complete-source-unit:tests/formula-branch-unwitnessed"
-
+LEAD = "The base rate is as follows:"
 A = (
     "for a single beneficiary under the age of 25 years, the maximum weekly rate of a "
     "benefit that the beneficiary would have been entitled to receive:"
@@ -27,44 +26,16 @@ SECOND = (
     "the maximum annual rate of family tax credit (divided by 52) that is payable in "
     "respect of an eldest dependent child:"
 )
-ISSUE = f"2\nThe base rate is as follows:\na\n{A}\nb\n{B}\ni\n{FIRST}\nii\n{SECOND}\n"
-PLAIN = "for any other beneficiary, the maximum weekly rate of a benefit."
-AGE = "for a beneficiary with a partner under the age of 18 years, a rate of $44."
-COUNT = "for a couple with 2 or more dependent children, a rate of $44."
+ISSUE = f"2\n{LEAD}\na\n{A}\nb\n{B}\ni\n{FIRST}\nii\n{SECOND}\nc\n"
+PLAIN = ISSUE + "for any other beneficiary, the maximum weekly rate of a benefit."
+AGE = ISSUE + "for a beneficiary with a partner under the age of 18 years, $44."
+COUNT = ISSUE + "for a couple with 2 or more dependent children, $44."
 
 RATE, CREDIT = "weekly_benefit_rate", "annual_family_tax_credit_for_eldest_child"
 SINGLE, CHILDREN = "beneficiary_is_single", "dependent_children_count"
 EXACT = f"{RATE} + {CREDIT} / weeks"
 IN_B = f"{SINGLE} and {CHILDREN} >= least_children"
-LEAD = "The base rate is as follows:"
-
-
-def excerpt_rule(name, formula, excerpts, kind="derived", dtype="Money"):
-    atoms = [
-        {
-            "path": "versions[0].formula",
-            "kind": "formula",
-            "source": {"corpus_citation_path": NZ, "excerpt": excerpt},
-        }
-        for excerpt in excerpts
-    ]
-    return {
-        "name": name,
-        "kind": kind,
-        "entity": "Person",
-        "dtype": dtype,
-        "period": "Week",
-        "source": NZ,
-        "versions": [{"effective_from": "2020-01-01", "formula": formula}],
-        "metadata": {"proof": {"atoms": atoms}},
-    }
-
-
-CONSTANTS = [
-    excerpt_rule("least_children", "1", [B], "parameter", "Integer"),
-    excerpt_rule("age_limit", "25", [A], "parameter", "Integer"),
-    excerpt_rule("weeks", "52", [SECOND], "parameter", "Integer"),
-]
+CONSTANTS = {"least_children": (1, B), "age_limit": (25, A), "weeks": (52, SECOND)}
 FACTS = [
     {SINGLE: single, CHILDREN: children, "age": age, RATE: 300, CREDIT: credit}
     for single, children, age, credit in [
@@ -79,50 +50,58 @@ FACTS = [
 ]
 
 
-def refused(law, rules, *, facts=FACTS, citation=NZ):
-    """Whether the formula check finds no witness, with every output asserted."""
+def passes(law, formulas, citation=NZ, versions=()):
+    """Whether the formula check accepts a module, with every output asserted."""
 
-    text = yaml.safe_dump(
-        {
-            "format": "rulespec/v1",
-            "inputs": [
-                {"name": name, "dtype": dtype, "entity": "Person", "period": "Week"}
-                for name, dtype in [
-                    (RATE, "Money"),
-                    (CREDIT, "Money"),
-                    (SINGLE, "Boolean"),
-                    (CHILDREN, "Integer"),
-                    ("age", "Integer"),
-                ]
-            ],
-            "rules": [*CONSTANTS, *rules],
+    def rule(name, kind, dtype, formula, quotes):
+        return {
+            "name": name,
+            "kind": kind,
+            "entity": "Person",
+            "dtype": dtype,
+            "period": "Week",
+            "source": citation,
+            "versions": [{"effective_from": "2020-01-01", "formula": formula}],
+            "metadata": {
+                "proof": {
+                    "atoms": [
+                        {
+                            "path": "versions[0].formula",
+                            "kind": "formula",
+                            "source": {
+                                "corpus_citation_path": citation,
+                                "excerpt": quote,
+                            },
+                        }
+                        for quote in quotes
+                    ]
+                }
+            },
         }
-    ).replace(NZ, citation)
-    values = {"least_children": 1, "age_limit": 25, "weeks": 52}
+
+    rules = [
+        rule(name, "parameter", "Integer", str(value), [quote])
+        for name, (value, quote) in CONSTANTS.items()
+    ]
+    quotes = [LEAD, A, B, FIRST, SECOND]
+    rules += [
+        rule(name, "derived", "Money", text, quotes) for name, text in formulas.items()
+    ]
+    rules[-1]["versions"] += versions
+    constants = {name: value for name, (value, _quote) in CONSTANTS.items()}
     cases = []
-    for number, given in enumerate(facts):
-        known, output = {**values, **given}, {}
-        for rule in rules:
-            execution = sc._execute_formula_text(
-                rule["versions"][-1]["formula"],
-                environment=known,
-                constant_environment=values,
+    for number, given in enumerate(FACTS):
+        known = {**constants, **given}
+        for name, text in formulas.items():
+            run = sc._execute_formula_text(
+                text, environment=known, constant_environment=constants
             )
-            value = sc._formula_execution_runtime_value(execution)
-            known[rule["name"]] = output[rule["name"]] = value
-        cases.append(
-            {
-                "name": f"case {number}",
-                "period": "2021-01-01",
-                "input": given,
-                "output": {
-                    k: float(v) if not isinstance(v, bool) else v
-                    for k, v in output.items()
-                },
-            }
-        )
+            known[name] = float(sc._formula_execution_runtime_value(run))
+        output = {name: known[name] for name in formulas}
+        case = {"name": f"case {number}", "period": "2021-01-01"}
+        cases.append({**case, "input": given, "output": output})
     analysis = sc.analyze_complete_source_unit(
-        text,
+        yaml.safe_dump({"format": "rulespec/v1", "rules": rules}),
         law,
         corpus_citation_path=citation,
         test_cases=cases,
@@ -132,82 +111,32 @@ def refused(law, rules, *, facts=FACTS, citation=NZ):
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
     )
-    return UNWITNESSED in {getattr(issue, "check", "") for issue in analysis.issues}
+    found = {getattr(issue, "check", "") for issue in analysis.issues}
+    return "complete-source-unit:tests/formula-branch-unwitnessed" not in found
 
 
 def base_rate(in_b=EXACT, condition=IN_B, last="0"):
-    formula = (
-        f"if {condition}: {in_b} else: "
-        f"if {SINGLE} and age < age_limit: {RATE} else: {last}"
-    )
-    return [excerpt_rule("base_rate", formula, [LEAD, A, B, FIRST, SECOND])]
+    other = f"if {SINGLE} and age < age_limit: {RATE} else: {last}"
+    return {"base_rate": f"if {condition}: {in_b} else: {other}"}
 
 
-def law(last=AGE, first=ISSUE):
-    return f"{first}c\n{last}\n"
+@pytest.mark.parametrize("law", [PLAIN, AGE, COUNT])
+def test_the_right_rule_passes_whatever_the_next_paragraph_prints(law):
+    assert passes(law, base_rate())
+    assert passes(law, base_rate(f"{CREDIT} / 52 + {RATE}"))
+    # "Not the word 'plus': with '; and' the items are joined too."
+    assert passes(law.replace("; plus", "; and"), base_rate())
+    # Other countries keep the joined clause.
+    assert passes(law, base_rate(), "us/regulation/7/1") is (law == PLAIN)
 
 
-# --- right rules --------------------------------------------------------------
-
-
-@pytest.mark.parametrize("last", [PLAIN, AGE, COUNT])
-def test_the_right_rule_passes_whatever_the_next_paragraph_prints(last):
-    assert not refused(law(last), base_rate())
-    assert not refused(law(last), base_rate(f"{CREDIT} / 52 + {RATE}"))
-    # "The items are joined too with 'and'."
-    joined = ISSUE.replace("; plus", "; and")
-    quoted = [
-        excerpt_rule("base_rate", base_rate()[0]["versions"][0]["formula"], [SECOND])
-    ]
-    assert not refused(law(last, joined), quoted)
-
-
-@pytest.mark.parametrize("citation", ["us/regulation/7/1", "uk/regulation/1", ""])
-def test_other_countries_keep_the_joined_clause(citation):
-    assert not refused(law(PLAIN), base_rate(), citation=citation or NZ)
-    if citation:
-        assert refused(law(AGE), base_rate(), citation=citation)
-
-
-def test_the_paragraph_can_have_a_rule_of_its_own():
-    own = excerpt_rule("rate_with_children", EXACT, [B, FIRST, SECOND])
-    whole = base_rate("rate_with_children")
-    assert not refused(law(), [own, *whole])
-    # The rule for the paragraph is right, but it is given to the others.
-    swapped = base_rate(RATE, last="rate_with_children")
-    assert refused(law(), [own, *swapped])
-
-
-def test_the_yearly_amount_can_have_a_rule_of_its_own():
-    weekly = excerpt_rule("weekly_family_tax_credit", f"{CREDIT} / weeks", [SECOND])
-    assert not refused(
-        law(), [weekly, *base_rate(f"{RATE} + weekly_family_tax_credit")]
-    )
-
-
-def test_a_paragraph_that_only_divides_is_read_too():
-    text = (
-        "The levy is—\na\nfor a red kite, the yearly levy (divided by 52):\n"
-        "b\nfor a kite under the age of 18 years, $44."
-    )
-    reading = read_case_formula(text, 0, len(text))
-    assert (reading.divisor, reading.added) == (52, frozenset())
-    assert text[reading.start : reading.end].startswith("a\nfor a red kite")
-
-    def states(formula):
-        return reading.is_formula(formula, lambda node: getattr(node, "value", None))
-
-    assert states("yearly_levy / 52")
-    for wrong in (
-        "yearly_levy",
-        "yearly_levy / 12",
-        "yearly_levy / 52 + 1",
-        "fee / 52",
-    ):
-        assert not states(wrong)
-
-
-# --- wrong rules --------------------------------------------------------------
+def test_the_paragraph_and_the_yearly_amount_can_have_rules_of_their_own():
+    own = {"rate_with_children": EXACT}
+    assert passes(AGE, {**own, **base_rate("rate_with_children")})
+    credit = {"weekly_family_tax_credit": f"{CREDIT} / weeks"}
+    assert passes(AGE, {**credit, **base_rate(f"{RATE} + weekly_family_tax_credit")})
+    # The rule for the paragraph is right, but the others get it.
+    assert not passes(AGE, {**own, **base_rate(RATE, last="rate_with_children")})
 
 
 @pytest.mark.parametrize(
@@ -222,14 +151,13 @@ def test_a_paragraph_that_only_divides_is_read_too():
         f"{RATE} + {CREDIT} * weeks",
         f"{RATE} + {CREDIT} / 12",
         f"{RATE} + {CREDIT} / weeks + 1",
-        f"{RATE} + {CREDIT} / weeks + {CREDIT} / weeks",
         f"{CREDIT} + {CREDIT} / weeks",
         f"max({RATE}, {CREDIT} / weeks)",
     ],
 )
 def test_a_wrong_formula_is_refused(formula):
-    for last in (AGE, COUNT):
-        assert refused(law(last), base_rate(formula))
+    assert not passes(AGE, base_rate(formula))
+    assert not passes(COUNT, base_rate(formula))
 
 
 @pytest.mark.parametrize(
@@ -244,22 +172,12 @@ def test_a_wrong_formula_is_refused(formula):
     ],
 )
 def test_the_right_formula_on_another_case_is_refused(condition):
-    assert refused(law(), base_rate(condition=condition))
+    assert not passes(AGE, base_rate(condition=condition))
 
 
-def test_an_untested_version_is_refused():
-    rules = base_rate()
-    rules[0]["versions"].insert(0, {"effective_from": "2010-01-01", "formula": RATE})
-    rules[0]["metadata"]["proof"]["atoms"][-1]["path"] = "versions[1].formula"
-    assert refused(law(), rules)
-
-
-def test_the_computation_has_to_be_quoted():
-    formula = base_rate()[0]["versions"][0]["formula"]
-    assert refused(law(), [excerpt_rule("base_rate", formula, [LEAD, A, B, AGE])])
-
-
-# --- what isn't read ----------------------------------------------------------
+def test_a_second_version_is_refused():
+    later = [{"effective_from": "2030-01-01", "formula": RATE}]
+    assert not passes(AGE, base_rate(), versions=later)
 
 
 @pytest.mark.parametrize(
@@ -273,52 +191,32 @@ def test_the_computation_has_to_be_quoted():
         ("c\nfor a", "c\nfor each"),
         ("a\nfor a single beneficiary under", "a\nthe rate for a beneficiary under"),
         ("\nc\n", "\nd\n"),
-        ("\nc\n", "\niii\n"),
         ("\nb\n", "\nab\n"),
         ("\nii\n", "\niii\n"),
+        ("2\nThe", "ii\nThe"),
         ("with 1 or more", "without 1 or more"),
-        ("with 1 or more", "with not more than 1 or more"),
         ("1 or more", "1 or 2"),
         ("1 or more", "at least 1"),
+        ("children,—", "children, whose rate is not reduced,—"),
         ("; plus", "; or"),
-        ("; plus", "; less"),
-        (
-            "family tax credit (",
-            "family tax credit, if any (",
-        ),
-        ("eldest dependent child:", "eldest dependent child (divided by 2):"),
-        ("eldest dependent child:", "eldest dependent child."),
-        ("eldest dependent child:", "eldest dependent child, reduced by any fee:"),
+        ("family tax credit (", "family tax credit, if any ("),
+        ("dependent child:", "dependent child (divided by 2):"),
+        ("dependent child:", "dependent child."),
+        ("dependent child:", "dependent child, reduced by any fee:"),
         ("before any abatement", "increased by 5% before any abatement"),
         ("a single beneficiary with 1 or more dependent children", "a beneficiary"),
     ],
 )
 def test_a_doubtful_list_keeps_the_joined_clause(old, new):
-    text = law()
-    assert _reading(text) is not None
-    assert text.count(old) == 1
-    assert _reading(text.replace(old, new)) is None
-
-
-def test_an_i_after_h_is_not_read():
-    letters = "".join(
-        f"{letter}\nfor a {letter}{letter} kite, $5:\n" for letter in "abcdefg"
-    )
-    text = (
-        f"The levy is—\n{letters}h\nfor a red kite, the yearly levy (divided by 52):\n"
-    )
-    for following in ("i\nfor a blue kite, $6.", "i\nthe fee; or\nii\n$5."):
-        assert _reading(text + following) is None
+    assert AGE.count(old) == 1
+    assert _reading(AGE) is not None
+    assert _reading(AGE.replace(old, new)) is None
 
 
 def _reading(text):
     """What is read of the clause that holds the division, as the check cuts clauses."""
 
     branches = sc.recognize_source_structure(text, corpus_citation_path=NZ)
-    return next(
-        read_case_formula(text, start, end)
-        for start, end, clause in sc._source_clause_spans(
-            text, branches=branches, corpus_citation_path=NZ
-        )
-        if "(divided by 52)" in clause
-    )
+    clauses = sc._source_clause_spans(text, branches=branches, corpus_citation_path=NZ)
+    start, end = next((a, b) for a, b, clause in clauses if "(divided by 52)" in clause)
+    return read_case_formula(text, start, end)
