@@ -163,6 +163,13 @@ class NonComputationalProof:
 # -- empty claim ---------------------------------------------------------------
 
 
+#: Said in a refusal of a module that holds only ``delegates`` records.
+DELEGATES_RECORD_NOTE = (
+    " A `source_relation` record of type `delegates` says which authority sets a "
+    "value; it is not a rule and encodes no branch."
+)
+
+
 def is_delegates_record(rule: object) -> bool:
     """A ``source_relation`` record that only says who may set a value."""
 
@@ -659,12 +666,7 @@ def non_computational_unit_issues(
     )
     if proof is not None:
         return (), proof
-    record_note = (
-        " A `source_relation` record of type `delegates` says which authority "
-        "sets a value; it is not a rule and encodes no branch."
-        if payload.get("rules")
-        else ""
-    )
+    record_note = DELEGATES_RECORD_NOTE if payload.get("rules") else ""
     issue = ValidationIssue(
         "[complete-source-unit:non-computational] The module has no rules and "
         "no `module.deferred_outputs`, so it claims that "

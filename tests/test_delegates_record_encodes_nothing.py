@@ -137,9 +137,12 @@ def test_a_deferral_of_another_unit_does_not_help():
         "reason": "Cannot be computed until 20 CFR 610.4 is encoded.",
     }
     for rules in ([], [_record()]):
-        assert CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT.id in _checks(
-            rules, STATE_LAW, [], [foreign]
+        content = _module(rules, STATE_LAW, [foreign])
+        issues = _analyze(content, STATE_LAW, CITATION, []).issues
+        message = next(
+            str(i) for i in issues if i.check == CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT.id
         )
+        assert ("`delegates`" in message) is bool(rules)
 
 
 def test_the_record_does_not_cover_a_branch_beside_a_rule():

@@ -106,6 +106,7 @@ from axiom_encode.harness.measurement_role_evidence import (
     bind_measurement_roles,
 )
 from axiom_encode.harness.non_computational import (
+    DELEGATES_RECORD_NOTE,
     NonComputationalProof,
     SiblingHeadings,
     has_no_rules,
@@ -13258,12 +13259,13 @@ def _no_rule_foreign_deferral_issues(
         named = output.strip().partition("#")[0]
         if any(named == own or named.startswith(f"{own}/") for own in own_targets):
             return []
+    record_note = DELEGATES_RECORD_NOTE if payload.get("rules") else ""
     return [
         ValidationIssue(
             "[complete-source-unit:deferral] The module has no rules, and no "
             "`module.deferred_outputs` entry names an output of its own source "
             f"unit {corpus_citation_path}, so it says nothing about the unit's "
-            "text. Remove each deferral that names an output of another unit, "
+            f"text.{record_note} Remove each deferral that names an output of another unit, "
             "and encode every rule the unit states. Do not invent a rule the "
             "source does not state.",
             check=CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT,
