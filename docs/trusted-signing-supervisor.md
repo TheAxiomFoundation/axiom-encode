@@ -283,8 +283,10 @@ in ordered chunks, so the reviewer still sees the whole content:
   own entries: a key or a list item, such as a row of a table. The outermost
   entries that give parts within a chunk are used. Each call that shows a part
   of such a file says in which case and entry the part starts or stops, by
-  number, and that an input or output in another part is not a defect. A file
-  whose cases all fit keeps the cuts between cases.
+  number, which input, table and output keys the whole case has, and that an
+  input or output in another part is not a defect. When the inputs and the
+  expected output are in different parts, no call can check one against the
+  other. A file whose cases all fit keeps the cuts between cases.
 - When those cuts give no plan, the module may also be cut at the start of an
   item of `module.interpretations`. Each item is one recorded reading of the
   law. A module with an alias, a merge key or the same key written twice gets no
@@ -294,9 +296,9 @@ in ordered chunks, so the reviewer still sees the whole content:
   number, and that the outline does not list them. A module that has a plan
   without these cuts keeps its chunks, calls and prompts.
 - When those cuts give no plan either, a module of at most 56,000 characters is
-  shown whole in every call.
-- Any other chunk has at most 24,000 characters. One call shows one module chunk, at
-  most one source chunk and at most one companion chunk, each between two
+  shown whole in every call, if each prompt stays within the byte limit below.
+- Any other chunk has at most 24,000 characters. One call shows one module
+  chunk, at most one source chunk and at most one companion chunk, each between two
   marker lines that carry the SHA-256 of that chunk. The calls together show
   every module chunk beside every source chunk, and every companion chunk
   once.
@@ -326,7 +328,8 @@ calls for one unit. Above a cap, with a text that cannot be cut into chunks, or
 with a prompt above 120,000 bytes, the review is incomplete: no reviewer call is
 made. The encode prints `generalist_review=incomplete` and the reason, and the
 record is `unavailable` (`reviewer_error`). That is no pass and no refusal of
-the candidate. The flag refuses it. Until December 2026 the reviewer got the
+the candidate. The flag refuses it. An eval suite counts it as an artifact
+without a pass, like a reviewer that could not start. Until December 2026 the reviewer got the
 start of each file in that case, and could refuse a correct module as truncated;
 such records say `partial` (`review_saw_truncated_file`, or
 `review_saw_truncated_source` when only the source excerpt was cut).

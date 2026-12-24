@@ -80316,7 +80316,7 @@ def _print_eval_metrics(result) -> None:
         reviewer_issues = list(result.metrics.generalist_review_issues or [])
         detail = reviewer_issues[0] if reviewer_issues else "no score returned"
         # The calls could not show the whole candidate, so none was made.
-        state = "incomplete" if detail.startswith(REVIEW_INCOMPLETE) else "error"
+        state = "incomplete" if detail.startswith(f"{REVIEW_INCOMPLETE}: ") else "error"
         print(f"  generalist_review={state} {detail[:300]}")
         print(
             "WARNING: the generalist reviewer did not produce a review; "

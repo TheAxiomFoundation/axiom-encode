@@ -135,14 +135,15 @@ def _severity_for(kind: str) -> Severity:
 def _review_stage(passed: bool, failures: Iterable[Any]) -> dict[str, Any]:
     """The status and reason of a review stage, from the findings that fail it.
 
-    A review that was not made, because the calls could not show the whole
-    candidate, is an error of the stage and no refusal of the candidate.
+    ``failures`` holds the messages of a review without a score only. A review
+    that was not made, because the calls could not show the whole candidate, is
+    an error of the stage and no refusal of the candidate.
     """
 
     if passed:
         return {"status": StageStatus.passed, "reason_code": None}
     messages = [str(failure) for failure in failures]
-    if messages and all(m.startswith(REVIEW_INCOMPLETE) for m in messages):
+    if messages and all(m.startswith(f"{REVIEW_INCOMPLETE}: ") for m in messages):
         return {"status": StageStatus.error, "reason_code": REVIEW_INCOMPLETE}
     return {"status": StageStatus.failed, "reason_code": "reviewer_rejected"}
 
@@ -232,7 +233,9 @@ def _gate_events_from_metrics(metrics: Any) -> list[dict[str, Any]]:
                 "stage": "gate.review",
                 **_review_stage(
                     review_pass,
-                    getattr(metrics, "generalist_review_issues", None) or [],
+                    getattr(metrics, "generalist_review_issues", None) or []
+                    if getattr(metrics, "generalist_review_score", None) is None
+                    else [],
                 ),
                 "attrs": {
                     "score": getattr(metrics, "generalist_review_score", None),
@@ -612,7 +615,8 @@ def synthesize_backfill_events(
                                 message=str(msg),
                             )
                         )
-            # A failed review without a message gives "", which is a refusal.
+            # A review with a score has no critical issue (it has important
+            # ones), so it gives "", which is a refusal.
             failures = [
                 message
                 for review in review_results.reviews

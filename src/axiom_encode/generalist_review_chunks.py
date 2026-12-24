@@ -102,6 +102,8 @@ _INNER_ENTRY_PREFIX = re.compile(r" *(?:[-?] +)*")
 # The keys of a test case that a notice may name. The notice stands outside the
 # quoted blocks, so another key of the candidate is given by its position.
 _TEST_KEYS = frozenset({"input", "inputs", "output", "outputs", "tables"})
+# A notice names at most this many keys and items on the way to a cut.
+_POSITION_DEPTH = 6
 # The dash of a list item, on the line where the item itself starts.
 _ITEM_PREFIX = re.compile(r" *- +")
 _MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -350,32 +352,46 @@ class _Entry:
     path: tuple[str, ...]
 
 
-def _test_entries(text: str) -> list[_Entry]:
-    """Every block entry of the root list of a companion test, in text order.
-
-    Empty when the parser cannot read the text or its root is no list. An
-    alias has the node of its anchor, so it is met a second time or before the
-    entry in front of it: it is no entry, and nothing below it is.
-    """
+def _test_case_nodes(text: str) -> list[yaml.Node]:
+    """The items of the root list of a companion test; empty when it has none."""
 
     try:
         root = yaml.compose(text, Loader=yaml.SafeLoader)
     except (yaml.YAMLError, RecursionError, ValueError):
         return []
-    if not isinstance(root, yaml.SequenceNode):
-        return []
+    return list(root.value) if isinstance(root, yaml.SequenceNode) else []
+
+
+def _case_keys(case: yaml.Node) -> str:
+    """The keys of :data:`_TEST_KEYS` that a whole test case has, in order."""
+
+    pairs = case.value if isinstance(case, yaml.MappingNode) else []
+    names = [getattr(key, "value", None) for key, _value in pairs]
+    present = [name for name in names if isinstance(name, str) and name in _TEST_KEYS]
+    return ", ".join(f"`{name}`" for name in present) or "none"
+
+
+def _test_entries(text: str) -> list[_Entry]:
+    """Every block entry of the root list of a companion test, in text order.
+
+    Empty when the parser cannot read the text or its root is no list. An
+    alias has the node of its anchor, so it is met a second time: it is no
+    entry, and nothing below it is. An anchor can contain its own alias.
+    """
+
     entries: list[_Entry] = []
-    position = -1
+    seen: set[int] = set()
     # The next node to visit is the last one of the list.
     waiting: list[tuple[yaml.Node, int, int, tuple[str, ...], bool]] = [
-        (item, 1, number, (), True) for number, item in enumerate(root.value, start=1)
+        (item, 1, number, (), True)
+        for number, item in enumerate(_test_case_nodes(text), start=1)
     ][::-1]
     while waiting:
         node, depth, case, path, is_entry = waiting.pop()
-        start = node.start_mark.index
-        if start < position:
+        if id(node) in seen:
             continue
-        position = start
+        seen.add(id(node))
+        start = node.start_mark.index
         if is_entry:
             line_start = text.rfind("\n", 0, start) + 1
             if _INNER_ENTRY_PREFIX.fullmatch(text, line_start, start) is not None and (
@@ -447,15 +463,24 @@ def chunk_companion_test(
 
 
 def _case_positions(text: str, chunked: ChunkedText) -> tuple[str, ...]:
-    """For each chunk, the test case that its start and its end are inside of."""
+    """For each chunk, the test case that its start and its end are inside of.
+
+    Each cut case comes with the list of its input, table and output keys, so
+    a call that sees a part knows whether the case has the others at all.
+    """
 
     entries = {entry.cut: entry for entry in _test_entries(text)}
+    cases = _test_case_nodes(text)
 
     def inside(cut: int, where: str) -> str | None:
         entry = entries.get(cut)
         if entry is None or entry.depth == 1:
             return None
-        return f"test case {entry.case}, {where} `{' / '.join(entry.path)}`"
+        path = " / ".join(entry.path[:_POSITION_DEPTH])
+        return (
+            f"test case {entry.case}, {where} `{path}` (input, table and output "
+            f"keys of that whole case: {_case_keys(cases[entry.case - 1])})"
+        )
 
     positions: list[str] = []
     start = 0
@@ -778,7 +803,10 @@ def plan_chunked_review(
         )
     if len(rulespec_text) > WHOLE_RULESPEC_CHARS:
         return None
-    rulespec = _chunked_text(rulespec_text, (rulespec_text,))
+    try:
+        rulespec = _chunked_text(rulespec_text, (rulespec_text,))
+    except UnicodeError:
+        return None
     plan = _plan_for_chunks(rulespec_text, rulespec, test, source, max_calls)
     return None if plan is None else replace(plan, test_positions=test_positions)
 
@@ -879,7 +907,8 @@ _NOTICE_SPLIT_CASE = (
     "- A test case of the companion test file is larger than one call can show, "
     "so the file is also split inside that case. The part in this call {position}. "
     "Another call shows the rest of that case. An input, a table row or an "
-    "expected output of it that is not shown here is not a defect of this call.\n"
+    "expected output that is in another part is not a defect of this call. A "
+    "whole case without an output key is a defect.\n"
 )
 _NOTICE_SPLIT_SOURCE = (
     "- The source excerpt is shown in part. A rule whose source words are not "

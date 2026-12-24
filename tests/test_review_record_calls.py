@@ -276,6 +276,8 @@ def test_a_review_that_cannot_show_every_byte_is_not_passed(tmp_path):
     record = make_record(tmp_path, output=reply(), source_text="word\n" * (8 * 24_000))
     assert record["status"] == "unavailable"
     assert record["generalist_review"]["reason"] == "reviewer_error"
+    assert record["calls"] == []
+    assert record["findings"][0]["text"].startswith("review_incomplete: ")
     assert any("the review status is unavailable" in issue for issue in admit(record))
 
 

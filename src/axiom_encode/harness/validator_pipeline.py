@@ -45432,6 +45432,7 @@ Output ONLY valid JSON:
             issues=[error],
             duration_ms=int((time.time() - start) * 1000),
             error=error,
+            details={REVIEW_CALLS_DETAIL: []},
         )
 
     def _run_chunked_generalist_review(

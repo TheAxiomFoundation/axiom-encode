@@ -1684,6 +1684,58 @@ def test_an_alias_and_what_is_below_it_give_no_cut():
     ]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- &a\n  - *a\n" + "  - k1\n" * 6000,
+        "- &a\n  input: *a\n" + "".join(f"  k{n}: 1\n" for n in range(6000)),
+    ],
+)
+def test_an_anchor_that_contains_itself_ends(text):
+    chunked, positions = chunk_companion_test(text)
+
+    assert "".join(chunk.text for chunk in chunked.chunks) == text
+    assert len(positions) == len(chunked.chunks) > 1
+
+
+def test_a_part_of_a_case_names_the_keys_of_the_whole_case():
+    case = _table_case(400)
+    _chunked, positions = chunk_companion_test(case)
+    assert "keys of that whole case: `tables`, `output`)" in positions[0]
+
+    _chunked, positions = chunk_companion_test(case[: case.index("  output:\n")])
+    assert "keys of that whole case: `tables`)" in positions[0]
+
+
+def test_the_position_of_a_deep_cut_is_short():
+    depth = 40
+    text = "- a:\n" + "".join(" " * (n + 4) + "a:\n" for n in range(depth))
+    text += (" " * (depth + 4) + "- one row of the list\n") * 1000
+
+    _chunked, positions = chunk_companion_test(text)
+
+    assert len(positions) > 1
+    assert max(map(len, positions)) < 400
+
+
+def test_the_prompts_of_a_plan_from_before_did_not_change():
+    """The digest of the prompts that version 0.2.2528 made for this candidate."""
+
+    module, companion, source = _large_candidate()
+    prompts = chunked_review_prompts(
+        plan_chunked_review(module, companion, source),
+        prompt_template="TEMPLATE",
+        review_source=ReviewSource(source, "BEFORE", "AFTER"),
+        review_context=None,
+        oracle_section="",
+    )
+
+    assert len(prompts) == 5
+    assert hashlib.sha256("\0".join(prompts).encode()).hexdigest() == (
+        "0546938d18972ebaa5f39ab5c84e974ac74d9fa862f22d1d4ec2887dbf3331da"
+    )
+
+
 @pytest.mark.parametrize("text", ["", "a: 1\n", "- [\n", "- a\n---\n- b\n"])
 def test_a_companion_that_is_no_readable_list_gets_no_inner_cut(text):
     assert companion_case_cuts(text, 1) == yaml_entry_cuts(text)
