@@ -557,9 +557,13 @@ review-fix cycle.
    - `reads_after_preflight` counts the reads of an owner run. A harness run
      makes more, so the wiring must reserve its own number.
    - #2912 adds the job `candidate_validation` before the signing approval.
-     The encode job must keep it in `needs` also for a harness run, so that a
-     candidate that the present encoder refuses never reaches the signing key.
-     Its result is a filter and not evidence: the job is unprotected, and the
+     For a harness run the encode job must keep it in `needs` and must keep
+     the condition on its result in `if`: that `if` starts with
+     `!cancelled()`, so `needs` alone stops nothing. The output
+     `reviewed_candidate_promotion` of the budget job must be `true` for such
+     a run, because `false` skips the validation and still admits the encode
+     job. Then a candidate that the present encoder refuses never reaches the
+     signing key. Its result is a filter and not evidence: the job is unprotected, and the
      harness admission must not read it. The signing job validates again on
      its own checkouts.
 5. The merge guard, retargeted to harness evidence (on #2286).
