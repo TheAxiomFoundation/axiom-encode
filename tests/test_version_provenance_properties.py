@@ -425,12 +425,10 @@ class _History:
             mark, sha = line.split()
             self.shas[int(mark.removeprefix(":"))] = sha
         published = self.shas[self.fetched or self.main[-1]]
-        subprocess.run(
-            ["git", "-C", str(repo), "update-ref"]
-            + [version_provenance.PUBLISHED_MAIN, published],
-            check=True,
-            capture_output=True,
-        )
+        github = _github(root)
+        _git(root, "init", "-q", "--bare", str(github))
+        (github / "objects/info/alternates").write_text(f"{repo / '.git/objects'}\n")
+        _git(github, "update-ref", "refs/heads/main", published)
         return repo
 
 
@@ -504,8 +502,17 @@ def _written(operations: list[tuple]) -> Iterator[tuple[_History, Path, Path]]:
     for operation in operations:
         history.apply(operation)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-        root = Path(directory)
-        yield history, history.write(root), root
+        root = Path(directory).resolve()
+        with pytest.MonkeyPatch.context() as patch:
+            address = str(_github(root))
+            patch.setattr(version_provenance, "PUBLISHED_REPOSITORY", address)
+            patch.setattr(provisioner, "_PUBLISHED_REPOSITORY", address)
+            yield history, history.write(root), root
+
+
+def _github(root: Path) -> Path:
+    """What stands for GitHub's repository in one example."""
+    return root / "github.git"
 
 
 def _git(repo: Path, *args: str) -> str:

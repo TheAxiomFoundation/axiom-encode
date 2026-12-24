@@ -832,10 +832,21 @@ def _nothing(_repo: Path) -> None:
     return None
 
 
-def _publish(repo: Path) -> str:
-    """HEAD becomes main as the checkout last fetched it."""
-    _git(repo, "update-ref", version_provenance.PUBLISHED_MAIN, "HEAD")
-    return _git(repo, "rev-parse", "HEAD")
+def _publish(repo: Path, commit: str = "HEAD", branch: str = "main") -> str:
+    """``commit`` becomes main on GitHub, which is a local repository here."""
+    github = repo.parent / "github.git"
+    _git(repo, "init", "-q", "--bare", str(github))
+    _git(repo, "push", "-q", "-f", str(github), f"{commit}:refs/heads/{branch}")
+    return _git(repo, "rev-parse", commit)
+
+
+@pytest.fixture(autouse=True)
+def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """No test here reads the real GitHub."""
+    path = tmp_path / "github.git"
+    monkeypatch.setattr(version_provenance, "PUBLISHED_REPOSITORY", str(path))
+    monkeypatch.setattr(provisioner, "_PUBLISHED_REPOSITORY", str(path))
+    return path
 
 
 APP, GITHUB = (
@@ -1044,17 +1055,18 @@ def test_a_merge_that_is_not_exactly_a_bump_counts_from_its_commit(
 
 
 @pytest.mark.parametrize("work", ["by-merge", "plain"])
-@pytest.mark.parametrize("main", ["fetched", "behind", "absent", "private"])
+@pytest.mark.parametrize("main", ["current", "behind", "unreadable"])
 def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, work: str, main: str
 ):
     """The merge has the exact shape of a landing, but a person made it, so the
-    private work under it stays unversioned, whatever origin/main names."""
+    private work under it stays unversioned, whatever the checkout's origin/main
+    names."""
     bump, landed = _late_bump(repo)
-    if main == "behind":  # the fetch is older than the bump's landing
-        _git(repo, "update-ref", version_provenance.PUBLISHED_MAIN, f"{landed}^1")
-    elif main == "absent":
-        _git(repo, "update-ref", "-d", version_provenance.PUBLISHED_MAIN)
+    if main == "behind":
+        _publish(repo, f"{landed}^1")
+    elif main == "unreadable":
+        shutil.rmtree(repo.parent / "github.git")
     _git(repo, "checkout", "-qb", "private", f"{bump}^")
     if work == "by-merge":
         _git(repo, "checkout", "-qb", "topic")
@@ -1065,20 +1077,104 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
         _git(repo, "merge", "-q", "--no-ff", "topic", "-m", "merge topic")
     _git(repo, "merge", "-q", "--no-ff", bump, "-m", "merge the bump")
     merge = _git(repo, "rev-parse", "HEAD")
-    if main == "absent":  # a ref below that name is not main
-        _git(repo, "update-ref", f"{version_provenance.PUBLISHED_MAIN}/x", landed)
-    if main == "private":  # a clone of this checkout, or of a fork
-        _publish(repo)
+    _git(repo, "update-ref", "refs/remotes/origin/main", merge)
     assert version_provenance._bump_landing_refusal(repo, merge) is None
     assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
     assert version_provenance.unversioned_changes(repo) == [
         "src/axiom_encode/private.py"
     ]
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
-    # The landing itself has its version only where main is known to hold it.
+    # The landing itself has its version only when GitHub's main holds it.
     _git(repo, "checkout", "-q", landed)
-    refused = main != "fetched"
+    _git(repo, "update-ref", "refs/remotes/origin/main", landed)
+    refused = main != "current"
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {refused}
+
+
+def _ignores_letter_case(directory: Path) -> bool:
+    (directory / "case").touch()
+    return (directory / "CASE").exists()
+
+
+@pytest.mark.parametrize("candidate_ref", ["fetched", "moved"])
+def test_a_queue_candidate_that_never_landed_gets_no_version(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    github: Path,
+    candidate_ref: str,
+):
+    """GitHub signs the candidate too, so only its main tells it from a landing.
+    Where file names ignore letter case, fetching a branch named ``Main`` writes
+    the candidate over the checkout's origin/main."""
+    bump, candidate = _late_bump(repo)
+    base = _git(repo, "rev-parse", f"{bump}^")
+    _publish(repo, base)
+    _git(repo, "remote", "add", "origin", str(github))
+    _git(repo, "fetch", "-q", "origin")
+    if candidate_ref == "moved" or not _ignores_letter_case(tmp_path):
+        _git(repo, "update-ref", "refs/remotes/origin/main", candidate)
+    else:
+        # A server that keeps both names, as GitHub does: packed, not as files.
+        _publish(repo, candidate, "candidate")
+        (github / "packed-refs").write_text(
+            f"# pack-refs with: peeled fully-peeled sorted \n"
+            f"{candidate} refs/heads/Main\n{base} refs/heads/main\n"
+        )
+        shutil.rmtree(github / "refs/heads")
+        (github / "refs/heads").mkdir()
+        _git(repo, "fetch", "-q", "origin")
+    assert _git(repo, "rev-parse", "refs/remotes/origin/main") == candidate
+    assert version_provenance._is_the_apps_landing(repo, candidate)
+    assert version_provenance._bump_landing_refusal(repo, candidate) is None
+    assert not version_provenance._is_published(repo, candidate)
+    assert version_provenance._is_published(repo, base)
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_the_checkouts_settings_do_not_redirect_the_read_of_main(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, github: Path
+):
+    """A checkout whose settings send GitHub's address to a fork."""
+    _bump, candidate = _late_bump(repo)
+    _publish(repo, f"{candidate}^1")
+    fork = tmp_path / "fork.git"
+    _git(repo, "init", "-q", "--bare", str(fork))
+    _git(repo, "push", "-q", str(fork), f"{candidate}:refs/heads/main")
+    _git(repo, "config", f"url.{fork}.insteadOf", str(github))
+    seen = _git(repo, "ls-remote", str(github), "refs/heads/main").split()[0]
+    assert seen == candidate
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_reading_main_leaves_the_checkout_as_it_is(repo: Path, github: Path):
+    """Also when GitHub's main has commits that the checkout lacks."""
+    bump, landed = _late_bump(repo)
+    ahead = repo.parent / "ahead"
+    _git(repo, "clone", "-q", str(github), str(ahead))
+    identity = ("-c", "user.name=T", "-c", "user.email=t@example.com")
+    _git(ahead, *identity, "commit", "-q", "--allow-empty", "-m", "later")
+    _git(ahead, "push", "-q", "origin", "HEAD:refs/heads/main")
+    before = _git(repo, "for-each-ref"), _git(repo, "count-objects", "-v")
+    assert version_provenance.counted_from(repo, landed, bump, "0.2.11") == landed
+    assert (_git(repo, "for-each-ref"), _git(repo, "count-objects", "-v")) == before
+
+
+def test_both_copies_read_main_in_the_same_way():
+    assert provisioner._FETCH_PUBLISHED_MAIN == version_provenance._FETCH_PUBLISHED_MAIN
+    source = Path(provisioner.__file__).read_text(), SCRIPT.read_text()
+    address = 'PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/'
+    assert all(text.count(address + 'axiom-encode"\n') == 1 for text in source)
+
+
+def test_an_ordinary_bump_needs_no_read_of_github(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Nothing landed ahead of it, so both starts give the same verdict."""
+    _late_bump(repo, between=_write_file("docs.md", "docs\n"))
+    monkeypatch.setattr(version_provenance, "_is_published", None)
+    monkeypatch.setattr(provisioner, "_is_published", None)
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
 
 
 @pytest.mark.parametrize(
@@ -1236,9 +1332,7 @@ _DIGEST_INFO = version_provenance._SHA256_DIGEST_INFO
 
 def _padded(start: bytes, fill: int, end: bytes = b""):
     """PKCS#1 v1.5 with ``fill`` bytes of padding (202 is right for this key)."""
-    return lambda digest: (
-        start + b"\xff" * fill + b"\x00" + _DIGEST_INFO + digest + end
-    )
+    return lambda digest: start + b"\xff" * fill + b"\x00" + _DIGEST_INFO + digest + end
 
 
 _CRAFTED_SIGNATURES = {
@@ -1426,7 +1520,7 @@ def test_a_missing_blob_in_the_version_history_is_a_failure(repo: Path, tmp_path
 @pytest.mark.parametrize(
     "command",
     [
-        "for-each-ref",
+        "init",
         "rev-list --first-parent",
         "cat-file commit",
         "diff --raw",

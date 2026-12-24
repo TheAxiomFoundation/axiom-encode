@@ -1755,29 +1755,8 @@ def _require_snapshot_version_bump(
     counted_from = _version_counted_from(
         trusted_git, git_dir, home, commit, version_commit
     )
-    changed = (
-        _hardened_git(
-            trusted_git,
-            git_dir,
-            home,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=ACDMRT",
-            "-z",
-            counted_from,
-            commit,
-        )
-        .decode("utf-8")
-        .split("\0")
-    )
-    # Deletions and both sides of a move count, and -z keeps non-ASCII names
-    # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     unversioned = sorted(
-        {path for path in changed if path and _is_encoder_versioned_path(path)}
-    )
-    unversioned = sorted(
-        set(unversioned)
+        _encoder_changes(trusted_git, git_dir, home, counted_from, commit)
         | _main_history_unversioned(trusted_git, git_dir, home, commit, counted_from)
     )
     if unversioned:
@@ -2048,31 +2027,67 @@ def _version_counted_from(
     if (
         arrival is not None
         and arrival != version_commit
-        and _is_published(trusted_git, git_dir, home, arrival)
+        and _encoder_changes(trusted_git, git_dir, home, version_commit, arrival)
         and _is_the_apps_landing(trusted_git, git_dir, home, arrival)
         and _lands_exactly_the_bump(trusted_git, git_dir, home, arrival, version_commit)
+        and _is_published(trusted_git, git_dir, home, arrival)
     ):
         return arrival
     return version_commit
 
 
+# The same values as in version_provenance; a test keeps them equal.
+_PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/axiom-encode"
+_FETCH_PUBLISHED_MAIN = (
+    "-c",
+    "http.lowSpeedLimit=1000",
+    "-c",
+    "http.lowSpeedTime=30",
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--no-auto-maintenance",
+)
+
+
 def _is_published(trusted_git: Path, git_dir: Path, home: Path, commit: str) -> bool:
     """version_provenance._is_published: whether ``commit`` is on the
-    first-parent line of main as the copied repository last fetched it."""
-    published = _hardened_git_text(
-        trusted_git,
-        git_dir,
-        home,
-        "for-each-ref",
-        "--format=%(refname) %(objectname)",
-        "refs/remotes/origin/main",
-    ).split()
-    # The pattern also matches refs below that name.
-    if published[:1] != ["refs/remotes/origin/main"] or len(published) != 2:
-        return False
-    line = _hardened_git_text(
-        trusted_git, git_dir, home, "rev-list", "--first-parent", published[1]
-    )
+    first-parent line of main as GitHub has it now. No ref and no setting of the
+    copied repository has a part in the answer; only its objects are borrowed.
+    False when GitHub cannot be read."""
+    with tempfile.TemporaryDirectory(dir=home.parent) as directory:
+        checked = Path(directory) / "checked.git"
+        _hardened_git(
+            trusted_git, checked, home, "init", "--quiet", "--bare", "--template="
+        )
+        (checked / "objects/info/alternates").write_text(
+            f"{(git_dir / 'objects').resolve()}\n"
+        )
+        try:
+            _hardened_git(
+                trusted_git,
+                checked,
+                home,
+                *_FETCH_PUBLISHED_MAIN,
+                _PUBLISHED_REPOSITORY,
+                "+refs/heads/main:refs/axiom/checked-main",
+            )
+        except _HardenedGitFailure as failure:
+            print(
+                "the encoder version counts from its bump's own commit, because "
+                f"GitHub's main could not be read: {failure}",
+                file=sys.stderr,
+            )
+            return False
+        line = _hardened_git_text(
+            trusted_git,
+            checked,
+            home,
+            "rev-list",
+            "--first-parent",
+            "refs/axiom/checked-main",
+        )
     return commit in line.split()
 
 
@@ -2288,26 +2303,35 @@ def _main_history_unversioned(
         unversioned.update(_ENCODER_VERSION_FILES)
     arrival = _first_parent_arrival(history, current)
     if arrival is not None and arrival != version_commit:
-        changed = (
-            _hardened_git(
-                trusted_git,
-                git_dir,
-                home,
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "--diff-filter=ACDMRT",
-                "-z",
-                arrival,
-                commit,
-            )
-            .decode("utf-8")
-            .split("\0")
-        )
-        unversioned.update(
-            path for path in changed if path and _is_encoder_versioned_path(path)
-        )
+        unversioned |= _encoder_changes(trusted_git, git_dir, home, arrival, commit)
     return unversioned
+
+
+def _encoder_changes(
+    trusted_git: Path, git_dir: Path, home: Path, base: str, commit: str
+) -> set[str]:
+    """The versioned paths that differ between two commits.
+
+    Deletions and both sides of a move count, and -z keeps non-ASCII names
+    unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
+    """
+    changed = _hardened_git(
+        trusted_git,
+        git_dir,
+        home,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=ACDMRT",
+        "-z",
+        base,
+        commit,
+    )
+    return {
+        path
+        for path in changed.decode("utf-8").split("\0")
+        if path and _is_encoder_versioned_path(path)
+    }
 
 
 def _export_encoder_package(

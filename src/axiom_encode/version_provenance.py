@@ -542,9 +542,9 @@ def counted_from(
     holds that pull request. Changes after the merge need a new bump, as before.
 
     Only ``ref``'s first-parent arrival at ``version`` can count, only when
-    that merge is on the first-parent line of ``PUBLISHED_MAIN``, GitHub made it
-    for the bump App's pull request (``_is_the_apps_landing``), and
-    ``_bump_landing_refusal`` finds nothing. Any other merge, such as one of a
+    that merge is on the first-parent line of GitHub's main (``_is_published``),
+    GitHub made it for the bump App's pull request (``_is_the_apps_landing``),
+    and ``_bump_landing_refusal`` finds nothing. Any other merge, such as one of a
     pull request with a hand bump, counts from ``bump`` as before. So does a
     merge of the bump's commit into a private branch, whose own changes no
     published version names: GitHub signs no commit of a person with the App
@@ -559,38 +559,93 @@ def counted_from(
         return bump
     if _parents(repo, arrival, environment)[1:] != [bump]:
         return bump
-    if not _is_published(repo, arrival, environment):
-        return bump
+    if not _changed_since(repo, bump, arrival, environment):
+        return bump  # Nothing landed ahead of it: both starts give one verdict.
     if not _is_the_apps_landing(repo, arrival, environment):
         return bump
     if _bump_landing_refusal(repo, arrival, environment) is not None:
         return bump
+    if not _is_published(repo, arrival, environment):
+        return bump
     return arrival
 
 
-# main as the last fetch from the origin remote saw it.
-PUBLISHED_MAIN = "refs/remotes/origin/main"
+# The encoder's own repository, which is public: reading it needs no login.
+PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/axiom-encode"
 
 
 def _is_published(
     repo: Path, commit: str, environment: dict[str, str] | None = None
 ) -> bool:
-    """Whether ``commit`` is on ``PUBLISHED_MAIN``'s first-parent line; False
-    without that ref. A git failure raises."""
-    published = _git(
+    """Whether ``commit`` is on the first-parent line of GitHub's main.
+
+    Asks GitHub, because the checkout's ``origin/main`` can name another commit:
+    someone moved it, the checkout is a clone of a fork, or, on a file system
+    that ignores letter case, a fetch wrote a branch named ``Main`` over it.
+    main is fetched by its full name into a new repository that only borrows
+    the checkout's objects. So no ref and no setting of the checkout has a part
+    in the answer, and the checkout does not change.
+
+    False when GitHub cannot be read: the rule then counts from the bump's
+    commit, as it did before it knew landings. Any other git failure raises.
+    """
+    objects = _git(
         repo,
-        "for-each-ref",
-        "--format=%(refname) %(objectname)",
-        PUBLISHED_MAIN,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
         environment=environment,
-    ).split()
-    # The pattern also matches refs below that name.
-    if published[:1] != [PUBLISHED_MAIN] or len(published) != 2:
-        return False
-    line = _git(
-        repo, "rev-list", "--first-parent", published[1], environment=environment
-    )
+    ).removesuffix("\n")
+    with tempfile.TemporaryDirectory() as directory:
+        checked = Path(directory) / "checked.git"
+        _git(
+            Path(directory),
+            "init",
+            "--quiet",
+            "--bare",
+            "--template=",
+            str(checked),
+            environment=environment,
+        )
+        (checked / "objects/info/alternates").write_text(f"{objects}\n")
+        try:
+            _git(
+                checked,
+                *_FETCH_PUBLISHED_MAIN,
+                PUBLISHED_REPOSITORY,
+                "+refs/heads/main:refs/axiom/checked-main",
+                environment=environment,
+            )
+        except subprocess.CalledProcessError as exc:
+            print(
+                f"could not read main from {PUBLISHED_REPOSITORY}, so the encoder "
+                f"version counts from its bump's own commit: {exc.stderr.strip()}",
+                file=sys.stderr,
+            )
+            return False
+        line = _git(
+            checked,
+            "rev-list",
+            "--first-parent",
+            "refs/axiom/checked-main",
+            environment=environment,
+        )
     return commit in line.split()
+
+
+# A transfer that stalls for 30 seconds fails.
+_FETCH_PUBLISHED_MAIN = (
+    "-c",
+    "http.lowSpeedLimit=1000",
+    "-c",
+    "http.lowSpeedTime=30",
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--no-auto-maintenance",
+)
 
 
 # The merge queue names the pull request's author as the merge's author, and
