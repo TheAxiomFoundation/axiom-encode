@@ -226,6 +226,39 @@ def test_a_unit_that_is_one_reference_binds(source, reason):
             ),
             SNAP,
         ),
+        *[
+            (
+                f"joined names: {names}",
+                f"any amount determined under {ACT}".replace(
+                    "Food and Nutrition Act", names
+                ),
+                SNAP,
+            )
+            for names in (
+                "Social Security Act and Food Stamp Act",
+                "Social Security Acts and Food Stamp Act",
+                "Internal Revenue Code and Food Stamp Act",
+                "Social Security Amendments and Food Stamp Act",
+                "Social Security Program and the Food Stamp Act",
+            )
+        ],
+        *[
+            (f"closed wording: {words}", f"any amount {words} under {SUCH}", SNAP)
+            for words in (
+                "not required to be deducted",
+                "required to be never deducted",
+                "exempted",
+                "required to be deducted from two thirds of the benefit",
+                "determined, less any fee,",
+                "determined otherwise than",
+            )
+        ],
+        (
+            "other than as defined",
+            f"{LEVIED}{W}, and".replace("(as", "(other than as"),
+            LEGAL,
+        ),
+        ("two terms", f"the term “test” means any drug test, and {T}", DRUG),
         # A second citation.
         ("second U.S.C.", f"{AGREED}{ACT} or 26 U.S.C. 6402(f).", SNAP),
         (

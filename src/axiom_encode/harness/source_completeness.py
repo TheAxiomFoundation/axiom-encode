@@ -14322,7 +14322,7 @@ _REFERENCE_AGREEMENT = (
 )
 # `of this title`, with the footnote number that the U.S. Code text prints.
 _OF_THIS_TITLE = r"(?:\s\d{1,2})?\s+of\s+this\s+title"
-_ACT_NAME_WORD = r"(?!(?:Act|Code)\b)[A-Z][\w’'-]*"
+_ACT_NAME_WORD = r"(?!(?i:acts?|codes?|amendments|regulations?)\b)[A-Z][\w’'-]*"
 _WHOLE_UNIT_USC_REFERENCES = (
     # the term "X" has the meaning given such term in section 802 of title 21
     re.compile(
