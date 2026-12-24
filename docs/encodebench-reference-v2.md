@@ -309,14 +309,20 @@ on none of these lists:
   corpus release and its count. The draw stops when a list is missing, empty,
   older than the day before, or has another count than it states. There is no
   option to skip a list.
-- **Every entry must name a row of the pinned corpus.** A list of module names,
-  or of block numbers of an older release, has a right count and matches
-  nothing. The draw turns module names into citations by one shared function,
-  prints each entry that it cannot resolve, and stops when there is one. An
-  entry is accepted as unresolved only by name, with a reason.
+- **Every entry is matched to the pinned corpus.** A list of module names, or of
+  block numbers of an older release, has a right count and matches nothing. One
+  shared function turns module names into citations. Code then sorts the entries:
+  - The entry is a row, or has rows above or below it: those rows are excluded.
+  - The entry is a web address, or its document has no row in the release: it is
+    counted and printed as "not in this corpus". Such a unit cannot be drawn.
+  - The document is in the release, but the entry is not: the draw stops. Such an
+    entry is accepted only by name, with a reason.
+  - A list whose matched share is more than 5 points under that of the last draw
+    stops the draw. The first draw prints the shares for a person to accept.
 - **Order.** The seed gives one random order of the eligible units per program.
   Two fresh readers label the class and the rule kind of the units in that
-  order, until each cell is full. A unit with class `encode` goes to the cell of
+  order, until each cell is full or 300 units of the program are labelled. A
+  cell that is not full then stays short. A unit with class `encode` goes to the cell of
   its kind, a unit that computes nothing to the controls. Few units have a class
   today, so the class table alone cannot fill the cells.
 - The draw writes the seed, the digest of each list, the number of eligible
@@ -326,8 +332,8 @@ on none of these lists:
   child of a listed unit, a needed unit without a module, and enough free units.
   Over many seeds the draw takes none of the listed ones, and it stays short
   when the free units run out. (2) Each kind of bad list stops the draw, also
-  one in module form or with old block numbers. (3) In CI, the frozen hold-out
-  file and the union of the lists have no unit, parent or child in common, and
+  one in module form or with old block numbers. (3) In CI, the hold-out file
+  as it stands and the union of the lists have no unit, parent or child in common, and
   no hold-out unit starts with `us-az/`. (4) A pool that holds a held-out unit
   is approved: the unit is released and runs.
 
