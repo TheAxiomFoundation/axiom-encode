@@ -736,8 +736,7 @@ def test_an_omitted_pin_of_a_changed_module_refuses(tmp_path, lane_on):
     second.mkdir()
     landing = Landing(second, ONE, second=True, edit={CO: edit})
     (issue,) = landing.issues()
-    assert issue.startswith(f"{CO} line ")
-    assert issue.endswith(f" still pins the old bytes of {PRIMARY}")
+    assert issue == f"{CO} still pins the old bytes of {PRIMARY}"
 
 
 def _bystander(pins, comment: str = "") -> bytes:
@@ -745,14 +744,18 @@ def _bystander(pins, comment: str = "") -> bytes:
     return pc_case.module([("snap_bystander", pins)]) + comment.encode()
 
 
-def test_a_pinner_that_the_receipt_omits_refuses(tmp_path, lane_on):
-    """The writer lost a whole pinner: nothing in the receipt shows it."""
+@pytest.mark.parametrize("kind", ["import", "formula"])
+def test_a_pinner_that_the_receipt_omits_refuses(tmp_path, lane_on, kind):
+    """The writer lost a whole pinner: nothing in the receipt shows it. The
+    exact scanner does not read the pin of a ``formula`` atom."""
     old = pc_case.pin(pc_case.primary())
-    pins = [(f"{reference(PRIMARY)}#{STALE_NAME}", old)]
-    landing = Landing(tmp_path, ONE, late={BYSTANDER: _bystander(pins)})
-    (issue,) = landing.issues()
-    assert issue.startswith(f"{BYSTANDER} line ")
-    assert issue.endswith(f" still pins the old bytes of {PRIMARY}")
+    raw = _bystander([(f"{reference(PRIMARY)}#{STALE_NAME}", old)])
+    if kind != "import":
+        assert raw.count(b"kind: import\n") == 1
+        raw = raw.replace(b"kind: import\n", b"kind: formula\n")
+        assert pc._exact_pins(raw, BYSTANDER) == []
+    landing = Landing(tmp_path, ONE, late={BYSTANDER: raw})
+    assert landing.issues() == [f"{BYSTANDER} still pins the old bytes of {PRIMARY}"]
 
 
 def test_an_old_hash_that_is_no_pin_of_a_changed_module_publishes(tmp_path, lane_on):

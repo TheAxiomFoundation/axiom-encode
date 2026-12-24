@@ -572,10 +572,15 @@ def load_module(raw: bytes, path: str) -> object:
 
 
 def _import_targets(node: object) -> Iterable[object]:
-    """Every ``import.target`` value at any nesting depth of a decoded module.
+    """Every ``import.target`` value at any nesting depth of a decoded module."""
+    return (item["target"] for item in _import_mappings(node))
 
-    The lane's rule (``proof_import_pins``): a mapping with an ``import``
-    mapping that has a ``target``. No structure decides which places count.
+
+def _import_mappings(node: object) -> Iterable[dict]:
+    """Every ``import`` mapping with a ``target``, at any nesting depth.
+
+    The lane's rule (``proof_import_pins``). No structure decides which places
+    count.
     """
     stack = [node]
     while stack:
@@ -583,7 +588,7 @@ def _import_targets(node: object) -> Iterable[object]:
         if isinstance(current, dict):
             imported = current.get("import")
             if isinstance(imported, dict) and "target" in imported:
-                yield imported.get("target")
+                yield imported
             stack.extend(current.values())
         elif isinstance(current, list):
             stack.extend(current)
@@ -2685,9 +2690,11 @@ def unrefreshed_pin_issues(
     whole pinner. The named bytes then replay, and the omitted pin lands
     stale. ``listing`` names every file of the candidate's tree. Each listed
     pinner is scanned, and each other module whose bytes hold an old digest.
-    Only a pin counts, by its own target: not a comment, and not a fresh pin
-    of another module with equal bytes. A pin that was stale on the base
-    holds another hash, so it does not count here.
+    Only a pin counts, by its own target and in every form that the lane's
+    rule knows (``_import_mappings``, not the exact scanner, which reads only
+    atoms of kind ``import``): not a comment, and not a fresh pin of another
+    module with equal bytes. A pin that was stale on the base holds another
+    hash, so it does not count here.
     """
     changed = {primary: old_sha256}
     changed.update({item["path"]: item["before_sha256"] for item in record["pinners"]})
@@ -2701,18 +2708,20 @@ def unrefreshed_pin_issues(
         raw, read_issues = read_head(path)
         issues.extend(read_issues)
         if raw is None:
-            issues.append(_cascade_issue(f"cannot read {path}", module=path))
+            if not read_issues:
+                issues.append(_cascade_issue(f"cannot read {path}", module=path))
             continue
         if path not in pinners and not any(digest in raw for digest in digests):
             continue
+        imports = list(_import_mappings(load_module(raw, path)))
         issues.extend(
-            _cascade_issue(
-                f"{path} line {pin.line} still pins the old bytes of {pin.target_path}",
-                module=path,
+            _cascade_issue(f"{path} still pins the old bytes of {target}", module=path)
+            for target, digest in changed.items()
+            if any(
+                _names_target(item["target"], target)
+                and digest in str(item.get("hash"))
+                for item in imports
             )
-            for pin in _exact_pins(raw, path)
-            if pin.target_path in changed
-            and pin.declared == _digest_pin(changed[pin.target_path])
         )
     return issues
 
