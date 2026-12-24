@@ -1483,8 +1483,14 @@ class TestGuardEndToEnd:
             None,
             "{}",
             '{"applied_files": [{"path": "us/statutes/26/2.yaml"}]}',
+            "signed-old-schema",
         ],
-        ids=["one-file", "empty-second-manifest", "claiming-second-manifest"],
+        ids=[
+            "one-file",
+            "empty-second-manifest",
+            "claiming-second-manifest",
+            "signed-old-schema-second-manifest",
+        ],
     )
     def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path, second):
         """`--all` names the files of the stale manifest; a record can list them.
@@ -1493,7 +1499,10 @@ class TestGuardEndToEnd:
         manifest stands at the position of that file.
         """
 
-        from tests.test_cli import _signed_manifest_payload
+        from tests.test_cli import (
+            TEST_APPLY_SIGNING_BROKER,
+            _signed_manifest_payload,
+        )
 
         path = ".axiom/encoding-manifests/us/statutes/26/1.json"
 
@@ -1512,7 +1521,15 @@ class TestGuardEndToEnd:
             )
             (repo / path).write_text(json.dumps(_signed_manifest_payload(payload)))
             broken = repo / path.replace("1.json", "2.json")
-            broken.write_text(second)
+            text = second
+            if second == "signed-old-schema":
+                old = {"schema_version": "axiom-encode/applied-rulespec/v1"}
+                old["applied_files"] = [
+                    {"path": "us/statutes/26/2.yaml", "sha256": "0" * 64}
+                ]
+                cli._sign_applied_encoding_manifest(old, TEST_APPLY_SIGNING_BROKER)
+                text = json.dumps(old)
+            broken.write_text(text)
             broken.chmod(0o644)
 
         repo, corpus, base = self._build(

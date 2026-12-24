@@ -31680,9 +31680,9 @@ def _unverified_manifest_claims(
     """The manifests that name each file, read without a full verification.
 
     The guard uses this only to word the issues of a module that no verified
-    manifest covers, never to accept one. If a manifest with a valid signature
-    names the file, the others are left out: it was the owner that went stale.
-    A manifest that names no file stands for the module at its own position,
+    manifest covers, never to accept one. If a signed owner manifest names the
+    file, the others are left out: it was the owner that went stale. A manifest
+    that names no possible RuleSpec file stands for the module at its own position,
     but only if no other manifest names that module.
     """
 
@@ -31715,17 +31715,17 @@ def _unverified_manifest_claims(
             for item in (applied_files if isinstance(applied_files, list) else ())
             if isinstance(item, dict)
             and isinstance(item.get("path"), str)
-            and _is_canonical_repo_file_path(item["path"])
+            and _can_name_rulespec_file(item["path"])
         }
         if named:
-            has_signature = verifier is not None and (
-                _historical_artifact_signature_issue(
-                    payload, verifier, Path(repo_path), label, raw
-                )
-                is None
+            is_signed = verifier is not None and _is_signed_owner_manifest(
+                payload,
+                _historical_apply_verifier(
+                    verifier, Path(repo_path), label, raw, payload
+                ),
             )
             for path in named:
-                (signed if has_signature else unsigned)[path].append(label)
+                (signed if is_signed else unsigned)[path].append(label)
         elif relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
             module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
             for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX):
@@ -31733,13 +31733,21 @@ def _unverified_manifest_claims(
     return {**positional, **unsigned, **signed}
 
 
-def _is_canonical_repo_file_path(text: str) -> bool:
+def _can_name_rulespec_file(text: str) -> bool:
+    """A canonical relative path with the RuleSpec suffix that a file can have."""
+
     path = Path(text)
+    try:
+        encoded = os.fsencode(text)
+    except UnicodeEncodeError:
+        return False
     return (
-        path.name != ""
+        path.suffix == RULESPEC_FILE_SUFFIX
         and path.as_posix() == text
         and not path.is_absolute()
         and ".." not in path.parts
+        and b"\0" not in encoded
+        and all(len(part) <= 255 for part in encoded.split(b"/"))
     )
 
 
@@ -33859,6 +33867,17 @@ def _guard_base_manifest_claim_index(
     return index, None
 
 
+def _is_signed_owner_manifest(
+    payload: dict[str, Any], verifier: SigningBroker | Ed25519PublicKey
+) -> bool:
+    """An owner counts as signed by its admitted schema and its signature."""
+
+    return (
+        _apply_manifest_schema_admitted(payload)
+        and _applied_encoding_manifest_signature_issue(payload, verifier) is None
+    )
+
+
 def _guard_single_signed_owner_issues(
     repo_path: Path, *, changed: list[str], roots: tuple[str, ...]
 ) -> list[str]:
@@ -33959,11 +33978,7 @@ def _guard_single_signed_owner_issues(
     def is_signed(path: str) -> bool:
         if path not in signed:
             payload = payloads[path]
-            signed[path] = (
-                _apply_manifest_schema_admitted(payload)
-                and _applied_encoding_manifest_signature_issue(payload, verifier)
-                is None
-            )
+            signed[path] = _is_signed_owner_manifest(payload, verifier)
         return signed[path]
 
     issues: list[str] = []

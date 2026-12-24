@@ -365,7 +365,7 @@ from axiom_encode.repo_routing import (
     canonical_rulespec_root_identity,
     monorepo_checkout_name,
 )
-from axiom_encode.signing_broker import get_signing_broker
+from axiom_encode.signing_broker import SigningBrokerError, get_signing_broker
 from axiom_encode.statute import citation_to_citation_path, parse_usc_citation
 from tests.environment_assertions import (
     environment_variable,
@@ -48255,9 +48255,18 @@ class TestGuardGenerated:
         assert lines() == [line.format("z")]
         # Alone it stands for the module, whatever unusable paths it holds.
         (manifests / "z.json").unlink()
-        for paths in ((), ("",), (".",), ("/" + relative,), ("us//policies/x.yaml",)):
-            write("held", *paths)
-            assert lines() == [line.format("held")], paths
+        for unusable in (
+            *("", ".", "/" + relative, "us//policies/x.yaml", relative + ".bak"),
+            *("us/policies/../policies/held.yaml", "us/policies/a\0b.yaml"),
+            *("us/policies/\ud800.yaml", f"us/policies/{'x' * 251}.yaml"),
+        ):
+            write("held", unusable)
+            assert lines() == [line.format("held")], ascii(unusable)
+        # Nor does a claim of another shape count, or stop the guard.
+        for claims in ([], "x", 5, {"path": relative}, ["x"], [{"path": 5}], [None]):
+            (manifests / "held.json").write_text(json.dumps({"applied_files": claims}))
+            assert lines() == [line.format("held")], claims
+        write("held")
         (tmp_path / "us/policies/held.test.yaml").write_text("[]\n")
         assert lines() == [
             line.format("held").replace("held.yaml", "held.test.yaml"),
@@ -48272,6 +48281,43 @@ class TestGuardGenerated:
         assert [i for i in lines() if "could not be verified, so" in i] == [
             line.format("z")
         ]
+        # An admitted schema with a signature of other bytes is not signed.
+        payload["applied_files"][0]["sha256"] = "1" * 64
+        (manifests / "z.json").write_text(json.dumps(payload))
+        assert [i for i in lines() if "could not be verified, so" in i] == [
+            line.format("a"),
+            line.format("z"),
+        ]
+        # A signature under a schema that the guard no longer admits is none.
+        payload = {"schema_version": "axiom-encode/applied-rulespec/v1"}
+        payload["applied_files"] = [{"path": relative, "sha256": "0" * 64}]
+        _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+        (manifests / "z.json").write_text(json.dumps(payload))
+        assert lines() == [line.format("a"), line.format("z")]
+
+    @pytest.mark.parametrize("broker", ["none", "broken"])
+    def test_all_mode_names_the_module_without_a_trust_root(self, tmp_path, broker):
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifest = tmp_path / ".axiom/encoding-manifests/us/policies/held.json"
+        manifest.parent.mkdir(parents=True)
+        entry = {"path": relative, "sha256": _sha256_file(tmp_path / relative)}
+        manifest.write_text(json.dumps(self._model_manifest([entry])))
+        manifest.chmod(0o644)
+        outcome = (
+            {"return_value": None}
+            if broker == "none"
+            else {"side_effect": SigningBrokerError("no broker")}
+        )
+        with patch("axiom_encode.cli._applied_encoding_manifest_verifier", **outcome):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, all_files=True
+            )
+        assert issues[-1] == (
+            ".axiom/encoding-manifests/us/policies/held.json could not be verified, "
+            f"so {relative} has no verified manifest"
+        )
+        assert len(issues) == 2
 
     def test_all_mode_states_each_issue_of_a_replaced_owner_once(self, tmp_path):
         relative = "us/policies/held.yaml"
