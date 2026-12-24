@@ -304,6 +304,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
     next corpus release, or at the next waiver set when it has no binding for
     each file. One that counts without a look at its manifest stops the lane
     until it is closed.
+  - A branch that moves the pin but has no open pull request is not seen. A
+    manifest stacked on it is judged by the pin of `main`. It cannot reach
+    `main` without a new pull request, and that one is read.
   - GitHub lists at most 3,000 files of a pull request. One with more counts
     as a signed unit and, when it is not a draft, as a pin change, because its
     list cannot show what it changes.

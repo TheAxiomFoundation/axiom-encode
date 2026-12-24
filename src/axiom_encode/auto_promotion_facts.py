@@ -79,9 +79,8 @@ OPEN_PULL_REQUESTS_QUERY: Final = (
     " pullRequests(states:OPEN,first:100,after:$after,"
     "orderBy:{field:CREATED_AT,direction:ASC})"
     "{totalCount pageInfo{hasNextPage endCursor}"
-    " nodes{number isDraft baseRefName headRefName headRefOid changedFiles files(first:100){"
-    + _FILES
-    + "}}}}}"
+    " nodes{number isDraft isCrossRepository baseRefName headRefName headRefOid"
+    " changedFiles files(first:100){" + _FILES + "}}}}}"
 )
 PULL_REQUEST_FILES_QUERY: Final = (
     "query($owner:String!,$name:String!,$number:Int!,$after:String)"
@@ -467,6 +466,7 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
         draft = pull.get("isDraft")
         changed = pull.get("changedFiles")
         head = pull.get("headRefOid")
+        fork = pull.get("isCrossRepository")
         branch = pull.get("headRefName")
         base = pull.get("baseRefName")
         if (
@@ -478,10 +478,15 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
             or number <= 0
             or number in seen
             or type(draft) is not bool
+            or type(fork) is not bool
             or type(changed) is not int
         ):
             return unread
         seen.add(number)
+        if fork:
+            # A base is always a branch of this repository, never one of a fork.
+            # The colon keeps this name apart: no branch name can hold one.
+            branch = f"fork:{number}"
         branches.append((branch, base))
         if changed != _field(pull, "files", "totalCount"):
             if not draft:
@@ -527,8 +532,8 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
             and item["changeType"] != "DELETED"
         )
     # A branch on top of one that moves the pin has the moved pin too. The pin
-    # of ``main`` is the one read here, whatever a pull request from a branch
-    # of that name (a fork, a merge of ``main`` into a pin branch) changes.
+    # of ``main`` is the one read here, whatever a pull request that merges
+    # ``main`` into another branch changes there.
     moved.discard("main")
     for _ in branches:
         moved.update(

@@ -922,6 +922,7 @@ def _open(
     return {
         "number": number,
         "isDraft": draft,
+        "isCrossRepository": False,
         "baseRefName": "main",
         "headRefName": f"branch-{number}",
         "headRefOid": "c" * 40,
@@ -1218,6 +1219,28 @@ def test_a_pull_request_from_main_does_not_move_the_pin_of_main() -> None:
     assert _landing(pulls, _blobs(stale))[0] == STALE
 
 
+@pytest.mark.parametrize("name", ["main", "branch-9"])
+def test_a_fork_that_moves_the_pin_counts_under_any_branch_name(name: str) -> None:
+    fork = {"headRefName": name, "isCrossRepository": True}
+    pulls = _page(_open(4, PIN, MANIFEST, draft=True) | fork)
+    assert _landing(pulls)[0] == LIVE
+    on_top = {**fork, "baseRefName": "branch-1"}
+    pulls = _page(_open(4, MANIFEST) | on_top, _open(1, PIN, draft=True))
+    assert _landing(pulls)[0] == LIVE
+
+
+def test_a_branch_of_a_fork_is_not_the_branch_of_that_name_here() -> None:
+    """A base is a branch of this repository."""
+    stale = _manifest(source_attestation=OLD_ATTESTATION)
+    pulls = _page(
+        _open(1, "us/a.yaml"),
+        _open(2, PIN, draft=True)
+        | {"headRefName": "branch-1", "isCrossRepository": True},
+        _open(4, MANIFEST) | {"baseRefName": "branch-1"},
+    )
+    assert _landing(pulls, _blobs(stale))[0] == STALE
+
+
 def test_a_pull_request_on_top_of_an_ordinary_branch_is_judged() -> None:
     """The signing lane opens its pull requests into the candidate branch."""
     stale = _manifest(source_attestation=OLD_ATTESTATION)
@@ -1266,6 +1289,7 @@ def test_manifests_are_read_in_full_requests_at_the_head_of_their_pull_request()
         (_page(_open(4) | {"headRefOid": None}),),
         (_page(_open(4) | {"headRefName": None}),),
         (_page(_open(4) | {"baseRefName": None}),),
+        (_page(_open(4) | {"isCrossRepository": None}),),
     ],
 )
 def test_without_one_readable_pin_nothing_is_known(answers: tuple) -> None:
