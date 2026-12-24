@@ -39,7 +39,8 @@ def rule(cite, name, formula, *quotes, places=("",), dtype="Money", kind="derive
         )
         for quote in quotes
     ]
-    section = "26 U.S.C. " + {H3: "1(h)(3)", H4: "1(h)(4)"}[cite]
+    number, *labels = cite.split("/")[3:]
+    section = f"26 U.S.C. {number}" + "".join(f"({label})" for label in labels)
     return dict(
         name=name,
         kind=kind,
