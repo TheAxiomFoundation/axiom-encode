@@ -337,8 +337,12 @@ jobs:
     # A replacement with a composed source bundle performs a target preflight,
     # each source lane, and the final target validation serially. Keep the
     # fail-closed per-lane retry bounds, but allow enough wall time for all of
-    # those bounded retries to finish.
-    timeout-minutes: 240
+    # those bounded retries to finish. A retired source metadata migration
+    # with a waiver transition measures every changed file and every waived
+    # importer serially after the transaction; on the 2026-12 SNAP plan (53
+    # modules) two composed benefit-calculation modules each took more than
+    # two hours in a local rehearsal. 360 is the hosted-runner maximum.
+    timeout-minutes: 360
     env:
       # The program engine (RuleSpec pin axiom_artifact_rules_engine_ref)
       # compiles the programs that rulespec-us publishes. ON only for a lane
@@ -2245,7 +2249,8 @@ jobs:
           REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
           CITATION: ${{ inputs.citation }}
           COUNTRY: ${{ inputs.country }}
-          ATOMIC_SOURCE_JSON: ${{ inputs.source_bundle_json }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
@@ -2316,17 +2321,25 @@ jobs:
             test -x /opt/axiom-compose-verification/axiom-compose
             AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
               /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import hashlib
           import os
           import sys
+          from pathlib import Path
 
           from axiom_encode.prepare_signed_backfill import split_atomic_source_input
           from axiom_encode.runtime_attestation import (
               load_reviewed_replacement_admission,
           )
 
+          source_input = Path(os.environ["ATOMIC_SOURCE_JSON_FILE"]).read_bytes()
+          if (
+              hashlib.sha256(source_input).hexdigest()
+              != os.environ["ATOMIC_SOURCE_JSON_SHA256"]
+          ):
+              sys.exit("the expanded source bundle input differs from its digest")
           member = load_reviewed_replacement_admission()
           selector = member["selector"]
-          wrapper = split_atomic_source_input(os.environ.get("ATOMIC_SOURCE_JSON", ""))
+          wrapper = split_atomic_source_input(source_input.decode("utf-8"))
           attested = (
               str(selector["run_id"]),
               selector["country"],
@@ -2727,6 +2740,33 @@ jobs:
           PY
           fi
 
+      # A plan with a waiver transition is measured in the lane with the inputs
+      # that validation-waivers audit takes: the rules engine checkout (pinned
+      # to inputs.rules_engine_ref, built and bound above; the command refuses
+      # it unless it is the base's workflow_toolchain.axiom_rules_engine_ref)
+      # and the verified composer when the base pins one. A plan without a
+      # transition ignores them. The key-bearing step below holds only simple
+      # commands, so this step without the key writes them as NUL-separated
+      # arguments.
+      - name: Prepare retired source metadata measurement arguments
+        id: retired_source_metadata_measurement_arguments
+        if: steps.retired_source_metadata_request.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          arguments="$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          rm -f "$arguments"
+          printf '%s\0' --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
+            > "$arguments"
+          if [ -x /opt/axiom-compose-verification/axiom-compose ]; then
+            printf '%s\0' --axiom-compose-path /opt/axiom-compose-verification/axiom-compose \
+              >> "$arguments"
+          fi
+          # Measure the migrated files and their waived importers in up to
+          # four worker processes, capped by the runner's CPUs; the
+          # fingerprints are the one-process ones, and every module logs
+          # start, heartbeat and end.
+          printf '%s\0' --waiver-measurement-workers 4 >> "$arguments"
+
       - name: Migrate retired source metadata
         id: retired_source_metadata_migration
         if: steps.retired_source_metadata_request.outputs.enabled == 'true'
@@ -2740,6 +2780,13 @@ jobs:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          [ ! -L "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          [ -f "$RUNNER_TEMP/retired-source-metadata-measurement-arguments" ]
+          args=()
+          while IFS= read -r -d '' argument; do
+            args+=("$argument")
+          done < "$RUNNER_TEMP/retired-source-metadata-measurement-arguments"
+          test "${#args[@]}" -gt 0
           # The workflow-bound signer is the same apply authority used by the
           # model lane. This step carries no model or telemetry credential.
           exec /opt/axiom-verification/axiom-encode-apply-signer run \
@@ -2757,6 +2804,7 @@ jobs:
             --plan "$RUNNER_TEMP/retired-source-metadata-plan.json" \
             --policy-repo-path "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
+            "${args[@]}" \
             > "$RUNNER_TEMP/retired-source-metadata-report.json"
 
       - name: Encode, review, validate, and apply
@@ -4160,6 +4208,7 @@ jobs:
         env:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          REVIEWED_REPLACEMENT: ${{ steps.reviewed_pr_admission.outputs.replacement }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           REVIEW_FINDING: ${{ inputs.review_finding }}
           CITATION: ${{ inputs.citation }}
@@ -4167,6 +4216,46 @@ jobs:
           REPAIR_CANDIDATE_TESTS_SHA256: ${{ steps.repair_candidate.outputs.tests_sha256 }}
         run: |
           set -euo pipefail
+          # A reviewed replacement is judged against its reviewed base commit,
+          # as the receiving repository's pull request guard judges it: its
+          # receipt records the predecessor's digests, and the candidate head
+          # ($RULESPEC_REF) already holds the new bytes. The base comes from
+          # the root-owned runtime attestation, never from the receipt that
+          # is under test. Every other run keeps the dispatched ref.
+          guard_base_ref="$RULESPEC_REF"
+          if [ "${REVIEWED_REPLACEMENT:-false}" = "true" ]; then
+            guard_base_ref="$(AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
+              /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import os
+          import re
+          import sys
+
+          from axiom_encode.runtime_attestation import (
+              load_reviewed_replacement_admission,
+          )
+
+          record = load_reviewed_replacement_admission()["record"]
+          base = record.get("base_commit")
+          if (
+              record.get("candidate_commit") != os.environ["RULESPEC_REF"]
+              or not isinstance(base, str)
+              or re.fullmatch(r"[0-9a-f]{40}", base) is None
+              or base == os.environ["RULESPEC_REF"]
+          ):
+              sys.exit(
+                  "reviewed replacement admission names no reviewed base for "
+                  "this candidate"
+              )
+          print(base)
+          PY
+            )"
+            if ! git -C "$RULESPEC_CHECKOUT" merge-base --is-ancestor \
+              "$guard_base_ref" "$RULESPEC_REF"; then
+              echo "the reviewed base is not an ancestor of the candidate" >&2
+              /opt/axiom-verification/python/bin/python -I -m axiom_encode.infra_checks record infra:verify-generated-provenance "the reviewed base is not an ancestor of the candidate" || true
+              exit 1
+            fi
+          fi
           guidance_guard_args=()
           case "$REVIEW_FINDING" in
             axiom-producer-review-guidance-ref:v1:*)
@@ -4191,7 +4280,7 @@ jobs:
             --repo "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
             --expected-encoder-checkout "$GITHUB_WORKSPACE/axiom-encode" \
-            --base-ref "$RULESPEC_REF" \
+            --base-ref "$guard_base_ref" \
             "${preservation_args[@]}" \
             --json "${guidance_guard_args[@]}" > "$RUNNER_TEMP/guard-generated.json"
           guard_status="$?"

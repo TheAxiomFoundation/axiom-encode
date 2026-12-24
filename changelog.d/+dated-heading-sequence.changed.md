@@ -1,0 +1,1 @@
+Numeric recall no longer demands a named scalar for the section number of a dated manual heading (`5720 Title ABC Manual 01/01/00`) when the other pages of the same document prove that the number stands in the manual's ascending section order. A heading whose title differs from an outline entry, or a unit without bound document pages, keeps its demand.

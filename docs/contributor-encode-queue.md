@@ -23,12 +23,27 @@ merge trains stay with the queue owner.
 The kit and the runner run on macOS only (the pinned Codex CLI archive is
 `darwin-arm64`).
 
-The runtime version is the version in `src/axiom_encode/__init__.py` on
-`origin/main`; `contributor preflight` prints it (`signing_version`) and
-refuses any other. That and the `COMMIT` command in step 4 are the source of
-truth. Example only: on 2026-12-14 the version was `0.2.2445`, encoder commit
-`7051158e81942cfc0c381f9083d0be814f7c9632`. After each version bump on main,
-install the new runtime before the next run.
+Install the runtime of the version in `src/axiom_encode/__init__.py` on
+`origin/main`; `contributor preflight` prints it (`signing_version`). That and
+the `COMMIT` command in step 4 are the source of truth. Example only: on
+2026-12-14 the version was `0.2.2445`, encoder commit
+`7051158e81942cfc0c381f9083d0be814f7c9632`.
+
+A version bump on main does not force a new install. Preflight accepts an
+installed runtime from the contributor runtime floor (`runtime_floor`,
+`CONTRIBUTOR_RUNTIME_FLOOR` in `src/axiom_encode/encode_queue/kit.py`) up to
+the signing version, and refuses a runtime outside that range. The floor does
+not move with a version bump. Maintainers raise it only when a merged change
+makes the output of an older runtime invalid or unsafe (for example a
+validator false-positive fix, or a change to the runner's encode command), in
+a follow-up pull request set to the version of the bump that carries the
+change. Both local runners (the parallel runner that the kit starts, and the
+serial runner) also refuse to start, before any unit runs, when the installed
+runtime's `encode --help` does not name a flag that the runner passes. When preflight refuses your
+runtime as older than the floor, install the runtime of main. Landing does not
+depend on your runtime version: the signing run validates and signs the
+candidate files with main's encoder, and your claims record the version of
+your runtime.
 
 1. Install `uv`, Rust (`cargo`) and the Go version that `go.mod` names. Clone
    `axiom-encode` (main) and run `uv sync --python 3.13 --extra dev`.
@@ -110,12 +125,13 @@ export AXIOM_ENCODE_CONTRIBUTOR_CONFIG=~/.config/axiom-encode/contributor.toml
 git -C <axiom-encode> pull
 git -C ~/axiom-kit/rulespec-us fetch origin main && git -C ~/axiom-kit/rulespec-us checkout --detach origin/main
 uv run axiom-encode contributor preflight     # checks only
-uv run axiom-encode contributor run --dry-run # one batch, no model call
+uv run axiom-encode contributor run --dry-run # one batch, no model call, no queue write
 uv run axiom-encode contributor run           # the one command
 ```
 
-`run` refuses to start when: the runtime or your checkout is not the signing
-version (the version on `origin/main`); `rulespec-us` is not clean at
+`run` refuses to start when: the runtime is older than the contributor
+runtime floor or newer than the signing version (the version on
+`origin/main`); your checkout is not the signing version; `rulespec-us` is not clean at
 `origin/main`; an API key or provider variable is set (names are listed;
 `--allow-env-names` starts anyway and still removes them for the runner); the
 `gh` login is not `person`; the Codex login file is missing; another encode or

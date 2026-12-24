@@ -171,6 +171,18 @@
     {
       "category": "complete-source-unit:deferral",
       "cause": "encoder_output",
+      "fix": "Remove each deferral that names an output of another unit, and encode every rule the unit states. Do not invent a rule the source does not state.",
+      "gate": "ci",
+      "id": "complete-source-unit:deferral/no-rule-foreign-unit",
+      "requires": "A module with no rules does not list only deferrals of other source units.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
+      "title": "No-rule module whose deferrals name no output of its own unit",
+      "why": "Completeness reads a deferral only at the unit's own anchor. A module with no rules that defers only to another unit, which may not exist, says nothing about its own text, and it would pass where the same module without the deferral is refused."
+    },
+    {
+      "category": "complete-source-unit:deferral",
+      "cause": "encoder_output",
       "fix": "Rewrite `module.deferred_outputs[N].output` to the canonical source anchor shown as expected, keeping the `#<output>` fragment.",
       "gate": "ci",
       "id": "complete-source-unit:deferral/non-source-root",
@@ -191,6 +203,30 @@
       "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
       "title": "Deferral reason does not name an exact missing dependency",
       "why": "A deferral is a recorded gap in the encoding. A gap that is vague, or rooted at the wrong place, cannot be audited or closed later, and it can hide law that the module should encode."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
+      "cause": "source_corpus",
+      "fix": "Repair the row in the corpus and pin a release that holds it. No change to the encoding resolves this finding.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/notes-unreadable",
+      "requires": "`publisher_history_notes` of the unit's row and of the parts above it is a list of mappings, each with a `text` and, where it has an `amendment_date`, a YYYY-MM-DD date.",
+      "severity": "important",
+      "site": "axiom_encode/harness/publisher_history_notes.py:as_at_start_issues",
+      "title": "The publisher's amendment notes in the corpus can't be read",
+      "why": "Without the notes neither the drafter nor the check can tell a start date from the as-at date of the document."
+    },
+    {
+      "category": "complete-source-unit:effective-date",
+      "cause": "encoder_output",
+      "fix": "Start the rule on the latest start that an amendment note on the quoted words gives: the day from which its remark applies the change, else the date `with effect on`, else the amendment date. When neither `./source.txt` nor a note gives a date, use the `0001-01-01` scaffold. Move the companion test periods with the start.",
+      "gate": "ci",
+      "id": "complete-source-unit:effective-date/start-is-as-at-date",
+      "requires": "In a statute or regulation row that carries the publisher's amendment notes, a rule starts on the row's `version_date`, `expression_date` or `source_as_of` only if the unit text, an `effective_period` proof excerpt of the same rule, an amendment note of the row or of a part above it, or a note of another row that a proof atom of the same rule cites gives that date, if a rule of the module that it uses, directly or through others, starts on that date for one of these reasons, or if it is the document's first valid date, on which the document may have commenced. A note on the document's own row, on a heading, a list of defined terms or a compare note, and one of an editorial change or a renumbering, doesn't count.",
+      "severity": "important",
+      "site": "axiom_encode/harness/publisher_history_notes.py:as_at_start_issues",
+      "title": "Start date is only the date of the document or of the corpus's copy",
+      "why": "Those dates say which version of the whole document the corpus holds and when it was read. A rule that starts there gives no answer for the time before, although the wording was already law."
     },
     {
       "category": "complete-source-unit:effective-date",
@@ -1250,6 +1286,18 @@
       "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "cause": "infra",
+      "fix": "Read the step's log; this is a runner fault, so dispatch again.",
+      "gate": "workflow",
+      "id": "infra:prepare-retired-source-metadata-measurement-arguments",
+      "requires": "The runner temp directory takes the NUL-separated engine checkout path, the verified composer path when one is provisioned, and the measurement worker count.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Prepare retired source metadata measurement arguments",
+      "title": "The migration measurement arguments could not be written",
+      "why": "This step only writes the arguments that the migration step reads. No model ran, so the encoder output is not at fault."
+    },
+    {
       "category": "infra:prepare-retired-source-metadata-pull-request-branch",
       "cause": "infra",
       "fix": "Read the step's log for the exact refusal, correct that, and dispatch again.",
@@ -1564,7 +1612,7 @@
     {
       "category": "infra:verify-generated-provenance",
       "cause": "infra",
-      "fix": "Read the guard's JSON diagnostics in the step's log; they name each file and the reason. Without guard JSON, the last command (`git diff --check`) found a whitespace error.",
+      "fix": "Read the guard's JSON diagnostics in the step's log; they name each file and the reason. Without guard JSON, either the last command (`git diff --check`) found a whitespace error, or the reviewed base of a replacement could not be read; the last line of the log says which.",
       "gate": "workflow",
       "id": "infra:verify-generated-provenance",
       "requires": "Every changed RuleSpec file carries a valid signed manifest from this encoder commit, bound to the pinned corpus and the base ref.",
@@ -2091,6 +2139,18 @@
       "why": "A proof repair must not silently weaken the reviewed calculation coverage."
     },
     {
+      "category": "review-content",
+      "cause": "encoder_output",
+      "fix": "Write every value out where it is used, without YAML aliases or merge keys, and give each mapping plain keys that differ from each other.",
+      "gate": "ci",
+      "id": "review-content/no-digest",
+      "requires": "Both the module and its companion test have review content digests.",
+      "severity": "important",
+      "site": "axiom_encode/generalist_review_record.py:review_content_issues",
+      "title": "Generated YAML has no review content digest",
+      "why": "A review cannot pass unless its verdict binds to both files."
+    },
+    {
       "category": "review-finding:unaddressed",
       "cause": "encoder_output",
       "fix": "Make the change requested by the finding or record the genuinely blocked output under module.deferred_outputs.",
@@ -2341,6 +2401,18 @@
       "site": "axiom_encode/validation_waivers.py:verifier_restate_transition_issues",
       "title": "A verifier restate activates an expired pending approval",
       "why": "A verifier switch may restate observed failures, but it cannot grant new waiver authority or change the policy bytes covered by that authority."
+    },
+    {
+      "category": "validation-waivers:verifier-restate",
+      "cause": "encoder_output",
+      "fix": "Measure the waived modules with both held verifiers and write the ledger, the hold and the record with `axiom-encode validation-waivers hold-restate`. Submit any other ledger change in its own pull request.",
+      "gate": "ci",
+      "id": "validation-waivers:verifier-restate/hold-record-invalid",
+      "requires": "A change of the verifier-hold restate record moves only the hold and restates exactly the modules of that record; each has unchanged bytes and fails at the new hold with the approved findings and at least one more.",
+      "severity": "important",
+      "site": "axiom_encode/validation_waiver_hold_restate.py:hold_restate_issues",
+      "title": "A verifier-hold restate is not proven by its record",
+      "why": "A new check can add a finding to a module that a waiver already covers. Any other ledger change would hide a changed module, a lost finding or an unmeasured record behind the verifier move."
     },
     {
       "category": "validation-waivers:verifier-restate",
