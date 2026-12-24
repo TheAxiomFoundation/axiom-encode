@@ -473,6 +473,96 @@ def test_a_number_beside_a_federal_citation_stays(source, kept):
     assert {abs(value) for value in demanded} >= kept
 
 
+AZ = "us-zz/statute/23/23-9791"
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "5 U.S.C. chapter 85",
+        "5 U. S. C. chapter 2",
+        "54 U.S.C. part 7",
+        "26 U.S.C. sections 3304 and 3306",
+        "49 U.S.C., chapters 21 and 23",
+        "26 United States Code section 3306(b)",
+        "5 United States Code, chapter 85",
+        "5 United\nStates Code\nchapter 85",
+        "42 U.S. Code part 7",
+        "10 U.S. Code section 2",
+    ],
+)
+def test_the_title_of_a_whole_us_code_citation_leaves_recall(citation):
+    source = f"Compensation pursuant to {citation}, payable to a claimant."
+    assert _demanded(source, AZ) == set()
+    assert forms.RULE_US_CODE_TITLE in _rules(source, AZ)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "american recovery and reinvestment act of 2009",
+        "automotive products\ntrade act of 1965",
+        "employee retirement income security act of 1974",
+        "fair labor standards act of 1938",
+        "federal supplemental appropriations act of 2008",
+        "food stamp act of 1977",
+        "railroad retirement act of 1974",
+        "trade act of 1974",
+        "trade expansion act\nof 1962",
+        "unemployment compensation extension act of 2008",
+        "workforce investment act of\n1998",
+    ],
+)
+def test_the_year_of_a_listed_lower_case_act_leaves_recall(act):
+    source = f"Benefits under the {act}, or the like."
+    assert _demanded(source, AZ) == set()
+    assert forms.RULE_LOWER_CASE_ACT_YEAR in _rules(source, AZ)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # The same number as an amount keeps its demand.
+        ("Pursuant to 5 U.S.C. chapter 85. The fee is 5 dollars.", {5.0}),
+        ("The trade act of 1974 applies. The limit is 1974 dollars.", {1974.0}),
+        # No whole citation: no chapter or section, no title of the Code.
+        ("The 5 U.S.C. forms are due.", {5.0}),
+        ("The 5 U.S.C. forms 10 are due.", {5.0}),
+        ("The 5 United States Code books are due.", {5.0}),
+        ("The 5 state code chapter 85 forms are due.", {5.0}),
+        ("Under 5 United States Code Chapter 85 it applies.", {5.0}),
+        ("The 55 U.S.C. chapter 85 forms are due.", {55.0}),
+        # A count of sections, not a title.
+        ("Any of 3 United States Code sections 1001 and 1010 applies.", {3.0}),
+        # A number in another table cell or paragraph.
+        ("Weeks of benefits\n13\tUnited States Code section 3304.", {13.0}),
+        ("Duration: 26  United States Code section 3304.", {26.0}),
+        ("The limit is 26\n\nUnited States Code section 3304.", {26.0}),
+        ("Row 5 U.S.C.\n\nchapter 85 applies.", {5.0}),
+        ("Limit 26\nUnited States Code section 3304.", {26.0}),
+        ("Under the food stamp\n\nact of 2000 it applies.", {2000.0}),
+        ("The fair labor standards act of\n\n1980 for one person.", {1980.0}),
+        ("Under the food stamp act of\n\n2000 calories a day.", {2000.0}),
+        # A bound number before the citation.
+        ("A fee of $5 U.S.C. chapter 85 applies.", {5.0}),
+        ("From 10-20 U.S.C. chapter 85 applies.", {20.0}),
+        # A unit word after the citation.
+        ("Under 5 U.S.C. chapter 85 dollars are paid.", {5.0}),
+        ("Under the trade act of 1974 dollars are paid.", {1974.0}),
+        # No listed law, no year.
+        ("A person who may act of 1974 applies.", {1974.0}),
+        ("Under the local budget act of 1974 it applies.", {1974.0}),
+        ("Under the free trade act of 1974 it applies.", {1974.0}),
+        ("Under a trade act of 1974 it applies.", {1974.0}),
+        ("Under the trade act of 1974-A it applies.", {1974.0}),
+        ("Under the trade act of 1899 it applies.", {1899.0}),
+        ("Under the trade act of 2100 it applies.", {2100.0}),
+    ],
+)
+def test_a_number_that_is_no_state_code_citation_stays(source, kept):
+    assert {abs(value) for value in _demanded(source, AZ)} >= kept
+
+
 # -- the Virginia form code -----------------------------------------------------
 
 

@@ -146,6 +146,36 @@ def test_a_date_in_the_text_decides(tmp_path, body):
 
 
 @pytest.mark.parametrize(
+    ("since", "body"),
+    [
+        # An amount of one fiscal year that ended long before the proven day: the
+        # same text says how the amount changes after it.
+        (
+            "2017-05-08",
+            "The deduction for FY 2009 is not less than $90. Beginning in FY 2010, "
+            "it is the amount of the fiscal year before it, adjusted for prices.",
+        ),
+        # A rule that ended before the proven day.
+        ("2017-01-01", "The allowance is $40 through September 30, 2016."),
+        ("2017-01-01", "The allowance was $40 until 1996."),
+        # A year alone can lie after the proven day of the same year.
+        ("2017-05-08", "The allowance for 2017 is $40."),
+        # One earlier and one later date.
+        (
+            "2017-05-08",
+            "The allowance is $40 from October 1, 2008, and $50 from October 1, 2018.",
+        ),
+    ],
+)
+def test_a_date_before_the_proved_date_decides_too(tmp_path, since, body):
+    """An older printed date can belong to a value that has ended."""
+
+    ev = unit(tmp_path, {FIELD: proof(since)}, body=body)
+    assert ev.unchanged_since_start(body) is None
+    assert found(module(since), ev, citation=UNIT, text=body) == [(WITHOUT, since)]
+
+
+@pytest.mark.parametrize(
     "other",
     [
         {"effective_date": "2024-10-01"},

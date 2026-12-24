@@ -1,8 +1,8 @@
 """The start basis of a new candidate (#2212, strict option A).
 
-A start is supported only when code computes a basis for it from the unit's
-own evidence: ``printed``, ``heading``, ``metadata`` or ``snapshot``
-(``unchanged_since``: ``test_text_unchanged_since.py``). Every citation, text and date here is synthetic.
+A start is supported only when code computes one of six bases for it from
+the unit's own evidence: ``printed``, ``heading``, ``metadata``, ``revision``
+or ``snapshot`` (``unchanged_since``: ``test_text_unchanged_since.py``). Every citation, text and date here is synthetic.
 """
 
 from __future__ import annotations
@@ -852,14 +852,22 @@ def test_the_dates_of_a_component_row_bar_the_snapshot(
 
 
 def test_component_rows_of_the_unit_snapshot_state_nothing():
-    unit = SimpleNamespace(metadata={}, source_url=None)
+    unit = SimpleNamespace(
+        metadata={},
+        source_url=None,
+        heading=None,
+        row=SimpleNamespace(citation_path=PARENT),
+    )
 
     def child(source_as_of, expression_date):
         return SimpleNamespace(
             metadata={},
             source_url=None,
+            heading=None,
             row=SimpleNamespace(
-                source_as_of=source_as_of, expression_date=expression_date
+                citation_path=SLICE,
+                source_as_of=source_as_of,
+                expression_date=expression_date,
             ),
         )
 
@@ -884,7 +892,12 @@ def test_component_rows_of_the_unit_snapshot_state_nothing():
     unit_row = SimpleNamespace(
         metadata={},
         source_url=None,
-        row=SimpleNamespace(source_as_of="2026-06-01", expression_date="2024-10-01"),
+        heading=None,
+        row=SimpleNamespace(
+            citation_path=PARENT,
+            source_as_of="2026-06-01",
+            expression_date="2024-10-01",
+        ),
     )
     assert merged(unit_row, [], source_as_of=SNAPSHOT) == MetadataStartDates()
 
@@ -1158,12 +1171,17 @@ def test_source_history_evidence_reads_the_excerpt_alone(excerpt, printed):
 def test_preferred_metadata_start_order(metadata, preferred):
     ev = evidence(stated_metadata=metadata_start_dates(metadata))
     assert ev.preferred_metadata_start == preferred
-    # Every stated date is a metadata basis, except a revision or
-    # current-through date while an effective date is stated.
+    # Every stated date is a basis, except a revision or current-through date
+    # while an effective date is stated.
     effective = any(name in sde.EFFECTIVE_DATE_FIELDS for name in metadata)
     for name, value in ev.stated_metadata.dates:
-        overridden = effective and name in sde.CURRENCY_DATE_FIELDS
-        assert (_basis(value, ev) == "metadata") is not overridden
+        if effective and name in sde.CURRENCY_DATE_FIELDS:
+            expected = None
+        elif name == sde.REVISION_DATE_FIELD:
+            expected = "revision"
+        else:
+            expected = "metadata"
+        assert _basis(value, ev) == expected
 
 
 @pytest.mark.parametrize(
@@ -1193,8 +1211,238 @@ def test_an_unreadable_effective_date_takes_the_basis_from_a_revision_date(
             {"source_note": "Amended 10/01/2024.", "manual_revision_date": "2025-03-01"}
         )
     )
-    assert _basis(date(2025, 3, 1), other) == "metadata"
+    assert _basis(date(2025, 3, 1), other) == "revision"
     assert other.preferred_metadata_start == date(2025, 3, 1)
+
+
+REVISED = date(2026, 7, 1)
+
+
+def revision_evidence(text: str = SILENT, **kwargs) -> StartDateEvidence:
+    metadata = {"manual_revision_date": "2026-07-01", **kwargs.pop("metadata", {})}
+    return evidence(
+        stated_metadata=metadata_start_dates(metadata),
+        effective_phrases=sde.effective_date_phrases(text),
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        SILENT,
+        "SNAP MANUAL  R. 7/1/2026  " + SILENT,
+        "Revised July 1, 2026. " + SILENT,
+        # No full date directly behind "effective".
+        "Effective May 1 the household receives the allowance.",
+        "Changes are effective the month after the report of 10/1/2025.",
+        "Benefits stay effective through June 30, 2024.",
+    ],
+    ids=["silent", "label", "revised", "no-year", "not-directly", "an-end"],
+)
+def test_a_revision_date_is_recorded_as_revision(text):
+    ev = revision_evidence(text)
+    assert ev.effective_phrases == ()
+    assert _basis(REVISED, ev, text) == "revision"
+    assert ev.preferred_metadata_start == REVISED
+    assert found(module("2026-07-01"), ev, text=text) == []
+
+
+def test_a_revision_date_that_something_states_as_effective_keeps_that_basis():
+    text = "Effective July 1, 2026, " + SILENT
+    assert _basis(REVISED, revision_evidence(text), text) == "printed"
+    headed = revision_evidence(publisher_heading="Allowance Effective July 1, 2026")
+    assert _basis(REVISED, headed) == "heading"
+    stated = revision_evidence(metadata={"effective_date": "2026-07-01"})
+    assert _basis(REVISED, stated) == "metadata"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Effective July 1, 2024",
+        "Effective October 1, 2025",
+        "Effective 10/1/08",
+        "EFFECTIVE 12/19/09",
+        "effective January 17, 1991",
+        "Effective Date: 10/01/2025",
+        "effective as of October 1, 2025",
+        "effective on Oct. 1, 2025",
+        "effective 2025-10-01",
+        "Effective October 1,2018",
+        "Effective, January 1, 2022",
+        "EFFECTIVE DATE IS MAY 1, 2020",
+        "effective from october 1, 2025",
+        "effective 1 October 2025",
+        "no longer effective October 1, 2024",
+    ],
+)
+def test_an_effective_date_in_the_text_takes_the_basis_from_a_revision_date(phrase):
+    # The shape of the pages that print when their own rule starts, and that
+    # the corpus dates by the revision of the whole volume.
+    text = f"R. 7/1/2026  {phrase}, the household receives the allowance."
+    ev = revision_evidence(text)
+    assert ev.effective_phrases == (phrase.removeprefix("no longer "),)
+    assert _basis(REVISED, ev, text) is None
+    assert ev.metadata_basis_fields == ()
+    assert ev.metadata_dates == frozenset()
+    assert ev.preferred_metadata_start is None
+    assert sde.metadata_date_fields(ev) == {}
+    assert found(module("2026-07-01"), ev, text=text) == [(WITHOUT, "2026-07-01")]
+
+
+def test_a_line_break_or_a_range_does_not_hide_an_effective_date():
+    phrases = sde.effective_date_phrases
+    assert phrases("effective \n\t October\xa01, 2025.") == (
+        "effective October 1, 2025",
+    )
+    assert phrases("Effective 03/01/2022-09/30/2022") == ("Effective 03/01/2022",)
+    assert phrases("effective" + " " * 200_000 + "x") == ()
+    # A long s is no "s" of a month name.
+    assert phrases("effective \u017fept 1, 2026") == ()
+
+
+def test_the_issue_does_not_offer_a_refused_revision_date_that_the_page_prints():
+    text = "R. 7/1/2026  Effective October 1, 2025, " + SILENT
+    ev = revision_evidence(text)
+    issue = date_silent_start_issues(
+        module("2026-07-01"), text, corpus_citation_path=MANUAL, evidence=ev
+    )[0]
+    note = sde.refused_revision_dates_text([REVISED])
+    assert note.startswith("not a basis, also where the unit text prints it: `2026-")
+    assert note in issue.expected
+    for other in (revision_evidence(), evidence()):
+        assert other.refused_revision_dates == ()
+        assert "not a basis" not in sde.available_start_bases_text(other, SILENT)
+
+
+@pytest.mark.parametrize("printed", [True, False], ids=["effective-text", "silent"])
+def test_prompt_and_validator_read_the_same_revision_date(tmp_path, printed):
+    text = "R. 7/1/2026 " + ("Effective October 1, 2025, " if printed else "") + SILENT
+    release, _attestation, body, ev = _candidate(
+        tmp_path,
+        [_row(MANUAL, body=text, metadata={"manual_revision_date": "2026-07-01"})],
+        MANUAL,
+    )
+    unit, _workspace, prompt = _sliced_workspace(tmp_path, release, MANUAL)
+    assert _validator_evidence(release, unit) == ev
+    assert _basis(REVISED, ev, body) == (None if printed else "revision")
+    note = "Not a basis, also where the unit text prints it: `2026-07-01`"
+    offered = (
+        "`metadata`: a date the corpus metadata states for this unit: `2026-07-01`"
+    )
+    assert (note in prompt) is printed
+    assert (offered in prompt) is not printed
+    assert ("use `2026-07-01`" in prompt) is not printed
+
+
+def test_the_printed_effective_date_is_the_start():
+    text = "Effective October 1, 2025, " + SILENT
+    ev = revision_evidence(text)
+    assert found(module("2025-10-01"), ev, text=text) == []
+    issue = date_silent_start_issues(
+        module("2026-07-01"),
+        text,
+        corpus_citation_path=MANUAL,
+        evidence=ev,
+    )[0]
+    assert "the revision date of the corpus metadata" in str(issue)
+    assert "`Effective October 1, 2025`" in str(issue)
+
+
+def test_several_effective_dates_leave_no_start_for_the_whole_page():
+    # A list of countries, each with its own date: no date fits the page.
+    text = (
+        "Refugees of A, effective January 17, 1991, of B, effective January 1, "
+        "2003, and of C, effective March 19, 2003, are eligible."
+    )
+    ev = revision_evidence(text)
+    assert len(ev.effective_phrases) == 3
+    assert ev.preferred_metadata_start is None
+    assert found(module("2026-07-01"), ev, text=text) == [(WITHOUT, "2026-07-01")]
+
+
+def test_an_expression_date_that_repeats_the_revision_date_is_no_way_around():
+    text = "Effective October 1, 2025, " + SILENT
+    ev = revision_evidence(text, expression_date=REVISED)
+    assert ev.dated_expression is None
+    assert _basis(REVISED, ev, text) is None
+    other = revision_evidence(text, expression_date=date(2026, 5, 1))
+    assert other.dated_expression == date(2026, 5, 1)
+    assert _basis(date(2026, 5, 1), other, text) == "metadata"
+
+
+def test_a_composed_unit_does_not_get_a_component_revision_date_back(tmp_path):
+    # The rows of these manuals repeat the revision date as `expression_date`.
+    def composed(name, text):
+        page = _row(
+            PARENT + "/1", body=text, metadata={"manual_revision_date": "2026-07-01"}
+        )
+        rows = [
+            {**_row(PARENT, body=None), "body": None},
+            {**page, "expression_date": "2026-07-01"},
+        ]
+        (tmp_path / name).mkdir()
+        _release, _attestation, body, ev = _candidate(tmp_path / name, rows, PARENT)
+        assert {field for field, _value in ev.stated_metadata.dates} == {
+            "manual_revision_date",
+            sde.COMPONENT_EXPRESSION_DATE_FIELD,
+        }
+        return ev, body
+
+    ev, body = composed("dated", "R. 7/1/2026 Effective October 1, 2025, " + SILENT)
+    assert _basis(REVISED, ev, body) is None
+    assert ev.preferred_metadata_start is None
+    assert ev.refused_revision_dates == (REVISED,)
+    ev, body = composed("silent", "R. 7/1/2026 " + SILENT)
+    assert _basis(REVISED, ev, body) == "revision"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Effective July 1, 2026",
+        "Effective July 1,2026",
+        "effective july 1, 2026",
+        "effective 1 july 2026",
+        "effective 1st day of July, 2026",
+        "EFFECTIVE DATE IS JULY 1, 2026",
+        "Effective 7/1/26",
+        "Effective 07-01-2026",
+        "effective 2026-07-01",
+        "Effective 7/1/2026-6/30/2027",
+    ],
+)
+def test_a_revision_date_printed_as_effective_in_any_read_form_is_kept(phrase):
+    text = f"{phrase}, " + SILENT
+    ev = revision_evidence(text)
+    assert ev.effective_phrases
+    assert ev.revision_dates == frozenset()
+    assert _basis(REVISED, ev, text) in ("printed", "metadata")
+
+
+@pytest.mark.parametrize(
+    "phrase", ["Effective 7/1/16", "Effective 1/7/2026", "Effective June 1, 2026"]
+)
+def test_another_effective_date_is_not_the_revision_date(phrase):
+    ev = revision_evidence(f"{phrase}, " + SILENT)
+    assert ev.refused_revision_dates == (REVISED,)
+
+
+def test_an_effective_date_in_the_text_leaves_other_metadata_dates_alone():
+    text = "Effective October 1, 2025, " + SILENT
+    for field in ("compiled_through_date", "nmac_current_through", "effective_date"):
+        ev = evidence(
+            stated_metadata=metadata_start_dates({field: "2026-07-01"}),
+            effective_phrases=sde.effective_date_phrases(text),
+        )
+        assert _basis(REVISED, ev, text) == "metadata"
+
+
+def test_a_date_that_another_metadata_field_states_too_keeps_that_basis():
+    text = "Effective October 1, 2025, " + SILENT
+    ev = revision_evidence(text, metadata={"compiled_through_date": "2026-07-01"})
+    assert _basis(REVISED, ev, text) == "metadata"
 
 
 def test_a_current_through_date_is_no_basis_beside_an_effective_date():
@@ -2659,9 +2907,7 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
 @pytest.mark.parametrize(
     "text",
     [
-        # Also where the year only names the Act: no form tells the two apart.
-        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
-        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
+        # Also where the year only names a law, outside the accepted forms.
         "Benefits under Public Law 93-647 (1974) are excluded.",
         "Benefits under Pub. L. 93-647 (1974) are excluded.",
         # The Act dates the provision.
@@ -2696,6 +2942,121 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
 )
 def test_an_act_or_public_law_year_bars_the_snapshot(text):
     _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Something is paid, run or required under the Act.
+        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
+        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
+        "(ii) A program under section 236 of the Trade Act of 1974 (19 U.S.C. 2296);",
+        "Training allowances under Workforce Investment Act of 1998 are income.",
+        "Payments under Title I (VISTA, University Year for Action, etc.) of the "
+        "Domestic Volunteer Service Act of 1973 are excluded.",
+        "The person is exempt from work requirements under section 6(d)(2) of the "
+        "Food and Nutrition Act of 2008.",
+        # The Act defines or describes something.
+        "A course (as defined in section 3 of the Carl D. Perkins Career and "
+        "Technical Education Act of 2006) counts.",
+        "A worker described in section 246(a)(3)(B) of the Trade Act of 1974 counts.",
+        "Payments under the Agricultural Act of 2014 are excluded.",
+        # Something accords with a section of the Act.
+        "The agency must act in accordance with section 6(i) of the Food and "
+        "Nutrition Act of 2008.",
+    ],
+)
+def test_a_year_that_only_names_an_act_is_no_stated_date(text):
+    assert sde._legacy_text_prints_any_date(text)
+    ev = evidence()
+    assert ev.snapshot_barriers(text) == ()
+    assert found(module("2026-08-01"), ev, text=text) == []
+
+
+_NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The text has a date of its own.
+        "Amended October 1, 2025. " + _NAMES_AN_ACT,
+        "(10/01/2025) " + _NAMES_AN_ACT,
+        _NAMES_AN_ACT + " The 2025 limit is $50.",
+        _NAMES_AN_ACT + " (October 1)",
+        # A word anywhere in the unit can make the Act date the text.
+        _NAMES_AN_ACT + "\n\nThis paragraph takes effect with that Act.",
+        "Effective Date\n\n" + _NAMES_AN_ACT,
+        "Upon enactment, payments under the Agricultural Act of 2014 are excluded.",
+        "These rules first apply to payments under the Agricultural Act of 2014.",
+        "The section was reenacted in accordance with section 5 of the Agricultural "
+        "Act of 2014.",
+        "Since payments under the Agricultural Act of 2014 the limit is $50.",
+        "This applies for the first time to payments under the Agricultural Act of "
+        "2014.",
+        "The limit, as amended in accordance with section 5 of the Agricultural Act "
+        "of 2014, is $50.",
+        "The limit begins in accordance with section 5 of the Agricultural Act of 2014.",
+        "The limit is now set in accordance with section 5 of the Agricultural Act of "
+        "2014.",
+        # A second Act stands outside the forms.
+        _NAMES_AN_ACT + " The Agricultural Act of 2014 sets the limit.",
+        # The name does not run over a sentence end or a line without one.
+        "The person receives benefits under SNAP. The Agricultural Act of 2014 sets "
+        "the limit.",
+        "The person receives benefits under SNAP. Agricultural Act of 2014 rules set "
+        "the limit.",
+        "Assistance under TANF\nThe Personal Responsibility and Work Opportunity "
+        "Reconciliation Act of 1996 created this program.",
+        "Do not count payments under SSI. Under Title I of the Trade Act of 1974 a "
+        "limit applies.",
+        # A recent Act can be the start of the rule.
+        "Persons aged 55 to 64 must meet the work requirements under the One Big "
+        "Beautiful Bill Act of 2025.",
+        "The age limit is 54 in accordance with section 311 of the Fiscal "
+        "Responsibility Act of 2023.",
+        "Benefits under the Families First Act of 2020 are excluded.",
+        # No name, no locator where the form needs one, or a range of years.
+        "Benefits under the Act of 2008 are excluded.",
+        "Benefits under an act of 2008 are excluded.",
+        "The limit accords with, and is in accordance with the Agricultural Act of "
+        "2014.",
+        "A course as defined in the Higher Education Act of 1965 counts.",
+        "Benefits under the Budget Act of 2014\u20132015 are excluded.",
+        "Subprograms under the\u00a0\u00a0Act of 2008 are excluded.",
+        "Benefits under the\n\nFood and Nutrition Act of 2008 are excluded.",
+        # Another relation to the Act.
+        "Benefits set by the Food and Nutrition Act of 2008 are excluded.",
+        "The exclusion under the Food and Nutrition Act of 2008 applies.",
+    ],
+)
+def test_an_act_name_beside_anything_that_can_date_still_bars(text):
+    _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "word",
+    """
+    effect|effects|effective|effectively|eff|enact|enacted|enactment|re-enacted|passage
+    enacting|enacts|reenacted|passed|passes|passing|became|become|becomes|becoming|adopt|adopted|adopts|adoption|adopting
+    signed|signing|signature|since|after|afterward|afterwards|thereafter|hereafter|before|prior
+    previous|previously|earlier|later|until|till|through|thru|upon|as of|time of|wake of
+    first time|first apply|first applies|first applied|first applicable|begin|begins|beginning|began|begun|commence
+    commences|commenced|commencing|commencement|start|starts|started|starting|end|ends
+    ended|ending|cease|ceases|ceased|no longer|expire|expires|expired|expiration|expiring|sunset
+    sunsets|sunsetting|terminate|terminates|terminated|termination|date|dates|dated|in force
+    operative|retroactive|retroactively|amend|amends|amended|amending|amendment
+    amendments|repeal|repealed|repeals|revise|revised|revises|revision|revisions|replace|replaced
+    replaces|replacing|replacement|change|changed|changes|changing|raise|raised|raises|raising|increase|increased
+    increases|increasing|decrease|decreased|added|new|now|fiscal year|fiscal years|calendar year|calendar years
+    tax year|tax years|taxable year|taxable years|plan year|plan years|program year
+    program years
+    """.strip()
+    .replace("\n", "|")
+    .split("|"),
+)
+def test_each_word_that_can_date_keeps_the_act_year(word):
+    _bars_the_snapshot(f"({word.strip().upper()}) {_NAMES_AN_ACT}")
 
 
 @pytest.mark.parametrize(
@@ -2878,7 +3239,7 @@ def test_a_section_number_is_no_stated_year(text):
 def test_a_year_that_is_no_tight_section_number_bars_the_snapshot(text):
     _bars_the_snapshot(text)
     # The bare-year reader sees it after the section numbers are blanked.
-    assert sde._legacy_text_prints_any_date(sde._without_section_numbers(text))
+    assert sde._legacy_text_prints_any_date(sde._without_name_and_section_years(text))
 
 
 @pytest.mark.parametrize("day", ["by March 3", "(October 1)"])
@@ -2893,3 +3254,188 @@ def test_a_section_number_in_a_metadata_note_dates_the_text():
         source_as_of=SNAPSHOT,
     )
     assert stated.unreadable_fields == ("effective_date_note",)
+
+
+# --------------------------------------------------------------------------
+# Capture notes and the row's own section number state no date of the text
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["discovered_via", "access_note"])
+@pytest.mark.parametrize(
+    "note",
+    [
+        "program-bundle-gaps-2026-10-06 wave 6 health; bundle address fetched from "
+        "the official publisher",
+        "wave6 program-bundle gaps 2026-10-06 (group federal)",
+        "gap list 2026-10-06 (wave 6, group benefits, row 201)",
+        "manual-review:queue; needs-closure-2026-09-11 X-1",
+        "manual-review:agent-queue batch 3; index confirmed by agent 2026-09-10",
+        "manual-review:medicaid-agent-queue batch 8 (2026-09-15 wave-5 closure)",
+        "manual-review 2026-09-24",
+        "forms list (read 2026-09-14)",
+        "source-staleness triage 2026-12-09",
+        "browser client; see docs/ingest-runs/2026-09-14-tax-statutes.md",
+    ],
+)
+def test_a_capture_note_keeps_the_snapshot(tmp_path, field, note):
+    # Without the rule the note alone bars.
+    assert sde._states_another_date(note, SNAPSHOT)
+    rows = [_row(MANUAL, metadata={field: note})]
+    _release, _att, body, ev = _candidate(tmp_path, rows, MANUAL)
+    assert ev.stated_metadata == MetadataStartDates()
+    assert found(module("2026-08-01"), ev, text=body) == []
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # Another date or year in the note.
+        {"discovered_via": "manual-review 2026-09-24; FY 2027 allotments"},
+        {"discovered_via": "gap list 2026-10-06; rates of October 2025"},
+        {"discovered_via": "gap list 2026-10-06; memo of 10/1/2025"},
+        {"discovered_via": "gap list 2026-10-06; 2025 allotment table"},
+        {"discovered_via": "gap list 2026-10-06; TY2026 table"},
+        {"discovered_via": "gap list 2026-10-06; FY26 table"},
+        {"discovered_via": "gap list 2026-10-06; the 2025-26 school year"},
+        {"access_note": "see docs/ingest-runs/2026-09-14-standards-fy2026.md"},
+        {"discovered_via": "gap list 2026-13-45"},
+        {"discovered_via": "a letter dated November 13, 2026"},
+        # An ISO date without a lead of the ingest.
+        {"discovered_via": "2025-10-01"},
+        {"discovered_via": "gap list 2026-10-06; standards effective 2025-10-01"},
+        {"discovered_via": "gap list 2026-10-06; current through 2025-10-01"},
+        {"discovered_via": "gap list 2026-10-06; the table as of 2025-10-01"},
+        {"discovered_via": "publisher file snap-standards-2025-10-01.pdf"},
+        {"access_note": "publisher index; revised 2025-10-01"},
+        # Only a top-level string under these two names is a capture note.
+        {"source": {"discovered_via": "gap list 2026-10-06"}},
+        {"discovered_via": ["gap list 2026-10-06"]},
+        {"found_via": "gap list 2026-10-06"},
+        {"source_history": ["Amended 2017, No. 4, eff. Jan. 1, 2018."]},
+        {"source_history": "L. 2024, ch. 1, June 27, 2024"},
+        {"download_url": "https://example.test/FNS-340-Deductions_12.1.2025-1.pdf"},
+        {"title": "Chapter 101 (October 2017 file)"},
+        # A capture note does not hide the date of another field.
+        {"discovered_via": "gap list 2026-10-06", "note": "Revised 2025-09-01"},
+        # The title prints a year that no other reader sees.
+        {"discovered_via": "gap list 2026-10-06", "title": "Comparison chart (2025)"},
+    ],
+)
+def test_a_note_that_can_date_the_document_still_bars(tmp_path, metadata):
+    rows = [_row(MANUAL, metadata=metadata)]
+    _release, _att, body, ev = _candidate(tmp_path, rows, MANUAL)
+    assert len(ev.stated_metadata.unreadable_fields) == 1
+    assert found(module("2026-08-01"), ev, text=body) == [
+        (SNAPSHOT_CHECK, "2026-08-01")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "heading", "url"),
+    [
+        (MANUAL, "2024 Premium Chart", None),
+        (MANUAL, None, "https://example.test/uploads/2024/chart.pdf"),
+        ("us-ia/guidance/hhs/income-guidelines/2026/page-2", None, None),
+    ],
+)
+def test_a_capture_note_bars_beside_a_year_that_names_the_document(
+    tmp_path, path, heading, url
+):
+    row = _row(
+        path, heading=heading, metadata={"discovered_via": "gap list 2026-10-06"}
+    )
+    if url is not None:
+        row["source_url"] = url
+    _release, _att, _body, ev = _candidate(tmp_path, [row], path)
+    assert ev.stated_metadata.unreadable_fields == ("discovered_via",)
+
+
+def test_the_snapshot_date_in_a_path_is_no_year_of_the_document():
+    note = {"discovered_via": "gap list 2026-10-06"}
+    for url, fields in (
+        (f"https://example.test/{SNAPSHOT.isoformat()}/chart.pdf", ()),
+        ("https://example.test/2026-07-16/chart.pdf", ("discovered_via",)),
+    ):
+        read = metadata_start_dates(
+            note, source_as_of=SNAPSHOT, source_url=url, citation_path=MANUAL
+        )
+        assert read.unreadable_fields == fields
+
+
+def test_a_capture_note_of_an_unknown_row_still_bars():
+    # A caller that has only the metadata cannot see the row's heading or URL.
+    note = {"discovered_via": "gap list 2026-10-06"}
+    read = metadata_start_dates(note, source_as_of=SNAPSHOT)
+    assert read.unreadable_fields == ("discovered_via",)
+
+
+def test_a_capture_note_is_read_beside_the_heading_of_its_own_row(tmp_path):
+    parent = _row(MANUAL, heading="Premium chart")
+    child = _row(
+        f"{MANUAL}/a",
+        heading="2024 Premium Chart",
+        metadata={"discovered_via": "gap list 2026-10-06"},
+    )
+    parent["body"] = None
+    _release, _att, _body, ev = _candidate(tmp_path, [parent, child], MANUAL)
+    assert ev.stated_metadata.unreadable_fields == ("discovered_via",)
+
+
+@pytest.mark.parametrize(
+    ("path", "field", "value"),
+    [
+        ("us-sc/statute/12-6-1110", "section", "12-6-1110"),
+        ("us-mt/statute/15-1-1001", "display_number", "15-1-1001"),
+        ("us-co/statute/39/39-22-1001", "section", "39-22-1001"),
+        ("us-az/regulation/aac/article-49/R6-5-4901", "section_label", "R6-5-4901"),
+    ],
+)
+def test_the_section_number_of_the_row_is_no_date(path, field, value):
+    # The value alone reads as a date.
+    bare = metadata_start_dates({field: value}, source_as_of=SNAPSHOT)
+    assert bare.unreadable_fields == (field,)
+    read = metadata_start_dates(
+        {field: value}, source_as_of=SNAPSHOT, citation_path=path
+    )
+    assert read == MetadataStartDates()
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        # Another number than the row's own, or only a part of the path.
+        ("us-sc/statute/12-6-1110", "12-6-1120"),
+        ("us-sc/statute/12-6-1110/a", "12-6-1110"),
+        ("us-sc/statute/A12-6-1110", "12-6-1110"),
+        # A last number that can be a year.
+        ("us-sc/statute/12-6-2010", "12-6-2010"),
+        ("us-sc/regulation/10-01-2025", "10-01-2025"),
+        # A date in the path.
+        ("us-sc/statute/2025-10-01", "2025-10-01"),
+        (
+            "us-md/statute/schedule-effective-2026-01-01",
+            "schedule-effective-2026-01-01",
+        ),
+        # Another document class.
+        ("us-md/guidance/dhs/12-6-1110", "12-6-1110"),
+        ("us-md/manual/statute/12-6-1110", "12-6-1110"),
+        ("statute/12-6-1110", "12-6-1110"),
+        (None, "12-6-1110"),
+    ],
+)
+def test_a_value_that_is_not_the_rows_section_number_still_bars(path, value):
+    read = metadata_start_dates(
+        {"section": value}, source_as_of=SNAPSHOT, citation_path=path
+    )
+    assert read.unreadable_fields == ("section",)
+
+
+def test_the_candidate_reads_the_section_number_against_its_own_row(tmp_path):
+    path = "us-sc/statute/12-6-1110"
+    rows = [_row(path, metadata={"section": "12-6-1110"})]
+    _release, _att, body, ev = _candidate(tmp_path, rows, path)
+    assert ev.stated_metadata == MetadataStartDates()
+    other = [_row(path, metadata={"section": "12-6-1120"})]
+    _release, _att, body, ev = _candidate(tmp_path / "other", other, path)
+    assert ev.stated_metadata.unreadable_fields == ("section",)
