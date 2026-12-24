@@ -168,6 +168,15 @@ def test_the_quote_is_compared_as_proof_validation_compares_it(tmp_path):
         ("last revised 04/13/2026", "effective 03/01/2026"),
         ("effective 03/01/2026", "last revised 04/13/2026"),
         ("effective 03/01/2026 last revised 04/13/2026",),
+        ("Policy effective 03/01/2026", "last revised 04/13/2026"),
+        ("effective 03/01/2026", "The agency files it.", "last revised 04/13/2026"),
+        ("last revised 04/13/2026 eff. March 1",),
+        ("revised 04/13/2026 effective 03/01/2026",),
+        ("last updated 04/13/2026 effective 03/01/2026",),
+        ("last\u200brevised 04/13/2026 effective 03/01/2026",),
+        # A second effective date above the exact line.
+        ("effective 04/01/2026", LINE),
+        ("Last Revised 04/13/2026", LINE),
         ("Last Revised 04/13/2026 effective 03/01/2026",),
         # Text after the line, or in front of it.
         (LINE, "The agency reviews this page each year."),
@@ -196,6 +205,82 @@ def test_a_page_with_only_a_revision_date_stays_as_it_is(tmp_path):
     # As today: the revision date gives no start, and the snapshot is a basis.
     assert checked(tmp_path / "b", rows, rules("2026-04-13", atom(REVISED))) == NO_BASIS
     assert checked(tmp_path / "c", rows, rules("2026-08-01")) == ("snapshot", [])
+
+
+@pytest.mark.parametrize(
+    "footer",
+    [
+        ("The form was last revised to be effective.",),
+        ("last revised 04/13/2026", "The change has effect."),
+        ("last revised 04/13/2026", "The change is effective. The agency files it."),
+    ],
+)
+def test_words_without_an_effective_date_are_no_barrier(tmp_path, footer):
+    assert checked(tmp_path, page(*footer), rules("2026-08-01")) == ("snapshot", [])
+
+
+def test_an_effective_date_without_a_revision_date_is_no_barrier(tmp_path):
+    rows = page("The page ends here.", first="Effective 05/01/2026 the page applies.")
+    assert checked(tmp_path, rows, rules("2026-08-01")) == ("snapshot", [])
+
+
+SECOND_STARTS = [
+    "Effective 05/01/2026, the rules below apply.",
+    "Effective 10/1 the household is paid.",
+    "Effective 5.1.26 the household is paid.",
+    "Eff. October 1 the household is paid.",
+    "Beginning next October the household is paid.",
+    "Payment starts in October.",
+    "Effective with the COLA, the household is paid.",
+    "Starting with the new federal fiscal year, the household is paid.",
+    "As of FFY 27 the household is paid.",
+    "On and after May 1 the household is paid.",
+    "On or after 05/01/2026 the household is paid.",
+    "eff. oct 1 the household is paid.",
+    "Effective for each application and renewal that the office receives, 10/1.",
+    "The change takes effect\non 5\u20111.",
+    "Effec\u200btive 10/1 the household is paid.",
+]
+
+
+@pytest.mark.parametrize("text", SECOND_STARTS)
+def test_a_second_start_on_the_page_refuses_the_line(tmp_path, text):
+    # In another block, in the unit itself, and in the last block.
+    pages = (
+        page(LINE, first=text),
+        page(LINE, unit=text),
+        page(text, LINE),
+    )
+    for index, rows in enumerate(pages):
+        _release, _attestation, body, evidence = _candidate(
+            tmp_path / str(index), rows, UNIT
+        )
+        assert "the page also prints a start in" in evidence.page_line.refusal
+        assert outcome(evidence, rules(START, atom()), body) == NO_BASIS
+        assert outcome(evidence, rules("2026-08-01"), body) == (None, [SNAPSHOT])
+
+
+@pytest.mark.parametrize("path", [f"{PAGE}/block-1", LAST, PAGE])
+def test_a_second_start_in_a_heading_refuses_the_line(tmp_path, path):
+    rows = [{**_row(PAGE, body=""), "heading": "Sample page"}, *page(LINE)]
+    assert checked(tmp_path / "a", rows, rules(START, atom())) == ACCEPTED
+    [row] = [row for row in rows if row["citation_path"] == path]
+    row["heading"] = "Allowance (effective 10/1)"
+    assert checked(tmp_path / "b", rows, rules(START, atom())) == NO_BASIS
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Dates that start nothing, and start words without a date.
+        "A person paroled on or after 04/21/1980 under the act of 1980.",
+        "The approval period begins with the first month of the claim.",
+        "The change became effective. October taxes are due.",
+        "As of the request, the household pays $600/12 a month.",
+    ],
+)
+def test_other_dates_in_another_block_keep_the_line(tmp_path, text):
+    assert checked(tmp_path, page(LINE, first=text), rules(START, atom())) == ACCEPTED
 
 
 def test_the_line_in_another_block_than_the_last_gives_no_start(tmp_path):
@@ -609,6 +694,7 @@ def test_the_prompt_names_the_date_and_the_atom(tmp_path):
     assert f"`page_line`: `{START}`" in prompt
     assert ATOM_TEXT in prompt
     assert f"Use `{START}` with the `page_line` atom." in prompt
+    assert "Code reads no date and no dated start words in this unit's" in prompt
     assert f"gives a start: `{LINE}` under\n  `{LAST}`" in prompt
     assert "`snapshot`: the evidence floor" not in prompt
 
@@ -670,7 +756,18 @@ def test_a_unit_off_such_a_page_gets_a_byte_identical_prompt(
 
 
 def test_a_block_whose_text_prints_a_date_is_not_offered_the_line(tmp_path):
-    rows = page(LINE, unit="Effective 05/01/2026, the household is paid.")
+    rows = page(LINE, unit="The household reports the event of 05/01/2026.")
     prompt = _prompt(tmp_path / "a", rows)
     assert "`page_line`" not in prompt
     assert "states an effective date" in prompt
+
+
+@pytest.mark.parametrize("where", ["first", "unit"])
+@pytest.mark.parametrize("notice", [False, True])
+def test_the_prompt_of_a_refused_page_does_not_name_the_line(tmp_path, where, notice):
+    rows = page(LINE, **{where: "Effective 10/1 the household is paid."})
+    prompt = _prompt(tmp_path / "a", [*rows, *([_notice(UNIT)] if notice else [])])
+    for words in ("`page_line`", "One line of this text", START, "Code reads no date"):
+        assert words not in prompt
+    if not notice:
+        assert "the page also prints a start in `Effective 10/1`" in prompt

@@ -313,7 +313,8 @@ def render_start_basis_guidance(
         snapshot_note = ""
     if page_line is not None and preferred_start is None:
         preference = (
-            "This unit's own text and heading print no date. Use "
+            "Code reads no date and no dated start words in this unit's own text "
+            "and heading. Use "
             f"`{page_line[0].isoformat()}` with the `page_line` atom."
         )
     elif preferred_start is not None:

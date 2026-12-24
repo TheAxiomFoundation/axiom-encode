@@ -717,7 +717,9 @@ _PAGE_BLOCK_USE = """\
 _PAGE_LINE_USE = """\
 - One line of this text gives a start: `{line}` under
   `{path}`. The start-date rule of this prompt names its
-  date and its proof atom, and decides over the two items above for that line only.
+  date and its proof atom. For that line only, it decides over the two rules
+  above that this text gives no `effective_from` and that a quote of it does not
+  support a start date.
 """
 
 

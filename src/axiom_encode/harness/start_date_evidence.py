@@ -107,6 +107,7 @@ from __future__ import annotations
 import calendar
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
@@ -2030,26 +2031,52 @@ _AZ_PAGE_LINE = re.compile(
     r"effective (?P<effective>[0-9]{2}/[0-9]{2}/[0-9]{4})"
 )
 _LAST_REVISED = re.compile(r"last\s+revised", re.IGNORECASE)
-# ``effective`` in any form, also ``eff.`` and ``effect``.
-_EFFECTIVE_WORD = re.compile(r"\beff(?:ect|\b)", re.IGNORECASE)
+# A date, or a phrase that names a time of the year: a month and day (also
+# without a year), a year, a month name, a fiscal year or the yearly COLA.
+_PAGE_WHEN = (
+    r"(?:(?<![\d$.,])\d{1,2}\s?[/-]\s?\d{1,2}(?!\d)(?:\s?[/-]\s?\d{2,4})?"
+    r"|(?<![\d$.,])\d{1,2}\.\d{1,2}\.\d{2,4}(?!\d)"
+    r"|(?<![\d$.,])(?:19|20)\d{2}(?!\d)"
+    r"|\b(?i:january|february|march|april|june|july|august|september|october"
+    r"|november|december)\b"
+    r"|\b(?:Jan|Feb|Mar|Apr|May|MAY|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b"
+    r"|\b(?i:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)\.?\s?\d"
+    r"|\b(?:FF?Y|CY)\s?(?:\d|\b)"
+    r"|\b(?i:fiscal\s+year|cost[\s-]of[\s-]living)\b"
+    r"|\bCOLA\b)"
+)
+# The words between, in one clause.
+_PAGE_GAP = r"[^.;]"
+_EFFECTIVE_WORD = r"(?i:eff\.|eff(?:ect(?:ive)?)?\b)"
+_EFFECTIVE_WHEN = re.compile(rf"\b{_EFFECTIVE_WORD}{_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}")
+# "On or after" counts only where it opens a sentence: inside one it also dates an
+# event ("paroled on or after 04/21/1980").
+_START_WHEN = re.compile(
+    rf"\b(?:{_EFFECTIVE_WORD}|(?i:begin(?:s|ning)?|start(?:s|ing)?|commenc(?:es?|ing)"
+    rf"|as\s+of|on\s+and\s+after)\b|On\s+or\s+after\b){_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}"
+)
+_REVISED_WHEN = re.compile(
+    rf"\b(?i:(?:last\s*)?(?:revised|updated))\b{_PAGE_GAP}{{0,20}}?{_PAGE_WHEN}"
+)
 
 
-def _states_revision_and_effect(text: str) -> bool:
-    """Whether ``text`` prints ``last revised`` together with an effective word.
+def _page_text(text: str | None) -> str:
+    """``text`` with its dashes, slashes, digits and hidden characters folded."""
 
-    The effective word stands in the same line or after it, or starts the
-    nonblank line before it.
+    folded = unicodedata.normalize("NFKC", text or "")
+    folded = re.sub(r"[\u2010-\u2015\u2212]", "-", folded).replace("\u2044", "/")
+    return "".join(c for c in folded if unicodedata.category(c) != "Cf")
+
+
+def _states_revision_and_effect(text: str | None) -> bool:
+    """Whether one block prints a revision date and an effective date.
+
+    ``revised`` or ``updated``, and ``effective`` in any form, each with a date
+    near it. The words alone (``was last revised to be effective``) date nothing.
     """
 
-    lines = [line for line in text.splitlines() if line.strip()]
-    return any(
-        _LAST_REVISED.search(line)
-        and (
-            _EFFECTIVE_WORD.search("\n".join(lines[index:]))
-            or (index and re.match(r"\W*eff(?:ect|\b)", lines[index - 1], re.I))
-        )
-        for index, line in enumerate(lines)
-    )
+    read = _page_text(text)
+    return bool(_REVISED_WHEN.search(read) and _EFFECTIVE_WHEN.search(read))
 
 
 def _us_date(value: str) -> date | None:
@@ -2069,8 +2096,9 @@ def corpus_page_line(
     """The effective-date line of the unit's Arizona manual page, or ``None``.
 
     ``None`` for a unit that is no block of an Arizona DES manual page, and
-    for a page without ``last revised`` together with an effective word (a
-    page with only ``last revised <date>`` stays as it is). The page is read
+    for a page where no block prints a revision date together with an effective
+    date (:func:`_states_revision_and_effect`; a page with only ``last revised
+    <date>`` stays as it is). The page is read
     from the bound release, as the unit's heading and metadata are: the unit
     must be the attested row (:func:`_attested_resolved_path`,
     :func:`_is_attested_row`). The line gives a start only when all hold, and
@@ -2083,6 +2111,10 @@ def corpus_page_line(
     * the last nonblank line of block N is exactly ``last revised MM/DD/YYYY
       effective MM/DD/YYYY``, with or without ``;`` before ``effective``, and
       both dates are real;
+    * no other text of the page, in a block (also the unit itself) or in a
+      heading, prints a start word with a date, also with a month and day alone,
+      a month name, a fiscal year or the COLA (``Effective 10/1``): it may state
+      another start for a part of the page;
     * the effective date is not after ``source_as_of``, the only fixed date
       that the start-basis rule has: a later date is a future start for the
       text that the corpus captured.
@@ -2128,7 +2160,7 @@ def corpus_page_line(
         units[0].row, attestation, resolved_path
     ):
         return unread
-    if not any(_states_revision_and_effect(r.body or "") for _number, r in blocks):
+    if not any(_states_revision_and_effect(r.body) for _number, r in blocks):
         return None
 
     last = blocks[-1][1]
@@ -2149,7 +2181,7 @@ def corpus_page_line(
     ):
         return refused("the corpus does not hold every block of the page")
     if sum(len(_LAST_REVISED.findall(r.body or "")) for _number, r in blocks) != 1:
-        return refused("`last revised` stands more than once on the page")
+        return refused("`last revised` does not stand exactly once on the page")
     line = _AZ_PAGE_LINE.fullmatch(text)
     if line is None:
         return refused(
@@ -2159,6 +2191,14 @@ def corpus_page_line(
     effective = _us_date(line["effective"])
     if effective is None or _us_date(line["revised"]) is None:
         return refused("the line prints a date that does not exist")
+    others = [r.body for _number, r in blocks[:-1]]
+    others.append(body[: body.rindex(text)])
+    others += [r.heading for _number, r in blocks]
+    others += [r.heading for r in records if r.row.citation_path == match["page"]]
+    for other in others:
+        if second := _START_WHEN.search(_page_text(other)):
+            found = " ".join(second.group().split())
+            return refused(f"the page also prints a start in `{found}`")
     if source_as_of is None or effective > source_as_of:
         return refused("the effective date is after the corpus `source_as_of`")
     return PageLine(last.row.citation_path, text, effective, None, body)

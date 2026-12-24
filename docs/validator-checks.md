@@ -584,6 +584,13 @@ hold:
   N as the `block_count` of each row.
 - `last revised` stands once on the page, and the last nonblank line of block N is
   exactly the line above, with two real dates.
+- No other text of the page (each block, the unit too, and the headings of the
+  blocks and of the page) prints a start word with a date: `effective`, `begin`,
+  `start`, `commence`, `as of`, `on and after`, or `On or after` at the start of a
+  sentence, near a full date, a month and day without a year, a year, a month name,
+  a fiscal year or the COLA. Such a text can state another start, so no block of
+  the page gets a start from the line. A date without a start word (the year of an
+  Act, a tax that is due each October) refuses nothing in the other blocks.
 - The effective date is not after `source_as_of`. The rule uses no clock: a later
   date is a future start for the captured text.
 - The date is not `0001-01-01`, `1974-01-01` or `2024-01-01`.
@@ -593,21 +600,28 @@ hold:
   `printed`.
 - An `effective_period` proof atom of the same rule cites block N and quotes the
   whole line. The quote is compared as proof validation compares it (equal up to
-  whitespace). A quote of block N under the unit's own path is no support.
+  whitespace). A text that stands in block N gives no start when an atom quotes it
+  under the unit's own path. An invented or altered quote there can still name a
+  `printed` start: this check does not compare an own-path quote with the unit
+  text, and proof validation refuses that quote.
 
 The line is also a barrier. While a page prints it, the snapshot and the
 `expression_date` (there the revision date) are no basis, and a replacement
 carries no start. This is also so when the line gives no start: two lines, a
-second date, `effective` in another form, a line in another place, a future date,
-or a page that is not whole. A page with only `last revised <date>` stays as it
-was. In the pinned corpus 7 pages with 89 blocks print the line; 81 blocks get a
-start from it, the 7 last blocks print it themselves, and one block names the
-year of an Act, so the line gives it no start.
+second start date, another form, a line in another place, a future date, or a page
+that is not whole. Another form is any block that prints `revised` or `updated`
+with a date and `effective` (also `eff.`, `effect`) with a date, in any order. The
+words without a date (`was last revised to be effective`) are no barrier. A page
+with only `last revised <date>` stays as it was. In the pinned corpus 7 pages with
+89 blocks print the line; 81 blocks get a start from it, the 7 last blocks print it
+themselves, and one block names the year of an Act, so the line gives it no start.
 
 Only the prompt of a unit on such a page changes: it names the date, the path of
 block N and the exact quote. A unit with amendment documents gets the same
 sentence, after the commencement date that those documents give; its starts stay
-out of this rule. `validate` of a landed module never reads the line.
+out of this rule. `validate` of a landed module never reads the line. The shape
+check of a promotion manifest reads no citation, so it admits `page_line` for any
+module; only the candidate check above ties it to an Arizona page.
 
 Anything else has no basis: the `0001-01-01` scaffold, a date that equals a
 start of a context, precedent or imported module (the match adds nothing),
@@ -736,6 +750,10 @@ Known limits of the rule:
   page that states "effective 09/02/2025" in another block gives its date-silent
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.
+- The reader of a second start date on an Arizona manual page knows the start words
+  above only. "Applications filed on or after 05/01/2026", "from 5/1" or "until
+  9/30" in another block does not refuse the page's last line, because the same
+  words also date events and ends. In the unit's own text each full date does.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on
   the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a
