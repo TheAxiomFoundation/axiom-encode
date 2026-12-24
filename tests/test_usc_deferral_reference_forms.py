@@ -24,7 +24,10 @@ AGREED = (
     "the amount (if any) determined pursuant to an agreement submitted to the "
     "State agency under "
 )
-LEVIED = "any amount otherwise required to be withheld through legal process "
+LEVIED = (
+    "any amount otherwise required to be so deducted and withheld from such "
+    "unemployment compensation through legal process "
+)
 W = "(as defined in section 662(e) of this title)"
 T = (
     "the term “controlled substance” has the meaning given such term in "
@@ -45,6 +48,25 @@ def _bound(source: str, reason: str, unit: str = "us/statute/42/503/d/2") -> boo
         (f"{LEVIED}{W}, and", LEGAL),
         (f"{LEVIED}(as defined in section 662(e) 4 of this title), and", LEGAL),
         (f"{LEVIED}(as defined in section 662(e) 12 of this title).", LEGAL),
+        (f"the amount required to be withheld through legal process {W}", LEGAL),
+        (f"any amount determined under {SUCH}", SNAP),
+        (
+            f"{AGREED}{ACT}, or".replace(
+                "Food and Nutrition Act of 2008", "Food Stamp Act of 1977"
+            ),
+            SNAP,
+        ),
+        (
+            "the amount (if any) determined pursuant to an agreement submitted to "
+            "the State supplemental nutrition assistance program benefits agency "
+            f"under {ACT}, or",
+            SNAP,
+        ),
+        (
+            "any amount otherwise required to be deducted and withheld from the "
+            f"unemployment compensation pursuant to {SUCH}, and",
+            SNAP,
+        ),
         (f"{T} .", DRUG),
         (f"(B) {T}; and", DRUG),
         (f"The{T[3:]}", DRUG),
@@ -145,6 +167,65 @@ def test_a_unit_that_is_one_reference_binds(source, reason):
             f"any amount withheld, if the individual agrees, under {ACT}.",
             SNAP,
         ),
+        *[
+            (
+                f"free text: {words}",
+                f"the amount {words} support obligations {W}.",
+                LEGAL,
+            )
+            for words in (
+                "of the benefit reduced by",
+                "of the benefit remaining after deduction of",
+                "of two-thirds of the",
+                "of the difference between the benefit and",
+                "that cannot be collected as",
+                "in lieu of",
+                "owed under subchapter IV or as",
+            )
+        ],
+        *[
+            (f"added text: {words}", f"{LEVIED[:-1]}{words} {W}, and", LEGAL)
+            for words in (
+                " in equal parts",
+                ", with the exception of alimony,",
+                " only to the extent agreed",
+            )
+        ],
+        (
+            "offset",
+            f"{LEVIED}{W}, and".replace("amount", "amount, net of fees,"),
+            LEGAL,
+        ),
+        ("other base", f"{LEVIED}{W}, and".replace("any amount", "any fee"), LEGAL),
+        (
+            "both name another paragraph",
+            f"any amount determined under {SUCH}".replace("(A)", "(B)"),
+            SNAP,
+        ),
+        (
+            "both name a parent",
+            f"any amount determined under {SUCH}".replace("(3)(A)", "(3)"),
+            SNAP,
+        ),
+        (
+            "other paragraph of the section",
+            f"{LEVIED}{W}, and".replace("(e)", "(d)"),
+            LEGAL,
+        ),
+        (
+            "a Code beside the Act",
+            f"any amount determined under {ACT}".replace(
+                "the Food", "the Internal Revenue Code and the Food"
+            ),
+            SNAP,
+        ),
+        (
+            "text in place of an Act name",
+            f"any amount determined under {ACT}".replace(
+                "the Food", "the agreement for the Food"
+            ),
+            SNAP,
+        ),
         # A second citation.
         ("second U.S.C.", f"{AGREED}{ACT} or 26 U.S.C. 6402(f).", SNAP),
         (
@@ -185,14 +266,19 @@ def test_of_this_title_needs_the_title_of_the_unit():
     assert not _bound(source, LEGAL, unit="us/statute/26/24/c")
 
 
+def test_the_forms_need_a_unit_of_the_us_code():
+    assert _bound(f"{T}.", DRUG)
+    assert not _bound(f"{T}.", DRUG, unit="us-vt/statute/18/4201")
+
+
 @pytest.mark.parametrize(
     "source",
     [
-        "the amount " + "under section 1(a) of the " * 2000,
+        "the amount determined " + "under section 1(a) of the " * 2000,
         "the amount" + " " * 40000,
-        "any amount " + "(as defined in " * 3000,
+        "any amount determined through legal process " + "(as defined in " * 3000,
         T + " " * 40000 + "x",
-        "the amount under section 1(a) of the " + "Food " * 8000,
+        "the amount determined under section 1(a) of the " + "Food " * 8000,
     ],
 )
 def test_long_texts_are_read_fast(source):
