@@ -32548,6 +32548,7 @@ def _companion_test_issues(
         return schedule_incomes.get((branch.start, branch.end), ())
 
     allocation_gaps = {}
+    declined_records: set[SourceStructureBranch] = set()
     missing_formula_branches = _unwitnessed_formula_branches(
         tuple(
             branch
@@ -32569,6 +32570,7 @@ def _companion_test_issues(
             )
         ),
         allocation_gaps=allocation_gaps,
+        declined_records=declined_records,
         execution_evidence=execution_evidence,
         local_relation_context=local_relation_context,
         execution_content=partnership_content,
@@ -32708,6 +32710,14 @@ def _companion_test_issues(
                 "the quote off every other numeric rule, such as one that computes "
                 "the allocated amount, or a share that reads an import and another "
                 "rule's net amount."
+            )
+        if branch in declined_records:
+            source_binding_detail += (
+                " The engine's record of a case is not enough here. It counts only when "
+                "the rule, and each rule that it reads, does every operation, limit and "
+                "condition that its quoted words print, once, and no other. Quote the "
+                "whole printed line, take off what it doesn't print, and write a printed "
+                "condition as `if <fact>: <amount> else: 0`."
             )
         if (
             branch in formula_output_reported_branches
@@ -35345,6 +35355,7 @@ def _unwitnessed_formula_branches(
     branches: Sequence[SourceStructureBranch],
     *,
     allocation_gaps: dict[SourceStructureBranch, set[str]] | None = None,
+    declined_records: set[SourceStructureBranch] | None = None,
     source_text: str = "",
     represented_annual_spans: set[tuple[int, int]] | None = None,
     measurement_roles: BoundMeasurementRoles | None = None,
@@ -35399,6 +35410,7 @@ def _unwitnessed_formula_branches(
                 formula_witnesses(
                     execution_evidence,
                     branch,
+                    declined=declined_records,
                     content=execution_content,
                     printed_operations=printed_operations,
                     operand_declarations=operand_declarations,

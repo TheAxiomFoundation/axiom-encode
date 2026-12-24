@@ -1056,6 +1056,19 @@ def compilation_snapshot(
             _expire(capture)
 
 
+def _numbers_of_the_law(evidence: SameCaseEvidence, content: str) -> set[str]:
+    """The imported names whose rule is a number in every version, whatever the case."""
+    imports = {ref: ref.split("#")[-1] for ref in _payload(content.encode())["imports"]}
+    program = json.loads(evidence.artifact_bytes).get("program", {})
+    found = set()
+    for rule in program.get("derived", []):
+        versions = json.dumps([v.get("expr") for v in rule.get("versions", [])])
+        kinds = set(re.findall(r'"kind": "(\w+)"', versions))
+        if kinds and kinds <= {"literal", "decimal", "integer", "parameter_lookup"}:
+            found.add(imports.get(rule.get("id")))
+    return found
+
+
 def formula_witnesses(
     evidence: SameCaseEvidence, branch: Any, **kwargs: Any
 ) -> set[tuple[str, str]]:
@@ -1063,10 +1076,14 @@ def formula_witnesses(
 
     No imported value enters the legacy caches, case maps, boundary evaluator or
     expected-output bridge. Trace membership alone is not target reachability.
+    A record counts only for a rule that does what its quoted words print, and
+    nothing else (``printed_operations``).
     """
     from . import source_completeness as s
+    from .printed_operations import does_only_what_is_printed
 
     content = kwargs.pop("content")
+    declined = kwargs.pop("declined", None)
     witnesses: set[tuple[str, str]] = set()
     principal = kwargs["principal_rules"]
     for name in kwargs["rule_names"]:
@@ -1140,6 +1157,23 @@ def formula_witnesses(
                     if child is not None:
                         pending.append(child)
             if not reached_imports:
+                continue
+            of_the_law = _numbers_of_the_law(evidence, content)
+            if not does_only_what_is_printed(
+                name,
+                case,
+                branch,
+                source_text=kwargs["source_text"],
+                citation=kwargs["corpus_citation_path"],
+                rules=principal,
+                law_numbers=s._formula_environment_for_case(constants, case)
+                | {n: v for n, v in imported.items() if n in of_the_law},
+                case_amounts={n: v for n, v in imported.items() if n not in of_the_law},
+                extract_numeric_occurrences=kwargs["extract_numeric_occurrences"],
+                numeric_value_is_grounded=kwargs["numeric_value_is_grounded"],
+            ):
+                if declined is not None:
+                    declined.add(branch)
                 continue
             private = dict(kwargs)
             private.update(

@@ -347,22 +347,29 @@ def test_same_case_replay_uses_private_caches(world, monkeypatch):
         return {("out", "case:" + str(id(world.case)))}
 
     monkeypatch.setattr(s, "_formula_branch_test_witnesses", witness)
+    branch = s.SourceStructureBranch(
+        (), "formula-clause", "sum", world.excerpt, 0, len(world.excerpt)
+    )
     kwargs = dict(
         content=world.content,
         principal_rules={"out": world.rule},
         rule_names={"out"},
         asserted_by_rule={"out": [world.case]},
         formula_environment={},
+        source_text=world.excerpt,
+        corpus_citation_path="ca/policy/test",
+        extract_numeric_occurrences=extract_typed_numeric_occurrences_from_text,
+        numeric_value_is_grounded=numeric_value_is_grounded,
         **context,
     )
-    assert e.formula_witnesses(world.evidence, None, **kwargs)
+    assert e.formula_witnesses(world.evidence, branch, **kwargs)
     assert kwargs["formula_environment"] == {}
     assert "dependency_cache" not in kwargs
     assert len(observed) == 1
     mutated = copy.deepcopy(world.case)
     mutated["input"][ROOT + "#input.local_amount"] = 8
     kwargs["asserted_by_rule"] = {"out": [mutated]}
-    assert not e.formula_witnesses(world.evidence, None, **kwargs)
+    assert not e.formula_witnesses(world.evidence, branch, **kwargs)
 
 
 def test_real_source_operation_still_checks_operator(world):
