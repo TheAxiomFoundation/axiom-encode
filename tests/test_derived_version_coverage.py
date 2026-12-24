@@ -111,6 +111,19 @@ def test_a_case_that_does_not_run_the_version_does_not_count(tmp_path, other):
     assert "version 2" in issue
 
 
+def test_a_case_after_a_version_ended_does_not_count_for_it(tmp_path):
+    gap = TWO_VERSIONS.replace("2026-01-01", "2027-01-01")
+    issues = _issues(tmp_path, gap, [_case("2026-06-01"), _case("2027-06-01")])
+    assert [issue.subject.field for issue in issues] == ["versions[0]"]
+
+
+def test_a_later_version_replaces_one_without_an_end(tmp_path):
+    module = TWO_VERSIONS.replace("        effective_to: '2025-12-31'\n", "")
+    assert "effective_to" not in module
+    both = [_case("2025-06-01"), _case("2026-06-01")]
+    assert _issues(tmp_path, module, both) == []
+
+
 def test_the_short_date_names_are_read(tmp_path):
     module = TWO_VERSIONS.replace("effective_from", "from")
     module = module.replace("effective_to", "to")
