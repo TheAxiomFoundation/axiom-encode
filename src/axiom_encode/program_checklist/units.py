@@ -5,8 +5,11 @@ documents. Each unit gets its class from :mod:`axiom_encode.unit_classification`
 (the one source of truth for ``encode`` / ``excluded`` / ``needs_decision``),
 then one state on a ladder that stops at the first step it does not reach.
 
-A unit that no module on the ref cites (with rules or deferred outputs; an
-empty module does not count) is not landed. Its state comes from its latest
+A unit that no module with rules on the ref cites is not landed. A module
+with no rules is never progress: a unit that only such modules cite (a
+deferred module with ``deferred_outputs`` and ``rules: []``) is
+``landed-no-rule``; a module with neither rules nor deferred outputs does not
+count at all. A unit that no module cites gets its state from its latest
 encode attempt, when attempt records are given:
 
 ``never-tried`` / ``tried-not-passed`` / ``decided-no-rule`` /
@@ -14,13 +17,16 @@ encode attempt, when attempt records are given:
     no attempt; the latest attempt did not pass (refused, timeout, unknown);
     the latest attempt ended in a module with no rules (a deferred module or a
     proven non-computational unit), which is never a pass and never counts as
-    progress; it passed with no reviewer result; it passed and the reviewer
+    progress (the unit is not closed: a deferred unit stays open work until
+    what it defers to exists); it passed with no reviewer result; it passed and the reviewer
     said no; it passed and the reviewer said yes. Note records of the runner
     (already cited on main, review retry not run) are not attempts.
 ``not-landed``
-    used instead of those four when no attempt records are given.
+    used instead of those six when no attempt records are given.
+``landed-no-rule``
+    only modules with no rules cite it; not progress.
 
-A landed unit is then:
+A unit that a module with rules cites is then:
 
 ``landed-not-in-program``
     a module cites it, but no rule of that module is in the compiled program;
@@ -45,11 +51,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+import yaml
+
 from ..delivery.attempts import NOTE_OUTCOMES
 from ..delivery.landings import is_module_path, module_citations
 from ..unit_classification import CorpusRow, _json_rows, classify_rows
 from .reach import Reach, module_path
 from .rulespec import RepoAtRef
+
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 NOT_LANDED = (
     "never-tried",
@@ -62,6 +72,7 @@ NOT_LANDED = (
 STATES = (
     "not-landed",
     *NOT_LANDED,
+    "landed-no-rule",
     "landed-not-in-program",
     "landed-in-program-not-read",
     "read-via-hand-written",
@@ -94,7 +105,24 @@ def scope_rows(rows: Iterable[CorpusRow], documents: Sequence[str]) -> list[Corp
 
 
 def citing_modules(repo: RepoAtRef, heads: Sequence[str]) -> dict[str, tuple[str, ...]]:
-    """Unit citation -> modules on the ref that cite it and are not empty."""
+    """Unit citation -> modules on the ref that cite it and have rules."""
+    return split_citing_modules(repo, heads)[0]
+
+
+def module_has_rules(text: str) -> bool:
+    try:
+        document = yaml.load(text, Loader=_LOADER)  # noqa: S506 - safe loader
+    except yaml.YAMLError:
+        return False
+    return isinstance(document, dict) and bool(document.get("rules"))
+
+
+def split_citing_modules(
+    repo: RepoAtRef, heads: Sequence[str]
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """Unit citation -> citing modules on the ref, split into modules with rules
+    and modules with no rules (deferred outputs only). A module with neither
+    cites nothing."""
     listing = repo._git(
         "-c",
         "core.quotePath=false",
@@ -113,12 +141,21 @@ def citing_modules(repo: RepoAtRef, heads: Sequence[str]) -> dict[str, tuple[str
         if entry.startswith(prefix) and is_module_path(entry[len(prefix) :])
     )
     cites: dict[str, list[str]] = defaultdict(list)
+    no_rule: dict[str, list[str]] = defaultdict(list)
     for path, raw in repo.read_many(paths).items():
         if raw is None:
             continue
-        for unit in module_citations(raw.decode("utf-8", "replace")):
-            cites[unit].append(path)
-    return {unit: tuple(sorted(mods)) for unit, mods in cites.items()}
+        text = raw.decode("utf-8", "replace")
+        units = module_citations(text)
+        if not units:
+            continue
+        target = cites if module_has_rules(text) else no_rule
+        for unit in units:
+            target[unit].append(path)
+    return (
+        {unit: tuple(sorted(mods)) for unit, mods in cites.items()},
+        {unit: tuple(sorted(mods)) for unit, mods in no_rule.items()},
+    )
 
 
 class Release:
@@ -251,11 +288,14 @@ def unit_states(
     reach: Reach,
     provision_read: set[str],
     attempts: Mapping[str, Sequence[Mapping]] | None = None,
+    no_rule_cites: Mapping[str, Sequence[str]] | None = None,
 ) -> list[UnitState]:
     """One ladder state per scope unit; ``classes`` comes from :func:`classify`.
 
     ``provision_read`` holds the modules of reachable provision-backed rules
     (:func:`axiom_encode.program_checklist.scorecard.provision_modules`).
+    ``cites`` holds modules with rules; ``no_rule_cites`` modules with none
+    (:func:`split_citing_modules`).
     """
     read = {node.module for node in reach.rules}
     states: list[UnitState] = []
@@ -265,7 +305,11 @@ def unit_states(
         if status == "excluded":
             states.append(UnitState(citation, status, excluded_class, None, modules))
             continue
-        if not modules:
+        no_rule = tuple((no_rule_cites or {}).get(citation, ()))
+        if not modules and no_rule:
+            state = "landed-no-rule"
+            modules = no_rule
+        elif not modules:
             state = (
                 "not-landed"
                 if attempts is None

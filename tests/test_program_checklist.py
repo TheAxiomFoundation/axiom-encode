@@ -120,6 +120,7 @@ def test_arizona_scorecard_matches_the_hand_count():
         "passed-no-review": 0,
         "passed-reviewer-no": 4,
         "passed-reviewer-yes": 2,
+        "landed-no-rule": 0,
         "landed-not-in-program": 4,
         "landed-in-program-not-read": 52,
         "read-via-hand-written": 1,
@@ -315,6 +316,37 @@ def test_an_empty_module_does_not_cite_its_unit(repo):
     assert cites["us/regulation/3"] == ("us/regulations/hand.yaml",)
 
 
+def test_a_module_with_no_rules_never_lands_its_unit(repo):
+    from axiom_encode.program_checklist.units import split_citing_modules
+
+    (repo / "us/regulations/deferred.yaml").write_text(
+        "module:\n  source_verification:\n    corpus_citation_path: us/regulation/5\n"
+        "  deferred_outputs:\n    - name: d\n      reason: waits\nrules: []\n"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "deferred")
+    cites, no_rule = split_citing_modules(RepoAtRef(repo, "main"), ["us"])
+    assert "us/regulation/5" not in cites
+    assert no_rule == {"us/regulation/5": ("us/regulations/deferred.yaml",)}
+    assert cites["us/regulation/1"] == ("us/regulations/signed.yaml",)
+    artifact = _artifact([("benefit", None, [])])
+    reach = walk(artifact, ["benefit"])
+    clean = {"outcome": "clean_candidate", "review": "yes", "ended_utc": "2026-12-01"}
+    (state,) = unit_states(
+        {"us/regulation/5": ("encode", None)},
+        cites=cites,
+        in_program=set(),
+        reach=reach,
+        provision_read=set(),
+        attempts={"us/regulation/5": [clean]},
+        no_rule_cites=no_rule,
+    )
+    assert (state.state, state.modules) == (
+        "landed-no-rule",
+        ("us/regulations/deferred.yaml",),
+    )
+
+
 def test_cli_writes_a_v1_scorecard(repo, tmp_path):
     import argparse
 
@@ -374,6 +406,7 @@ def test_cli_writes_a_v1_scorecard(repo, tmp_path):
     assert card["reach"]["provision_backed_rules"] == 1
     assert card["have"]["by_state"] == {
         "not-landed": 1,
+        "landed-no-rule": 0,
         "landed-not-in-program": 1,
         "landed-in-program-not-read": 0,
         "read-via-hand-written": 0,
