@@ -127,6 +127,9 @@ def test_deleting_a_refused_deferral_does_not_help():
     [
         "(1) Earned income shall include: ",
         "(1) Income. ",
+        "(1) Income; ",
+        "(1) Income\u2013",
+        "(1) Income-",
         "(1) Income\u2014",
         "(1) Income under paragraph (c)(2)(i) of this section. ",
     ],
@@ -145,6 +148,8 @@ def test_opener_right_behind_the_root_opens_the_list():
     [
         # No stop, colon or dash before (i): a cross-reference.
         "(1) As paragraphs (i) and (ii) say.\n\n(ii) Wages.\n\n(iii) Tips.",
+        "(1) Pay: (i)Wages.\n\n(ii) Tips.",
+        "(1) Pay:\nSee paragraph (a): (i) of it counts.\n\n(ii) Tips.",
         # Two openers, no line that goes on with (ii), another root.
         "(1) Pay: (i) Wages. Tips: (i) Cash.\n\n(ii) Fees.\n\n(iii) Gifts.",
         "(1) Pay: (i) Wages.\n\n(iii) Tips.\n\n(iv) Fees.",
@@ -168,3 +173,10 @@ def test_wrapped_reference_does_not_end_the_list():
         "(1)(i) of this section;\n\n(iii) three."
     )
     assert _paths(source) == [("1",), ("i",), ("ii",), ("iii",)]
+
+
+def test_reference_on_root_line_does_not_replace_the_first_item():
+    source = "(1) See paragraph (a): (i) of it counts.\n\n(i) one;\n\n(ii) two."
+    items = leaf_paragraph_roman_items(source, UNIT)
+    assert [item.label for item in items] == ["i", "ii"]
+    assert items[0].marker_start == source.index("(i) one")
