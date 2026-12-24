@@ -33717,8 +33717,6 @@ def _companion_test_issues(
                 if not witness.relaxed_pair
             }
             if shape_pair_witnesses:
-                from .pair_input_names import unconnected_names_note
-
                 recognized_pairs = {
                     witness.case_pair_identity for witness in shape_pair_witnesses
                 }
@@ -33730,9 +33728,6 @@ def _companion_test_issues(
                     "source-selector relevance, active orientation, required effect, "
                     "and distinct-condition witness allocation before adding cases. "
                     "Recognized test pairs alone do not establish source coverage."
-                    + unconnected_names_note(
-                        shape_pair_witnesses, missing_exception_branches
-                    )
                 )
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)} "

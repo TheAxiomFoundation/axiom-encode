@@ -1,12 +1,8 @@
 """True names that the exception-pair check missed (#2968, #2944).
 
-The check compares the name of the switched fact with the words of the
-condition. Three kinds of true name say more, or something else, than those
-words: a name that ends in the place that defines its term, a name for what a
-paragraph says that the condition only cites, and the name of a helper rule
-whose input is the fact the condition states. Each route asks for every
-distinctive word of a short name (`_source_selector_relevance_matches`), so none
-rests on one shared word.
+The check compares the switched fact's name with the condition's words. Three
+kinds of true name differ from them. Each route here asks for every distinctive
+word of a short name, so none rests on one shared word.
 """
 
 from __future__ import annotations
@@ -65,33 +61,26 @@ def _switched_input(
 ) -> tuple[str, bool] | None:
     """The one yes-or-no input behind a helper, and its value in the exception."""
 
-    pair = [cases.get(identity) for identity in witness.case_pair_identity]
-    if len(pair) != 2 or None in pair:
-        return None
-    helper_values = [
-        sc._boolean_value(
-            sc._test_case_asserted_output_value(
-                case, witness.selector_name, principal_rules=rules
-            )
-        )
+    helper = witness.selector_name
+    pair = [cases[i] for i in witness.case_pair_identity if i in cases]
+    exception = [
+        case
         for case in pair
+        if sc._boolean_value(
+            sc._test_case_asserted_output_value(case, helper, principal_rules=rules)
+        )
+        == witness.active_value
     ]
-    if set(helper_values) != {True, False}:
+    if len(pair) != 2 or len(exception) != 1:
         return None
-    exception = helper_values.index(witness.active_value)
-    left, right = (case["input"] for case in pair)
-    changed = [
-        key
-        for key in left
-        if not sc._formula_runtime_values_equal(left[key], right.get(key))
-    ]
-    value = sc._boolean_value(pair[exception]["input"][changed[0]])
+    left, right = (case.get("input") or {} for case in pair)
+    same = sc._formula_runtime_values_equal
+    changed = [key for key in left if not same(left[key], right.get(key))]
+    if len(changed) != 1:
+        return None
+    value = sc._boolean_value(exception[0]["input"][changed[0]])
     name = str(changed[0]).rsplit("#", 1)[-1].rsplit(".", 1)[-1]
-    if (
-        len(changed) != 1
-        or value is None
-        or name not in sc._rule_transitive_read_names(witness.selector_name, rules)
-    ):
+    if value is None or name not in sc._rule_transitive_read_names(helper, rules):
         return None
     return name, value
 
@@ -131,25 +120,26 @@ def named_witnesses(
             and sc._source_exception_selector_active_value(text, name) == value
         )
 
+    cases = {id(case): case for rows in asserted_by_rule.values() for case in rows}
+
     def connected(witness: Any) -> bool:
-        name = sc._normalized_selector_name(witness.selector_name)
-        if cited_words:
-            return states(
-                cited_words, name, not witness.active_value
-            ) and sc._exception_witness_satisfies_requirement(
-                witness, cited_requirement, rule=principal_rules[witness.rule_name]
-            )
         if not sc._exception_witness_satisfies_requirement(
-            witness, requirement, rule=principal_rules[witness.rule_name]
+            witness,
+            cited_requirement if cited_words else requirement,
+            rule=principal_rules[witness.rule_name],
         ):
             return False
+        name = sc._normalized_selector_name(witness.selector_name)
+        if cited_words:
+            return states(cited_words, name, not witness.active_value)
         short = _name_without_defining_place(name, condition_text)
         if short is not None and states(condition_text, short, witness.active_value):
             return True
-        if witness.selector_name not in principal_rules:
-            return False
-        cases = {id(case): case for case in asserted_by_rule.get(witness.rule_name, ())}
-        switched = _switched_input(witness, cases, principal_rules)
+        switched = (
+            _switched_input(witness, cases, principal_rules)
+            if witness.selector_name in principal_rules
+            else None
+        )
         return switched is not None and states(
             condition_text, sc._normalized_selector_name(switched[0]), switched[1]
         )
@@ -161,31 +151,3 @@ def named_witnesses(
         and witness.calendar_attainment_age is None
         and connected(witness)
     }
-
-
-def unconnected_names_note(witnesses: set[Any], branches: Sequence[Any]) -> str:
-    """Name the switched facts that no missing condition is connected with."""
-
-    conditions = [
-        sc._source_exception_condition_text(branch.text) for branch in branches
-    ]
-    names = sorted(
-        {
-            witness.selector_name
-            for witness in witnesses
-            if witness.numeric_transition is None
-            and witness.calendar_attainment_age is None
-            and not any(
-                sc._source_exception_selector_is_relevant(text, witness.selector_name)
-                for text in conditions
-            )
-        }
-    )
-    if not names:
-        return ""
-    shown = ", ".join(f"`{name}`" for name in names[:6])
-    more = f" and {len(names) - 6} more" if len(names) > 6 else ""
-    return (
-        f" The cases switch {shown}{more}, whose name isn't connected with the "
-        "words of any listed condition."
-    )

@@ -1358,22 +1358,12 @@ What still passes:
 - A label's number, where the first reading counts it as an operand: under a
   subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
 
-**Which names state a condition.** The pair check
-(`complete-source-unit:tests/exception-pair-missing`) compares the switched fact's
-name with the condition's words. Besides those words, a yes-or-no name may
-(`harness/pair_input_names.py`):
-
-- end in the place that defines its term ("under regulation 57"), unless the
-  condition names another place of that kind,
-- say what paragraph (1) says, where the condition is "to which paragraph (1) does
-  not apply", or
-- be the input of a helper rule. Then the input's name and value count, not the
-  helper's.
-
-These routes need every distinctive word of a short name. An amount that a clause
-gives in place of another has no direction, so a rule that swaps the two amounts
-still passes. So does a helper that turns its fact round, if its own result reads as
-the exclusion.
+**Which names state a condition.** The pair check compares the switched fact's name
+with the condition's words. A yes-or-no name may also (`harness/pair_input_names.py`)
+end in the place that defines its term ("under regulation 57"), say what paragraph (1)
+says where the condition is "to which paragraph (1) does not apply", or be the input of
+a helper rule. Each needs every distinctive word of a short name. An amount given in
+place of another has no direction, so a rule that swaps two amounts still passes.
 
 **A heading that only says when the provision applies.** In a heading such as
 "When this section applies" directly above the first numbered label, "when" is
