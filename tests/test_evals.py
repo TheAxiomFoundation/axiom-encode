@@ -6490,7 +6490,7 @@ def test_build_eval_prompt_targets_rulespec_yaml(tmp_path):
     )
     assert "do not invent a predicate fact for an unfiltered sum" in prompt
     assert "Do not write `amount + if condition: extra else: 0`" in prompt
-    assert "Do not emit more than one `versions:` entry for `kind: derived`" in prompt
+    assert "Give a `kind: derived` rule one `versions:` entry." in prompt
     assert (
         "A `kind: table_cell` proof atom must include `source.table.header`" in prompt
     )

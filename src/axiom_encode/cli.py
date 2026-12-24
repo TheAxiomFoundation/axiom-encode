@@ -375,6 +375,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
+from .harness.start_date_evidence import version_bound
 from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
@@ -49700,34 +49701,6 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
-                repaired_versioned_derived = (
-                    _try_repair_generated_versioned_derived_formulas_for_apply(
-                        result,
-                        output_root=args.output,
-                        issues=apply_issues,
-                    )
-                )
-                if repaired_versioned_derived:
-                    outcome["auto_repaired_versioned_derived_formulas"] = (
-                        repaired_versioned_derived
-                    )
-                    print(
-                        "  apply=auto_repaired_versioned_derived_formulas:"
-                        + ",".join(repaired_versioned_derived)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-            if not can_apply:
                 repaired_boolean_predicates = (
                     _try_repair_generated_boolean_comparison_predicates_for_apply(
                         result,
@@ -52082,25 +52055,6 @@ def _can_attempt_apply(result) -> bool:
         "Generated RuleSpec failed compile validation",
         "Generated RuleSpec failed CI validation",
     }
-
-
-def _try_repair_generated_versioned_derived_formulas_for_apply(
-    result,
-    *,
-    output_root: Path,
-    issues: list[str],
-) -> list[str]:
-    """Collapse simple additive versioned derived formulas before apply."""
-    if not any(_issue_mentions_versioned_derived_formula(issue) for issue in issues):
-        return []
-    try:
-        _relative_generated_output_path(result, output_root=output_root)
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _collapse_additive_versioned_derived_formulas(rules_file, test_file)
 
 
 def _try_repair_generated_boolean_comparison_predicates_for_apply(
@@ -55194,13 +55148,6 @@ def _issue_mentions_missing_source_relation_delegation(issue: str) -> bool:
 def _issue_mentions_unknown_source_relation_type(issue: str) -> bool:
     normalized = str(issue).lower()
     return "source_relation.type" in normalized and "unknown variant" in normalized
-
-
-def _issue_mentions_versioned_derived_formula(issue: str) -> bool:
-    text = str(issue)
-    return "multiple formula versions" in text and (
-        "derived variable" in text or "Versioned derived formula unsupported" in text
-    )
 
 
 def _issue_mentions_boolean_comparison_in_scalar_position(issue: str) -> bool:
@@ -75141,6 +75088,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
+            # A refresh keeps the module and its cases byte for byte.
+            require_version_coverage=(
+                vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is not True
+            ),
             **(
                 {"repair_predecessor_rulespec": repair_predecessor_rulespec}
                 if repair_predecessor_rulespec is not None
@@ -77287,8 +77238,8 @@ def _latest_earliest_parameter_effective_date(
         for version in versions:
             if not isinstance(version, dict):
                 continue
-            parsed = _parse_iso_date(version.get("effective_from"))
-            if parsed is not None:
+            parsed = version_bound(version, "from")
+            if isinstance(parsed, date):
                 rule_dates.append(parsed)
         if rule_dates:
             effective_dates.append(min(rule_dates))
@@ -77305,8 +77256,8 @@ def _earliest_rule_effective_date(rule: dict[str, Any] | None) -> date | None:
         parsed
         for version in versions
         if isinstance(version, dict)
-        for parsed in [_parse_iso_date(version.get("effective_from"))]
-        if parsed is not None
+        for parsed in [version_bound(version, "from")]
+        if isinstance(parsed, date)
     ]
     return min(dates) if dates else None
 
