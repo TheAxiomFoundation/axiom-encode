@@ -283,6 +283,7 @@ from .source_statement_checks import (
 )
 from .start_date_evidence import (
     StartDateEvidence,
+    candidate_start_date_evidence,
     corpus_publisher_heading,
     is_manual_citation,
     start_date_evidence_from_metadata,
@@ -39242,8 +39243,17 @@ class ValidatorPipeline:
         importer_interface: ImporterInterface | None = None,
         importer_interface_record: RemovalRecord | None = None,
         importer_interface_record_error: str | None = None,
+        repair_predecessor_rulespec: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
+        # The signed predecessor module of a reviewed repair: its byte-equal
+        # starts are carried, not encoded (start_date_evidence). Only
+        # apply-reviewed-repair sets it.
+        if repair_predecessor_rulespec is not None and not isinstance(
+            repair_predecessor_rulespec, str
+        ):
+            raise TypeError("repair_predecessor_rulespec must be text")
+        self.repair_predecessor_rulespec = repair_predecessor_rulespec
         self.execution_overlay_origin = execution_overlay_origin
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
@@ -39829,22 +39839,26 @@ class ValidatorPipeline:
         run. Metadata that is supplied but has no readable dates, and a
         citation the bound release does not resolve, still reach the check as
         evidence with problems, which supports nothing.
+
+        A supplied attestation means a new candidate: the check then applies
+        the start-basis rule (#2212) with the unit's corpus row metadata read
+        from the bound release (``None`` when it cannot be read, which bars
+        the snapshot). ``validate`` of an existing module keeps the earlier
+        rule.
         """
 
         amendment_context = bool(
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            evidence = start_date_evidence_from_metadata(
-                self.source_metadata, amendment_context=amendment_context
-            )
-            attestation = (
-                self.source_metadata.get("source_attestation")
-                if isinstance(self.source_metadata, Mapping)
-                else None
-            )
-            return self._with_publisher_heading(
-                evidence, corpus_citation_path, attestation
+            return dataclass_replace(
+                candidate_start_date_evidence(
+                    corpus_citation_path,
+                    self.source_metadata,
+                    self.local_corpus_release,
+                    amendment_context=amendment_context,
+                ),
+                predecessor_rulespec=self.repair_predecessor_rulespec,
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
