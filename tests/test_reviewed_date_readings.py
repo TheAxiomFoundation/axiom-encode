@@ -174,6 +174,36 @@ def test_amendment_documents_do_not_replace_the_statement(monkeypatch):
     assert refused(**unit, path=UNDECIDED) == []
 
 
+def test_a_yearly_day_is_lifted_only_with_a_statement_for_that_start(monkeypatch):
+    """7 USC 2014(c): "adjusted each October 1", in force on 1 October 2008."""
+
+    def refusals(printed, **fields):
+        text = f"The standard is adjusted {printed}."
+        places = [(a, text[a:b]) for a, b in sde.carry_date_spans(text)]
+        assert places
+        use(monkeypatch, record(text=text, printed=places, **fields))
+        return [message for _check, message in refused(text=text, path=UNDECIDED)]
+
+    assert refusals("each October 1", in_force=IN_FORCE) == []
+    assert len(refusals("each October 1")) == 1
+    other = {**IN_FORCE, "start": "2009-10-01"}
+    assert len(refusals("each October 1", in_force=other)) == 1
+    # A printed year still counts, with the statement too.
+    for printed in ("in 2008", "on Oct 08", "for fiscal year 2009"):
+        [message] = refusals(printed, in_force=IN_FORCE)
+        assert f"the rule has the start `{START}`" in message
+
+
+def test_an_act_year_bars_the_carry_but_not_the_snapshot(monkeypatch):
+    text = "The member gets benefits under the Food and Nutrition Act of 2008."
+    assert sde.printed_date_spans(text) == ()
+    assert [text[a:b] for a, b in sde.carry_date_spans(text)] == ["2008"]
+    use(monkeypatch)
+    assert_unread(text=text, start="1996-10-01")
+    use(monkeypatch, record(text=text, printed=[(text.index("2008"), "2008")]))
+    assert refused(text=text, start="1996-10-01") == []
+
+
 def test_the_owner_decision_names_two_modules():
     assert sde.IN_FORCE_DECIDED_MODULES == {
         "us/statutes/7/2012/j.yaml",

@@ -1260,10 +1260,12 @@ def carry_date_spans(text: str) -> tuple[tuple[int, int], ...]:
 
     The places of :func:`printed_date_spans`, the date forms that it misses
     (:data:`_CARRY_DATE`; matches that overlap are one place), and the words
-    that date a start (:data:`_START_WORDS`) where no date stands in them.
+    that date a start (:data:`_START_WORDS`) where no date stands in them. The
+    year of an Act that only names a law counts here: it can be later than the
+    old start, and then the text is newer than the start.
     """
 
-    dates = [*printed_date_spans(text)]
+    dates = [*printed_date_spans(text), *_act_name_years(text)]
     dates += [match.span() for match in _CARRY_DATE.finditer(text)]
     places: list[tuple[int, int]] = []
     for start, end in sorted(dates):
@@ -1355,14 +1357,21 @@ def _date_parts(printed: str) -> Iterator[tuple[int | None, int | None, int | No
             )
 
 
-def _agrees_with_start(text: str, place: tuple[int, int], start: date) -> bool:
+def _agrees_with_start(
+    text: str,
+    place: tuple[int, int],
+    start: date,
+    *,
+    only_with_year: bool = False,
+) -> bool:
     """Whether nothing in the printed date at ``place`` differs from ``start``.
 
     Each part that is printed counts, and a part that is not printed does not
     differ: ``October 1`` agrees with every start on an October 1, and
     ``2008`` with every start in 2008. A fiscal year agrees with a start in
     the year before too. A bare year in the name of an Act (``Act of 2008``)
-    agrees with nothing.
+    agrees with nothing. ``only_with_year`` leaves out the readings without a
+    year: ``October 1`` then agrees with no start in 2008, and ``Oct 08`` does.
     """
 
     printed, before = text[slice(*place)], text[max(0, place[0] - 80) : place[0]]
@@ -1373,6 +1382,8 @@ def _agrees_with_start(text: str, place: tuple[int, int], start: date) -> bool:
     fiscal = bool(_FISCAL_YEAR_BEFORE.search(before) or re.match(r"[FS]?FY", printed))
     for year, month, day in _date_parts(printed):
         if (year, month, day) == (None, None, None):
+            continue
+        if only_with_year and year is None:
             continue
         years = {start.year, start.year + 1} if fiscal else {start.year}
         if (
@@ -2864,7 +2875,9 @@ def replacement_carry_refusal(
     (:func:`_has_reviewed_reading`). A date in the heading, the metadata,
     an amendment document or a proof text stays a barrier. A record lifts
     nothing when a printed date agrees with a start of the rule itself, in
-    either module (:func:`_agrees_with_start`).
+    either module (:func:`_agrees_with_start`). One case is left out: a day
+    without a year ("adjusted each October 1"), when the record also states that
+    the rule was in force on that start.
 
     The unit text and the proof texts are read with the wide reader
     (:func:`carry_date_spans`).
@@ -2943,9 +2956,11 @@ def replacement_carry_refusal(
     starts = _starts_of(replaced.content, rule_name) | _starts_of(
         raw_content, rule_name
     )
+    record = reviewed_date_readings.lookup(requested, text, rule_name)
     for place in places:
         for stated in sorted(starts):
-            if _agrees_with_start(text, place, stated):
+            stated_in_force = reviewed_date_readings.states_in_force(record, stated)
+            if _agrees_with_start(text, place, stated, only_with_year=stated_in_force):
                 return (
                     f"the reviewed date reading says that `{text[slice(*place)]}` is "
                     f"no start of `{rule_name}`, but the rule has the start `{stated}`"
