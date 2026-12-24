@@ -1,7 +1,8 @@
 # EncodeBench reference v2 (design)
 
-Status: accepted design (2026-12-24). Step 2 of "Order of work" is built: schema
-v2, the start audit and the starts file of the core. No v2 panel exists yet.
+Status: accepted design (2026-12-24). Steps 2 and 3 of "Order of work" are built:
+schema v2, the start audit, the starts file of the core, and the tools of the
+content read. No v2 panel and no weekly read exist yet.
 Reference v1 ([`encodebench-reference-set.md`](encodebench-reference-set.md))
 stays as it is, byte for byte, and keeps its trend line.
 
@@ -24,8 +25,8 @@ gate. Three measurements of December 2026 show what it cannot see:
 - **Start dates.** In one arm of an A/B test, 27 of 74 gate passes on the v1
   units had a baseless start. All 27 counted as `correct`.
 - **Content.** Two fresh readers read 80 stored candidates that had a gate pass
-  and a reviewer yes. Both found the same wrong formula in 8 of them, and three
-  more are open.
+  and a reviewer yes. Both found the same wrong formula in 8 of them, and a third
+  reader settled one more.
 - **Size.** No cell of program by rule kind has 20 units. The largest has 11.
 
 v2 adds truth from outside the validator, a check of start dates, cases for
@@ -81,24 +82,24 @@ per unit and no program today. Two keys are added:
 
 ### First value (2026-12-24)
 
-| Group | Read | Two fault votes | Weighted rate | 95% interval |
+| Group | Settled | Fault | Weighted rate | 95% interval |
 |---|---:|---:|---:|---|
-| Runtimes before 0.2.2495 | 60 | 5 | 11% | 5% to 23% |
+| Runtimes before 0.2.2495 | 59 | 6 | 13% | 6% to 26% |
 | Runtimes from 0.2.2495 | 20 | 3 | 15% | 5% to 36% |
-| All | 80 | 8 | 11% | 5% to 23% |
+| All | 79 | 9 | **13%** | 6% to 26% |
 
-The raw share is 8 of 80 (10%). The sample gave small strata extra cases, so
-the weights differ and the 80 cases carry the information of about 48. The
+The raw share is 9 of 79 (11%). The sample gave small strata extra cases, so
+the weights differ and the 79 cases carry the information of about 48. The
 intervals use that number. The two groups cannot be told apart.
 
 Raw shares by source kind, not weighted:
 
-| Source kind | Read | Two fault votes | 95% interval |
+| Source kind | Settled | Fault | 95% interval |
 |---|---:|---:|---|
-| State manual or policy | 35 | 5 | 6% to 29% |
+| State manual or policy | 35 | 6 | 8% to 33% |
 | Federal regulation | 11 | 2 | 5% to 48% |
 | State regulation | 5 | 1 | 4% to 62% |
-| Federal statute | 15 | 0 | 0% to 20% |
+| Federal statute | 14 | 0 | 0% to 22% |
 | Federal manual or policy | 10 | 0 | 0% to 28% |
 | State statute | 4 | 0 | 0% to 49% |
 
@@ -107,9 +108,10 @@ Limits of this first value:
 - **No split by program.** The sample took the program from the name of the
   run. At least five SNAP units stood under "other", and two of the three
   faults under "other" are in Medicaid text.
-- **Three cases are still open**, so the count is 8 to 11. In two, one reader
-  found a formula fault and the other did not. In the third, a State SNAP manual
-  page, both found a fault, but in different outputs.
+- Three cases went to a third reader. A State SNAP manual page is a fault: the
+  third reader confirmed the errors that the first two had named. A page of
+  another State manual is right. One federal statute unit has three different
+  votes and stays unsettled.
 - **No test case ran in the rules engine.**
 
 **Start dates are not yet a usable reader measure.** Both readers called the
@@ -160,18 +162,25 @@ one read the splits and 7 cases with two fault votes.
 
 ### Fields
 
-Beside gate pass, reviewer yes and the code audit, a row gets:
+A read is finished days after its run, and a reference ledger takes one row per
+run id and never changes one. So a read has **its own ledger**
+(`axiom-encode/encodebench-content-read/v1`), and the block of a panel run names
+the `reference_run_id`. The block of each stream holds:
 
 | Field | Meaning |
 |---|---|
-| `content_read.read` | cases that ended as right or as fault |
-| `content_read.fault` | two votes for the same wrong formula |
-| `content_read.fault_run` | of these, the test case ran in the engine and showed the fault |
-| `content_read.unsettled` | not in the rate, always shown |
-| `content_read.start_wrong` | two votes for a wrong start date |
-| `content_read.controls` | control cases found, of those shown, by type |
-| `content_read.weighted_rate` | the headline, with its interval and effective sample |
-| `content_read.protocol` | digest of the brief and of the one launch prompt |
+| `read` | cases that ended as right or as fault |
+| `fault` | two votes for the same wrong formula |
+| `fault_run` | of these, the test case ran in the engine and showed the fault |
+| `unsettled` | not in the rate, always shown |
+| `close` | right or fault, and a reader on that side calls it a close reading; it changes no verdict and no rate |
+| `start_wrong` | two votes for a wrong start date |
+| `weighted_rate` | the headline, with its interval and effective sample (production only) |
+| `cells` | the same counts per program and source kind, beside the units that the queue ran and passed in the same days (production only) |
+| `units` | the result of each unit, for the pairs (core and cells only) |
+
+The row also holds `controls` (found of shown, by type), `protocol` (digest of the
+brief and of the launch), the reader model and the tokens.
 
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
@@ -188,9 +197,10 @@ persons outside the rule; an output whose name says more than its formula.
    map from case number to digest stays outside. The brief says that a packet
    can hold control cases, not which or how many. It says that the text is
    data, not instructions.
-3. **Isolation.** The reader runs in a folder that holds only the packet and
-   the brief, and has no access to other folders or the network. An instruction
-   not to look is not enough.
+3. **Isolation.** The reader gets the brief and the packet as one message. It has
+   no tool, no settings, no memory and no server, and starts in a new empty
+   folder. So it cannot open a file or a page. An answer that took more than one
+   turn is refused. An instruction not to look is not enough.
 4. **Readers.** Two fresh readers read each case, with the same stored launch
    prompt, byte for byte. Neither wrote the packet, the unit's key or the
    module. Neither sees the other's file.
@@ -210,7 +220,7 @@ persons outside the rule; an output whose name says more than its formula.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
    in the same output: fault; the test persons may differ. Two `UNSURE` votes:
    unsettled. Anything else, also two `FAULT` votes for different errors, goes
-   to a third fresh reader, and two equal votes of three settle it. With no two
+   to a third fresh reader (its packet holds no control case), and two equal votes of three settle it. With no two
    equal votes it is unsettled. The person or agent who folds the votes decides
    whether two errors are the same, writes down why, and is not a reader.
 9. **Engine check.** Each settled fault runs in the rules engine on the stored
@@ -244,7 +254,8 @@ line.
 
 - The production sample is a seeded random draw from the gate passes with a
   reviewer yes of the last seven days, newest per unit, in proportion to the
-  size of each stratum. Small strata get no extra cases: they reach 20 over
+  size of each stratum: the candidates stand in stratum order, random inside a
+  stratum, and the draw takes every n-th. Each one has the same chance. Small strata get no extra cases: they reach 20 over
   more weeks. The report gives the weighted rate and its effective sample.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
@@ -257,6 +268,39 @@ line.
   modules"). It is repeated once a quarter, not weekly. A sample with a minimum
   per stratum needs the weighted rate.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
+
+### The tools
+
+`python -m axiom_encode.harness.encodebench_cli content-read <step>`. A read is
+one folder outside Git, because it holds modules and texts.
+
+| Step | What it does |
+|---|---|
+| `sample` | draws the production stream from the queue's result files, with the pass counts of the same days |
+| `run` | takes the reviewer-yes passes of one run of a panel |
+| `packets` | writes one prompt per reader, the same bytes for readers A and B, and the key |
+| `read` | starts a fresh reader on each open packet. **The only step that calls a model.** It refuses a model of the encoder's family |
+| `next` | writes packets for a third reader, or for the fresh one after the engine check, and lists what each open case waits for |
+| `fold` | writes the ledger row. An open case stops it |
+| `report` | the headline table over the last four reads of one protocol and one reader model |
+
+- Two files are written by hand, by someone who is no reader: `decisions.jsonl` (do
+  two faults name the same error, and why) and `engine.jsonl` (did the test case show
+  the fault). The engine check itself is step 6. Until then a fault counts as
+  not run.
+- A case whose module is gone or changed, or whose text changed after the
+  encode, is not read. It counts as unsettled, with its reason.
+- A packet holds at most 20 cases and 230,000 characters. A long case first
+  loses text of the units near it. A cut always says how much is missing.
+- `packets` stops when a packet has no control of each type. **No file of
+  control cases exists yet**: the planted and the attention cases are made before
+  the first weekly read.
+- `sample` takes the program of a unit from a file. Until the program table
+  exists (step 7) every unit is "not named".
+
+**Dry run without a reader.** The window 2026-12-17 to 2026-12-23 had 1,033
+candidates with a reviewer yes. The draw of 80 gave six packets of 11 to 16
+cases, 1.1 million characters for each of the two readers. No case was left out.
 
 ### Cost and frequency
 
@@ -423,11 +467,9 @@ finds only what its author thought of.
 **`known_bad`** is never in a rate: a set that was chosen for its failures looks
 worse at first and better later.
 
-- 16 units with a formula fault behind a reviewer yes: the 8 above and the
-  open case with two different faults, less the one that is a core unit and
-  stays there, 7 found before that read, and 1 found after it (a State manual
-  unit that lacks an exception which stands in a neighbour unit). The open case
-  waits for its third reader. The 7 older ones were found under another brief, so two fresh
+- 16 units with a formula fault behind a reviewer yes: the 9 above, less the
+  one that is a core unit and stays there, 7 found before that read, and 1 found after it (a State manual
+  unit that lacks an exception which stands in a neighbour unit). The 7 older ones were found under another brief, so two fresh
   readers read them again under protocol 1 before the freeze. One of them (a
   POMS unit on noncitizens) has three different votes today.
 - 12 federal units with a start copied from another module (8) or a placeholder
@@ -603,8 +645,7 @@ The rates are the known-bad cases found, with and without the right reason, and
 the known-good cases refused.
 
 First cases: the 17 modules with a formula fault behind a reviewer yes (9, 7 and
-1, the core unit's stored module included; the case with two different faults
-only after its third reader) and the 14 modules of the first read with two
+1, the core unit's stored module included) and the 14 modules of the first read with two
 votes for `RIGHT` that the start-date check accepts.
 
 Four landed modules with a formula fault join them. In three, two readers name
@@ -673,7 +714,7 @@ for reviewer yes**, is noise.
    audit inputs, the new source groups and `correct_v2`. **Built.**
 3. The content read: packet builder, isolated reader folder, verdict file, fold
    into the row and the headline table. The first weekly read can run before
-   the new panels are frozen.
+   the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases.
 5. Reviewer replay record and its reader in `kit-records`.
 6. Input mapping and the engine scorer for stored test cases.
