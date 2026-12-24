@@ -14,7 +14,8 @@ output, its calls, and the digests of the files it read. The record is made by
   ``require_passed_unit_records``, the check of the signing side, admits it
   for the bytes that the run left on disk;
 * a ``failed`` or ``partial`` record too: it admits nothing, but a verdict
-  that was given must stay known;
+  that was given must stay known. When its findings cannot be recorded, it is
+  an ``error`` record of ``build_error_record`` without them;
 * no record when the review came to no verdict.
 
 ``reviewed.commit`` is null: at review time the candidate is in no commit. The
@@ -34,9 +35,11 @@ from typing import Any, Iterable, Sequence
 
 from axiom_encode import __version__
 from axiom_encode.candidate_review_record import (
+    MAX_FINDINGS,
     STATUS_PASSED,
     ReviewRecordError,
     build_candidate_review_record,
+    build_error_record,
     canonical_json,
     load_record_file_text,
     require_passed_unit_records,
@@ -49,6 +52,9 @@ from axiom_encode.corpus_resolver import (
 from axiom_encode.generalist_review_record import STATUS_FAILED, STATUS_PARTIAL
 
 OPTION = "--write-candidate-review-record"
+
+# The output line of a review that ran, but not on a unit that can have a record.
+STATUS_UNBOUND = "unbound"
 
 # A review with one of these came to a verdict on the bytes it names.
 _VERDICT_STATUSES = frozenset({STATUS_PASSED, STATUS_PARTIAL, STATUS_FAILED})
@@ -152,45 +158,20 @@ def encode_review_record_text(
     run_id: str,
     attempt: int,
     local_paths: Iterable[Path] = (),
-) -> str:
-    """The record file of one reviewed candidate, or a refusal.
+) -> tuple[str, str]:
+    """The status and the text of the record file of one reviewed candidate.
 
     ``rulespec`` and ``companion`` are the bytes that the run left on disk,
     ``review`` is the reviewer's result and ``generalist_review`` its v2
     record. Raises ``ReviewRecordError`` when no truthful record can be made,
     or when the signing side would refuse a passed one.
+
+    A review that did not pass is never lost to its findings: when they
+    cannot be recorded, the record has the status ``error``, keeps the v2
+    record and names the kind of the reason, without any finding text.
     """
 
-    record = build_candidate_review_record(
-        citation=citation,
-        rulespec_path=rulespec_path,
-        rulespec=rulespec,
-        companion=companion,
-        reviewed_commit=None,
-        encoder_version=encoder_version,
-        encoder_commit=encoder_commit,
-        generalist_review=generalist_review,
-        issues=review.issues,
-        calls=review_calls(
-            review.details,
-            passed=review.passed,
-            score=review.score,
-            prompt_sha256=review.prompt_sha256,
-        ),
-        raw_output=review.raw_output,
-        run_id=run_id,
-        attempt=attempt,
-    )
-    text = canonical_json(record) + "\n"
     digests = [hashlib.sha256(raw).hexdigest() for raw in (rulespec, companion)]
-    as_read = load_record_file_text(text)
-    if record["status"] == STATUS_PASSED:
-        # The check of the signing side, on the file as it will be read back.
-        require_passed_unit_records(
-            [as_read],
-            [(citation, rulespec_path, *digests)],
-            encoder_version=encoder_version,
-        )
     # The v2 record binds by content digest, so it also admits other bytes with
     # the same loaded value. This record states the bytes "as reviewed": they
     # must be exactly the bytes that the reviewer call read.
@@ -203,10 +184,61 @@ def encode_review_record_text(
         raise ReviewRecordError(
             "the module or its companion test changed after the review"
         )
-    detail = _local_detail(_texts(record), local_paths)
-    if detail is not None:
-        raise ReviewRecordError(f"the reviewer's findings hold {detail}")
-    return text
+    unit = {
+        "citation": citation,
+        "rulespec_path": rulespec_path,
+        "rulespec": rulespec,
+        "companion": companion,
+        "reviewed_commit": None,
+        "encoder_version": encoder_version,
+        "encoder_commit": encoder_commit,
+        "generalist_review": generalist_review,
+        "calls": review_calls(
+            review.details,
+            passed=review.passed,
+            score=review.score,
+            prompt_sha256=review.prompt_sha256,
+        ),
+        "raw_output": review.raw_output,
+        "run_id": run_id,
+        "attempt": attempt,
+    }
+    status = generalist_review["status"]
+    record: dict[str, object] = {}
+    if isinstance(review.issues, list) and len(review.issues) > MAX_FINDINGS:
+        withheld = f"more than {MAX_FINDINGS} findings"
+    else:
+        try:
+            record = build_candidate_review_record(**unit, issues=review.issues)
+        except ReviewRecordError:
+            if status == STATUS_PASSED:
+                raise
+            withheld = "they do not form a valid record"
+        else:
+            withheld = _local_detail(_texts(record), local_paths)
+    if withheld is not None:
+        if status == STATUS_PASSED:
+            raise ReviewRecordError(
+                f"the reviewer's findings cannot be recorded: {withheld}"
+            )
+        verdict = "failed" if status == STATUS_FAILED else "is partial"
+        record = build_error_record(
+            **unit,
+            issues=None,
+            error=f"the review {verdict}; its findings are withheld: {withheld}",
+        )
+        if _local_detail(_texts(record), local_paths) is not None:
+            raise ReviewRecordError("the record holds a local detail")
+    text = canonical_json(record) + "\n"
+    as_read = load_record_file_text(text)
+    if record["status"] == STATUS_PASSED:
+        # The check of the signing side, on the file as it will be read back.
+        require_passed_unit_records(
+            [as_read],
+            [(citation, rulespec_path, *digests)],
+            encoder_version=encoder_version,
+        )
+    return str(record["status"]), text
 
 
 def _raw_target(target: Path) -> Path:
@@ -289,6 +321,8 @@ def write_encode_review_record(
                 "no reviewer ran on the final candidate"
                 + ("" if clean else f"; {not_clean}")
             )
+        # Until the unit is built, no status is bound to its bytes.
+        status = STATUS_UNBOUND
         advisory = getattr(result.metrics, GENERALIST_REVIEW_ADVISORY_ATTR, 0)
         unit = _final_candidate(args, result, review)
         generalist_review = unit["generalist_review"]
@@ -300,7 +334,7 @@ def write_encode_review_record(
             )
         if not clean and status != STATUS_FAILED:
             raise ReviewRecordError(not_clean)
-        text = encode_review_record_text(
+        status, text = encode_review_record_text(
             **unit,
             review=review,
             encoder_version=__version__,

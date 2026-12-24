@@ -542,7 +542,7 @@ def test_a_module_with_zero_rules_leaves_no_record(tmp_path, capsys):
     empty = GENERATED.replace("rules:\n  - name: probe_value\n", "rules: []\n")
     assert encode.run(files=[(empty, COMPANION)]) == 0
     assert len(encode.prompts) == 1
-    _not_written(capsys, encode, "[admission:non-computational-module]")
+    _not_written(capsys, encode, "[admission:non-computational-module]", "unbound")
 
 
 def _replay(encode: Encode, capsys, *, outcome=(), result=()) -> None:
@@ -580,7 +580,8 @@ def test_an_outcome_that_is_not_clean_leaves_no_record(tmp_path, capsys, outcome
 def test_a_candidate_at_another_path_leaves_no_record(tmp_path, capsys):
     encode = Encode(tmp_path)
     _replay(encode, capsys, result={"citation": "us/statute/7/2015/e"})
-    _not_written(capsys, encode, "not at the RuleSpec path of us/statute/7/2015/e")
+    reason = "not at the RuleSpec path of us/statute/7/2015/e"
+    _not_written(capsys, encode, reason, "unbound")
 
 
 def test_a_candidate_that_no_reviewer_read_leaves_no_record(tmp_path, capsys):
@@ -608,6 +609,7 @@ def _finding(text: str) -> str:
         ("See /Volumes/disk/x.", "a machine-local path"),
         ("Ask someone@example.org.", "an e-mail address"),
         ("See /data/{login}/f.yaml.", "the login name"),
+        ("See /data/{LOGIN}/f.yaml.", "the login name"),
         ("Ask {login}@workstation.", "the login name"),
     ],
 )
@@ -615,8 +617,10 @@ def test_a_finding_with_a_local_detail_leaves_no_record(
     tmp_path, capsys, finding, reason
 ):
     encode = Encode(tmp_path)
-    assert encode.run(_finding(finding.format(login=getpass.getuser()))) == 0
-    _not_written(capsys, encode, f"findings hold {reason}", "passed")
+    login = getpass.getuser()
+    text = finding.format(login=login.lower(), LOGIN=login.upper())
+    assert encode.run(_finding(text)) == 0
+    _not_written(capsys, encode, f"findings cannot be recorded: {reason}", "passed")
 
 
 @pytest.mark.parametrize(
@@ -634,7 +638,7 @@ def test_the_directories_of_the_run_are_local_wherever_they_are(tmp_path, capsys
         patch.object(err.Path, "home", return_value=home),
     ]
     assert encode.run(_finding(f"See {path}/f.yaml."), extra=extra) == 0
-    _not_written(capsys, encode, "findings hold a machine-local path", "passed")
+    _not_written(capsys, encode, "cannot be recorded: a machine-local path", "passed")
 
 
 @pytest.mark.parametrize("login", ["max", "will", "admin", "axiom", "root"])
@@ -720,6 +724,67 @@ def test_a_second_review_of_bytes_that_failed_is_not_published(tmp_path, monkeyp
     with pytest.raises(crs.PublishRefused, match="these bytes were already reviewed"):
         publish(second)
     assert publish(failed)["state"] == "failure"
+
+
+@pytest.mark.parametrize(
+    "issues,withheld",
+    [
+        (["See /private/tmp/secret/f.yaml."], "a machine-local path"),
+        (["Ask secret@example.org."], "an e-mail address"),
+        ([f"secret {n}" for n in range(65)], "more than 64 findings"),
+    ],
+    ids=["path", "e-mail", "too-many"],
+)
+def test_a_failed_review_stays_known_when_its_findings_are_withheld(
+    tmp_path, capsys, issues, withheld
+):
+    encode, second = Encode(tmp_path / "a"), Encode(tmp_path / "b")
+    reply = {"score": 3.0, "passed": False, "blocking_issues": issues}
+    assert encode.run(json.dumps(reply)) == 0
+    assert said(capsys) == _written(encode, "error")
+    text = encode.file.read_text()
+    assert "secret" not in text and "/private" not in text
+    record = crr.load_record_file_text(text)
+    assert crr.record_issues(record) == [] and record["findings"] == []
+    assert record["error"] == (
+        f"the review failed; its findings are withheld: {withheld}"
+    )
+    assert record["generalist_review"]["status"] == "failed"
+    assert record["raw_output_sha256"] == sha(encode.raw.read_bytes())
+    (prompt,) = encode.prompts
+    (call,) = record["calls"]
+    assert (call["status"], call["prompt_sha256"]) == ("failed", sha(prompt.encode()))
+    digests = [sha(path.read_bytes()) for path in (encode.module, encode.companion)]
+    unit = (CITATION, MODULE_PATH, *digests)
+    with pytest.raises(crr.ReviewRecordError, match="not passed"):
+        crr.require_passed_unit_records(
+            [record], [unit], encoder_version=cli.__version__
+        )
+    # The publisher counts it, and refuses a later pass of the same bytes.
+    assert second.run(PASS) == 0
+    passed = crr.load_record_file_text(second.file.read_text())
+    ledger = crs.count_reviews(crs.empty_ledger(), [record])
+    assert [entry["status"] for entry in ledger["entries"]] == ["error"]
+    with pytest.raises(crs.PublishRefused, match="these bytes were already reviewed"):
+        crs._ledger_step(ledger, passed)
+
+
+def test_a_failed_review_that_forms_no_record_stays_known(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    refusal = crr.ReviewRecordError("a reason that quotes a finding")
+    refuses = patch.object(err, "build_candidate_review_record", side_effect=refusal)
+    assert encode.run(FAIL, extra=[refuses]) == 0
+    assert said(capsys) == _written(encode, "error")
+    record = crr.load_record_file_text(encode.file.read_text())
+    assert record["error"].endswith("withheld: they do not form a valid record")
+
+
+def test_a_passed_review_with_too_many_findings_leaves_no_record(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    reply = {"score": 9.0, "passed": True, "blocking_issues": []}
+    reply["non_blocking_issues"] = [f"note {n}" for n in range(65)]
+    assert encode.run(json.dumps(reply)) == 0
+    _not_written(capsys, encode, "more than 64 findings", "passed")
 
 
 def test_the_signing_side_takes_no_side_between_two_records(tmp_path):
