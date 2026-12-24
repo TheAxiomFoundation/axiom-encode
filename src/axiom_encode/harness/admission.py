@@ -58,6 +58,10 @@ _ISSUE_FAMILIES = (
         ("ungrounded numeric", "ungrounded generated numeric", "ungrounded scalar"),
     ),
     ("ci_embedded_literal", ("embedded scalar literal",)),
+    (
+        "overlay_proof_requirement_dropped",
+        ("dropped `module.proof_validation.required",),
+    ),
     ("ci_proof_claim_unsupported", ("unsupported proof", "proof claim")),
     (
         "ci_proof_anchor",
