@@ -1431,6 +1431,12 @@ class TestGuardEndToEnd:
             if "corpus_release" in issue and "does not match" in issue
         ]
 
+    # What `--all` says about the file of a manifest that it refuses.
+    UNVERIFIED = (
+        "us/statutes/26/1.yaml has only an encoder apply manifest that could "
+        "not be verified"
+    )
+
     def test_switch_off_keeps_the_five_identity_issues(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=False)
         report: dict = {}
@@ -1451,7 +1457,10 @@ class TestGuardEndToEnd:
         )
         assert len(self._identity(unwrapped)) == 5
         assert self._identity(issues) == []
-        assert [i for i in unwrapped if i not in issues] == self._identity(unwrapped)
+        assert [i for i in unwrapped if i not in issues] == [
+            *self._identity(unwrapped),
+            self.UNVERIFIED,
+        ]
         assert report["active"] is True
         assert report["carried"] == [".axiom/encoding-manifests/us/statutes/26/1.json"]
 
@@ -1490,8 +1499,8 @@ class TestGuardEndToEnd:
         # Without the carry only release identity refuses: the guard's re-pin
         # branch accepts the transition, and the manifest carries the
         # protected-base ledger digest it was signed under.
-        assert len(unwrapped) == 5
-        assert unwrapped == self._identity(unwrapped)
+        assert len(self._identity(unwrapped)) == 5
+        assert unwrapped == [*self._identity(unwrapped), self.UNVERIFIED]
         assert issues == []
         assert report["active"] is True and report["guard_passed"] is True
         assert report["ledger_transition"] == "admitted"
