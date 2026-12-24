@@ -2074,10 +2074,11 @@ def test_the_carried_basis_is_named_only_where_the_source_gives_none():
     [
         # Another rule name.
         (PREDECESSOR.replace("exemption_applies", "exemption_holds"), ["2025-10-01"]),
-        # The date moved by one day.
+        # The date moved by one day: the other version of the rule is refused
+        # too, because the old start is gone.
         (
             PREDECESSOR.replace("from: 2025-07-04", "from: 2025-07-05"),
-            ["2025-07-05"],
+            ["2025-07-05", "2025-10-01"],
         ),
         # The start of one rule on another rule.
         (
@@ -2094,6 +2095,47 @@ def test_the_carried_basis_is_named_only_where_the_source_gives_none():
 def test_a_replacement_carries_no_other_start(candidate, refused):
     assert candidate != PREDECESSOR
     assert _refused(_replacement_issues(candidate)) == refused
+
+
+_FIRST_VERSION = """      - effective_from: 2025-07-04
+        formula: is_able_bodied
+"""
+_SECOND_VERSION = """      - effective_from: 2025-10-01
+        formula: is_able_bodied and not exempt
+"""
+
+
+def test_a_dropped_version_bars_the_carry_of_the_others():
+    """One version from the first start would give today's content to the period
+    of the old first version, and the reverse."""
+    assert _FIRST_VERSION + _SECOND_VERSION in PREDECESSOR
+    one = PREDECESSOR.replace(_FIRST_VERSION, "").replace("2025-10-01", "2025-07-04", 1)
+    assert "2025-07-04" in _refused(_replacement_issues(one))
+    assert "2025-10-01" in _refused(
+        _replacement_issues(PREDECESSOR.replace(_FIRST_VERSION, ""))
+    )
+    # A new version after the old ones drops nothing.
+    added = PREDECESSOR.replace(
+        _SECOND_VERSION,
+        _SECOND_VERSION
+        + f"      - effective_from: {FLOOR.isoformat()}\n        formula: exempt\n",
+    )
+    assert _replacement_issues(added) == []
+
+
+def test_the_refusal_names_the_dropped_start():
+    refusal = sde.replacement_carry_refusal(
+        evidence(
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
+        ),
+        source_text=SILENT,
+        raw_content=PREDECESSOR.replace(_SECOND_VERSION, ""),
+        rule_name="work_requirement_applies",
+        field="versions[0].effective_from",
+        start=date(2025, 7, 4),
+    )
+    assert "another start of `work_requirement_applies` (`2025-10-01`)" in str(refusal)
 
 
 def test_a_replaced_module_with_a_repeated_name_carries_nothing():

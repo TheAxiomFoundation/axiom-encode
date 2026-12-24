@@ -632,6 +632,9 @@ no start (`replacement_carry_refusal`). All of these hold:
 - Both modules write the date once, for the one rule with the same name, at
   the same version and the same start key. A changed name, a moved date, a
   rule without a name and a file with a repeated name carry nothing.
+- The new module writes every start that the replaced module has for this rule.
+  A rule with versions from 2008 and 2015 that becomes one version from 2008
+  would give today's content to the years before 2015.
 - The date is a real date, never the `0001-01-01` scaffold.
 - The date is not `1974-01-01` or `2024-01-01`. Earlier encodes wrote these two
   dates by default, so no module carries them, with or without a reading
