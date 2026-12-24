@@ -188,6 +188,24 @@ def _bind(text: str):
     return bind_source_verification(text.encode(), _ATTESTATION)
 
 
+@pytest.mark.parametrize(
+    "line",
+    ["corpus_citation_path: *citation", "excerpt: *quote"],
+)
+def test_an_alias_on_its_own_line_is_written_out_in_staging(tmp_path, line):
+    key, alias = line.split(" ")
+    draft = _table_draft(2)
+    assert f"              {line}\n" in draft
+    draft = draft.replace(
+        f"              {line}\n", f"              {key}\n                {alias}\n"
+    )
+    main, _tests, records = _stage(tmp_path, draft)
+    assert [r["file"] for r in records] == ["example.yaml", "example.test.yaml"]
+    assert _typed(yaml.safe_load(main)) == _typed(yaml.safe_load(draft))
+    _bind(main)
+    assert review_content_sha256(main.encode(), rulespec=True)
+
+
 def test_a_model_file_in_the_workspace_is_written_out(tmp_path):
     out = tmp_path / "out" / "example.yaml"
     out.parent.mkdir()
@@ -266,6 +284,48 @@ rows:
       when: 2026-10-01
       list: [1, 1.50, yes, ~]
 flow: {x: 'It''s 5%', y: [{when: 2026-10-01, list: [1, 1.50, yes, ~]}]}
+"""
+    )
+
+
+def test_an_alias_on_its_own_line_keeps_its_line():
+    text = """a: &q 'one'
+m: &m
+  x: 1
+  y: [2]
+s: &s
+- 1
+f: &f |
+  if x:
+    1
+b:
+    *q
+c: # note
+  *m
+d:
+     *s
+e:
+  *f
+g:
+  - k:
+      *m
+"""
+    assert (
+        _assert_written_out(text).partition("b:\n")[2]
+        == """    'one'
+c: # note
+  x: 1
+  y: [2]
+d:
+     - 1
+e:
+  |
+  if x:
+    1
+g:
+  - k:
+      x: 1
+      y: [2]
 """
     )
 
@@ -565,6 +625,7 @@ def _document(draw) -> str:
                     [
                         f"- *{name}",
                         f"- key: *{name}\n    next: 2026-01-01",
+                        f"- key:\n      *{name}\n    next: 1",
                         f"- - *{name}\n    - *{name} # two",
                         f"- {{a: *{name} , b: [*{name} ]}}",
                     ]

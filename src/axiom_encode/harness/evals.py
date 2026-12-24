@@ -22281,9 +22281,10 @@ def _expand_generated_yaml_anchors(
 ) -> str:
     """Write out the anchors of a file the model just wrote, and record it.
 
-    Runs before the first check, digest or repair reads the file. A file that
-    is not written out goes on unchanged, and the later steps treat it as they
-    treat any other file.
+    Runs after the cleaning of a generated file (code fence, currency suffix,
+    escaped apostrophe, joined excerpt) and before the interpretation check, the
+    later staging steps and the review digest. A file that is not written out
+    goes on unchanged, and the later steps treat it as they treat any other file.
     """
     expanded = expand_yaml_anchors(content)
     if companion and not _comma_step_reads_the_same(content, expanded):

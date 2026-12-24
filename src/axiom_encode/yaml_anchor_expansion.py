@@ -62,7 +62,8 @@ class _Alias:
     start: int
     end: int
     node: yaml.Node
-    #: ``flow``, ``key``, ``item`` (after ``- ``) or ``value`` (after ``:``).
+    #: ``flow``, ``key``, ``item`` (after ``- ``, or alone on its line) or
+    #: ``value`` (after ``:``).
     place: str
     #: The column of the enclosing block mapping, or of the alias in an item.
     column: int
@@ -274,7 +275,12 @@ def _edits(text: str, aliased: list[yaml.Node]) -> list[tuple[int, int, str]]:
             column = open_columns[-1]
             if column is None:
                 place, column = "flow", 0
-            elif isinstance(previous, yaml.BlockEntryToken):
+            elif isinstance(previous, yaml.BlockEntryToken) or (
+                isinstance(previous, yaml.ValueToken)
+                and previous.end_mark.line != token.start_mark.line
+            ):
+                # The value of a key on a line of its own is written like an
+                # item of a list: from the column where the alias stands.
                 place, column = "item", token.start_mark.column
             elif isinstance(previous, yaml.ValueToken):
                 place = "value"
