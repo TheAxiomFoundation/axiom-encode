@@ -1,0 +1,1 @@
+A `source_relation` record of type `delegates` no longer counts as an encoding of the branch it cites, and a module whose only content is such a record is refused (`complete-source-unit:non-computational/unproven`). The record says which authority sets a value; it computes nothing. A rule or a precise deferral for the branch passes as before, with or without the record.

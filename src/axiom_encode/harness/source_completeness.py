@@ -108,6 +108,7 @@ from axiom_encode.harness.measurement_role_evidence import (
 from axiom_encode.harness.non_computational import (
     NonComputationalProof,
     SiblingHeadings,
+    is_delegates_record,
     non_computational_unit_issues,
 )
 from axiom_encode.harness.numeric_recall_requirement_references import (
@@ -12055,6 +12056,9 @@ def _rule_coverage(
 
     for rule in rules:
         if not isinstance(rule, dict):
+            continue
+        if is_delegates_record(rule):
+            # It names the authority that sets a value; it encodes no branch.
             continue
         kind = str(rule.get("kind") or "").strip().lower()
         name = str(rule.get("name") or "").strip()

@@ -103,7 +103,9 @@ CHECK_NON_COMPUTATIONAL_UNPROVEN = declare_check(
         "the whole unit text is a recognized non-computational form: a blank "
         "page, or, under the matching corpus heading, a references block, a "
         "document header or a regulation's authority note, or a navigation "
-        "list whose every item names a sibling unit's corpus heading."
+        "list whose every item names a sibling unit's corpus heading. A module "
+        "whose only content is a `source_relation` record of type `delegates` "
+        "encodes nothing either, and it is always refused."
     ),
     why=(
         "An empty module encodes no law. Without structural proof the "
@@ -173,6 +175,47 @@ def is_empty_module_claim(payload: object) -> bool:
         return False
     rules = payload.get("rules")
     if rules not in (None, []):
+        return False
+    module = payload.get("module")
+    deferred = module.get("deferred_outputs") if isinstance(module, Mapping) else None
+    return not deferred
+
+
+#: The rule kinds that compute or state a value.
+_COMPUTING_RULE_KINDS = frozenset({"parameter", "derived", "derived_relation"})
+
+
+def is_delegates_record(rule: object) -> bool:
+    """A ``source_relation`` record that only says who may set a value."""
+
+    if not isinstance(rule, Mapping):
+        return False
+    relation = rule.get("source_relation")
+    return (
+        str(rule.get("kind") or "").strip().lower() == "source_relation"
+        and isinstance(relation, Mapping)
+        and str(relation.get("type") or "").strip().lower() == "delegates"
+    )
+
+
+def is_delegation_only_module(payload: object) -> bool:
+    """Whether a module's only content is a record of a delegation.
+
+    True when at least one rule entry is a ``delegates`` record, no entry is of
+    a computing kind, and nothing is deferred. The record names an authority;
+    it computes nothing, so the module encodes no more than an empty one.
+    """
+
+    if not isinstance(payload, Mapping):
+        return False
+    rules = payload.get("rules")
+    if not isinstance(rules, list) or not any(map(is_delegates_record, rules)):
+        return False
+    if any(
+        isinstance(rule, Mapping)
+        and str(rule.get("kind") or "").strip().lower() in _COMPUTING_RULE_KINDS
+        for rule in rules
+    ):
         return False
     module = payload.get("module")
     deferred = module.get("deferred_outputs") if isinstance(module, Mapping) else None
@@ -622,6 +665,23 @@ def non_computational_unit_issues(
     Returns no issue and no proof for a module that is not an empty claim.
     """
 
+    if is_delegation_only_module(payload):
+        # Never a proof: the module does claim something, a delegation.
+        return (
+            ValidationIssue(
+                "[complete-source-unit:non-computational] The module has no rule "
+                "and no `module.deferred_outputs`, only a `source_relation` "
+                "record of type `delegates`. The record says which authority "
+                "sets a value; it computes nothing, so "
+                f"{corpus_citation_path or 'the source unit'} is not encoded. "
+                "Encode every rule the unit states, or defer each operative "
+                "branch with a precise reason; do not invent a rule the source "
+                "does not state.",
+                check=CHECK_NON_COMPUTATIONAL_UNPROVEN,
+                expected="a rule or a precise deferral beside the record",
+                found="only a `delegates` record",
+            ),
+        ), None
     if not is_empty_module_claim(payload):
         return (), None
     proof = prove_non_computational(
