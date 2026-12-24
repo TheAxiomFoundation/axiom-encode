@@ -711,7 +711,12 @@ _PAGE_BLOCK_USE = """\
   import that block's rule when the workspace has it, or else use an input that
   names the real fact (the participant is elderly or disabled), never the block
   that states it. A limit that a block states for its own item only does not
-  apply to this unit."""
+  apply to this unit.
+- Carry every such limit. One block, one sentence or one list can hold several.
+  Read the other blocks to the end and test each statement and each list item
+  on its own: when a case meets this unit's text and the item leaves that case
+  out, this unit's rule carries that limit as a condition of its own, together
+  with the conditions and exceptions that the item states."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:

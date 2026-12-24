@@ -1091,6 +1091,18 @@ def test_the_encoder_gets_the_page_blocks_apart_from_the_source(tmp_path, monkey
     assert "BLOCKING: the RuleSpec gives the slice's effect" in review.context_after
 
 
+def test_the_encoder_is_told_to_carry_every_limit_of_the_page(tmp_path):
+    line = "test each statement and each list item\n  on its own"
+    page = _page_context(tmp_path / "page", SCOPE_BLOCK, UNIT_BLOCK, LATE_BLOCK)
+    child = _context(tmp_path / "child", _rows())
+
+    assert page.page_blocks and child.ancestors
+    assert line in sc.encoder_guidance(page)
+    # A paragraph gets its ancestors' text, not a page; the reviewer keeps its own rule.
+    assert line not in sc.encoder_guidance(child)
+    assert line not in sc.reviewer_guidance(page)
+
+
 def test_a_page_with_one_block_is_byte_identical(tmp_path, monkeypatch):
     release = _release(tmp_path, _page(UNIT_BLOCK), MANUAL)
     path = f"{PAGE}/block-1"

@@ -1,0 +1,1 @@
+The encoder prompt for a block of a manual page now asks for every limit that the other blocks of the page put on the unit: each statement and each list item is tested on its own, and each limit that applies becomes a condition of its own. Prompts of units without page blocks do not change.
