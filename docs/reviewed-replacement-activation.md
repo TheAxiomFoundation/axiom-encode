@@ -39,7 +39,7 @@ string literal in `src/` equals a switch name; a name built at run time is
 outside any static scan). It shows for each switch that:
 
 - (a) off, every public function whose first statement is its module's switch
-  gate (61 functions in the seven lane modules) refuses before it uses any
+  gate (`GATE_FIRST_COUNT` in the test pins how many) refuses before it uses any
   argument, and the entry points that read GitHub make no read; a public
   function that calls a gate must call it as its first statement;
 - (b) turned on alone, the switch opens no other gate;
