@@ -35242,9 +35242,9 @@ def _guard_reviewed_row_issues(
             module = payload["module"]
             citation = module["source_verification"]["corpus_citation_path"]
         except (KeyError, TypeError):
-            # No single source unit: the complete-source check uses no row.
+            # No single source unit: such a module cannot be promoted.
             continue
-        except (OSError, ValueError, yaml.YAMLError) as exc:
+        except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
             unreadable.append(reviewed.unreadable_module_issue(relative, exc))
             continue
         if module.get("deferred_outputs"):

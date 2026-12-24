@@ -661,6 +661,7 @@ def test_the_guard_reads_prose_in_the_scopes_of_the_validator(unit, duty):
         MODULE_TEXT + "module: {}\n",
         MODULE_TEXT + "date: 2026-02-30\n",
         MODULE_TEXT + "---\nsecond: document\n",
+        MODULE_TEXT + "deep: " + "[" * 3000 + "]" * 3000 + "\n",
     ],
 )
 def test_a_module_that_cannot_be_read_is_refused(tmp_path, monkeypatch, broken):

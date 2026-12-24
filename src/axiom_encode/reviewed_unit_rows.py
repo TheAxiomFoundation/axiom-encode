@@ -26,8 +26,12 @@ A row is never deleted. A decision that was wrong is withdrawn: the row stays
 and ``withdrawn`` states the reason. The withdrawal is for the text: every row
 of that branch text is withdrawn with it. The resolver can cut a paragraph out
 of a stored section, so one text has a name in the section and one in the
-slice; a withdrawal under either name counts for both. So a module that was
-validated against the row can still be found (:func:`module_row_issues`).
+slice; a withdrawal under either name counts for both. This holds where the
+source reader delimits the same text in both. A slice branch can also be a wider
+text that contains a withdrawn one: its row is a new decision on that wider
+text, so its readers must see the withdrawn rows of the units above and below.
+A module that was validated against a withdrawn row can still be found
+(:func:`module_row_issues`).
 """
 
 from __future__ import annotations
@@ -411,7 +415,8 @@ class RowFiles:
         names: Callable[[], Iterable[str]],
     ) -> None:
         self._read = read
-        self._names = names
+        self._list = names
+        self._names: list[str] | None = None
         self._raw: dict[str, bytes | None] = {}
         self._rows: dict[str, tuple[ReviewedRow, ...]] = {}
 
@@ -455,7 +460,9 @@ class RowFiles:
         self.unit(citation_path)
         below = f"{CLASSIFICATION_ROOT}/{citation_path}/"
         files = dict.fromkeys(classification_paths(citation_path))
-        for relative in sorted(self._names()):
+        if self._names is None:
+            self._names = sorted(self._list())
+        for relative in self._names:
             if relative.startswith(below) and classification_document(relative):
                 files[relative] = None
         return tuple(
