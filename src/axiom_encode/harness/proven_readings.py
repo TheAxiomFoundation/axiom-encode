@@ -26,7 +26,7 @@ _MOST_PLACES = 20
 _DEFINES = re.compile(r"[\"”’']{1,2}\s{1,8}means\b", re.I)
 
 
-def quoting(row, text, rules):
+def _quoting(row, text, rules):
     """The amounts whose formula proof quotes the row's words at their place."""
     from . import source_completeness as sc
 
@@ -48,6 +48,13 @@ def quoting(row, text, rules):
             for path, cited, excerpt in sc._rule_source_excerpt_atoms(rule)
         )
     }
+
+
+def groups(row, text, rules):
+    """Sets of rules. In each set, one rule must show the pair of cases."""
+    names = _quoting(row, text, rules)
+    # The definition has one result. Elsewhere each amount must use the class.
+    return [names] if row["defines"] else [{name} for name in sorted(names)]
 
 
 def rows(cite, text):

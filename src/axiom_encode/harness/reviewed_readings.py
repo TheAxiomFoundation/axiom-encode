@@ -487,9 +487,8 @@ def evaluate(
             owners = {n for n in paths if () in paths[n]}
         groups = [owners]
         if "reviewer" not in row:
-            owners = proven_readings.quoting(row, text, rules)
-            # Each amount that quotes the words must move with the class.
-            groups = [owners] if row["defines"] else [{n} for n in owners]
+            groups = proven_readings.groups(row, text, rules)
+            owners = set().union(*groups)
         inputs = {
             i["name"]
             for i in payload.get("inputs", [])
