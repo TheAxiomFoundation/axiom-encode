@@ -154,7 +154,12 @@ def _path_mutation_stamp(
 ) -> _PathMutationStamp | None:
     """Return a stable lstat stamp, optionally binding regular-file contents."""
 
-    path = Path(path)
+    # A caller's ``Path`` is used as is: ``Path(path)`` builds a copy that
+    # has to parse its string form again on every lstat, and the RuleSpec
+    # symlink audits stamp the same directories millions of times in one
+    # validation run. The lstat target and the result are the same.
+    if not isinstance(path, Path):
+        path = Path(path)
     try:
         before = path.lstat()
     except OSError:

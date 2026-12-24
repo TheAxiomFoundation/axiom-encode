@@ -653,6 +653,48 @@ class EncodeQueue:
             }
         )["claimed"]
 
+    def preview_claim(
+        self,
+        *,
+        machine: str,
+        person: str,
+        encoder_version: str,
+        count: int,
+        packages: list[str],
+        lease_seconds: int = model.DEFAULT_LEASE_SECONDS,
+    ) -> list[dict[str, Any]]:
+        """The units that ``claim`` would give now, package by package. No write.
+
+        The same selection as ``claim`` (one ``claim`` per package, in order,
+        until ``count`` units) runs on one snapshot and is thrown away: the
+        queue is not committed, no lease exists, and the ``lease_id`` of each
+        answer is a placeholder that no other operation accepts. A dry run
+        uses it, so that it never claims on the live queue.
+        """
+
+        work = _Work(self._store.snapshot())
+        work.packages()  # a closed or damaged queue refuses, as in ``apply``
+        claimed: list[dict[str, Any]] = []
+        for package in packages:
+            want = count - len(claimed)
+            if want <= 0:
+                break
+            answer = self._claim(
+                work,
+                {
+                    "op": "claim",
+                    "machine": machine,
+                    "person": person,
+                    "encoder_version": encoder_version,
+                    "count": want,
+                    "package": package,
+                    "lease_seconds": lease_seconds,
+                    "request_id": f"preview-{uuid.uuid4().hex}",
+                },
+            )
+            claimed += [{**x, "preview": True} for x in answer["claimed"]]
+        return claimed
+
     def _claim(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
         owner = model.check_owner(op.get("machine"), op.get("person"))
         version = model.check_version(op.get("encoder_version"))

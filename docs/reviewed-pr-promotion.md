@@ -349,7 +349,7 @@ signing key, and none after a signed commit exists.
 - One decision is open at a time in a process. A second one, on another
   thread or in another loaded copy of the file, is refused.
 
-The job has a limit of 240 minutes and five processes read (preflight, review
+The job has a limit of 360 minutes and five processes read (preflight, review
 records, provisioning, promotion, publication recheck). Only the preflight
 waits for the reset: at most 3900 seconds. Each process may also sleep at
 most 900 seconds in short retries. One job therefore sleeps at most
@@ -1199,6 +1199,15 @@ attested `reviewed_replacement_run`): the run is still in progress at the same
 commit, the dispatcher (or the exact-head approvals) is unchanged, main is
 still the base, and no changes-requested review is new. A withdrawn approval
 refuses before any signature, as in the new-module writer.
+
+**Provenance guard.** The step "Verify generated provenance" runs
+`guard-generated` on the signed checkout. For a replacement its `--base-ref`
+is the reviewed base commit, read from the attested admission record
+(`record.base_commit`), because the receipt check compares the recorded
+predecessor digests with the bytes at that base; at the candidate head those
+bytes are already replaced. The step stops when the record is for another
+candidate or its base is not an ancestor of the candidate head. Every other
+run keeps the dispatched RuleSpec ref.
 
 **Activation precondition.** Do not turn the lane on before this holds:
 

@@ -262,6 +262,18 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "again from the new main head.",
     ),
     (
+        "Expand source bundle input",
+        "The source bundle input could not be read",
+        "`source_bundle_json` is either a plain input, written byte for byte, "
+        "or one compact object (gzip+base64 of a retired source metadata "
+        "migration plan) whose key set, sha256 of the expanded bytes, single "
+        "gzip member and 8 MiB limit all hold.",
+        _INPUT_WHY,
+        "Build the compact form with `python3 -I "
+        "scripts/expand_source_bundle_input.py compact <plan.json>` and "
+        "dispatch that text unchanged, or send a plain input under 65 KB.",
+    ),
+    (
         "Refuse a reviewed candidate without a source pin",
         "The reviewed candidate has no source pin",
         "For a reviewed-candidate promotion, the candidate primary at the "
@@ -700,6 +712,16 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "the dispatch as it says.",
     ),
     (
+        "Prepare retired source metadata measurement arguments",
+        "The migration measurement arguments could not be written",
+        "The runner temp directory takes the NUL-separated engine checkout "
+        "path, the verified composer path when one is provisioned, and the "
+        "measurement worker count.",
+        "This step only writes the arguments that the migration step reads. "
+        "No model ran, so the encoder output is not at fault.",
+        "Read the step's log; this is a runner fault, so dispatch again.",
+    ),
+    (
         "Migrate retired source metadata",
         "The retired source metadata migration failed",
         "The migration plan applies to the RuleSpec checkout and the pinned "
@@ -716,8 +738,9 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "this encoder commit, bound to the pinned corpus and the base ref.",
         _GUARD_WHY,
         "Read the guard's JSON diagnostics in the step's log; they name each "
-        "file and the reason. Without guard JSON, the last command "
-        "(`git diff --check`) found a whitespace error.",
+        "file and the reason. Without guard JSON, either the last command "
+        "(`git diff --check`) found a whitespace error, or the reviewed base of "
+        "a replacement could not be read; the last line of the log says which.",
     ),
     (
         "Verify existing signed import integrity",
