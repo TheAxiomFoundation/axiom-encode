@@ -1,10 +1,11 @@
 """Exact source readings and their replacement case obligations."""
 
 import json
+import re
 from datetime import date
 from decimal import Decimal
 from functools import cache
-from itertools import combinations
+from itertools import combinations, pairwise
 from pathlib import Path
 
 import yaml
@@ -18,6 +19,7 @@ FIELDS = set(
     "citation_path source_text_sha256 physical_start text reading operand_words reason not_examined reviewer_must_verify author reviewer reviewed_at review_evidence".split()
 )
 EXTRA = {
+    "worked_out_elsewhere": "worked_out_in",
     "names_a_class": "",
     "hypothetical": "",
     "joint_condition": "pair",
@@ -45,6 +47,45 @@ def words(groups):
         require(isinstance(group, list) and len(group) >= 2)
         for word in group:
             require(isinstance(word, str) and word.isascii() and word.isalnum())
+
+
+# "net income is the net income, calculated using the formula in section KE 3(2)": the
+# one form of item that an entry can say another section works out, whole.
+_ITEM = re.compile(
+    r"(?P<item>[a-z]+(?:[ -][a-z]+){0,7}) (?:is|means) the (?:amount|(?P=item)),? "
+    r"(?:calculated|computed|determined|worked out) (?:using the formula in|under) "
+    r"section (?P<section>(?:[A-Z]{1,3} ?)?\d+[A-Z]{0,3})"
+    r"(?P<parts>(?:\([0-9A-Za-z]{1,5}\))*)"
+)
+
+
+def item_of(row):
+    return _ITEM.fullmatch(" ".join(row["text"].split()))
+
+
+def path_words(text):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def names_an_item_of_another_section(row):
+    """Whether the words are such an item, and the path is the section that they cite.
+
+    That is another section of the same law, with the subsection that the words print.
+    """
+    found = item_of(row)
+    if found is None:
+        return False
+    item = set(re.split("[ -]", found["item"]))
+    own, cited = map(path_words, (row["citation_path"], row["worked_out_in"]))
+    number, parts = map(path_words, (found["section"], found["parts"]))
+    law = len(cited) - len(number + parts)
+    return (
+        any(set(group) == item for group in row["operand_words"])
+        and law > 0
+        and cited[law:] == number + parts
+        and cited[:law] == own[:law]
+        and own[law : law + len(number)] != number
+    )
 
 
 def parse(raw):
@@ -98,6 +139,9 @@ def parse(raw):
                 <= date.today()
             )
         words(row["operand_words"])
+        if extra == "worked_out_in":
+            require(registry._literal(row[extra], extra).strip())
+            require(names_an_item_of_another_section(row))
         if extra == "pair":
             pair = row[extra]
             require(
@@ -136,12 +180,14 @@ def load():
     )
 
 
-def lookup(cite, text):
+def lookup(cite, text, items=False):
+    """The entries for a source text: those for an item of a formula, or the others."""
     try:
         return tuple(
             r
             for r in load()
             if cite
+            and ("worked_out_in" in r) is items
             and cite == r["citation_path"]
             and text_sha256(text) == r["source_text_sha256"]
             and text.startswith(r["text"], r["physical_start"])
@@ -513,6 +559,120 @@ def evaluate(
     return tuple(accepted), clauses
 
 
+def only_lists(clause, clauses, row, text):
+    """Whether a formula clause is a list that states nothing to work out but this item.
+
+    A semicolon ends a clause, so the list goes on after it, to the next subsection or
+    to a formula clause with a demand of its own. An operation, another reference or a
+    condition in the rest keeps the demand. So do words that go on with the reference,
+    and words in front of the item's name.
+    """
+    from . import source_completeness as sc
+
+    start, end = span(row)
+    if not re.search(r"(?:^|[\n:;)\u2014])\s*\Z", text[:start]) or not re.match(
+        r"\s*(?:[,;:]|\.(?!\d)|\Z)", text[end:]
+    ):
+        return False
+    subsection = re.compile(r"^[ \t]*(?:\d{1,3}[A-Z]{0,2}[ \t]*$|\(\d)", re.M)
+    label = subsection.search(text, end)
+    stops = [c.start for c in clauses if c.start >= clause.end]
+    last = min([label.start() if label else len(text), *stops])
+    item = item_of(row)["item"]
+    rest = f"{text[clause.start : start]}{item} is an amount{text[end:last]}"
+    return not (
+        sc.source_states_explicit_computation(rest)
+        or sc._UNREAD_OPERATION.search(rest)
+        or sc._formula_operation_kinds(rest)
+        or any(sign.search(rest) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
+        or sc._source_exception_or_applicability_matches(rest)
+    )
+
+
+def takes_the_item(owners, rules, cases, operands, env):
+    """Whether the rules for a printed formula use the item as an amount from outside.
+
+    In a case for each version, a higher item moves the result, and a still higher one
+    moves it again. A limit or a comparison moves it once at most. A rule that doesn't
+    move is a helper that such a rule reads.
+    """
+    from . import source_completeness as sc
+
+    def uses(name, case, operand):
+        results = [
+            replay(name, rules, case, env, {operand: v}) for v in (100, 200, 300)
+        ]
+        return None not in results and all(moves(*two) for two in pairwise(results))
+
+    used = set()
+    for name in owners:
+        shown = {
+            sc._selected_rule_formula_version_index(rules[name], case)
+            for case in cases
+            if any(uses(name, case, operand) for operand in operands)
+        }
+        if shown >= set(range(len(rules[name]["versions"]))):
+            used.add(name)
+    read, todo = set(used), list(used)
+    while todo:
+        for version in rules[todo.pop()]["versions"]:
+            formula = sc._mask_formula_comments(str(version.get("formula")))
+            found = set(re.findall(r"[^\W\d]\w*", formula)) & rules.keys() - read
+            read |= found
+            todo += found
+    return bool(used) and owners <= read
+
+
+def without_items(text, cite, payload, cases, rules, clauses, env, failures):
+    """The formula clauses, without a list whose one computation is in another section.
+
+    The rules for each clause that prints the item's name must take the item from an
+    input, or from an import of the cited section or a part of it.
+    """
+    from . import source_completeness as sc
+
+    for row in lookup(cite, text, items=True):
+        lists = [c for c in clauses if list(local(c, text, [span(row)]))]
+        try:
+            targets = [str(i).split("#", 1) for i in payload.get("imports") or []]
+            imports = {target[-1]: target[0] for target in targets}
+            places = tuple(f"{p}/" for p in sc._own_unit_targets(row["worked_out_in"]))
+            operands = {
+                name
+                for name in {i["name"] for i in payload.get("inputs") or []}
+                | {*imports}
+                if fits(name, row["operand_words"])
+                and (name not in imports or f"{imports[name]}/".startswith(places))
+            }
+            printed = [
+                owners
+                for c, owners in clauses.items()
+                if c not in lists and item_of(row)["item"] in " ".join(c.text.split())
+            ]
+            listed = [c for c in cases or [] if isinstance(c, dict)]
+            if (
+                lists
+                and printed
+                and all(only_lists(c, clauses, row, text) for c in lists)
+                and all(
+                    takes_the_item(o, rules, listed, operands, env) for o in printed
+                )
+            ):
+                clauses = {c: o for c, o in clauses.items() if c not in lists}
+                continue
+        except (
+            LookupError,
+            TypeError,
+            AttributeError,
+            ValueError,
+            ArithmeticError,
+            RecursionError,
+        ):
+            pass
+        failures.append((cite, row))
+    return clauses
+
+
 def explain(issues, failures):
     """Say on a finding of today what would meet it. Never add a finding.
 
@@ -522,6 +682,19 @@ def explain(issues, failures):
     from . import source_completeness as sc
 
     for _cite, row in failures:
+        if "worked_out_in" in row:
+            names = " or ".join("_".join(g) for g in row["operand_words"])
+            hint = (
+                f" The item `{row['text']}` is worked out in {row['worked_out_in']}."
+                " Import that result, or declare an input whose name holds"
+                f" {names}, and use it in each rule that quotes the printed formula."
+            )
+            for i, issue in enumerate(issues):
+                check = getattr(issue, "check", None)
+                if check == sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id:
+                    issues[i] = sc.retype(issue, issue + hint)
+                    break
+            continue
         words = " or ".join(" ".join(g) for g in row["operand_words"])
         quote = (
             f" and quote {row['replaced_by']['citation_path']} in every rule that"

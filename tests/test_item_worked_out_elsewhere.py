@@ -1,0 +1,565 @@
+"""An item of a printed formula that a reviewed entry says another section works out.
+
+The provisions, modules and cases are made up, in the words of a New Zealand Act. The
+wrong modules are those of the review of pull request 2890.
+"""
+
+import contextlib
+import json
+import math
+import re
+
+import pytest
+import yaml
+
+from axiom_encode.harness import reviewed_readings as rr
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.publisher_spans import parse_publisher_spans
+
+NZ = "nz/statute/act/public/1999/0042/section/ke-1"
+ACT = "nz:statutes/act/public/1999/0042/section/"
+OUTPUT = "tests/formula-branch-unwitnessed"
+FORMULA_CLAUSE, LIST_CLAUSE = (OUTPUT, 2), (OUTPUT, 3)
+
+FORMULA = "(prescribed amount − net kite income − gifts) × weekly periods ÷ 52"
+ITEM = (
+    "net kite income is the net kite income, calculated using the formula in section "
+    "KE 3"
+)
+PERSONS = (
+    ", for a relationship period containing the entitlement period, of—\ni\n"
+    "the person; or\nii\nthe person and their partner"
+)
+PRESCRIBED = "prescribed amount is $36,000"
+GIFTS = "gifts is the value of the kites that the person gave away"
+
+
+def section(formula=FORMULA, item=ITEM + PERSONS, before=PRESCRIBED, after=GIFTS):
+    return (
+        "Kite credit\n1\n"
+        "A person who qualifies under section KC 3 is entitled to a kite credit equal "
+        "to an amount calculated using the formula in subsection (2).\n"
+        f"Formula\n2\nThe formula is—\n{formula}.\n"
+        "Definition of items in formula\n3\nIn the formula,—\n"
+        f"a\n{before}:\nb\n{item}:\nc\n{after}:\nd\n"
+        "weekly periods is the number of whole weeks in the entitlement period.\n"
+    )
+
+
+TEXT = section()
+CREDIT = "if person_qualifies: formula_amount else: 0"
+
+
+def amount(rest="prescribed_amount - net_kite_income - gifts", low="net_kite_income"):
+    """The formula, which gives no credit once the income is too high."""
+    share = f"({rest}) * weekly_periods / weeks_in_year"
+    return f"if {low} < prescribed_amount: {share} else: 0"
+
+
+GIVEN = [
+    dict(net_kite_income=income, gifts=10, weekly_periods=weeks, person_qualifies=met)
+    for income, weeks, met in [
+        (20000, 26, True),
+        (9000, 13, True),
+        (40000, 26, True),
+        (20000, 26, False),
+    ]
+]
+EITHER_INCOME = [
+    dict(
+        {key: value for key, value in given.items() if key != "net_kite_income"},
+        net_kite_income_of_person=given["net_kite_income"],
+        net_kite_income_of_couple=given["net_kite_income"] + 500,
+        has_partner=bool(place),
+    )
+    for place, given in enumerate(GIVEN)
+]
+
+
+def work_out(formula, values):
+    formula = re.sub(r"^if (.+?): (.+) else: (.+)$", r"(\2) if \1 else \3", formula)
+    return eval(formula, {"ceil": math.ceil, "max": max, "min": min}, values)
+
+
+def amount_rule(name, kind, dtype, formula, atoms):
+    rule = dict(
+        name=name,
+        kind=kind,
+        dtype=dtype,
+        source="Kites Act 1999, section KE 1",
+        metadata=dict(proof=dict(atoms=atoms)),
+        versions=[dict(effective_from="2026-04-01", formula=formula)],
+    )
+    if dtype == "Money":
+        rule["unit"] = "NZD"
+    if kind == "derived":
+        rule.update(entity="Person", period="Year")
+    return rule
+
+
+def build(rules, given=GIVEN, *, text=TEXT, imports=None, constants=None, answers=None):
+    """A module, its cases and the publisher's marks of the text.
+
+    ``rules`` maps each output to its formula, or to a formula and its quotes. By
+    default the first one quotes subsections (2) and (3), and the last one (1).
+    ``imports`` maps a name to its module and to the value for the results, and
+    ``answers`` a local rule for a yes or no to its formula.
+    """
+
+    credit, printed, items = (
+        re.search(pattern, text, re.DOTALL)[0]
+        for pattern in (
+            r"A person who.*?\.(?=\n)",
+            r"The formula\b.*?\.(?=\n)",
+            r"In the formula,.*?(?=;|:\nc\n)",
+        )
+    )
+    rules = {
+        name: formula if isinstance(formula, tuple) else (formula, None)
+        for name, formula in rules.items()
+    }
+    first, last = next(iter(rules)), next(reversed(rules))
+    imports, answers = imports or {}, answers or {}
+    rules = {name: (formula, []) for name, formula in answers.items()} | rules
+    constants = {"prescribed_amount": 36000, "weeks_in_year": 52} | (constants or {})
+    read = set(re.findall(r"\w+", " ".join(formula for formula, _ in rules.values())))
+    given = [{key: case[key] for key in case if key in read} for case in given]
+
+    def quote(excerpt, kind="formula"):
+        source = dict(corpus_citation_path=NZ, excerpt=excerpt)
+        return dict(path="versions[0].formula", kind=kind, source=source)
+
+    parameters = [
+        amount_rule(
+            name,
+            "parameter",
+            "Money" if name == "prescribed_amount" else "Count",
+            str(value),
+            [quote(words, "amount")]
+            if (
+                words := {
+                    "prescribed_amount": PRESCRIBED,
+                    "weeks_in_year": "weekly periods ÷ 52",
+                }.get(name)
+            )
+            else [],
+        )
+        for name, value in constants.items()
+    ]
+    outputs = []
+    for name, (formula, quotes) in rules.items():
+        if quotes is None:
+            quotes = [printed, items] * (name == first) + [credit] * (name == last)
+        atoms = [quote(excerpt) for excerpt in quotes]
+        for imported in imports.keys() & set(re.findall(r"\w+", formula)):
+            target = f"{imports[imported][0]}#{imported}"
+            proof = dict(target=target, output=imported, hash="sha256:" + "0" * 64)
+            atoms.append({"path": "versions[0].formula", "kind": "import"})
+            atoms[-1]["import"] = proof
+        dtype = "Judgment" if name in answers else "Money"
+        outputs.append(amount_rule(name, "derived", dtype, formula, atoms))
+    module = dict(
+        format="rulespec/v1",
+        module=dict(source_verification=dict(corpus_citation_path=NZ)),
+        units=[dict(name="NZD", kind="currency", minor_units=2)],
+        imports=[f"{place}#{name}" for name, (place, _) in imports.items()],
+        inputs=[
+            dict(name=key, entity="Person", period="Year", dtype="Judgment")
+            if isinstance(value, bool)
+            else dict(name=key, entity="Person", period="Year", dtype="Count")
+            if key == "weekly_periods" or isinstance(value, str)
+            else dict(
+                name=key, entity="Person", period="Year", dtype="Money", unit="NZD"
+            )
+            for key, value in given[0].items()
+        ],
+        rules=[*parameters, *outputs],
+    )
+    cases = []
+    for number, inputs in enumerate(given):
+        values = (
+            constants | inputs | {name: value for name, (_, value) in imports.items()}
+        )
+        while missing := [name for name in rules if name not in values]:
+            for name in missing:
+                with contextlib.suppress(NameError):
+                    values[name] = work_out(rules[name][0], values)
+        cases.append(
+            dict(
+                name=f"case {number}",
+                period=dict(
+                    period_kind="tax_year", start="2026-04-01", end="2027-03-31"
+                ),
+                input={f"{ACT}ke-1#input.{key}": inputs[key] for key in inputs},
+                output={
+                    f"{ACT}ke-1#{name}": ["not_holds", "holds"][values[name]]
+                    if name in answers
+                    else values[name]
+                    for name in rules
+                },
+            )
+        )
+    marks = sorted(
+        [match.start(), match.end(), kind]
+        for kind, pattern in [
+            ("label", r"(?m)^(?:\d+|[a-z]|ii)(?=\n)"),
+            ("citation", r"sections? K[CE] \d"),
+        ]
+        for match in re.finditer(pattern, text)
+    )
+    return yaml.safe_dump(module, allow_unicode=True, sort_keys=False), cases, marks
+
+
+def analyse(*arguments, text=TEXT, **options):
+    return check(*build(*arguments, text=text, **options), text=text)
+
+
+def check(module, cases, marks, text=TEXT):
+    return sc.analyze_complete_source_unit(
+        module,
+        text,
+        corpus_citation_path=NZ,
+        test_cases=cases,
+        extract_numeric_occurrences=(
+            vp.extract_typed_numeric_inventory_occurrences_from_text
+        ),
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        publisher_spans=parse_publisher_spans(marks, body=text, citation_path=NZ),
+    ).issues
+
+
+def named(issues):
+    """The check and the clause of each finding."""
+
+    return {
+        (
+            str(getattr(issue, "check", None)).removeprefix("complete-source-unit:"),
+            int(clause[1])
+            if (clause := re.search(r"formula clause (\d+)", issue))
+            else None,
+        )
+        for issue in issues
+    }
+
+
+def found(*arguments, **options):
+    return named(analyse(*arguments, **options))
+
+
+KE3 = NZ.replace("ke-1", "ke-3")
+WORDS = [["net", "kite", "income"]]
+
+
+def entry(text=TEXT, phrase=ITEM, **change):
+    return (
+        dict(
+            citation_path=NZ,
+            source_text_sha256=rr.text_sha256(text.strip()),
+            physical_start=text.index(phrase),
+            text=phrase,
+            reading="worked_out_elsewhere",
+            operand_words=WORDS,
+            worked_out_in=KE3,
+            reason="Synthetic",
+            not_examined=["meaning"],
+            reviewer_must_verify=["meaning"],
+            author="A",
+            reviewer="Model B",
+            reviewed_at="2026-01-01",
+            review_evidence="docs/validator-checks.md",
+        )
+        | change
+    )
+
+
+@pytest.fixture
+def findings(monkeypatch):
+    """The findings of a module with a rule for the formula and one for the credit."""
+
+    def analyse_with(rules=None, *, text=TEXT, row="", formula=None, **options):
+        rows = [entry(text)] if row == "" else [row] if row else []
+        raw = "\n".join(map(json.dumps, rows))
+        monkeypatch.setattr(rr, "load", lambda: rr.parse(raw))
+        rules = rules or {"formula_amount": formula or amount(), "kite_credit": CREDIT}
+        return analyse(rules, text=text, **options)
+
+    return analyse_with
+
+
+def test_an_entry_drops_the_demand_of_the_list_alone(findings):
+    assert named(findings(row=None)) == {LIST_CLAUSE}
+    assert named(findings()) == set()
+    # The credit and the formula keep their demands.
+    one = GIVEN[3:]
+    assert named(findings(given=one, row=None)) == {(OUTPUT, 1), LIST_CLAUSE}
+    assert named(findings(given=one)) == {(OUTPUT, 1)}
+    swapped = {
+        "formula_amount": amount("prescribed_amount + net_kite_income + gifts"),
+        "kite_credit": CREDIT,
+    }
+    assert FORMULA_CLAUSE in named(findings(swapped))
+
+
+def test_an_import_from_the_cited_section_is_the_item(findings):
+    formula = amount(low="gifts")
+    given = [{k: v for k, v in c.items() if k != "net_kite_income"} for c in GIVEN]
+    given = [given[0], given[1], given[3]]
+    for place, passes in [
+        ("ke-3", True),
+        ("ke-3/3", True),
+        ("ke-4", False),
+        ("ke-31", False),
+        ("ke-1", False),
+    ]:
+        imports = {"net_kite_income": (ACT + place, 20000)}
+        found = named(findings(formula=formula, given=given, imports=imports))
+        assert (LIST_CLAUSE not in found) is passes, place
+
+
+@pytest.mark.parametrize("place,passes", [("2", True), ("2/a", True), ("3", False)])
+def test_an_import_from_another_subsection_is_not_the_item(findings, place, passes):
+    """The review: an import from KE 3(3) passed for a reference to KE 3(2)."""
+    text = section(item=ITEM + "(2)" + PERSONS)
+    row = entry(text, ITEM + "(2)", worked_out_in=KE3 + "/2")
+    given = [{k: v for k, v in c.items() if k != "net_kite_income"} for c in GIVEN]
+    imports = {"net_kite_income": (f"{ACT}ke-3/{place}", 20000)}
+    found = findings(
+        text=text,
+        row=row,
+        formula=amount(low="gifts"),
+        given=[given[0], given[1], given[3]],
+        imports=imports,
+    )
+    assert (LIST_CLAUSE not in named(found)) is passes
+
+
+OTHERS = dict(net_income=300, net_kite_income_of_partner=50000, top_income=150, bonus=0)
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "prescribed_amount - gifts",
+        "prescribed_amount - gifts - weeks_in_year",
+        "prescribed_amount - gifts - net_kite_income_assumed",
+        "prescribed_amount - gifts - net_income",
+        "prescribed_amount - gifts - net_kite_income * 0",
+        "prescribed_amount - gifts - min(net_kite_income, top_income)",
+    ],
+    ids=[
+        "left out",
+        "another number",
+        "a made-up constant",
+        "an input with another name",
+        "no effect",
+        "limited",
+    ],
+)
+def test_a_formula_without_the_item_stays_refused(findings, rest):
+    constants = {"net_kite_income_assumed": 20000} if "assumed" in rest else {}
+    found = findings(
+        formula=amount(rest),
+        given=[inputs | OTHERS for inputs in GIVEN],
+        constants=constants,
+    )
+    assert LIST_CLAUSE in named(found)
+    assert "is worked out in" in str(found)
+
+
+def test_a_rule_that_only_repeats_the_item_does_not_count(findings):
+    """One rule quotes the item, and the rule for the formula leaves it out."""
+    listed = re.search(r"In the formula,.*?KE 3", TEXT, re.DOTALL)[0]
+    printed = re.search(r"The formula is.*?52\.", TEXT, re.DOTALL)[0]
+    rules = {
+        "kite_income": ("net_kite_income", [listed]),
+        "formula_amount": (amount("prescribed_amount - gifts"), [printed]),
+        "kite_credit": CREDIT,
+    }
+    assert LIST_CLAUSE in named(findings(rules))
+    rules["formula_amount"] = (
+        amount("prescribed_amount - kite_income - gifts"),
+        [printed],
+    )
+    assert LIST_CLAUSE not in named(findings(rules))
+
+
+def test_a_second_rule_for_the_formula_must_use_the_item(findings, monkeypatch):
+    """Today's check takes such a rule as the case for the list, so look at the clauses."""
+    dropped = []
+    settle = rr.without_items
+
+    def spy(*arguments):
+        clauses = settle(*arguments)
+        dropped.append(len(clauses) < len(arguments[5]))
+        return clauses
+
+    monkeypatch.setattr(rr, "without_items", spy)
+    printed = re.search(r"The formula is.*?52\.", TEXT, re.DOTALL)[0]
+    listed = re.search(r"In the formula,.*?KE 3", TEXT, re.DOTALL)[0]
+    share = "weekly_periods / weeks_in_year"
+    left = "prescribed_amount - net_kite_income - gifts"
+    for second, formula in [
+        ("(prescribed_amount - gifts) * " + share, amount()),
+        # A helper for the formula that quotes it too.
+        (share, f"({left}) * second_amount"),
+    ]:
+        rules = {
+            "second_amount": (second, [printed]),
+            "formula_amount": (formula, [printed, listed]),
+            "kite_credit": CREDIT,
+        }
+        findings(rules)
+    assert dropped == [False, True]
+
+
+def test_each_version_of_the_rule_uses_the_item(findings, monkeypatch):
+    module, cases, marks = build(
+        {"formula_amount": amount(), "kite_credit": CREDIT}, GIVEN
+    )
+    raw = json.dumps(entry())
+    monkeypatch.setattr(rr, "load", lambda: rr.parse(raw))
+    payload = yaml.safe_load(module)
+    rule = next(r for r in payload["rules"] if r["name"] == "formula_amount")
+    first = rule["versions"][0]
+    rule["versions"] = [
+        dict(first, effective_to="2027-03-31"),
+        dict(first, effective_from="2027-04-01", formula="prescribed_amount - gifts"),
+    ]
+    atoms = rule["metadata"]["proof"]["atoms"]
+    atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
+    assert LIST_CLAUSE in named(check(yaml.safe_dump(payload), cases, marks))
+
+
+@pytest.mark.parametrize(
+    "tail,after",
+    [
+        (", less $500", GIFTS),
+        (", reduced by half", GIFTS),
+        (", plus the gifts", GIFTS),
+        (", for the year, multiplied by 2", GIFTS),
+        (" of the Prizes Act", GIFTS),
+        ("(2)", GIFTS),
+        ("B", GIFTS),
+        (".5", GIFTS),
+        (" unless the person has a partner", GIFTS),
+        # The review: another item has a condition of its own.
+        (
+            PERSONS,
+            "gifts is the value of the kites unless the person has a partner, in"
+            " which case it is the value of the prizes",
+        ),
+        (PERSONS, "gifts is the value of the kites multiplied by 2"),
+        (PERSONS, "gifts is the gifts, calculated using the formula in section KE 4"),
+        (PERSONS, "gifts is the gifts, calculated using the formula in subsection (2)"),
+    ],
+)
+def test_the_rest_of_the_list_keeps_its_demand(findings, tail, after):
+    text = section(item=ITEM + tail, after=after)
+    today = named(findings(text=text, row=None))
+    assert LIST_CLAUSE in today
+    # An item that is a formula clause keeps its own demand. Else the list keeps its.
+    kept = named(findings(text=text))
+    assert kept >= today - {LIST_CLAUSE} and kept
+
+
+def test_words_in_front_of_the_item_keep_the_demand(findings):
+    for before, passes in [("", True), ("any ", False), ("for a trust, ", False)]:
+        text = section(item=before + ITEM + PERSONS)
+        assert (LIST_CLAUSE not in named(findings(text=text))) is passes, before
+
+
+def test_conditions_of_the_next_subsection_are_not_the_list(findings):
+    later = "Later\n4\nThe credit is paid unless the person has a partner.\n"
+    assert LIST_CLAUSE not in named(findings(text=TEXT + later))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(worked_out_in=NZ.replace("ke-1", "ke-4")),
+        dict(worked_out_in=KE3 + "/2"),
+        dict(worked_out_in=KE3.replace("0042", "0043")),
+        dict(worked_out_in=""),
+        dict(worked_out_in=[KE3]),
+        dict(operand_words=[["kite", "income"]]),
+        dict(operand_words=[["gifts", "gifts"]]),
+        dict(citation_path=KE3 + "/1"),
+        dict(reviewer="a"),
+        *(
+            dict(text=text)
+            for text in (
+                "calculated using the formula in section KE 3",
+                ITEM + PERSONS,
+                ITEM + ", less $500",
+                ITEM.replace("is the", "is half the"),
+                ITEM.replace("is the", "is not the"),
+                ITEM.replace("the net kite", "the gross kite"),
+                ITEM.replace("section", "subsection"),
+                ITEM + " and section KE 4",
+            )
+        ),
+    ],
+)
+def test_an_entry_names_one_item_and_its_section(change):
+    assert rr.parse(json.dumps(entry()))
+    with pytest.raises(ValueError):
+        rr.parse(json.dumps(entry() | change))
+
+
+def test_an_entry_binds_one_text_and_a_module_makes_none(findings, monkeypatch):
+    changed = TEXT.replace("whole weeks", "full weeks")
+    assert LIST_CLAUSE in named(findings(text=changed, row=entry()))
+    module, cases, marks = build(
+        {"formula_amount": amount(), "kite_credit": CREDIT}, GIVEN
+    )
+    monkeypatch.setattr(rr, "load", lambda: ())
+    payload = yaml.safe_load(module) | {"reviewed_readings": [entry()]}
+    assert LIST_CLAUSE in named(check(yaml.safe_dump(payload), cases, marks))
+
+
+# Wrong modules of the review that the entry lets through. No check of a case can tell:
+# each case asserts what its rule gives. The reviewer of a module has to see them.
+@pytest.mark.parametrize(
+    "helper,first",
+    [
+        ("gifts + gifts", 7989.5),
+        ("gifts - gifts", 8000),
+        ("ceil(gifts)", 7994.5),
+        ("min(gifts, weeks_in_year)", 7994.75),
+    ],
+)
+def test_known_gap_an_error_in_another_item(findings, helper, first):
+    rules = {
+        "formula_amount": amount().replace("gifts", "eligible_gifts"),
+        "eligible_gifts": (helper, [GIFTS]),
+        "kite_credit": CREDIT,
+    }
+    given = [inputs | {"gifts": 10.5} for inputs in GIVEN]
+    assert build(rules, given)[1][0]["output"][f"{ACT}ke-1#kite_credit"] == first
+    assert named(findings(rules, given=given, row=None)) == {LIST_CLAUSE}
+    assert named(findings(rules, given=given)) == set()
+
+
+@pytest.mark.parametrize(
+    "name", ["prior_year_net_kite_income", "net_kite_income_limit"]
+)
+def test_known_gap_a_name_that_says_more(findings, name):
+    given = [inputs | {name: inputs["net_kite_income"]} for inputs in GIVEN]
+    formula = amount().replace("net_kite_income", name)
+    assert named(findings(formula=formula, given=given)) == set()
+
+
+@pytest.mark.parametrize(
+    "low",
+    [
+        "net_kite_income < -prescribed_amount",
+        "net_kite_income < gifts and weekly_periods + weekly_periods < weeks_in_year",
+    ],
+)
+def test_known_gap_a_wrong_branch_that_no_case_reaches(findings, low):
+    share = "(prescribed_amount - net_kite_income - gifts) * weekly_periods"
+    formula = f"if {low}: 0 else: {share} / weeks_in_year"
+    given = [GIVEN[0], GIVEN[3]]
+    assert named(findings(formula=formula, given=given)) == set()

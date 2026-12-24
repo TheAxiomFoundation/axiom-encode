@@ -11080,7 +11080,18 @@ def _analyze_rulespec_payload(
         imported_export_bindings,
         extract_numeric_occurrences,
     )
-    if readings:
+    every_formula_clause = principal_formula_clause_rules
+    principal_formula_clause_rules = reviewed_readings.without_items(
+        source_text,
+        corpus_citation_path,
+        payload,
+        test_cases,
+        principal_rules,
+        every_formula_clause,
+        formula_environment,
+        reading_failures,
+    )
+    if readings or principal_formula_clause_rules is not every_formula_clause:
         formula_branches = tuple(principal_formula_clause_rules)
     if principal_rules:
         companion_issues.extend(

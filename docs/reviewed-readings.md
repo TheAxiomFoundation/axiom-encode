@@ -79,3 +79,39 @@ Check the exact source and proof, add positive and negative tests and run
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
+
+## An item that another section works out
+
+`worked_out_elsewhere` is for one item in the list that explains a printed formula: "net
+income is the net income, calculated using the formula in section KE 3". The word
+"calculated" makes the whole list a computation of its own, but section KE 3 has the
+arithmetic. The phrase is these words, from the item's name to the end of the citation.
+One group of `operand_words` holds every word of the name. Add `worked_out_in`: the
+citation path of the cited section, with the subsection if the words print one. It is a
+section of the same law, and not the one being encoded.
+
+The entry drops one demand: the case that the list asks for
+(`tests/formula-branch-unwitnessed`). It does so only when both of these hold.
+
+* The rest of the list states no operation, no second reference to a formula (even one
+  with an entry of its own) and no condition such as "unless". An item that is a formula clause itself keeps its own
+  demand, and so does the printed formula.
+* Each clause that prints the item's name has a rule that takes the item from an input,
+  or from an import of the cited section or a part of it. The name holds one group of
+  `operand_words`. In a case for each version, the values 100, 200 and 300 for the item
+  give three results that differ in turn. Each other rule for that clause is one that
+  such a rule reads. So a module that leaves the item out stays refused, and so does one
+  that only compares it or limits it to less than 200.
+
+It doesn't examine:
+
+* the other items. A module that doubles, drops or rounds one of them in a rule of its
+  own passes, if its cases assert the same wrong result;
+* a name that says more, such as `prior_year_net_income` or `net_income_limit`;
+* a wrong branch that these values don't reach, such as one for an amount below zero;
+* what the imported rule gives, or whether an input is the amount of the cited section.
+
+State these under `reviewer_must_verify`. No other check on the source text sees them.
+A right module stays refused if its formula doesn't move at these values, such as one
+that gives nothing above an income of 250, or if it reads another imported
+rule.
