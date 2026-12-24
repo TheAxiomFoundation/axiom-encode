@@ -1042,7 +1042,10 @@ def test_an_over_size_file_is_named_without_the_emit_flag(tmp_path, capsys, esca
         (b"- one\n- [\n", None),
         (b"- \xfe\n", None),
         # Deep enough to end the process if libyaml built the nodes.
-        (b"- name:\ta\n  v: " + b"[" * 60_000 + b"]" * 60_000 + b"\n", 1),
+        (b"- name:\ta\n  v: " + b"[" * 60_000 + b"]" * 60_000 + b"\n", None),
+        (b"- " + b"[" * 99 + b"]" * 99 + b"\n- 2\n", 2),
+        (b"--- [1, 2]\n--- [3]\n", None),
+        (b"cases: [1]\ncases: none\n", None),
     ],
 )
 def test_the_cases_of_an_over_size_companion_are_counted(tmp_path, raw, cases):

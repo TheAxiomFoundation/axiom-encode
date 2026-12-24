@@ -43706,12 +43706,13 @@ def _oversize_companion_case_count(root: Path, test_file: Path) -> int | None:
     """Count an over-size companion's cases, or None if it can't be read.
 
     Reads parser events and builds no nodes: libyaml's node builder recurses in
-    C, so a deeply nested file would end the process.
+    C, so a deeply nested file would end the process. Its parser slows with
+    depth, so a file nested deeper than any real companion is not counted.
     """
 
     cases: int | None = None
     depth = 0
-    root_mapping = False
+    root_mapping: bool | None = None
     root_children = 0
     list_depth = None
     after_cases_key = False
@@ -43734,6 +43735,8 @@ def _oversize_companion_case_count(root: Path, test_file: Path) -> int | None:
                 continue
             starts_list = isinstance(event, yaml.SequenceStartEvent)
             if depth == 0:
+                if root_mapping is not None:
+                    return None  # a second document
                 root_mapping = isinstance(event, yaml.MappingStartEvent)
                 if starts_list:
                     cases, list_depth = 0, 1
@@ -43743,12 +43746,16 @@ def _oversize_companion_case_count(root: Path, test_file: Path) -> int | None:
                 # Keys and values alternate.
                 if after_cases_key and starts_list:
                     cases, list_depth = 0, 2
+                elif cases is not None and getattr(event, "value", None) == "cases":
+                    return None  # maybe a second list
                 root_children += 1
                 after_cases_key = (
                     root_children % 2 == 1 and getattr(event, "value", None) == "cases"
                 )
             if isinstance(event, yaml.CollectionStartEvent):
                 depth += 1
+                if depth > 100:
+                    return None
     except (OSError, RecursionError, ValueError, yaml.YAMLError):
         return None
     return cases
