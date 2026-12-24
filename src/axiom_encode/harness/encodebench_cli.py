@@ -3,15 +3,17 @@
     python -m axiom_encode.harness.encodebench_cli facts ...
     python -m axiom_encode.harness.encodebench_cli report ...
     python -m axiom_encode.harness.encodebench_cli encoder-track ...
+    python -m axiom_encode.harness.encodebench_cli kit-records ...
     python -m axiom_encode.harness.encodebench_cli reference ...
 
 ``facts`` builds the fact table (JSON lines) from queue ``results.jsonl``
 files, ``eval-suite`` outputs and/or local A/B attempt record files. ``report`` cuts it into sliced tables
 and one ``/ops`` summary row. ``encoder-track`` pairs two encoder arms of one
 suite, from ``eval-suite`` outputs or (``--input local``) from local A/B
-attempt records. ``reference`` folds one run of the reference set (or the
-stored queue attempts of a runtime that match its pins) into one ledger row
-with a paired comparison to the previous row. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
+attempt records. ``kit-records`` writes those records from a finished A/B kit
+folder. ``reference`` folds one run of the reference set (or the stored queue
+attempts of a runtime that match its pins, or one run of a kit arm) into one
+ledger row with a paired comparison to an earlier row. These commands live outside ``axiom-encode``'s ``cli.py`` on purpose;
 they read local files and write only the paths given.
 """
 
@@ -26,6 +28,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from axiom_encode import __version__
 from axiom_encode.harness.encodebench_encoder_track import (
     fold_encoder_track,
     render_encoder_track_markdown,
@@ -37,6 +40,15 @@ from axiom_encode.harness.encodebench_facts import (
     load_admitted_eval_suites,
     queue_fact,
     read_queue_records,
+)
+from axiom_encode.harness.encodebench_kit import (
+    build_kit_run,
+    corpus_texts,
+    kit_runs,
+    load_kit,
+    reference_deviations,
+    reference_outcomes,
+    write_kit_run,
 )
 from axiom_encode.harness.encodebench_local_ab import (
     fold_local_encoder_track,
@@ -294,12 +306,103 @@ def cmd_encoder_track(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_kit_records(args: argparse.Namespace) -> int:
+    kit = load_kit(args.kit)
+    texts = corpus_texts(kit, load_corpus_texts)
+    runs = [
+        (arm, run)
+        for arm, run in kit_runs(kit)
+        if args.arm in (None, arm) and args.run in (None, run)
+    ]
+    if not runs and args.check:
+        # Before the run: the units, texts and pins must already give records.
+        runs = [(arm, "r1") for arm in kit.config["arms"] if args.arm in (None, arm)]
+    if not runs:
+        raise ValueError("the kit has no attempt folder for that arm and run")
+    for arm, run in runs:
+        built = build_kit_run(kit, arm, run, texts, runner_name=args.runner_name)
+        if args.check:
+            built.check()
+        else:
+            write_kit_run(kit, built, args.out_dir or kit.root / "records")
+        print(
+            json.dumps(
+                {
+                    "file": built.file_name,
+                    "run_id": built.run_id,
+                    "records": built.by_status(),
+                    "left_out": built.left_out,
+                    "written": not args.check,
+                },
+                sort_keys=True,
+            )
+        )
+    return 0
+
+
+def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str, Any]:
+    """The reference row of one run of one arm of a kit."""
+    if not (args.arm and args.run):
+        raise ValueError("--kit needs --arm and --run")
+    kit = load_kit(args.kit)
+    if (args.arm, args.run) not in kit_runs(kit):
+        raise ValueError(f"the kit has no run {args.run!r} of arm {args.arm!r}")
+    deviations = reference_deviations(kit, args.arm, reference)
+    texts = corpus_texts(kit, load_corpus_texts)
+    run = build_kit_run(
+        kit, args.arm, args.run, texts, runner_name=reference.pins["runner"]["name"]
+    )
+    outcomes = reference_outcomes(run, reference, texts)
+    version, commit = kit.encoder(args.arm)
+    wanted = set(reference.citations)
+    starts = [
+        r["timing"]["started_at"][:10]
+        for r in run.records
+        if r["kind"] == "attempt" and r["unit"]["citation"] in wanted
+    ]
+    if not starts:
+        raise ValueError("the kit run has no attempt of a reference unit")
+    extra: dict[str, Any] = {
+        "kit": {
+            "name": kit.name,
+            "arm": args.arm,
+            "run": args.run,
+            "settings": kit.settings(args.arm),
+            "pin_deviations": deviations,
+            "freeze_sha256": kit.freeze_sha256,
+            "folded_with": __version__,
+        }
+    }
+    if args.backfilled:
+        extra["backfill"] = {
+            "backfilled_on": date.today().isoformat(),
+            "source_kit": kit.name,
+            "caveats": list(args.caveat or []),
+        }
+    return fold_row(
+        reference,
+        outcomes,
+        origin="kit",
+        encoder={"version": version, "commit": commit},
+        run_date=max(starts),
+        run_id=run.run_id,
+        manifest_sha256=manifest_sha,
+        extra=extra,
+    )
+
+
 def cmd_reference(args: argparse.Namespace) -> int:
     reference = load_reference(args.reference)
     manifest_sha = check_manifest(reference, args.suite_manifest)
-    if bool(args.run_dir) == bool(args.queue_results):
-        raise ValueError("give exactly one of --run-dir and --queue-results")
-    if args.run_dir:
+    if sum(map(bool, (args.run_dir, args.queue_results, args.kit))) != 1:
+        raise ValueError("give exactly one of --run-dir, --queue-results and --kit")
+    if (args.backfilled or args.arm or args.run) and not args.kit:
+        raise ValueError("--arm, --run and --backfilled need --kit")
+    if args.caveat and not args.backfilled:
+        raise ValueError("--caveat needs --backfilled")
+    if args.kit:
+        row = _kit_row(args, reference, manifest_sha)
+    elif args.run_dir:
         if not args.corpus:
             raise ValueError("--run-dir needs --corpus (the pinned corpus clone)")
         texts = load_corpus_texts(
@@ -399,7 +502,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
             extra={"stored_selection": {**meta, "source_texts": len(texts or {})}},
         )
     if (
-        row["origin"] == "run"
+        row["origin"] in ("run", "kit")
         and row["units_measured"] < row["units"]
         and args.ledger
         and not args.dry_run
@@ -408,10 +511,10 @@ def cmd_reference(args: argparse.Namespace) -> int:
         raise ValueError(
             f"{row['units'] - row['units_measured']} units are not measured yet; "
             "resume the run first, or pass --allow-partial (the ledger keeps one "
-            "run row per version)"
+            "row per run id)"
         )
     ledger_rows = read_ledger(args.ledger) if args.ledger else []
-    previous = previous_row(ledger_rows, row)
+    previous = previous_row(ledger_rows, row, run_id=args.compare_to)
     if previous is not None:
         row["comparison"] = compare_rows(previous, row)
     site = None
@@ -431,6 +534,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
         k: row[k]
         for k in (
             "origin",
+            "run_id",
             "units_measured",
             "attempts",
             "gate_passes",
@@ -444,6 +548,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
         )
     }
     summary["version"] = row["encoder"]["version"]
+    summary["commit"] = row["encoder"]["commit"]
     summary["controls_refused_correctly"] = row["controls"]["refused_correctly"]
     summary["comparison"] = row["comparison"]
     print(json.dumps(summary, sort_keys=True))
@@ -547,6 +652,22 @@ def build_parser() -> argparse.ArgumentParser:
     track.add_argument("--markdown-out", type=Path)
     track.set_defaults(func=cmd_encoder_track)
 
+    kit = sub.add_parser(
+        "kit-records",
+        help="write records/<arm>-<run>.jsonl of a finished A/B kit (after post.sh)",
+    )
+    kit.add_argument("--kit", type=Path, required=True, help="folder with config.json")
+    kit.add_argument("--arm", help="only this arm (default: every arm)")
+    kit.add_argument("--run", help="only this run, r1, r2, ... (default: every run)")
+    kit.add_argument("--runner-name", default="sol", help="runner.name of the records")
+    kit.add_argument("--out-dir", type=Path, help="default <kit>/records")
+    kit.add_argument(
+        "--check",
+        action="store_true",
+        help="build and validate the records, write nothing; also before the run",
+    )
+    kit.set_defaults(func=cmd_kit_records)
+
     ref = sub.add_parser(
         "reference", help="fold a reference-set run (or stored attempts) into a row"
     )
@@ -561,6 +682,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("benchmarks/encodebench_reference_v1.yaml"),
     )
     ref.add_argument("--run-dir", type=Path, help="run folder of run_reference.py")
+    ref.add_argument("--kit", type=Path, help="A/B kit that ran the reference units")
+    ref.add_argument("--arm", help="(--kit) the arm")
+    ref.add_argument("--run", help="(--kit) the run, r1, r2, ...")
+    ref.add_argument(
+        "--backfilled",
+        action="store_true",
+        help="(--kit) mark the row as added after the fact",
+    )
+    ref.add_argument(
+        "--caveat",
+        action="append",
+        help="(--backfilled) a limit of the row; repeatable",
+    )
+    ref.add_argument(
+        "--compare-to",
+        metavar="RUN_ID",
+        help="compare with this ledger row (default: the last earlier runtime)",
+    )
     ref.add_argument(
         "--corpus",
         type=Path,
@@ -595,7 +734,7 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument(
         "--allow-partial",
         action="store_true",
-        help="append a run row with unmeasured units to the ledger",
+        help="append a run or kit row with unmeasured units to the ledger",
     )
     ref.set_defaults(func=cmd_reference)
     return parser
