@@ -2539,18 +2539,21 @@ def _merged_metadata_start_dates(
 _UNDATING_FORMS = re.compile(
     rf"\b(?!(?:The|An?)\b)[A-Z][A-Za-z-]{{0,40}}{_SPACE}Act{_SPACE}of{_SPACE}"
     r"(?P<year>(?:19|20)\d\d)(?![\w/–-])"
-    rf"|(?<!\bthis )\b[Ss]ections?{_SPACE}(?:19|20)\d\d"
+    rf"|(?<!\b[Tt]his\s)\b[Ss]ections?{_SPACE}(?:19|20)\d\d"
     rf"(?:\([A-Za-z0-9]{{1,5}}\))*(?={_SPACE}of\s)"
     rf"|\b(?:each|preceding){_SPACE}{_MONTH_NAME}{_SPACE}{_MONTH_DAY}"
     r"(?![\w/–-]|[,.]?\s*['’]?\d)"
     rf"|\b{_MONTH_NAME}{_SPACE}{_MONTH_DAY},?{_SPACE}(?:of{_SPACE})?each{_SPACE}year\b"
 )
-_ENACTMENT_OR_EFFECT = re.compile(r"enact|effective", re.IGNORECASE)
+_ENACTMENT_OR_EFFECT = re.compile(
+    r"enact|effect|passage|became law|was signed|date of the", re.IGNORECASE
+)
 # A year that :func:`text_prints_any_date` does not read: in a pair
 # ("2027-2028", "tax years 2026,2027") or with two digits ("SY 27-28", "'26").
 _LEFTOVER_YEAR = re.compile(
     r"(?<!\d)(?:19|20)\d\d(?!\d)|['’]\d\d(?!\d)"
-    r"|\b(?:[SFC]Y|years?)\s*\d\d(?!\d)",
+    r"|\b(?:[SFCPA]Y|years?)\s*\d\d(?!\d)"
+    r"|\b\d\d\s*[-\N{EN DASH}/]\s*\d\d\s+(?:\w+\s+)?year",
     re.IGNORECASE,
 )
 

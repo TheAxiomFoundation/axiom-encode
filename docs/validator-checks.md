@@ -540,10 +540,10 @@ versions), in this order (`start_basis`):
   a section number before "of" ("Section 1931 of the SSA"), and a day without a
   year directly beside "each", "each year" or "preceding" ("each October 1",
   "April 15 each year"). The Act's year counts while the text speaks of an
-  enactment or an effective date. A text that prints one of the forms and any
-  other date or year ("2027-2028" and "SY 27" too) stays a dated text as a
-  whole. In the unit's own text they count as
-  before. A slice of a stored row and a unit composed of several
+  enactment, a passage, a signature or an effect. A text that prints one of the
+  forms and any other date or year ("2027-2028" and "SY 27" too, and a section
+  number in another form, such as "7 U.S.C. 2011") stays a dated text as a
+  whole. In the unit's own text the forms count as before. A slice of a stored row and a unit composed of several
   rows have no such date: the text above a slice is not separated from it, and
   a row that was removed shows in none of the others. The date is a fact about
   text ("in force at least since"), not an effective date, and it does not say

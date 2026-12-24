@@ -352,6 +352,8 @@ def test_a_form_that_dates_nothing_does_not_date_the_unit_below(tmp_path, lead_i
         # The date readers do not see these years; the leftover test does.
         "Under the Kids Act of 2010, beginning in School Year 2027-2028:",
         "The agency shall announce this each July 1, beginning in SY 27-28:",
+        "The limits change each October 1, beginning in the 27-28 school year:",
+        "The limits change each October 1, beginning with PY 27:",
         "Under section 1931 of the Act, in 2027-2029 the following apply:",
         "Under the Food and Nutrition Act of 2008, for tax years 2026,2027:",
         "The limits change each October 1 '26:",
@@ -359,10 +361,17 @@ def test_a_form_that_dates_nothing_does_not_date_the_unit_below(tmp_path, lead_i
         # The Act's year with an enactment or an effect.
         "Ten years after enactment of the Food and Nutrition Act of 2008:",
         "On the effective date of the Food and Nutrition Act of 2008:",
+        "Two years after the Food and Nutrition Act of 2008 takes effect:",
+        "Ten years after passage of the Food and Nutrition Act of 2008:",
+        "After the Food and Nutrition Act of 2008 became law:",
+        "After the Food and Nutrition Act of 2008 was signed:",
+        "Ten years after the date of the Food and Nutrition Act of 2008:",
         # Next to one of the forms.
         "The Act of 2008 adds the following:",
         "The Food and Nutrition Act of 2008-2026 adds the following:",
         "In this section 2026 of the following apply:",
+        "This section 2026 of the following applies:",
+        "In this\nsection 2026 of the following apply:",
         "The limits change each October 1, 27:",
         "The limits change each October 1.2026:",
         "Income limits under section 1931 of the Act 10/26\nThe following apply:",
