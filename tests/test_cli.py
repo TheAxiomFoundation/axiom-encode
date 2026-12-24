@@ -48259,7 +48259,7 @@ class TestGuardGenerated:
         (manifests / "bad.json").write_text("not json")
         for path in manifests.iterdir():
             path.chmod(0o644)
-        _git(tmp_path, "add", ".axiom", "us")
+        _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
         _git(tmp_path, "commit", "-m", "base")
         base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
 
