@@ -9,11 +9,12 @@ states: the reduction above a limit, or a quarter up to a cap.
 
 import ast
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 
-_AMOUNT = r"\$(\d+(?:,\d{3})*(?:\.\d+)?)"
+_AMOUNT = r"\$((?:\d{1,12}|\d{1,3}(?:,\d{3}){1,3})(?:\.\d{1,2})?)"
 _REDUCTION = re.compile(
     r"Income Test \d means that the applicable rate of benefit must be reduced by"
     r" (\d{1,2}) cents for every \$1 of (?:the )?total income of the beneficiary and"
@@ -28,14 +29,14 @@ _QUARTER = re.compile(
     rf" schemes up to a maximum amount of {_AMOUNT} ?\.?",
     re.IGNORECASE,
 )
-# After the quarter's subsection the row ends or numbers its next subsection, before
-# a capital or a bracket on this line or the next: "50 cents is then taken off" isn't one.
-_NEXT_SUBSECTION = re.compile(
-    r"\s*(?:\Z|\n[^\S\n]*\(?\d+[A-Z]*\)?[^\S\n]*\n?(?=[A-ZĀĒĪŌŪ(]))"
+# After the quarter's subsection the row ends or numbers its next subsection.
+_SUBSECTION_AHEAD = re.compile(
+    r"\s*(?:\Z|\n\s*\(?(?P<label>\d+[A-Z]*)\)?\s*[A-ZĀĒĪŌŪ(])"
 )
 # Where the walk over all amounts starts.
 _START = Fraction(-(10**15))
 _PARTNER = frozenset({"spouse", "partner"})
+_DENIALS = frozenset({"excluded", "exempt", "no", "non", "not", "other", "without"})
 
 
 def _number(text: str) -> Fraction:
@@ -50,6 +51,21 @@ class FormulaShape:
     limit: Fraction | None = None
     cap: Fraction | None = None
 
+    @property
+    def numbers(self) -> frozenset[Fraction]:
+        """The numbers that a formula may use anywhere: the sentence's, 0 and 1."""
+        if self.limit is None:
+            return frozenset({Fraction(0), Fraction(1), self.rate, self.cap})
+        cents = self.rate * 100
+        return frozenset(
+            {Fraction(0), Fraction(1), Fraction(1, 100), self.rate, cents, self.limit}
+        )
+
+    @property
+    def divisor(self) -> Fraction:
+        """The number by which it may also divide: 4, or the cents of a dollar."""
+        return Fraction(4 if self.limit is None else 100)
+
     def is_its_amount(self, names: frozenset[str]) -> bool:
         """Whether the names can stand for the amount that the sentence takes.
 
@@ -58,6 +74,8 @@ class FormulaShape:
         """
 
         words = [set(name.lower().split("_")) for name in names]
+        if any(name & _DENIALS for name in words):
+            return False
         if self.limit is None:
             return len(words) == 1 and bool(
                 words[0] & {"contribution", "contributions"}
@@ -68,10 +86,14 @@ class FormulaShape:
         )
 
 
-def formula_shape(row: str, start: int, end: int) -> FormulaShape | None:
+def formula_shape(
+    row: str, start: int, end: int, labels: Collection[tuple[int, int]] = ()
+) -> FormulaShape | None:
     """The shape of the clause at these places of its row, or ``None``.
 
-    A reduction must be the whole row, and a quarter a whole subsection.
+    A reduction must be the whole row, and a quarter a whole subsection: only one of
+    the publisher's ``labels`` opens the next one, since "50 NZD is then taken off"
+    can stand on a line of its own too.
     """
 
     # A row of a definition is one sentence, so a long row is no reduction.
@@ -81,13 +103,25 @@ def formula_shape(row: str, start: int, end: int) -> FormulaShape | None:
             Fraction(int(reduction[1]), 100), limit=_number(reduction[2])
         )
     quarter = _QUARTER.fullmatch(" ".join(row[start:end].split()))
-    if quarter and _NEXT_SUBSECTION.match(row, end):
+    ahead = _SUBSECTION_AHEAD.match(row, end)
+    if quarter and ahead and (ahead["label"] is None or ahead.span("label") in labels):
         return FormulaShape(Fraction(1, 4), cap=_number(quarter[1]))
     return None
 
 
 class _Unread(Exception):
     """The formula has a part that the proof doesn't read."""
+
+
+def _exact(value: Fraction) -> Fraction:
+    """The value, if the runtime's decimal arithmetic holds it without rounding.
+
+    It has 28 digits. With at most 10 decimals here, a sum or a product of an amount
+    in cents stays within them.
+    """
+    if (value * 10**10).denominator != 1 or abs(value) > 10**18:
+        raise _Unread
+    return value
 
 
 # A value at a point: how much it is there, and how fast it grows to the right.
@@ -103,6 +137,7 @@ class _Reader:
     is the line that was found.
     """
 
+    shape: FormulaShape
     constants: Mapping[str, object]
     rule_text: Callable[[str], str | None]
     at: _Line
@@ -167,25 +202,36 @@ class _Reader:
         gap, turn = left[0] - right[0], left[1] - right[1]
         if turn and (step := -gap / turn) > 0:
             self.crossings.add(self.at[0] + step)
-        elif turn and step < 0 and self.at[0] == _START:
-            raise _Unread  # It turns before the walk starts.
+        elif turn and step <= 0 and self.at[0] == _START:
+            raise _Unread  # It turns before or where the walk starts.
         decisive = gap or turn
         return (decisive > 0) - (decisive < 0)
 
-    def amount(self, node: ast.expr) -> _Line:
-        zero = Fraction(0)
+    def number(self, node: ast.expr) -> Fraction | None:
+        """A number written in the formula or held by a constant, with every digit."""
+        from .source_completeness import (
+            _formula_expression_source,
+            _rulespec_runtime_decimal,
+        )
+
         match node:
             case ast.Constant(value=value) if type(value) in (int, float):
-                return Fraction(str(value)), zero
+                written = _formula_expression_source(node)
+                return Fraction(Decimal(written.replace("_", "")))
+            case ast.Name(id=name) if name in self.constants:
+                value = _rulespec_runtime_decimal(self.constants[name])
+                if value is None:
+                    raise _Unread
+                return Fraction(value)
+        return None
+
+    def amount(self, node: ast.expr) -> _Line:
+        if (number := self.number(node)) is not None:
+            if number not in self.shape.numbers:
+                raise _Unread
+            return number, Fraction(0)
+        match node:
             case ast.Name(id=name):
-                if name in self.constants:
-                    value = self.constants[name]
-                    try:
-                        if isinstance(value, bool):
-                            raise ValueError
-                        return Fraction(str(value)), zero
-                    except ValueError:
-                        raise _Unread from None
                 if (value := self.named(name, self.amount)) is not None:
                     return value
                 self.amounts.add(frozenset({name}))
@@ -197,16 +243,23 @@ class _Reader:
                 self.amounts.add(names)
                 return self.at
             case ast.BinOp(left=left, op=operator, right=right):
-                (a, s), (b, t) = self.amount(left), self.amount(right)
+                a, s = self.amount(left)
+                if (
+                    isinstance(operator, ast.Div)
+                    and self.number(right) == self.shape.divisor
+                ):
+                    b, t = self.shape.divisor, Fraction(0)
+                else:
+                    b, t = self.amount(right)
                 match operator:
                     case ast.Add():
-                        return a + b, s + t
+                        return _exact(a + b), _exact(s + t)
                     case ast.Sub():
-                        return a - b, s - t
+                        return _exact(a - b), _exact(s - t)
                     case ast.Mult() if not (s and t):
-                        return a * b, a * t + b * s
+                        return _exact(a * b), _exact(a * t + b * s)
                     case ast.Div() if b and not t:
-                        return a / b, s / b
+                        return _exact(a / b), _exact(s / b)
             case ast.Call(
                 func=ast.Name(id="min" | "max" as name), args=[_, _, *_] as args
             ) if not node.keywords:
@@ -304,8 +357,9 @@ def formula_states_shape(
     """Whether the rule gives what the sentence states, for every amount.
 
     ``text`` is the rule's whole formula and ``rule_text`` the formula of another
-    rule that it reads. Only one amount may be unknown. Rounding, a call, a further
-    operand or a further condition isn't read, so it refuses the formula.
+    rule that it reads. Only one amount may be unknown. A number that the sentence
+    doesn't print, a quotient that the runtime would round, a call, a further operand
+    or a further condition isn't read, so it refuses the formula.
     """
 
     bend = shape.limit if shape.limit is not None else shape.cap / shape.rate
@@ -315,7 +369,7 @@ def formula_states_shape(
     for _step in range(64):
         for slope in (0, 1):
             at = (place, Fraction(slope))
-            reader = _Reader(constants, rule_text, at)
+            reader = _Reader(shape, constants, rule_text, at)
             try:
                 if reader.text(text, reader.amount) not in _stated(shape, at):
                     return False

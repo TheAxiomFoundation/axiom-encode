@@ -124,6 +124,7 @@ def test_a_sum_of_two_incomes_is_one_amount():
         "income + exempt_income",
         "income + partner_income + children",
         "income + partner_rent",
+        "income + farm_income",
         "children",
         "base_rate",
     ],
@@ -131,7 +132,7 @@ def test_a_sum_of_two_incomes_is_one_amount():
 def test_another_amount_is_not_the_income(sum_of_names):
     more = {
         name: 300
-        for name in "children base_rate exempt_income partner_income partner_rent".split()
+        for name in "children base_rate exempt_income farm_income partner_income partner_rent".split()
     }
     assert refused_one(f"max(0, {sum_of_names} - 160) * 0.35", **more)
     assert refused_one(
@@ -258,6 +259,7 @@ def test_right_quarters_pass(formula, helpers):
         ("if contributions / 4 > 260.72: 260.72 else: contributions", {}),
         ("if contributions / 4 > 260.72: contributions / 4 else: 260.72", {}),
         ("if contributions < 0: 500 else: min(contributions / 4, 260.72)", {}),
+        ("if contributions == 1 + 1: 0 else: min(contributions / 4, 260.72)", {}),
         ("min((contributions + credit) / 4, 260.72)", {}),
         ("min((contributions + employer_contributions) / 4, 260.72)", {}),
         ("min(credit / 4, 260.72)", {}),
@@ -452,3 +454,80 @@ def test_a_rule_of_any_kind_is_no_input(monkeypatch, kind):
     ]
     helpers = {"total_income": "wage + wage"}
     assert refused(ONE, "max(0, total_income - 160) * 0.35", cases, None, helpers)
+
+
+FAR = "if income > 160 + 160 and "
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        # The runtime keeps every digit of a literal and rounds each quotient.
+        FAR + "160.00000000000001 > 160: 0 else: max(0, income - 160) * 0.35",
+        FAR + "1 / (1 + 1 + 1) * (1 + 1 + 1) != 1: 0 else: max(0, income - 160) * 0.35",
+        "if income < -1000000000000000: 160 else: max(0, income - 160) * 0.35",
+        "if income <= -1000000000000000: 160 else: max(0, income - 160) * 0.35",
+        "max(0, income - 160) * 0.35 + 7 - 7",
+        "if income > 160 + 160: 0 else: max(0, income - 160) * 0.35",
+        "if income == 160 + 160: 0 else: max(0, income - 160) * 0.35",
+        "if 0 > 1: 4 else: max(0, income - 160) * 0.35",
+        "max(0, income - 160) / 3 * 0.35 * 3",
+    ],
+)
+def test_the_runtimes_own_arithmetic_decides(formula):
+    assert refused_one(formula)
+
+
+@pytest.mark.parametrize("label", ["2", "7"])
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "min(contributions / 4, 260.72) + 9 - 9",
+        "min(contributions / 4, 260.72) + 4 - 4",
+        "min(contributions / 4, 260.72) * 4 / 4",
+        "if contributions == 500: 0 else: min(contributions / 4, 260.72)",
+    ],
+)
+def test_a_quarter_takes_no_other_number_and_no_exception(label, formula):
+    body = f"{label}\n{QUARTER}\n4\nThis section applies to every kite."
+    assert refused_quarter(formula, body=body)
+
+
+def test_a_named_4_is_only_a_divisor():
+    body = "2\n" + QUARTER + "\n4\nThis section applies to every kite."
+    right = "min(contributions / parts, 260.72)"
+    assert not refused_quarter(right, {"parts": 4}, body=body)
+    assert refused_quarter(right + " + parts - parts", {"parts": 4}, body=body)
+    share = {"parts": 4, "share": "contributions / parts"}
+    assert not refused_quarter("min(share, 260.72)", share, body=body)
+
+
+def test_only_a_marked_label_opens_the_next_subsection():
+    cases = [({"contributions": 400}, 100), ({"contributions": 2000}, 260.72)]
+    body = "2\n" + QUARTER + "\n50 NZD is then taken off."
+    helpers = {"cap": 260.72, "deduction": 50}
+    formula = "min(contributions / 4, cap)"
+    assert refused(body, formula, cases, marks_of(body), helpers)
+
+
+def test_an_amount_of_any_length_leaves_the_printed_reading():
+    # Python converts no text of over 4,300 digits to a number.
+    assert not shape_of("2\n" + QUARTER.replace("$260.72", "$" + "0" * 4301 + "260.72"))
+    assert not shape_of(ONE.replace("$160", "$" + "0" * 4301 + "160"))
+
+
+@pytest.mark.parametrize("name", ["non_income_amount", "exempt_income"])
+def test_a_name_that_denies_the_word_is_not_the_income(name):
+    assert refused_one(f"max(0, {name} - 160) * 0.35", **{name: 300})
+
+
+@pytest.mark.parametrize("comparison", ["<", "<="])
+@pytest.mark.parametrize("factors", [5, 6])
+def test_a_turn_far_below_nothing_is_seen(comparison, factors):
+    # The walk over all amounts starts at -1000 ** 5.
+    shape = shape_of(ONE.replace("$160", "$1,000"))
+    right = "max(0, income - 1000) * 0.35"
+    far = " * ".join(["1000"] * factors)
+    assert formula_states_shape(shape, right, {}, {}.get)
+    wrong = f"if income {comparison} 0 - {far}: 1 else: {right}"
+    assert not formula_states_shape(shape, wrong, {}, {}.get)
