@@ -465,8 +465,15 @@ issue #2212, strict option A) check every start date of a new candidate: a
 run that supplies the encoder's resolver attestation (an encode, a
 reviewed-candidate promotion, an EncodeBench case). They cover every corpus
 document class (statute, regulation, manual, policy, guidance). A run with
-amendment or commencement context can date the text by an authenticated
-commencement date, so there only the scaffold is refused. `validate` of an
+amendment or commencement context accepts a start without a basis only when it
+is the `commencement_date` of a bound document, or when an `effective_period`
+proof atom of the same version quotes a bound document, or another page of the
+unit's own manual, and both the quote and that page print "effective" directly
+before the date (or, for the first of a month, `effective 03/2026` or `benefit
+month of 03/2026 and ongoing`; `harness/amendment_start_evidence.py`). A date
+that the notice prints in other words ("updated as of 03/23/2026") is refused.
+Limit: the code sees that the page dates something by that day, not that the
+day belongs to this rule. `validate` of an
 existing module supplies no attestation and keeps the manual-only check of the
 next section, so landed modules are not affected. A statute or regulation row
 that carries the publisher's amendment notes (`publisher_history_notes`, so far
