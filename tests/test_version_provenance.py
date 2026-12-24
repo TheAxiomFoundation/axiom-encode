@@ -1,5 +1,6 @@
 import base64
 import functools
+import hashlib
 import importlib.util
 import inspect
 import os
@@ -855,14 +856,29 @@ def github_key(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", modulus)
 
 
-def _signature(payload: bytes, key: str) -> str:
-    """A gpgsig header over the raw commit ``payload``, in GitHub's form."""
-    hashed = b"\x04\x00\x01\x08\x00\x06\x05\x02\x00\x00\x00\x01"
+def _signature(payload: bytes, key: str, **crafted) -> str:
+    """A gpgsig header over the raw commit ``payload``, in GitHub's form.
+    ``crafted`` changes one part of it."""
+    form = crafted.get("form", b"\x04\x00\x01\x08")
+    hashed = form + b"\x00\x06\x05\x02\x00\x00\x00\x01"
     signed = payload + hashed + b"\x04\xff" + len(hashed).to_bytes(4, "big")
-    value = _signing_key(key).sign(signed, padding.PKCS1v15(), hashes.SHA256())
+    private = _signing_key(key)
+    if "encoded" in crafted:  # the raw RSA operation on any padded block
+        numbers = private.private_numbers()
+        block = crafted["encoded"](hashlib.sha256(signed).digest())
+        number = pow(int.from_bytes(block, "big"), numbers.d, numbers.public_numbers.n)
+        value = number.to_bytes(256, "big")
+    else:
+        value = private.sign(
+            signed,
+            crafted.get("padding", padding.PKCS1v15()),
+            crafted.get("algorithm", hashes.SHA256()),
+        )
+    value = crafted.get("value", value)
     bits = int.from_bytes(value, "big").bit_length()
     body = hashed + b"\x00\x00" + b"\x00\x00" + bits.to_bytes(2, "big") + value
-    length = len(body) - 192
+    body = body[: crafted.get("length", len(body))]
+    length = max(len(body) - 192, 0)
     packet = bytes([0xC2, 192 + (length >> 8), length & 0xFF]) + body
     armor = textwrap.wrap(base64.b64encode(packet).decode(), 64)
     lines = ["-----BEGIN PGP SIGNATURE-----", "", *armor]
@@ -1194,6 +1210,93 @@ def test_a_landing_that_main_holds_only_on_a_second_parent_does_not_count(
     _git(repo, "checkout", "-q", inner)
     assert version_provenance.counted_from(repo, inner, bump, "0.2.11") == bump
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+_DIGEST_INFO = version_provenance._SHA256_DIGEST_INFO
+
+
+def _padded(start: bytes, fill: int, end: bytes = b""):
+    """PKCS#1 v1.5 with ``fill`` bytes of padding (202 is right for this key)."""
+    return lambda digest: (
+        start + b"\xff" * fill + b"\x00" + _DIGEST_INFO + digest + end
+    )
+
+
+_CRAFTED_SIGNATURES = {
+    "sha512 signed and declared": {
+        "form": b"\x04\x00\x01\x0a",
+        "algorithm": hashes.SHA512(),
+    },
+    "sha512 signed, sha256 declared": {"algorithm": hashes.SHA512()},
+    "sha1 declared": {"form": b"\x04\x00\x01\x02"},
+    "version 3": {"form": b"\x03\x00\x01\x08"},
+    "a text document": {"form": b"\x04\x01\x01\x08"},
+    "another key algorithm": {"form": b"\x04\x00\x11\x08"},
+    "pss padding": {
+        "padding": padding.PSS(padding.MGF1(hashes.SHA256()), salt_length=32)
+    },
+    "short padding, bytes after the digest": {
+        "encoded": _padded(b"\x00\x01", 100, b"\x00" * 102)
+    },
+    "one padding byte less": {"encoded": _padded(b"\x00\x00\x01", 201)},
+    "padding type 2": {"encoded": _padded(b"\x00\x02", 202)},
+    "no digest info": {
+        "encoded": lambda digest: b"\x00\x01" + b"\xff" * 221 + b"\x00" + digest
+    },
+    "zero": {"value": b"\x00" * 256},
+    "one": {"value": b"\x00" * 255 + b"\x01"},
+    "larger than the modulus": {"value": b"\xff" * 256},
+}
+
+
+@pytest.mark.parametrize("copy", [version_provenance, provisioner])
+def test_only_the_exact_signature_form_verifies(copy):
+    payload = b"tree 1\nauthor a <a> 1 +0000\ncommitter c <c> 1 +0000"
+    message = b"\n\nmessage\n"
+
+    def verifies(**crafted) -> bool:
+        header = _signature(payload + message, "github", **crafted).encode()
+        return copy._signed_by_github(payload + b"\n" + header + message)
+
+    assert verifies()
+    # The helper's raw RSA block is the library's when the padding is right.
+    assert verifies(encoded=_padded(b"\x00\x01", 202))
+    for name, crafted in _CRAFTED_SIGNATURES.items():
+        assert not verifies(**crafted), name
+    for length in range(274):  # a body cut at every length
+        assert not verifies(length=length), length
+    whole = _signature(payload + message, "github").encode()
+    for length in range(len(whole) - 40):  # the header text cut at every length
+        cut = payload + b"\n" + whole[:length] + message
+        assert not copy._signed_by_github(cut), length
+    assert not copy._signed_by_github(payload + b"\n" + whole + b"\n\nother\n")
+
+
+def test_the_pinned_modulus_is_the_key_of_the_published_fingerprint():
+    """OpenPGP version 4: SHA-1 over the public key packet. The fingerprint is
+    the one that a person compares with https://github.com/web-flow.gpg."""
+    created = 1_705_428_342  # 2024-01-16, from the published key
+    packet = b"\x04" + created.to_bytes(4, "big") + b"\x01"
+    for number in (REAL_MODULUS, 65537):
+        size = (number.bit_length() + 7) // 8
+        packet += number.bit_length().to_bytes(2, "big") + number.to_bytes(size, "big")
+    fingerprint = hashlib.sha1(b"\x99" + len(packet).to_bytes(2, "big") + packet)
+    assert fingerprint.hexdigest().upper() == "968479A1AFF927E37D1A566BB5690EEEBB952194"
+
+
+def test_the_library_agrees_on_githubs_real_signature():
+    """The same key and bytes through ``cryptography``, which the scripts that
+    run before any install cannot import."""
+    header, _, message = REAL_LANDING.partition(b"\n\n")
+    start = header.index(b"\ngpgsig ")
+    armor = header[start:].split(b"\n \n")[1].split(b"\n =")[0]
+    body = base64.b64decode(armor.replace(b"\n", b"").replace(b" ", b""))[3:]
+    end = 6 + int.from_bytes(body[4:6], "big")
+    value = body[end + 2 + int.from_bytes(body[end : end + 2], "big") + 4 :]
+    trailer = body[:end] + b"\x04\xff" + end.to_bytes(4, "big")
+    key = rsa.RSAPublicNumbers(65537, REAL_MODULUS).public_key()
+    signed = header[:start] + b"\n\n" + message + trailer
+    key.verify(value, signed, padding.PKCS1v15(), hashes.SHA256())
 
 
 def test_both_copies_know_the_same_landing_identities():
