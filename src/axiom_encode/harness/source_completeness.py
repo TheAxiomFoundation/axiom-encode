@@ -5098,10 +5098,16 @@ def _irs_revenue_procedure_structure(
 def _with_display_paths(
     branches: Iterable[SourceStructureBranch],
 ) -> tuple[SourceStructureBranch, ...]:
-    """Attach printed-case designations (`(A)`, `(I)`) to lowercased paths."""
+    """Attach printed-case designations (`(A)`, `(I)`) to lowercased paths.
+
+    The paths are read into a tree of their components, where `None` holds the
+    printed designation of the path that ends there. So each path is walked
+    once. Building every prefix of every path instead costs the cube of the
+    depth of a nested outline.
+    """
 
     branches = tuple(branches)
-    printed: dict[tuple[str, ...], str] = {}
+    tree: dict = {}
     for branch in branches:
         if not branch.path:
             continue
@@ -5109,15 +5115,21 @@ def _with_display_paths(
             r"\s*\(?(?P<designation>[A-Za-z0-9]+)[.)]?\s*", branch.label
         )
         if label is not None and label.group("designation").lower() == branch.path[-1]:
-            printed.setdefault(branch.path, label.group("designation"))
+            node = tree
+            for component in branch.path:
+                node = node.setdefault(component, {})
+            node.setdefault(None, label.group("designation"))
+
+    def display_path(path: tuple[str, ...]) -> tuple[str, ...]:
+        node: dict = tree
+        printed = []
+        for component in path:
+            node = node.get(component, {})
+            printed.append(node.get(None, component))
+        return tuple(printed)
+
     return tuple(
-        replace(
-            branch,
-            display_path=tuple(
-                printed.get(branch.path[: index + 1], component)
-                for index, component in enumerate(branch.path)
-            ),
-        )
+        replace(branch, display_path=display_path(branch.path))
         if branch.path
         else branch
         for branch in branches
