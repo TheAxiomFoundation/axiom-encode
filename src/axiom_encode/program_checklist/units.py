@@ -12,7 +12,7 @@ deferred module with ``deferred_outputs`` and ``rules: []``) is
 count at all. A unit that no module cites gets its state from its latest
 encode attempt, when attempt records are given:
 
-``never-tried`` / ``tried-not-passed`` / ``decided-no-rule`` /
+``never-tried`` / ``tried-not-passed`` / ``no-rule-module`` /
 ``passed-no-review`` / ``passed-reviewer-no`` / ``passed-reviewer-yes``
     no attempt; the latest attempt did not pass (refused, timeout, unknown);
     the latest attempt ended in a module with no rules (a deferred module or a
@@ -65,7 +65,7 @@ _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 NOT_LANDED = (
     "never-tried",
     "tried-not-passed",
-    "decided-no-rule",
+    "no-rule-module",
     "passed-no-review",
     "passed-reviewer-no",
     "passed-reviewer-yes",
@@ -257,7 +257,7 @@ def latest_attempt_state(attempts: Sequence[Mapping]) -> str:
         for i, a in enumerate(rows)
     )
     if last.get("outcome") in NO_RULE_OUTCOMES:
-        return "decided-no-rule"
+        return "no-rule-module"
     if last.get("outcome") not in PASS_OUTCOMES:
         return "tried-not-passed"
     review = last.get("review")

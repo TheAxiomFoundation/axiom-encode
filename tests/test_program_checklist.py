@@ -116,7 +116,7 @@ def test_arizona_scorecard_matches_the_hand_count():
         "never-tried": 17,
         "tried-not-passed": 10,
         # three units whose latest attempt is a deferred module: never a pass
-        "decided-no-rule": 3,
+        "no-rule-module": 3,
         "passed-no-review": 0,
         "passed-reviewer-no": 4,
         "passed-reviewer-yes": 2,
@@ -601,8 +601,8 @@ def test_a_module_with_no_rules_is_never_a_pass(outcome):
 
     no_rule = {"outcome": outcome, "review": "yes", "ended_utc": "2026-12-02"}
     clean = {"outcome": "clean_candidate", "review": "yes", "ended_utc": "2026-12-01"}
-    assert latest_attempt_state([no_rule]) == "decided-no-rule"
-    assert latest_attempt_state([clean, no_rule]) == "decided-no-rule"
+    assert latest_attempt_state([no_rule]) == "no-rule-module"
+    assert latest_attempt_state([clean, no_rule]) == "no-rule-module"
     assert latest_attempt_state([no_rule, {**clean, "ended_utc": "2026-12-03"}]) == (
         "passed-reviewer-yes"
     )
