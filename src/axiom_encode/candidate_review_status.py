@@ -283,7 +283,8 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
 
     The ledger is read in its order, so a review that ``count_reviews``
     entered before the plan has its place and no more: the first current
-    review of a set of bytes is the one that is published, and a set of
+    review of a set of bytes is the one that is published, a passed one only
+    when no current review of these bytes has another result, and a set of
     bytes is published only when it is among the first
     ``MAX_REVIEWS_PER_MODULE`` sets of its module.
     """
@@ -302,6 +303,15 @@ def _ledger_step(ledger: dict, record: dict) -> dict | None:
         raise PublishRefused(
             f"{entry['module_path']}: these bytes were already reviewed; the "
             "stored record is published again, not a second review"
+        )
+    # ``count_reviews`` enters every record it is given, so a passed first
+    # review can have a later one beside it. It then stands for nothing.
+    if entry["status"] == candidate_review_record.STATUS_PASSED and any(
+        item["status"] != candidate_review_record.STATUS_PASSED for item in current
+    ):
+        raise PublishRefused(
+            f"{entry['module_path']}: another review of these bytes did not pass; "
+            "a passed review of them is not published"
         )
     versions: list[tuple[str, str, str]] = []
     for item in _module_group(ledger["entries"], entry):

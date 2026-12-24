@@ -73,7 +73,11 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None) -> obj
     command = ["gh", "api", "--method", method, path.lstrip("/")]
     for name, value in (fields or {}).items():
         command += ["-f", f"{name}={value}"]
-    done = subprocess.run(command, check=True, capture_output=True, text=True)
+    done = subprocess.run(command, check=False, capture_output=True, text=True)
+    if done.returncode != 0:
+        # The words of ``gh``, not the command: it holds every field.
+        reason = " ".join(done.stderr.split())[:500] or f"exit {done.returncode}"
+        raise RuntimeError(f"{method} {path} failed: {reason}")
     # A dispatch answers with no text.
     return json.loads(done.stdout) if done.stdout.strip() else None
 

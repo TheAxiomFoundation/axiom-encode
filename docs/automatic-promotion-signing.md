@@ -94,6 +94,8 @@ The trusted review step (recommended form, "R2"):
    a ledger by file digests (the encoder version only tells whether a stored
    review is from before the floor) and publishes a stored result
    again for a new head with the same bytes; it does not review them again.
+   When the ledger holds two reviews of the same bytes, a passed one is
+   published only when no other one of them has another result.
    An author who changes one byte gets a new review, so the ledger also
    counts the different sets of bytes of one module and stops at three
    (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. One module
@@ -398,9 +400,14 @@ module" hold only for a dispatch by the script above:
 - an enrolled signing owner can dispatch the workflow by hand, with any state
   and description that the pull request body supports, and goes past the ledger;
 - a second review machine has a second ledger, and the two do not know each
-  other. Use one machine.
+  other. Use one machine;
+- a second ledger file on the same machine (`--new-ledger` with another
+  `--ledger` path) does not know the first one: bytes that the first ledger
+  holds as failed can then get `success`. The script has no fixed path and
+  cannot see this. Always give the one ledger file, and use `--new-ledger` only
+  for the first run ever.
 
-In both cases the workflow still refuses a second trusted status on one head.
+In all three cases the workflow still refuses a second trusted status on one head.
 
 **The signature of the App's token request** (RS256), three options:
 

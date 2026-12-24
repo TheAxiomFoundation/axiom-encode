@@ -1494,3 +1494,24 @@ def test_gh_api_reads_a_dispatch_answer_without_text(
 
         monkeypatch.setattr(cases.script.subprocess, "run", run)
         assert cases.script.gh_api("/x", method="POST", fields={"ref": "main"}) == value
+
+
+def test_gh_api_reports_the_error_of_gh_and_not_the_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for text, shown in (
+        ("gh: Not Found (HTTP 404)\n", "gh: Not Found (HTTP 404)"),
+        ("", "exit 1"),
+    ):
+        done = subprocess.CompletedProcess([], 1, stdout='{"a": 1}', stderr=text)
+
+        @hides_environment
+        def run(*_args, done=done, **_options):
+            return done
+
+        monkeypatch.setattr(cases.script.subprocess, "run", run)
+        with pytest.raises(RuntimeError) as caught:
+            cases.script.gh_api(
+                "/x", method="POST", fields={"inputs[replacement_binding]": "long"}
+            )
+        assert str(caught.value) == f"POST /x failed: {shown}"
