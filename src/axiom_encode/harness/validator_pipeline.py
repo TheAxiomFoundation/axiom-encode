@@ -26115,8 +26115,8 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     return issues
 
 
-#: "An employee on family leave is eligible" is about the employee. Only the
-#: second look leaves the name of the leave out, so no finding goes away.
+#: "An employee on family leave is eligible" is about the employee. The name of
+#: the leave is left out only of the texts that only the second look reads.
 _FAMILY_LEAVE_NAME_PATTERN = re.compile(
     r"\bfamily(?=\s+(?:and\s+medical\s+)?leave\b)", re.IGNORECASE
 )
@@ -26129,12 +26129,17 @@ def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
     ``rules[].proof``. The scope check reads ``source.excerpt`` under
     ``metadata.proof``.
     """
+    metadata = rule.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    under_metadata = isinstance(metadata.get("proof"), dict)
     atoms: list[dict[str, Any]] = []
     for atom in rule_proof_atoms(rule):
         source = atom.get("source")
         texts = [
-            _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
-            for _field, text in proof_source_evidence_texts(source)
+            text
+            if field == "excerpt" and under_metadata
+            else _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
+            for field, text in proof_source_evidence_texts(source)
         ]
         if not isinstance(source, dict) or not texts:
             atoms.append(atom)
@@ -26143,10 +26148,7 @@ def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
         atoms.extend({**atom, "source": {**rest, "excerpt": text}} for text in texts)
     if not atoms:
         return rule
-    metadata = rule.get("metadata")
-    metadata = metadata if isinstance(metadata, dict) else {}
-    proof = metadata.get("proof")
-    proof = proof if isinstance(proof, dict) else {}
+    proof = metadata["proof"] if under_metadata else {}
     return {**rule, "metadata": {**metadata, "proof": {**proof, "atoms": atoms}}}
 
 

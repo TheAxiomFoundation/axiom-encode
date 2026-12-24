@@ -211,3 +211,11 @@ def test_each_rule_of_a_module_keeps_its_finding():
     )
     first, second = issues(content)
     assert "`first`" in first and "`second`" in second
+
+
+@pytest.mark.parametrize("quote", [None, "The rule applies."])
+def test_an_excerpt_under_metadata_is_read_as_it_stands(quote):
+    # Without "family" this text would name a person only.
+    text = "Each individual on family leave is eligible for the benefit."
+    content = document(atom(excerpt=text, quote=quote), entity="Household")
+    assert issues(content) == []
