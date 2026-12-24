@@ -116,6 +116,7 @@ CHILD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 CLEAN = "clean_candidate"
 REFUSED = "refused"
 DEFERRED = "deferred_module"
+NON_COMPUTATIONAL = "non_computational"
 CITED = "already_cited_on_main"
 CONTEXT_INCOMPLETE = "context_incomplete"
 # A limit is "rate_limited" in the runner also when it came after model turns
@@ -653,6 +654,13 @@ def queue_operation(
             "op": "report",
             "state": model.REFUSED,
             "category": "deferred_module",
+            **base,
+        }
+    if result == NON_COMPUTATIONAL:
+        return {
+            "op": "report",
+            "state": model.REFUSED,
+            "category": NON_COMPUTATIONAL,
             **base,
         }
     if result == CITED:

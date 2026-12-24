@@ -364,6 +364,7 @@ def lease(citation: str = "us-pa/statute/1") -> dict:
         ("clean_candidate", "report", "candidate"),
         ("refused", "report", "refused"),
         ("deferred_module", "report", "refused"),
+        ("non_computational", "report", "refused"),
         ("already_cited_on_main", "report", "blocked"),
         ("context_incomplete", "report", "blocked"),
         ("timeout", "report", "blocked"),

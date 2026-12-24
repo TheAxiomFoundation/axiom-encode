@@ -73,6 +73,10 @@ DEFERRED = "deferred_module"
 # `outcome.status` of a validated deferral-only encode without apply
 # (axiom_encode.harness.non_computational.DEFERRED_ONLY_STATUS). A tuple, not an outcome name.
 DEFERRED_ONLY_STATUSES = ("standalone_deferred_only",)
+# A gate-clean module that proves the unit encodes nothing (encode status
+# `standalone_non_computational`, exit 1 because it is not a pass). Terminal, never clean.
+NON_COMPUTATIONAL = "non_computational"
+NON_COMPUTATIONAL_STATUSES = ("standalone_non_computational",)
 INTERRUPTED = "interrupted"
 # The encoder's pre-encode gate stopped the unit before any model call: its page has more text around the
 # unit than the input may hold. Terminal for the unit, uses no attempt; it waits for a page split.
@@ -1010,6 +1014,16 @@ def locate_candidate(attempt_dir: Path, console: dict, tail: str) -> tuple[Path 
     return None, None
 
 
+def _is_deferred_only_module(candidate) -> bool:
+    """True only for a module whose text has an empty rule list and a `deferred_outputs` entry."""
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, AttributeError):
+        return False
+    return (re.search(r"(?m)^rules:\s*\[\]\s*$", text) is not None
+            and re.search(r"(?m)^\s+deferred_outputs:\s*$", text) is not None)
+
+
 def _is_deferred_module_without_rules(candidate) -> bool:
     """True only for a module whose text declares `status: deferred` and an empty rule list."""
     try:
@@ -1076,13 +1090,25 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
         tail_lines = [line for line in console_text.strip().splitlines() if line.strip()]
         result.update(outcome=INFRA, infra_kind="setup", outcome_detail=(tail_lines[-1][:300] if tail_lines else ""))
         return result
-    if exit_code == 0 and outcome_json.get("status") in DEFERRED_ONLY_STATUSES:
-        status = outcome_json["status"]
-        if candidate is not None and candidate.stat().st_size > 0:
+    status = outcome_json.get("status")
+    if exit_code == 0 and status in DEFERRED_ONLY_STATUSES:
+        if outcome_json.get("final_success") is not True:
+            result["outcome_detail"] = f"exit 0, status {status} but final_success is not true"
+        elif not _is_deferred_only_module(candidate):
+            result["outcome_detail"] = (f"exit 0, status {status} but generated/*/{tail} is not a module "
+                                        f"with no rules and deferred outputs")
+        else:
             result["outcome"] = DEFERRED
             result["outcome_detail"] = f"validated deferral-only module ({status})"
+        return result
+    if status in NON_COMPUTATIONAL_STATUSES:
+        if outcome_json.get("standalone_validation_success") is not True:
+            result["outcome_detail"] = f"exit {exit_code}, status {status} but the gate did not pass"
+        elif candidate is None or candidate.stat().st_size == 0:
+            result["outcome_detail"] = f"exit {exit_code}, status {status} but no candidate file generated/*/{tail}"
         else:
-            result["outcome_detail"] = f"exit 0, status {status} but no candidate file generated/*/{tail}"
+            result["outcome"] = NON_COMPUTATIONAL
+            result["outcome_detail"] = f"gate-clean module that encodes nothing ({status})"
         return result
     if exit_code == 0:
         missing = []
@@ -1129,6 +1155,8 @@ def unit_state(rows: list[dict], max_attempts: int, max_infra_retries: int, scop
         state.update(terminal=True, result=CLEAN)
     elif any(r["outcome"] == DEFERRED for r in rows):
         state.update(terminal=True, result=DEFERRED)
+    elif any(r["outcome"] == NON_COMPUTATIONAL for r in rows):
+        state.update(terminal=True, result=NON_COMPUTATIONAL)
     elif counted and counted[-1]["outcome"] == CONTEXT_INCOMPLETE:
         state.update(terminal=True, result=CONTEXT_INCOMPLETE)
     elif len(model) >= max_attempts:

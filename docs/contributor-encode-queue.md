@@ -150,7 +150,9 @@ and reported. Results go to `results_root`; a summary prints at the end.
   ended. The unit is blocked and the run stops after the batch; the message
   names the encode status. Report it before you run again. (A validated
   module that only defers its outputs, encode status
-  `standalone_deferred_only`, is recorded as `deferred_module`, not as
+  `standalone_deferred_only`, is recorded as `deferred_module`; a
+  gate-clean module that proves the unit encodes nothing, encode status
+  `standalone_non_computational`, as `non_computational`. Neither is
   `unknown`.)
 - **Ctrl-C, or a crash** (then `contributor recover --run F`): started units block.
 
