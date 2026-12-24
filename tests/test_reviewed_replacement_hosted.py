@@ -21,6 +21,8 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from axiom_encode import auto_promotion_gate as gate
+from axiom_encode import candidate_review_status as review_status
 from axiom_encode import cli, runtime_attestation
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as pr_admission
@@ -52,12 +54,38 @@ REQUEST = {
     "behavior_change_record": None,
     "review_binding": BINDING,
 }
+# The enrolled review publisher of these tests (nobody is enrolled on main)
+# and the replacement digest its status names.
+PUBLISHER_ID = 424242
+PUBLISHER = "review-machine"
+STATUS_DESCRIPTION = review_status.REPLACEMENT_DESCRIPTION_PREFIX + "8" * 64
+STATUS_PATH = f"/repos/{REPOSITORY}/commits/{HEAD}/statuses?per_page=100&page=1"
+
+
+def trusted_status(**changes) -> dict:
+    """One commit status as the LIST endpoint returns it."""
+    return {
+        "context": gate.REVIEW_STATUS_CONTEXT,
+        "state": "success",
+        "description": STATUS_DESCRIPTION,
+        "creator": {"id": PUBLISHER_ID, "login": PUBLISHER, "type": "User"},
+        **changes,
+    }
+
+
+def admitted_status() -> dict:
+    return {
+        "creator_id": PUBLISHER_ID,
+        "creator_login": PUBLISHER,
+        "description": STATUS_DESCRIPTION,
+    }
 
 
 @pytest.fixture
 def lane_on(monkeypatch):
     monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
     monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    monkeypatch.setattr(gate, "TRUSTED_REVIEW_PUBLISHERS", {PUBLISHER_ID: PUBLISHER})
 
 
 def selector(**changes) -> run_binding.RunSelector:
@@ -129,6 +157,13 @@ class FakeGitHub:
         self.reviews: list[dict] = []
         self.reviews_after: list[dict] | None = None
         self.review_reads = 0
+        # The status list of the head; ``statuses_after`` from the second
+        # read on (a status added after the provisioner read the list).
+        self.statuses: object = [trusted_status()]
+        self.statuses_after: object = None
+        self.status_reads = 0
+        # The statuses of every other commit (the base, an earlier head).
+        self.other_commit_statuses: list[dict] = []
         self.paths: list[str] = []
 
     def __call__(self, path: str):
@@ -144,6 +179,18 @@ class FakeGitHub:
             if self.reviews_after is not None and self.review_reads > 1:
                 return copy.deepcopy(self.reviews_after)
             return copy.deepcopy(self.reviews)
+        if path.startswith(f"/repos/{REPOSITORY}/commits/"):
+            if path != STATUS_PATH:
+                # The statuses of another commit than the exact head.
+                return copy.deepcopy(self.other_commit_statuses)
+            self.status_reads += 1
+            if self.statuses_after is not None and self.status_reads > 1:
+                result = self.statuses_after
+            else:
+                result = self.statuses
+            if isinstance(result, Exception):
+                raise result
+            return copy.deepcopy(result)
         raise AssertionError(f"unexpected read {path}")
 
 
@@ -347,8 +394,11 @@ def test_the_run_binding_admits_one_candidate_of_one_run(lane_on):
             "triggering_actor_id": ACTOR_ID,
         },
         "record": record(),
+        "review_status": admitted_status(),
     }
     assert github.review_reads == 2
+    assert github.status_reads == 1
+    assert STATUS_PATH in github.paths
     assert run_binding.admission_problems(result) == []
 
 
@@ -429,6 +479,215 @@ def test_a_candidate_admission_refusal_refuses_the_run_binding(lane_on):
 def test_a_candidate_record_of_another_base_refuses(lane_on):
     with pytest.raises(pr_admission.AdmissionError, match="another base"):
         admitted(base_commit="f" * 40)
+
+
+# --- The trusted review status ------------------------------------------------
+
+
+def test_the_shipped_gate_enrols_nobody():
+    assert gate.TRUSTED_REVIEW_PUBLISHERS == {}
+
+
+def test_with_nobody_enrolled_a_perfect_status_refuses(lane_on, monkeypatch):
+    monkeypatch.setattr(gate, "TRUSTED_REVIEW_PUBLISHERS", {})
+    with pytest.raises(pr_admission.AdmissionError, match="no review status"):
+        admitted()
+
+
+def _full_page(entry: dict) -> list[dict]:
+    return [copy.deepcopy(entry) for _ in range(review_status.STATUSES_PER_PAGE)]
+
+
+@pytest.mark.parametrize(
+    "statuses, message",
+    [
+        ([], "no review status by an enrolled publisher"),
+        # Another account: no weight, whatever it says.
+        (
+            [trusted_status(creator={"id": 5, "login": "someone", "type": "User"})],
+            "no review status by an enrolled publisher",
+        ),
+        # The enrolled login on another account id, and the enrolled id
+        # under another login or as a bot: not the enrolled identity.
+        (
+            [trusted_status(creator={"id": 5, "login": PUBLISHER, "type": "User"})],
+            "no review status by an enrolled publisher",
+        ),
+        (
+            [
+                trusted_status(
+                    creator={"id": PUBLISHER_ID, "login": "renamed", "type": "User"}
+                )
+            ],
+            "no review status by an enrolled publisher",
+        ),
+        (
+            [
+                trusted_status(
+                    creator={"id": PUBLISHER_ID, "login": PUBLISHER, "type": "Bot"}
+                )
+            ],
+            "no review status by an enrolled publisher",
+        ),
+        # A deleted creator has no identity.
+        ([trusted_status(creator=None)], "no review status by an enrolled publisher"),
+        # The enrolled publisher, another context.
+        (
+            [trusted_status(context="axiom/other")],
+            "no review status by an enrolled publisher",
+        ),
+        ([trusted_status(), trusted_status()], "more than one review status"),
+        (
+            [trusted_status(), trusted_status(state="failure")],
+            "more than one review status",
+        ),
+        ([trusted_status(state="failure")], "not success"),
+        ([trusted_status(state="pending")], "not success"),
+        ([trusted_status(state="error")], "not success"),
+        # A new-module status, a description of another form, none.
+        (
+            [trusted_status(description="records-sha256:" + "8" * 64)],
+            "does not name a replacement review digest",
+        ),
+        (
+            [trusted_status(description=STATUS_DESCRIPTION + "0")],
+            "does not name a replacement review digest",
+        ),
+        (
+            [trusted_status(description=None)],
+            "does not name a replacement review digest",
+        ),
+        # Unreadable or incomplete lists.
+        (OSError("GitHub unreachable"), "not completely read"),
+        ({"message": "Not Found"}, "not completely read"),
+        ([trusted_status(), {"context": 1}], "not completely read"),
+        (
+            [trusted_status(creator={"id": "424242", "login": PUBLISHER})],
+            "not completely read",
+        ),
+    ],
+)
+def test_the_run_binding_refuses_without_exactly_one_trusted_success(
+    lane_on, statuses, message
+):
+    github = FakeGitHub()
+    github.statuses = statuses
+    with pytest.raises(pr_admission.AdmissionError, match=message):
+        admitted(github)
+
+
+def test_a_status_on_another_head_does_not_count(lane_on):
+    github = FakeGitHub()
+    github.statuses = []
+    github.other_commit_statuses = [trusted_status()]
+    with pytest.raises(pr_admission.AdmissionError, match="no review status"):
+        admitted(github)
+    assert github.paths.count(STATUS_PATH) == 1
+
+
+def test_a_list_longer_than_the_pages_read_refuses(lane_on, monkeypatch):
+    pages: list[str] = []
+
+    class Paged(FakeGitHub):
+        def __call__(self, path):
+            if path.startswith(f"/repos/{REPOSITORY}/commits/{HEAD}/statuses"):
+                pages.append(path)
+                return _full_page(
+                    trusted_status(creator={"id": 5, "login": "x", "type": "User"})
+                )
+            return super().__call__(path)
+
+    with pytest.raises(pr_admission.AdmissionError, match="not completely read"):
+        admitted(Paged())
+    assert len(pages) == review_status.MAX_STATUS_PAGES
+
+
+def test_statuses_of_other_accounts_beside_the_trusted_one_carry_no_weight(lane_on):
+    github = FakeGitHub()
+    stranger = {"id": 5, "login": "someone", "type": "User"}
+    github.statuses = [
+        trusted_status(state="failure", creator=stranger),
+        trusted_status(description="records-sha256:" + "0" * 64, creator=stranger),
+        trusted_status(),
+    ]
+    assert admitted(github)["review_status"] == admitted_status()
+
+
+@pytest.mark.parametrize(
+    "later, message",
+    [
+        # A second trusted status added after the provisioner read the list.
+        (
+            [
+                trusted_status(),
+                trusted_status(description=STATUS_DESCRIPTION[:-1] + "9"),
+            ],
+            "more than one review status",
+        ),
+        ([trusted_status(), trusted_status(state="failure")], "more than one"),
+        # A list that now names another digest (GitHub edits no status; a
+        # reader that sees one is refused all the same).
+        (
+            [trusted_status(description=STATUS_DESCRIPTION[:-1] + "9")],
+            "differs from the provisioned admission",
+        ),
+        ([], "no review status"),
+        (OSError("GitHub unreachable"), "not completely read"),
+    ],
+)
+def test_a_status_that_changed_after_provisioning_refuses_the_recheck(
+    lane_on, later, message
+):
+    """The writer rechecks the run (``revalidate_replacement_run``) right
+    before it signs, and the publication recheck after it: both read the
+    status list again."""
+    github = FakeGitHub()
+    result = admitted(github)
+    github.statuses_after = later
+    with pytest.raises(pr_admission.AdmissionError, match=message):
+        run_binding.revalidate_replacement_run(result, fetch=github)
+    assert github.status_reads == 2
+
+
+def test_the_recheck_reads_the_status_of_the_admitted_head(lane_on):
+    github = FakeGitHub()
+    result = admitted(github)
+    assert run_binding.revalidate_replacement_run(result, fetch=github) == result
+    assert github.paths.count(STATUS_PATH) == 2
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        {},
+        {**admitted_status(), "state": "success"},
+        {**admitted_status(), "creator_id": str(PUBLISHER_ID)},
+        {**admitted_status(), "description": "records-sha256:" + "8" * 64},
+        {**admitted_status(), "description": STATUS_DESCRIPTION.upper()},
+    ],
+)
+def test_a_run_admission_without_a_well_formed_status_is_refused(lane_on, status):
+    result = admitted()
+    if status is None:
+        del result["review_status"]
+    else:
+        result["review_status"] = status
+    assert run_binding.admission_problems(result)
+    with pytest.raises(pr_admission.AdmissionError):
+        run_binding.revalidate_replacement_run(result, fetch=FakeGitHub())
+
+
+def test_the_status_reads_are_in_the_read_budget():
+    assert run_binding.STATUS_READS == 1
+    assert run_binding.reads_after_preflight() == (
+        (4 + run_binding.CANDIDATE_READS + 1)
+        + 2 * run_binding.CANDIDATE_REREADS
+        + (4 + 1)
+        + (4 + 1)
+        + 1
+    )
+    assert run_binding.reads_after_preflight() == 39
 
 
 # --- The attestation members --------------------------------------------------
