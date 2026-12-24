@@ -16,7 +16,9 @@ candidate only, so :func:`quoted_pages` reads from the candidate which other
 units its proof atoms and interpretation texts quote, and shows those. A page
 that a review needs and cannot show raises :class:`ContextCitationError`; it is
 never left out in silence. The same holds for a quote under a path that contains
-the unit, when the quote is in no text that the reviewer gets.
+the unit, when the quote is in no text that the reviewer gets. Each text is
+searched alone, so a quote that runs from the lead text of an ancestor into the
+unit is refused, although the reviewer sees both parts.
 
 **What the encode records.** ``context-manifest.json`` names each page with its
 corpus row and the digest of its text (:func:`manifest_payload`), and the signed
@@ -26,9 +28,11 @@ the encode compares the record with the text of the release again
 
 **When a number from a page counts.** The encode's number check reads the unit
 text. A number that only a page states counts when a proof atom at that number's
-own path gives verified text of a given page (or, without an excerpt, cites it):
-``ValidatorPipeline._given_page_source_texts``. All other numbers are refused as
-not grounded.
+own path gives verified text of a given page
+(``ValidatorPipeline._given_page_source_texts``). An atom that cites the page
+without an excerpt counts too, for each number of the page, but only when no atom
+at that path has an excerpt or a table cell. All other numbers are refused as not
+grounded.
 
 What is NOT checked:
 
@@ -256,8 +260,8 @@ def _require_shown_quotes(
 ) -> None:
     """Refuse a quote under one of ``paths`` that no ``shown`` text has.
 
-    A citation of such a path without a quote is refused too: nobody can see
-    which part of that text it means.
+    A quote is an excerpt or a table cell. A citation of such a path without one
+    is refused too: nobody can see which part of that text it means.
     """
 
     for path, quote in proof_source_quotes(rulespec):

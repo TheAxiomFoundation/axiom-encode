@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 from axiom_encode import cli
 from axiom_encode.harness import context_citations as cc
@@ -47,6 +48,8 @@ UNIT = f"{UNIT_PAGE}/block-2"
 UNIT_TEXT = "Gross income does not exceed 200% of the poverty level."
 OLD = "us-az/manual/des/faa6/old-standard/block-1"
 OLD_TEXT = "Effective 10/01/2025 the limit is 185% of the poverty level."
+TENTH = f"{OLD}0"
+TENTH_TEXT = "The limit of the tenth block is 165% of the poverty level."
 NEW = "us-az/manual/des/faa6/new-standard/block-1"
 NEW_TEXT = "Effective 03/01/2026 the limit is 200% of the poverty level."
 EMPTY = "us-az/manual/des/faa6/empty/block-1"
@@ -63,6 +66,7 @@ def _release(root: Path, old_text: str = OLD_TEXT):
         {"citation_path": f"{UNIT_PAGE}/block-1", "body": "For all units."},
         {"citation_path": UNIT, "body": UNIT_TEXT},
         {"citation_path": OLD, "body": old_text, "heading": "Old standard"},
+        {"citation_path": TENTH, "body": TENTH_TEXT},
         {"citation_path": NEW, "body": NEW_TEXT},
         {"citation_path": EMPTY, "body": "", "heading": "No text"},
         {"citation_path": LONG, "body": "a" * sc.PAGE_BLOCK_TEXT_LIMIT},
@@ -403,6 +407,9 @@ def _ungrounded(issues):
         # The page states the number and is quoted, but the encode did not get it.
         ("1.85", [(OLD, OLD_TEXT)], [NEW], False),
         ("1.85", [(OLD, OLD_TEXT)], [], False),
+        # block-10 is no part of block-1.
+        ("1.65", [(TENTH, TENTH_TEXT)], [TENTH], True),
+        ("1.65", [(TENTH, TENTH_TEXT)], [OLD], False),
         # A number that no text states.
         ("1.95", [(OLD, OLD_TEXT)], [OLD], False),
     ],
@@ -560,6 +567,63 @@ def test_a_quote_of_the_text_that_contains_the_unit_must_be_shown(
         return
     with pytest.raises(cc.ContextCitationError, match="does not get the text"):
         review()
+
+
+SECTION_AROUND = sc.SurroundingContext(
+    ancestors=(sc.AncestorText(SECTION, ("Lead text.", "Closing text.")),)
+)
+
+
+@pytest.mark.parametrize(
+    ("unit", "container", "quote", "shown"),
+    [
+        # The own text of an ancestor, and another block of the page.
+        (f"{SECTION}/a", SECTION, "Closing text.", True),
+        (UNIT, UNIT_PAGE, "For all units.", True),
+        (f"{SECTION}/a", SECTION, "The second case is 20 dollars.", False),
+        (UNIT, UNIT_PAGE, OLD_TEXT, False),
+        # A known limit: each text is searched alone.
+        (f"{SECTION}/a", SECTION, "Lead text. (a) The first case", False),
+    ],
+)
+def test_the_text_around_the_unit_counts_as_shown(
+    tmp_path, unit, container, quote, shown
+):
+    release = _release(tmp_path)
+    context = SECTION_AROUND
+    if unit == UNIT:
+        context = sc.surrounding_context(UNIT, release)
+    rulespec = _module((container, quote))
+    if shown:
+        assert cc.quoted_pages(rulespec, unit, context, release) == ()
+        return
+    with pytest.raises(cc.ContextCitationError, match="does not get the text"):
+        cc.quoted_pages(rulespec, unit, context, release)
+
+
+HIDDEN = "The second case is 20 dollars."
+
+
+@pytest.mark.parametrize("place", ["interpretation", "table cell", "number cell"])
+def test_each_evidence_text_of_a_container_is_read(tmp_path, place):
+    release = _release(tmp_path)
+    visible = "The first case is 10 dollars."
+
+    def review(text, number):
+        module = yaml.safe_load(_module((SECTION, visible)))
+        source = module["rules"][0]["metadata"]["proof"]["atoms"][0]["source"]
+        if place == "interpretation":
+            entry = {"corpus_citation_path": SECTION, "excerpt": text}
+            module["module"]["interpretations"] = [{"texts": [entry]}]
+        else:
+            source["table"] = {"row": text if place == "table cell" else number}
+        return cc.quoted_pages(
+            yaml.safe_dump(module), f"{SECTION}/a", sc.SurroundingContext(), release
+        )
+
+    assert review(visible, 10) == ()
+    with pytest.raises(cc.ContextCitationError, match="does not get the text"):
+        review(HIDDEN, 20)
 
 
 def test_the_limit_of_a_later_review_counts_the_given_pages_too(tmp_path):

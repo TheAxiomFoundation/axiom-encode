@@ -203,11 +203,11 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
 
 
 def proof_source_quotes(content: str) -> tuple[tuple[str, str], ...]:
-    """``(citation path, text)`` for each cited source of the module.
+    """``(citation path, text)`` for each text of each cited source of the module.
 
     It reads the same proof atoms and interpretation texts as
-    :func:`proof_source_citation_paths`. The text of a citation without one is
-    empty.
+    :func:`proof_source_citation_paths`. A text is an excerpt, a quote or a
+    ``table`` cell. A citation without one has an empty text.
     """
 
     try:
@@ -234,8 +234,23 @@ def proof_source_quotes(content: str) -> tuple[tuple[str, str], ...]:
         (str(source.get("corpus_citation_path") or "").strip(), text)
         for source in sources
         if isinstance(source, dict)
-        for _field, text in proof_source_evidence_texts(source) or (("", ""),)
+        for text in (
+            *(text for _field, text in proof_source_evidence_texts(source)),
+            *_table_cell_texts(source.get("table")),
+        )
+        or ("",)
     )
+
+
+def _table_cell_texts(table: object) -> list[str]:
+    """The cells that numeric grounding reads as evidence."""
+
+    return [
+        text
+        for cell in (table.values() if isinstance(table, dict) else ())
+        if isinstance(cell, (str, int, float)) and not isinstance(cell, bool)
+        if (text := str(cell).strip())
+    ]
 
 
 def interpretation_source_citation_paths(payload: dict[str, Any]) -> tuple[str, ...]:
