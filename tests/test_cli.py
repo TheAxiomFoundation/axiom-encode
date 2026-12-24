@@ -57394,7 +57394,7 @@ rules: []
 
         badge = json.loads(capsys.readouterr().out)
         assert badge["schemaVersion"] == 1
-        assert badge["label"] == "encoder-generated"
+        assert badge["label"] == "signed provenance"
         assert badge["message"].startswith("100.0%")
         assert badge["color"] == "brightgreen"
 

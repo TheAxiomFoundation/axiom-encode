@@ -1,0 +1,1 @@
+`manifest-census` now says what it counts. It splits the files with a verified owner manifest into model runs, reviewed promotions, reviewed repairs and legacy migrations, prints the model-run share on its own line, and credits a file to the manifest that holds the hash of its current bytes. The badge label is now `signed provenance`.
