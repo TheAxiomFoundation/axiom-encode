@@ -130,7 +130,7 @@ from axiom_encode.harness.reviewed_alternative_lists import scanned_source_text
 SCAFFOLD_START = date(1, 1, 1)
 # The dates that earlier encodes wrote when they had none. A replacement never
 # carries one of them (:func:`replacement_carry_refusal`).
-DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(2024, 1, 1)})
+DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(1990, 1, 1), date(2024, 1, 1)})
 # No signed manifest labels one of these dates ``carried`` or ``page_line``.
 NEVER_CARRIED_STARTS = DEFAULT_STARTS | {SCAFFOLD_START}
 MANUAL_DOCUMENT_CLASS = "manual"
@@ -2332,7 +2332,8 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
         "context only the scaffold is refused (in a reviewed replacement also "
-        "a start without a basis that is `1974-01-01` or `2024-01-01`, or that "
+        "a start without a basis that is `1974-01-01`, `1990-01-01` or "
+        "`2024-01-01`, or that "
         "a module on the list below already had), because an authenticated "
         "commencement date can date the text. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
@@ -2341,7 +2342,8 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "share a label. A reviewed replacement may keep the replaced module's "
         "start of the one rule with the same name, at the same version and "
         "start key, only while the source states no date, the unit is no "
-        "manual unit, the date is not `1974-01-01` or `2024-01-01` (which "
+        "manual unit, the date is not `1974-01-01`, `1990-01-01` or "
+        "`2024-01-01` (which "
         "earlier encodes wrote by default), the module is not on the list of "
         "modules known to have an unsupported start and the signed manifest "
         "labels the start `carried`. For this the reader also sees year ranges, "
@@ -2552,6 +2554,16 @@ def _version_start(version: Mapping[str, Any]) -> date | str | None:
     return repr(raw) if not isinstance(raw, str) else raw
 
 
+def _version_end(version: Mapping[str, Any]) -> date | str | None:
+    """The end of one version, read as :func:`_version_start` reads the start.
+
+    ``to`` is the serde alias of ``effective_to`` at the CI engine pin; the
+    compiler refuses a version with both.
+    """
+
+    return _version_start({"from": version.get("effective_to", version.get("to"))})
+
+
 @dataclass(frozen=True)
 class _StatedStart:
     """One stated start of an effective version, and where it stands."""
@@ -2560,6 +2572,7 @@ class _StatedStart:
     rule_index: int
     field: str
     start: date | str
+    end: date | str | None = None
 
     @property
     def rule_name(self) -> str:
@@ -2611,7 +2624,9 @@ def _stated_starts(payload: Mapping[str, Any]) -> Iterator[_StatedStart]:
         for version, field in selected:
             start = _version_start(version)
             if start is not None:
-                yield _StatedStart(rule, rule_index, field, start)
+                yield _StatedStart(
+                    rule, rule_index, field, start, _version_end(version)
+                )
 
 
 def _version_starts(
@@ -2858,6 +2873,40 @@ def _starts_of(content: str, rule_name: str | None = None) -> set[date]:
     }
 
 
+def _dropped_period(replaced: str, new: str, rule_name: str) -> str | None:
+    """What the new module drops of the rule's old periods; ``None`` for nothing.
+
+    Without an old start or an old end, the content of one version would cover
+    the period of another, or a time after the old rule ended. A start that is
+    no readable date counts too, as its text. A new end counts as a dropped
+    period as well: the engine takes the latest start among the versions that
+    apply, so an open earlier version applies again when a later one ends.
+    """
+
+    def periods(content: str) -> list[_StatedStart]:
+        return [
+            stated
+            for stated in _stated_starts(_engine_start_payload(content))
+            if stated.rule_name == rule_name
+        ]
+
+    old, now = periods(replaced), periods(new)
+    starts = {stated.start for stated in now}
+    for stated in sorted(old, key=lambda item: str(item.start)):
+        if stated.start not in starts:
+            return (
+                f"has another start of `{rule_name}` (`{stated.start}`) that the "
+                "new module does not write"
+            )
+    for stated in old:
+        if (stated.start, stated.end) not in {(item.start, item.end) for item in now}:
+            return (
+                f"has the end `{stated.end}` for the version of `{rule_name}` from "
+                f"`{stated.start}`, and the new module has another end"
+            )
+    return None
+
+
 def replacement_carry_refusal(
     evidence: StartDateEvidence,
     *,
@@ -2876,7 +2925,10 @@ def replacement_carry_refusal(
     not read), no amendment document dates the unit, and no start-date proof
     text of the rule prints a date, and (3) the replaced module writes the
     same date for the one rule with the same name, at the same version and
-    start key. A changed name, a moved date and a repeated name carry nothing.
+    start key. A changed name, a moved date and a repeated name carry nothing,
+    and no start of a rule is carried when the new module drops another start or
+    an end date of that rule (:func:`_dropped_period`): today's content would
+    cover the dropped version, or a time after the old rule ended.
     Neither does a default date of earlier encodes (:data:`DEFAULT_STARTS`), in
     any module, nor the capture date of the release
     (:attr:`StartDateEvidence.snapshot_dates`; a silent source gives it the
@@ -2973,6 +3025,12 @@ def replacement_carry_refusal(
                     f"the reviewed date reading says that `{text[slice(*place)]}` is "
                     f"no start of `{rule_name}`, but the rule has the start `{stated}`"
                 )
+    dropped = _dropped_period(replaced.content, raw_content, rule_name)
+    if dropped is not None:
+        return (
+            f"the replaced module {dropped}, so this start would give one "
+            "version's content to a period that is not its own"
+        )
     return None
 
 

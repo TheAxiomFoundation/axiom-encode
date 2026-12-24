@@ -682,7 +682,7 @@ ENTRY = {
 def test_the_manifest_reader_admits_the_basis_except_for_a_default_date():
     for replacement in (False, True):
         assert sbm.shape_problems([ENTRY], replacement=replacement) == []
-        for default in ("0001-01-01", "1974-01-01", "2024-01-01"):
+        for default in ("0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"):
             entry = {**ENTRY, "effective_from": default}
             assert sbm.shape_problems([entry], replacement=replacement) == [
                 f"start_basis[0]: the start {default} is never `page_line`"

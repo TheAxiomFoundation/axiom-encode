@@ -73,7 +73,7 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "(`printed`, `heading`, `metadata`, `page_line` or `snapshot`; "
         "`carried` only in the manifest of a reviewed replacement; neither "
         "`page_line` nor `carried` for `0001-01-01`, "
-        "`1974-01-01` or `2024-01-01`), one per stated "
+        "`1974-01-01`, `1990-01-01` or `2024-01-01`), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(

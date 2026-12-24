@@ -2074,10 +2074,11 @@ def test_the_carried_basis_is_named_only_where_the_source_gives_none():
     [
         # Another rule name.
         (PREDECESSOR.replace("exemption_applies", "exemption_holds"), ["2025-10-01"]),
-        # The date moved by one day.
+        # The date moved by one day: the other version of the rule is refused
+        # too, because the old start is gone.
         (
             PREDECESSOR.replace("from: 2025-07-04", "from: 2025-07-05"),
-            ["2025-07-05"],
+            ["2025-07-05", "2025-10-01"],
         ),
         # The start of one rule on another rule.
         (
@@ -2094,6 +2095,81 @@ def test_the_carried_basis_is_named_only_where_the_source_gives_none():
 def test_a_replacement_carries_no_other_start(candidate, refused):
     assert candidate != PREDECESSOR
     assert _refused(_replacement_issues(candidate)) == refused
+
+
+_FIRST_VERSION = """      - effective_from: 2025-07-04
+        formula: is_able_bodied
+"""
+_SECOND_VERSION = """      - effective_from: 2025-10-01
+        formula: is_able_bodied and not exempt
+"""
+
+
+def test_a_dropped_version_bars_the_carry_of_the_others():
+    """One version from the first start would give today's content to the period
+    of the old first version."""
+    assert _FIRST_VERSION + _SECOND_VERSION in PREDECESSOR
+    one = PREDECESSOR.replace(_FIRST_VERSION, "").replace("2025-10-01", "2025-07-04", 1)
+    assert "2025-07-04" in _refused(_replacement_issues(one))
+    # A new version after the old ones drops nothing.
+    added = PREDECESSOR.replace(
+        _SECOND_VERSION,
+        _SECOND_VERSION
+        + f"      - effective_from: {FLOOR.isoformat()}\n        formula: exempt\n",
+    )
+    assert _replacement_issues(added) == []
+
+
+def test_the_refusal_names_the_dropped_start():
+    refusal = sde.replacement_carry_refusal(
+        evidence(
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
+        ),
+        source_text=SILENT,
+        raw_content=PREDECESSOR.replace(_SECOND_VERSION, ""),
+        rule_name="work_requirement_applies",
+        field="versions[0].effective_from",
+        start=date(2025, 7, 4),
+    )
+    assert "another start of `work_requirement_applies` (`2025-10-01`)" in str(refusal)
+
+
+def _with_end(text, line):
+    return text.replace("from: 2025-07-04\n", f"from: 2025-07-04\n        {line}\n", 1)
+
+
+@pytest.mark.parametrize("key", ["effective_to", "to"])
+def test_a_dropped_or_moved_end_bars_the_carry(key):
+    """Without the old end, today's content covers a time after the rule ended."""
+    old = _with_end(PREDECESSOR, f"{key}: 2025-08-31")
+    both = ["2025-07-04", "2025-10-01"]
+    assert _refused(_replacement_issues(PREDECESSOR, old)) == both
+    for line in ("effective_to: 2025-09-30", "effective_to: 2025-08-01"):
+        assert _refused(_replacement_issues(_with_end(PREDECESSOR, line), old)) == both
+    # The same end carries, in either spelling.
+    for line in ("effective_to: 2025-08-31", "to: '2025-08-31'"):
+        assert _replacement_issues(_with_end(PREDECESSOR, line), old) == []
+    # A new end is refused as well: when the later version ends, the open earlier
+    # one applies again.
+    assert _refused(_replacement_issues(old, PREDECESSOR)) == both
+    ended = PREDECESSOR.replace(
+        _SECOND_VERSION, _SECOND_VERSION + "        effective_to: 2025-10-01\n"
+    )
+    assert _refused(_replacement_issues(ended, PREDECESSOR)) == both
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "effective_from: April 2015",
+        "effective_from: 2015-04-01\n        from: 2015-04-01",
+    ],
+)
+def test_an_old_start_that_is_no_date_bars_the_carry_of_the_others(start):
+    old = PREDECESSOR.replace("effective_from: 2025-07-04", start, 1)
+    assert old != PREDECESSOR
+    assert "2025-10-01" in _refused(_replacement_issues(PREDECESSOR, old))
 
 
 def test_a_replaced_module_with_a_repeated_name_carries_nothing():
@@ -2301,7 +2377,7 @@ def test_the_reader_admits_a_carried_start_only_beside_a_receipt(
 
     assert (issues() == []) is receipt_on
     assert basis_is_refused() is not receipt_on
-    for start in ("0001-01-01", "1974-01-01", "2024-01-01"):
+    for start in ("0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"):
         payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried", effective_from=start)]
         assert issues()
         assert any("never `carried`" in str(issue) for issue in issues()) is receipt_on

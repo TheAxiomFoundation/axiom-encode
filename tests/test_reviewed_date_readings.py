@@ -390,7 +390,7 @@ def test_a_module_with_an_older_capture_date_is_on_the_list(monkeypatch, path):
 
 
 @pytest.mark.parametrize("path", ["us/statutes/42/1397jj/c/1.yaml", PATH])
-@pytest.mark.parametrize("start", ["1974-01-01", "2024-01-01"])
+@pytest.mark.parametrize("start", ["1974-01-01", "1990-01-01", "2024-01-01"])
 def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, path):
     # 42 USC 1397jj(c)(1) is a law of 1997 that landed with 1974-01-01. It is
     # not on the list of modules, so the date itself must be refused.
@@ -408,7 +408,9 @@ def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, 
     assert_default()
 
 
-@pytest.mark.parametrize("start", ["0001-01-01", "1974-01-01", "2024-01-01"])
+@pytest.mark.parametrize(
+    "start", ["0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"]
+)
 def test_a_default_date_is_refused_beside_an_amendment_document(start):
     # The rule leaves such a unit alone, so no label would show the old start.
     path = "us/statutes/42/1397jj/c/1.yaml"
@@ -445,7 +447,7 @@ def test_a_listed_module_keeps_no_start_beside_an_amendment_document():
     assert refusals("2009-04-01") == []
 
 
-@pytest.mark.parametrize("start", ["1974-01-01", "2024-01-01", START])
+@pytest.mark.parametrize("start", ["1974-01-01", "1990-01-01", "2024-01-01", START])
 def test_the_writer_stops_at_a_default_date_beside_an_amendment_document(
     tmp_path, monkeypatch, start
 ):

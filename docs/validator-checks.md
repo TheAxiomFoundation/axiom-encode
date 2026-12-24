@@ -593,7 +593,7 @@ hold:
   Act, a tax that is due each October) refuses nothing in the other blocks.
 - The effective date is not after `source_as_of`. The rule uses no clock: a later
   date is a future start for the captured text.
-- The date is not `0001-01-01`, `1974-01-01` or `2024-01-01`.
+- The date is not `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`.
 - The unit's own text prints no date and no words that date a start (the wide
   reader `carry_date_spans`), and no heading on its row dates it. A date of the
   block goes first. The last block prints the line itself, so there the date is
@@ -689,18 +689,28 @@ no start (`replacement_carry_refusal`). All of these hold:
 - Both modules write the date once, for the one rule with the same name, at
   the same version and the same start key. A changed name, a moved date, a
   rule without a name and a file with a repeated name carry nothing.
+- The new module writes every start that the replaced module has for this rule,
+  and leaves the end date (`effective_to`) of each version as it is, absent
+  or not: when a later version ends, an open earlier one applies again. A rule with
+  versions from 2008 and 2015 that becomes one version from 2008 would give
+  today's content to the years before 2015. An old start that is no readable
+  date counts too. The cost: a wrong old start or two equal old versions cannot
+  be corrected while the other starts of that rule are carried. The check
+  compares dates, not content: a replacement that writes today's formula at
+  every old start passes, and the reviewer must read each version.
 - The date is a real date, never the `0001-01-01` scaffold.
-- The date is not `1974-01-01` or `2024-01-01`. Earlier encodes wrote these two
-  dates by default, so no module carries them, with or without a reading
+- The date is not `1974-01-01`, `1990-01-01` or `2024-01-01`. Earlier encodes wrote these
+  dates by default (894 rule versions of 26 USC on main start on `1990-01-01`), so no module carries them, with or without a reading
   record. The cost: a module whose real start is one of these dates needs
   another basis (a printed date, the heading or the metadata).
-  `manifest:start-basis/shape` refuses the label `carried` on these three dates
+  `manifest:start-basis/shape` refuses the label `carried` on these dates and the scaffold
   too.
 - The date is not a capture date of the release (`source_as_of`, or the first of
   the month after it), with or without a reading record: only the `snapshot`
   basis supports it. The check does not know the capture date of an older
-  release. The statute modules on main that keep one are in
-  `doubtful_starts.json`.
+  release. Three statute modules on main with such a date were found so far and
+  are in `doubtful_starts.json`. A start on the first of January can be a tax
+  year or a capture date, and the module does not say which.
 - The unit is not a manual unit. A later `validate
   --require-complete-source-unit` has no attestation and no replaced module, and
   it refuses a start without support in a manual unit that prints no date
@@ -735,9 +745,10 @@ an amendment document or a proof text.
 
 A unit with amendment or commencement documents is out of the start-basis rule,
 and its manifest has no label. A replacement of such a unit is still refused a
-start without a basis of its own that is `0001-01-01`, `1974-01-01` or
-`2024-01-01`, or that a listed module already had. A real commencement on one of
-these dates that only the document prints is refused too.
+start without a basis of its own that is `0001-01-01`, `1974-01-01`,
+`1990-01-01` or `2024-01-01`, or that a listed module already had. A real commencement on one of
+these dates that only the document prints is refused too. Nothing compares the
+old and the new periods of such a unit.
 
 The signed manifest labels the start `carried`, and `manifest:start-basis/shape`
 admits that basis only in a manifest with a reviewed-replacement receipt. The
