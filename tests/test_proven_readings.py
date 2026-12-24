@@ -168,6 +168,155 @@ def test_a_module_that_names_the_rate_passes_as_before():
     assert issues(H3, ADJUSTED, *adjusted("named rate")) == ()
 
 
+# The words of 1(h)(3) that each rule of `apart` quotes.
+NET = SUM[: SUM.index(" (i)")]
+BOTH = SUM[SUM.index("the sum of") : SUM.index(", plus")]
+RESULT = (ADJUSTED[: ADJUSTED.index("\n")], "(B) qualified dividend income")
+WHOLE, ONLY_ITEMS, BOTH_ITEMS = ("", "(b)"), ("(a)", "(b)"), ("(a)(i)", "(a)(ii)")
+
+
+def apart(change="", result=WHOLE, sum_cites=BOTH_ITEMS):
+    """1(h)(3) with the sum of the two gains in a rule of its own.
+
+    Each rule quotes only its own words, so just that sum quotes the class.
+    """
+    floor = "if reduced_gain < 0: 0 else: reduced_gain"
+    less, reduced = {
+        "": ("special_gains", floor),
+        "unread": ("unrecaptured_gain", floor),
+        "read in a comment": ("unrecaptured_gain", f"{floor} # not special_gains"),
+        "read for the floor only": (
+            "unrecaptured_gain",
+            "if special_gains > net_gain: 0 else: reduced_gain",
+        ),
+        "read by nothing, gain used": (GAIN, floor),
+    }[change]
+    rules = [
+        rule(
+            H3, "special_gains", f"unrecaptured_gain + {GAIN}", BOTH, places=sum_cites
+        ),
+        rule(H3, "reduced_gain", f"net_gain - {less}", NET, places=["(a)"]),
+        rule(H3, "gain_not_below_zero", reduced, NET, places=["(a)"]),
+        rule(
+            H3,
+            "adjusted_net_capital_gain",
+            "gain_not_below_zero + qualified_dividends",
+            *RESULT,
+            places=result,
+        ),
+    ]
+    cases = []
+    # Two cases that differ in the class only, then the difference at zero.
+    for zero, amount in ((False, 30), (False, 10), (True, 30)):
+        given = {"unrecaptured_gain": 20, GAIN: amount, "qualified_dividends": 5}
+        taken = given | {"special_gains": 20 + amount}
+        net = taken[less] if zero else 100
+        left = net - taken[less]
+        results = dict(
+            special_gains=20 + amount,
+            reduced_gain=left,
+            gain_not_below_zero=left,
+            adjusted_net_capital_gain=left + 5,
+        )
+        cases.append((2024, given | dict(net_gain=net), results))
+    return rules, cases
+
+
+# What the result and the sum cite: a sum that nothing reads can cite the unit too.
+CITES = [
+    (WHOLE, BOTH_ITEMS),
+    (WHOLE, ("", *BOTH_ITEMS)),
+    (ONLY_ITEMS, ("", *BOTH_ITEMS)),
+]
+
+
+@pytest.mark.parametrize("result,sum_cites", CITES)
+def test_a_rule_for_the_sum_that_the_result_uses(result, sum_cites):
+    assert issues(H3, ADJUSTED, *apart("", result, sum_cites)) == ()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "unread",
+        "read in a comment",
+        "read for the floor only",
+        "read by nothing, gain used",
+    ],
+)
+@pytest.mark.parametrize("result,sum_cites", CITES)
+def test_a_right_sum_that_the_result_does_not_use_keeps_the_demand(
+    change, result, sum_cites
+):
+    found = issues(H3, ADJUSTED, *apart(change, result, sum_cites))
+    assert [i for i in found if "value 0.28 has no named scalar" in i]
+
+
+def test_a_module_without_an_amount_keeps_the_demand():
+    rules = [rule(H3, "applies", f"{GAIN} > 0", ADJUSTED, dtype="Judgment")]
+    cases = [
+        (2024, {GAIN: amount}, {"applies": holds})
+        for amount, holds in ((30, "holds"), (0, "not_holds"))
+    ]
+    found = issues(H3, ADJUSTED, rules, cases)
+    assert [i for i in found if "value 0.28 has no named scalar" in i]
+
+
+@pytest.mark.parametrize("quote,demanded", [(NET, False), (SUM, True)])
+def test_every_amount_that_quotes_the_words_is_asked(quote, demanded):
+    rules, cases = apart()
+    # The result moves with the class. This amount, which it reads too, doesn't.
+    rules.append(
+        rule(H3, "most", "net_gain - unrecaptured_gain", quote, places=["(a)"])
+    )
+    formula = "min(most, gain_not_below_zero) + qualified_dividends"
+    rules[3]["versions"][0]["formula"] = formula
+    for _year, given, results in cases:
+        results["most"] = given["net_gain"] - given["unrecaptured_gain"]
+    found = [i for i in issues(H3, ADJUSTED, rules, cases) if "value 0.28 has" in i]
+    assert bool(found) is demanded
+
+
+def test_a_yes_or_no_rule_is_no_result():
+    rules, cases = apart()
+    rules.append(rule(H3, "applies", "net_gain > 0", RESULT[0], dtype="Judgment"))
+    for _year, _given, results in cases:
+        results["applies"] = "holds"
+    assert issues(H3, ADJUSTED, rules, cases) == ()
+
+
+@pytest.mark.parametrize("change", ["omitted", "yes or no"])
+def test_amounts_that_stop_quoting_before_the_class_keep_the_demand(change):
+    rules, cases = adjusted(change)
+    for amount in rules[:3]:
+        (atom,) = amount["metadata"]["proof"]["atoms"]
+        atom["source"]["excerpt"] = SUM[: SUM.index(", and (ii)")]
+    found = issues(H3, ADJUSTED, rules, cases)
+    assert [i for i in found if "value 0.28 has no named scalar" in i]
+
+
+@pytest.mark.parametrize(
+    "change", ["", "another unit", "not its formula", "another place", "yes or no"]
+)
+def test_which_rules_quote_the_words(change):
+    text = f"{ADJUSTED}\n\nThe end."
+    amount = rule(H3, "amount", GAIN, "(ii) 28-percent rate gain")
+    (atom,) = amount["metadata"]["proof"]["atoms"]
+    if change == "another unit":
+        atom["source"]["corpus_citation_path"] = H4
+    if change == "not its formula":
+        atom["path"] = "versions[0].effective_from"
+    if change == "another place":
+        atom["source"]["excerpt"] = "The end."
+    if change == "yes or no":
+        amount["dtype"] = "Judgment"
+    rules = {"amount": amount, "result": rule(H3, "result", "amount")}
+    (row,) = proven_readings.rows(H3, text)
+    asked = proven_readings.groups(row, text, rules)
+    one = {"amount"}
+    assert asked == ([(set(), "result")] if change else [(one, "result"), (one, None)])
+
+
 def definition(name="twenty_eight_percent_rate_gain", amounts=(70, 90)):
     over = "collectibles_loss + short_term_loss + carried_loss"
     rules = [
@@ -195,6 +344,28 @@ def test_the_definition_names_its_own_result():
 )
 def test_a_definition_without_its_name_or_a_changed_result(change):
     assert [i for i in issues(H4, CLASS, *definition(**change)) if "0.28" in i]
+
+
+@pytest.mark.parametrize(
+    "formula,demanded",
+    [
+        ("twenty_eight_percent_rate_gain", False),
+        ("collectibles_gain", True),
+        ("if twenty_eight_percent_rate_gain > 0: 1 else: 0", True),
+    ],
+)
+def test_the_result_of_the_definition_uses_its_rule(formula, demanded):
+    rules, cases = definition()
+    rules[0]["source"] += "(A)"
+    rules.append(rule(H4, "special_gain", formula, CLASS.split("\n")[0]))
+    for _year, given, results in cases:
+        (gain,) = results.values()
+        results["special_gain"] = {
+            "collectibles_gain": given["collectibles_gain"],
+            "twenty_eight_percent_rate_gain": gain,
+        }.get(formula, 1)
+    found = [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
+    assert bool(found) is demanded
 
 
 @pytest.mark.parametrize(

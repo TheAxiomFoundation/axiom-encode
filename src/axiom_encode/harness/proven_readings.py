@@ -45,6 +45,12 @@ _MOST_PLACES = 20
 _DEFINES = re.compile(r"[\"”’']{1,2}\s{1,8}means\b", re.I)
 
 
+def _is_amount(rule):
+    from . import source_completeness as sc
+
+    return str(rule.get("dtype")).lower() not in sc._BOOLEAN_INPUT_DTYPES
+
+
 def _quoting(row, text, rules):
     """The amounts whose formula proof quotes the row's words at their place."""
     from . import source_completeness as sc
@@ -54,7 +60,7 @@ def _quoting(row, text, rules):
     return {
         name
         for name, rule in rules.items()
-        if str(rule.get("dtype")).lower() not in sc._BOOLEAN_INPUT_DTYPES
+        if _is_amount(rule)
         and any(
             cited.strip("/").casefold() == row["citation_path"].strip("/").casefold()
             and sc._formula_proof_version_index(path) is not None
@@ -69,30 +75,30 @@ def _quoting(row, text, rules):
     }
 
 
-def _reads(name, rules):
-    """Every rule that this one reads, also through other rules."""
+def _results(rules):
+    """The amounts that no other amount reads. What a rule cites isn't asked."""
     from . import source_completeness as sc
 
-    seen, pending = set(), [name]
-    while pending:
-        text = str(rules[pending.pop()].get("versions"))
-        found = (set(sc._FORMULA_IDENTIFIER.findall(text)) & rules.keys()) - seen
-        seen |= found
-        pending.extend(found)
-    return seen
+    amounts = {name for name, rule in rules.items() if _is_amount(rule)}
+    return amounts.difference(
+        *(sc._rule_transitive_read_names(name, rules) - {name} for name in amounts)
+    )
 
 
 def groups(row, text, rules):
-    """Sets of rules. In each set, one rule must show the pair of cases."""
+    """Sets of rules, each with a result of the module or None.
+
+    In each set, one rule must show the pair of cases. The result must read that
+    rule and move with it: a right amount that no result uses proves nothing. A
+    module without a result has no sets, and today's demand stays.
+    """
     names = _quoting(row, text, rules)
-    if row["defines"]:
-        # The definition has one result.
-        return [names]
-    if row["reading"] == "hypothetical":
-        # The amount that is taxed quotes the words too. It works for the tax.
-        names -= set().union(*(_reads(name, rules) - {name} for name in names))
-    # Elsewhere each amount must use what the words name.
-    return [{name} for name in sorted(names)]
+    sets = [(names, result) for result in sorted(_results(rules))]
+    if sets and row["reading"] == "names_a_class" and not row["defines"]:
+        # The definition has one result, and the amount that is taxed is named in
+        # the same sentence as the tax. Elsewhere each amount must use the class.
+        sets += [({name}, None) for name in sorted(names)]
+    return sets
 
 
 def _row(cite, match, words, reading, names):
@@ -115,7 +121,10 @@ def _found(cite, text):
         }
     for match in _BRACKETS.finditer(text):
         rate = [*match["rate"].split("."), "percent"]
-        names = [["below", *rate], ["bracket", *rate], ["brackets", *rate]]
+        # A bracket at this rate or above holds other income, so its name alone
+        # doesn't do. Nor does "under", which can mean "by the terms of".
+        names = [["below", *rate]]
+        names += [["start", word, *rate] for word in ("bracket", "brackets")]
         yield _row(cite, match, "words", "names_a_class", names)
     for match in _NOT_ENACTED.finditer(text):
         names = [["without", match["unit"].lower()]]

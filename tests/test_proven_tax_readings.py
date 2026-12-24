@@ -3,8 +3,6 @@
 The words of item (A) are the law's. Item (B) and the modules are made up.
 """
 
-from datetime import date
-
 import pytest
 
 from axiom_encode.harness import proven_readings, reviewed_readings
@@ -88,6 +86,30 @@ def module(change="", cases=CASES, below=BELOW, without=WITHOUT):
     return rules, built
 
 
+def tax_apart(
+    limit="item_a_tax + tax_on_rest", if_taxed=False, quotes=ITEM, cites="(A)"
+):
+    """The law above with the tax of item (A) in a rule of its own."""
+    rules, cases = module(cases=[*CASES, (500, 500, 500, 350, 60)])
+    (amount,) = rules[1]["metadata"]["proof"]["atoms"]
+    amount["source"]["excerpt"] = quotes
+    tax = f"if taxed_amount > 0: {WITHOUT} else: 0" if if_taxed else WITHOUT
+    rules[3:] = [
+        rule(H1, "item_a_tax", tax, TAX, places=[cites]),
+        rule(H1, "limit", limit, LEAD, "(B) 15 percent", places=["", "(A)", "(B)"]),
+    ]
+    for _year, given, results in cases:
+        amount, rest = results["taxed_amount"], results["tax_on_rest"]
+        due = given[WITHOUT] if amount or not if_taxed else 0
+        results["item_a_tax"] = due
+        results["limit"] = {
+            "item_a_tax + tax_on_rest": due + rest,
+            "tax_on_rest": rest,
+            "0.1 * taxed_amount + tax_on_rest": 0.1 * amount + rest,
+        }[limit]
+    return rules, cases
+
+
 def test_a_right_module_passes():
     assert issues(H1, LAW, *module()) == ()
 
@@ -98,6 +120,39 @@ def test_other_accepted_names():
         without="tax_without_subsection_h",
     )
     assert issues(H1, LAW, *module(**names)) == ()
+
+
+@pytest.mark.parametrize("if_taxed", [False, True])
+@pytest.mark.parametrize("quotes", [ITEM, ITEM[ITEM.index("the greater of") :]])
+@pytest.mark.parametrize("cites", ["(A)", ""])
+def test_a_right_module_with_the_tax_in_a_rule_of_its_own(if_taxed, quotes, cites):
+    assert (
+        issues(H1, LAW, *tax_apart(if_taxed=if_taxed, quotes=quotes, cites=cites)) == ()
+    )
+
+
+@pytest.mark.parametrize("limit", ["tax_on_rest", "0.1 * taxed_amount + tax_on_rest"])
+@pytest.mark.parametrize("if_taxed", [False, True])
+@pytest.mark.parametrize("cites", ["(A)", ""])
+def test_a_right_tax_that_the_limit_leaves_out_keeps_the_demand(limit, if_taxed, cites):
+    found = issues(H1, LAW, *tax_apart(limit, if_taxed, cites=cites))
+    (issue,) = [i for i in found if NOT_ENACTED in i]
+    assert issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+
+
+def test_each_amount_that_quotes_the_brackets_is_asked():
+    rules, cases = module()
+    # The taxed amount uses the brackets. This one, which it reads too, doesn't.
+    most = "max(income - net_gain, income - adjusted_gain)"
+    rules.append(rule(H1, "most", most, ITEM, places=["(A)"]))
+    version = rules[1]["versions"][0]
+    version["formula"] = f"min(most, {version['formula']})"
+    for _year, given, results in cases:
+        taken = min(given["net_gain"], given["adjusted_gain"])
+        results["most"] = given["income"] - taken
+    found = issues(H1, LAW, rules, cases)
+    assert [i for i in found if BRACKETS in i]
+    assert not [i for i in found if NOT_ENACTED in i]
 
 
 @pytest.mark.parametrize(
@@ -125,7 +180,17 @@ def test_a_module_that_does_not_show_it_keeps_the_demand(change, cases, hint, ch
     assert {issue.check for issue in found} == wanted
 
 
-@pytest.mark.parametrize("names", [dict(below="ordinary_income"), dict(without="tax")])
+@pytest.mark.parametrize(
+    "names",
+    [
+        dict(below="ordinary_income"),
+        # The income in that bracket is taxed at 25 percent, not below it.
+        dict(below="income_in_25_percent_bracket"),
+        dict(below="income_taxed_under_25_percent_bracket"),
+        dict(below="maximum_zero_rate_amount"),
+        dict(without="tax"),
+    ],
+)
 def test_another_name_keeps_the_demand(names):
     assert issues(H1, LAW, *module(**names))
 
@@ -176,12 +241,3 @@ def test_the_words_are_read(text, names):
     start, end = reviewed_readings.span(row)
     assert text[start:end] == row["text"]
     assert row["operand_words"][: len(names)] == names
-
-
-def test_the_last_rule_that_quotes_the_words_is_asked():
-    rules, _cases = module()
-    # YAML reads an unquoted date in a table's keys as a date.
-    rules[1]["versions"][0]["values"] = {date(2024, 1, 1): 1}
-    row = proven_readings.rows(H1, LAW)[1]
-    derived = {rule["name"]: rule for rule in rules[1:]}
-    assert proven_readings.groups(row, LAW, derived) == [{"limit"}]

@@ -90,15 +90,33 @@ entry for the same place takes precedence.
   26 U.S.C. 1(h)(4) defines it as a class of gain. The operand's name holds `28` or
   `twenty_eight`, `percent`, and `gain` or `gains`. In the definition itself the
   class is the result: the rule that has this name must give two results.
+  In 911(f)(2)(A)(iii) this gain is a result too, "determined after increasing"
+  another amount. That isn't read as a definition, so the demand stays there.
 * `names_a_class`: "taxed at a rate below 25 percent" (or another number) in "the
   amount of taxable income taxed at a rate below 25 percent", in title 26. It is the
   income in some brackets. The operand's name holds the number and `percent`, with
-  `below`, `bracket` or `brackets`. "Which would be taxed at a rate below" isn't
-  read: from 2018, 26 U.S.C. 1(j)(5) puts other words in its place.
+  `below`, or with `start` and `bracket` or `brackets`. `bracket` alone doesn't do:
+  the income in the 25 percent bracket is another amount. "Which would be taxed at a
+  rate below" isn't read: from 2018, 26 U.S.C. 1(j)(5) puts other words in its place.
 * `hypothetical`: "as if this subsection had not been enacted", or "this section",
   in title 26. The operand's name holds `without` and `subsection` or `section`.
-  A rule that quotes the words and that another quoting rule reads need not move.
+  "As if this paragraph had not been enacted", in 55(b)(3), isn't read.
 
-Here one covering rule isn't enough. Each rule whose formula proof quotes the
-words, other than a yes-or-no rule, must show the pair. A module that names the
-number passes as before.
+Here one covering rule isn't enough for `names_a_class`. Each rule whose formula
+proof quotes the words, other than a yes-or-no rule, must show the pair. So a rule for
+the tax in 1(h)(1)(A) quotes only the words up to "enacted", and not the brackets.
+For `hypothetical` one quoting rule is enough: the amount that is taxed is named in
+the same sentence, and it can't move with the tax.
+
+The module's results must use what these rules show. A result is an amount that no
+other amount reads, whatever it cites. In both cases each result must read a rule that
+shows the pair, directly or through other rules. Giving the result the other case's
+operand must change it too, here with nothing held. So a right rule that no result uses
+proves nothing. A module with another result, which has nothing to do with these words,
+keeps the demand as well.
+
+The direction isn't examined: a result that adds the 28-percent rate gain, where
+1(h)(3) subtracts it, shows the pair. The words "reduced by" can't settle it, because
+more of this gain lowers the amount in 1(h)(3) and raises the tax in 1(h) as a whole.
+
+A module that names the number passes as before.
