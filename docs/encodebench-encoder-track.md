@@ -404,6 +404,31 @@ the issue lists, so the runner reads them from the result (for example the
 `--emit-final-rejected-candidate` issues file or the in-process result), not
 from the printed lines.
 
+**Records of a finished kit.** A kit that keeps every attempt in its own
+folder gets its records from one shared command, after its `post.sh`:
+
+```bash
+python -m axiom_encode.harness.encodebench_cli kit-records --kit <kit folder>
+```
+
+It writes `records/<arm>-<run>.jsonl`, one file per run of one arm, and
+`records/index.json` (digest, run id, encoder options and freeze digest per
+file). It needs no change in the kit: it reads `config.json`, the unit list,
+`freeze.json` and the attempt folders, and changes none of them, so the freeze
+stays valid. `--check` builds and validates the records and writes nothing; it
+also works before the run and then shows that every unit has its identity.
+`suite.manifest_sha256` is the digest of the unit list. A unit without an
+attempt has a note. An attempt that the runner stopped or voided is only
+counted (`left_out`).
+
+The command stops when the config or the unit list differs from the freeze,
+when an attempt belongs to another freeze, arm, run or encoder or is a replay,
+and when the encoder attested another source text. It reads kits that run
+`encode`. A kit that replays a reviewer or a check on stored modules has no
+encoder attempt and no record here. A unit with its own policy checkout or
+time limit carries it in its `context`, so `encoder-track` refuses such a kit
+(one `context` for all records).
+
 ## Truth sources
 
 Strongest first; each report table names the one behind its metric.
