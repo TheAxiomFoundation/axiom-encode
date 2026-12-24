@@ -37,7 +37,6 @@ from .yaml_serialization import is_yaml12_core_non_string
 MAX_EXPANDED_BYTES = 512 * 1024
 
 _STR_TAG = "tag:yaml.org,2002:str"
-_NULL_TAG = "tag:yaml.org,2002:null"
 _FLOW_INDICATORS = frozenset(",[]{}")
 _BLANKS = " \t"
 _BREAKS = "\r\n\x85\u2028\u2029"
@@ -94,7 +93,7 @@ class _Writer:
         self.newline = newline
         self.left = MAX_EXPANDED_BYTES
         self.quoted: dict[int, str] = {}
-        #: False where a comment follows: a literal block would swallow it.
+        #: False where a comment follows, which a literal block could swallow.
         self.literals = True
 
     def _spend(self, written: str) -> str:
@@ -111,7 +110,12 @@ class _Writer:
         start, end = self.scalars.get(node.end_mark.index, (0, 0))
         written = self.text[start:end]
         if not written:
-            return self._spend("null")
+            # The engine reads an empty value of a text field as an empty text
+            # and `null` as a word, so an empty value has to stay empty.
+            if flow:
+                raise _NotExpandable("an empty value in a flow collection")
+            self._spend(" ")
+            return ""
         one_line = not any(char in _BREAKS for char in written)
         if node.style in ("'", '"') and one_line:
             return self._spend(written)
@@ -210,7 +214,11 @@ def _alias_text(alias: _Alias, writer: _Writer) -> str:
     if alias.place == "flow":
         return writer.flow(node)
     rest = re.match(r"[ \t]*", writer.text[alias.end :]).end() + alias.end
-    writer.literals = rest == len(writer.text) or writer.text[rest] in _BREAKS
+    # A comment behind the alias, or on the next line that is not blank, could
+    # become a part of a literal block.
+    writer.literals = (
+        rest == len(writer.text) or writer.text[rest] in _BREAKS
+    ) and not writer.text[rest:].lstrip().startswith("#")
     if alias.place == "item":
         return writer.item(node, alias.column)
     return writer.value(node, alias.column + 2)
@@ -296,11 +304,7 @@ def _same_scalar(left: yaml.ScalarNode, right: yaml.ScalarNode) -> bool:
         return False
     if bool(left.style) == bool(right.style):
         # The parsers give an unquoted scalar the style None or "".
-        return left.value == right.value or (
-            not left.style
-            and left.tag == _NULL_TAG
-            and (left.value, right.value) == ("", "null")
-        )
+        return left.value == right.value
     # Quotes may be added to a string, if YAML 1.2 also reads a string.
     return (
         not left.style

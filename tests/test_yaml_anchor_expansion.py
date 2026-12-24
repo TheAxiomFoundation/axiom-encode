@@ -6,6 +6,7 @@ All modules here are made up.
 from __future__ import annotations
 
 import datetime
+import re
 import subprocess
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def _lexical(text: str, loader) -> list:
         if isinstance(node, yaml.ScalarNode):
             value = node.value
             plain = not node.style and not set(value) & set(" ,[]{}")
-            found.append((value if value or not plain else "null", plain))
+            found.append((value, plain))
         elif isinstance(node, yaml.SequenceNode):
             found.append("[")
             for item in node.value:
@@ -302,7 +303,8 @@ c:
         "a: &n .20\nb: *n\n",
         "a: &b yes\nb: *b\n",
         "a: &b 'yes'\nb: *b\n",
-        "a: &e\nb: *e\nc: [*e]\n",
+        "a: &e\nb: *e\nc:\n  - *e\n  - 1\n",
+        "a: &m\n  x:\n  y: 1\nb: *m\n",
         "a: &e ''\nb: *e\n",
         "a: &p one, two\nb: [*p]\nc: *p\n",
         "a: &p one\n  two\nb: *p\n",
@@ -327,6 +329,11 @@ c:
 )
 def test_each_form_is_written_out_with_the_same_meaning(text):
     _assert_written_out(text)
+
+
+def test_a_comment_below_an_alias_of_a_literal_block_stays_a_comment():
+    text = "a: &f |\n  x\nb: *f\n\n    # note\nc: 1\n"
+    assert _assert_written_out(text) == ('a: |\n  x\nb: "x\\n"\n\n    # note\nc: 1\n')
 
 
 def test_types_survive_by_value():
@@ -368,6 +375,8 @@ def test_types_survive_by_value():
         "a: &q 1\nb: *q\n c: [\n",
         "a: &q 2026-02-30\nb: *q\n",
         "a: &q =\nb: *q\n",
+        # An empty value has no form in a flow list, and `null` is another text.
+        "a: &e\nb: [*e]\n",
         # A mapping as a key.
         "a: &m {x: 1}\n? *m\n: 1\n",
     ],
@@ -439,6 +448,8 @@ def test_deep_nesting_stays_as_it_is():
         # `safe_load` reads the same number, another reader may not.
         ("a: &d 010\nb: *d\n", " 8"),
         ("a: &d 1\nb: *d\n", " &e 1"),
+        # The engine reads an empty name and the name `null`.
+        ("a: &d\nb: *d\n", " null"),
     ],
 )
 def test_a_wrong_replacement_is_not_used(monkeypatch, text, wrong):
@@ -547,13 +558,23 @@ def _document(draw) -> str:
                 )
             )
         )
+        if draw(st.booleans()):
+            lines.append(" " * draw(st.integers(0, 8)) + "# below")
     return "\n".join(lines) + "\n"
 
 
 @settings(max_examples=400, deadline=None)
 @given(_document())
 def test_any_document_means_the_same(text):
-    expanded = _assert_written_out(text)
+    expanded = expand_yaml_anchors(text)
+    if expanded == text:
+        # The only reason here: an empty value used in a flow collection.
+        assert re.search(r"^ +(?:- |k\d: )?&\w+ $", text, flags=re.MULTILINE) or (
+            re.search(r"^    (?:- |k\d: )$", text, flags=re.MULTILINE)
+        )
+        assert "{" in text
+        return
+    _assert_written_out(text)
     # A second pass finds nothing to do.
     assert expand_yaml_anchors(expanded) == expanded
 
