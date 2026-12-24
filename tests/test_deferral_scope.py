@@ -1,0 +1,288 @@
+"""A deferral accounts only for the sentences that need the provision it names."""
+
+import functools
+
+import pytest
+import yaml
+
+from axiom_encode.harness import deferral_scope as scope
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.validator_pipeline import (
+    extract_named_scalar_occurrences,
+    extract_typed_numeric_inventory_occurrences_from_text,
+    extract_typed_numeric_occurrences_from_text,
+    numeric_value_is_grounded,
+)
+
+UNIT = "us/statute/26/9999"
+BASE = "us:statutes/26/9999"
+CREDIT = "The credit is 10 percent of qualified wages."
+INCREASE = "If the worker is a veteran, the credit is increased by $500."
+SUPPLEMENT = (
+    "The training supplement is the amount determined under section 8888(c) "
+    "of this title."
+)
+SOURCE = f"(a) Credit {CREDIT}\n\n(b) Veterans {INCREASE} {SUPPLEMENT}"
+REASON = "Cannot be computed until 26 U.S.C. 8888(c) is encoded."
+
+
+def _rule(name, formula, excerpt, path, **fields):
+    return {
+        "name": name,
+        "kind": "derived",
+        "entity": "Person",
+        "dtype": "Money",
+        "period": "Year",
+        "unit": "USD",
+        "source": f"26 U.S.C. 9999{path}",
+        "metadata": {
+            "proof": {
+                "atoms": [
+                    {
+                        "path": "versions[0].formula",
+                        "kind": "formula",
+                        "source": {"corpus_citation_path": UNIT, "excerpt": excerpt},
+                    }
+                ]
+            }
+        },
+        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+        **fields,
+    }
+
+
+RATE = _rule("credit_rate", "0.10", CREDIT, "(a)", kind="parameter", dtype="Rate")
+AMOUNT = _rule("veteran_increase", "500", INCREASE, "(b)", kind="parameter")
+BASE_CREDIT = _rule("base_credit", "credit_rate * qualified_wages", CREDIT, "(a)")
+FULL_CREDIT = _rule(
+    "credit",
+    "if worker_is_veteran: base_credit + veteran_increase else: base_credit",
+    INCREASE,
+    "(b)",
+)
+RULES = [RATE, AMOUNT, BASE_CREDIT, FULL_CREDIT]
+
+
+def _cases(outputs):
+    def case(name, veteran, wages, base, credit):
+        values = {"base_credit": base, "credit": credit}
+        return {
+            "name": name,
+            "period": {
+                "period_kind": "tax_year",
+                "start": "2026-01-01",
+                "end": "2026-12-31",
+            },
+            "input": {
+                f"{BASE}#input.worker_is_veteran": veteran,
+                f"{BASE}#input.qualified_wages": wages,
+            },
+            "output": {f"{BASE}#{name}": values[name] for name in outputs},
+        }
+
+    return [
+        case("veteran", True, 20000, 2000, 2500),
+        case("not_a_veteran", False, 20000, 2000, 2000),
+        case("other_wages", False, 30000, 3000, 3000),
+    ]
+
+
+def _analyze(rules, deferred, *, source=SOURCE, unit=UNIT, reason=REASON, cases=None):
+    module = {"source_verification": {"corpus_citation_path": unit}}
+    if deferred:
+        module["deferred_outputs"] = [
+            {"output": output, "reason": reason} for output in deferred
+        ]
+    content = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": module,
+            "rules": rules,
+            "inputs": [
+                {
+                    "name": name,
+                    "entity": "Person",
+                    "dtype": dtype,
+                    "period": "Year",
+                }
+                for name, dtype in (
+                    ("worker_is_veteran", "Boolean"),
+                    ("qualified_wages", "Money"),
+                )
+            ],
+        },
+        sort_keys=False,
+    )
+    if cases is None:
+        cases = _cases([rule["name"] for rule in rules if rule["kind"] == "derived"])
+    return sc.analyze_complete_source_unit(
+        content,
+        source,
+        corpus_citation_path=unit,
+        test_cases=cases,
+        extract_numeric_occurrences=functools.partial(
+            extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
+        ),
+        extract_numeric_grounding_occurrences=functools.partial(
+            extract_typed_numeric_occurrences_from_text, profile="en-US"
+        ),
+        extract_named_scalars=extract_named_scalar_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+    ).issues
+
+
+DEFER_B = [f"{BASE}/b#training_supplement"]
+
+
+def _checks(issues):
+    return {getattr(issue, "check", None) for issue in issues}
+
+
+OUTPUT = "complete-source-unit:formula-output/branch-without-output"
+CONTROL = "complete-source-unit:formula-output/control-without-output"
+STRUCTURE = "complete-source-unit:structure/branch-unencoded"
+WITNESS = "complete-source-unit:tests/formula-branch-unwitnessed"
+PAIR = "complete-source-unit:tests/exception-pair-missing"
+
+
+def test_module_that_encodes_the_owed_sentence_passes():
+    assert _analyze(RULES, DEFER_B) == ()
+
+
+def test_module_that_leaves_out_the_owed_sentence_is_refused():
+    # The amount alone is on file, so numeric recall has nothing to say.
+    issues = _analyze([RATE, AMOUNT, BASE_CREDIT], DEFER_B)
+
+    assert _checks(issues) == {OUTPUT, CONTROL, PAIR}
+    missing = next(issue for issue in issues if issue.check == OUTPUT)
+    assert "This sentence does not need it" in missing
+    assert INCREASE in missing
+
+
+def test_owed_sentence_needs_its_own_cases():
+    without_veteran = _cases(["base_credit", "credit"])[1:]
+
+    assert _checks(_analyze(RULES, DEFER_B, cases=without_veteran)) == {WITNESS, PAIR}
+
+
+def test_unit_without_branches_keeps_the_owed_sentence():
+    unit = "us/regulation/7/999/4/c/2"
+    source = (
+        "If the sponsor is a veteran, the exclusion is 20 percent of income. "
+        "The sponsor income is determined under § 999.9(b)."
+    )
+    deferred = ["us:regulations/7-cfr/999/4/c/2#sponsor_income"]
+    issues = _analyze(
+        [],
+        deferred,
+        source=source,
+        unit=unit,
+        reason="Cannot be computed until § 999.9(b) is encoded.",
+        cases=[],
+    )
+
+    assert {OUTPUT, CONTROL} <= _checks(issues)
+
+
+def test_child_branch_of_owed_sentences_is_not_covered_by_the_parent_deferral():
+    source = (
+        f"(a) Credit {CREDIT}\n\n(b) Veterans {SUPPLEMENT}\n"
+        "(1) Color The certificate shall be blue.\n"
+        "(2) Shape The certificate of the training supplement shall be round."
+    )
+    issues = _analyze([RATE, BASE_CREDIT], DEFER_B, source=source)
+
+    assert [issue.subject.branch for issue in issues if issue.check == STRUCTURE] == [
+        "b/1"
+    ]
+
+
+BONUS = "The bonus is the amount determined under section 7777 of this title."
+BONUS_REASON = "Cannot be computed until 26 U.S.C. 7777 is encoded."
+UNDER_151 = "If the worker is a veteran under section 151(d), the credit is $500."
+GENERAL = "Except as provided in paragraph (2), the credit is increased by 20 percent."
+ITEM = "(1) Income under $500 is excluded."
+CITED = "amount determined under section 8888(c) of this title"
+
+
+@pytest.mark.parametrize(
+    ("body", "deferred", "owed"),
+    [
+        (f"{INCREASE} {SUPPLEMENT}", {"b": REASON}, [INCREASE]),
+        (f"{SUPPLEMENT} {INCREASE}", {"b": REASON}, [INCREASE]),
+        # The reader finds no branch behind a glued label.
+        (f"(1) In general {INCREASE} (2) More {SUPPLEMENT}", {"b": REASON}, [INCREASE]),
+        # A second awaited section, not named, then named.
+        (f"{SUPPLEMENT} {INCREASE} {BONUS}", {"b": REASON}, [f"{INCREASE} {BONUS}"]),
+        (
+            f"{SUPPLEMENT} {INCREASE} {BONUS}",
+            {"b": REASON, "B": BONUS_REASON},
+            [INCREASE],
+        ),
+        # The deferral of a paragraph releases it inside an owed sentence.
+        (
+            f"{BONUS} It is paid for:\n(1) wages over $500; and\n(2) the {CITED}.",
+            {"b": BONUS_REASON, "b/2": REASON},
+            [],
+        ),
+        (
+            f"{BONUS} Pay covers:\n(1) wages over $500; and\n(2) the {CITED}.",
+            {"b": BONUS_REASON, "b/2": REASON},
+            ["Pay covers:\n(1) wages over $500; and"],
+        ),
+        # Another section in the reason releases nothing by itself.
+        (
+            f"{UNDER_151} {SUPPLEMENT}",
+            {"b": f"Section 151(d) is encoded. {REASON}"},
+            [UNDER_151],
+        ),
+        (f"(1) Rule {GENERAL} (2) More {SUPPLEMENT}", {"b": REASON}, [GENERAL]),
+        # A section that the reason calls missing counts in any words.
+        (
+            f"{SUPPLEMENT} Fuel, as section 7777 has it, is taxed at 5 percent.",
+            {
+                "b": "Cannot be computed until 26 U.S.C. 8888(c) and 26 U.S.C. 7777 are encoded."
+            },
+            [],
+        ),
+        (
+            f"These are excluded: {ITEM} (2) The {CITED} is excluded.",
+            {"b": REASON},
+            [ITEM],
+        ),
+        # Sentences that lean on the one with the citation stay released.
+        (f"{SUPPLEMENT} The training supplement may not exceed $5.", {"b": REASON}, []),
+        (f"{SUPPLEMENT} Such supplement is rounded to $10.", {"b": REASON}, []),
+        (f"{SUPPLEMENT} The amount so determined is halved.", {"b": REASON}, []),
+        (
+            f"The credit is half the training supplement. {SUPPLEMENT}",
+            {"b": REASON},
+            [],
+        ),
+        (
+            f"(1) Half the amount under paragraph (2). (2) {SUPPLEMENT}",
+            {"b": REASON},
+            [],
+        ),
+        # The operands of one computation, and one sentence.
+        (f"The sum of: (1) 20 percent of wages. (2) The {CITED}.", {"b": REASON}, []),
+        (f"{INCREASE[:-1]}, and the supplement is the {CITED}.", {"b": REASON}, []),
+    ],
+)
+def test_owed_sentences(body, deferred, owed):
+    source = f"(a) Credit {CREDIT}\n\n(b) Veterans {body}"
+    records = [
+        {"output": f"{BASE}/{path}#output", "reason": reason}
+        for path, reason in deferred.items()
+    ]
+    covered, issues = sc._deferred_coverage(
+        {"module": {"deferred_outputs": records}},
+        corpus_citation_path=UNIT,
+        source_text=source,
+        branches=sc.recognize_source_structure(source, corpus_citation_path=UNIT),
+    )
+
+    assert issues == []
+    found = [source[start:end].strip() for start, end in scope.owed_spans(covered)]
+    assert len(found) == len(owed), found
+    assert all(text.endswith(end) for text, end in zip(found, owed, strict=True))
