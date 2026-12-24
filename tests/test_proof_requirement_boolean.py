@@ -130,6 +130,11 @@ def test_an_unknown_key_beside_a_real_boolean_is_an_error(key):
 
 
 ONCE = "  proof_validation:\n    required: {}"
+#: A module that the proof repair can repair, once its requirement is filled in.
+REPAIRABLE = document(
+    "  source_verification:\n    corpus_citation_path: us/statute/99/1\n"
+    "  proof_validation: {}"
+)
 REPEATED = {
     "required": ONCE.format('"true"') + "\n    required: false",
     "required-reversed": ONCE.format("false") + '\n    required: "true"',
@@ -139,22 +144,62 @@ REPEATED = {
 
 
 @pytest.mark.parametrize("module", REPEATED.values(), ids=REPEATED)
-def test_a_repeated_key_is_an_error(module):
+def test_a_repeated_key_is_a_parse_error(module):
     result = validate_rulespec_proofs(document(module))
     assert not result.passed
-    assert any("is written more than once" in issue for issue in result.issues)
+    assert "YAML parse failed" in result.issues[-1]
+    assert "found duplicate key" in result.issues[-1]
 
 
-def test_other_repeated_keys_are_left_to_the_other_checks():
-    module = "  summary: One.\n  summary: Two.\nmodule:\n  summary: Three."
-    assert validate_rulespec_proofs(document(module)).passed
+MERGED = {
+    "required": "  proof_validation:\n    <<: {required: 'true', required: false}",
+    "block": (
+        "  <<: {proof_validation: {required: 'true'}, "
+        "proof_validation: {required: false}}"
+    ),
+    "override": (
+        "  base: &base {required: 'true'}\n"
+        "  proof_validation:\n    <<: *base\n    required: false"
+    ),
+}
 
 
-@pytest.mark.parametrize("value", ["tru", "1"])
-def test_a_tag_that_does_not_fit_the_value_names_the_field(value):
-    (issue,) = find_rulespec_proof_issues(required(f"!!bool {value}"))
-    assert issue.startswith(f"{MALFORMED}: {FIELD} must be true or false")
-    assert f"str '{value}'" in issue
+@pytest.mark.parametrize("module", MERGED.values(), ids=MERGED)
+def test_a_merge_key_hides_no_repeated_key(module):
+    result = validate_rulespec_proofs(document(module))
+    assert not result.passed
+    assert "found duplicate key" in result.issues[-1]
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1", "1.3"])
+def test_a_version_directive_hides_no_repeated_key(version):
+    content = f"%YAML {version}\n---\n" + document(REPEATED["required"])
+    assert "found duplicate key" in validate_rulespec_proofs(content).issues[-1]
+
+
+def test_a_repeated_key_elsewhere_names_no_requirement():
+    (issue,) = find_rulespec_proof_issues(document("  summary: One.\n  summary: Two."))
+    assert "found duplicate key 'summary'" in issue and "line 4" in issue
+
+
+UNREADABLE = ["!!bool tru", "!!bool 1", "!!int wrong", "!!timestamp xyz", "2026-02-31"]
+
+
+@pytest.mark.parametrize("value", [*UNREADABLE, "9" * 5000])
+@pytest.mark.parametrize("block", ["\n    required: {}", " {{required: {}}}"])
+def test_a_value_that_cannot_be_read_names_the_line_and_the_field(value, block):
+    content = document("  proof_validation:" + block.format(value))
+    field, parse_failure = find_rulespec_proof_issues(content)
+    assert field.startswith(f"{MALFORMED}: {FIELD} cannot be read")
+    assert "YAML parse failed" in parse_failure
+    assert f"line {3 if '{{' in block else 4}," in parse_failure
+
+
+@pytest.mark.parametrize("value", UNREADABLE)
+def test_another_required_key_is_not_named_as_the_requirement(value):
+    content = document(f"  other:\n    required: {value}")
+    (parse_failure,) = find_rulespec_proof_issues(content)
+    assert "YAML parse failed" in parse_failure and "line 4," in parse_failure
 
 
 def test_a_long_value_is_cut():
@@ -188,12 +233,13 @@ def test_a_document_without_a_requirement_block_passes(module):
             "module.proof_validation.required",
             "date '2026-01-01'",
         ),
-        (ONCE.format("!!bool tru"), "module.proof_validation.required", "str 'tru'"),
+        (ONCE.format("!!bool tru"), "module.proof_validation.required", None),
         (REPEATED["block"], "module.proof_validation", None),
     ],
 )
 def test_the_typed_issue(module, field, found):
-    (issue,) = find_rulespec_proof_issues(document(module))
+    issue, *parse_failure = find_rulespec_proof_issues(document(module))
+    assert len(parse_failure) == ("!!bool" in module or "{}" in module)
     assert issue.check == "proof:requirement/malformed"
     assert issue.subject.field == field
     assert issue.expected == "true or false"
@@ -243,10 +289,7 @@ def test_proof_validate_names_the_file_and_the_field(
     ],
 )
 def test_the_proof_repair_writes_one_requirement(block):
-    content = document(
-        "  source_verification:\n    corpus_citation_path: us/statute/99/1\n"
-        f"  proof_validation: {block}"
-    )
+    content = REPAIRABLE.format(block)
     repaired, rules = cli._repair_missing_source_proof_atoms(content)
     assert rules == ["sample_amount"]
     result = validate_rulespec_proofs(repaired, require_policy_proofs=True)
@@ -254,9 +297,24 @@ def test_the_proof_repair_writes_one_requirement(block):
     assert validate_rulespec_proofs(repaired).proof_required
 
 
-def test_another_reason_why_the_file_does_not_load_is_kept():
-    content = document(REPEATED["required"]).replace("2026-01-01", "2026-02-31")
-    content = content.replace("'2026-02-31'", "2026-02-31")
-    repeated, parse_failure = find_rulespec_proof_issues(content)
-    assert "is written more than once" in repeated
-    assert "YAML parse failed" in parse_failure
+def test_an_error_elsewhere_is_reported_with_its_line():
+    content = document(ONCE.format('"true"')) + "other: !!bool tru\n"
+    (issue,) = find_rulespec_proof_issues(content)
+    assert "KeyError: 'tru'" in issue and "other: !!bool tru" in issue
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        REPAIRABLE.format("{required: false}").replace(
+            "formula: '12'", "formula: '13'\n        formula: '12'"
+        ),
+        REPAIRABLE.format("{required: !!bool tru}"),
+        REPAIRABLE.format("{required: true, required: false}"),
+        REPAIRABLE.format("{"),
+    ],
+    ids=["repeated-formula", "unfit-tag", "repeated-requirement", "broken"],
+)
+def test_the_proof_repair_leaves_a_file_that_does_not_load(content):
+    assert cli._repair_missing_source_proof_atoms(content) == (content, [])
+    assert not validate_rulespec_proofs(content).passed

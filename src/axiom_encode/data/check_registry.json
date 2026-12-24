@@ -2081,10 +2081,10 @@
     {
       "category": "proof:requirement",
       "cause": "encoder_output",
-      "fix": "Write `required: true` under `module.proof_validation`, without quotes.",
+      "fix": "Write `required: true` under `module.proof_validation`, once.",
       "gate": "ci",
       "id": "proof:requirement/malformed",
-      "requires": "`module.proof_validation`, when written, is a mapping that is empty or holds only the key `required`, once, with an unquoted true or false.",
+      "requires": "`module.proof_validation`, when written, is a mapping that is empty or holds only the key `required`, once, with a YAML true or false.",
       "severity": "important",
       "site": "axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
       "title": "Proof requirement is not a real true or false",

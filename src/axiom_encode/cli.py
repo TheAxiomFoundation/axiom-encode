@@ -371,6 +371,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
+from .harness.unique_key_yaml import safe_load_unique_keys_with_position
 from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
@@ -23440,8 +23441,9 @@ def _replace_formula_identifier(content: str, *, old: str, new: str) -> str:
 
 def _repair_missing_source_proof_atoms(content: str) -> tuple[str, list[str]]:
     try:
-        payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+        payload = safe_load_unique_keys_with_position(content)
+    except (yaml.YAMLError, RecursionError):
+        # Validation reports it. A rewrite could drop one of two equal keys.
         return content, []
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
         return content, []

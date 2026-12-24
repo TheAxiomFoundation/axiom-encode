@@ -532,9 +532,14 @@ def test_interpretation_collections_reject_explicit_sequence_tags(tag):
         "  interpretations:\n", f"  interpretations: {tag}\n"
     )
     result = validate_rulespec_proofs(content, source_texts={CITATION: EXCERPT})
-    assert result.issues == [
+    found, *parse_failure = result.issues
+    assert [found] == [
         "module.interpretations must not use YAML tags on interpretation collections."
     ]
+    # The loader itself also refuses the tags that it does not know there.
+    assert ["YAML parse failed" in issue for issue in parse_failure] == (
+        [True] if tag in {"!!str", "!local"} else []
+    )
 
 
 @pytest.mark.parametrize("tag", ["!", "!!map", "!!str", "!local"])
@@ -543,9 +548,14 @@ def test_interpretation_collections_reject_explicit_mapping_tags(tag):
         "    - id: weekly-review\n", f"    - {tag}\n      id: weekly-review\n"
     )
     result = validate_rulespec_proofs(content, source_texts={CITATION: EXCERPT})
-    assert result.issues == [
+    found, *parse_failure = result.issues
+    assert [found] == [
         "module.interpretations[0] must not use YAML tags on interpretation collections."
     ]
+    # The loader itself also refuses the tags that it does not know there.
+    assert ["YAML parse failed" in issue for issue in parse_failure] == (
+        [True] if tag in {"!!str", "!local"} else []
+    )
 
 
 @pytest.mark.parametrize("field", ["entry_id", "alternative_id"])
@@ -641,7 +651,9 @@ def test_interpretation_yaml_mappings_reject_duplicate_keys(
 ):
     content = _raw_payload().replace(original, replacement)
     result = validate_rulespec_proofs(content, source_texts={CITATION: EXCERPT})
-    assert result.issues == [f"{location} has duplicate key `id`."]
+    *found, parse_failure = result.issues
+    assert found == [f"{location} has duplicate key `id`."]
+    assert "YAML parse failed" in parse_failure
 
 
 def test_interpretation_yaml_rejects_duplicate_module_interpretations_keys():
@@ -649,7 +661,9 @@ def test_interpretation_yaml_rejects_duplicate_module_interpretations_keys():
         "  interpretations:\n", "  interpretations: []\n  interpretations:\n", 1
     )
     result = validate_rulespec_proofs(content, source_texts={CITATION: EXCERPT})
-    assert result.issues == ["module has duplicate key `interpretations`."]
+    *found, parse_failure = result.issues
+    assert found == ["module has duplicate key `interpretations`."]
+    assert "YAML parse failed" in parse_failure
 
 
 def test_interpretation_yaml_mappings_reject_merge_keys():
@@ -662,9 +676,11 @@ def test_interpretation_yaml_mappings_reject_merge_keys():
         "          id: monthly-review\n",
     )
     result = validate_rulespec_proofs(content, source_texts={CITATION: EXCERPT})
-    assert result.issues == [
+    *found, parse_failure = result.issues
+    assert found == [
         "module.interpretations[0].alternatives[1] must not use YAML merge keys."
     ]
+    assert "YAML parse failed" in parse_failure
 
 
 def test_interpretation_yaml_constraints_allow_aliases_without_recursing_forever():

@@ -48,6 +48,7 @@ from .leaf_paragraph_roman import (
     leaf_paragraph_unit_chain,
     rule_source_unit_scope,
 )
+from .unique_key_yaml import safe_load_unique_keys_with_position
 
 
 @dataclass(frozen=True)
@@ -83,10 +84,8 @@ POLICY_RULE_KINDS = frozenset({"derived", "derived_relation", "parameter"})
 #: the cited corpus provision.
 PROOF_SOURCE_EVIDENCE_FIELDS = ("excerpt", "quote")
 _MISSING_INTERPRETATION_ID = object()
-#: The C parser gives the same nodes much faster, where PyYAML has it.
-_COMPOSE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-#: What loading raises for a document: a YAML error, or a plain Python error for
-#: an explicit tag on a value that does not fit it, such as `!!bool tru`.
+#: What `yaml.safe_load` raises: a YAML error, or a plain Python error for a value
+#: that does not fit its explicit tag, such as `!!bool tru`.
 YAML_LOAD_ERRORS = (yaml.YAMLError, ValueError, KeyError, IndexError, AttributeError)
 
 
@@ -181,8 +180,8 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
     """
 
     try:
-        payload = yaml.safe_load(content)
-    except YAML_LOAD_ERRORS:
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError:
         return ()
     if not isinstance(payload, dict):
         return ()
@@ -245,20 +244,17 @@ def validate_rulespec_proofs(
     When strict mode is off, any proof blocks that are present are still checked.
     """
     try:
-        payload = yaml.safe_load(content)
-    except YAML_LOAD_ERRORS as exc:
+        payload = safe_load_unique_keys_with_position(content)
+    except yaml.YAMLError as exc:
         interpretation_yaml_issues = []
         with contextlib.suppress(yaml.YAMLError, ValueError):
             interpretation_yaml_issues = find_interpretation_yaml_issues(content)
-        written = _written_requirement_issues(content)
-        parse_failure = f"RuleSpec proof YAML parse failed: {exc}"
         return ProofValidationResult(
             passed=False,
-            issues=interpretation_yaml_issues
-            or [
-                *written,
-                # A tag that does not fit is the whole reason when it is this field's.
-                *([] if written and isinstance(exc, KeyError) else [parse_failure]),
+            issues=[
+                *interpretation_yaml_issues,
+                *_unread_requirement_issues(content, exc),
+                f"RuleSpec proof YAML parse failed: {exc}",
             ],
             atoms_checked=0,
             proof_required=False,
@@ -281,7 +277,6 @@ def validate_rulespec_proofs(
     )
     issues = [
         *_proof_requirement_issues(module),
-        *_written_requirement_issues(content),
         *find_plural_corpus_citation_path_issues(payload),
         *find_noncanonical_corpus_citation_path_issues(payload),
         *interpretation_yaml_issues,
@@ -770,14 +765,14 @@ CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
     title="Proof requirement is not a real true or false",
     requires=(
         "`module.proof_validation`, when written, is a mapping that is empty or "
-        "holds only the key `required`, once, with an unquoted true or false."
+        "holds only the key `required`, once, with a YAML true or false."
     ),
     why=(
         "Only a real true makes a module ask for a proof on each policy rule. "
         "Another value, a mistyped key or a repeated key can turn that off "
         "without an error."
     ),
-    fix="Write `required: true` under `module.proof_validation`, without quotes.",
+    fix="Write `required: true` under `module.proof_validation`, once.",
     cause="encoder_output",
     gate="ci",
     site="axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
@@ -827,53 +822,41 @@ def _proof_requirement_issues(module: Any) -> list[ValidationIssue]:
         issues.append(
             _proof_requirement_issue(
                 f"{field}.required",
-                f"must be an unquoted true or false, not {found}.",
+                f"must be a YAML true or false, not {found}.",
                 found,
             )
         )
     return issues
 
 
-def _written_requirement_issues(content: str) -> list[ValidationIssue]:
-    """Refuse what loading the YAML hides: a repeated key, or a value it cannot build.
-
-    Of two equal keys the loader keeps the last, so `required: "true"` followed by
-    `required: false` looks like a real false.
-    """
-    try:
-        root = yaml.compose(content, Loader=_COMPOSE_LOADER)
-    except (yaml.YAMLError, ValueError):
+def _unread_requirement_issues(
+    content: str, error: yaml.YAMLError
+) -> list[ValidationIssue]:
+    """Name the requirement beside a parse error when its line shows the field."""
+    mark = getattr(error, "problem_mark", None)
+    lines = content.splitlines()
+    if mark is None or mark.line >= len(lines):
         return []
-    issues: list[ValidationIssue] = []
-    blocks = [root]
-    path = ""
-    for name in ("module", "proof_validation", "required"):
-        path = f"{path}.{name}".lstrip(".")
-        found = [
-            value
-            for block in blocks
-            if isinstance(block, yaml.MappingNode)
-            for key, value in block.value
-            if isinstance(key, yaml.ScalarNode) and key.value == name
-        ]
-        if len(found) > 1:
-            issues.append(_proof_requirement_issue(path, "is written more than once."))
-        if name == "proof_validation" and not found:
-            return []  # Nothing is required, whatever else is repeated.
-        blocks = found
-    for node in blocks:
-        if (
-            isinstance(node, yaml.ScalarNode)
-            and node.tag == "tag:yaml.org,2002:bool"
-            and node.value.lower() not in yaml.SafeLoader.bool_values
-        ):
-            found_text = _written_value(node.value)
-            issues.append(
-                _proof_requirement_issue(
-                    path, f"must be true or false, not {found_text}.", found_text
-                )
-            )
-    return issues
+    line = lines[mark.line]
+    indent = len(line) - len(line.lstrip())
+    parent = next(
+        (
+            above
+            for above in reversed(lines[: mark.line])
+            if above.strip() and len(above) - len(above.lstrip()) < indent
+        ),
+        "",
+    )
+    block = re.compile(r"\bproof_validation[\"']?\s*:")
+    if re.search(r"\brequired[\"']?\s*:", line) and (
+        block.search(line) or block.search(parent)
+    ):
+        field = "module.proof_validation.required"
+    elif block.search(line):
+        field = "module.proof_validation"
+    else:
+        return []
+    return [_proof_requirement_issue(field, "cannot be read: see the parse error.")]
 
 
 def _written_value(value: Any) -> str:
