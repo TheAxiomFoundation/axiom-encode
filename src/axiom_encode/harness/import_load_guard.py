@@ -112,6 +112,9 @@ CHECK_IMPORT_NAME_FILL = declare_check(
 MAX_ENGINE_DETAIL_CHARS = 600
 #: Bound of the imported names listed in one issue.
 MAX_LISTED_NAMES = 12
+#: Bound of the rule names listed for one module in the excluded-imports note.
+#: The model can only declare a same-name input for a name that it sees.
+MAX_NOTE_NAMES = 100
 
 #: Bound of the modules probed for one candidate or one context.
 MAX_PROBES = 16
@@ -693,7 +696,8 @@ def parse_module(text: str) -> Any:
 
     try:
         payload = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, RecursionError):
+        # PyYAML raises ValueError for an integer past Python's digit limit.
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -732,14 +736,21 @@ def format_excluded_import_note(exclusions: Mapping[str, tuple[str, list[str]]])
         return ""
     lines = [
         "These modules exist in the policy repository but are not import "
-        "targets for this module. Do not import them. When this source needs "
-        "a quantity that one of them names, declare it as an input whose name "
-        "equals that name, so that the module that states it fills it by name.",
+        "targets for this module. Do not import them. A value that this source "
+        "states, encode as a rule under its own name, also when one of them "
+        "names it. When this source needs, but does not state, exactly the "
+        "quantity that one of them names, declare it as an input whose name "
+        "equals that name, so that the module that states it fills it by name. "
+        "Use that name also where another rule of this prompt builds an input "
+        "name from a paragraph, subsection or section pointer; build one only "
+        "for a quantity that no listed name states. A listed name that also "
+        "covers a result that this source states does not name that quantity "
+        "exactly: do not use it as the input name.",
         "",
     ]
     for base, (reason, names) in sorted(exclusions.items()):
         lines.append(f"- `{base}`: {reason}.")
-        shown = list(names[:MAX_LISTED_NAMES])
+        shown = list(names[:MAX_NOTE_NAMES])
         if shown:
             more = len(names) - len(shown)
             lines.append(

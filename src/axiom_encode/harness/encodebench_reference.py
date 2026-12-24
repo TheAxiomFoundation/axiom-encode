@@ -1478,7 +1478,7 @@ def stored_outcomes(
             continue
         if row.get("encoder_version") != encoder_version:
             continue
-        if row.get("outcome") in ("already_cited_on_main", "review_retry_not_run"):
+        if QUEUE_OUTCOME_CLASSES.get(str(row.get("outcome"))) == "note":
             skip("note")
             continue
         checks = (

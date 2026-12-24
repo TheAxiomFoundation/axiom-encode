@@ -591,3 +591,84 @@ def test_prepare_eval_workspace_without_a_reference_copies_no_section_module(
     assert str(files["10"]) not in {
         item["source_path"] for item in manifest["context_files"]
     }
+
+
+def _with_source(text: str, citation: str) -> str:
+    return text.replace(
+        "format: rulespec/v1\n",
+        "format: rulespec/v1\nmodule:\n  source_verification:\n"
+        f"    corpus_citation_path: {citation}\n",
+        1,
+    )
+
+
+def test_prepare_eval_workspace_leaves_out_a_section_module_that_contains_the_unit(
+    tree, tmp_path, monkeypatch
+):
+    # The load-probe arm is off. The section module whose source contains the
+    # unit is still left out, because the compile gate refuses its import; the
+    # sibling paragraph module stays, and the note lists the section's names.
+    monkeypatch.delenv(evals.CONTEXT_IMPORT_GUARD_ENV, raising=False)
+    root, files = tree
+    files["10"].write_text(
+        _with_source(_live("net_monthly_income"), "us/regulation/7/273/10")
+    )
+    sibling = _write(
+        root / "regulations" / "7-cfr" / "273" / "10" / "e" / "1.yaml",
+        _with_source(_live("household_net_income"), "us/regulation/7/273/10/e/1"),
+    )
+    workspace = evals.prepare_eval_workspace(
+        citation=UNIT,
+        runner=evals.parse_runner_spec("openai:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text=(
+            "reduced by 30 percent of the household's net monthly income as "
+            "calculated in paragraph (e)(1) of this section."
+        ),
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={
+            "source_attestation": {"requested_corpus_citation_path": UNIT}
+        },
+        extra_context_paths=[],
+    )
+    manifest = json.loads(workspace.manifest_file.read_text())
+    copied = {item["source_path"] for item in manifest["context_files"]}
+    assert str(sibling) in copied
+    assert str(files["10"]) not in copied
+    assert str(files["10"].with_suffix(".test.yaml")) not in copied
+    assert list(manifest["excluded_import_modules"]) == ["us:regulations/7-cfr/273/10"]
+    note = (workspace.root / evals.EXCLUDED_IMPORT_FILE_NAME).read_text()
+    assert "`us:regulations/7-cfr/273/10`" in note
+    assert "net_monthly_income" in note
+    assert "household_net_income" not in note
+
+
+def test_prepare_eval_workspace_keeps_a_section_module_of_another_section(
+    tree, tmp_path, monkeypatch
+):
+    # Known-bad guard: a module whose source does not contain the unit stays.
+    monkeypatch.delenv(evals.CONTEXT_IMPORT_GUARD_ENV, raising=False)
+    root, files = tree
+    files["10"].write_text(
+        _with_source(_live("net_monthly_income"), "us/regulation/7/273/10")
+    )
+    workspace = evals.prepare_eval_workspace(
+        citation="us/regulation/7/273/9/a/1",
+        runner=evals.parse_runner_spec("openai:gpt-5.5"),
+        output_root=tmp_path / "out",
+        source_text="the net monthly income in § 273.10(e)(1) applies.",
+        axiom_rules_path=root,
+        mode="repo-augmented",
+        source_metadata_payload={
+            "source_attestation": {
+                "requested_corpus_citation_path": "us/regulation/7/273/9/a/1"
+            }
+        },
+        extra_context_paths=[files["10"]],
+    )
+    manifest = json.loads(workspace.manifest_file.read_text())
+    assert str(files["10"]) in {
+        item["source_path"] for item in manifest["context_files"]
+    }
+    assert "excluded_import_modules" not in manifest

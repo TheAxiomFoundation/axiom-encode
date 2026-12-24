@@ -152,7 +152,10 @@ from axiom_encode.harness.start_date_evidence import (
     date_silent_start_issues,
 )
 from axiom_encode.harness.strict_statute_outline import strict_statute_outline
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
 from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
@@ -5229,14 +5232,21 @@ def recognize_source_structure(
             sorted(branches, key=lambda branch: (branch.start, len(branch.path)))
         )
     # A listed record reads its outline with the U.S. Code levels below a
-    # clause (_US_CODE_OUTLINE_RECORDS). Unlisted
-    # text gets them only from the strict reader below.
+    # clause (_US_CODE_OUTLINE_RECORDS). The only
+    # other place they open is a record listed for the strict reader.
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
-        strict = _strict_statute_source_structure(source_text, corpus_citation_path)
-        if strict:
-            return _with_display_paths(strict)
+        strict_view = _us_code_outline_listed_view(
+            source_text, corpus_citation_path, _STRICT_STATUTE_OUTLINE_RECORDS
+        )
+        if strict_view is not None:
+            strict = strict_statute_source_structure(strict_view, corpus_citation_path)
+            if strict:
+                return _with_display_paths(
+                    replace(branch, text=source_text[branch.start : branch.end].strip())
+                    for branch in strict
+                )
         return _with_display_paths(
             _recognize_source_structure(
                 source_text,
@@ -5256,12 +5266,14 @@ def recognize_source_structure(
     )
 
 
-def _strict_statute_source_structure(
+def strict_statute_source_structure(
     source_text: str, corpus_citation_path: str
 ) -> tuple[SourceStructureBranch, ...]:
     """Read an outline with upper-roman items that has only one possible reading.
 
-    Returns nothing when :func:`strict_statute_outline` refuses the text.
+    Returns nothing when :func:`strict_statute_outline` refuses the text. The
+    recognizer calls this only for ``_STRICT_STATUTE_OUTLINE_RECORDS``. Call it
+    directly to compare a record's strict reading before listing the record.
     """
 
     outline = strict_statute_outline(source_text, corpus_citation_path)
@@ -5838,9 +5850,7 @@ _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS = (
 # below a clause: subclause (I), item (aa) and subitem (AA). Each entry holds
 # the record's corpus citation path, the SHA-256 of its UTF-8 text and the
 # text's length in characters. Only a recognizer call given that path and that
-# text, each as an exact str, opens the new levels in the general reader.
-# strict_statute_outline separately reads (I), (aa) and (AA) in unlisted text that
-# allows only one outline. Every other recognizer call
+# text, each as an exact str, opens the new levels. Every other recognizer call
 # reads as it did before them while its inputs' methods return what they did: a
 # str subclass whose methods call the recognizer on a listed record can carry
 # that call's reading into its own (see _us_code_outline_listed_view). The text
@@ -5866,6 +5876,14 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Source records whose outline strict_statute_outline reads, in the same form as
+# _US_CODE_OUTLINE_RECORDS and matched in the same way. A record joins only when
+# somebody has compared its strict reading with the printed law: a wrong reading
+# can hide a provision from the completeness check. None is listed yet
+# (axiom-encode#2874).
+_STRICT_STATUTE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = ()
+
+
 def _us_code_outline_record_is_listed(
     source_text: str, corpus_citation_path: str
 ) -> bool:
@@ -5880,7 +5898,9 @@ _US_CODE_OUTLINE_BLANK_EDGE = frozenset(" \t\n\r")
 
 
 def _us_code_outline_listed_view(
-    source_text: str, corpus_citation_path: str
+    source_text: str,
+    corpus_citation_path: str,
+    records: tuple[tuple[str, str, int], ...] | None = None,
 ) -> str | None:
     """The text a listed record's outline is read from, or None if none is listed.
 
@@ -5906,14 +5926,16 @@ def _us_code_outline_listed_view(
     what the method does with it can change the reading of an outer call
     that is not listed.
     """
+    if records is None:
+        records = _US_CODE_OUTLINE_RECORDS
     if type(source_text) is not str or type(corpus_citation_path) is not str:
         return None
-    if all(path != corpus_citation_path for path, *_ in _US_CODE_OUTLINE_RECORDS):
+    if all(path != corpus_citation_path for path, *_ in records):
         return None
     text = source_text.replace("\r\n", "\n").replace("\r", "\n").strip()
     # surrogatepass keeps the hash from raising on text main accepts.
     digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    if (corpus_citation_path, digest, len(text)) not in _US_CODE_OUTLINE_RECORDS:
+    if (corpus_citation_path, digest, len(text)) not in records:
         return None
     view = re.sub(r"\r(?!\n)", "\n", source_text)
     first = len(view) - len(view.lstrip())
@@ -58763,7 +58785,10 @@ def _constant_rule_environment(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             formula = version["formula"]
             with contextlib.suppress(SyntaxError, ValueError):
-                value = ast.literal_eval(str(formula))
+                # `1 / 2` is the value 0.5 from its own start date, as `0.5` is.
+                value = proper_fraction_value(rule, formula)
+                if value is None:
+                    value = ast.literal_eval(str(formula))
                 if isinstance(value, (str, int, float, bool)) and not isinstance(
                     value,
                     complex,

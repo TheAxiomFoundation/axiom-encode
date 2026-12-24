@@ -172,6 +172,7 @@ from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
 from . import import_load_guard as _import_load_guard
+from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
     CONTEXT_INTERFACE_KIND,
@@ -260,7 +261,9 @@ from .source_completeness import (
     recognize_source_structure,
 )
 from .start_date_evidence import (
+    heading_effective_date,
     is_manual_citation,
+    publisher_heading_in_records,
     start_date_evidence_from_metadata,
 )
 from .validator_pipeline import (
@@ -1312,6 +1315,14 @@ class EvalWorkspace:
     source_metadata: dict[str, object] | None = None
     provision_metadata_file: Path | None = None
     provision_metadata_text: str | None = None
+    # The witnessed publisher heading that `provision-metadata.txt` shows
+    # (`CorpusSourceUnit.publisher_heading`); the start-date rule names it.
+    publisher_heading: str | None = None
+    # The witnessed publisher heading whether or not the file shows it
+    # (`CorpusSourceUnit.witnessed_heading`): when it looks dated, the
+    # start-date check refuses the evidence floor, so the start rule does not
+    # offer the floor either.
+    witnessed_heading: str | None = None
     publisher_history_notes_text: str | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
@@ -1336,14 +1347,17 @@ class EvalWorkspace:
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
     # `excluded-import-modules.txt`: context modules left out as import
-    # targets (`import_load_guard.py`); None unless the default-off context
-    # import guard ran and left a module out.
+    # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
+    # `surrounding-context.txt`: the own text of the units above this unit or
+    # the other blocks of its manual page (`surrounding_context.py`).
+    surrounding_context: _surrounding_context.SurroundingContext | None = None
 
 
-#: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
-#: do not load out of the copied context, with a note naming them. It changes
-#: what the model reads, so it stays off until an EncodeBench run measures it.
+#: Default-off EncodeBench arm: also leave modules that do not load out of the
+#: copied context (modules whose source contains the unit are always left out).
+#: It changes what the model reads, so it stays off until an EncodeBench run
+#: measures it.
 CONTEXT_IMPORT_GUARD_ENV = "AXIOM_ENCODE_CONTEXT_IMPORT_GUARD"
 EXCLUDED_IMPORT_FILE_NAME = "excluded-import-modules.txt"
 
@@ -1365,6 +1379,14 @@ class CorpusSourceUnit:
     provision_metadata: dict[str, object] = field(default_factory=dict)
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     amendment_request: str | None = None
+    # The unit row's heading when the structural witness shows it is the
+    # publisher's own text and `provision_metadata` shows it
+    # (`start_date_evidence.publisher_heading_in_records`).
+    publisher_heading: str | None = None
+    # The witnessed heading also when `provision_metadata` does not show it
+    # (empty metadata, a different manifest `heading`): a dated one bars the
+    # evidence floor in the start-date check and in the start rule.
+    witnessed_heading: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2188,6 +2210,8 @@ def run_source_eval(
                     policy_path=policy_path,
                     source_metadata_payload=source_metadata_payload,
                     provision_metadata=source_unit.provision_metadata,
+                    publisher_heading=source_unit.publisher_heading,
+                    witnessed_heading=source_unit.witnessed_heading,
                     amendment_documents=source_unit.amendment_documents,
                     runtime_axiom_rules_path=runtime_axiom_rules_path,
                     mode=mode,
@@ -2314,6 +2338,38 @@ def _curated_provision_metadata(
         if value and key not in curated:
             curated[key] = value
     return curated
+
+
+def _with_recorded_heading(
+    provision_metadata: dict[str, object],
+    publisher_heading: str | None,
+) -> tuple[dict[str, object], str | None]:
+    """Show the unit's witnessed publisher heading under its corpus field name.
+
+    ``publisher_heading`` is the row's heading when the structural witness
+    shows it is the publisher's own text
+    (:func:`start_date_evidence.publisher_heading_in_records`); the resolver
+    binds the body alone into ``source.txt``, so the heading is otherwise
+    dropped. Metadata that is empty stays empty (an empty mapping keeps the
+    source-text-only prompt). Metadata that already shows the same text as
+    ``title`` or ``heading`` is kept as is; metadata whose own ``heading``
+    differs is kept, and the heading is then not shown. Returns the metadata
+    and the heading it shows, or ``None``.
+    """
+
+    if publisher_heading is None or not provision_metadata:
+        return provision_metadata, None
+    key = " ".join(publisher_heading.split()).casefold()
+    shown = {
+        " ".join(value.split()).casefold()
+        for name in ("title", "heading")
+        if isinstance(value := provision_metadata.get(name), str)
+    }
+    if key in shown:
+        return provision_metadata, publisher_heading
+    if "heading" in provision_metadata:
+        return provision_metadata, None
+    return {**provision_metadata, "heading": publisher_heading}, publisher_heading
 
 
 def _drop_mechanical_metadata(value: object) -> object:
@@ -7392,14 +7448,20 @@ def prepare_eval_workspace(
     extra_context_paths: list[Path] | None = None,
     review_findings_paths: list[Path] | None = None,
     target_relative_output: Path | None = None,
+    publisher_heading: str | None = None,
+    witnessed_heading: str | None = None,
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
+    ``surrounding_context`` is the text around this unit that can decide how
+    it applies; an empty one leaves the workspace unchanged.
 
-    ``context_import_probe`` turns on the context import guard (see
-    `_context_import_exclusions`); without it the workspace is unchanged.
+    ``context_import_probe`` also leaves out context modules that do not load
+    (see `_context_import_exclusions`, which always leaves out a module whose
+    source contains the unit).
     """
     if producer_review_guidance is not None:
         if review_findings_paths:
@@ -7714,16 +7776,18 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
-        if context_import_probe is not None:
-            expanded_context, excluded_imports = _context_import_exclusions(
-                expanded_context,
-                context_corpus_root,
-                target_rel,
-                probe=context_import_probe,
-                source_citation_path=(
-                    citation if _looks_like_corpus_citation_path(citation) else None
-                ),
-            )
+        # The ancestor exclusion always runs: it is decided by corpus
+        # containment alone, and the compile gate refuses every import of an
+        # ancestor module. The load probe runs only while its arm is on.
+        expanded_context, excluded_imports = _context_import_exclusions(
+            expanded_context,
+            context_corpus_root,
+            target_rel,
+            probe=context_import_probe,
+            source_citation_path=(
+                citation if _looks_like_corpus_citation_path(citation) else None
+            ),
+        )
 
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
@@ -7777,6 +7841,13 @@ def prepare_eval_workspace(
             importer_interface_text
         )
         workspace_inputs.append((IMPORTER_INTERFACE_FILE_NAME, "required"))
+    if surrounding_context and surrounding_context.text:
+        (
+            workspace_root / _surrounding_context.SURROUNDING_CONTEXT_FILE_NAME
+        ).write_text(surrounding_context.text, encoding="utf-8")
+        workspace_inputs.append(
+            (_surrounding_context.SURROUNDING_CONTEXT_FILE_NAME, "required")
+        )
 
     def manifest_text(
         manifest_context: list[EvalContextFile],
@@ -7818,6 +7889,10 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if surrounding_context:
+            manifest_payload["surrounding_context"] = (
+                surrounding_context.manifest_payload()
+            )
         if publisher_history_notes_text:
             manifest_payload["publisher_history_notes_file"] = history_notes_file.name
             manifest_payload["publisher_history_notes_sha256"] = hashlib.sha256(
@@ -7877,9 +7952,22 @@ def prepare_eval_workspace(
         source_metadata=source_metadata,
         provision_metadata_file=provision_metadata_file,
         provision_metadata_text=provision_metadata_text or None,
+        # Named by the start-date rule only when the written file shows it
+        # (the metadata render is bounded and can be truncated).
+        publisher_heading=(
+            publisher_heading
+            if publisher_heading is not None
+            and json.dumps(publisher_heading, ensure_ascii=False)
+            in (provision_metadata_text or "")
+            else None
+        ),
+        witnessed_heading=(
+            witnessed_heading if witnessed_heading is not None else publisher_heading
+        ),
         publisher_history_notes_text=publisher_history_notes_text,
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
+        surrounding_context=surrounding_context,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
@@ -8299,6 +8387,14 @@ def resolve_corpus_source_unit(
                     },
                     **provision_metadata,
                 }
+        witnessed_heading = (
+            publisher_heading_in_records(target_row, active_records)
+            if target_row is not None and target_row.row == resolved.row
+            else None
+        )
+        provision_metadata, publisher_heading = _with_recorded_heading(
+            provision_metadata, witnessed_heading
+        )
         history_notes = publisher_history_notes(target_row, lambda: active_records)
         if history_notes is not None:
             provision_metadata[HISTORY_NOTES_KEY] = history_notes.render()
@@ -8310,6 +8406,8 @@ def resolve_corpus_source_unit(
             source_attestation=resolved.to_attestation(),
             resolved_source=resolved,
             provision_metadata=provision_metadata,
+            publisher_heading=publisher_heading,
+            witnessed_heading=witnessed_heading,
             amendment_documents=_discover_amendment_documents(
                 active_records,
                 release=release,
@@ -10040,7 +10138,11 @@ def _select_own_cfr_section_context_files(
     the live modules at that paragraph's path, or at its nearest ancestor
     paragraph that has any, and then the section file and its live
     subdirectory modules, so the encoder can import the value instead of
-    declaring a new input. The unit's own module is never selected.
+    declaring a new input. The unit's own module is never selected. A
+    selected module whose source contains the unit (the section file, or an
+    ancestor paragraph of the unit) is later left out by
+    `_context_import_exclusions` and listed in the excluded-imports note,
+    because the compile gate refuses its import.
     """
     group = _own_cfr_section_reference_group(citation, source_text)
     if group is None:
@@ -11302,17 +11404,26 @@ def _evaluate_artifact_in_scope(
         advisory_context = advisory_review_context(
             ci_advisory_records, source_in_prompt=True
         )
-        review_source = generalist_review_source(
-            source_text, advisory_context=advisory_context
-        )
-        review_context = review_source.single_call_context()
         # The encode retry loop feeds only compile/CI findings back to the
         # model and never gates apply on the reviewer, so in that lane a
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
-        if skip_reviewers or (
+        reviewer_runs = not skip_reviewers and not (
             reviewers_require_deterministic_pass and deterministic_rejected
-        ):
+        )
+        review_source = generalist_review_source(
+            source_text,
+            advisory_context=advisory_context,
+            surrounding_context=(
+                _surrounding_context.surrounding_context(
+                    source_citation_path, local_corpus_release
+                )
+                if reviewer_runs
+                else None
+            ),
+        )
+        review_context = review_source.single_call_context()
+        if not reviewer_runs:
             generalist_review_result = ValidationResult(
                 validator_name="generalist-reviewer",
                 passed=True,
@@ -11683,17 +11794,22 @@ GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
 
 
 def generalist_review_source(
-    source_text: str, *, advisory_context: str = ""
+    source_text: str,
+    *,
+    advisory_context: str = "",
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> ReviewSource:
     """The source excerpt of a generalist review and the context around it.
 
     One call shows the first 4,000 characters of the excerpt between the two
     context strings; a chunked review shows each chunk of the excerpt between
     them. ``advisory_context`` is the text of advisory validator findings,
-    empty when there are none.
+    empty when there are none. ``surrounding_context`` is the text
+    around the slice, as the encoder got it; it stands outside the excerpt,
+    so it is no part of the reviewed source.
     """
 
-    context_after = ""
+    context_after = _surrounding_context.reviewer_guidance(surrounding_context)
     if re.search(
         r"\bon the first day\b|\bnext benefit week\b|\bon or after the day\b",
         source_text,
@@ -13094,6 +13210,8 @@ def _run_single_eval_once(
         mode=mode,
         source_metadata_payload=source_metadata_payload,
         provision_metadata=source_unit.provision_metadata,
+        publisher_heading=source_unit.publisher_heading,
+        witnessed_heading=source_unit.witnessed_heading,
         amendment_documents=source_unit.amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
@@ -13110,6 +13228,9 @@ def _run_single_eval_once(
             local_corpus_release=corpus_release,
             rulespec_dependency_roots=rulespec_dependency_roots,
             axiom_rules_engine_ref=axiom_rules_engine_ref,
+        ),
+        surrounding_context=_surrounding_context.surrounding_context(
+            _source_metadata_citation_path(source_metadata_payload), corpus_release
         ),
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
@@ -13682,6 +13803,8 @@ def _run_single_source_eval(
     review_findings_paths: list[Path] | None = None,
     require_complete_source_unit: bool = False,
     amendment_request: str | None = None,
+    publisher_heading: str | None = None,
+    witnessed_heading: str | None = None,
 ) -> EvalResult:
     """Run one eval on a corpus-backed source unit rather than a USC citation."""
     workspace = prepare_eval_workspace(
@@ -13693,6 +13816,8 @@ def _run_single_source_eval(
         mode=mode,
         source_metadata_payload=source_metadata_payload,
         provision_metadata=provision_metadata,
+        publisher_heading=publisher_heading,
+        witnessed_heading=witnessed_heading,
         amendment_documents=amendment_documents,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
@@ -13701,6 +13826,10 @@ def _run_single_source_eval(
             runtime_axiom_rules_path,
             local_corpus_release=local_corpus_release,
             rulespec_dependency_roots=rulespec_dependency_roots,
+        ),
+        surrounding_context=_surrounding_context.surrounding_context(
+            _source_metadata_citation_path(source_metadata_payload),
+            local_corpus_release,
         ),
     )
 
@@ -15528,8 +15657,9 @@ Preferred principal output:
             guidance_parts.append(
                 render_date_silent_scaffold_guidance(precedent_dates=False)
             )
-        start_date_evidence = start_date_evidence_from_metadata(
-            workspace.source_metadata
+        start_date_evidence = replace(
+            start_date_evidence_from_metadata(workspace.source_metadata),
+            publisher_heading=workspace.witnessed_heading,
         )
         guidance_parts.append(
             render_date_silent_start_guidance(
@@ -15537,6 +15667,11 @@ Preferred principal output:
                 expression_date=start_date_evidence.expression_date,
                 evidence_floor=start_date_evidence.evidence_floor,
                 preferred_start=start_date_evidence.preferred_start,
+                # Named only when the heading states a start in the
+                # effective-label shape, the same condition as the check.
+                publisher_heading=workspace.publisher_heading,
+                heading_start=heading_effective_date(workspace.publisher_heading),
+                floor_barred_by_heading=start_date_evidence.floor_barred_by_heading,
             )
         )
     elif (
@@ -15584,6 +15719,11 @@ Preferred principal output:
         if has_injected_context
         else "- Treat that source text as the only source of legal truth for this artifact."
     )
+    if workspace.surrounding_context and workspace.surrounding_context.text:
+        legal_authority_instruction += (
+            "\n- The surrounding context below is also legal evidence, for how this unit"
+            "\n  applies only."
+        )
     dated_parameter_instruction = ""
     if amendment_section or (has_injected_context and not history_notes_text):
         # An amendment note names a change and its date, but not the words that
@@ -15783,7 +15923,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}
+{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
 {source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
@@ -19958,22 +20098,41 @@ _CONTEXT_IMPORT_GUARD_KINDS = frozenset(
 )
 
 
+def _gate_resolved_context_module(
+    source_path: Path, base: str, policy_root: Path
+) -> Path:
+    """The file that the compile gate reads for an import of ``base``.
+
+    The gate resolves an import of the active jurisdiction in the active root.
+    For a context module of another checkout that is the active root's own file
+    at the same path, when it exists.
+    """
+
+    prefix, _, relative = base.partition(":")
+    if relative and prefix == jurisdiction_prefix(policy_root):
+        own = policy_root / f"{relative}.yaml"
+        if own.is_file():
+            return own
+    return source_path
+
+
 def _context_import_exclusions(
     expanded_context: list[tuple[Path, str]],
     policy_root: Path,
     target_rel: Path | None,
     *,
-    probe: Callable[[Path], _import_load_guard.LoadProbe],
+    probe: Callable[[Path], _import_load_guard.LoadProbe] | None,
     source_citation_path: str | None = None,
 ) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
     """Leave out context modules that the target must not import.
 
     A module whose source contains this unit's source (corpus containment,
-    as in the eval refusal) and a module that does not load on the pinned
-    engine are left out with their companion tests. The exclusions map each
-    import base to the reason and its rules with entity, dtype and period, so
-    the model can declare same-name inputs. A probe that cannot decide or
-    fails keeps the module.
+    as in the eval refusal) and, with a probe, a module that does not load on
+    the pinned engine are left out with their companion tests. The exclusions
+    map each import base to the reason and its rules with entity, dtype and
+    period, so the model can declare same-name inputs. Without a probe (its
+    arm is off) only the containment exclusion runs. A probe that cannot
+    decide or fails keeps the module.
     """
 
     excluded: dict[str, tuple[str, list[str]]] = {}
@@ -19988,7 +20147,11 @@ def _context_import_exclusions(
         if not base:
             continue
         try:
-            payload = _import_load_guard.parse_module(source_path.read_text())
+            payload = _import_load_guard.parse_module(
+                _gate_resolved_context_module(
+                    source_path, base, policy_root
+                ).read_text()
+            )
         except OSError:
             continue
         target_module = (
@@ -20016,6 +20179,8 @@ def _context_import_exclusions(
                 "modules of its sub-units replace it"
             )
         else:
+            if probe is None:
+                continue
             try:
                 verdict = probe(source_path)
             except Exception:
@@ -20027,10 +20192,13 @@ def _context_import_exclusions(
                 + (verdict.detail or "load failed")
                 + ")"
             )
-        excluded[base] = (
-            reason,
-            _import_load_guard.exported_rule_descriptions(payload),
-        )
+        try:
+            descriptions = _import_load_guard.exported_rule_descriptions(payload)
+        except ValueError:
+            # A rule name that cannot become text (a huge hex integer) lists
+            # no names; the module is still left out.
+            descriptions = []
+        excluded[base] = (reason, descriptions)
         excluded_modules.add(source_path.resolve())
     if not excluded_modules:
         return expanded_context, excluded

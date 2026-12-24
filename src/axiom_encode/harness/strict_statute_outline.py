@@ -16,10 +16,16 @@ A text is read only when all of this holds:
 * No list of roman numerals or doubled letters has only one item, which could
   also be the next letter of a shallower list.
 * No list opens after an unlabelled line, which may close the level above it.
-* No labelled line can be the rest of a wrapped cross-reference.
+* No labelled line can be the rest of a wrapped cross-reference. A line that
+  names a provision and ends in a comma, or ends in an abbreviation such as
+  "No.", may run on into the next line.
 * No label inside a line can be the next item of the outline, and none that
-  follows a sentence stop or a dash can be an item at all.
+  follows a sentence stop, a dash or its line's own label can be an item at all.
 * No label stands inside double quotes.
+* The text has at most ``_MAX_LABELS`` labels at the start of its lines.
+
+The recognizer uses this reader only for records that somebody has compared
+(``_STRICT_STATUTE_OUTLINE_RECORDS`` in ``source_completeness``).
 """
 
 from __future__ import annotations
@@ -52,25 +58,48 @@ _LABEL = re.compile(r"\(([A-Za-z0-9]+)\)")
 _OTHER_LINE_LABEL = re.compile(
     r"\s*(?:\(\s|[(\[][^\s()]{1,12}[)\]]|[A-Za-z0-9]{1,5}[.)](?:\s|$)|[-*•–§])"
 )
-_CLOSED_LINE = re.compile(r"(?:[.!?]|[;:,—–-](?:[ \t]*(?:and|or))?)[ \t]*$")
+_CLOSED_LINE = re.compile(
+    r"(?:[.!?]|(?:[;:,—–]|(?<![A-Za-z0-9])-)(?:[ \t]*(?:and|or))?)[ \t]*$"
+)
 _CONTINUES_REFERENCE = re.compile(
-    r"[ \t]*(?:[,;.)]|(?:of|or|and|through)\b|to[ \t]*\()"
+    r"[ \t]*(?:[,;.)]|(?:of|or|and|through|above|below)\b|to[ \t]*\()"
 )
-_ENDS_IN_REFERENCE = re.compile(
-    r"(?:\([A-Za-z0-9]+\)|\b\d[\w.-]{0,12})[ \t]*,(?:[ \t]*(?:and|or))?[ \t]*$"
+_CITATION_NOUN = (
+    r"\b(?:sub)?(?:section|paragraph|subparagraph|clause|item|title|part|chapter|"
+    r"division)s?\b"
 )
-_AFTER_STOP = re.compile(r"[.!?;:—–]\s*$")
+_ENDS_IN_COMMA = re.compile(r",(?:[ \t]*(?:and|or))?[ \t]*$")
+_NAMES_A_PROVISION = re.compile(
+    rf"{_CITATION_NOUN}|§|\([A-Za-z0-9]+\)", flags=re.IGNORECASE
+)
+_ENDS_IN_NUMBER = re.compile(r"\b\d[\w.-]{0,12}[ \t]*,(?:[ \t]*(?:and|or))?[ \t]*$")
+_ENDS_IN_ABBREVIATION = re.compile(
+    r"(?:\b(?:nos?|(?:sub)?(?:secs?|pars?|paras?|cls?|chs?|chap|pts?|divs?)|arts?|"
+    r"tit|pp?|cf|vs?|seq|stat|pub|supp|(?:[a-z]\.)+[a-z])|§)\.[ \t]*$",
+    flags=re.IGNORECASE,
+)
+_STOPS = frozenset(".!?;:—–")
 # A label inside a line is a reference when a citation noun, a section number or
 # another label of the same reference stands right before it.
 _REFERENCE_BEFORE = re.compile(
-    r"(?:\b(?:sub)?(?:section|paragraph|clause|item|title|part|chapter|division)s?"
-    r"\s+|\b\d[\w.-]{0,12}|\([A-Za-z0-9]+\))$",
+    rf"(?:{_CITATION_NOUN}\s+|\b\d[\w.-]{{0,12}}|\([A-Za-z0-9]+\))$",
     flags=re.IGNORECASE,
 )
 _ROMAN = re.compile(r"(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
 _SINGLE_ITEM_IS_DOUBTFUL = frozenset({"roman", "upper-roman", "item", "subitem"})
 _REFERENCE_WINDOW = 32
 _MAX_READINGS = 8
+_MAX_LABELS = 5000
+
+
+_State = tuple[tuple[int, int], ...]
+
+
+class _Reading(NamedTuple):
+    """The open levels after a label, linked to the reading of the label before."""
+
+    state: _State
+    before: _Reading | None
 
 
 class StrictOutlineLabel(NamedTuple):
@@ -108,11 +137,11 @@ def _ordinal(label: str, category: str) -> int | None:
 
 
 def _next_states(
-    state: tuple[tuple[int, int], ...],
+    state: _State,
     label: str,
     levels: tuple[str, ...],
     root_levels: tuple[int, ...],
-) -> list[tuple[tuple[int, int], ...]]:
+) -> list[_State]:
     """Each way ``label`` can follow ``state``, the open (level, ordinal) pairs."""
 
     if not state:
@@ -132,15 +161,35 @@ def _next_states(
     return states
 
 
-def _line_is_closed(line: str) -> bool:
-    """Whether a labelled line can follow ``line``, or continues its sentence."""
+def _line_is_closed(line: str, names_a_provision: bool) -> bool:
+    """Whether a labelled line can follow ``line``, or continues its sentence.
 
-    if _ENDS_IN_REFERENCE.search(line):
-        return False
+    ``names_a_provision`` says whether the text since the last label at the start
+    of a line cites one, so that a reference may still be open at a comma.
+    """
+
     marker = _LINE_MARKER.match(line)
+    body_start = 0 if marker is None else marker.end()
+    if _ENDS_IN_COMMA.search(line, body_start) and (
+        names_a_provision or _ENDS_IN_NUMBER.search(line, body_start)
+    ):
+        return False
+    if _ENDS_IN_ABBREVIATION.search(line, body_start):
+        return False
     return (marker is not None and marker.end() == len(line)) or (
         _CLOSED_LINE.search(line) is not None
     )
+
+
+def _label_can_be_inline_item(line: str, body_start: int, label_start: int) -> bool:
+    """Whether a label inside a line stands where a new item could start."""
+
+    before = label_start - 1
+    while before >= body_start and line[before].isspace():
+        before -= 1
+    while before >= body_start and line[before] in "\"'”’":
+        before -= 1
+    return before < body_start or line[before] in _STOPS
 
 
 def strict_statute_outline(
@@ -156,14 +205,14 @@ def strict_statute_outline(
         ),
         None,
     )
-    if scheme is None or "(II)" not in source_text or "\r" in source_text:
+    if scheme is None or "(II)" not in source_text:
         return ()
     levels, root_levels = scheme
 
-    # Each reading: the states after each label so far.
-    readings: list[tuple[tuple[tuple[int, int], ...], ...]] = [()]
+    readings = [_Reading((), None)]
     labels: list[tuple[int, str]] = []
     previous_line = ""
+    names_a_provision = False  # since the last label at the start of a line
     loose_line = False  # an unlabelled line stands after the last labelled one
     quote_depth = 0
     straight_quote_open = False
@@ -185,7 +234,10 @@ def strict_statute_outline(
             if (
                 quote_depth
                 or straight_quote_open
-                or (previous_line and not _line_is_closed(previous_line))
+                or (
+                    previous_line
+                    and not _line_is_closed(previous_line, names_a_provision)
+                )
                 or (after and not after[0].isspace())
                 or _CONTINUES_REFERENCE.match(after)
             ):
@@ -193,24 +245,30 @@ def strict_statute_outline(
             for label in _LABEL.findall(match["marker"]):
                 extended = []
                 for reading in readings:
-                    state = reading[-1] if reading else ()
+                    state = reading.state
                     for following in _next_states(state, label, levels, root_levels):
                         if loose_line and len(following) > len(state) > 0:
                             return ()
-                        extended.append((*reading, following))
+                        extended.append(_Reading(following, reading))
                 if not extended or len(extended) > _MAX_READINGS:
                     return ()
                 readings = extended
                 labels.append((line_start + match.start("marker"), label))
+                if len(labels) > _MAX_LABELS:
+                    return ()
                 loose_line = False
+            names_a_provision = False
+        names_a_provision = names_a_provision or (
+            _NAMES_A_PROVISION.search(line, body_start) is not None
+        )
         for inline in _LABEL.finditer(line, body_start):
+            if _label_can_be_inline_item(line, body_start, inline.start()):
+                return ()
             window_start = max(body_start, inline.start() - _REFERENCE_WINDOW)
             if _REFERENCE_BEFORE.search(line, window_start, inline.start()):
                 continue
-            if _AFTER_STOP.search(line, window_start, inline.start()) or any(
-                _next_states(
-                    reading[-1] if reading else (), inline[1], levels, root_levels
-                )
+            if any(
+                _next_states(reading.state, inline[1], levels, root_levels)
                 for reading in readings
             ):
                 return ()
@@ -223,10 +281,15 @@ def strict_statute_outline(
 
     if len(readings) != 1:
         return ()
-    if not any(levels[state[-1][0]] == "upper-roman" for state in readings[0]):
+    states: list[_State] = []
+    link: _Reading | None = readings[0]
+    while link is not None and link.state:
+        states.append(link.state)
+        link = link.before
+    states.reverse()
+    if not any(levels[state[-1][0]] == "upper-roman" for state in states):
         return ()
 
-    states = readings[0]
     for state, following in zip(states, (*states[1:], ()), strict=True):
         # The lists that the next label closes, and the text closes the rest.
         for depth, (level, ordinal) in enumerate(state):

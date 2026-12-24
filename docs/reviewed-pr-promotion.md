@@ -1094,6 +1094,183 @@ It does **not** guarantee:
   then show status, score and findings for each unit. Nothing writes it yet.
 - A counter of reviews per unit that the reviewing machine cannot reset.
 
+## Reviewed replacement (inactive)
+
+A reviewed replacement puts new bytes at the path of a landed module (see
+`docs/local-reviewed-replacements.md` for the writer and its receipt, and
+`docs/reviewed-replacement-review-record.md` for the review binding). This
+section is the hosted wiring of that writer. It is off: every entry point
+refuses unless both lane constants,
+`reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED` and
+`reviewed_replacement_receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED`, are
+exactly `True`. No input, variable or setting turns them.
+
+**Dispatch.** The promotion wrapper takes one more optional key,
+`replacement`, read only while both constants are on. With either off the
+wrapper's parser refuses the key with the same error as any unknown key. Its
+value is the dispatch request: the generator evidence and the
+behaviour-change record that the writer signs into the receipt, and the
+review binding. Before the dispatch, the local step
+`review-record create --replacement-base <base> --replacement-admission-file F`
+(F holds exactly `generator` and `behavior_change_record`) runs the review in
+replacement mode on the subscription. It writes the pull request body record
+and `<record>.replacement-binding.json`, whose content is `review_binding`.
+
+```json
+{
+  "schema": "axiom-encode/reviewed-pr-promotion/v1",
+  "rulespec_pr": 2044,
+  "require_review_record": true,
+  "replacement": {
+    "generator": {"identity": "codex:gpt-5", "evidence_sha256": "<64 hex>"},
+    "behavior_change_record": null,
+    "review_binding": {"schema": "axiom-encode/replacement-review-binding/v1", "...": "..."}
+  },
+  "transaction": {"...": "as above"}
+}
+```
+
+A replacement names one unit (no `units`) and always requires
+`require_review_record: true`. The generator identity has the form the receipt
+admits and is never the central validator. The parser checks only the form
+of `review_binding` (an object with the binding schema). The writer verifies
+it (see "Writer" below and `docs/reviewed-replacement-review-record.md`).
+
+**Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
+to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
+the run, its enrolled dispatcher (or an exact-head owner approval, as the
+admission basis in force requires), the reviews, the candidate admission
+of `reviewed_replacement_admission.verify_replacement_candidate` and the
+trusted review status of the exact head (see "Trusted review status" below),
+with the reviews read again at the end. It writes the run-scoped selector file
+`reviewed-replacement-selector.json` and the step output `replacement=true`.
+
+**Provisioner.** The provision step passes
+`--reviewed-replacement-selector` instead of `--reviewed-pr-selector`, and
+only with the program engine. The root provisioner runs the exported
+encoder's own run binding in a separate `-I -B` interpreter. In that
+interpreter `axiom_encode` is an empty package whose path is the exported
+tree: the package `__init__` is not run, and a module loaded from outside the
+tree refuses. The binding takes the live reads again, and the provisioner
+writes two keys into the runtime attestation:
+
+- `reviewed_replacement_admission`: exactly the six members the writer
+  reads, `workflow_commit`, `selector` (with `actor` and `run_id`), `record`,
+  `generator`, `behavior_change_record` and `replacement_review_binding`.
+  The writer treats the binding member as optional (a local
+  `--require-review` run has none). The hosted lane always requires a review
+  record, so it always writes the binding, and the protected reader requires
+  all six;
+- `reviewed_replacement_run`: the whole run admission, for the publication
+  recheck.
+
+The step then reads the members with the protected runtime's reader
+(`runtime_attestation.load_reviewed_replacement_admission`). It refuses
+members for another run, country, pull request, head, path or citation, and a
+generator, behaviour-change record or review binding that differs from the
+dispatch wrapper
+(the selector file crossed the runner's temporary directory). It also
+requires the composer.
+
+**Writer.** The encode step adds `--replace` to `promote-reviewed-candidate`
+only when the wrapper's parser and the preflight output agree, with
+`--require-review-record`, and only with the composer. The writer re-runs the
+candidate admission live, runs the replacement check and whole-tree
+validation, and signs the receipt.
+
+The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
+`--require-review` and `--require-review-record`; the hosted lane passes only
+`--require-review-record`. With the record, the writer needs a passed pull
+request body record for the exact new bytes at the reviewed head. The binding
+must verify against the base bytes, its own replacement-check report, the
+attested generator and behaviour-change record, and the record's review.
+Missing, stale or other-bytes input refuses before signing. The manifest
+signs the binding as `replacement_review`.
+
+**Run authorization recheck.** Before it signs, the replacement writer
+rechecks the run authorization live (`revalidate_replacement_run` on the
+attested `reviewed_replacement_run`): the run is still in progress at the same
+commit, the dispatcher (or the exact-head approvals) is unchanged, main is
+still the base, and no changes-requested review is new. A withdrawn approval
+refuses before any signature, as in the new-module writer.
+
+**Provenance guard.** The step "Verify generated provenance" runs
+`guard-generated` on the signed checkout. For a replacement its `--base-ref`
+is the reviewed base commit, read from the attested admission record
+(`record.base_commit`), because the receipt check compares the recorded
+predecessor digests with the bytes at that base; at the candidate head those
+bytes are already replaced. The step stops when the record is for another
+candidate or its base is not an ancestor of the candidate head. Every other
+run keeps the dispatched RuleSpec ref.
+
+**Trusted review status.** Nothing in this lane is signed by a reviewer:
+the review record sits in the pull request body and the binding in the
+dispatch, which anyone with write access and the dispatch right can write.
+The option B status closes that hole, and the replacement run requires it in
+code:
+
+- the run binding (preflight and root provisioner) reads the status list of
+  the exact head (LIST endpoint, every page) and refuses unless it was read
+  to its end and holds exactly one `axiom/candidate-review` status by an
+  enrolled publisher (`auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`, empty
+  as shipped), with state `success` and a description
+  `replacement-sha256:<64 hex>`. A status by another account has no weight;
+  a second trusted status of any state refuses. The provisioner attests the
+  status as `review_status` of the run admission;
+- `revalidate_replacement_run` (the writer right before it signs, and the
+  publication recheck) reads the list again and refuses unless it holds
+  exactly that one trusted status;
+- the writer refuses unless the description is `replacement-sha256:` and
+  `candidate_review_status.replacement_review_digest` of the pull request
+  body record it admitted and the attested binding. A run whose admission
+  carries a binding refuses `--require-review` (a review made in the writer,
+  whose digest no status names); the provisioner always writes the binding.
+  Open: a writer member without the binding (never written by the
+  provisioner, refused by the protected reader) still takes the
+  `--require-review` path, which compares no digest. Retire that path for
+  replacements before the writer switch is turned on.
+- A status list longer than `MAX_STATUS_PAGES` pages reads as incomplete and
+  refuses: anyone with write access can block a head that way, but not admit
+  it.
+
+The publisher names that digest with
+`scripts/publish_candidate_review.py --replacement-binding`. Until a
+publisher is enrolled, every replacement run refuses.
+
+**Publication recheck.** `verify-publication` revalidates the run admission
+(`revalidate_replacement_run`) in an isolated child of the protected
+runtime's interpreter, which reads the attestation itself and gets no read
+token: the run is still in progress at the same commit with the same
+dispatcher, the head and base are unchanged, main is the base, the
+reviews give the same decision, and the head has the same one trusted review
+status. An attestation with both a
+new-module and a replacement admission is refused.
+
+**Read budget.** After the preflight, one replacement job takes about 64
+anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
+runner address. The count assumes one page each of changed files, of
+reviews and of the status list (one status read each in the provisioner, the
+writer's run recheck and the publication recheck). Every preflight therefore waits for the reset and reads again, and
+the job still starts with fewer reads than it needs. The last reads are the
+publication recheck and the review record read; the publication recheck runs
+after the signature, so a used-up budget there leaves a signature that is not
+published. Open before activation. Proposed fixes, not built: read with the
+job's own token (authenticated budget), or drop one of the writer's two
+candidate re-verifications (16 reads) now that the run recheck runs before
+the signature.
+
+**Not built.** The hosted job does not pass `--require-review`: that runs the
+model reviewer in the job, which is an API send. The passed review record and
+its binding stand in its place (see "Trusted review status" above). A
+pin cascade (receipt with `pin_cascade`) fails packaging, because
+publication of pinner manifests is not wired. An oracle
+comparison of old, new and reference values is not part of this lane.
+
+**Installer.** The provisioner takes the new flag
+`--reviewed-replacement-selector` and can write the two new attestation keys.
+A runtime that will run a replacement needs a reinstall with this
+provisioner. While the lane is off nothing changes for an installed runtime.
+
 ## Rollout
 
 Merge this one reusable encoder implementation only after independent review,
