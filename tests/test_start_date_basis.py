@@ -1,8 +1,8 @@
 """The start basis of a new candidate (#2212, strict option A).
 
-A start is supported only when code computes one of four bases for it from
-the unit's own evidence: ``printed``, ``heading``, ``metadata`` or
-``snapshot``. Every citation, text and date here is synthetic.
+A start is supported only when code computes one of five bases for it from
+the unit's own evidence: ``printed``, ``heading``, ``metadata``, ``revision``
+or ``snapshot``. Every citation, text and date here is synthetic.
 """
 
 from __future__ import annotations
@@ -1171,12 +1171,17 @@ def test_source_history_evidence_reads_the_excerpt_alone(excerpt, printed):
 def test_preferred_metadata_start_order(metadata, preferred):
     ev = evidence(stated_metadata=metadata_start_dates(metadata))
     assert ev.preferred_metadata_start == preferred
-    # Every stated date is a metadata basis, except a revision or
-    # current-through date while an effective date is stated.
+    # Every stated date is a basis, except a revision or current-through date
+    # while an effective date is stated.
     effective = any(name in sde.EFFECTIVE_DATE_FIELDS for name in metadata)
     for name, value in ev.stated_metadata.dates:
-        overridden = effective and name in sde.CURRENCY_DATE_FIELDS
-        assert (_basis(value, ev) == "metadata") is not overridden
+        if effective and name in sde.CURRENCY_DATE_FIELDS:
+            expected = None
+        elif name == sde.REVISION_DATE_FIELD:
+            expected = "revision"
+        else:
+            expected = "metadata"
+        assert _basis(value, ev) == expected
 
 
 @pytest.mark.parametrize(
@@ -1206,8 +1211,125 @@ def test_an_unreadable_effective_date_takes_the_basis_from_a_revision_date(
             {"source_note": "Amended 10/01/2024.", "manual_revision_date": "2025-03-01"}
         )
     )
-    assert _basis(date(2025, 3, 1), other) == "metadata"
+    assert _basis(date(2025, 3, 1), other) == "revision"
     assert other.preferred_metadata_start == date(2025, 3, 1)
+
+
+REVISED = date(2026, 7, 1)
+
+
+def revision_evidence(text: str = SILENT, **kwargs) -> StartDateEvidence:
+    metadata = {"manual_revision_date": "2026-07-01", **kwargs.pop("metadata", {})}
+    return evidence(
+        stated_metadata=metadata_start_dates(metadata),
+        effective_phrases=sde.effective_date_phrases(text),
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        SILENT,
+        "SNAP MANUAL  R. 7/1/2026  " + SILENT,
+        "Revised July 1, 2026. " + SILENT,
+        # No full date directly behind "effective".
+        "Effective May 1 the household receives the allowance.",
+        "Changes are effective the month after the report of 10/1/2025.",
+        "Benefits stay effective through June 30, 2024.",
+    ],
+    ids=["silent", "label", "revised", "no-year", "not-directly", "an-end"],
+)
+def test_a_revision_date_is_recorded_as_revision(text):
+    ev = revision_evidence(text)
+    assert ev.effective_phrases == ()
+    assert _basis(REVISED, ev, text) == "revision"
+    assert ev.preferred_metadata_start == REVISED
+    assert found(module("2026-07-01"), ev, text=text) == []
+
+
+def test_a_revision_date_that_something_states_as_effective_keeps_that_basis():
+    text = "Effective July 1, 2026, " + SILENT
+    assert _basis(REVISED, revision_evidence(text), text) == "printed"
+    headed = revision_evidence(publisher_heading="Allowance Effective July 1, 2026")
+    assert _basis(REVISED, headed) == "heading"
+    stated = revision_evidence(metadata={"effective_date": "2026-07-01"})
+    assert _basis(REVISED, stated) == "metadata"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Effective July 1, 2024",
+        "Effective October 1, 2025",
+        "Effective 10/1/08",
+        "EFFECTIVE 12/19/09",
+        "effective January 17, 1991",
+        "Effective Date: 10/01/2025",
+        "effective as of October 1, 2025",
+        "effective on Oct. 1, 2025",
+        "effective 2025-10-01",
+        "effective\nOctober 1, 2025",
+    ],
+)
+def test_an_effective_date_in_the_text_takes_the_basis_from_a_revision_date(phrase):
+    # The shape of the pages that print when their own rule starts, and that
+    # the corpus dates by the revision of the whole volume.
+    text = f"R. 7/1/2026  {phrase}, the household receives the allowance."
+    ev = revision_evidence(text)
+    assert ev.effective_phrases == (phrase,)
+    assert _basis(REVISED, ev, text) is None
+    assert ev.metadata_basis_fields == ()
+    assert ev.metadata_dates == frozenset()
+    assert ev.preferred_metadata_start is None
+    assert sde.metadata_date_fields(ev) == {}
+    assert found(module("2026-07-01"), ev, text=text) == [(WITHOUT, "2026-07-01")]
+
+
+def test_the_printed_effective_date_is_the_start():
+    text = "Effective October 1, 2025, " + SILENT
+    ev = revision_evidence(text)
+    assert found(module("2025-10-01"), ev, text=text) == []
+    issue = date_silent_start_issues(
+        module("2026-07-01"),
+        text,
+        corpus_citation_path=MANUAL,
+        evidence=ev,
+    )[0]
+    assert "the revision date of the corpus metadata" in str(issue)
+    assert "`Effective October 1, 2025`" in str(issue)
+
+
+def test_several_effective_dates_leave_no_start_for_the_whole_page():
+    # A list of countries, each with its own date: no date fits the page.
+    text = (
+        "Refugees of A, effective January 17, 1991, of B, effective January 1, "
+        "2003, and of C, effective March 19, 2003, are eligible."
+    )
+    ev = revision_evidence(text)
+    assert len(ev.effective_phrases) == 3
+    assert ev.preferred_metadata_start is None
+    assert found(module("2026-07-01"), ev, text=text) == [(WITHOUT, "2026-07-01")]
+
+
+def test_an_expression_date_that_repeats_the_revision_date_is_no_way_around():
+    text = "Effective October 1, 2025, " + SILENT
+    ev = revision_evidence(text, expression_date=REVISED)
+    assert ev.dated_expression is None
+    assert _basis(REVISED, ev, text) is None
+    other = revision_evidence(text, expression_date=date(2026, 5, 1))
+    assert other.dated_expression == date(2026, 5, 1)
+    assert _basis(date(2026, 5, 1), other, text) == "metadata"
+
+
+def test_an_effective_date_in_the_text_leaves_other_metadata_dates_alone():
+    text = "Effective October 1, 2025, " + SILENT
+    for field in ("compiled_through_date", "nmac_current_through", "effective_date"):
+        ev = evidence(
+            stated_metadata=metadata_start_dates({field: "2026-07-01"}),
+            effective_phrases=sde.effective_date_phrases(text),
+        )
+        assert _basis(REVISED, ev, text) == "metadata"
 
 
 def test_a_current_through_date_is_no_basis_beside_an_effective_date():

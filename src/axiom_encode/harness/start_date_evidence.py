@@ -72,7 +72,7 @@ sheet name); those never count.
 *The start basis of a new candidate (#2212, strict option A).* A run that
 validates a new candidate (the encoder's resolver attestation is supplied)
 uses one positive rule for every corpus document class: a start is supported
-only when one of four bases holds, computed by code from
+only when one of five bases holds, computed by code from
 :class:`StartDateEvidence`, never written by the model
 (:func:`start_basis`):
 
@@ -82,6 +82,9 @@ only when one of four bases holds, computed by code from
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
   or it is the ``expression_date`` and that differs from ``source_as_of``;
+* ``revision``: it is the row's revision date and nothing states it as an
+  effective date. It has no basis when the unit text prints "effective"
+  directly before a full date;
 * ``snapshot``: it is ``source_as_of`` or the evidence floor, and the body,
   the heading and the metadata state no date at all
   (:meth:`StartDateEvidence.snapshot_barriers`).
@@ -115,15 +118,17 @@ MANUAL_DOCUMENT_CLASS = "manual"
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
-# The four start bases (#2212). Code computes them; the model never writes one.
+# The start bases (#2212). Code computes them; the model never writes one.
 START_BASIS_PRINTED = "printed"
 START_BASIS_HEADING = "heading"
 START_BASIS_METADATA = "metadata"
+START_BASIS_REVISION = "revision"
 START_BASIS_SNAPSHOT = "snapshot"
 START_BASES = (
     START_BASIS_PRINTED,
     START_BASIS_HEADING,
     START_BASIS_METADATA,
+    START_BASIS_REVISION,
     START_BASIS_SNAPSHOT,
 )
 
@@ -153,6 +158,8 @@ CURRENCY_DATE_FIELDS = (
     "nmac_current_through",
 )
 STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
+#: The one of them that says when the text was last revised.
+REVISION_DATE_FIELD = "manual_revision_date"
 # Metadata keys (at any depth) whose date records how the corpus captured the
 # text, not what the text says: they never bar the snapshot. Any other date
 # bars it unless it equals ``source_as_of`` (it then restates the snapshot,
@@ -441,6 +448,10 @@ class StartDateEvidence:
     version is carried, not encoded: the start-basis rule leaves it alone
     (:func:`carried_start_sites`). Every changed, added or moved start is
     checked as a new candidate's.
+
+    ``effective_phrases`` are the places where the unit text prints an
+    effective date (:func:`effective_date_phrases`). The revision date of the
+    row metadata is then no basis (:attr:`overridden_revision_dates`).
     """
 
     source_as_of: date | None
@@ -453,6 +464,33 @@ class StartDateEvidence:
     row_heading: str | None = None
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
+    effective_phrases: tuple[str, ...] = ()
+
+    @property
+    def revision_dates(self) -> frozenset[date]:
+        """The stated revision dates that nothing states as an effective date."""
+
+        dates = (self.stated_metadata or MetadataStartDates()).dates
+        effective = {value for name, value in dates if name in EFFECTIVE_DATE_FIELDS}
+        effective.add(heading_effective_date(self.publisher_heading))
+        return frozenset(
+            value
+            for name, value in dates
+            if name == REVISION_DATE_FIELD
+            and value not in effective
+            and not any(text_prints_date(p, value) for p in self.effective_phrases)
+        )
+
+    @property
+    def overridden_revision_dates(self) -> frozenset[date]:
+        """The revision dates that an effective date in the unit text overrides.
+
+        The text then says when its rule starts, and the revision date only
+        says when the page was printed. An ``expression_date`` with the same
+        value is that revision date again.
+        """
+
+        return self.revision_dates if self.effective_phrases else frozenset()
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -463,7 +501,8 @@ class StartDateEvidence:
         an effective-date field (:data:`EFFECTIVE_DATE_FIELDS`) states a
         date, readable or not, or an effective-date note
         (:data:`EFFECTIVE_DATE_NOTE_FIELDS`) prints one: the effective date
-        then dates the text.
+        then dates the text. So does an effective date in the unit text for a
+        revision date (:attr:`overridden_revision_dates`).
         """
 
         read = self.stated_metadata or MetadataStartDates()
@@ -478,7 +517,25 @@ class StartDateEvidence:
             (name, value)
             for name, value in stated
             if not (effective and name in CURRENCY_DATE_FIELDS)
+            and value not in self.overridden_revision_dates
         )
+
+    @property
+    def dated_expression(self) -> date | None:
+        """The ``expression_date`` when it dates the text, else ``None``.
+
+        It then differs from ``source_as_of``, and it is no revision date that
+        the unit text overrides.
+        """
+
+        if (
+            self.expression_date is None
+            or self.source_as_of is None
+            or self.expression_date == self.source_as_of
+            or self.expression_date in self.overridden_revision_dates
+        ):
+            return None
+        return self.expression_date
 
     @property
     def overridden_currency_dates(self) -> frozenset[date]:
@@ -493,17 +550,14 @@ class StartDateEvidence:
         """The dates the corpus metadata states for this unit's text.
 
         The stated fields that are a basis (:attr:`metadata_basis_fields`),
-        and the ``expression_date`` when it differs from ``source_as_of``:
-        the corpus then dates the text apart from the snapshot.
+        and the ``expression_date`` when it differs from ``source_as_of``
+        (:attr:`dated_expression`): the corpus then dates the text apart from
+        the snapshot.
         """
 
         dates = {value for _name, value in self.metadata_basis_fields}
-        if (
-            self.expression_date is not None
-            and self.source_as_of is not None
-            and self.expression_date != self.source_as_of
-        ):
-            dates.add(self.expression_date)
+        if self.dated_expression is not None:
+            dates.add(self.dated_expression)
         return frozenset(dates)
 
     @property
@@ -584,13 +638,7 @@ class StartDateEvidence:
             return next(iter(values))
         if values:
             return None
-        if (
-            self.expression_date is not None
-            and self.source_as_of is not None
-            and self.expression_date != self.source_as_of
-        ):
-            return self.expression_date
-        return None
+        return self.dated_expression
 
     @property
     def evidence_floor(self) -> date | None:
@@ -820,6 +868,15 @@ _MONTH_NAME = (
     r"|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)"
 )
 _MONTH_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|ST|ND|RD|TH)?"
+# "Effective", then a full date: "Effective July 1, 2024", "effective date:
+# 10/1/08", "effective as of October 1, 2025". "Effective through June 30, 2024"
+# states an end, and "effective May 1" has no year.
+_EFFECTIVE_FULL_DATE = re.compile(
+    r"\b(?i:effective(?:\s+date)?\s*:?(?:\s+(?:on|as\s+of))?)\s*"
+    rf"(?:{_MONTH_NAME}\s+{_MONTH_DAY},?\s+(?:19|20)\d\d"
+    r"|\d{1,2}[/-]\d{1,2}[/-](?:(?:19|20)\d\d|\d\d)"
+    r"|(?:19|20)\d\d-\d\d-\d\d)(?![\d/-])"
+)
 _DAY_WITHOUT_YEAR = re.compile(
     rf"\b{_MONTH_NAME}\s+{_MONTH_DAY}(?!\w|[-/.]\d)"
     rf"|(?<![\w.$/-]){_MONTH_DAY}\s+(?:day\s+)?(?:of\s+)?{_MONTH_NAME}(?!\w)"
@@ -1049,6 +1106,12 @@ def _without_name_and_section_years(text: str) -> str:
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
     return text
+
+
+def effective_date_phrases(text: str) -> tuple[str, ...]:
+    """The places where ``text`` prints "effective" directly before a full date."""
+
+    return tuple(dict.fromkeys(m.group(0) for m in _EFFECTIVE_FULL_DATE.finditer(text)))
 
 
 def text_prints_any_date(text: str) -> bool:
@@ -2767,6 +2830,9 @@ def candidate_start_date_evidence(
             corpus_citation_path, release, attestation=attestation
         ),
         unit_citation_paths=tuple(unit_paths),
+        effective_phrases=(
+            () if resolved is None else effective_date_phrases(resolved.body)
+        ),
     )
 
 
@@ -2779,7 +2845,10 @@ def start_basis(
 ) -> str | None:
     """The code-computed basis of one start date, or ``None`` when it has none.
 
-    In order: ``printed`` (the unit text prints the date, or a start-date
+    First, a revision date of the row metadata is ``revision``, also when the
+    page prints it, and has no basis when an effective date overrides it: the
+    record then tells a revision date from an effective date. After that, in
+    order: ``printed`` (the unit text prints the date, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
     :func:`excerpt_prints_date`),
@@ -2793,6 +2862,9 @@ def start_basis(
 
     if start == SCAFFOLD_START:
         return None
+    if start in evidence.revision_dates:
+        # Also when the page prints it: that is the page's revision label.
+        return START_BASIS_REVISION if start in evidence.metadata_dates else None
     if text_prints_date(source_text, start) or any(
         excerpt_prints_date(text, start) for text in proof_texts
     ):
@@ -2876,12 +2948,8 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     fields: dict[date, list[str]] = {}
     for name, value in evidence.metadata_basis_fields:
         fields.setdefault(value, []).append(name)
-    if (
-        evidence.expression_date is not None
-        and evidence.source_as_of is not None
-        and evidence.expression_date != evidence.source_as_of
-    ):
-        fields.setdefault(evidence.expression_date, []).append("expression_date")
+    if evidence.dated_expression is not None:
+        fields.setdefault(evidence.dated_expression, []).append("expression_date")
     return fields
 
 
@@ -2932,7 +3000,7 @@ def start_basis_issues(
 
     Scope: a corpus citation of any document class. With amendment or
     commencement context, an authenticated commencement date (not one of the
-    four bases) can date the text, so only the scaffold is refused there: it
+    bases) can date the text, so only the scaffold is refused there: it
     never has a basis. One issue per distinct refused value. A snapshot date
     (``source_as_of`` or the evidence floor) that the snapshot barriers
     refuse is :data:`CHECK_SNAPSHOT_START_WITH_STATED_DATE`; every other
@@ -2990,8 +3058,16 @@ def start_basis_issues(
             overridden = start in {
                 value.isoformat() for value in evidence.overridden_currency_dates
             }
+            printed_effective = start in {
+                value.isoformat() for value in evidence.overridden_revision_dates
+            }
             reason = (
-                f"{where}: a revision or current-through date of the corpus "
+                f"{where}: the revision date of the corpus metadata, which is no "
+                "basis while the unit text prints an effective date ("
+                + ", ".join(f"`{p}`" for p in evidence.effective_phrases[:5])
+                + "): that date dates the rule that it stands with"
+                if printed_effective
+                else f"{where}: a revision or current-through date of the corpus "
                 "metadata, which is no basis while the metadata also states an "
                 "effective date: the effective date dates the text"
                 if overridden
