@@ -1,0 +1,1 @@
+Add the decision rules of automatic promotion as a pure module that is switched off, enrols no review publisher and has no caller (`auto_promotion_gate`), with the plan and the activation checklist in `docs/automatic-promotion-signing.md`.
