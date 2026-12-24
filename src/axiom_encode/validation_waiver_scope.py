@@ -9,11 +9,15 @@ deleting or introducing a module cannot evade selection.
 
 from __future__ import annotations
 
+import hashlib
+import locale
 import os
+import re
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import yaml
 
@@ -25,6 +29,7 @@ from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 from axiom_encode.harness.validator_pipeline import (
     _candidate_rulespec_repo_roots,
     _candidate_upstream_rulespec_roots,
+    _executable_rule_facts,
     _extract_import_items_from_content,
     _normalize_rulespec_dependency_roots,
     _normalize_rulespec_import_path_static,
@@ -34,6 +39,11 @@ from axiom_encode.harness.validator_pipeline import (
     _rulespec_import_prefix_static,
     _rulespec_resolution_cache_scope,
     _safe_load_unique_keys,
+)
+from axiom_encode.program_slots import (
+    checkout_and_target,
+    program_slots,
+    programs_for_target,
 )
 from axiom_encode.repo_routing import (
     _canonical_country_checkout_name,
@@ -45,6 +55,14 @@ from axiom_encode.repo_routing import (
     find_policy_repo_root,
     jurisdiction_subdir_names,
     monorepo_checkout_name,
+)
+from axiom_encode.scan_memo import ParseOutcome
+from axiom_encode.validation_waiver_existence_trace import (
+    AddedPath,
+    ExistenceTrace,
+    added_path,
+    existence_reasons,
+    load_existence_trace,
 )
 from axiom_encode.validation_waivers import (
     DEFAULT_WAIVER_PATH,
@@ -128,6 +146,50 @@ _APPLIED_MANIFEST_PARTS = (".axiom", "encoding-manifests")
 _SHARED_SURFACE_PARTS = frozenset({".axiom", ".github", RULESPEC_COMPOSITION_SPEC_ROOT})
 
 
+# Repository paths that no waiver audit reads: neither the validator nor the
+# companion run opens them for any module. Each entry is a claim about the
+# validator, and each is checked against an executed trace of the real audit
+# reader: `tests/test_validation_waiver_read_set_live_trace.py` fails when the
+# reader opens a path of one of these classes, and the incremental shadow
+# record names every such path that a hosted audit opened
+# (`validation_waiver_read_trace`). A path of no class stays unclassified and
+# forces the full audit. The composer is not traced and loads the YAML files
+# of the whole checkout. A changed YAML file of these classes selects a
+# composition waiver only when the composer's load of it could end another
+# way than at the base (see ``composer_loads``), or when it is part of the
+# composed program's closure.
+AUDIT_UNREAD_ROOT_FILES = frozenset(
+    {
+        "LICENSE",
+        "known-missing-money-atoms.yaml",
+        "known-source-conflicts.yaml",
+        "oracle-coverage-pending.yaml",
+    }
+)
+AUDIT_UNREAD_TREES = frozenset({"bulk", "tests"})
+_YAML_SUFFIXES = frozenset({".yaml", ".yml"})
+
+
+def audit_unread_class(path: str) -> str | None:
+    """Return the unread class of a repository-relative path, or ``None``."""
+
+    parts = PurePosixPath(path).parts
+    if len(parts) == 1 and parts[0] in AUDIT_UNREAD_ROOT_FILES:
+        return f"root file {parts[0]}"
+    if len(parts) > 1 and parts[0] in AUDIT_UNREAD_TREES:
+        return f"tree {parts[0]}/"
+    return None
+
+
+def audit_unread_paths_read(opened: Iterable[str]) -> list[str]:
+    """Return the opened paths that the scope claims no audit reads.
+
+    A non-empty answer disproves the claim for that path's class.
+    """
+
+    return sorted(path for path in set(opened) if audit_unread_class(path) is not None)
+
+
 def _applied_manifest_module(path: str) -> str | None:
     """Return the module a signed apply manifest path belongs to, if exact.
 
@@ -186,10 +248,473 @@ def _changed_path_kind(path: str) -> str | None:
         # Documentation in a jurisdiction could create an otherwise absent
         # content directory and change missing-target resolution diagnostics.
         inert_location = len(parts) == 1 or parts[0] == "docs"
-        return (
-            "inert" if inert_location and PurePosixPath(path).suffix == ".md" else None
-        )
+        if inert_location and PurePosixPath(path).suffix == ".md":
+            return "inert"
+        # A path of a class that no audit reads. Unlike inert text it is still
+        # matched against every read set, and its YAML selects compositions.
+        return "unread" if audit_unread_class(path) is not None else None
     return kind
+
+
+# Up to this size, at the head and at the base, the scope decides with its
+# own parse whether the composer's load succeeds. Over this size nothing is
+# concluded. The bytes alone do not bound the composer's time and memory:
+# with the pinned composer a 16 MiB file of one list took 74 s and 5.2 GiB
+# (8.4 million scalars), against about 10 s and 700 MiB for a dense file of
+# long lines. `COMPOSER_EVENT_LIMIT` bounds the parse by YAML events.
+# `oracle-coverage-pending.yaml` of rulespec-us is about 2 MiB and changes in
+# most landings, so a limit below it selects every composition for most
+# landings.
+COMPOSER_FILE_BYTES_LIMIT = 16 * 1024 * 1024
+
+# The composer parses each file in its own process, with its own call stack.
+# A file that nests deeply could parse here and raise a recursion error there,
+# or the reverse. Over this nesting depth, counted on the event stream before
+# anything is constructed, the load is a refusal: every composition is then
+# selected. Real corpus files nest less than 20 levels.
+COMPOSER_DEPTH_LIMIT = 64
+
+# The YAML events (nodes) of all changed composer files of one change set.
+# The composer's parse time and memory grow with them. The largest real file
+# has about 200,000 events (`oracle-coverage-pending.yaml` about 126,000);
+# over this bound every composition is selected.
+COMPOSER_EVENT_LIMIT = 2_000_000
+
+# The composer's corpus index walks the formulas of every rule of every file,
+# and its cost grows with the product of a file's formula identifiers and its
+# unique identifiers (list membership). A file that loads can still take the
+# composer past its 300 s timeout, which fails every composition. The scope
+# estimates that work from above, over all changed composer files of one
+# change set; over this bound every composition is selected. Measured with the
+# pinned composer: about 1.5 to 3.5 ns for each unit; the largest real file
+# needs about 190,000 units.
+COMPOSER_INDEX_WORK_LIMIT = 200_000_000
+# The composer's identifier pattern (`IDENT_RE`).
+_COMPOSER_IDENTIFIER = re.compile(r"\b([a-z][a-z0-9_]*)\b")
+
+
+def composer_reads(path: str) -> bool:
+    """Tell whether the composer's corpus load reads a file with this path.
+
+    The composer lists `*.yml` and `*.yaml` under the checkout by name and
+    skips a name that ends in `.test.yaml` or `.test.yml`. A name that is
+    only the ending (`.yaml`) is listed too. This is wider: the ending is
+    matched in any case, and the skipped endings only in lower case.
+    """
+
+    name = PurePosixPath(path).name
+    return name.lower().endswith(_YAML_NAME_ENDINGS) and not name.endswith(
+        (".test.yaml", ".test.yml")
+    )
+
+
+def composer_loads(raw: bytes, *, event_budget: int | None = None) -> bool:
+    """Tell whether the composer's corpus load accepts these file bytes.
+
+    With ``event_budget``, a file of more YAML events than that is a refusal,
+    decided before the file is constructed.
+    """
+
+    return _composer_payload(raw, event_budget=event_budget)[0] is not None
+
+
+def _composer_payload(
+    raw: bytes, *, event_budget: int | None = None
+) -> tuple[dict | None, int]:
+    """Return the payload when the composer's corpus load accepts the bytes.
+
+    The composer loads every ``*.yaml`` and ``*.yml`` file of the checkout
+    before it composes any program, and one file it refuses fails every
+    composition. It refuses a file that is not YAML, whose root is not a
+    mapping, whose ``imports`` is not a list, or that has an import that is
+    not ``<prefix>:<path>``. This mirrors that load and is stricter where the
+    two could differ: any error, and an import that is not a string, is a
+    refusal. A file that this accepts, the composer loads without an error;
+    the time it takes is bounded separately (``composer_index_work``).
+
+    The composer reads with the locale's encoding and this reads UTF-8. Bytes
+    that are not UTF-8 are a refusal. So are bytes that are not ASCII when
+    the locale is not UTF-8: the composer then reads another text. A file
+    that nests over ``COMPOSER_DEPTH_LIMIT`` levels is a refusal too: the two
+    parses run at different call depths. So is a file with an anchor or an
+    alias: an alias repeats a value without its bytes, so neither the size
+    nor the composer's work is bounded by the file.
+
+    With ``event_budget``, the parse stops after one event more than the
+    budget, before ``safe_load`` constructs anything: the file is then a
+    refusal, and the time and memory spent on it stay bounded by the budget.
+
+    Also returns the number of YAML events read (0 when none was read).
+    """
+
+    events = 0
+    if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
+        return None, events
+    try:
+        text = raw.decode("utf-8")
+        depth = 0
+        # PyYAML produces the event stream without recursion.
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            events += 1
+            if event_budget is not None and events > event_budget:
+                return None, events
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+                return None, events
+            if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                depth += 1
+                if depth > COMPOSER_DEPTH_LIMIT:
+                    return None, events
+            elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                depth -= 1
+        payload = yaml.safe_load(text) or {}
+    except Exception:  # noqa: BLE001 - every load failure is a refusal
+        return None, events
+    if not isinstance(payload, dict):
+        return None, events
+    imports = payload.get("imports") or ()
+    if not isinstance(imports, (list, tuple)):
+        return None, events
+    for item in imports:
+        if not isinstance(item, str):
+            return None, events
+        prefix, separator, path = item.strip().partition(":")
+        if not separator or not prefix or not path.strip().strip("/"):
+            return None, events
+    return payload, events
+
+
+def composer_index_work(payload: Mapping[str, Any]) -> int:
+    """Return an upper bound of the composer's index work for one file.
+
+    For each rule with a name, the composer collects the unique identifiers
+    of its formulas (each identifier occurrence is checked against the rule's
+    list) and adds each to the file's list (checked against that list). The
+    bound counts every match of the composer's identifier pattern, builtin
+    names included, and any string formula of any version.
+    """
+
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return 0
+    work = 0
+    file_identifiers: set[str] = set()
+    for rule in rules:
+        if not isinstance(rule, Mapping):
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list):
+            continue
+        identifiers: set[str] = set()
+        occurrences = 0
+        for version in versions:
+            if not isinstance(version, Mapping):
+                continue
+            formula = version.get("formula")
+            if isinstance(formula, str):
+                found = _COMPOSER_IDENTIFIER.findall(formula)
+                occurrences += len(found)
+                identifiers.update(found)
+        file_identifiers.update(identifiers)
+        work += (occurrences + len(file_identifiers)) * max(len(identifiers), 1)
+    return work + len(file_identifiers)
+
+
+# A module is "plain" when every YAML parse of it, at any call depth and by
+# any reader of the validator, gives the same value or the same refusal. The
+# bounds are far from every limit: real modules nest 9 levels at most.
+PLAIN_MODULE_BYTES_LIMIT = 4 * 1024 * 1024
+PLAIN_MODULE_DEPTH_LIMIT = 32
+
+
+def plain_module_reason(raw: bytes) -> str | None:
+    """Return why a module's bytes are not plain YAML, or ``None``.
+
+    The validator's placement index parses every module of a search root at
+    its own, deeper, call stack, with the locale's encoding and universal
+    line endings. A module that nests deeply parses here and raises
+    ``RecursionError`` there, and that error changes the result of every
+    waiver that searches the module. So nothing is concluded from a module
+    unless its parse cannot depend on the stack, the memory, the reader or
+    the loader. Not plain is: a size over the limit, bytes that are not
+    UTF-8 (or not ASCII when the locale is not UTF-8), a byte order mark, a
+    carriage return, a parse error of any kind, a number of documents other
+    than one, an anchor or an alias, an explicit tag, nesting over the
+    limit, a mapping key that is not a scalar, a merge key, and two keys of
+    one mapping that load as equal values.
+
+    The nesting is counted on the event stream, which PyYAML produces
+    without recursion, before anything is constructed.
+    """
+
+    if len(raw) > PLAIN_MODULE_BYTES_LIMIT:
+        return f"is over {PLAIN_MODULE_BYTES_LIMIT} bytes"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "is not UTF-8"
+    if not raw.isascii() and locale.getencoding().lower().replace("-", "") != "utf8":
+        return "is not ASCII and the locale is not UTF-8"
+    if text.startswith("\ufeff"):
+        return "starts with a byte order mark"
+    if "\r" in text:
+        return "has a carriage return"
+    depth = documents = keys = 0
+    # For each open collection: True when the next node is a mapping key.
+    expects_key: list[bool | None] = []
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                continue
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                expects_key.pop()
+                depth -= 1
+                continue
+            if not isinstance(event, yaml.NodeEvent):
+                continue
+            if isinstance(event, yaml.AliasEvent) or event.anchor is not None:
+                return "has an anchor or an alias"
+            if getattr(event, "tag", None) is not None:
+                return "has an explicit tag"
+            if expects_key and expects_key[-1] is not None:
+                if expects_key[-1]:
+                    if not isinstance(event, yaml.ScalarEvent):
+                        return "has a mapping key that is not a scalar"
+                    if event.value == "<<":
+                        return "has a merge key"
+                    keys += 1
+                expects_key[-1] = not expects_key[-1]
+            if isinstance(event, yaml.MappingStartEvent):
+                expects_key.append(True)
+            elif isinstance(event, yaml.SequenceStartEvent):
+                expects_key.append(None)
+            else:
+                continue
+            depth += 1
+            if depth > PLAIN_MODULE_DEPTH_LIMIT:
+                return f"nests over {PLAIN_MODULE_DEPTH_LIMIT} levels"
+        if documents != 1:
+            return f"has {documents} YAML documents"
+        payload = yaml.safe_load(text)
+    except Exception as error:  # noqa: BLE001 - every error is a refusal
+        return f"does not parse ({type(error).__name__})"
+
+    def loaded_keys(value: object) -> int:
+        # At most PLAIN_MODULE_DEPTH_LIMIT levels, and a tree: no alias.
+        if isinstance(value, dict):
+            return len(value) + sum(loaded_keys(item) for item in value.values())
+        if isinstance(value, list):
+            return sum(loaded_keys(item) for item in value)
+        return 0
+
+    if loaded_keys(payload) != keys:
+        return "has two equal keys in one mapping"
+    return None
+
+
+def executable_rule_facts(raw: bytes) -> frozenset[tuple[str, str]] | None:
+    """Return the (name, signature) pairs the placement index keeps for a module.
+
+    The validator's upstream placement check indexes every module of a
+    waiver's own and ancestor jurisdictions, and compares only these pairs
+    with the waived module's own pairs. This runs the function the index
+    itself runs on a module's text. A file that the index skips (not a
+    `rulespec/v1` mapping, no rule list) has no pairs. ``None`` means the
+    pairs cannot be established here, and the caller must then treat the
+    module as searched by every waiver: a module that is not plain (see
+    ``plain_module_reason``), and any error of the index's function.
+    """
+
+    if plain_module_reason(raw) is not None:
+        return None
+    text = raw.decode("utf-8")
+    try:
+        return frozenset(
+            _executable_rule_facts(text, ParseOutcome(yaml.safe_load(text), None))
+        )
+    except Exception:  # noqa: BLE001 - never "no pairs" from an error
+        return None
+
+
+_YAML_NAME_ENDINGS = (".yaml", ".yml")
+
+
+def git_tree_id(tree: Path) -> str:
+    """Return the Git (SHA-1) tree id of the files under a directory.
+
+    Regular files, their executable bit and symbolic links are read as Git
+    stores them. A directory that holds no file has no entry, as in Git.
+    An entry named `.git` directly in the directory is not part of the tree:
+    Git never stores one, so a checkout has the tree id of its commit when
+    its files are the committed bytes.
+    """
+
+    def blob(data: bytes) -> bytes:
+        return hashlib.sha1(  # noqa: S324 - Git's own object id
+            b"blob %d\0" % len(data) + data, usedforsecurity=False
+        ).digest()
+
+    def walk(directory: Path, top: bool = False) -> bytes | None:
+        entries: list[tuple[bytes, bytes, bytes, bytes]] = []
+        with os.scandir(directory) as scan:
+            children = list(scan)
+        for child in children:
+            if top and child.name == ".git":
+                continue
+            name = os.fsencode(child.name)
+            mode = os.lstat(child.path).st_mode
+            if stat.S_ISLNK(mode):
+                entries.append(
+                    (name, name, b"120000", blob(os.fsencode(os.readlink(child.path))))
+                )
+            elif stat.S_ISDIR(mode):
+                digest = walk(Path(child.path))
+                if digest is not None:
+                    entries.append((name + b"/", name, b"40000", digest))
+            elif stat.S_ISREG(mode):
+                file_mode = b"100755" if mode & 0o100 else b"100644"
+                entries.append(
+                    (name, name, file_mode, blob(Path(child.path).read_bytes()))
+                )
+            else:
+                raise ValueError(f"not a file, a link or a directory: {child.path}")
+        if not entries:
+            return None
+        body = b"".join(
+            mode + b" " + name + b"\0" + digest
+            for _key, name, mode, digest in sorted(entries)
+        )
+        return hashlib.sha1(  # noqa: S324 - Git's own object id
+            b"tree %d\0" % len(body) + body, usedforsecurity=False
+        ).digest()
+
+    digest = walk(Path(tree), True)
+    if digest is None:
+        digest = hashlib.sha1(b"tree 0\0", usedforsecurity=False).digest()  # noqa: S324
+    return digest.hex()
+
+
+def protected_base_tree_reader(
+    tree: Path,
+    *,
+    ledger: bytes,
+    waiver_path: str = DEFAULT_WAIVER_PATH,
+    tree_id: str | None = None,
+    root: Path | None = None,
+) -> Callable[[str], bytes | None]:
+    """Return a reader of the files of the protected base revision.
+
+    ``tree`` is a complete checkout of the revision that the changed paths
+    are relative to. What is enforced:
+
+    - the tree is not the audited checkout ``root``, is not inside it and
+      does not hold it;
+    - with ``tree_id``, the Git tree id of the directory is that id (the
+      caller takes it from the base commit, so a tree of another revision is
+      refused);
+    - the tree's waiver ledger is, byte for byte, the protected base ledger.
+
+    Without ``tree_id`` only the ledger binds the tree to the base. The
+    reader returns a file's bytes, or ``None`` when the base has no path
+    with exactly this spelling. It refuses a symbolic link and anything that
+    is not a regular file.
+    """
+
+    tree = Path(os.path.abspath(tree))
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError(f"protected base tree is not a directory: {tree}")
+    if root is not None:
+        real_tree = Path(os.path.realpath(tree))
+        real_root = Path(os.path.realpath(root))
+        if (
+            real_tree == real_root
+            or real_root in real_tree.parents
+            or real_tree in real_root.parents
+        ):
+            raise ValueError(
+                f"protected base tree is not separate from the audited checkout: {tree}"
+            )
+    if tree_id is not None and git_tree_id(tree) != tree_id:
+        raise ValueError(
+            f"protected base tree does not have the Git tree id {tree_id}: {tree}"
+        )
+    names: dict[Path, frozenset[str]] = {}
+
+    def read(relative: str) -> bytes | None:
+        parts = PurePosixPath(relative).parts
+        if (
+            not parts
+            or PurePosixPath(relative).as_posix() != relative
+            or PurePosixPath(relative).is_absolute()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"protected base path is not canonical: {relative}")
+        current = tree
+        for index, part in enumerate(parts):
+            # On a filesystem that folds case or normalizes names, another
+            # spelling opens the same file. Only the stored name counts.
+            if current not in names:
+                try:
+                    names[current] = frozenset(os.listdir(current))
+                except (FileNotFoundError, NotADirectoryError):
+                    return None
+            if part not in names[current]:
+                return None
+            current = current / part
+            try:
+                # lstat: a symbolic link is neither a regular file nor a
+                # directory here, so it is refused below.
+                mode = os.lstat(current).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return None
+            last = index == len(parts) - 1
+            if not (stat.S_ISREG(mode) if last else stat.S_ISDIR(mode)):
+                if not last and stat.S_ISREG(mode):
+                    # A file where the head has a directory: no such path.
+                    return None
+                raise ValueError(
+                    f"protected base path is not a regular file: {relative}"
+                )
+        return current.read_bytes()
+
+    def is_directory(relative: str) -> bool:
+        """Whether the base has a directory with exactly this spelling."""
+
+        parts = PurePosixPath(relative).parts
+        if (
+            not parts
+            or PurePosixPath(relative).as_posix() != relative
+            or PurePosixPath(relative).is_absolute()
+            or any(part in {"", ".", ".."} for part in parts)
+        ):
+            raise ValueError(f"protected base path is not canonical: {relative}")
+        current = tree
+        for part in parts:
+            if current not in names:
+                try:
+                    names[current] = frozenset(os.listdir(current))
+                except (FileNotFoundError, NotADirectoryError):
+                    return False
+            if part not in names[current]:
+                return False
+            current = current / part
+            try:
+                mode = os.lstat(current).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"protected base path is a symbolic link: {relative}")
+            if not stat.S_ISDIR(mode):
+                return False
+        return True
+
+    if read(waiver_path) != ledger:
+        raise ValueError(
+            "protected base tree does not hold the protected base ledger: "
+            f"{waiver_path}"
+        )
+    read.is_directory = is_directory  # type: ignore[attr-defined]
+    return read
 
 
 def _require_plain_changed_path(root: Path, relative: str) -> None:
@@ -295,9 +820,11 @@ class _ReadSets:
         self._upstream_roots: dict[tuple[Path, str], frozenset[Path]] = {}
         self._identity_inputs: tuple[Path, ...] | None = None
         self._keys: dict[Path, _AliasKey | None] = {}
-        self._country_keys: dict[Path, frozenset[_AliasKey]] = {}
-        self._country_module_keys: frozenset[_AliasKey] | None = None
-        self._country_failures: dict[Path, Exception] = {}
+        self._program_scope_keys: dict[Path, frozenset[_AliasKey] | None] = {}
+        self._executable_facts: dict[Path, frozenset[tuple[str, str]] | None] = {}
+        self._slot_keys: dict[Path, frozenset[_AliasKey] | None] = {}
+        self._program_slot_files: dict[tuple[Path, str], frozenset[str]] = {}
+        self._directory_programs: dict[tuple[Path, Path], tuple[str, ...]] = {}
 
     def relative(self, path: Path) -> str | None:
         # Do not resolve an absent target through a different path. The same
@@ -322,6 +849,24 @@ class _ReadSets:
                 if not path.name.endswith(".test.yaml") and path.is_file()
             }
         return self.atomic_files[content_root]
+
+    def child_modules(self, module: Path) -> list[Path]:
+        """Return the modules below ``<module>/`` that validation parses.
+
+        The child-fragment check parses each of them and reads the exported
+        rule names of every module that a child imports (it drops the
+        import's prefix, see ``import_candidates``). So a child's imports are
+        inputs of the waived module. The walk from a child follows its whole closure, which
+        is more than the one hop the check reads.
+        """
+        child_root = module.with_suffix("")
+        if not child_root.is_dir():
+            return []
+        return sorted(
+            child
+            for child in child_root.rglob("*.yaml")
+            if not child.name.endswith(".test.yaml") and child.is_file()
+        )
 
     def key(self, path: Path) -> _AliasKey | None:
         """Return a dependency's comparison key, or None outside the checkout.
@@ -486,8 +1031,9 @@ class _ReadSets:
     ) -> tuple[Path, ...]:
         """Return the import resolver's ordered candidates, present or not.
 
-        A jurisdiction-prefixed import routes only through candidate content
-        roots, which this reader resolves once per jurisdiction. An unprefixed
+        A jurisdiction-prefixed import routes through candidate content roots,
+        which this reader resolves once per jurisdiction, and also through the
+        unprefixed candidates that the static checks read. An unprefixed
         import depends on the importing file, so it keeps the validator's own
         candidate function.
         """
@@ -516,13 +1062,29 @@ class _ReadSets:
             or normalized_path.parts[0] not in RULESPEC_ATOMIC_MODULE_ROOTS
         ):
             return ()
+        # Some static checks (the child-fragment check, transitive import
+        # cover) drop the prefix and resolve the path as an unprefixed import
+        # of the importing file. Keep those candidates too.
+        unprefixed = tuple(
+            _rulespec_import_file_candidates_static(
+                normalized,
+                rules_file=rules_file,
+                policy_repo_path=resolution_root,
+                rulespec_dependency_roots=self.dependency_roots,
+            )
+        )
         target_ref = _parse_rulespec_target(imported)
         if target_ref is None:
             return ()
-        return self.target_candidates(
+        routed = self.target_candidates(
             (target_ref.repo_name, target_ref.prefix, target_ref.relative_path),
             resolution_root,
         )
+        if not routed:
+            # No checkout holds the jurisdiction: the import stays
+            # unclassifiable, and its waiver is audited on every run.
+            return ()
+        return tuple(dict.fromkeys((*routed, *unprefixed)))
 
     def node(self, current: Path, content_root: Path) -> _Node:
         """Return one existing file's direct dependencies for one caller root."""
@@ -663,45 +1225,186 @@ class _ReadSets:
         ):
             yield from self.modules(self.root / jurisdiction)
 
-    def country_module_keys(self) -> frozenset[_AliasKey]:
-        """Return the keys of every atomic module in the checkout, once."""
+    def executable_facts(self, module: Path) -> frozenset[tuple[str, str]] | None:
+        """Return one waived module's placement pairs, read once."""
 
-        if self._country_module_keys is None:
-            self._country_module_keys = frozenset(
-                key
-                for candidate in self.country_modules()
-                if (key := self.key(candidate)) is not None
+        if module not in self._executable_facts:
+            self._executable_facts[module] = (
+                executable_rule_facts(module.read_bytes())
+                if self._is_regular(module)
+                else None
             )
-        return self._country_module_keys
+        return self._executable_facts[module]
 
-    def country_keys(self, content_root: Path) -> frozenset[_AliasKey]:
-        """Return the keys a composition's program scan can read, once per root.
+    def slot_keys(self, module: Path) -> frozenset[_AliasKey] | None:
+        """Return the keys of every file the federal slot check reads, once.
 
-        Program ownership scans every ProgramSpec and its transitive scope
-        before the owning program is composed. Country-wide modules
-        conservatively cover those discovered scope targets.
+        The validator's federal slot check (``find_program_slot_fill_issues``)
+        takes each program whose state scope holds a module in the waived
+        module's directory, and derives that program's federal slots from the
+        program file and the federal scope's import closure. Those modules are
+        neither in the waived module's import closure nor found by a
+        directory scan, and a slot name is by definition one that no federal
+        rule defines, so the placement pairs never match them. The files are
+        those the derivation looks up, missing ones included; a change of one
+        of them selects the waiver. An added file at a looked-up path changes
+        the answer too; an added module already selects every waiver of its
+        search roots, and here any looked-up path matches.
+
+        ``None`` means that the files cannot be established; the caller must
+        then treat every changed module as read.
         """
 
-        if content_root in self._country_failures:
-            # The walk is the same for every composition of this root. Do not
-            # repeat a walk that cannot be classified for each of them.
-            raise self._country_failures[content_root]
-        if content_root not in self._country_keys:
+        if module not in self._slot_keys:
+            self._slot_keys[module] = self._established_slot_keys(module)
+        return self._slot_keys[module]
+
+    def _established_slot_keys(self, module: Path) -> frozenset[_AliasKey] | None:
+        try:
+            located = checkout_and_target(self.root, module)
+            if located is None:
+                return frozenset()
+            checkout, target_rel = located
             keys: set[_AliasKey] = set()
-            program_root = self.root / RULESPEC_COMPOSITION_SPEC_ROOT
-            for program in program_root.rglob("*.yaml"):
-                if (key := self.key(program)) is not None:
-                    keys.add(key)
+            # The programs depend only on the waived module's directory.
+            directory = (checkout, target_rel.parent)
+            if directory not in self._directory_programs:
+                self._directory_programs[directory] = programs_for_target(
+                    checkout, target_rel
+                )
+            for program in self._directory_programs[directory]:
+                cache_key = (checkout, program)
+                if cache_key not in self._program_slot_files:
+                    # The validator skips a program whose slots it cannot
+                    # derive; a change can then turn a skip into an issue.
+                    # Here that raises, and every changed module selects.
+                    self._program_slot_files[cache_key] = frozenset(
+                        relative
+                        for relative, _digest in program_slots(
+                            checkout, program, with_state=False
+                        ).files
+                    )
+                keys.update(
+                    self.aliases.key(checkout / relative)
+                    for relative in self._program_slot_files[cache_key]
+                )
+            return frozenset(keys)
+        except Exception:  # noqa: BLE001 - unknown reads select every change
+            return None
+
+    def program_scope_keys(self, content_root: Path) -> frozenset[_AliasKey] | None:
+        """Return the keys of every file a ProgramSpec scope reaches, once per root.
+
+        Validating a composition does two things with the checkout beyond the
+        composition module's own read set. It finds the owning ProgramSpec:
+        the scan follows the scope targets of every ProgramSpec and their
+        transitive imports. Then the composer builds the program from the
+        owner's scope targets and their transitive imports. Both depend on a
+        module only when a ProgramSpec scope reaches it, or would reach it
+        if it existed. The walk keeps present and absent candidates, and it
+        follows canonical targets as well as imports, which is a superset.
+
+        ``None`` means that the scopes cannot be established, and the caller
+        must then treat every module as read: a ProgramSpec that does not
+        parse, or a scope entry that is not a canonical target.
+        """
+
+        if content_root in self._program_scope_keys:
+            return self._program_scope_keys[content_root]
+        keys = self._established_program_scope_keys(content_root)
+        self._program_scope_keys[content_root] = keys
+        return keys
+
+    def _established_program_scope_keys(
+        self, content_root: Path
+    ) -> frozenset[_AliasKey] | None:
+        program_root = self.root / RULESPEC_COMPOSITION_SPEC_ROOT
+        starts: dict[Path, None] = {}
+        keys: set[_AliasKey] = set()
+        for program in sorted(program_root.rglob("*.yaml")):
+            if (key := self.key(program)) is not None:
+                keys.add(key)
+            if not self._is_regular(program):
+                return None
             try:
-                for current, _node in self.reachable(
-                    sorted(self.country_modules()), content_root
-                ):
-                    keys.update(self.node_keys(current, content_root))
-            except (ValueError, yaml.YAMLError) as exc:
-                self._country_failures[content_root] = exc
-                raise
-            self._country_keys[content_root] = frozenset(keys)
-        return self._country_keys[content_root]
+                payload = _safe_load_unique_keys(program.read_text(encoding="utf-8"))
+            except (OSError, ValueError, yaml.YAMLError):
+                return None
+            if not isinstance(payload, dict):
+                return None
+            program_name = payload.get("program")
+            scope = payload.get("scope")
+            if scope is None:
+                # No scope: the ownership scan never names this ProgramSpec
+                # as an owner, so the validator never composes it.
+                continue
+            if not isinstance(program_name, str) or not isinstance(scope, dict):
+                return None
+            jurisdiction = program_name.strip().split("/", 1)[0]
+            country = jurisdiction.split("-", 1)[0]
+            for scope_name, entries in scope.items():
+                if scope_name in {"exclude", "include", "jurisdictions"}:
+                    continue
+                if not isinstance(scope_name, str) or not isinstance(entries, list):
+                    return None
+                prefix = (
+                    country
+                    if scope_name == "federal"
+                    else jurisdiction
+                    if scope_name == "state"
+                    else scope_name
+                )
+                for entry in entries:
+                    if not isinstance(entry, str):
+                        return None
+                    raw_target = entry.strip()
+                    target_ref = _parse_rulespec_target(
+                        raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+                    )
+                    if target_ref is None:
+                        return None
+                    candidates = self.target_candidates(
+                        (
+                            target_ref.repo_name,
+                            target_ref.prefix,
+                            target_ref.relative_path,
+                        ),
+                        content_root,
+                    )
+                    if not candidates:
+                        return None
+                    starts.update(dict.fromkeys(candidates))
+                    # The composer names a module by its path below a
+                    # checkout root: "us:statutes/1" is rulespec-us/statutes/1
+                    # there, not rulespec-us/us/statutes/1. Such a file makes
+                    # the composer follow imports by its own rule, which this
+                    # walk does not model. Without the file the composer
+                    # reads nothing for the target; adding the file is a
+                    # change of a key kept here.
+                    for checkout in (self.root, *self.dependency_roots):
+                        if checkout.name.removeprefix("rulespec-") != target_ref.prefix:
+                            continue
+                        for suffix in sorted(_YAML_SUFFIXES):
+                            composer_file = (
+                                checkout / target_ref.relative_path.with_suffix(suffix)
+                            )
+                            # Defence only: no test reaches this through
+                            # a real audit, because checkout admission
+                            # refuses a content directory at a checkout
+                            # root. Removing it changes no test result.
+                            if composer_file.is_symlink() or composer_file.exists():
+                                return None
+                            if (key := self.key(composer_file)) is not None:
+                                keys.add(key)
+        for start in starts:
+            if (key := self.key(start)) is not None:
+                keys.add(key)
+        try:
+            for current, _node in self.reachable(sorted(starts), content_root):
+                keys.update(self.node_keys(current, content_root))
+        except (ValueError, yaml.YAMLError):
+            return None
+        return frozenset(keys)
 
     def read_set(
         self, path: str, *, include_index_files: bool = True
@@ -713,6 +1416,8 @@ class _ReadSets:
                 dependencies.update(self.modules(upstream_root))
         if module.is_file():
             dependencies.update(self.closure(module, content_root))
+            for child in self.child_modules(module):
+                dependencies.update(self.closure(child, content_root))
             if companion.is_file():
                 # CI checks resolve absolute companion references against
                 # their source modules, including targets the module never
@@ -761,6 +1466,9 @@ def _waiver_selection_reasons(
     changed_keys: dict[str, frozenset[_AliasKey]],
     ancestor_keys: dict[str, frozenset[_AliasKey]],
     wanted: frozenset[_AliasKey],
+    composer_load_changes: Mapping[str, str],
+    parent_keys: Mapping[str, frozenset[_AliasKey]],
+    changed_facts: Mapping[str, frozenset[tuple[str, str]] | str],
 ) -> list[str]:
     """Return why the changed paths select one waiver; empty when they do not."""
 
@@ -768,6 +1476,9 @@ def _waiver_selection_reasons(
     starts = [module] if module.is_file() else []
     if starts and companion.is_file():
         starts.append(companion)
+    if starts:
+        # The child-fragment check reads what each child module imports.
+        starts.extend(reader.child_modules(module))
     # The walk also proves that every import of this waiver's closure can be
     # classified, whatever changed. The inputs every waiver reads (the ledger,
     # the toolchain file, Git identity files) need no comparison here: none of
@@ -777,7 +1488,28 @@ def _waiver_selection_reasons(
     module_key = reader.key(module)
     companion_key = reader.key(companion)
     search_keys = frozenset(aliases.key(search_root) for search_root in upstream_roots)
-    module_changed = bool(ancestor_keys)
+    # The validator's directory scans around the waived module: its siblings
+    # (the directory itself, not below), its child fragments, and every
+    # module of a statute section that holds it.
+    sibling_key = aliases.key(module.parent)
+    below_keys = {aliases.key(module.with_suffix(""))}
+    relative_parts = PurePosixPath(path).parts
+    for index, part in enumerate(relative_parts):
+        if index and part == "statutes" and len(relative_parts) - index >= 4:
+            below_keys.add(
+                aliases.key(reader.root.joinpath(*relative_parts[: index + 3]))
+            )
+            # The validator scans the section from two roots: the directory
+            # that holds this `statutes`, and the jurisdiction root. For a
+            # `statutes` below the jurisdiction's own, the second is
+            # `<jurisdiction>/statutes/<a>/<b>` with the same `<a>/<b>`.
+            below_keys.add(
+                aliases.key(
+                    reader.root.joinpath(
+                        relative_parts[0], *relative_parts[index : index + 3]
+                    )
+                )
+            )
     selected_reasons: list[str] = []
     for label, kind, matched in meaningful:
         keys = changed_keys[matched]
@@ -787,25 +1519,140 @@ def _waiver_selection_reasons(
             selected_reasons.append(f"companion changed: {label}")
         elif keys & read_keys:
             selected_reasons.append(f"validation reads changed path: {label}")
-        elif kind == "module" and composition:
-            # Composing a program indexes every module of the country
-            # checkout, so a changed module anywhere is read.
-            selected_reasons.append(
-                f"validation reads changed path: {label}"
-                if keys & reader.country_module_keys()
-                else f"validation searches changed module: {label}"
+        elif kind == "module" and (reason := _slot_reason(reader, module, keys)):
+            selected_reasons.append(f"{reason}: {label}")
+        elif (
+            kind == "module"
+            and ancestor_keys[matched] & search_keys
+            and (
+                reason := _search_reason(
+                    reader,
+                    module,
+                    sibling=sibling_key in parent_keys[matched],
+                    below=bool(below_keys & ancestor_keys[matched]),
+                    changed=changed_facts[matched],
+                )
             )
-        elif kind == "module" and ancestor_keys[matched] & search_keys:
-            selected_reasons.append(f"validation searches changed module: {label}")
-        elif composition and not module_changed:
-            # Only a companion can reach this point. A program scan can read
-            # targets that no module of the waiver's own closure names, so
-            # decide the companion from the country-wide walk. With a changed
-            # module the composition is selected already, and the walk could
-            # add a reason but never a waiver.
-            if keys & reader.country_keys(content_root):
-                selected_reasons.append(f"validation reads changed path: {label}")
+        ):
+            selected_reasons.append(f"{reason}: {label}")
+        elif composition:
+            # A module, a companion or a file of an unread class that the
+            # waiver's own read set does not hold. The composer loads every
+            # YAML file of the checkout, but the program it writes, and the
+            # ProgramSpec that owns a composition, depend only on the files a
+            # ProgramSpec scope reaches. Beyond those files, a changed YAML
+            # file matters only when it can change whether the composer's
+            # load succeeds.
+            scope_keys = reader.program_scope_keys(content_root)
+            if scope_keys is None:
+                selected_reasons.append(
+                    "ProgramSpec scopes could not be established; composition "
+                    f"reads every changed path: {label}"
+                )
+            elif keys & scope_keys:
+                selected_reasons.append(
+                    f"a ProgramSpec scope reads changed path: {label}"
+                )
+            elif matched in composer_load_changes:
+                selected_reasons.append(f"{composer_load_changes[matched]}: {label}")
     return selected_reasons
+
+
+def _changed_module_facts(
+    head: bytes,
+    changed: str,
+    base_content: Callable[[str], bytes | None] | None,
+    *,
+    existence_traced: bool = False,
+) -> frozenset[tuple[str, str]] | str:
+    """Return the placement pairs a changed module has or had, or why not.
+
+    With ``existence_traced``, a per-waiver existence trace decides what an
+    added path's existence tests can change
+    (`validation_waiver_existence_trace`), and an added module is placed by
+    its head pairs alone.
+    """
+
+    unknown = "validation searches changed module"
+    now = executable_rule_facts(head)
+    if now is None:
+        return f"placement rules of changed module could not be established; {unknown}"
+    if base_content is None:
+        # As before this rule: every waiver of the search roots.
+        return unknown
+    earlier = base_content(changed)
+    if earlier is None and existence_traced:
+        return now
+    if earlier is None:
+        # An added module (and any directory it creates) changes the answer
+        # of the validator's existence tests: cross-reference placeholders
+        # and same-section subsection imports look up paths that the waived
+        # module's text names, anywhere in the jurisdiction, with names
+        # normalized. Those tests open nothing, so neither the location nor
+        # the placement pairs bound them. As before this rule: every waiver
+        # of the search roots. A deleted module already forces the full
+        # audit.
+        return f"changed module was added, and validation tests whether paths exist; {unknown}"
+    before = executable_rule_facts(earlier)
+    if before is None:
+        return (
+            "placement rules of the base version of changed module could not "
+            f"be established; {unknown}"
+        )
+    return now | before
+
+
+def _slot_reason(
+    reader: _ReadSets, module: Path, keys: frozenset[_AliasKey]
+) -> str | None:
+    """Return why the federal slot check of a waived module reads a changed module."""
+
+    slot_keys = reader.slot_keys(module)
+    if slot_keys is None:
+        return (
+            "federal slot reads of the waived module could not be established; "
+            "validation reads changed module"
+        )
+    if keys & slot_keys:
+        return "federal slot check reads changed module"
+    return None
+
+
+def _search_reason(
+    reader: _ReadSets,
+    module: Path,
+    *,
+    sibling: bool,
+    below: bool,
+    changed: frozenset[tuple[str, str]] | str,
+) -> str | None:
+    """Return why a changed module of a search root affects one waiver.
+
+    The changed module is in the waiver's own jurisdiction or in an ancestor
+    jurisdiction. The validator reads it for the waived module in four ways
+    here: the sibling scan, the two child fragment scans, the same-section
+    scan, and the upstream placement index. The first three are decided by
+    where the changed module is. The index compares only (name, signature)
+    pairs. The fifth read, the federal slot check, is ``_slot_reason``.
+    """
+
+    if sibling or below:
+        # A sibling, a child fragment, or a module of the same section.
+        return "validation searches changed module"
+    if isinstance(changed, str):
+        return changed
+    own = reader.executable_facts(module)
+    if own is None:
+        return (
+            "placement rules of the waived module could not be established; "
+            "validation searches changed module"
+        )
+    shared = sorted(own & changed)
+    if shared:
+        return (
+            f"validation searches changed module with executable rule `{shared[0][0]}`"
+        )
+    return None
 
 
 def select_validation_waiver_scope(
@@ -815,8 +1662,29 @@ def select_validation_waiver_scope(
     changed_paths: set[str],
     rulespec_dependency_roots: Sequence[Path] = (),
     shared_execution_inputs: Sequence[Path] = (),
+    base_content: Callable[[str], bytes | None] | None = None,
+    existence_trace: Mapping[str, Any] | None = None,
+    verifier_commit: str | None = None,
+    base_tree_id: str | None = None,
 ) -> WaiverAuditScope:
     """Select only when every changed path has a proven dependency class.
+
+    ``existence_trace`` is the per-waiver trace of a full audit of the
+    protected base tree (``base_tree_id``) by the verifier commit that runs
+    now (``verifier_commit``). With it, an added path selects a waiver only
+    when that waiver's validation opened it, tested whether it or a directory
+    it creates exists, or listed the directory it changes, or when the place
+    and rule-name rules select it. A trace that cannot decide this run forces
+    the full audit.
+
+    ``base_content`` returns the bytes that a repository path had at the
+    revision the changed paths are relative to, or ``None`` when the path did
+    not exist there. A path of an unread class narrows the audit only when
+    this proves that the path existed at the base: validation can test whether
+    a path exists without opening it, and an added path changes that answer.
+    A changed YAML file that no ProgramSpec scope reaches leaves a composition
+    waiver unselected only when this also proves that the composer loaded the
+    file's base version, or that the file is new.
 
     ``paths`` may be one partition of the ledger: each waiver is decided from
     its own read set and the changed paths, never from another waiver, so a
@@ -836,6 +1704,27 @@ def select_validation_waiver_scope(
             {path: [f"full audit fallback: {reason}"] for path in ordered},
             reason,
         )
+
+    if "statutes" in root.parts:
+        # For a module that is not under its jurisdiction's own `statutes`,
+        # the validator finds a statute section from the module's absolute
+        # path. Below a `statutes` directory that section can hold the whole
+        # checkout, every jurisdiction included.
+        return full(f"checkout is below a directory named statutes: {root}")
+
+    trace: ExistenceTrace | None = None
+    if existence_trace is not None:
+        if base_content is None:
+            return full("an existence trace needs the protected base tree")
+        try:
+            trace = load_existence_trace(
+                existence_trace,
+                verifier_commit=verifier_commit,
+                base_tree_id=base_tree_id,
+                checkout=root.name,
+            )
+        except ValueError as exc:
+            return full(f"existence trace cannot decide this run: {exc}")
 
     if not changed_paths:
         # An empty change set cannot be told from a change set that was never
@@ -863,8 +1752,35 @@ def select_validation_waiver_scope(
 
     changed_kinds: dict[str, str] = {}
     manifest_modules: dict[str, str] = {}
+    # Changed YAML files that can change whether the composer's corpus load
+    # succeeds, with the reason. That load is shared by every program.
+    composer_load_changes: dict[str, str] = {}
+    # For each changed module: the placement pairs of its head and base
+    # versions together, or the reason they are unknown.
+    changed_facts: dict[str, frozenset[tuple[str, str]] | str] = {}
+    # Over one change set: the composer loads and indexes all changed files in
+    # one run, so the bounds hold for their sum.
+    composer_bytes = 0
+    composer_events = 0
+    composer_work = 0
+    # The same bounds over the base versions of those files: the composer
+    # loaded them at the base, and a base load that failed or timed out
+    # failed every composition there.
+    base_bytes = 0
+    base_events = 0
+    base_work = 0
     aliases = _PathAliases()
     for changed in sorted(changed_paths):
+        if any(
+            part.lower().endswith(_YAML_NAME_ENDINGS)
+            for part in PurePosixPath(changed).parts[:-1]
+        ):
+            # The composer and the validator list YAML files by name and
+            # then read each match. A directory with such a name is listed
+            # as a file and fails the read, whatever the changed file is.
+            return full(
+                f"changed path is below a directory named as a YAML file: {changed}"
+            )
         kind = _changed_path_kind(changed)
         if kind is None:
             return full(f"unclassified or shared validation input changed: {changed}")
@@ -890,6 +1806,19 @@ def select_validation_waiver_scope(
                 # A deleted path no longer proves which physical file its
                 # spelling denoted. Its old aliases may affect any waiver.
                 return full(f"could not establish changed path identity: {changed}")
+            if kind == "unread":
+                # No audit opens this path, but the read trace does not see
+                # an existence test. Only a path that existed before and
+                # exists now gives every such test its earlier answer.
+                if base_content is None:
+                    return full(
+                        "path of a class that no audit reads changed, and the "
+                        f"base revision was not given: {changed}"
+                    )
+                if base_content(changed) is None:
+                    return full(
+                        f"path of a class that no audit reads was added: {changed}"
+                    )
             if kind in {"companion", "manifest"}:
                 _require_plain_changed_path(root, module_relative)
                 if not (root / module_relative).is_file():
@@ -906,6 +1835,24 @@ def select_validation_waiver_scope(
                 kind in {"module", "companion", "manifest"}
                 and (root / module_relative).is_file()
             ):
+                if kind == "module":
+                    # Before any parse of the changed module: its parse must
+                    # not depend on the call depth or on the reader.
+                    for label, content in (
+                        ("", (root / changed).read_bytes()),
+                        (
+                            "the base version of ",
+                            None if base_content is None else base_content(changed),
+                        ),
+                    ):
+                        reason = (
+                            None if content is None else plain_module_reason(content)
+                        )
+                        if reason is not None:
+                            return full(
+                                f"{label}changed module {reason}; its validation "
+                                f"cannot be bounded: {changed}"
+                            )
                 payload = _safe_load_unique_keys(
                     (root / module_relative).read_text(encoding="utf-8")
                 )
@@ -914,6 +1861,117 @@ def select_validation_waiver_scope(
                     or payload.get("format") != "rulespec/v1"
                 ):
                     return full(f"changed path has no valid RuleSpec module: {changed}")
+            if kind == "module":
+                changed_facts[changed] = _changed_module_facts(
+                    (root / changed).read_bytes(),
+                    changed,
+                    base_content,
+                    existence_traced=trace is not None,
+                )
+            elif kind == "manifest":
+                # A manifest stands for its module. When the module itself
+                # did not change, its pairs are the same at the base.
+                unchanged = executable_rule_facts((root / module_relative).read_bytes())
+                changed_facts.setdefault(
+                    module_relative,
+                    unchanged
+                    if unchanged is not None
+                    else "placement rules of changed module could not be "
+                    "established; validation searches changed module",
+                )
+            if composer_reads(changed):
+                # The composer loads this file itself, whatever its class.
+                head_bytes = (root / changed).read_bytes()
+                composer_bytes += len(head_bytes)
+                head_payload, head_events = None, 0
+                if (
+                    composer_bytes <= COMPOSER_FILE_BYTES_LIMIT
+                    and composer_events <= COMPOSER_EVENT_LIMIT
+                ):
+                    # Parse only within the bounds that are left: a file over
+                    # them selects every composition whatever it holds, so it
+                    # is not parsed, or its parse stops at the event budget.
+                    head_payload, head_events = _composer_payload(
+                        head_bytes,
+                        event_budget=COMPOSER_EVENT_LIMIT - composer_events,
+                    )
+                composer_events += head_events
+                if head_payload is not None:
+                    composer_work += composer_index_work(head_payload)
+                if len(head_bytes) > COMPOSER_FILE_BYTES_LIMIT:
+                    # The load of a very large file is not proven to end as
+                    # the load of its earlier version did.
+                    composer_load_changes[changed] = (
+                        "composer loads a changed file over "
+                        f"{COMPOSER_FILE_BYTES_LIMIT} bytes"
+                    )
+                elif composer_bytes > COMPOSER_FILE_BYTES_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer loads changed files of over "
+                        f"{COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                    )
+                elif composer_events > COMPOSER_EVENT_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer parses changed files of over "
+                        f"{COMPOSER_EVENT_LIMIT} YAML events in all"
+                    )
+                elif head_payload is None:
+                    composer_load_changes[changed] = (
+                        "composer cannot load changed file as a corpus file"
+                    )
+                elif composer_work > COMPOSER_INDEX_WORK_LIMIT:
+                    composer_load_changes[changed] = (
+                        "composer index work of the changed files is over "
+                        f"{COMPOSER_INDEX_WORK_LIMIT}"
+                    )
+                elif base_content is None:
+                    composer_load_changes[changed] = (
+                        "composer loads changed file, and its base version "
+                        "was not given"
+                    )
+                else:
+                    earlier = base_content(changed)
+                    if earlier is not None:
+                        # As at the head, and within the bounds left for the
+                        # base versions of the change set.
+                        base_bytes += len(earlier)
+                        base_payload, events_read = None, 0
+                        if (
+                            base_bytes <= COMPOSER_FILE_BYTES_LIMIT
+                            and base_events <= COMPOSER_EVENT_LIMIT
+                        ):
+                            base_payload, events_read = _composer_payload(
+                                earlier,
+                                event_budget=COMPOSER_EVENT_LIMIT - base_events,
+                            )
+                        base_events += events_read
+                        if base_payload is not None:
+                            base_work += composer_index_work(base_payload)
+                        if len(earlier) > COMPOSER_FILE_BYTES_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer loaded a base version over "
+                                f"{COMPOSER_FILE_BYTES_LIMIT} bytes of changed file"
+                            )
+                        elif base_bytes > COMPOSER_FILE_BYTES_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer loaded base versions of changed files "
+                                f"of over {COMPOSER_FILE_BYTES_LIMIT} bytes in all"
+                            )
+                        elif base_events > COMPOSER_EVENT_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer parsed base versions of changed files "
+                                f"of over {COMPOSER_EVENT_LIMIT} YAML events in all"
+                            )
+                        elif base_payload is None:
+                            composer_load_changes[changed] = (
+                                "composer could not load the base version of "
+                                "changed file"
+                            )
+                        elif base_work > COMPOSER_INDEX_WORK_LIMIT:
+                            composer_load_changes[changed] = (
+                                "composer index work of the base versions of "
+                                f"changed files is over {COMPOSER_INDEX_WORK_LIMIT}"
+                            )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             if kind in {"module", "companion", "manifest"}:
                 return full(f"could not classify changed {kind} {changed}: {exc}")
@@ -921,6 +1979,30 @@ def select_validation_waiver_scope(
         changed_kinds[changed] = kind
         if kind == "manifest":
             manifest_modules[changed] = module_relative
+    added: dict[str, AddedPath] = {}
+    if trace is not None:
+        assert base_content is not None
+        base_is_directory = getattr(base_content, "is_directory", None)
+        if not callable(base_is_directory):
+            return full(
+                "an existence trace needs a protected base tree that can say "
+                "which directories the base has"
+            )
+        # Every added path is checked, of any kind: the trace rule only adds.
+        added_names = frozenset(
+            changed for changed in changed_kinds if base_content(changed) is None
+        )
+        for changed in sorted(added_names):
+            try:
+                added[changed] = added_path(base_is_directory, changed)
+            except (OSError, ValueError) as exc:
+                return full(
+                    f"could not establish which directories added path "
+                    f"changes: {changed}: {exc}"
+                )
+            shared = existence_reasons(trace.shared, added[changed])
+            if shared:
+                return full(f"shared by every waiver: {shared[0]}")
     # Each entry is (reason label, kind, repository path that is matched). A
     # manifest stands for its module; when the module changed too, the module
     # entry already selects everything the manifest could.
@@ -967,6 +2049,11 @@ def select_validation_waiver_scope(
             wanted = frozenset(key for keys in changed_keys.values() for key in keys)
             # Search-root membership is equivalent to materializing the
             # jurisdiction index for changed modules, including deletes.
+            parent_keys = {
+                matched: aliases.existing_keys((root / matched).parent)
+                for _label, kind, matched in meaningful
+                if kind == "module"
+            }
             ancestor_keys = {
                 matched: frozenset(
                     key
@@ -986,6 +2073,9 @@ def select_validation_waiver_scope(
                         changed_keys=changed_keys,
                         ancestor_keys=ancestor_keys,
                         wanted=wanted,
+                        composer_load_changes=composer_load_changes,
+                        parent_keys=parent_keys,
+                        changed_facts=changed_facts,
                     )
                 except (ValueError, yaml.YAMLError) as exc:
                     # A waiver whose own read set cannot be classified is
@@ -997,6 +2087,19 @@ def select_validation_waiver_scope(
                     selected_reasons = [
                         f"validation read set could not be established: {detail}"
                     ]
+                if added and trace is not None:
+                    probes = trace.waivers.get(path)
+                    if probes is None:
+                        selected_reasons.append(
+                            "existence trace has no record of this waiver; "
+                            "validation may test whether an added path exists: "
+                            f"{min(added)}"
+                        )
+                    else:
+                        for changed in sorted(added):
+                            selected_reasons.extend(
+                                existence_reasons(probes, added[changed])
+                            )
                 if selected_reasons:
                     reasons[path] = selected_reasons
     except (OSError, ValueError, yaml.YAMLError, _GitProbeError) as exc:

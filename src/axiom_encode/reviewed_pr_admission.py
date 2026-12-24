@@ -168,7 +168,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 #
 # Bounds: ``_RETRY_MAX_ATTEMPTS`` attempts and ``_RETRY_MAX_TOTAL_WAIT_SECONDS``
 # of sleep for one read, and ``_RETRY_MAX_PROCESS_WAIT_SECONDS`` of sleep for
-# all reads of one process (far below the 240-minute job limit). A wait that
+# all reads of one process (far below the 360-minute job limit). A wait that
 # does not fit a bound is not started. These bounds do NOT wait out the
 # anonymous hourly limit: its reset is waited for only once, and only inside
 # a decision that can start over (see "One wait for the stated reset" below).
@@ -267,7 +267,7 @@ _REVALIDATION_RESTART_WAIT_SECONDS: Final = 5.0
 # reaches that. One signing job has five reading processes (preflight,
 # review-record reader, root provisioner, promotion command, publication
 # recheck): it sleeps at most 3900 + 5 x 900 = 8400 seconds (140 minutes) of
-# its 240-minute limit, and at most 900 seconds of that in any one later
+# its 360-minute limit, and at most 900 seconds of that in any one later
 # process. ``tests/test_admission_reset_wait.py`` pins the arithmetic.
 # The preflight's re-reads of a run object that is not yet complete (below)
 # sleep inside the same 900 seconds of that process.

@@ -186,6 +186,9 @@ class RunSelector:
     run_id: str
 
     def __post_init__(self):
+        # Switched off, no selector exists, so the admission module (imported
+        # by ``replacement_selector``) is never imported.
+        _require_enabled()
         # The candidate fields are checked by the admission's own selector.
         self.replacement_selector()
         if not isinstance(self.actor, str) or _ACTOR.fullmatch(self.actor) is None:
