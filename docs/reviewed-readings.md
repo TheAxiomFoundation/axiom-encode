@@ -49,79 +49,78 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   It doesn't examine whether the changed inputs agree with each other, or what
   the output should be without the facts: a module that only adds the fact, and
   never tests it, passes.
-* `fixed_by_law` replaces the condition pair where a law fixes the condition for
-  every year that a module covers, so that no such pair can exist. It settles one form
-  of clause: "If the base amount is zero, the award is $500." The condition may also
-  read "In the case of any taxable year in which the base amount is zero,", below a
-  heading such as "Years when base amount is zero", and the result may be a provision
-  that "shall be applied by substituting" a printed amount. So the only condition is
-  that one amount is zero, and the only result is a printed dollar amount above zero.
-  Up to three plain words name the amount in the condition. One word names the result:
-  allowance, amount, award, benefit, credit, deduction, exemption, grant, payment,
-  rebate, refund or supplement. An owner ("a nonresident's base amount"), another case
-  ("any foreign trust in which") or a limit ("the minimum is $500") makes another
-  clause, which no entry can settle.
-  The phrase is the whole clause, with its label, its heading and its full stop. A
-  clause with another condition or another result, or with a colon or a dash anywhere
-  above it, keeps the demand for a pair, and an entry for a part of a clause changes
-  nothing. A colon or a dash right before "(I)" is no obstacle to a clause whose label
-  is a number or a small letter, as in the US Code. The check can't see a limit in
-  another sentence, a heading, a lead-in without such a mark or one above "(I)", such as
-  "This subsection applies only to a foreign trust." or "The preceding sentence applies
-  only to a trust." The reviewer must read the whole source for one. Without an entry such a clause keeps the pair and
-  its demand for a result of zero, which the words "is zero" ask for. Add
-  `fixed_by` with `citation_path`, `excerpt`, `from` and `to` as above, and `result`:
-  the amount as the phrase prints it, such as `$4,150`. The excerpt can't be words of
-  the phrase itself. One group of `operand_words` holds every word for the amount that is zero, with
-  the word written twice if there is only one: `[["levy","levy"]]`. Other groups can
-  name an amount that the clause sets aside.
+* `fixed_by_law` replaces the condition pair where a law fixes the condition for every
+  year that a module covers, so that no such pair can exist. It settles one form of
+  clause: "If the base amount is zero, the award is $500." The condition may also read
+  "In the case of any taxable year in which the base amount is zero,", below a heading
+  such as "Years when base amount is zero", and the result may be a provision that
+  "shall be applied by substituting" a printed amount for the same words. So the only
+  condition is that one amount is zero, and the only result is a printed dollar amount
+  above zero. Up to three plain words name the amount in the condition. One word names
+  the result: allowance, amount, award, benefit, credit, deduction, exemption, grant,
+  payment, rebate, refund or supplement. An owner ("a nonresident's base amount"),
+  another case ("any foreign trust in which") or a limit ("the minimum is $500") makes
+  another clause, which no entry can settle. The phrase is the whole clause, with its
+  label, its heading and its full stop. A clause with another condition or another
+  result, or with a colon or a dash anywhere above it, keeps the demand for a pair, and
+  an entry for a part of a clause changes nothing. A colon or a dash right before "(I)"
+  is no obstacle to a clause whose label is a number or a small letter, as in the US
+  Code. The check can't see a limit in another sentence, a heading, a lead-in without
+  such a mark or one above "(I)", such as "This subsection applies only to a foreign
+  trust." or "The preceding sentence applies only to a trust." The reviewer must read
+  the whole source for one. Without an entry such a clause keeps the pair and its demand
+  for a result of zero, which the words "is zero" ask for. Add `fixed_by` with
+  `citation_path`, `excerpt`, `from` and `to` as above, and `result`: the amount as the
+  phrase prints it, such as `$4,150`. The fixing law can't have the path of the source,
+  or one above or below it. One group of `operand_words` holds every word for the amount
+  that is zero, with the word written twice if there is only one: `[["levy","levy"]]`.
+  Other groups can name an amount that the clause sets aside.
 
   Three demands take the place of the pair. They bind each rule of the clause: a rule
   with a citation that the check reads as the clause or a part of it, and a rule that
   quotes any words of the phrase, under the path of the source, of a part of it or of a
   text that holds it. The quote must be verbatim, apart from its spaces.
-  * Every version of such a rule starts and ends inside the dates and quotes the
-    fixing law in a formula proof. The periods of its assertions start inside them
-    too. A version needs an end only if `to` has a date.
+  * Every version of such a rule starts and ends inside the dates and quotes the excerpt
+    of the fixing law, and no other words with it, in a formula proof. The periods of
+    its assertions start inside them too. A version needs an end only if `to` has a
+    date.
   * A parameter holds the printed amount in each of its versions. It quotes the
     words that print the amount, and the fixing law, and fits the dates. Any other
     parameter that quotes words of the phrase quotes that law and fits the dates too.
     A parameter that only cites the clause isn't bound.
-  * Each version of such a rule with the `dtype` `Money` has a case whose output moves
-    one way when that amount is halved and the other way when it is doubled. At least
-    one of these rules quotes words of the phrase. No rule of the clause reads a name
-    that matches `operand_words`, directly or through local rules and parameters,
-    except that parameter and other rules of the clause.
+  * Such a rule for an amount gives the stated amount and no more: in each version its
+    formula is the name of that parameter, or of another such rule. Each version has a
+    case that asserts the amount, and no case asserts another. A rule with the `dtype`
+    `Judgment` and a relation give no amount. At least one rule with the `dtype` `Money`
+    quotes words of the phrase. No rule of the clause reads a name that matches
+    `operand_words`, directly or through local rules and parameters, except that
+    parameter and other rules of the clause.
 
-  It doesn't examine whether the law fixes the fact for everyone and every year
-  between the dates, whether the printed amount is still the law, or whom and in which
-  years a rule gives it to. Other rules of the module may cover years outside the
-  dates, and may leave the clause out there. Nor does it examine what else a rule does
-  with the amount, such as adding it where the clause puts it in place of another,
-  whether the rule that pays reads the rule of the clause, or a rule for an amount with
-  another `dtype`. A rule that reads the fact under a name that `operand_words` don't
-  match can use the amount the wrong way round, and passes. So does a rule that quotes
-  no words of the phrase and cites the clause in a way that the check can't read, such
-  as with a section sign.
+  So give the clause a rule of its own, and let the rules of other clauses read it. The
+  check doesn't examine those other rules: whether the rule that pays reads the rule of
+  the clause, under which condition, or what it adds. Nor does it examine whether the
+  law fixes the fact for everyone and every year between the dates, whether the printed
+  amount is still the law, or whom and in which years a rule gives it to. Other rules of
+  the module may cover years outside the dates, and may leave the clause out there. A
+  rule that quotes no words of the phrase and cites the clause in a way that the check
+  can't read, such as with a section sign, isn't bound.
 
   Some right modules keep the demand for a pair. They have one of these:
   * a rule of the clause for another amount, such as the amount of one of its items or
     of another sentence of a unit without numbered clauses;
   * a version of a rule of the clause from before the dates;
-  * an amount that is the limit of a test, that stands in a table, or that a rule reads
-    through another parameter;
-  * a rule that reads an import or counts over a relation, since the check works out
-    each case itself;
+  * a rule of the clause that does more than give the amount: it adds, takes a limit or a
+    share, or tests a condition;
   * a heading with the condition word that ends with a period, or that stands on a line
     of its own above a numbered item. The check reads it as a clause of its own.
 
-The operand must do its work in the clause that names it. In all five readings,
-a rule that cites another clause, and nothing in this one, keeps its value while
-the operand or the facts are put back, or the stated amount is changed. A total
-cites both clauses. A rule that it reads and that cites neither keeps its value
-too. So a total can't pass because the rule for a different item reads the operand.
-A helper of this clause that cites only another clause, or that cites neither and is
-read by the total itself, is held as well: quote words of this clause in its proof.
+The operand must do its work in the clause that names it. In the other four readings, a
+rule that cites another clause, and nothing in this one, keeps its value while the
+operand or the facts are put back. A total cites both clauses. A rule that it reads and
+that cites neither keeps its value too. So a total can't pass because the rule for a
+different item reads the operand. A helper of this clause that cites only another
+clause, or that cites neither and is read by the total itself, is held as well: quote
+words of this clause in its proof.
 
 The check trusts a name. A rule named for a class that holds another amount
 passes, and so does an output that uses the operand in a wrong way, such as a

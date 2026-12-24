@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 
 import pytest
 
@@ -838,7 +839,7 @@ def test_a_helper_must_serve_the_item(
     assert ("matching blue gain" not in found) is passes
 
 
-def fixed_unit(formula="stated_award + net_cost", awards=(4150, 4160)):
+def fixed_unit(formula="stated_award", awards=(4150, 4150)):
     """A right module: the award holds the stated amount in a parameter."""
     text = FIXED + " The net cost is added."
     _text, payload, cases = candidate(CLASS)
@@ -961,10 +962,10 @@ def second_rule(formula, results):
 
 def total_of_a_covering_rule(payload, cases):
     """The total reads a rule for the clause, which has the name of the fact."""
-    add_rule("stated_award / 2", name="half_base_amount")(payload, cases)
-    add_rule("half_base_amount * 2", name="total")(payload, cases)
+    add_rule("stated_award", name="base_amount_award")(payload, cases)
+    add_rule("base_amount_award", name="total")(payload, cases)
     for case in cases:
-        case["output"].update(half_base_amount=2075, total=4150)
+        case["output"].update(base_amount_award=4150, total=4150)
 
 
 def relation_of_the_clause(payload, cases):
@@ -974,7 +975,8 @@ def relation_of_the_clause(payload, cases):
 
 def parameter_named_for_the_fact(payload, cases):
     payload["rules"][STATED]["name"] = "award_for_zero_base_amount"
-    first_version(AWARD, formula="award_for_zero_base_amount + net_cost")(
+    first_version(AWARD, formula="award_for_zero_base_amount")(payload, cases)
+    add_rule("award_for_zero_base_amount > 5", name="is_high", dtype="Judgment")(
         payload, cases
     )
 
@@ -997,6 +999,45 @@ def later_case(payload, cases):
     cases.append(dict(cases[1], period="2023"))
 
 
+def proof_of_one_version(rule, atom):
+    """Everything holds for both versions, but the second lacks one quote."""
+
+    def edit(payload, cases):
+        later_amount(payload, cases)
+        payload["rules"][STATED]["versions"][1]["formula"] = "4150"
+        cases[2]["output"] = dict(award=4150)
+        if atom is not None:
+            del payload["rules"][rule]["metadata"]["proof"]["atoms"][2 + atom]
+
+    return edit
+
+
+def asserts_the_parameter(year):
+    return lambda p, c: c.append(
+        dict(c[0], period=year, output=dict(stated_award=4150))
+    )
+
+
+def another_amount(payload, cases):
+    """Parameter, award and cases agree, on an amount that the clause doesn't print."""
+    first_version(STATED, formula="4200")(payload, cases)
+    for case in cases:
+        case["output"] = dict(award=4200)
+
+
+def reads_in_a_test(formula, *helpers):
+    """A yes-or-no rule of the clause reads this. It gives no amount itself."""
+
+    def edit(payload, cases):
+        add_rule(formula, name="is_special", dtype="Judgment")(payload, cases)
+        for name, kind, value in helpers:
+            add_rule(value, name=name, kind=kind, source="Unrelated", metadata={})(
+                payload, cases
+            )
+
+    return edit
+
+
 def later_amount(payload, cases):
     later_case(payload, cases)
     stated = payload["rules"][1]
@@ -1006,7 +1047,7 @@ def later_amount(payload, cases):
     stated["versions"][0]["effective_to"] = "2021-12-31"
     atoms = stated["metadata"]["proof"]["atoms"]
     atoms += [dict(atom, path="versions[1].formula") for atom in atoms]
-    cases[2]["output"]["award"] = 4210
+    cases[2]["output"] = dict(award=4200)
 
 
 @pytest.mark.parametrize(
@@ -1018,10 +1059,24 @@ def later_amount(payload, cases):
         (first_version(STATED, effective_from="2019-12-31"), False),
         (first_version(STATED, effective_to=None), False),
         (lambda p, c: c.append(dict(c[1], period="2026")), False),
+        (asserts_the_parameter("2019"), False),
+        (asserts_the_parameter("2021"), True),
+        (asserts_the_parameter("2026"), False),
+        # A case that sets the parameter itself shows nothing.
+        (lambda p, c: [case["input"].update(stated_award=1) for case in c], False),
         # Both rules quote the law that fixes the fact.
         (quote(AWARD, 1, excerpt="the base amount"), False),
         (quote(AWARD, 1, corpus_citation_path=CITE), False),
         (quote(STATED, 1, excerpt="the base amount"), False),
+        # Words around the excerpt can turn it round. Spaces can't.
+        (quote(AWARD, 1, excerpt=f"It is false that {FIX['excerpt']}."), False),
+        (quote(STATED, 1, excerpt=f"It is false that {FIX['excerpt']}."), False),
+        (quote(AWARD, 1, excerpt="the base  amount\nis zero"), True),
+        # Each version quotes that law, and each amount the place that prints it.
+        (proof_of_one_version(AWARD, None), True),
+        (proof_of_one_version(AWARD, 1), False),
+        (proof_of_one_version(STATED, 1), False),
+        (proof_of_one_version(STATED, 0), False),
         # The parameter quotes the place that prints the amount.
         (quote(STATED, 0, excerpt="If the base amount is zero"), False),
         (quote(STATED, 0, excerpt="The net cost is added."), False),
@@ -1036,6 +1091,7 @@ def later_amount(payload, cases):
         (second_version, False),
         (later_case, True),
         (later_amount, False),
+        (another_amount, False),
         # A second parameter that quotes the clause, from before the dates.
         (early_parameter, False),
         # A second rule for the clause.
@@ -1043,10 +1099,26 @@ def later_amount(payload, cases):
         (second_rule("stated_award", (4150, 4150)), True),
         (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), True),
         (relation_of_the_clause, True),
+        # A yes-or-no rule can't read the fact, also not through another rule.
+        (reads_in_a_test("base_amount > 0"), False),
+        (reads_in_a_test("# base_amount\nnet_cost > 0"), True),
+        (
+            reads_in_a_test("helper > 0", ("helper", "derived", "base_amount")),
+            False,
+        ),
+        (
+            reads_in_a_test(
+                "extra > 0",
+                ("extra", "parameter", "ordinary_base_amount"),
+                ("ordinary_base_amount", "parameter", "2000"),
+            ),
+            False,
+        ),
         (total_of_a_covering_rule, True),
         (lambda p, c: p["rules"][AWARD].update(dtype="Decimal"), False),
         # The assertion disagrees with the module.
         (lambda p, c: [case["output"].update(award=1) for case in c], False),
+        (lambda p, c: c[1]["output"].update(award=1), False),
     ],
 )
 def test_a_fixed_fact_needs_its_law_and_its_amount(monkeypatch, change, passes):
@@ -1060,34 +1132,26 @@ def test_a_fixed_fact_needs_its_law_and_its_amount(monkeypatch, change, passes):
 @pytest.mark.parametrize(
     "formula,awards,passes",
     [
-        ("stated_award + net_cost", (4150, 4160), True),
+        ("stated_award", (4150, 4150), True),
+        ("# The base_amount is zero.\nstated_award", (4150, 4150), True),
+        # Twice the amount, more than it, or none of it.
+        ("stated_award + stated_award", (8300, 8300), False),
+        ("stated_award * 2", (8300, 8300), False),
+        ("stated_award + other", (4150, 4150), False),
+        ("stated_award + net_cost", (4150, 4160), False),
         ("stated_award - stated_award + net_cost", (0, 10), False),
         ("net_cost", (0, 10), False),
-        ("4150 + net_cost", (4150, 4160), False),
-        ("2000 + net_cost", (2000, 2010), False),
-        # The ordinary amount, alone or with the stated one.
-        ("base_amount + net_cost", (0, 10), False),
-        ("max(base_amount, stated_award) + net_cost", (4150, 4160), False),
-        (
-            "if base_amount > 0: stated_award else: base_amount + net_cost",
-            (0, 10),
-            False,
-        ),
-        # A limit that hides half the amount, or twice the amount.
-        ("max(stated_award, 4150) + net_cost", (4150, 4160), False),
-        ("min(stated_award, 4150) + net_cost", (4150, 4160), False),
-        ("min(stated_award, 5000) + net_cost", (4150, 4160), True),
-        # A comment reads nothing.
-        ("# The base_amount is zero.\nstated_award + net_cost", (4150, 4160), True),
-        # A deduction moves against the amount. A comparison alone moves one way.
-        ("9000 - stated_award + net_cost", (4850, 4860), True),
-        ("9000 - max(stated_award, 4150) + net_cost", (4850, 4860), False),
-        ("9000 - min(stated_award, 4150) + net_cost", (4850, 4860), False),
+        ("4150", (4150, 4150), False),
+        # A condition under a name that the entry doesn't list.
+        ("if net_cost > 0: stated_award else: 0", (0, 4150), False),
+        ("base_amount", (0, 0), False),
+        ("max(base_amount, stated_award)", (4150, 4150), False),
+        # Right in these years, but the check reads no formula for that.
+        ("min(stated_award, 4150)", (4150, 4150), False),
         ("if stated_award == 4150: 500 else: 100", (500, 500), False),
-        ("if stated_award == 4150: 100 else: 500", (100, 100), False),
     ],
 )
-def test_a_fixed_fact_rests_on_the_stated_amount(monkeypatch, formula, awards, passes):
+def test_a_fixed_fact_gives_the_stated_amount(monkeypatch, formula, awards, passes):
     text, payload, cases = fixed_unit(formula, awards)
     found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
     assert asks_for_a_pair(found) is not passes
@@ -1178,7 +1242,7 @@ def test_a_fixed_fact_binds_each_rule_of_the_clause(
 
 
 @pytest.mark.parametrize("formula,passes", [("award", True), ("net_cost", False)])
-@pytest.mark.parametrize("dtype", ["Money", "money"])
+@pytest.mark.parametrize("dtype", ["Money", "money", "Decimal", "Integer", None])
 @pytest.mark.parametrize("cite", [CITE, CITE + "/b", "us/statute/99/777"])
 def test_a_quote_under_a_nearby_path_binds_its_rule(
     monkeypatch, cite, dtype, formula, passes
@@ -1227,30 +1291,6 @@ def test_a_fixed_fact_needs_its_amount_in_its_own_clause(monkeypatch, passes):
     assert asks_for_a_pair(found) is not passes
 
 
-def test_a_helper_can_t_bring_in_the_ordinary_amount(monkeypatch):
-    text, payload, cases = fixed_unit("stated_award + net_cost + helper")
-    add_rule("base_amount", name="helper", source="Unrelated", metadata={})(
-        payload, cases
-    )
-    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
-    assert asks_for_a_pair(found)
-    assert "None may read a value matching base amount" in str(found)
-
-
-def test_a_parameter_can_t_pass_on_the_ordinary_amount(monkeypatch):
-    text, payload, cases = fixed_unit("stated_award + net_cost + extra", (6150, 6160))
-    for name, formula in (
-        ("ordinary_base_amount", "2000"),
-        ("extra", "ordinary_base_amount"),
-    ):
-        add_rule(formula, name=name, kind="parameter", source="Unrelated", metadata={})(
-            payload, cases
-        )
-    found = findings(monkeypatch, text, payload, cases, entry(text, FIXED))
-    assert asks_for_a_pair(found)
-    assert "None may read a value matching base amount" in str(found)
-
-
 def test_a_fixed_fact_with_no_last_date(monkeypatch):
     text, payload, cases = fixed_unit()
     for rule in payload["rules"]:
@@ -1263,7 +1303,8 @@ def test_a_fixed_fact_with_no_last_date(monkeypatch):
     payload["rules"][0]["versions"][0]["effective_from"] = "2019-01-01"
     found = str(findings(monkeypatch, text, payload, cases, row))
     assert "within 2020-01-01 to any later date" in found
-    assert f"must quote `{FIX['excerpt']}` of {FIX['citation_path']}" in found
+    assert "None may read a value matching base amount" in found
+    assert f"must quote exactly `{FIX['excerpt']}` of {FIX['citation_path']}" in found
 
 
 def test_a_fixed_fact_settles_only_the_clause_of_its_entry(monkeypatch):
@@ -1359,6 +1400,10 @@ def test_a_fixed_phrase_has_the_one_form(text):
         "The award is $4,150 unless the base amount is zero.",
         "If the base amount is not zero, the award is $4,150.",
         "If the base amount is more than zero, the award is $4,150.",
+        # Another condition or another result in the words that are replaced.
+        SUBSTITUTED.replace("the base amount”", "the award for a foreign trust only”"),
+        SUBSTITUTED.replace("the base amount”", "$5 only if it is foreign. No fee”"),
+        SUBSTITUTED.replace("the base amount”", "the net income”"),
         # A second condition that no word like "if" or "and" shows.
         "If a nonresident’s base amount is zero, the award is $4,150.",
         "In the case of any foreign trust in which the base amount is zero, the award is"
@@ -1415,8 +1460,10 @@ def test_a_fixed_result_is_a_whole_dollar_amount(printed, result):
         # A path above the text, or below it, still leads to these words.
         ("us/statute/99/777", "the base amount is zero", False),
         (CITE.upper() + "/2/", "the base amount is zero", False),
-        # Other words of the same text, and the same words of another text.
-        (CITE, "the base amount shall be zero", True),
+        # The clause and more, and other words of the same text.
+        (CITE, FIXED + " The net cost is added.", False),
+        (CITE, "the base amount shall be zero", False),
+        # Another text.
         ("us/statute/99/777/b", "the base amount is zero", True),
     ],
 )
@@ -1461,3 +1508,47 @@ def test_a_finding_on_another_clause_gets_no_hint_on_a_fixed_fact(listed, hint):
     ]
     rr.explain(issues, [(CITE, entry(FIXED, FIXED))])
     assert ("a law fixes the fact" in issues[0]) is hint
+
+
+@pytest.mark.parametrize(
+    "author,reviewer",
+    [
+        ("Jane Doe", "Jane  Doe"),
+        ("Jane Doe", " jane doe"),
+        ("A", "pending-owner-review "),
+    ]
+    + [("A", "Pending-Owner-Review")],
+)
+def test_spaces_and_capitals_make_no_other_reviewer(monkeypatch, author, reviewer):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    with pytest.raises(ValueError):
+        rr.parse(
+            json.dumps(entry(FIXED, FIXED) | dict(author=author, reviewer=reviewer))
+        )
+
+
+def test_a_long_text_is_read_in_a_short_time():
+    """Each of these took seconds, or had no end, when a failed match was retried."""
+    start = time.perf_counter()
+    for label in ("(I) ", "(i) ", "(ii) ", "(XX) ", "(1) "):
+        assert rr.zero_form(label * 25_000) is None
+        assert (
+            rr.zero_form("(b) Years when base amount is zero " + label * 25_000) is None
+        )
+    assert not rr.places("a " * 50_000, "a " * 2_000 + "b")
+    assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize(
+    "quote,spans",
+    [
+        ("b c", [(3, 7), (8, 11)]),
+        (" b \n c ", [(3, 7), (8, 11)]),
+        ("a", [(1, 2)]),
+        ("c d", []),
+        (" ", []),
+        ("", []),
+    ],
+)
+def test_places_count_in_the_text_as_it_is(quote, spans):
+    assert rr.places(" a b\n c b c ", quote) == spans

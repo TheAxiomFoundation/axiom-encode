@@ -4,7 +4,7 @@ import json
 import re
 from datetime import date
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
 from itertools import combinations
 from pathlib import Path
 
@@ -76,7 +76,9 @@ _RESULT = (
     "(?:allowance|amount|award|benefit|credit|deduction|exemption|grant|payment|"
     "rebate|refund|supplement)"
 )
-_LABELS = r"(?:\((?:\d{1,3}[A-Za-z]?|[A-Za-z]{1,2}|[ivx]{1,5}|[IVX]{1,5})\))"
+# No label fits two of these, so a text that fails is not read again and again.
+_LABELS = r"(?:\((?:\d{1,3}[A-Za-z]?|[A-Za-z]{1,2}|[ivx]{3,5}|[IVX]{3,5})\))"
+_SECTION = rf"under section \d+[A-Za-z]*{_LABELS}*"
 _ABOVE_ZERO = r"\$(?=[\d,.]*[1-9])\d[\d,]*(?:\.\d+)?"
 _ZERO_ONLY_IN_CONDITION = re.compile(
     rf"(?:{_LABELS} )*"
@@ -85,11 +87,11 @@ _ZERO_ONLY_IN_CONDITION = re.compile(
     r"(?:In the case of any (?:(?:taxable|calendar|fiscal) )?(?:year|month) in which|If) "
     rf"(?(same)(?={_ARTICLE}(?P=same)(?:under|is) ))"
     rf"{_ARTICLE}(?P<fact>{_NAME}) "
-    rf"(?:under section \d+[A-Za-z]*{_LABELS}* )?is zero,(?: then)? "
+    rf"(?:{_SECTION} )?is zero,(?: then)? "
     rf"(?:{_ARTICLE}{_RESULT} (?:is|shall be) (?P<given>{_ABOVE_ZERO})|"
     r"(?:section|subsection|paragraph|subparagraph|clause|subclause)"
     rf" (?:\d+[A-Za-z]*)?{_LABELS}* shall be "
-    rf"applied by substituting “(?P<put>{_ABOVE_ZERO})” for “[^“”]+”)\."
+    rf"applied by substituting “(?P<put>{_ABOVE_ZERO})” for “{_ARTICLE}(?P=fact)(?: {_SECTION})?”)\."
 )
 # A colon or a dash can open a list for one case alone: "In the case of a foreign trust:
 # (1) …. (2) If the base amount is zero, …".
@@ -130,17 +132,15 @@ def names_the_fact_alone(row):
     It is a whole clause. Its only condition is that the amount in the operand words is
     zero, and its only result is the amount in the entry. So an entry can't set aside
     another condition, or turn a clause round that gives nothing. The law that fixes
-    the fact is another text: a clause can't settle its own condition.
+    the fact is another text, not one above or below this one: a clause can't settle its
+    own condition.
     """
     law = row["fixed_by"]
     named, printed = zero_form(row["text"]) or ((), None)
     return (
         printed == law["result"]
         and any(set(group) == named for group in row["operand_words"])
-        and not (
-            related(law["citation_path"], row["citation_path"])
-            and " ".join(law["excerpt"].split()) in " ".join(row["text"].split())
-        )
+        and not related(law["citation_path"], row["citation_path"])
     )
 
 
@@ -174,7 +174,10 @@ def parse(raw):
             require(isinstance(row[field], list) and row[field])
             for item in row[field]:
                 registry._one_line(item, field)
-        require(row["author"].strip().casefold() != row["reviewer"].strip().casefold())
+        author, reviewer = (
+            " ".join(row[field].split()).casefold() for field in ("author", "reviewer")
+        )
+        require(author != reviewer)
         path = Path(row["review_evidence"])
         require(
             not path.is_absolute()
@@ -185,7 +188,7 @@ def parse(raw):
                 and (ROOT / path).is_file()
             )
         )
-        if row["reviewer"] == registry.PENDING_REVIEWER:
+        if reviewer == registry.PENDING_REVIEWER:
             require(
                 row["reviewed_at"] is None and not registry.owner_review_is_required()
             )
@@ -372,7 +375,13 @@ def replacement(law, rules, cases):
                 return False
             if not any(
                 source.get("corpus_citation_path") == law["citation_path"]
-                and law["excerpt"] in source.get("excerpt", "")
+                and (
+                    # For a fixed fact the quote is the excerpt and no more: other
+                    # words around it can turn it round.
+                    law["excerpt"].split() == source.get("excerpt", "").split()
+                    if "result" in law
+                    else law["excerpt"] in source.get("excerpt", "")
+                )
                 for source in quotes(rule, i)
             ):
                 return False
@@ -385,12 +394,24 @@ def replacement(law, rules, cases):
     return True
 
 
+@lru_cache(maxsize=8)
+def spaced(text):
+    """The text with single spaces, and where each of its characters stood."""
+    words = [m.span() for m in re.finditer(r"\S+", text)]
+    offsets = [i for a, b in words for i in range(a, b + 1)]
+    return " ".join(text[a:b] for a, b in words), offsets
+
+
 def places(text, excerpt):
     """Where a quote stands in the entry's source, whatever its spaces."""
-    pattern = r"\s+".join(map(re.escape, excerpt.split()))
-    if not pattern:
-        return []
-    return [m.span() for m in re.finditer(pattern, text)]
+    flat, offsets = spaced(text)
+    quote = " ".join(excerpt.split())
+    found, at = [], flat.find(quote) if quote else -1
+    while at >= 0:
+        end = at + len(quote)
+        found.append((offsets[at], offsets[end - 1] + 1))
+        at = flat.find(quote, end)
+    return found
 
 
 def quoting(row, text, rules):
@@ -441,10 +462,6 @@ def stated_amounts(row, text, payload):
     }
 
 
-def is_money(rule):
-    return str(rule.get("dtype")).casefold() == "money"
-
-
 def reads_the_fact(row, owners, amounts, rules):
     """Whether a covering rule reads the fixed fact, or the amount that it sets aside.
 
@@ -466,33 +483,57 @@ def reads_the_fact(row, owners, amounts, rules):
     return False
 
 
-def rests_on(amounts, name, rules, evidence, env, held):
-    """Whether, in each version, a case's result moves with the stated amount.
+def gives(amounts, owners, cases):
+    """Whether each rule of the clause for an amount is the stated amount, and no more.
 
-    Half the amount and twice the amount must move it in opposite directions. A
-    limit that doesn't bind in the case moves it one way at most, and a formula that
-    only compares the amount ("if stated == 4150") moves it the same way for both.
+    Its formula is the name of the parameter, or of another such rule. A factor, an
+    addition, a limit or a condition can each make it another amount. A case in each
+    version asserts the amount, and no case asserts another. A yes-or-no rule or a
+    relation gives no amount.
     """
     from . import source_completeness as sc
 
-    amount = next(iter(amounts.values()))["versions"][0]["formula"]
-    proven = set()
-    for case, _asserted, _reads, values in evidence:
-        now = values[name]
-        half, twice = (
-            replay(
-                name,
-                rules,
-                case,
-                env,
-                {m: values[m] for m in held & values.keys()}
-                | dict.fromkeys(amounts, float(amount) * share),
-            )
-            for share in (0.5, 2)
-        )
-        if moves(now, half) and moves(now, twice) and (half < now) == (now < twice):
-            proven.add(sc._selected_rule_formula_version_index(rules[name], case))
-    return bool(proven) and proven >= set(range(len(rules[name]["versions"])))
+    owners = {
+        name: rule
+        for name, rule in owners.items()
+        if rule.get("kind") != "derived_relation"
+        and str(rule.get("dtype")).casefold() != "judgment"
+    }
+    same = set(amounts)
+    while True:
+        more = {
+            name
+            for name, rule in owners.items()
+            if rule["versions"]
+            and {
+                sc._mask_formula_comments(str(v.get("formula"))).strip()
+                for v in rule["versions"]
+            }
+            <= same
+        } - same
+        if not more:
+            break
+        same |= more
+    if not owners.keys() <= same:
+        return False
+    amount = float(next(iter(amounts.values()))["versions"][0]["formula"])
+    for name, rule in owners.items():
+        shown = set()
+        for case in cases:
+            asserted = sc._test_case_asserted_output_value(case, name)
+            data = sc._case_input_formula_environment(case)
+            if (
+                asserted is sc._UNRESOLVED_CONDITION_VALUE
+                or not isinstance(data, dict)
+                or not data.keys().isdisjoint(same)
+            ):
+                continue
+            if not sc._asserted_formula_runtime_values_equal(rule, amount, asserted):
+                return False
+            shown.add(sc._selected_rule_formula_version_index(rule, case))
+        if not shown >= set(range(len(rule["versions"]))):
+            return False
+    return True
 
 
 def witness(
@@ -505,16 +546,11 @@ def witness(
     elsewhere=frozenset(),
     totals=frozenset(),
     unplaced=frozenset(),
-    amounts=None,
 ):
     from . import source_completeness as sc
 
-    law = row.get("replaced_by") or row.get("fixed_by")
-    if law and not replacement(law, owners, cases):
+    if "replaced_by" in row and not replacement(row["replaced_by"], owners, cases):
         return False
-    if amounts is not None:
-        # Each covering rule for money rests on the stated amount.
-        owners = {n: r for n, r in owners.items() if is_money(r)}
     for name in owners:
         evidence = []
         held = set(elsewhere)
@@ -558,10 +594,6 @@ def witness(
                     held |= read & unplaced
                 todo.update((reads & values.keys()) - seen)
             evidence.append((c, asserted, reads, values))
-        if amounts is not None:
-            if not rests_on(amounts, name, rules, evidence, env, held):
-                return False
-            continue
         for (a, x, ra, va), (b, y, rb, vb) in combinations(evidence, 2):
             left = sc._case_input_formula_environment(a)
             right = sc._case_input_formula_environment(b)
@@ -619,7 +651,7 @@ def witness(
                     for on, (case, values, _) in enumerate(sides)
                 ):
                     return True
-    return amounts is not None
+    return False
 
 
 def with_exports(sc, rules, bindings, inputs):
@@ -718,32 +750,33 @@ def evaluate(
         try:
             covering = {n: rules[n] for n in owners}
             read = with_exports(sc, rules, bindings, inputs)
-            amounts = None
+            listed = [c for c in cases or [] if isinstance(c, dict)]
             if "fixed_by" in row:
                 amounts = stated_amounts(row, text, payload)
                 named = {rule["name"]: rule for rule in payload["rules"]}
                 parameters = {
                     n: r for n, r in named.items() if r.get("kind") == "parameter"
                 }
-                held = {n: named[n] for n in quoting(row, text, parameters)}
+                bound = {n: named[n] for n in quoting(row, text, parameters)}
                 require(
-                    amounts
-                    and replacement(row["fixed_by"], held, [])
-                    and any(is_money(rules[n]) for n in quoted)
+                    any(rules[n].get("dtype") == "Money" for n in quoted)
+                    and replacement(row["fixed_by"], bound | covering, listed)
                     and not reads_the_fact(row, covering, amounts, named | read)
+                    and gives(amounts, covering, listed)
                 )
+                accepted.append(row)
+                continue
             if witness(
                 row,
                 covering,
                 read,
-                [c for c in cases or [] if isinstance(c, dict)],
+                listed,
                 inputs,
                 env,
                 elsewhere.union(*(clauses.values() if numeric([row]) else ()))
                 - set(owners),
                 totals,
                 unplaced,
-                amounts,
             ):
                 accepted.append(row)
                 continue
@@ -782,13 +815,13 @@ def explain(issues, failures):
                 " dates can show it."
                 f" Hold {law['result']} in a parameter that quotes these words. That"
                 " parameter, each other parameter that quotes these words, and each rule"
-                f" that cites this clause or a part of it or quotes these words, must quote `{law['excerpt']}` of"
-                f" {law['citation_path']} in the formula proof of each version. Keep"
+                f" that cites this clause or a part of it or quotes these words, must quote"
+                f" exactly `{law['excerpt']}` of {law['citation_path']} in the formula proof of each version. Keep"
                 " the start of each version and case, and the end of each version if"
                 f" the law has one, within {law['from']} to"
-                f" {law['to'] or 'any later date'}. For each version of such a rule"
-                f" for Money, show a case whose result moves one way with half of"
-                f" {law['result']} and the other way with twice {law['result']}. One of"
+                f" {law['to'] or 'any later date'}. The formula of each such rule for an"
+                " amount is the name of that parameter alone, or of another such rule."
+                f" Assert {law['result']} for it in a case for each version. One of"
                 " these rules must quote these words. None may read a value matching"
                 f" {words}, also not through other rules or parameters."
             )
