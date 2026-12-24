@@ -39295,6 +39295,7 @@ class ValidatorPipeline:
         source_citation_path: str | None = None,
         amendment_source_texts: Mapping[str, str] | None = None,
         amendment_documents: Sequence[object] = (),
+        context_page_paths: Sequence[str] = (),
         rulespec_dependency_roots: Iterable[Path] = (),
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
@@ -39440,6 +39441,10 @@ class ValidatorPipeline:
                 raise TypeError("amendment source bodies must be strings")
             citation_path = require_canonical_corpus_citation_path(raw_citation_path)
             self.amendment_source_texts[citation_path] = raw_source_text
+        # The pages that `encode --context-citation` gave (context_citations.py).
+        self.context_page_paths = tuple(
+            require_canonical_corpus_citation_path(path) for path in context_page_paths
+        )
         source_attestation = (
             self.source_metadata.get("source_attestation")
             if isinstance(self.source_metadata, dict)
@@ -39578,6 +39583,26 @@ class ValidatorPipeline:
             source_texts=source_texts,
             proof_evidence=False,
         )
+
+    def _given_page_source_texts(
+        self, cited_texts: Mapping[str, str | None]
+    ) -> dict[str, str | None]:
+        """The cited texts that can ground a number: the unit and the given pages.
+
+        For an encode that got pages and has no amendment documents. A cited
+        provision that the encode did not get grounds nothing, as without pages.
+        """
+
+        given = tuple(
+            path
+            for path in (self.source_citation_path, *self.context_page_paths)
+            if path
+        )
+        return {
+            path: text
+            for path, text in cited_texts.items()
+            if any((path + "/").startswith(page + "/") for page in given)
+        }
 
     def _cited_source_texts_for_rulespec_content(
         self,
@@ -42721,8 +42746,13 @@ class ValidatorPipeline:
         # context, keep single-source behavior for that caller. Attached
         # amendments remain hint-only unless an owning proof atom cites them;
         # when attachments exist, scoped grounding is required so a valid
-        # citation can resolve and ground that exact literal path.
-        if self.source_text is not None and not self.amendment_source_texts:
+        # citation can resolve and ground that exact literal path. The same
+        # holds for the pages of `encode --context-citation`; there only the
+        # given pages count, not each provision that an atom cites.
+        single_source = self.source_text is not None and not self.amendment_source_texts
+        if single_source and self.context_page_paths:
+            numeric_source_texts = self._given_page_source_texts(numeric_source_texts)
+        if single_source and not self.context_page_paths:
             issues.extend(
                 find_ungrounded_numeric_issues(
                     content,

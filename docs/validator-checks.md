@@ -656,6 +656,11 @@ Known limits of the rule:
   page that states "effective 09/02/2025" in another block gives its date-silent
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.
+- The same holds for a page that `encode --context-citation` gives
+  (`context-pages.txt`). A start that only such a page prints has no basis and is
+  refused, also with a proof atom that quotes the page. The exception is a unit
+  with amendment or commencement context, where only the `0001-01-01` scaffold is
+  refused: there the check accepts the start and does not compare it with the page.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on
   the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a

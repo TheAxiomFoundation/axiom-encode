@@ -202,6 +202,57 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def proof_source_quotes(content: str) -> tuple[tuple[str, str], ...]:
+    """``(citation path, text)`` for each text of each cited source of the module.
+
+    It reads the same proof atoms and interpretation texts as
+    :func:`proof_source_citation_paths`. A text is an excerpt, a quote or a
+    ``table`` cell. A citation without one has an empty text.
+    """
+
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return ()
+    if not isinstance(payload, dict):
+        return ()
+    module, rules = payload.get("module"), payload.get("rules")
+    entries = module.get("interpretations") if isinstance(module, dict) else None
+    sources = [
+        text
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, dict) and isinstance(entry.get("texts"), list)
+        for text in entry["texts"]
+    ]
+    sources += [
+        atom.get("source")
+        for rule in (rules if isinstance(rules, list) else ())
+        if isinstance(rule, dict)
+        for atom in rule_proof_atoms(rule)
+    ]
+    return tuple(
+        (str(source.get("corpus_citation_path") or "").strip(), text)
+        for source in sources
+        if isinstance(source, dict)
+        for text in (
+            *(text for _field, text in proof_source_evidence_texts(source)),
+            *_table_cell_texts(source.get("table")),
+        )
+        or ("",)
+    )
+
+
+def _table_cell_texts(table: object) -> list[str]:
+    """The cells that numeric grounding reads as evidence."""
+
+    return [
+        text
+        for cell in (table.values() if isinstance(table, dict) else ())
+        if isinstance(cell, (str, int, float)) and not isinstance(cell, bool)
+        if (text := str(cell).strip())
+    ]
+
+
 def interpretation_source_citation_paths(payload: dict[str, Any]) -> tuple[str, ...]:
     """Collect interpretation citations without treating their texts as proofs."""
 

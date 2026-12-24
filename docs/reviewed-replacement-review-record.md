@@ -16,7 +16,10 @@ Scope: shape (i) only, one module replaced in place at the same path. A split
 ## 1. Replacement context `axiom-encode/replacement-review-context/v1`
 
 A text that the reviewer receives after the source excerpt
-(`generalist_review_source(source_text, advisory_context=<context>)`). The
+(`generalist_review_source(source_text, advisory_context=<context>)`). The text
+around the unit and the corpus pages that the candidate quotes stand there too,
+as in the review of a new module ("Pages outside the unit" in
+`reviewed-pr-promotion.md`). The
 candidate module and companion reach the reviewer as for a new module.
 
 Inputs, and nothing else:

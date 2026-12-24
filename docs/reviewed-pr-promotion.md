@@ -937,6 +937,24 @@ then. It signs nothing and changes no file of the checkout. The three public key
 verification-only local encode; without them the reviewer gets the scrubbed
 environment of a protected run, which is not made for a subscription CLI.
 
+**Pages outside the unit.** An encode can get other pages of the pinned release
+(`encode --context-citation`, `harness/context_citations.py`). The candidate does
+not say which ones, so every review outside the encode (`create`,
+`--require-review` and the replacement lane) reads from the candidate which pages
+its proof atoms and interpretation texts quote. The reviewer gets each quoted page
+that is outside the unit and not already shown, from the pinned release. When a
+quoted page is not in the release or does not fit (40,000 characters with the text
+around the unit), no reviewer is called: `create` writes an `error` record and a
+promotion stops. The same holds when the candidate cites a path that contains the
+unit and the cited text is not in what the reviewer gets.
+
+What a promotion checks about such a page: the page is in the pinned release, and
+each quote stands in its text (the proof check). What it cannot check: which pages
+the encode got, because the encode's context manifest is not in the candidate, and
+so a page that was given and not quoted; and, with `--require-review-record`,
+which pages an older encoder showed to the reviewer of a record. Amendment
+documents that a candidate quotes are not added to the review.
+
 `render` writes one block per record. The block starts and ends with a marker
 line, holds a readable part (status, hashes, reviewer, every finding with its
 mark) and ends with one fenced `json` block that carries the record on one

@@ -928,7 +928,9 @@ def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch
     release = _release(tmp_path, _rows())
     unit = evals.resolve_corpus_source_unit(CHILD_PATH, release)
     seen = _reviewer(monkeypatch, tmp_path)
-    context = cli._review_surrounding_context(unit.source_attestation, release)
+    context = cli._review_surrounding_context(
+        unit.source_attestation, release, rulespec=b"format: rulespec/v1\n"
+    )
     assert context == sc.surrounding_context(CHILD_PATH, release)
     assert LEAD_TEXT in context.text
 
@@ -969,7 +971,7 @@ def test_every_generalist_review_call_passes_the_ancestor_text():
             assert re.search(
                 r"surrounding_context=(?:surrounding_context,"
                 r"|_review_surrounding_context\(\s*(?:source_unit\.source_attestation"
-                r"|unit\[\"source_attestation\"\]|source_attestation), )",
+                r"|unit\[\"source_attestation\"\]|source_attestation),\s)",
                 tail[:end],
             ), call
 

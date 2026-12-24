@@ -15,6 +15,7 @@ import yaml
 from axiom_encode import cli
 from axiom_encode.harness import evals
 from axiom_encode.harness.admission import admission_identity, score_admission
+from axiom_encode.harness.context_citations import CONTEXT_PAGES_FILE_NAME
 from axiom_encode.harness.eval_board import (
     EvalBoardError,
     eval_board_to_json,
@@ -919,6 +920,23 @@ def test_admission_frozen_context_preflight_refuses_before_production(
     assert score.refusal_categories == []
     production.assert_not_called()
     assert [path.read_bytes() for path in protected] == original_bytes
+
+
+@pytest.mark.parametrize("where", ["manifest", "file"])
+def test_admission_refuses_context_pages_because_a_suite_cannot_give_them(
+    admission_context, where
+):
+    result, options = admission_context(backend="codex")
+    manifest_path = Path(result.context_manifest_file)
+    if where == "manifest":
+        manifest = json.loads(manifest_path.read_text())
+        manifest["context_pages"] = None
+        _write_frozen_manifest(result, manifest)
+    else:
+        (manifest_path.parent / CONTEXT_PAGES_FILE_NAME).write_text("A page.\n")
+    score = _context_score(result, options)
+    assert score.failure_kind == "prerequisite", score.issues
+    assert "invalid-context-artifact" in score.prerequisite_categories
 
 
 @pytest.mark.parametrize("backend", ["", "codex"])

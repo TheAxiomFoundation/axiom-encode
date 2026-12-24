@@ -126,6 +126,8 @@ def run_encode_apply(tmp_path, monkeypatch):
         setup=None,
         signed=False,
         require_review=False,
+        context_citations=(),
+        context_record=None,
     ):
         checkout = tmp_path / "rulespec-us"
         policy_root = checkout / "us"
@@ -173,6 +175,8 @@ def run_encode_apply(tmp_path, monkeypatch):
             if finding
             else []
         }
+        if context_record is not None:
+            context_data["context_pages"] = context_record
         source_unit = (
             cli.resolve_corpus_source_unit(CITATION_PATH, release) if signed else None
         )
@@ -198,6 +202,7 @@ def run_encode_apply(tmp_path, monkeypatch):
             output=tmp_path / "out",
             db=tmp_path / "encodings.db",
             allow_context=[],
+            context_citation=list(context_citations),
             mode="repo-augmented",
         )
 
