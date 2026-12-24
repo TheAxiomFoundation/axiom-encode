@@ -461,9 +461,8 @@ def test_nothing_imports_the_module():
             # The parser exposes --replace only under the receipt switch.
             gated = (
                 "    if _replacement_receipt.enabled():\n"
-                "        # Exposed only with both replacement switches on: switched off, the\n"
-                "        # parser, its help and its errors are those of main, and the admission\n"
-                "        # module is not imported.\n"
+                "        # Exposed only with both replacement switches on. With either one off,\n"
+                "        # the parser, its help and its errors are those of main.\n"
                 "        from . import reviewed_replacement_admission as _replacement_admission\n"
             )
             assert text.count(gated) == 1, path
