@@ -1,0 +1,52 @@
+name: Contributor runtime floor
+
+# CONTRIBUTOR_RUNTIME_FLOOR (src/axiom_encode/encode_queue/kit.py) must move up
+# when a merged change makes the output of an older runtime invalid or unsafe,
+# and only to a version that the provisioner can install. After each version
+# bump (and each floor change) this job reads main's history and fails when the
+# floor is behind, naming the version to raise it to. The job summary holds the
+# changes and the versions that cannot be installed. A maintainer then opens
+# the one-line floor pull request.
+#
+# Report only: it opens no pull request. A pull request that GITHUB_TOKEN opens
+# runs no workflows, so its required checks would never report; opening one
+# needs a GitHub App token with contents and pull-requests write, which this
+# repository does not give this workflow.
+
+on:
+  push:
+    branches: [main]
+    # A bump changes pyproject.toml; a floor change changes kit.py.
+    paths:
+      - pyproject.toml
+      - src/axiom_encode/encode_queue/kit.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: contributor-runtime-floor
+  cancel-in-progress: true
+
+jobs:
+  floor:
+    name: Check the contributor runtime floor
+    if: github.repository == 'TheAxiomFoundation/axiom-encode'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the floor against main's history
+        env:
+          # Reads pull request bodies (GraphQL); read-only for this repository.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I scripts/contributor_runtime_floor.py \
+            --repo . --ref HEAD --summary "$GITHUB_STEP_SUMMARY"
