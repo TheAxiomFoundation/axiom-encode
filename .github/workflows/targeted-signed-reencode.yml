@@ -147,6 +147,9 @@ jobs:
     outputs:
       head_only: ${{ steps.encoder_head.outputs.head_only }}
       encoder_commit: ${{ steps.encoder_head.outputs.encoder_commit }}
+      # "true" or "false"; the encode job starts without a candidate
+      # validation only on "false" (or on a queue run, which skips this job).
+      reviewed_candidate_promotion: ${{ steps.promotion_request.outputs.reviewed_candidate_promotion }}
     steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -260,6 +263,14 @@ jobs:
         run: |
           python3 "$GITHUB_WORKSPACE/axiom-encode/scripts/enforce_attempt_budget.py"
 
+      - name: Decide whether the run promotes a reviewed candidate
+        id: promotion_request
+        env:
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/validate_promotion_candidate.py" decide
+
   # Telemetry only: one record per dispatch that says how the run was
   # triggered (queue, repair, promotion or ad hoc) and which publication it
   # asked for. It runs for every trigger, also when the budget guard is
@@ -310,17 +321,31 @@ jobs:
 
   encode:
     name: Queue protected signed RuleSpec re-encode
-    needs: attempt_budget
+    needs: [attempt_budget, candidate_validation]
     # !cancelled() disables the implicit success() gate so a skipped
     # attempt_budget (queue dispatch) still admits encode; an explicit
     # failure (budget exhausted) or infrastructure failure of the guard
     # job blocks only ad hoc runs, which can always be re-dispatched.
+    # A reviewed-candidate promotion also needs a successful
+    # candidate_validation. That job is skipped for every other run, and a
+    # skipped one admits encode only when the budget job said the run is no
+    # promotion (or was itself skipped, a queue run).
     if: >-
       ${{
         !cancelled()
         && (
           needs.attempt_budget.result == 'success'
           || needs.attempt_budget.result == 'skipped'
+        )
+        && (
+          needs.candidate_validation.result == 'success'
+          || (
+            needs.candidate_validation.result == 'skipped'
+            && (
+              needs.attempt_budget.result == 'skipped'
+              || needs.attempt_budget.outputs.reviewed_candidate_promotion == 'false'
+            )
+          )
         )
         && github.event_name == 'workflow_dispatch'
         && github.ref == 'refs/heads/main'
@@ -1943,7 +1968,7 @@ jobs:
           RELEASE_BASE_URL: https://pub-a8952f8657fc49fda358146ac001366c.r2.dev
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
           EXPORT_RUN: ${{ steps.corpus_artifact_transport.outputs.run_id }}
-        run: |
+        run: &materialize_corpus_release |
           set -euo pipefail
           materializer=axiom-encode/scripts/materialize_corpus_release.py
           toolchain="$RULESPEC_CHECKOUT/.axiom/toolchain.toml"
@@ -2187,14 +2212,14 @@ jobs:
 
       - name: Fetch pinned corpus provision objects
         shell: bash
-        env:
+        env: &corpus_provision_environment
           RELEASE_OBJECT: ${{ steps.pinned_corpus_release.outputs.release_object }}
           # Read-only corpus credentials, shared with this repository as the
           # organization secrets R2_CORPUS_READ_* (the rulespec repositories use
           # the same pair). Only this step holds any R2 credential.
           R2_ACCESS_KEY_ID: ${{ secrets.R2_CORPUS_READ_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_CORPUS_READ_SECRET_ACCESS_KEY }}
-        run: |
+        run: &fetch_corpus_provisions |
           set -euo pipefail
           if [ -d axiom-corpus/.axiom/corpus-locks ]; then
             # Only a lock-pinned corpus fetches from R2; a lockless (git-history)
@@ -7157,3 +7182,168 @@ jobs:
           path: ${{ runner.temp }}/targeted-reencode-failure.tar
           if-no-files-found: error
           retention-days: 90
+
+  # The signing job validates a promotion candidate again with the current
+  # encoder, but only after the production-signing approval and after the
+  # signing runtime is built. A candidate that an older encoder accepted and a
+  # newer check refuses then fails late (run 51489153685). This job runs the
+  # same validation first: `promote-reviewed-candidate --validate-only`, at the
+  # encoder commit that the encode job will sign from. The encode job needs it,
+  # so a refused candidate asks for no approval, and
+  # enforce_attempt_budget.py treats the run as neutral.
+  #
+  # Unprotected on purpose: no environment, no signing key, no App token. It is
+  # a filter. It hands nothing to the encode job except its result, and that
+  # job still runs every check of its own on its own checkouts.
+  #
+  # The one credential is the read-only R2 corpus pair, in the one fetch step,
+  # as in the encode job. That step runs code of the corpus checkout, so the
+  # corpus commit must be on that repository's main first; the engine is built
+  # only after the step, from a commit on its main.
+  candidate_validation:
+    name: Validate reviewed candidate before approval
+    needs: attempt_budget
+    if: >-
+      ${{
+        needs.attempt_budget.result == 'success'
+        && needs.attempt_budget.outputs.reviewed_candidate_promotion == 'true'
+        && github.event_name == 'workflow_dispatch'
+        && github.ref == 'refs/heads/main'
+        && inputs.queue_id == ''
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout axiom-encode for candidate validation
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: axiom-encode
+          persist-credentials: false
+          # Full history: the validation proves the encoder's version bump.
+          fetch-depth: 0
+
+      # The budget job's commit. The encode job derives it again and refuses
+      # when it reaches another one, so both jobs run one encoder.
+      - name: Check out the encoder commit that will sign
+        env:
+          ENCODER_COMMIT: ${{ needs.attempt_budget.outputs.encoder_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$ENCODER_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git -C axiom-encode merge-base --is-ancestor "$ENCODER_COMMIT" "$GITHUB_SHA"
+          git -C axiom-encode -c advice.detachedHead=false checkout --quiet --detach "$ENCODER_COMMIT"
+          test "$(git -C axiom-encode rev-parse HEAD)" = "$ENCODER_COMMIT"
+
+      - name: Expand source bundle input for candidate validation
+        id: source_bundle_input
+        env:
+          RAW_SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}
+        run: |
+          set -euo pipefail
+          source_file="$RUNNER_TEMP/source-bundle-input.json"
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/expand_source_bundle_input.py" \
+            --out "$source_file"
+          source_sha256="$(sha256sum "$source_file" | cut -d ' ' -f 1)"
+          test "${#source_sha256}" -eq 64
+          {
+            echo "path=$source_file"
+            echo "sha256=$source_sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the candidate head
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/rulespec-${{ inputs.country }}
+          ref: ${{ inputs.rulespec_ref }}
+          path: rulespec-${{ inputs.country }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout axiom-corpus for candidate validation
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-corpus
+          ref: ${{ inputs.corpus_ref }}
+          path: axiom-corpus
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout axiom-rules-engine for candidate validation
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-rules-engine
+          ref: ${{ inputs.rules_engine_ref }}
+          path: axiom-rules-engine
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before any code of these two checkouts runs.
+      - name: Require merged corpus and engine commits
+        env:
+          CORPUS_REF: ${{ inputs.corpus_ref }}
+          RULES_ENGINE_REF: ${{ inputs.rules_engine_ref }}
+        run: |
+          set -euo pipefail
+          test "$(git -C axiom-corpus rev-parse HEAD)" = "$CORPUS_REF"
+          test "$(git -C axiom-rules-engine rev-parse HEAD)" = "$RULES_ENGINE_REF"
+          git -C axiom-corpus merge-base --is-ancestor HEAD refs/remotes/origin/main
+          git -C axiom-rules-engine merge-base --is-ancestor HEAD refs/remotes/origin/main
+
+      - name: Install uv for candidate validation
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Install the encoder for candidate validation
+        working-directory: axiom-encode
+        run: |
+          set -euo pipefail
+          uv python install 3.13 3.14
+          uv sync --no-config --locked --python 3.13 --extra api --no-dev
+
+      - name: Fetch the pinned corpus release object for candidate validation
+        id: pinned_corpus_release
+        shell: bash
+        env:
+          RELEASE_BASE_URL: https://pub-a8952f8657fc49fda358146ac001366c.r2.dev
+          RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
+          # A promotion has no queue and no corpus export run.
+          QUEUE_ID: ""
+          EXPORT_RUN: ""
+        run: *materialize_corpus_release
+
+      - name: Fetch the pinned corpus provisions for candidate validation
+        shell: bash
+        env: *corpus_provision_environment
+        run: *fetch_corpus_provisions
+
+      - name: Install Rust toolchain for candidate validation
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+
+      - name: Build and bind the rules engine for candidate validation
+        env:
+          RULES_ENGINE_REF: ${{ inputs.rules_engine_ref }}
+        run: |
+          set -euo pipefail
+          (cd axiom-rules-engine && cargo build --release --locked)
+          axiom-encode/.venv/bin/python -m axiom_encode.entrypoint engine-bind \
+            --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
+            --pin "$RULES_ENGINE_REF"
+
+      - name: Validate the candidate with the current encoder
+        env:
+          CITATION: ${{ inputs.citation }}
+          COUNTRY: ${{ inputs.country }}
+          RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
+          TRUST_APPLY_ROOT: ${{ vars.AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY }}
+          TRUST_EVAL_ROOT: ${{ vars.AXIOM_ENCODE_EVAL_SIGNING_PUBLIC_KEY }}
+          TRUST_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_PUBLIC_KEY }}
+          TRUST_RETIRED_CORPUS_RELEASE_ROOT: ${{ vars.AXIOM_CORPUS_RELEASE_RETIRED_PUBLIC_KEY }}
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/validate_promotion_candidate.py" run

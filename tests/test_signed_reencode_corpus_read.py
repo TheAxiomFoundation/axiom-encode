@@ -3,7 +3,8 @@
 Corpus scopes ingested after the storage switch exist only in R2, so the
 provision-fetch step needs credentials. Those credentials are the organization's
 corpus read pair (R2_CORPUS_READ_*, meant to be read-only; these tests pin the
-secret names, not the key's scope). They reach exactly one step. An ad hoc run
+secret names, not the key's scope). They reach exactly one step of the encode job
+and the same step of the unprotected candidate_validation job. An ad hoc run
 missing either value stops before the production-signing gate rather than after
 it; queue dispatches skip that check, and the fetch step itself fails closed for
 a lock-pinned corpus without both values.
@@ -24,6 +25,7 @@ from tests.environment_assertions import Names, hides_environment
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/targeted-signed-reencode.yml"
 FETCH_STEP = "Fetch pinned corpus provision objects"
+CANDIDATE_FETCH_STEP = "Fetch the pinned corpus provisions for candidate validation"
 PREFLIGHT_STEP = "Require corpus read credentials before the signing gate"
 READ_ID = "${{ secrets.R2_CORPUS_READ_ACCESS_KEY_ID }}"
 READ_SECRET = "${{ secrets.R2_CORPUS_READ_SECRET_ACCESS_KEY }}"
@@ -72,13 +74,19 @@ def _strings(value: object, path: tuple = ()):
         yield path, value
 
 
-def test_r2_secrets_appear_only_at_the_two_sanctioned_places():
-    """Walk the whole workflow: R2 secret values reach only the fetch step's two
-    env entries, and the preflight's single env entry tests presence only."""
+def test_r2_secrets_appear_only_at_the_sanctioned_places():
+    """Walk the whole workflow: R2 secret values reach only the two env entries of
+    the encode job's fetch step and of the candidate validation's, and the
+    preflight's single env entry tests presence only."""
     workflow = _workflow()
     _, fetch_index, _ = _step(workflow, FETCH_STEP)
     _, preflight_index, _ = _step(workflow, PREFLIGHT_STEP)
+    candidate_job, candidate_index, _ = _step(workflow, CANDIDATE_FETCH_STEP)
+    assert candidate_job == "candidate_validation"
+    candidate_env = ("jobs", candidate_job, "steps", candidate_index, "env")
     expected = {
+        (*candidate_env, "R2_ACCESS_KEY_ID"): READ_ID,
+        (*candidate_env, "R2_SECRET_ACCESS_KEY"): READ_SECRET,
         ("jobs", "encode", "steps", fetch_index, "env", "R2_ACCESS_KEY_ID"): READ_ID,
         (
             "jobs",
@@ -117,7 +125,10 @@ def test_encode_is_admitted_only_after_a_successful_or_skipped_preflight():
     results = re.findall(
         r"needs\.attempt_budget\.result\s*(==|!=)\s*'([a-z]+)'", condition
     )
-    assert sorted(results) == [("==", "skipped"), ("==", "success")]
+    # The first two admit the budget job's result. The third is part of the
+    # candidate validation's rule: a queue run skips both jobs
+    # (tests/test_candidate_prevalidation.py checks the whole condition).
+    assert results == [("==", "success"), ("==", "skipped"), ("==", "skipped")]
     assert "always()" not in condition
 
 
@@ -128,7 +139,7 @@ def test_the_preflight_runs_before_the_gate_and_before_the_budget():
     assert "environment" not in workflow["jobs"][job_id]
     names = [s.get("name") for s in workflow["jobs"][job_id]["steps"]]
     assert index < names.index("Enforce failed-attempt budget")
-    assert workflow["jobs"]["encode"]["needs"] == "attempt_budget"
+    assert "attempt_budget" in workflow["jobs"]["encode"]["needs"]
     expression = step["env"]["HAS_CORPUS_READ"]
     assert "secrets.R2_CORPUS_READ_ACCESS_KEY_ID != ''" in expression
     assert "secrets.R2_CORPUS_READ_SECRET_ACCESS_KEY != ''" in expression
