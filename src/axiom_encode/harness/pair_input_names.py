@@ -19,7 +19,7 @@ _DEFINING_PLACE = re.compile(
 # Any place that the condition itself names could be another one.
 _NAMED_PLACE = re.compile(
     r"\b(?:(?:sub)?(?:section|regulation|clause|schedule|paragraph|part)s?|act|chapter|"
-    r"title|code|(?:s|ss|r|cl|reg|regs|sch|pt|sec|art)\.?\s*\d)|§",
+    r"title|code|(?:under|in|of)\s+(?:the\s+)?[a-z]+\.?\s*\d)|§",
     re.IGNORECASE,
 )
 _CITED_CONDITION = re.compile(
@@ -39,14 +39,17 @@ def _name_without_defining_place(name: str, condition: str) -> str | None:
 
 
 def _plain_condition(text: str) -> str:
-    """The one "if" or "when" of a paragraph without exceptions, else nothing."""
+    """The one "if" or "when" that opens a sentence or follows a comma, else nothing.
 
-    if re.search(
-        r"\b(?:unless|except|other than|not|no|neither|nor)\b", text, re.IGNORECASE
-    ):
+    A text with an exception or a negation has none.
+    """
+
+    if re.search(r"\b(?:unless|except|other|not|no|neither|nor|ceas\w+)\b", text, re.I):
         return ""
-    found = re.findall(r"\b(?:if|when)\b[^,.;:()]*", text, re.IGNORECASE)
-    return found[0] if len(found) == 1 else ""
+    found = re.findall(r"(\S*)\s*\b((?:if|when)\b[^,.;:()]*)", text, re.I)
+    if len(found) != 1 or found[0][0][-1:] not in {"", ",", ".", ")", "—"}:
+        return ""
+    return found[0][1]
 
 
 def _switched_input(
@@ -102,7 +105,8 @@ def named_witnesses(
         beside = (*branch.path[: -len(labels)], *labels)
         texts = [part.text for part in structure if part.path == beside]
         cited_words = _plain_condition(texts[0]) if len(texts) == 1 else ""
-        if not _plain_condition(f"if {clause[: cited.start()]}"):
+        rest = f"{clause[: cited.start()]}{clause[cited.end() :]}"
+        if re.search(r"\b(?:unless|except|other|no|neither|nor)\b", rest, re.I):
             return set()
         # Here "does not apply" is the condition, not the result.
         cited_requirement = sc._source_exception_effect_requirement(

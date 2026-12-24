@@ -1,9 +1,4 @@
-"""True names of the switched fact that the exception-pair check missed.
-
-Made-up law and rules (#2968, #2944), each right rule next to wrong ones.
-"""
-
-from __future__ import annotations
+"""True names of the switched fact that the pair check missed (#2968, #2944)."""
 
 import pytest
 
@@ -39,7 +34,7 @@ def test_a_name_may_end_in_the_place_that_defines_its_term(condition, formula, r
 def test_a_place_that_the_sentence_contradicts_stays_in_the_name():
     name = "is_beneficiary_under_regulation_57"
     short = names._name_without_defining_place
-    for place in ("regulation 58", "section 12", "reg 58", "s 57", "Part 4", "the Act"):
+    for place in ("section 12", "reg 58", "s 57", "article 4", "the Act"):
         assert short(name, f"unless the person is a beneficiary under {place}") is None
 
 
@@ -58,7 +53,8 @@ VETERAN = "person_is_veteran"
         (IF_JOINED, "allowed", f"not {VETERAN}", False),
         # The exception of (1) isn't its condition, and "refused" shows no direction.
         ("The days are 90 unless the person is a veteran.", "allowed", f"not {VETERAN}", False),
-        ("If the person is a worker, except a veteran, it is 90.", "allowed", f"not {VETERAN}", False),
+        ("This ceases to apply if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("The days are 90 even if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 90.", "refused", VETERAN, False),
     ],
 )  # fmt: skip
