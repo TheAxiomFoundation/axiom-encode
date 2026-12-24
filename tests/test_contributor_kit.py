@@ -2101,13 +2101,12 @@ def test_publish_skips_a_candidate_on_the_hold_list(
     ]
     monkeypatch.setattr(kit, "reviewed_candidates", lambda run: candidates)
     published: list[str] = []
-    monkeypatch.setattr(
-        kit,
-        "_publish_one",
-        lambda cfg, args, candidate, records, env, stamp: published.append(
-            candidate.citation
-        ),
-    )
+
+    @hides_environment
+    def publish_one(cfg, args, candidate, records, env, stamp) -> None:
+        published.append(candidate.citation)
+
+    monkeypatch.setattr(kit, "_publish_one", publish_one)
     queue.publish_holds(
         {"start-dates": {"kind": "signing", "match": "unit"}},
         [{"citation": pa[0], "class": "no start date", "source": "start-dates"}],
