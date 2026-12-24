@@ -66,10 +66,21 @@ INFRA = "infra_error"
 TIMEOUT = "timeout"
 RATE_LIMITED = "rate_limited"
 UNKNOWN = "unknown"
-# Validated module with `status: deferred`, `rules: []` and so no companion tests.
+# Validated module with `status: deferred`, `rules: []` and so no companion tests, or a
+# validated deferral-only module (encode status `standalone_deferred_only`).
 # Terminal, never counted as a clean candidate.
 DEFERRED = "deferred_module"
+# `outcome.status` of a validated deferral-only encode without apply
+# (axiom_encode.harness.non_computational.DEFERRED_ONLY_STATUS). A tuple, not an outcome name.
+DEFERRED_ONLY_STATUSES = ("standalone_deferred_only",)
+# A gate-clean module that proves the unit encodes nothing (encode status
+# `standalone_non_computational`, exit 1 because it is not a pass). Terminal, never clean.
+NON_COMPUTATIONAL = "non_computational"
+NON_COMPUTATIONAL_STATUSES = ("standalone_non_computational",)
 INTERRUPTED = "interrupted"
+# The encoder's pre-encode gate stopped the unit before any model call: its page has more text around the
+# unit than the input may hold. Terminal for the unit, uses no attempt; it waits for a page split.
+CONTEXT_INCOMPLETE = "context_incomplete"
 # A RuleSpec module in the policy repo already cites the unit's exact corpus citation path.
 # Terminal for the unit, no encoder call. A person decides if the main module covers the block.
 CITED = "already_cited_on_main"
@@ -1003,6 +1014,16 @@ def locate_candidate(attempt_dir: Path, console: dict, tail: str) -> tuple[Path 
     return None, None
 
 
+def _is_deferred_only_module(candidate) -> bool:
+    """True only for a module whose text has an empty rule list and a `deferred_outputs` entry."""
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, AttributeError):
+        return False
+    return (re.search(r"(?m)^rules:\s*\[\]\s*$", text) is not None
+            and re.search(r"(?m)^\s+deferred_outputs:\s*$", text) is not None)
+
+
 def _is_deferred_module_without_rules(candidate) -> bool:
     """True only for a module whose text declares `status: deferred` and an empty rule list."""
     try:
@@ -1012,6 +1033,23 @@ def _is_deferred_module_without_rules(candidate) -> bool:
     return (re.search(r"(?m)^  status: deferred\s*$", text) is not None
             and re.search(r"(?m)^rules: \[\]\s*$", text) is not None
             and re.search(r"(?m)^rules:\s*\n\s*-", text) is None)
+
+
+def context_incomplete_reason(db_row: dict | None) -> str | None:
+    """The gate's reason when the database row proves a `context_incomplete` stop without a model call."""
+    outcome = (db_row or {}).get("outcome")
+    if not isinstance(outcome, dict) or outcome.get("status") != "pre_encode_blocked":
+        return None
+    count = db_row.get("generation_attempt_count")
+    if isinstance(count, bool) or count != 0:   # an absent count is no proof
+        return None
+    gate = outcome.get("pre_encode_gate")
+    findings = gate.get("findings") if isinstance(gate, dict) else None
+    for finding in findings if isinstance(findings, list) else []:
+        if (isinstance(finding, dict) and finding.get("check") == CONTEXT_INCOMPLETE
+                and finding.get("enforce") is True):
+            return str(finding.get("reason") or CONTEXT_INCOMPLETE)
+    return None
 
 
 def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, console_text: str,
@@ -1039,6 +1077,10 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
     if timed_out:
         result["outcome"] = TIMEOUT
         return result
+    incomplete = context_incomplete_reason(db_row) if exit_code != 0 else None
+    if incomplete:
+        result.update(outcome=CONTEXT_INCOMPLETE, outcome_detail=incomplete)
+        return result
     infra = find_infra(console, db_row, console_text)
     if infra:
         kind, sample = infra
@@ -1047,6 +1089,26 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
     if exit_code != 0 and not console["run_id"] and db_row is None:
         tail_lines = [line for line in console_text.strip().splitlines() if line.strip()]
         result.update(outcome=INFRA, infra_kind="setup", outcome_detail=(tail_lines[-1][:300] if tail_lines else ""))
+        return result
+    status = outcome_json.get("status")
+    if exit_code == 0 and status in DEFERRED_ONLY_STATUSES:
+        if outcome_json.get("final_success") is not True:
+            result["outcome_detail"] = f"exit 0, status {status} but final_success is not true"
+        elif not _is_deferred_only_module(candidate):
+            result["outcome_detail"] = (f"exit 0, status {status} but generated/*/{tail} is not a module "
+                                        f"with no rules and deferred outputs")
+        else:
+            result["outcome"] = DEFERRED
+            result["outcome_detail"] = f"validated deferral-only module ({status})"
+        return result
+    if status in NON_COMPUTATIONAL_STATUSES:
+        if outcome_json.get("standalone_validation_success") is not True:
+            result["outcome_detail"] = f"exit {exit_code}, status {status} but the gate did not pass"
+        elif candidate is None or candidate.stat().st_size == 0:
+            result["outcome_detail"] = f"exit {exit_code}, status {status} but no candidate file generated/*/{tail}"
+        else:
+            result["outcome"] = NON_COMPUTATIONAL
+            result["outcome_detail"] = f"gate-clean module that encodes nothing ({status})"
         return result
     if exit_code == 0:
         missing = []
@@ -1093,6 +1155,10 @@ def unit_state(rows: list[dict], max_attempts: int, max_infra_retries: int, scop
         state.update(terminal=True, result=CLEAN)
     elif any(r["outcome"] == DEFERRED for r in rows):
         state.update(terminal=True, result=DEFERRED)
+    elif any(r["outcome"] == NON_COMPUTATIONAL for r in rows):
+        state.update(terminal=True, result=NON_COMPUTATIONAL)
+    elif counted and counted[-1]["outcome"] == CONTEXT_INCOMPLETE:
+        state.update(terminal=True, result=CONTEXT_INCOMPLETE)
     elif len(model) >= max_attempts:
         state.update(terminal=True, result=model[-1]["outcome"])
     elif len(infra) > max_infra_retries:
@@ -1764,6 +1830,7 @@ class Runner:
             copy(workspace / "provision-metadata.txt", "source/provision-metadata.txt")
             copy(workspace / "publisher-history-notes.txt", "source/publisher-history-notes.txt")
             copy(workspace / "source.txt", "source/source.txt")
+            copy(workspace / "surrounding-context.txt", "source/surrounding-context.txt")
             break
         return out
 
@@ -2290,7 +2357,7 @@ class Runner:
                     auth = self.auth_check("after infrastructure error")
                     if not auth["ok"]:
                         return self.abort("subscription auth pre-check failed: " + "; ".join(auth["problems"]))
-                else:
+                elif outcome != CONTEXT_INCOMPLETE:   # that stop made no model call: it proves nothing on the login
                     consecutive_infra = 0
                     rate_streak = 0
                 reason = self.sleep(float(cfg["gap_seconds"]))

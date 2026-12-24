@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "axiom-encode"
-version = "0.2.2519"
+version = "0.2.2527"
 description = "AI-assisted RuleSpec encoding infrastructure - fully self-contained"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -193,6 +193,10 @@ showcontent = true
 [tool.ruff]
 line-length = 88
 target-version = "py313"
+
+[tool.ruff.format]
+# A byte copy of tools/dated_rule_join.py in rulespec-us (program_year_join.py).
+exclude = ["src/axiom_encode/dated_rule_join.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]

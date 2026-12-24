@@ -39,7 +39,7 @@ string literal in `src/` equals a switch name; a name built at run time is
 outside any static scan). It shows for each switch that:
 
 - (a) off, every public function whose first statement is its module's switch
-  gate (61 functions in the seven lane modules) refuses before it uses any
+  gate (`GATE_FIRST_COUNT` in the test pins how many) refuses before it uses any
   argument, and the entry points that read GitHub make no read; a public
   function that calls a gate must call it as its first statement;
 - (b) turned on alone, the switch opens no other gate;
@@ -59,16 +59,44 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   field of a v5 manifest and check it (shape, base digests and owner census,
   installation read set, persistent digests). No writer can produce one yet.
 - Preconditions:
-  - **Reviewer trust is live and required.** The commit-status reviewer-trust
-    check of the automatic promotion signing plan (not yet on main) runs and
-    is a required check: an enrolled publisher sets the commit status
-    `axiom/candidate-review` on the exact candidate head, and the attestation
-    behind that status binds the head to the digests of the review record and
-    of the replacement binding (the optional attestation member
-    `replacement_review_binding`, slice 5, draft PR #2705). Reason: until
-    then no reviewer attests anything. A person who can edit the PR body and
-    dispatch the signing run can forge the review record and the binding
-    without a model call (the same gap as in the new-module lane).
+  - **Reviewer trust is live and required.** The code requires it: a
+    replacement signing run refuses unless exactly one commit status
+    `axiom/candidate-review` by an enrolled publisher
+    (`auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`) is on the exact
+    candidate head, with state `success`, and its description is
+    `replacement-sha256:` followed by the digest of the review record and of
+    the replacement binding (the attestation member
+    `replacement_review_binding`;
+    `candidate_review_status.replacement_review_digest`). A status by any
+    other account has no weight; two trusted statuses, another state, another
+    digest and a status list that was not read to its end refuse. Where:
+    `reviewed_replacement_run._trusted_review_status` in the run binding
+    (preflight and root provisioner, which attests the status as
+    `review_status` of `reviewed_replacement_run`) and in
+    `revalidate_replacement_run` (the writer's recheck right before it signs,
+    and the publication recheck), and the digest comparison in
+    `cli._reviewed_replacement_bound_review` (a provisioned run, which always
+    carries the binding, refuses `--require-review`). Open limit: the
+    writer's `--require-review` path (a review made inside the writer, with
+    no binding in the attestation) checks that the one trusted status exists
+    and is unchanged, but compares no digest. The provisioner never writes
+    such an attestation and the protected reader refuses one, so only a
+    hand-written root attestation reaches it; retire that path before
+    switch 5. A head with more than 300 statuses reads as incomplete and
+    refuses (fails closed; anyone with write access can block a head that
+    way). Tests:
+    `tests/test_reviewed_replacement_hosted.py` ("The trusted review status")
+    and `tests/test_reviewed_replacement_promotion.py`.
+    The status reader, the publisher (#2543) and the gate (#2539) are on main.
+    Owner-only steps that stay open: enrol
+    the review publisher (a reviewed change of `TRUSTED_REVIEW_PUBLISHERS`,
+    empty as shipped, so every replacement run refuses until then); run the
+    publisher with its ledger on the review machine
+    (`scripts/publish_candidate_review.py --replacement-binding`).
+    Reason: until then no reviewer attests anything. A person who can edit
+    the PR body and dispatch the signing run can forge the review record and
+    the binding without a model call (the same gap as in the new-module
+    lane).
 - After merge (step 4): rulespec-us pins the version that has the switch on;
   before that its guard does not run the readers.
 - Known-bad proof: a receipt whose old primary or companion digest is not the
@@ -157,7 +185,9 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
   when a cascade is to land).
   - **Reviewer trust is still live and required** (checked again at turn-on):
-    the `axiom/candidate-review` status of switch 1 is still a required check.
+    the writer enforces the `axiom/candidate-review` status of switch 1 (it
+    rechecks the status list right before it signs and compares the digest
+    with the review record and the binding), and a publisher is enrolled.
     This switch turns on the writer, which signs what a forged review record
     would carry.
 - Known-bad proof: a candidate whose base is not the current main; old bytes

@@ -300,6 +300,45 @@ def test_a_malformed_or_contradictory_record_admits_nothing(tmp_path, change):
     assert admit(record) != []
 
 
+@pytest.mark.parametrize("output", [PASS, FAIL])
+@pytest.mark.parametrize("score", [10**400, -(10**400), float("nan"), True, "9"])
+def test_a_call_score_that_is_not_a_finite_number_refuses_and_does_not_raise(
+    tmp_path, output, score
+):
+    # An integer too large for a float used to raise ``OverflowError``.
+    record = make_record(tmp_path, output=output)
+    record["calls"][0]["score"] = score
+    assert crr.record_issues(record) != []
+    assert admit(record) != []
+
+
+@pytest.mark.parametrize("output", [PASS, FAIL])
+@pytest.mark.parametrize("value", [["blocking"], {"non_blocking": 1}, ["passed"]])
+@pytest.mark.parametrize(
+    "where",
+    [
+        lambda r, v: r["findings"][0].update(severity=v),
+        lambda r, v: r["calls"][0].update(status=v),
+    ],
+    ids=["finding severity", "call status"],
+)
+def test_an_unhashable_severity_or_call_status_refuses_and_does_not_raise(
+    tmp_path, output, value, where
+):
+    # A list or an object where a word belongs used to raise ``TypeError`` in
+    # the set test; every caller must get a refusal instead.
+    record = make_record(tmp_path, output=output)
+    where(record, value)
+    assert crr.record_issues(record) != []
+    assert admit(record) != []
+    with pytest.raises(ReviewRecordError):
+        crr.require_passed_unit_records(
+            [record],
+            [(CITATION, RULE_PATH, sha(RULE), sha(COMPANION))],
+            encoder_version=cli.__version__,
+        )
+
+
 def test_a_batch_needs_a_record_for_every_unit(tmp_path):
     other_rule = RULE.replace(b"2015/f", b"2015/g")
     first = make_record(tmp_path)
