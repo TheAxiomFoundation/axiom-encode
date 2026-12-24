@@ -757,10 +757,21 @@ def test_the_prompt_names_no_proved_date_that_is_no_basis(tmp_path, field, chang
     assert "2019-04-16" not in prompt
 
 
-@pytest.mark.parametrize("field", [None, proof("2019-04-16")], ids=["none", "proved"])
-def test_the_issue_names_the_date_to_use(tmp_path, field):
-    metadata = {"expression_date": "2025-02-01"} if field is None else {}
-    _prompt, evidence, body = _start_rule(tmp_path, field, **metadata)
+@pytest.mark.parametrize(
+    ("field", "change", "use"),
+    [
+        (None, {"expression_date": "2025-02-01"}, "date that the unit states"),
+        (proof("2019-04-16"), {}, "`unchanged_since` date"),
+        (
+            proof("2019-04-16"),
+            {"body": f"{SILENT} It ends on May 1, 2027."},
+            "date that the unit states",
+        ),
+    ],
+    ids=["none", "proved", "printed-date"],
+)
+def test_the_issue_names_the_date_to_use(tmp_path, field, change, use):
+    _prompt, evidence, body = _start_rule(tmp_path, field, **change)
     floor = evidence.evidence_floor.isoformat()
     issues = sde.start_basis_issues(
         {"rules": [{"name": "r", "versions": [{"effective_from": floor}]}]},
@@ -769,7 +780,6 @@ def test_the_issue_names_the_date_to_use(tmp_path, field):
         evidence=evidence,
     )
     texts = [str(issue) for issue in issues]
-    use = "date that the unit states" if field is None else "`unchanged_since` date"
     assert len(texts) == 1 and f"Use the {use}" in texts[0], texts
 
 
