@@ -2023,7 +2023,7 @@
       "fix": "Promote the module again with the writer that computes the start basis from the unit's corpus evidence; never edit a signed manifest.",
       "gate": "manifest",
       "id": "manifest:start-basis/shape",
-      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata`, `page_line` or `snapshot`; `carried` only in the manifest of a reviewed replacement; neither `page_line` nor `carried` for `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
+      "requires": "A promotion manifest's `start_basis` is a non-empty list of objects with exactly `rule`, `field` (`versions[N].effective_from`, `versions[N].from` or a rule-level `effective_from`/`from`), `effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` (`printed`, `heading`, `metadata`, `page_line`, `revision` or `snapshot`; `carried` only in the manifest of a reviewed replacement; neither `page_line` nor `carried` for `0001-01-01`, `1974-01-01`, `1990-01-01` or `2024-01-01`), one per stated start of the promoted module: no `(rule, field)` pair twice.",
       "severity": "important",
       "site": "axiom_encode/start_basis_manifest.py:shape_problems",
       "title": "Signed start basis of a promotion manifest is malformed",

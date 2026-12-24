@@ -3,8 +3,8 @@
 A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
-(``printed``, ``heading``, ``metadata``, ``page_line`` or ``snapshot``; in the
-manifest of a reviewed replacement also ``carried``, the start of the replaced
+(``printed``, ``heading``, ``metadata``, ``page_line``, ``revision`` or
+``snapshot``; in the manifest of a reviewed replacement also ``carried``, the start of the replaced
 module). Code
 computes the basis from the unit's corpus evidence
 (:func:`axiom_encode.harness.start_date_evidence.start_basis`); the model
@@ -70,8 +70,8 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
-        "(`printed`, `heading`, `metadata`, `page_line` or `snapshot`; "
-        "`carried` only in the manifest of a reviewed replacement; neither "
+        "(`printed`, `heading`, `metadata`, `page_line`, `revision` or "
+        "`snapshot`; `carried` only in the manifest of a reviewed replacement; neither "
         "`page_line` nor `carried` for `0001-01-01`, "
         "`1974-01-01`, `1990-01-01` or `2024-01-01`), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."

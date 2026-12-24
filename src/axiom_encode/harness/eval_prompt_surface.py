@@ -239,6 +239,7 @@ def render_start_basis_guidance(
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
     page_line: tuple[date, str, str] | None = None,
+    refused_dates_note: str | None = None,
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -253,6 +254,8 @@ def render_start_basis_guidance(
     snapshot is a basis, or ``None``. ``page_line`` is ``(date, corpus path of
     the page's last block, line)`` when the last line of the unit's Arizona
     manual page gives its start; without it the text is what it was.
+    ``refused_dates_note`` names the revision dates that are no basis
+    (``start_date_evidence.refused_revision_dates_text``), if any.
     """
 
     bases = [
@@ -311,6 +314,8 @@ def render_start_basis_guidance(
         )
     else:
         snapshot_note = ""
+    if refused_dates_note:
+        snapshot_note += f"\n  {refused_dates_note[0].upper()}{refused_dates_note[1:]}."
     if page_line is not None and preferred_start is None:
         preference = (
             "Code reads no date and no dated start words in this unit's own text "

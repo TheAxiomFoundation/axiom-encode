@@ -522,6 +522,20 @@ versions), in this order (`start_basis`):
   dates the text (`start-without-basis` names this case).
 - `page_line`: the last line of the unit's Arizona manual page states it (see
   "The last line of an Arizona manual page" below).
+- `revision`: it is the row's `manual_revision_date`, and no other field
+  of the lists above, heading label or "effective" text states the same date. This is read
+  first, also when the page prints the date, so the record tells a revision
+  date from an effective date. The date can belong to a whole chapter or volume
+  and be years later than the page's own label. It is no basis, also not
+  through an equal `expression_date`, while the unit text prints "effective"
+  directly before a full date (`effective_date_phrases`): that date dates the
+  rule that it stands with, and a rule outside that part then has no start. The
+  prompt and the issue name the refused date. Limits, all on the strict side or
+  in the label only: a start in other words that falls on the revision date
+  ("applications taken on or after 10/25/2025") is also recorded as `revision`,
+  and is refused beside an "effective" date; an end ("no longer effective June
+  30, 2024") and a date in an example count as an effective date. A slice is
+  read alone: an "effective" date in the parent's lead-in is not seen.
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare
