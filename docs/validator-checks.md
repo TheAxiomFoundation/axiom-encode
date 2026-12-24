@@ -787,12 +787,13 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
-The check has no value for another module's output, so it takes no pair of cases for
-a formula that reads one. When that alone hides a pair of cases, the finding names the
-imported yes-or-no value. If the import isn't part of the exception, state the
-exception in a rule of its own that doesn't read the import, and assert that rule in
-both cases. That rule must have the effect that the source states: false where the
-exception bars something, or an amount of zero where the source says zero.
+The check has no value for another module's output, so it takes no pair of cases for a
+rule that reads one directly. (A rule may read it through a judgment that each case
+asserts, in a source with one condition.) When that alone hides a pair of cases, the
+finding names the imported yes-or-no value. If the import isn't part of the exception,
+state the exception in a rule of its own that doesn't read the import, and assert that
+rule in both cases. That rule must have the effect that the source states: false where
+the exception bars something, or an amount of zero where the source says zero.
 
 ## Counts of weeks
 
