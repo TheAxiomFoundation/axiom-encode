@@ -162,7 +162,8 @@ one read the splits and 7 cases with two fault votes.
 186.** The packets of the first read took the neighbours of a unit in file order.
 In some files these are blocks of other pages. So 47 of the 240 modules were read
 without the text beside them. They were read again, with 5 stored candidates, on
-corrected packets, by two new readers under protocol 1 (a third one for splits).
+corrected packets, by two new readers under protocol 1 (a third one for splits
+and for two different errors).
 Ten modules of the 240 whose first packet was right were read with them, to see what
 the new brief and readers change alone. They are a seeded draw; two of them were drawn
 again before the read, because the tool cannot open `us-ca/regulation`.
@@ -334,8 +335,7 @@ one folder outside Git, because it holds modules and texts.
   open case and writes no packet.
 - Two files are written by hand, by someone who is no reader: `decisions.jsonl` (do
   two faults name the same error, and why) and `engine.jsonl` (did the test case show
-  the fault). The engine check itself is step 6. Until then a fault counts as
-  not run.
+  the fault). The commands of the engine check below give the second one its facts.
 - A case whose module is gone or changed, or whose own text changed after the
   encode, is not read. (The module names no digest of the rows below a unit that
   has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
@@ -349,6 +349,58 @@ one folder outside Git, because it holds modules and texts.
   that is each unit of `us-ca/regulation`: 557 rows of one file there have no id.
 - `sample` takes the program of a unit from a file. Until the program table
   exists (step 7) every unit is "not named".
+
+### The engine check
+
+`python -m axiom_encode.harness.encodebench_cli engine-check <step>`. It asks of each
+settled fault: does the module, when it runs, give another value than the text? **It
+only measures.** No test case of it goes into the companion file of a module or into a
+landing.
+
+| Step | What it does |
+|---|---|
+| `claims` | one claim per reader whose vote made the fault: the output, and the persons or values in question |
+| `build` | the packets of the blind authors; the key takes the expected number and the limit for the planted faults |
+| `author` | a blind author per packet writes the test case. **Calls a model** |
+| `map` | a blind mapper per packet enters the facts in the inputs of the module. **Calls a model** |
+| `run` | runs each case on the validation engine, and on the artifact engine when it is given |
+| `report` | the planted faults against their limit, then the outcomes |
+
+Who sees what:
+
+| | Text of the unit | Claim | Module | Expected value | What the reader said is wrong |
+|---|---|---|---|---|---|
+| Author | yes | yes | no, only the name, the entity and the kind of value of the output | writes it, with the words that give it | no |
+| Mapper | only as far as the module quotes it | no, only the facts of the author | yes | no | no |
+
+- The two claims of one fault go to different authors and different mappers.
+- The claim has the words of the reader. It can hold names of inputs, so the author is
+  told that a name or a value in it proves nothing.
+- A quote that does not stand in the packet, letter by letter, stops the answer.
+- A program compares the two values. A number may differ by half a unit of the last
+  place that the author wrote.
+
+Outcome of one case:
+
+- **engine confirms**: the module gives another value than the text case.
+- **engine refutes**: it gives the same value, so the reader was wrong.
+- **not testable**, with the reason: the text does not decide, the module does not
+  compute the output, the case does not run, or the values are not of one kind.
+
+A fault has the outcome of its cases that ran. When one confirms and one refutes, it is
+"cases differ". Two marks stand beside an outcome: the facts that no input can hold, and
+the assumed inputs that would turn the outcome.
+
+**Proof on known answers.** The planted faults run first in the table, on the edited
+module and on the module before the edit. The edited one must confirm, the one before
+the edit must refute. Below the limit the whole check is not usable.
+
+**Stated before the first run (2026-12-24):** 16 claims on 8 planted edits. Expected:
+15 of 16 confirm on the edited module, and 15 of 16 refute on the module before the
+edit. Limit: 14 of 16 for each.
+
+What it does not show: a confirmed case rests on one author's reading of the text. A
+close reading stays close. A fault that the readers missed is not found here.
 
 ### First weekly read (2026-12-24)
 
@@ -803,7 +855,8 @@ for reviewer yes**, is noise.
    the new panels are frozen. **Built**, without control cases.
 4. Check cases: index, bundle command and the first cases.
 5. Reviewer replay record and its reader in `kit-records`.
-6. Input mapping and the engine scorer for stored test cases.
+6. Input mapping and the engine scorer for stored test cases. The engine check of the
+   faults of a content read is **built**; the scorer for the check cases of step 4 is not.
 7. The program table, the exclusion lists, the draw with its tests and its
    labels, the release check of the queue, then the freeze.
 
