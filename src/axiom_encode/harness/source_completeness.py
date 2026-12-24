@@ -10067,6 +10067,21 @@ CHECK_NUMERIC_RECALL_VALUE_UNNAMED = declare_check(
 )
 
 
+@contextlib.contextmanager
+def _unit_reading_scopes(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
+    """The scopes in which every reader of one source unit reads its text."""
+
+    with (
+        _us_manual_prose_scope(corpus_citation_path, unit_source_text=unit_source_text),
+        _proven_running_header_scope(corpus_citation_path, unit_source_text),
+        _proven_household_size_row_scope(unit_source_text),
+        _condition_cue_scope(corpus_citation_path),
+    ):
+        yield
+
+
 def analyze_complete_source_unit(
     content: str,
     authoritative_source_text: str,
@@ -10122,14 +10137,7 @@ def analyze_complete_source_unit(
     accepted as an agency or staff duty.
     """
 
-    with (
-        _us_manual_prose_scope(
-            corpus_citation_path, unit_source_text=authoritative_source_text
-        ),
-        _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
-        _proven_household_size_row_scope(authoritative_source_text),
-        _condition_cue_scope(corpus_citation_path),
-    ):
+    with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
         source_text = authoritative_source_text.strip()
         if not source_text:
             issue = (
@@ -12981,7 +12989,9 @@ def unproven_deferral_branches(
 ) -> list[tuple[str, ...]]:
     """The deferred source branches that the deferral check does not accept.
 
-    It reads the text as :func:`analyze_complete_source_unit` does. An output
+    It reads the text as :func:`analyze_complete_source_unit` does, in the same
+    scopes. That function can also credit a deferral to a resolved dependency
+    output, which is not known here: such a deferral is listed. An output
     outside the unit's own anchors names no source branch and is not listed.
     """
 
@@ -12989,17 +12999,18 @@ def unproven_deferral_branches(
     records = module.get("deferred_outputs") if isinstance(module, dict) else None
     if not isinstance(records, list):
         return []
-    source_text = source_text.strip()
-    covered, _issues = _deferred_coverage(
-        payload,
-        corpus_citation_path=corpus_citation_path,
-        source_text=source_text,
-        branches=recognize_source_structure(
-            source_text, corpus_citation_path=corpus_citation_path
-        ),
-        authenticated_same_act_aliases=authenticated_same_act_aliases,
-        reviewed_duty_rows=reviewed_duty_rows,
-    )
+    with _unit_reading_scopes(corpus_citation_path, source_text):
+        source_text = source_text.strip()
+        covered, _issues = _deferred_coverage(
+            payload,
+            corpus_citation_path=corpus_citation_path,
+            source_text=source_text,
+            branches=recognize_source_structure(
+                source_text, corpus_citation_path=corpus_citation_path
+            ),
+            authenticated_same_act_aliases=authenticated_same_act_aliases,
+            reviewed_duty_rows=reviewed_duty_rows,
+        )
     anchors = [
         anchor.lower() for anchor in _deferral_anchor_bases(corpus_citation_path)
     ]

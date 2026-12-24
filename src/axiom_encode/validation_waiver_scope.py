@@ -167,8 +167,8 @@ AUDIT_UNREAD_ROOT_FILES = frozenset(
         "oracle-coverage-pending.yaml",
     }
 )
-# `unit-classification/` holds the reviewed unit rows (JSON). Only the
-# complete-source check reads them, and no waiver audit runs that check.
+# `unit-classification/` holds the reviewed unit rows (JSON). The complete-source
+# check and `guard-generated` read them; no waiver audit runs either one.
 AUDIT_UNREAD_TREES = frozenset({"bulk", "tests", CLASSIFICATION_ROOT})
 _YAML_SUFFIXES = frozenset({".yaml", ".yml"})
 

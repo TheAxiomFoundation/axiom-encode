@@ -24,17 +24,21 @@ never uses the rest of such a file.
 
 A row is never deleted. A decision that was wrong is withdrawn: the row stays
 and ``withdrawn`` states the reason. The withdrawal is for the text: every row
-of that branch text is withdrawn with it. So a module that was validated
-against the row can still be found (:func:`module_row_issues`).
+of that branch text is withdrawn with it. The resolver can cut a paragraph out
+of a stored section, so one text has a name in the section and one in the
+slice; a withdrawal under either name counts for both. So a module that was
+validated against the row can still be found (:func:`module_row_issues`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -47,6 +51,8 @@ CLASSIFICATION_ROOT = "unit-classification"
 AGENCY_OR_STAFF_PROCEDURE = "agency_or_staff_procedure"
 REVIEWED_CLASSES: tuple[str, ...] = (AGENCY_OR_STAFF_PROCEDURE,)
 REVIEW = "review"
+#: Values of ``decided_by`` that the structural classifier writes.
+STRUCTURAL_DECISIONS: tuple[str | None, ...] = ("structure", None)
 DUTY = "DUTY"
 CONFIDENCES: tuple[str, ...] = ("high", "medium", "low")
 #: Readers with high confidence that a row needs. Every other reader must
@@ -55,7 +61,7 @@ MINIMUM_HIGH_READERS = 2
 MAX_FILE_BYTES = 16 * 1024 * 1024
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_DATE = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _DOCUMENT = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)*(?:/[A-Za-z0-9][A-Za-z0-9.:_–-]*)+")
 _ROW_FIELDS = frozenset(
     {
@@ -99,10 +105,10 @@ CHECK_CHANGE = declare_check(
 )
 CHECK_MODULE = declare_check(
     "reviewed-unit-rows:module",
-    title="Module defers a duty that has no landed, valid row",
+    title="Changed module relies on an unlanded or withdrawn reviewed row",
     requires=(
-        "A changed module comes after the reviewed rows of its unit, and it "
-        "defers no branch whose reviewed row was withdrawn."
+        "A changed module comes after the reviewed rows of its unit. After a "
+        "withdrawal in the unit, each of its deferrals holds without that row."
     ),
     why=(
         "The row is the only proof that a deferred branch states no rule. A "
@@ -194,6 +200,16 @@ def _digest(value: object, label: str) -> str:
     return value
 
 
+def _is_date(value: object) -> bool:
+    if not isinstance(value, str) or _DATE.fullmatch(value) is None:
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _fields(value: object, expected: frozenset[str], label: str) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != expected:
         raise ReviewedRowError(f"{label} must have exactly {sorted(expected)}")
@@ -218,10 +234,7 @@ def _check_evidence(value: object, label: str) -> None:
         name = f"{label}.evidence.readers[{index}]"
         reader = _fields(item, _READER_FIELDS, name)
         _text(reader["model"], f"{name}.model")
-        if (
-            not isinstance(reader["date"], str)
-            or _DATE.fullmatch(reader["date"]) is None
-        ):
+        if not _is_date(reader["date"]):
             raise ReviewedRowError(f"{name}.date must be YYYY-MM-DD")
         if reader["verdict"] != DUTY:
             raise ReviewedRowError(
@@ -242,6 +255,11 @@ def _parse_row(value: object, *, document: str, label: str) -> ReviewedRow:
     citation = _text(row["citation_path"], f"{label}.citation_path")
     if citation != document and not citation.startswith(f"{document}/"):
         raise ReviewedRowError(f"{label}.citation_path is outside {document}")
+    try:
+        # A row under another spelling would never be found.
+        require_canonical_corpus_citation_path(citation)
+    except (TypeError, ValueError) as exc:
+        raise ReviewedRowError(f"{label}.citation_path: {exc}") from exc
     branch = row["branch"]
     if not isinstance(branch, str):
         raise ReviewedRowError(f"{label}.branch must be a string")
@@ -286,15 +304,18 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def parse_classification_file(raw: bytes, *, document: str) -> tuple[ReviewedRow, ...]:
     """The reviewed rows of one classification file.
 
-    Records of the structural classifier (``decided_by`` is not ``review``)
-    are not read here: they state no reviewed decision.
+    Records of the structural classifier (:data:`STRUCTURAL_DECISIONS`) are not
+    read here: they state no reviewed decision.
     """
 
     if len(raw) > MAX_FILE_BYTES:
         raise ReviewedRowError("the classification file is too large")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+    except ReviewedRowError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        # Also a number with too many digits, which is a plain ValueError.
         raise ReviewedRowError(
             f"the classification file is not JSON in UTF-8: {exc}"
         ) from exc
@@ -311,7 +332,10 @@ def parse_classification_file(raw: bytes, *, document: str) -> tuple[ReviewedRow
         label = f"units[{index}]"
         if not isinstance(item, dict):
             raise ReviewedRowError(f"{label} must be a mapping")
-        if item.get("decided_by") != REVIEW:
+        decided_by = item.get("decided_by")
+        if decided_by != REVIEW:
+            if decided_by not in STRUCTURAL_DECISIONS:
+                raise ReviewedRowError(f"{label}.decided_by is unknown")
             continue
         row = _parse_row(item, document=document, label=label)
         if row.key in seen:
@@ -376,10 +400,18 @@ def _read_plain(root: Path, relative: str) -> bytes | None:
 
 
 class RowFiles:
-    """The classification files of one tree, each read and parsed once."""
+    """The classification files of one tree, each read and parsed once.
 
-    def __init__(self, read: Callable[[str], bytes | None]) -> None:
+    ``names`` lists every path below :data:`CLASSIFICATION_ROOT`.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[str], bytes | None],
+        names: Callable[[], Iterable[str]],
+    ) -> None:
         self._read = read
+        self._names = names
         self._raw: dict[str, bytes | None] = {}
         self._rows: dict[str, tuple[ReviewedRow, ...]] = {}
 
@@ -413,9 +445,52 @@ class RowFiles:
             raise ReviewedRowError(f"{citation_path} has rows in {sorted(found)}")
         return next(iter(found.values()), ())
 
+    def line(self, citation_path: str) -> tuple[ReviewedRow, ...]:
+        """The rows of the unit, of the units above it and of those below it.
+
+        Their texts can be the same text: a slice repeats a branch of its
+        stored parent.
+        """
+
+        self.unit(citation_path)
+        below = f"{CLASSIFICATION_ROOT}/{citation_path}/"
+        files = dict.fromkeys(classification_paths(citation_path))
+        for relative in sorted(self._names()):
+            if relative.startswith(below) and classification_document(relative):
+                files[relative] = None
+        return tuple(
+            row
+            for relative in files
+            for row in self.rows(relative)
+            if f"{citation_path}/".startswith(f"{row.citation_path}/")
+            or row.citation_path.startswith(f"{citation_path}/")
+        )
+
+
+def _checkout_names(root: Path) -> list[str]:
+    """Every entry below the folder; ``_read_plain`` refuses what is no file."""
+
+    folder = root / CLASSIFICATION_ROOT
+    if folder.is_symlink():
+        raise ReviewedRowError(f"{CLASSIFICATION_ROOT} is a symbolic link")
+
+    def fail(exc: OSError) -> None:
+        raise ReviewedRowError(f"{CLASSIFICATION_ROOT} cannot be listed: {exc}")
+
+    return [
+        (Path(parent) / name).relative_to(root).as_posix()
+        for parent, folders, files in (
+            os.walk(folder, onerror=fail) if folder.exists() else ()
+        )
+        for name in (*folders, *files)
+    ]
+
 
 def checkout_row_files(checkout_root: Path) -> RowFiles:
-    return RowFiles(lambda relative: _read_plain(checkout_root, relative))
+    return RowFiles(
+        lambda relative: _read_plain(checkout_root, relative),
+        lambda: _checkout_names(checkout_root),
+    )
 
 
 def unit_duty_rows(
@@ -425,7 +500,11 @@ def unit_duty_rows(
     source_sha256: str,
     corpus_row_version: str,
 ) -> UnitDutyRows | None:
-    """The duty rows of one unit that bind this text and corpus version."""
+    """The duty rows of one unit that bind this text and corpus version.
+
+    ``rows`` are those of :meth:`RowFiles.line`. A row of another unit proves
+    nothing here, but its withdrawal counts.
+    """
 
     branches: dict[tuple[str, ...], set[str]] = {}
     withdrawn: set[str] = set()
@@ -433,7 +512,8 @@ def unit_duty_rows(
         if row.withdrawn is not None:
             withdrawn.add(row.branch_sha256)
         elif (
-            row.unit_class == AGENCY_OR_STAFF_PROCEDURE
+            row.citation_path == citation_path
+            and row.unit_class == AGENCY_OR_STAFF_PROCEDURE
             and row.source_sha256 == source_sha256
             and row.corpus_row_version == corpus_row_version
         ):
@@ -457,7 +537,7 @@ def load_unit_duty_rows(
     """:func:`unit_duty_rows` from the files of a checkout."""
 
     return unit_duty_rows(
-        checkout_row_files(checkout_root).unit(citation_path),
+        checkout_row_files(checkout_root).line(citation_path),
         citation_path,
         source_sha256=source_sha256,
         corpus_row_version=corpus_row_version,
@@ -547,6 +627,17 @@ def classification_change_issues(
     return [issue(message, row) for row, message in found]
 
 
+def unreadable_module_issue(module: str, error: Exception) -> ValidationIssue:
+    """A changed module whose deferrals cannot be compared with the rows."""
+
+    reason = " ".join(str(error).split())
+    return ValidationIssue(
+        f"{module}: the module cannot be read: {reason}",
+        check=CHECK_MODULE,
+        subject=IssueSubject(module=module),
+    )
+
+
 def module_row_issues(
     module: str,
     *,
@@ -557,15 +648,17 @@ def module_row_issues(
 ) -> list[ValidationIssue]:
     """Issues of one new or changed module with the rows at the protected base.
 
-    - The rows of the module's unit may not change with the module: they are
+    - The rows of the module's unit, and of the units above and below it
+      (:meth:`RowFiles.line`), may not change with the module: they are
       reviewed and landed before their use.
-    - In a unit with a withdrawn row, each deferral of the module must hold with
-      the rows that are left. This also finds a module that was signed before
-      the withdrawal.
+    - When one of these units has a withdrawn row, each deferral of the module
+      must hold with the rows that are left. This also finds a module that was
+      signed before the withdrawal.
 
-    ``unproven_deferrals`` gives the deferred branches that the validator does
-    not accept with these rows. It is called only when the unit has a withdrawn
-    row, and an error in it is a refusal.
+    A deferral that has no row at all is not judged here: the complete-source
+    check refuses it before a module is signed. ``unproven_deferrals`` gives the
+    deferred branches that this check does not accept with these rows. It is
+    called only after a withdrawal, and an error in it is a refusal.
     """
 
     def issue(message: str, branch: tuple[str, ...] = ()) -> ValidationIssue:
@@ -585,8 +678,8 @@ def module_row_issues(
     except (TypeError, ValueError) as exc:
         return [issue(f"the unit of a module with deferrals is not named: {exc}")]
     try:
-        rows = base.unit(citation_path)
-        now = head.unit(citation_path)
+        rows = base.line(citation_path)
+        now = head.line(citation_path)
     except ReviewedRowError as exc:
         return [issue(f"the reviewed unit rows cannot be read: {exc}")]
     if {(_decision(row), row.withdrawn) for row in rows} != {
@@ -600,7 +693,8 @@ def module_row_issues(
         ]
     reasons = sorted(
         {
-            f"branch {'/'.join(row.branch) or '<whole unit>'}: {row.withdrawn}"
+            f"{row.citation_path} branch {'/'.join(row.branch) or '<whole unit>'}: "
+            f"{row.withdrawn}"
             for row in rows
             if row.withdrawn is not None
         }

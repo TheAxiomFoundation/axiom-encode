@@ -40,7 +40,7 @@ from base64 import b64decode, b64encode
 from binascii import Error as BinasciiError
 from calendar import monthrange
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import date, datetime, timedelta, timezone
@@ -35229,6 +35229,7 @@ def _guard_reviewed_row_issues(
 
     files = sorted({path for path in changed if reviewed.is_classification_path(path)})
     modules: list[tuple[str, dict[str, Any], str]] = []
+    unreadable: list[Any] = []
     for relative in sorted(set(changed)):
         if (
             not _is_protected_rulespec_yaml_path(Path(relative), roots=roots)
@@ -35240,23 +35241,26 @@ def _guard_reviewed_row_issues(
             payload = _safe_load_unique_keys((repo_path / relative).read_text())
             module = payload["module"]
             citation = module["source_verification"]["corpus_citation_path"]
-        except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
-            # Another check reads the module; this one needs a citation.
+        except (KeyError, TypeError):
+            # No single source unit: the complete-source check uses no row.
+            continue
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            unreadable.append(reviewed.unreadable_module_issue(relative, exc))
             continue
         if module.get("deferred_outputs"):
             modules.append((relative, payload, citation))
     if not files and not modules:
-        return []
+        return unreadable
     head = reviewed.checkout_row_files(repo_path)
     # Without a base the change is the work tree against its own commit. The
     # refs are exact commits here; only a checkout without Git has none.
     commit = base_ref or head_ref
     base = (
-        reviewed.RowFiles(_guard_classification_reader(repo_path, commit))
+        reviewed.RowFiles(*_guard_classification_reader(repo_path, commit))
         if re.fullmatch(r"[0-9a-f]{40}", commit)
         else head
     )
-    issues: list[str] = []
+    issues: list[str] = list(unreadable)
     for relative in files:
         issues.extend(reviewed.classification_change_issues(relative, base, head))
     for relative, payload, citation in modules:
@@ -35310,8 +35314,8 @@ def _guard_unproven_deferrals(
 
 def _guard_classification_reader(
     repo_path: Path, commit: str
-) -> Callable[[str], bytes | None]:
-    """Read classification files of a commit; its tree is listed once.
+) -> tuple[Callable[[str], bytes | None], Callable[[], Iterable[str]]]:
+    """Read and list classification files of a commit; its tree is listed once.
 
     A failed query is a ``ReviewedRowError``, so that no caller reads it as an
     absent file.
@@ -35328,7 +35332,7 @@ def _guard_classification_reader(
         except (OSError, RuntimeError) as exc:
             raise ReviewedRowError(f"Git cannot read {commit}: {exc}") from exc
 
-    def read(relative: str) -> bytes | None:
+    def names() -> Iterable[str]:
         nonlocal listed
         if not listed:
             for record in git("ls-tree", "-r", "-z", "--", commit).split(b"\0"):
@@ -35338,13 +35342,16 @@ def _guard_classification_reader(
                     mode, _kind, object_id = metadata.decode("ascii").split()
                     blobs[path] = object_id if mode in {"100644", "100755"} else ""
             listed = True
-        if relative not in blobs:
+        return blobs
+
+    def read(relative: str) -> bytes | None:
+        if relative not in names():
             return None
         if not blobs[relative]:
             raise ReviewedRowError(f"{relative} at {commit} is not a regular file")
         return git("cat-file", "blob", blobs[relative])
 
-    return read
+    return read, names
 
 
 def _guard_change_switches_encoder_verifier(

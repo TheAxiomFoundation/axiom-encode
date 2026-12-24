@@ -2180,10 +2180,10 @@
       "fix": "Land the change of the classification rows first, then the module. For a withdrawn row encode the branch, or defer it for an exact missing dependency, and sign the module again.",
       "gate": "guard-generated",
       "id": "reviewed-unit-rows:module",
-      "requires": "A changed module comes after the reviewed rows of its unit, and it defers no branch whose reviewed row was withdrawn.",
+      "requires": "A changed module comes after the reviewed rows of its unit. After a withdrawal in the unit, each of its deferrals holds without that row.",
       "severity": "important",
       "site": "axiom_encode/reviewed_unit_rows.py:module_row_issues",
-      "title": "Module defers a duty that has no landed, valid row",
+      "title": "Changed module relies on an unlanded or withdrawn reviewed row",
       "why": "The row is the only proof that a deferred branch states no rule. A change that brings the module and its proof together, or a module that was signed before the withdrawal, has no reviewed proof."
     },
     {

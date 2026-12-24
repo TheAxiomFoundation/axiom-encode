@@ -238,6 +238,11 @@ def _evidence(**changes):
         _row(branch="a//1"),
         _row(branch=""),
         _row(citation_path="us/regulation/7/2731"),
+        _row(citation_path=f"{UNIT}/"),
+        _row(decided_by="Review"),
+        _row(
+            evidence=_evidence(readers=[_reader(), {**_reader(), "date": "2026-02-31"}])
+        ),
         _row(branch_sha256="x"),
         _row(note="another field"),
     ],
@@ -262,6 +267,7 @@ def test_a_third_reader_can_have_less_confidence(tmp_path):
         _file(_row(), _row()),
         _file(_row(), document="us/regulation/7/274"),
         b'{"schema": "' + SCHEMA.encode() + b'", "document": "x", "document": "y"}',
+        b'{"schema": ' + b"1" * 5000 + b"}",
     ],
 )
 def test_an_unreadable_file_is_refused(tmp_path, raw):
@@ -298,7 +304,9 @@ def test_a_linked_file_is_refused(tmp_path):
 
 
 def _tree(files):
-    return rows.RowFiles(files.get)
+    return rows.RowFiles(
+        files.get, lambda: [name for name, raw in files.items() if raw is not None]
+    )
 
 
 def _changes(before, after, path=PATH):
@@ -530,6 +538,137 @@ def test_a_withdrawn_parent_does_not_stop_a_child_with_its_own_row(
     assert _guard(tmp_path, monkeypatch, base, head, source=NESTED) == []
 
 
+@pytest.mark.parametrize("wrong", ["parent", "slice"])
+@pytest.mark.parametrize("own_file", [False, True])
+def test_a_withdrawal_reaches_the_same_text_in_a_slice(
+    tmp_path, monkeypatch, wrong, own_file
+):
+    # The resolver cuts paragraph (a) out of the stored section, so its item 2
+    # is branch a/2 of the section and branch 2 of the slice.
+    release, stored = _release(tmp_path, NESTED)
+    names = {"parent": (UNIT, "a/2"), "slice": (f"{UNIT}/a", "2")}
+    sources, texts, units = {}, {}, {}
+    for name, (citation, branch) in names.items():
+        sources[name] = source = resolve_local_corpus_source(citation, release)
+        (texts[name],) = (
+            found.text
+            for found in sc.recognize_source_structure(
+                source.body.strip(), corpus_citation_path=citation
+            )
+            if found.path == tuple(branch.split("/"))
+        )
+        units[name] = _row(
+            branch,
+            texts[name],
+            citation_path=citation,
+            source_sha256=source.resolved_text_sha256,
+            corpus_row_version=source.row.version,
+        )
+    assert units["parent"]["branch_sha256"] == units["slice"]["branch_sha256"]
+    used = "slice" if wrong == "parent" else "parent"
+    citation, branch = names[used]
+
+    def files(**changes):
+        found = {**units, wrong: {**units[wrong], **changes}}
+        if not own_file:
+            return {PATH: _file(*found.values())}
+        document = f"{UNIT}/a"
+        return {
+            PATH: _file(found["parent"]),
+            f"unit-classification/{document}.json": _file(
+                found["slice"], document=document
+            ),
+        }
+
+    def proven(found):
+        root = tmp_path / f"checkout-{len(list(tmp_path.iterdir()))}"
+        for relative, raw in found.items():
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes(raw)
+        reviewed = rows.load_unit_duty_rows(
+            root,
+            citation,
+            source_sha256=sources[used].resolved_text_sha256,
+            corpus_row_version=sources[used].row.version,
+        )
+        return reviewed.proves(tuple(branch.split("/")), texts[used])
+
+    assert proven(files())
+    withdrawn = files(withdrawn="It states a rule.")
+    assert not proven(withdrawn)
+    tree = _tree(withdrawn)
+    payload = {
+        "module": {
+            "deferred_outputs": [
+                {
+                    "output": "us:regulations/7-cfr/273/90/a/2#eligible",
+                    "reason": "A staff duty.",
+                }
+            ]
+        }
+    }
+    issues = rows.module_row_issues(
+        MODULE,
+        citation_path=citation,
+        base=tree,
+        head=tree,
+        unproven_deferrals=lambda found: cli._guard_unproven_deferrals(
+            payload, citation, release, found
+        ),
+    )
+    assert len(issues) == 1 and "It states a rule." in issues[0]
+
+
+@pytest.mark.parametrize(
+    "unit", ["us/guidance/usda/fns/snap-memo-1", "us-az/policy/des/faa/manual-1"]
+)
+@pytest.mark.parametrize(
+    "duty",
+    [
+        "file Schedule B, Computation of Net Income, with the report.",
+        "keep the application/recertification file of the household.",
+        "review the notice - verification file each month.",
+    ],
+)
+def test_the_guard_reads_prose_in_the_scopes_of_the_validator(unit, duty):
+    source = f"(a) The State agency must {duty}\n\n(b) It must keep one copy."
+    payload = {
+        "module": {
+            "deferred_outputs": [
+                {
+                    "output": f"{sc._deferral_anchor_bases(unit)[0]}/a#duty",
+                    "reason": "A staff duty.",
+                }
+            ]
+        }
+    }
+
+    def unproven(reviewed):
+        return sc.unproven_deferral_branches(
+            payload,
+            corpus_citation_path=unit,
+            source_text=source,
+            reviewed_duty_rows=reviewed,
+        )
+
+    assert unproven(duty_rows(unit, source, ("a",))) == []
+    assert unproven(None) == [("a",)]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        MODULE_TEXT + "module: {}\n",
+        MODULE_TEXT + "date: 2026-02-30\n",
+        MODULE_TEXT + "---\nsecond: document\n",
+    ],
+)
+def test_a_module_that_cannot_be_read_is_refused(tmp_path, monkeypatch, broken):
+    (issue,) = _guard(tmp_path, monkeypatch, {PATH: _file(WITHDRAWN)}, {MODULE: broken})
+    assert issue.check == rows.CHECK_MODULE.id
+    assert "cannot be read" in issue
+
+
 def test_the_guard_reads_the_text_as_the_validator_does(tmp_path, monkeypatch):
     # The body of the corpus ends with a line break; the last branch of a bare
     # outline keeps it unless the text is stripped first.
@@ -633,9 +772,9 @@ def test_the_guard_reads_no_row_for_a_module_without_deferrals(tmp_path, monkeyp
 
 
 def test_a_failed_git_query_is_not_an_absent_row(tmp_path):
-    read = cli._guard_classification_reader(tmp_path, "0" * 40)
-    with pytest.raises(rows.ReviewedRowError, match="Git cannot read"):
-        read(PATH)
+    for query in cli._guard_classification_reader(tmp_path, "0" * 40):
+        with pytest.raises(rows.ReviewedRowError, match="Git cannot read"):
+            query(*([PATH] if query.__name__ == "read" else []))
 
 
 def test_the_folder_has_its_place_in_the_repository_models():
