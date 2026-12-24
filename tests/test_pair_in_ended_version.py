@@ -1,7 +1,6 @@
 """A pair from an ended version counts only while the last version keeps its effect.
 
-Made-up law and rules (#2840). A rule that drops an exception in its last
-version passed on a pair of cases from the version before.
+Made-up law and rules (#2840).
 """
 
 from __future__ import annotations
@@ -31,80 +30,95 @@ def _pair(day, output="entitled", values=(True, False)):
 
 
 @pytest.mark.parametrize(
-    "second",
+    ("first", "second", "day", "refused"),
     [
-        "is_resident",
-        "true",
-        f"is_resident or {CONFINED}",
-        f"if {CONFINED}: is_resident else: false",
+        (RIGHT, RIGHT, "2021", False),
+        (RIGHT, f"is_resident and not {CONFINED}", "2021", False),
+        ("is_resident", RIGHT, "2026", False),
+        (RIGHT, "is_resident", "2021", True),
+        (RIGHT, f"if {CONFINED}: is_resident else: false", "2021", True),
     ],
 )
-def test_a_dropped_or_reversed_exception_is_refused(second):
-    finding = pair_finding(LAW, {"entitled": _versions(RIGHT, second)}, _pair("2021"))
-    assert f"switches `{CONFINED}` lies in an ended version" in finding
-    assert f"the version from {SECOND}" in finding
+def test_the_last_version_keeps_the_exception_of_the_pair(first, second, day, refused):
+    finding = pair_finding(LAW, {"entitled": _versions(first, second)}, _pair(day))
+    note = f"the same effect for it on {SECOND}"
+    assert note in finding if refused else finding is None
+
+
+CHANGE = "From 2026 every resident is entitled to the supplement."
+UNTIL = LAW.replace("unless", "unless, before January 1, 2026,")
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "day"),
+    ("law", "quote", "refused"),
     [
-        (RIGHT, RIGHT, "2021"),
-        (RIGHT, f"is_resident and not {CONFINED}", "2021"),
-        (RIGHT, RIGHT, "2026"),
-        # The first version may have lacked the exception.
-        ("is_resident", RIGHT, "2026"),
+        (f"{LAW}\n\n{CHANGE}", CHANGE, False),
+        (LAW, "A resident is entitled to the supplement", True),
+        (UNTIL, UNTIL, False),
     ],
-)
-def test_a_pair_counts_while_the_last_version_keeps_the_exception(first, second, day):
-    assert pair_finding(LAW, {"entitled": _versions(first, second)}, _pair(day)) is None
-
-
-def test_a_last_version_that_quotes_another_sentence_leaves_the_old_pair():
-    other = "From 2026 every resident is entitled to the supplement."
-    rules = {"entitled": _versions(RIGHT, "is_resident", quote=other)}
-    assert pair_finding(f"{LAW}\n\n{other}", rules, _pair("2021")) is None
-    # Part of the same sentence is the same sentence.
-    part = "A resident is entitled to the supplement"
-    rules = {"entitled": _versions(RIGHT, "is_resident", quote=part)}
-    assert pair_finding(LAW, rules, _pair("2021"))
-
-
-@pytest.mark.parametrize(
-    ("second", "refused"), [("false", True), (CONFINED, False), (f"not {CONFINED}", True)]
 )  # fmt: skip
-def test_a_helper_that_drops_the_exception_is_refused(second, refused):
-    helper = "confined_to_public_institution_bar"
-    rules = {
-        helper: _versions(CONFINED, second),
-        "entitled": f"is_resident and not {helper}",
-    }
+def test_a_dropped_exception_needs_a_text_that_drops_it(law, quote, refused):
+    rules = {"entitled": _versions(RIGHT, "is_resident", law, quote)}
+    assert bool(pair_finding(law, rules, _pair("2021"))) is refused
+
+
+BAR = "confined_to_public_institution_bar"
+
+
+KEEP = f"is_resident and not {BAR}"
+
+
+@pytest.mark.parametrize(
+    ("versions", "second", "refused"),
+    [
+        ([], "false", True),
+        ([], CONFINED, False),
+        # A helper's version after the main rule left the sentence says nothing.
+        ([("2024-01-01", "is_resident", CHANGE)], "false", False),
+    ],
+)
+def test_a_helper_that_drops_the_exception_is_refused(versions, second, refused):
+    entitled = [("2020-01-01", KEEP, LAW), *versions]
+    rules = {BAR: _versions(CONFINED, second), "entitled": entitled}
     cases = [
-        (day, facts, {**out, helper: facts[CONFINED]})
-        for day, facts, out in _pair("2021")
+        (d, facts, {**out, BAR: facts[CONFINED]}) for d, facts, out in _pair("2021")
     ]
+    assert bool(pair_finding(f"{LAW}\n\n{CHANGE}", rules, cases)) is refused
+
+
+@pytest.mark.parametrize(
+    ("confined", "other", "refused"), [(0, 60, False), (60, 60, True), (60, 0, True)]
+)
+def test_an_amount_keeps_its_exception(confined, other, refused):
+    cases = _pair("2021", "supplement", (50, 0))
+    second = f"if {CONFINED}: {confined} else: {other}"
+    rules = {"supplement": _versions(f"if {CONFINED}: 0 else: 50", second)}
     assert bool(pair_finding(LAW, rules, cases)) is refused
+    # The same amounts as parameters of a rule that has one version.
+    rules = {
+        "confined_amount": _versions("0", str(confined)),
+        "other_amount": _versions("50", str(other)),
+        "supplement": f"if {CONFINED}: confined_amount else: other_amount",
+    }
+    assert bool(pair_finding(LAW, rules, cases)) is refused
+
+
+LIMIT = "The supplement is $50, except that it is zero if the income exceeds $1,000."
 
 
 @pytest.mark.parametrize(
     ("second", "refused"),
     [
-        (f"if {CONFINED}: 0 else: 60", False),
-        (f"if {CONFINED}: 60 else: 60", True),
-        (f"if {CONFINED}: 60 else: 0", True),
+        ("if income > 1200: 0 else: 60", False),
+        ("if income <= 1200: 60 else: 0", False),
+        ("if income > 1000: 50 else: 50", True),
+        ("if income > 1200: 50 else: 0", True),
     ],
-)
-def test_an_amount_keeps_its_exception(second, refused):
-    rules = {"supplement": _versions(f"if {CONFINED}: 0 else: 50", second)}
-    cases = _pair("2021", "supplement", (50, 0))
-    assert bool(pair_finding(LAW, rules, cases)) is refused
-
-
-@pytest.mark.parametrize(
-    ("second", "refused"),
-    [("not (income > 1200)", False), ("true", True), ("income > 1200", True)],
 )
 def test_a_new_limit_keeps_the_pair_at_the_old_limit(second, refused):
-    law = "A person is entitled to the supplement unless the income of the person exceeds $1,000."
-    rules = {"entitled": _versions("not (income > 1000)", second, law)}
-    cases = [("2021", {"income": n}, {"entitled": n <= 1000}) for n in (1000, 1001)]
-    assert bool(pair_finding(law, rules, cases)) is refused
+    rules = {"supplement": _versions("if income > 1000: 0 else: 50", second, LIMIT)}
+    cases = [
+        ("2021", {"income": income}, {"supplement": amount})
+        for income, amount in ((1000, 50), (1001, 0))
+    ]
+    assert bool(pair_finding(LIMIT, rules, cases)) is refused

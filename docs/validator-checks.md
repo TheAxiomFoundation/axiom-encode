@@ -1375,12 +1375,11 @@ condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
 **A pair of cases in an ended version.** For
-`complete-source-unit:tests/exception-pair-missing`, such a pair counts only while
-the last version of its rules that quotes the clause gives the same two cases the
-same kind of effect (`harness/pair_version.py`). So a rule can't drop an exception
-today and pass on an old pair. A formula that hasn't changed keeps its old pairs, and
-so does a limit of which only the number changed. Nothing is said of a version
-between the pair's and the last, or of a last version that quotes another sentence.
+`complete-source-unit:tests/exception-pair-missing`, such a pair counts only while the
+last version of its rule that quotes the clause still gives the two cases the same kind
+of effect (`harness/pair_version.py`). Helpers and parameters count too; a new limit is
+read at its old amount. Nothing is said of a version between, of a clause that names
+the year of the change, or of a new limit that is out of reach.
 
 ## The heading of a tax form
 

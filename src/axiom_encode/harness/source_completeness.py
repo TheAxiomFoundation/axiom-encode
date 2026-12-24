@@ -48512,7 +48512,12 @@ def _unwitnessed_exception_branches(
     )
     from .pair_version import drop_ended_pairs
 
-    ended: dict[SourceStructureBranch, str] = {}
+    still_shown = functools.partial(
+        drop_ended_pairs,
+        principal_rules=principal_rules,
+        formula_environment=formula_environment or {},
+        notes=list_feedback,
+    )
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -48528,14 +48533,7 @@ def _unwitnessed_exception_branches(
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
         )
-        witnesses = drop_ended_pairs(
-            witnesses,
-            branch,
-            principal_rules=principal_rules,
-            asserted_by_rule=asserted_by_rule,
-            formula_environment=formula_environment or {},
-            ended=ended,
-        )
+        witnesses = still_shown(witnesses, branch, asserted_by_rule)
         affected_outputs = _bare_definition_condition_outputs(
             branch,
             branches=bare_branches,
@@ -48629,14 +48627,7 @@ def _unwitnessed_exception_branches(
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
-            witnesses = drop_ended_pairs(
-                witnesses,
-                branch,
-                principal_rules=principal_rules,
-                asserted_by_rule=row_allocation.assertions,
-                formula_environment=formula_environment or {},
-                ended=ended,
-            )
+            witnesses = still_shown(witnesses, branch, row_allocation.assertions)
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
@@ -48701,11 +48692,6 @@ def _unwitnessed_exception_branches(
             list_feedback if list_feedback is not None else {},
         )
         missing = tuple(branch for branch in missing if branch not in proven)
-    if list_feedback is not None:
-        for branch in missing:
-            note = ended.get(replace(branch, required_principal_output=None))
-            if note:
-                list_feedback[branch] = list_feedback.get(branch, "") + note
     return missing
 
 
