@@ -179,6 +179,7 @@ def test_the_script_sends_only_the_fixed_queries(monkeypatch) -> None:
     for text in (
         facts_reader.OPEN_PULL_REQUESTS_QUERY,
         facts_reader.PULL_REQUEST_FILES_QUERY,
+        facts_reader.MANIFESTS_QUERY,
     ):
         assert text.startswith("query(") and "mutation" not in text
         assert script._query("unused", text, {"after": None}) == {"data": None}
@@ -476,10 +477,24 @@ def test_the_runs_are_read_before_the_open_pull_requests(
 def test_only_the_next_unit_to_land_is_signed(
     opened_dispatcher, live, page, text
 ) -> None:
-    outcome, seen, sent = run(live, query=lambda _text, _variables: page)
+    outcome, seen, sent = run(live, query=_answers(page, world._manifest()))
     assert sent == [] and FILES not in seen
     assert outcome.notes[0].startswith("a new signature must wait: ")
     assert text in outcome.notes[0]
+
+
+def test_a_signed_unit_that_cannot_land_stops_nothing(opened_dispatcher, live) -> None:
+    page = world._page(world._open(8, world.MANIFEST, draft=True))
+    stale = world._manifest(source_attestation=world.OLD_ATTESTATION)
+    _outcome, _seen, sent = run(live, query=_answers(page, stale))
+    assert len(sent) == 1
+
+
+def _answers(page: object, manifest: object) -> object:
+    """What GitHub answers: the open list, and the manifests by their query."""
+    return lambda text, _variables: (
+        world._blobs(manifest) if text == facts_reader.MANIFESTS_QUERY else page
+    )
 
 
 def test_a_landing_that_is_not_waited_for_reaches_the_gate(
@@ -495,7 +510,7 @@ def test_a_landing_that_is_not_waited_for_reaches_the_gate(
 
     monkeypatch.setattr(dispatcher.auto_promotion_admission, "decide", decide)
     page = world._page(world._open(7, world.PIN), world._open(8, world.MANIFEST))
-    run(live, query=lambda _text, _variables: page)
+    run(live, query=_answers(page, world._manifest()))
     assert asked["corpus_pin_pull_requests"] == (7,)
     assert asked["signed_pull_requests"] == (8,)
 

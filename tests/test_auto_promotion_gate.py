@@ -375,7 +375,7 @@ BAD_FACTS = [
     ({"corpus_pin_pull_requests": 0}, "changes of the corpus pin were not read"),
     ({"corpus_pin_pull_requests": (True,)}, "corpus pin were not read"),
     ({"corpus_pin_pull_requests": (0,)}, "corpus pin were not read"),
-    ({"signed_pull_requests": (8, 9)}, "too many files to tell: #8, #9"),
+    ({"signed_pull_requests": (8, 9)}, "may hold one: #8, #9"),
     ({"signed_pull_requests": range(1, 8)}, "signed units that have not landed were"),
     ({"signed_pull_requests": tuple(range(1, 8))}, "#5 and 2 more"),
     ({"signed_pull_requests": None}, "signed units that have not landed were not"),

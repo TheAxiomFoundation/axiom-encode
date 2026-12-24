@@ -56,6 +56,7 @@ def _query(token: str, text: str, variables: dict[str, object]) -> object:
     if text not in (
         auto_promotion_facts.OPEN_PULL_REQUESTS_QUERY,
         auto_promotion_facts.PULL_REQUEST_FILES_QUERY,
+        auto_promotion_facts.MANIFESTS_QUERY,
     ):
         raise ValueError("not a query of the facts reader")
     body = json.dumps({"query": text, "variables": variables}).encode("utf-8")

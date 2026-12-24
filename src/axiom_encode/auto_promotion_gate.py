@@ -157,8 +157,9 @@ class Facts:
     # Sign at landing time: a manifest binds the corpus release, so a new pin
     # makes every signature that has not landed stale. Numbers of the open
     # pull requests that are not a draft and change a corpus pin file, and of
-    # all open pull requests, drafts included, that change an encoding
-    # manifest (the signing lane opens its pull requests as drafts).
+    # all open pull requests, drafts included, that hold an encoding manifest
+    # which can land on the present pin (the signing lane opens its pull
+    # requests as drafts).
     corpus_pin_pull_requests: object
     signed_pull_requests: object
 
@@ -566,8 +567,8 @@ def landing_reasons(pin_changes: object, signed_units: object) -> list[str]:
         reasons.append("the signed units that have not landed were not read")
     elif signed:
         reasons.append(
-            "another signed unit has not landed, or a pull request has too many "
-            f"files to tell: {_named(signed)}"
+            "another signed unit has not landed, or a pull request may hold one: "
+            f"{_named(signed)}"
         )
     return reasons
 

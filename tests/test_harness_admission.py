@@ -11,6 +11,7 @@ import copy
 import hashlib
 import importlib.abc
 import importlib.util
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -514,7 +515,7 @@ def test_a_module_without_an_executable_rule_refuses(opened, api, tmp_path) -> N
         (replace(CONTEXT, prior_dispatches=False), "were not read"),
         (replace(CONTEXT, corpus_pin_pull_requests=(7,)), "to tell: #7"),
         (replace(CONTEXT, corpus_pin_pull_requests=None), "corpus pin were not read"),
-        (replace(CONTEXT, signed_pull_requests=(8,)), "to tell: #8"),
+        (replace(CONTEXT, signed_pull_requests=(8,)), "may hold one: #8"),
         (replace(CONTEXT, signed_pull_requests=None), "not landed were not read"),
     ],
 )
@@ -673,7 +674,7 @@ def test_the_preflight_token_branch_passes_the_harness_through(
     )
     assert payload == admit(api)
     assert world.headers() == {f"Bearer {owner_lane.TOKEN}"}
-    with pytest.raises(admission.AdmissionError, match="to tell: #8"):
+    with pytest.raises(admission.AdmissionError, match="may hold one: #8"):
         admission.verify_reviewed_pr(
             selector(),
             read_token=owner_lane.TOKEN,
@@ -866,13 +867,47 @@ def test_two_records_for_one_unit_are_no_record(opened, api, record) -> None:
 
 PIN = ".axiom/toolchain.toml"
 MANIFEST = ".axiom/encoding-manifests/us/statutes/7/2024/e.json"
+RELEASE = "us-rulespec-2026-12-23"
+OLD_RELEASE = "us-rulespec-2026-10-29"
+LEDGER = "1" * 64
+OLD_LEDGER = "2" * 64
+PIN_TEXT = (
+    "[toolchain]\n"
+    f'axiom_corpus_release = "{RELEASE}"\n'
+    f'axiom_corpus_release_content_sha256 = "{"3" * 64}"\n'
+    f'validation_waiver_set_sha256 = "{LEDGER}"\n'
+)
+
+
+def _manifest(**changes: object) -> dict:
+    """A signed manifest that binds the pin of ``main``; the live case."""
+    return {
+        "schema_version": "axiom-encode/applied-rulespec/v5",
+        "source_attestation": {
+            "corpus_release": RELEASE,
+            "corpus_release_content_sha256": "3" * 64,
+        },
+        "validation_waiver_set_sha256": LEDGER,
+    } | changes
+
+
+def _blob(value: object, truncated: object = False) -> dict:
+    text = value if type(value) is str else json.dumps(value)
+    return {"text": text, "isTruncated": truncated}
+
+
+def _blobs(*values: object, pin: object = PIN_TEXT) -> dict:
+    slots = [value if value is None else _blob(value) for value in values]
+    slots += slots[-1:] * (facts_reader.MANIFESTS_PER_REQUEST - len(slots))
+    named = {f"m{n}": slot for n, slot in enumerate(slots)}
+    return {"data": {"repository": {"pin": _blob(pin), **named}}}
 
 
 def _files(*paths: object, total: object = None, cursor: object = None) -> dict:
     return {
         "totalCount": len(paths) if total is None else total,
         "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
-        "nodes": [{"path": path} for path in paths],
+        "nodes": [{"path": path, "changeType": "ADDED"} for path in paths],
     }
 
 
@@ -887,15 +922,25 @@ def _open(
     return {
         "number": number,
         "isDraft": draft,
+        "isCrossRepository": False,
+        "baseRefName": "main",
+        "headRefName": f"branch-{number}",
+        "headRefOid": "c" * 40,
         "changedFiles": files["totalCount"] if changed == "as listed" else changed,
         "files": files,
     }
 
 
-def _page(*pulls: dict, total: object = None, cursor: object = None) -> dict:
+def _page(
+    *pulls: dict,
+    total: object = None,
+    cursor: object = None,
+    pin: object = PIN_TEXT,
+) -> dict:
     return {
         "data": {
             "repository": {
+                "pin": _blob(pin),
                 "pullRequests": {
                     "totalCount": len(pulls) if total is None else total,
                     "pageInfo": {
@@ -903,7 +948,7 @@ def _page(*pulls: dict, total: object = None, cursor: object = None) -> dict:
                         "endCursor": cursor,
                     },
                     "nodes": list(pulls),
-                }
+                },
             }
         }
     }
@@ -942,7 +987,8 @@ def test_a_ready_pin_change_and_every_signed_unit_are_named() -> None:
             _open(4, "us/statutes/7/2024/e.yaml", MANIFEST, draft=True),
             _open(5, MANIFEST),
             _open(6, "docs/.axiom/toolchain.toml", "x/.axiom/encoding-manifests/a"),
-        )
+        ),
+        _blobs(_manifest(), _manifest()),
     )
     assert state == facts_reader.LandingState((1, 3), (4, 5))
 
@@ -957,6 +1003,7 @@ def test_every_page_of_pull_requests_and_of_files_is_read() -> None:
                 "repository": {"pullRequest": {"files": _files(MANIFEST, total=101)}}
             }
         },
+        _blobs(_manifest()),
     )
     assert state == facts_reader.LandingState((8,), (7,))
     assert asked[1]["after"] == "p1"
@@ -1037,6 +1084,229 @@ def test_files_pushed_while_the_pages_are_read_are_unread() -> None:
         first, {"data": {"repository": {"pullRequest": {"files": grown}}}}
     )
     assert state == facts_reader.LandingState(None, None)
+
+
+def _state_of(*manifests: object, **changes: object) -> facts_reader.LandingState:
+    """One draft of the signing lane that holds ``manifests``."""
+    paths = [f"{MANIFEST[:-5]}/{n}.json" for n in range(len(manifests))]
+    pull = _open(4, *paths, draft=True) | changes
+    return _landing(_page(pull), _blobs(*manifests))[0]
+
+
+LIVE = facts_reader.LandingState((), (4,))
+STALE = facts_reader.LandingState((), ())
+OLD_ATTESTATION = {
+    "corpus_release": OLD_RELEASE,
+    "corpus_release_content_sha256": "4" * 64,
+}
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        _manifest(),
+        # No attestation (a migration signs such manifests): the ledger counts.
+        {k: v for k, v in _manifest().items() if k != "source_attestation"},
+        # Per-file bindings survive a change of the waiver set.
+        _manifest(
+            validation_waiver_bindings={}, validation_waiver_set_sha256=OLD_LEDGER
+        ),
+        {
+            k: v
+            for k, v in _manifest(validation_waiver_bindings={}).items()
+            if k != "validation_waiver_set_sha256"
+        },
+        # A prior manifest inside it that is stale says nothing about it.
+        _manifest(prior_manifest={"manifest": _manifest(schema_version="old")}),
+        # What cannot be judged can land as far as the reader knows.
+        _manifest(schema_version="axiom-encode/applied-rulespec/v9"),
+        _manifest(source_attestation=None, validation_waiver_set_sha256=None),
+        "not JSON",
+        "[]",
+        None,
+    ],
+)
+def test_a_live_signed_unit_that_has_not_landed_blocks(
+    opened, api, manifest: object
+) -> None:
+    state = _state_of(manifest)
+    assert state == LIVE
+    decision = gate.decide(read(api, signed_pull_requests=state.signed_pull_requests))
+    assert decision.dispatch is False and "#4" in decision.reasons[0]
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        _manifest(source_attestation=OLD_ATTESTATION),
+        _manifest(
+            source_attestation=OLD_ATTESTATION, validation_waiver_set_sha256=OLD_LEDGER
+        ),
+        _manifest(source_attestation=OLD_ATTESTATION | {"corpus_release": RELEASE}),
+        _manifest(
+            source_attestation=OLD_ATTESTATION
+            | {"corpus_release_content_sha256": "3" * 64}
+        ),
+        _manifest(validation_waiver_set_sha256=OLD_LEDGER),
+        _manifest(validation_waiver_bindings={}, source_attestation=OLD_ATTESTATION),
+        _manifest(schema_version="axiom-encode/applied-rulespec/v1"),
+    ],
+)
+def test_a_signed_unit_that_the_guard_refuses_on_this_pin_does_not_block(
+    opened, api, manifest: object
+) -> None:
+    state = _state_of(manifest)
+    assert state == STALE
+    assert (
+        gate.decide(read(api, signed_pull_requests=state.signed_pull_requests)).dispatch
+        is True
+    )
+
+
+def test_one_live_manifest_among_stale_ones_blocks() -> None:
+    stale = _manifest(validation_waiver_set_sha256=OLD_LEDGER)
+    assert _state_of(stale, stale, _manifest(), stale) == LIVE
+    assert _state_of(stale, stale, stale, stale) == STALE
+
+
+def test_one_request_keeps_the_pull_requests_apart() -> None:
+    stale = _manifest(validation_waiver_set_sha256=OLD_LEDGER)
+    pulls = _page(_open(1, MANIFEST), _open(2, MANIFEST), _open(3, MANIFEST))
+    assert _landing(pulls, _blobs(stale, _manifest(), stale))[0] == (
+        facts_reader.LandingState((), (2,))
+    )
+
+
+def test_a_deleted_manifest_is_no_signed_unit() -> None:
+    pull = _open(4, MANIFEST)
+    pull["files"]["nodes"][0]["changeType"] = "DELETED"
+    assert _landing(_page(pull))[0] == STALE
+
+
+@pytest.mark.parametrize("kind", ["MODIFIED", "RENAMED", "COPIED", "CHANGED"])
+def test_a_manifest_that_is_not_new_is_judged_too(kind: str) -> None:
+    pull = _open(4, MANIFEST)
+    pull["files"]["nodes"][0]["changeType"] = kind
+    assert _landing(_page(pull), _blobs(_manifest()))[0] == LIVE
+
+
+def test_a_file_beside_the_manifests_is_none() -> None:
+    """The guard takes JSON files only."""
+    beside = MANIFEST.replace(".json", ".md")
+    assert _landing(_page(_open(4, beside)))[0] == STALE
+
+
+@pytest.mark.parametrize("order", [(1, 2, 3), (3, 2, 1), (2, 3, 1)])
+def test_a_pull_request_on_top_of_a_moved_pin_counts(order: tuple) -> None:
+    """Its manifest binds the pin of the branch below, also through a chain."""
+    pulls = {
+        1: _open(1, PIN, draft=True),
+        2: _open(2, "us/a.yaml", draft=True) | {"baseRefName": "branch-1"},
+        3: _open(3, MANIFEST, draft=True) | {"baseRefName": "branch-2"},
+    }
+    state = _landing(_page(*(pulls[n] for n in order)))[0]
+    assert state == facts_reader.LandingState((), (3,))
+
+
+def test_a_pull_request_from_main_does_not_move_the_pin_of_main() -> None:
+    stale = _manifest(source_attestation=OLD_ATTESTATION)
+    pulls = _page(
+        _open(1, PIN, draft=True),
+        _open(2, "us/a.yaml") | {"headRefName": "main", "baseRefName": "branch-1"},
+        _open(3, PIN, draft=True) | {"headRefName": "main"},
+        _open(4, MANIFEST),
+    )
+    assert _landing(pulls, _blobs(stale))[0] == STALE
+
+
+@pytest.mark.parametrize("name", ["main", "branch-9"])
+def test_a_fork_that_moves_the_pin_counts_under_any_branch_name(name: str) -> None:
+    fork = {"headRefName": name, "isCrossRepository": True}
+    pulls = _page(_open(4, PIN, MANIFEST, draft=True) | fork)
+    assert _landing(pulls)[0] == LIVE
+    on_top = {**fork, "baseRefName": "branch-1"}
+    pulls = _page(_open(4, MANIFEST) | on_top, _open(1, PIN, draft=True))
+    assert _landing(pulls)[0] == LIVE
+
+
+def test_a_branch_of_a_fork_is_not_the_branch_of_that_name_here() -> None:
+    """A base is a branch of this repository."""
+    stale = _manifest(source_attestation=OLD_ATTESTATION)
+    pulls = _page(
+        _open(1, "us/a.yaml"),
+        _open(2, PIN, draft=True)
+        | {"headRefName": "branch-1", "isCrossRepository": True},
+        _open(4, MANIFEST) | {"baseRefName": "branch-1"},
+    )
+    assert _landing(pulls, _blobs(stale))[0] == STALE
+
+
+def test_a_pull_request_on_top_of_an_ordinary_branch_is_judged() -> None:
+    """The signing lane opens its pull requests into the candidate branch."""
+    stale = _manifest(source_attestation=OLD_ATTESTATION)
+    pulls = _page(
+        _open(1, "us/a.yaml"), _open(4, MANIFEST) | {"baseRefName": "branch-1"}
+    )
+    assert _landing(pulls, _blobs(stale))[0] == STALE
+    assert _landing(pulls, _blobs(_manifest()))[0] == LIVE
+
+
+def test_a_pull_request_that_moves_the_pin_counts_with_its_own_manifests() -> None:
+    """They bind the pin of the pull request, not the pin of ``main``."""
+    draft = _open(4, PIN, MANIFEST, draft=True)
+    assert _landing(_page(draft))[0] == LIVE
+    ready = _open(4, PIN, MANIFEST)
+    assert _landing(_page(ready))[0] == facts_reader.LandingState((4,), (4,))
+
+
+def test_manifests_are_read_in_full_requests_at_the_head_of_their_pull_request() -> (
+    None
+):
+    size = facts_reader.MANIFESTS_PER_REQUEST
+    paths = [f"{MANIFEST[:-5]}/{n}.json" for n in range(size)]
+    stale = _manifest(validation_waiver_set_sha256=OLD_LEDGER)
+    pulls = _page(_open(1, *paths), _open(2, MANIFEST))
+    state, asked = _landing(pulls, _blobs(*[stale] * size), _blobs(_manifest()))
+    assert state == facts_reader.LandingState((), (2,))
+    assert asked[1]["e0"] == f"{'c' * 40}:{paths[0]}"
+    assert asked[2]["e0"] == asked[2][f"e{size - 1}"] == f"{'c' * 40}:{MANIFEST}"
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        # Another pin in the second answer: ``main`` moved during the read.
+        (
+            _page(_open(4, MANIFEST)),
+            _blobs(_manifest(), pin=PIN_TEXT.replace(LEDGER, OLD_LEDGER)),
+        ),
+        (_page(_open(4, MANIFEST)), None),
+        (_page(_open(4, MANIFEST)), {"errors": [1], **_blobs(_manifest())}),
+        (_page(pin="not toml ["),),
+        (_page(pin="[toolchain]\n"),),
+        (_page(pin=PIN_TEXT.replace(LEDGER, "short")),),
+        (_page(pin=PIN_TEXT.replace(RELEASE, "")),),
+        (_page(_open(4) | {"headRefOid": None}),),
+        (_page(_open(4) | {"headRefName": None}),),
+        (_page(_open(4) | {"baseRefName": None}),),
+        (_page(_open(4) | {"isCrossRepository": None}),),
+    ],
+)
+def test_without_one_readable_pin_nothing_is_known(answers: tuple) -> None:
+    assert _landing(*answers)[0] == facts_reader.LandingState(None, None)
+
+
+def test_a_pin_file_that_github_cuts_short_is_unread() -> None:
+    page = _page()
+    page["data"]["repository"]["pin"]["isTruncated"] = True
+    assert _landing(page)[0] == facts_reader.LandingState(None, None)
+
+
+def test_a_manifest_that_github_cuts_short_blocks() -> None:
+    stale = json.dumps(_manifest(validation_waiver_set_sha256=OLD_LEDGER))
+    answer = _blobs(stale)
+    answer["data"]["repository"]["m0"]["isTruncated"] = True
+    assert _landing(_page(_open(4, MANIFEST)), answer)[0] == LIVE
 
 
 def test_a_query_that_fails_is_unread() -> None:
