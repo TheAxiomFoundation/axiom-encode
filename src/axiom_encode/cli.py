@@ -120,6 +120,7 @@ from axiom_encode.yaml_serialization import (
 )
 
 from . import applied_manifest_v6 as _manifest_v6
+from . import candidate_prevalidation as _candidate_prevalidation
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
@@ -3541,6 +3542,7 @@ def main():
         default=None,
         help="Optional protected workflow run identifier recorded in the manifest",
     )
+    _candidate_prevalidation.add_arguments(promote_reviewed_candidate_parser)
 
     bind_source_parser = subparsers.add_parser(
         "bind-source-verification",
@@ -5205,6 +5207,9 @@ def main():
 
         apply_reviewed_repair(args)
     elif args.command == "promote-reviewed-candidate":
+        if args.validate_only:
+            sys.exit(_candidate_prevalidation.cmd_validate_reviewed_candidate(args))
+        _candidate_prevalidation.refuse_validate_only_options(args)
         cmd_promote_reviewed_candidate(args)
     elif args.command == "bind-source-verification":
         sys.exit(cmd_bind_source_verification(args))
@@ -14079,6 +14084,24 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     print(f"promoted reviewed replacement {layouts[0]}")
 
 
+def _reviewed_candidate_refusal(
+    message: str, issues: Sequence[str] = (), *, unjudged: bool = False
+) -> RuntimeError:
+    """The promotion's error for a candidate that its validation refuses.
+
+    ``validation_issues`` keeps the issues with their check ids, so that
+    ``--validate-only`` can name them and can tell a refused candidate from a
+    validation that did not finish. ``validation_unjudged`` says that a
+    validator, the engine or the composer did not finish; its text is then
+    among the issues without a check id.
+    """
+
+    error = RuntimeError(message)
+    error.validation_issues = tuple(issues) or (message,)
+    error.validation_unjudged = unjudged is True
+    return error
+
+
 def _validate_reviewed_candidate_unit(
     *,
     repo_path: Path,
@@ -14225,7 +14248,11 @@ def _validate_reviewed_candidate_unit(
                 )
             )
             if not valid:
-                raise RuntimeError(failure + "; ".join(validation_issues))
+                raise _reviewed_candidate_refusal(
+                    failure + "; ".join(validation_issues),
+                    validation_issues,
+                    unjudged=getattr(result, _APPLY_OVERLAY_UNJUDGED_ATTR, False),
+                )
             reviewed_artifact_bytes = {
                 relative_output: generated_file.read_bytes(),
                 _rulespec_test_path(relative_output): (
@@ -14238,7 +14265,7 @@ def _validate_reviewed_candidate_unit(
                 if reviewed_artifact_bytes.get(path) != content.encode("utf-8")
             }
             if supplemental_files:
-                raise RuntimeError(
+                raise _reviewed_candidate_refusal(
                     "reviewed candidate validation produced supplemental changes"
                 )
             generated_after = {
@@ -14246,7 +14273,7 @@ def _validate_reviewed_candidate_unit(
                 companion_relative: generated_companion.read_bytes(),
             }
             if generated_after != before:
-                raise RuntimeError(
+                raise _reviewed_candidate_refusal(
                     "reviewed candidate validation changed RuleSpec bytes"
                 )
             snapshot = getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
@@ -69485,6 +69512,9 @@ def _stamp_matching_supplemental_source_attestations(
 
 
 _APPLY_VALIDATION_SNAPSHOT_ATTR = "_axiom_apply_validation_snapshot"
+# Set on a failed overlay validation in which a validator did not finish. It
+# changes no verdict; the reviewed-candidate refusal passes it on.
+_APPLY_OVERLAY_UNJUDGED_ATTR = "_axiom_apply_overlay_unjudged"
 _APPLY_VALIDATED_RETAINED_COMPANION_ATTR = "_axiom_apply_validated_retained_companion"
 
 
@@ -75145,6 +75175,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     overlay_content_root,
                 )
                 validator_name = getattr(validator_result, "validator_name", "ci")
+                if _validation_waiver_validator_crashed(validator_result):
+                    setattr(result, _APPLY_OVERLAY_UNJUDGED_ATTR, True)
                 for issue in _full_overlay_validator_issues(
                     validator_result,
                     relative_file=relative_file,

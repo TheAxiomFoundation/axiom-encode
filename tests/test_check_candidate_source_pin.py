@@ -329,7 +329,7 @@ def test_the_step_runs_before_any_approval_in_the_unprotected_job():
     assert "permissions" not in job
     assert "continue-on-error" not in job
     assert workflow["permissions"] == {"actions": "read", "contents": "read"}
-    assert workflow["jobs"]["encode"]["needs"] == "attempt_budget"
+    assert "attempt_budget" in workflow["jobs"]["encode"]["needs"]
     assert workflow["jobs"]["encode"]["environment"]
 
 

@@ -51,6 +51,9 @@ the first runs before the `production-signing` environment approval:
    compared with the resolver's attestation for the pinned corpus. Only this
    check proves that the pin is the right one for that corpus.
 
+A candidate with the right pin can still fail the promotion's validation; see
+"Validation before the approval" below.
+
 Checks 1 and 2 are a strict line read without a YAML parser and without the
 corpus. The rule is positive: every top-level line is a plain `name:` key or
 a list item and `module:` occurs once; every key directly under `module` is a
@@ -137,6 +140,48 @@ A wrong checkout, corpus path or citation ends with `status=error`, one
 `error=` line and exit status 2.
 
 A bound candidate has a new head, so its PR needs a new dispatch on that head.
+
+## Validation before the approval
+
+A promotion validates the candidate again with the current encoder, in
+complete-source mode. An encoder check that is newer than the candidate can
+then refuse a candidate that passed when it was encoded, and the refusal came
+only in the step "Apply prepared signature", after the approval and after the
+signing runtime was built (run 51489153685,
+`complete-source-unit:list/lead-in-unjoined`).
+
+The `candidate_validation` job now runs the same validation first. It runs only
+for a reviewed-candidate promotion (this lane or the static record lane), after
+`attempt_budget`, in no environment. The `encode` job needs its success. It runs the encoder commit that the
+`encode` job signs from, and this command:
+
+```sh
+axiom-encode promote-reviewed-candidate --validate-only \
+  --repo rulespec-us --rulespec-path <path> --citation <citation> \
+  --reviewed-rulespec-ref <candidate head> \
+  --axiom-rules-engine-path axiom-rules-engine --corpus-path axiom-corpus \
+  --corpus-release-public-key <key> --apply-public-key <key> \
+  --eval-public-key <key> [--batch-unit <citation> ...]
+```
+
+| Exit | Meaning | Next step |
+| --- | --- | --- |
+| 0 | the validator accepts every unit | the run asks for the approval |
+| 1 | the validator refuses a unit; the message names the check id | re-encode; no attempt is spent |
+| 2 | no verdict: wrong inputs or a failure of the tools | read the cause, correct it, dispatch again; no attempt is spent |
+
+It is a filter and not an admission. The command calls the validation function
+of the promotion, opens no signer, writes nothing and hands nothing to the
+`encode` job except the job result. The `encode` job runs all its own checks,
+this validation included, on its own checkouts. The command refuses to run in
+the signing runtime. A composition module is not judged here, because only the
+signing job builds axiom-compose; the job says so and lets the run go on.
+
+A re-run signs from the dispatched head only. When the first attempt selected an
+older versioned encoder commit, the job refuses a re-run: dispatch a new run.
+
+The job holds one credential, the read-only R2 corpus pair, in its one fetch
+step. The corpus commit must be on that repository's main before the step runs.
 
 ## Admission basis
 

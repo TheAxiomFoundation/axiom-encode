@@ -9,7 +9,12 @@ usage: axiom-encode promote-reviewed-candidate [-h] --repo REPO --rulespec-path 
                                                [--require-review-record FILE]
                                                --corpus-path CORPUS_PATH
                                                [--rulespec-dependency-root RULESPEC_DEPENDENCY_ROOT]
-                                               [--run-id RUN_ID]
+                                               [--run-id RUN_ID] [--validate-only]
+                                               [--batch-unit CITATION]
+                                               [--corpus-release-public-key CORPUS_RELEASE_PUBLIC_KEY]
+                                               [--corpus-release-retired-public-key CORPUS_RELEASE_RETIRED_PUBLIC_KEY]
+                                               [--apply-public-key APPLY_PUBLIC_KEY]
+                                               [--eval-public-key EVAL_PUBLIC_KEY]
 
 options:
   -h, --help            show this help message and exit
@@ -51,3 +56,17 @@ options:
                         Exact canonical rulespec-* checkout required by imports (repeatable; no
                         workspace or sibling discovery)
   --run-id RUN_ID       Optional protected workflow run identifier recorded in the manifest
+  --validate-only       Run only the validation that the promotion runs before it signs, with the
+                        public roots given below. Reads no admission, signs nothing, writes
+                        nothing. Exit 1: the validator refuses the candidate; exit 2: no verdict
+  --batch-unit CITATION
+                        With --validate-only, one unit of a multi-unit candidate; repeat it for
+                        every unit, --citation included
+  --corpus-release-public-key CORPUS_RELEASE_PUBLIC_KEY
+                        With --validate-only (required), the corpus release public root
+  --corpus-release-retired-public-key CORPUS_RELEASE_RETIRED_PUBLIC_KEY
+                        With --validate-only, a retired corpus release public root
+  --apply-public-key APPLY_PUBLIC_KEY
+                        With --validate-only, the apply-manifest public root
+  --eval-public-key EVAL_PUBLIC_KEY
+                        With --validate-only, the eval-evidence public root

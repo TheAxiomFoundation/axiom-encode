@@ -340,6 +340,26 @@ def test_admission_differential_production_fixtures(
         assert score.missing_authoritative_occurrences > 0
 
 
+@pytest.mark.parametrize("unfinished", [False, True])
+def test_a_failed_overlay_records_a_validator_that_did_not_finish(
+    context, monkeypatch, unfinished
+):
+    """``promote-reviewed-candidate --validate-only`` reads this mark."""
+
+    def cases(self, *_args, **_kwargs):
+        if unfinished:
+            self._note_engine_did_not_judge("test-case-timeout")
+        return ["Test case `x` execution failed"]
+
+    monkeypatch.setattr(ValidatorPipeline, "_run_rulespec_test_cases", cases)
+    result, options = context("The allowance is $40.")
+    ok, issues, _ = cli._validate_generated_encoding_in_policy_overlay_with_release(
+        result, **options
+    )
+    assert not ok and issues
+    assert getattr(result, cli._APPLY_OVERLAY_UNJUDGED_ATTR, False) is unfinished
+
+
 _DIFFERENTIAL_SENTENCES = (
     "The allowance is $40.",
     "The separate limit is $75.",

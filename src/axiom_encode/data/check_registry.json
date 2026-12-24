@@ -1022,6 +1022,18 @@
       "why": "The step reads the dispatch inputs before the model runs and refuses a request that it cannot bind to one exact transaction. Nothing was encoded, so the encoder output is not at fault."
     },
     {
+      "category": "infra:decide-whether-the-run-promotes-a-reviewed-candidate",
+      "cause": "infra",
+      "fix": "Dispatch again. If it fails again, check the source_bundle_json input.",
+      "gate": "workflow",
+      "id": "infra:decide-whether-the-run-promotes-a-reviewed-candidate",
+      "requires": "The expanded source bundle input is readable and equals its recorded sha256.",
+      "severity": "important",
+      "site": ".github/workflows/targeted-signed-reencode.yml:Decide whether the run promotes a reviewed candidate",
+      "title": "The run could not decide whether it promotes a reviewed candidate",
+      "why": "The encode job starts without a candidate validation only for a run that is no promotion, so an unknown answer stops the run."
+    },
+    {
       "category": "infra:download-authenticated-corpus-export-archive",
       "cause": "infra",
       "fix": "Retry; if the artifact expired, run the corpus export again and dispatch with the new run id.",

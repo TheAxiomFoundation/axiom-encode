@@ -72,6 +72,12 @@ def test_the_constants_bound_one_process_to_eighty_minutes():
     assert HOUR + admission._RESET_WAIT_MARGIN_SECONDS + 1 < 3900
 
 
+def _encode_job_text(workflow: str) -> str:
+    """The text of the encode job alone, up to the next job if there is one."""
+    after = workflow.split("\n  encode:\n", 1)[1]
+    return re.split(r"(?m)^  [a-z_]+:$", after, maxsplit=1)[0]
+
+
 def _workflow_text():
     root = Path(__file__).resolve().parents[1]
     return (root / ".github/workflows/targeted-signed-reencode.yml").read_text()
@@ -93,7 +99,7 @@ def test_one_signing_job_sleeps_at_most_140_of_its_360_minutes():
         patch.setattr(admission._reset_waits, "run_rereads", 3)
         assert admission._short_sleep_seconds() == admission._reset_waits.waited + 17.0
     workflow = _workflow_text()
-    encode = workflow.split("\n  encode:\n", 1)[1]
+    encode = _encode_job_text(workflow)
     (limit_minutes,) = re.findall(r"(?m)^    timeout-minutes: (\d+)$", encode)
     assert int(limit_minutes) == 360 and worst <= 360 * 60 - 6000
     # No step of the job has a limit of its own that a wait could cross.
@@ -104,7 +110,7 @@ def test_one_signing_job_sleeps_at_most_140_of_its_360_minutes():
 
 def test_the_job_has_exactly_the_five_reading_processes_of_the_bound():
     """Each process that reads the admission API in the signing job."""
-    encode = _workflow_text().split("\n  encode:\n", 1)[1]
+    encode = _encode_job_text(_workflow_text())
     readers = {
         "prepare_reviewed_pr_promotion.py prepare": 1,
         "read_promotion_review_records.py": 1,

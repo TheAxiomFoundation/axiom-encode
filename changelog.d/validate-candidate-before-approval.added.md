@@ -1,0 +1,1 @@
+Validate a reviewed promotion candidate with the current encoder before the production-signing approval, in an unprotected job that runs `promote-reviewed-candidate --validate-only`, so a candidate that a newer check refuses fails early, names the check and spends no attempt.

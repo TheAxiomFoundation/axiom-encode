@@ -16,6 +16,10 @@ neutral, including genuine historical successes without that evidence. Historica
 ambiguous failures still count. No attempt is deleted, and the existing lookback,
 lookup-error handling and limits are unchanged.
 
+A promotion that the `candidate_validation` job refuses is neutral as well: the
+job runs before the approval, and the encode job never starts
+(docs/reviewed-pr-promotion.md, "Validation before the approval").
+
 An authenticated replay of a failed legacy-primary plus direct-dependent
 transaction must resubmit the exact prior corpus-artifact transport input,
 including its boundary cases and export run IDs. The prior failure artifact must

@@ -274,6 +274,14 @@ _STEP_CHECKS: tuple[tuple[str, str, str, str, str], ...] = (
         "dispatch that text unchanged, or send a plain input under 65 KB.",
     ),
     (
+        "Decide whether the run promotes a reviewed candidate",
+        "The run could not decide whether it promotes a reviewed candidate",
+        "The expanded source bundle input is readable and equals its recorded sha256.",
+        "The encode job starts without a candidate validation only for a run "
+        "that is no promotion, so an unknown answer stops the run.",
+        "Dispatch again. If it fails again, check the source_bundle_json input.",
+    ),
+    (
         "Refuse a reviewed candidate without a source pin",
         "The reviewed candidate has no source pin",
         "For a reviewed-candidate promotion, the candidate primary at the "

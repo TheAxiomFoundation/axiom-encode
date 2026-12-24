@@ -34,7 +34,7 @@ def _index(steps: list[dict], name: str) -> int:
 
 def test_the_re_encode_budget_job_refuses_an_unversioned_head_first():
     workflow = yaml.safe_load((WORKFLOWS / "targeted-signed-reencode.yml").read_text())
-    assert workflow["jobs"]["encode"]["needs"] == "attempt_budget"
+    assert workflow["jobs"]["encode"]["needs"][0] == "attempt_budget"
     steps = workflow["jobs"]["attempt_budget"]["steps"]
     checkout = steps[_index(steps, "Checkout axiom-encode")]
     assert checkout["with"]["fetch-depth"] == 0
@@ -54,6 +54,9 @@ def test_the_re_encode_budget_job_refuses_an_unversioned_head_first():
     assert workflow["jobs"]["attempt_budget"]["outputs"] == {
         "head_only": "${{ steps.encoder_head.outputs.head_only }}",
         "encoder_commit": "${{ steps.encoder_head.outputs.encoder_commit }}",
+        "reviewed_candidate_promotion": (
+            "${{ steps.promotion_request.outputs.reviewed_candidate_promotion }}"
+        ),
     }
     assert "--head-only" in steps[refuse]["run"]
     assert "if" not in steps[refuse]
