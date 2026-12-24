@@ -12111,7 +12111,9 @@ def _evaluate_generated_artifact_with_repairs(
         if repair_log is not None:
             repair_log.extend(repairs)
         # Staging could not measure a module that did not parse before.
-        check_written_out_size(rulespec_file.read_text(), rulespec_file.name)
+        check_written_out_size(
+            rulespec_file.read_text(encoding="utf-8"), rulespec_file.name
+        )
 
 
 def _quoted_source_scalar_repairs(repairs: Sequence[str]) -> list[str]:
