@@ -272,6 +272,7 @@ from .start_date_evidence import (
     metadata_start_dates,
     offered_carried_starts,
     publisher_heading_in_records,
+    refused_revision_dates_text,
     start_date_evidence_from_metadata,
 )
 from .validator_pipeline import (
@@ -15719,6 +15720,13 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
+                refused_dates_note=(
+                    refused_revision_dates_text(
+                        start_date_evidence.refused_revision_dates
+                    )
+                    if start_date_evidence.refused_revision_dates
+                    else None
+                ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
                     or (
