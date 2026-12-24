@@ -10838,10 +10838,11 @@ def _analyze_rulespec_payload(
         deferred_paths=deferred_paths,
     )
     application_heading = None
-    if publisher_spans is not None:
+    if publisher_spans is not None or (corpus_citation_path or "").startswith("nz/"):
         rules_without_stray_numbers = _rules_without_stray_numbers(
             named_rules,
-            publisher_spans,
+            publisher_spans
+            or PublisherSpans(corpus_citation_path, source_text, (), ()),
             constants=artifact_numeric_bindings or (),
             extract_numeric_occurrences=extract_numeric_grounding_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -10854,7 +10855,8 @@ def _analyze_rulespec_payload(
             )
             for branch in formula_branches
         )
-        application_heading = publisher_spans.application_heading()
+        if publisher_spans is not None:
+            application_heading = publisher_spans.application_heading()
     control_branches = _source_control_branches(
         source_text,
         raw_source_text=raw_source_text,
@@ -37334,6 +37336,13 @@ _UNREAD_OPERATION = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# A placeholder (``_placehold_numbers``) between the verb and its "by" is no word, so
+# ``_UNREAD_OPERATION`` could miss "abated under section MK 2 and section MK 3 by".
+_REDUCTION_PAST_A_LABEL = re.compile(
+    r"\b(?:abat|adjust|diminish|discount|lower|rais|scal)(?:e[sd]?|s|ing)?\b"
+    r"[^.;]{0,200}#[^.;]{0,200}\bby\b",
+    re.IGNORECASE,
+)
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
@@ -37365,23 +37374,86 @@ def _numbers_divided_by(text: str) -> list[float] | None:
     return numbers
 
 
+def _nz_formula_labels(part: str, path: str) -> set[tuple[int, int]]:
+    spans = set(_nz_numeric_recall_discharge_spans(part, corpus_citation_path=path))
+    spans.difference_update(
+        m.span("year") for m in _NZ_RECALL_PROGRAMME_YEAR.finditer(part)
+    )
+    for name in _NZ_RECALL_INCOME_TEST.finditer(part):
+        if _NZ_RECALL_MEANS_AFTER.match(part, name.end()) or (
+            name.start() == 0
+            and path.endswith("/definition/income-test-" + name["ordinal"])
+            and _NZ_RECALL_INCOME_TEST_CLOSER.match(part, name.end())
+        ):
+            spans.add(name.span("ordinal"))
+    return spans
+
+
+def _nz_textual_labels(
+    branch: SourceStructureBranch, path: str
+) -> set[tuple[int, int]]:
+    """Translate only parts whose original physical offsets are still known."""
+    labels = set()
+    offset = 0
+    parts = [
+        item
+        for item in branch.computation_chapeaux
+        if not (branch.start <= item[0] and item[1] <= branch.end)
+    ]
+    for start, end, part in [*parts, (branch.start, branch.end, branch.text)]:
+        if len(part) == end - start:
+            labels.update(
+                (offset + a, offset + b) for a, b in _nz_formula_labels(part, path)
+            )
+        offset += len(part) + 1
+    return labels
+
+
+def _placehold_numbers(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """Put a placeholder where each label's number stood, at the same length.
+
+    An earlier reference reads on through spaces: without its 2, "section MK 2,
+    40 hours" would be a list of two sections, and the 40 would be lost.
+    """
+    for start, end in spans:
+        text = text[:start] + "#" * (end - start) + text[end:]
+    return text
+
+
+def _nz_mask_operands(
+    branch: SourceStructureBranch, labels: set[tuple[int, int]]
+) -> SourceStructureBranch:
+    masked = _placehold_numbers(branch.computation_text, labels)
+    cues = []
+    offset = 0
+    for start, end, cue in branch.computation_chapeaux:
+        if not (branch.start <= start and end <= branch.end):
+            cue = masked[offset : offset + len(cue)]
+            offset += len(cue) + 1
+        cues.append((start, end, cue))
+    return replace(branch, text=masked[offset:], computation_chapeaux=tuple(cues))
+
+
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
     *,
+    path: str = "",
     rule_name: str,
     formula: str,
     environment: dict[str, Any],
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
-    """Read a formula clause as printed, then without the publisher's marks.
+    """Read a formula clause as printed, then without its labels.
 
     The number of a subsection, and a number inside a reference to another
-    section, is no operand, so a formula need not use it. Each reading comes
+    section, is no operand, so a formula need not use it. Nor is the number in a
+    New Zealand defined name ("Income Test 4 means"). Each reading comes
     with the operations the formula must perform (``None``: those its text
     states). The clause as printed comes first, so a formula that satisfied it
     still does. The second reading exists only where a publisher's mark in the
-    clause holds a digit, and it is stricter in three ways, because the printed
-    label no longer stops a wrong formula by accident:
+    clause holds a digit, or where a New Zealand clause prints such a name or
+    reference (``_nz_textual_labels``), and it is stricter in three ways, because
+    the printed label no longer stops a wrong formula by accident:
 
     - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
       operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
@@ -37396,17 +37468,22 @@ def _formula_clause_readings(
 
     yield branch, operation_kinds
     marks = branch.publisher_spans
-    if marks is None or rule_name not in branch.rules_without_stray_numbers:
+    if rule_name not in branch.rules_without_stray_numbers:
         return
-    row = marks.body.strip()
     parts = ((branch.start, branch.end, branch.text), *branch.computation_chapeaux)
-    numbered_marks = [
-        (mark_start, mark_end)
-        for mark_start, mark_end in marks.ranges
-        if re.search(r"\d", row[mark_start:mark_end])
-        and any(start <= mark_start and mark_end <= end for start, end, _text in parts)
-    ]
-    if not numbered_marks:
+    numbered_marks = []
+    if marks:
+        row = marks.body.strip()
+        numbered_marks = [
+            (mark_start, mark_end)
+            for mark_start, mark_end in marks.ranges
+            if re.search(r"\d", row[mark_start:mark_end])
+            and any(
+                start <= mark_start and mark_end <= end for start, end, _text in parts
+            )
+        ]
+    labels = _nz_textual_labels(branch, path) if path.startswith("nz/") else set()
+    if not numbered_marks and not labels:
         return
 
     def unmarked(start: int, end: int, text: str) -> str:
@@ -37429,10 +37506,14 @@ def _formula_clause_readings(
             (start, end, unmarked(start, end, text)) for start, end, text in parts[1:]
         ),
     )
+    if labels:
+        reading = _nz_mask_operands(reading, labels)
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
         _UNREAD_OPERATION.search(text)
+        or _UNREAD_OPERATION.search(text.replace("#", " "))
+        or _REDUCTION_PAST_A_LABEL.search(text)
         or divisors is None
         or not all(
             _formula_has_numeric_divisor(formula, environment, divisor)
@@ -37460,6 +37541,13 @@ _WRITTEN_NUMBER = re.compile(
 _WRITTEN_DATE = re.compile(r"(?:\A|(?<=[\"']))\d{4}-\d\d-\d\d(?=[\"']|\Z)")
 
 
+# A number that opens a line, alone on it or before a capital, an opening
+# quotation mark or the next cell of a table.
+_LINE_OPENING_NUMBER = re.compile(
+    r"^[^\S\n]*\(?(\d+)[A-Z]*\)?[^\S\n]*(?=$|[A-ZĀĒĪŌŪ|\"“‘])", re.MULTILINE
+)
+
+
 def _rules_without_stray_numbers(
     rules: Mapping[str, Mapping[str, Any]],
     marks: PublisherSpans,
@@ -37470,7 +37558,7 @@ def _rules_without_stray_numbers(
 ) -> frozenset[str]:
     """The names of the rules that no stray number touches.
 
-    A number is stray when the row prints it only inside the publisher's marks,
+    A number is stray when the row prints it only in labels or citations,
     such as a subsection's number or the number of a cited section, and also
     when it is a 2 or a 3 that the row doesn't print. The validator's own number
     check lets both pass. A rule holds every number that any version of it
@@ -37486,14 +37574,22 @@ def _rules_without_stray_numbers(
     """
 
     row = marks.body.strip()
-    unmarked_row = _mask_numeric_spans(row, marks.ranges)
+    labels = _nz_formula_labels(row, marks.citation_path)
+    ranges = (*marks.ranges, *labels)
+    unmarked_row = _placehold_numbers(_mask_numeric_spans(row, marks.ranges), labels)
+    if not marks.ranges:
+        # The row says nothing about its labels, so a number that opens a line,
+        # alone or before a capital, is taken for a subsection's.
+        openers = [m.span(1) for m in _LINE_OPENING_NUMBER.finditer(unmarked_row)]
+        ranges = (*ranges, *openers)
+        unmarked_row = _placehold_numbers(unmarked_row, openers)
     printed = extract_numeric_occurrences(unmarked_row)
     worded = _source_named_multiplier(unmarked_row)
     stray = {
         value
         for value in {2.0, 3.0}.union(
             float(number)
-            for start, end in marks.ranges
+            for start, end in ranges
             for number in re.findall(r"\d+(?:\.\d+)?", row[start:end])
         )
         # Times 1 changes nothing, and `1 - share` and `max(0, x)` need no source.
@@ -37690,6 +37786,7 @@ def _formula_execution_is_source_branch_witness(
                 rule_name=str(rule.get("name") or "").strip(),
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
+                path=corpus_citation_path or "",
             )
         )
 
