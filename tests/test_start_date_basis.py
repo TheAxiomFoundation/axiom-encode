@@ -410,12 +410,14 @@ def test_manifest_entries_carry_rule_field_date_and_basis():
             "field": "versions[0].effective_from",
             "effective_from": "2026-08-01",
             "basis": "snapshot",
+            "kind": "snapshot",
         },
         {
             "rule": "allowance_applies_1",
             "field": "versions[0].effective_from",
             "effective_from": "2026-07-17",
             "basis": "snapshot",
+            "kind": "snapshot",
         },
     ]
 
@@ -448,6 +450,119 @@ def test_manifest_shape_refuses_a_malformed_start_basis(value):
 def test_manifest_shape_admits_each_basis():
     for basis in sde.START_BASES:
         assert sbm.shape_problems([dict(GOOD_ENTRY, basis=basis)]) == []
+
+
+# --------------------------------------------------------------------------
+# What kind of date a start rests on (#2782)
+# --------------------------------------------------------------------------
+
+
+def _kind(start: str, ev: StartDateEvidence, text: str = SILENT, **kwargs):
+    records = module_start_bases(module(start, **kwargs), text, evidence=ev)
+    entry = sde.start_basis_manifest_entries(records)[0]
+    assert sbm.shape_problems([entry]) == []
+    return entry["basis"], entry["kind"]
+
+
+UNLABELLED = "Applications of October 1, 2024 get the allowance."
+_LABELLED = """
+effective | Effective October 1, 2024, the limit is $50.
+effective | EFFECTIVE DATE: 10/01/2024 PAGE 3
+effective | Issue Date: 9/1/2024 Effective Date: 10/1/2024
+effective | The limit (effective October 2024) is $50.
+effective | (a) Effective on and after October 1, 2024, the limit is $50.
+effective | Section 5, eff. 10-1-24.
+effective | Page 5 Effective~10/1/2024
+effective | ISSUE DATE 10/2024. Effective Date: 10/2024
+version | ISSUE DATE 10/2024 The household receives the allowance.
+version | Revision Date: October 1, 2024
+version | Last revised 10/1/2024
+unclear | Beginning October 1, 2024, the limit is $50.
+unclear | Use Form 9 (Rev. 10/2024).
+unclear | The change is effective October 1, 2024.
+unclear | This is no longer effective October 1, 2024.
+unclear | This is not (yet) effective October 1, 2024.
+unclear | Prior Effective Date: 10/1/2024
+unclear | in-~effective 10/1/2024
+unclear | Effective through October 1, 2024
+unclear | Effective 7/1/2024 to 10/1/2024
+unclear | Effective Date~~10/1/2024
+unclear | Issue Date: Effective Date: 10/1/2024 11/1/2024
+unclear | Issue Date ! Effective Date~10/1/2024 ! 11/1/2024
+unclear | Issue Date~Effective Date~10/1/2024~11/1/2024
+"""
+
+
+@pytest.mark.parametrize("line", _LABELLED.strip().splitlines())
+def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
+    kind, _, text = line.partition(" | ")
+    text = text.replace("~", "\n").replace("!", "|")
+    assert _kind("2024-10-01", evidence(), text) == ("printed", kind)
+
+
+def test_a_hidden_mark_or_a_long_gap_gives_no_kind():
+    for text in (
+        "in\u00adeffective 10/1/2024",
+        "Effective:" + " " * 99_999 + "10/1/24",
+    ):
+        assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+
+
+@pytest.mark.parametrize(
+    ("field", "kind"),
+    [
+        ("effective_date", "effective"),
+        ("latest_register_effective_date", "effective"),
+        ("compiled_through_date", "version"),
+        # A "last revised" date, a printed effective date or a file date.
+        ("expression_date", "unclear"),
+    ],
+)
+def test_the_metadata_field_gives_the_kind(field, kind):
+    stated = {} if field == "expression_date" else {field: "2024-10-01"}
+    ev = evidence(
+        stated_metadata=metadata_start_dates(stated), expression_date=date(2024, 10, 1)
+    )
+    assert _kind("2024-10-01", ev) == ("metadata", kind)
+    assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", kind)
+
+
+def test_the_other_bases_have_one_kind():
+    headed = evidence(publisher_heading="Effective: October 1, 2024")
+    assert _kind("2024-10-01", headed) == ("heading", "effective")
+    assert _kind("2024-10-01", headed, UNLABELLED) == ("printed", "effective")
+    assert _kind("2026-07-01", revision_evidence()) == ("revision", "version")
+    assert _kind("2026-08-01", evidence()) == ("snapshot", "snapshot")
+
+
+def test_an_excerpt_shows_the_label_only_with_the_text_in_front():
+    whole, cut = "Amended, effective March 1, 2026.", "effective March 1, 2026."
+    assert _kind("2026-03-01", evidence(), excerpt=whole) == ("printed", "effective")
+    assert _kind("2026-03-01", evidence(), excerpt=cut) == ("printed", "unclear")
+
+
+def test_the_writer_never_leaves_out_the_kind():
+    (record,) = module_start_bases(module("2026-08-01"), SILENT, evidence=evidence())
+    for kind in (None, "effective"):
+        with pytest.raises(ValueError, match="has no kind of date"):
+            sde.start_basis_manifest_entries([dataclasses.replace(record, kind=kind)])
+
+
+def test_the_reader_still_reads_a_record_without_kinds():
+    second = dict(GOOD_ENTRY, rule="other", basis="printed")
+    assert sbm.shape_problems([GOOD_ENTRY, second]) == []
+    # One writer computes every entry: a kind on some of them is malformed.
+    (problem,) = sbm.shape_problems([GOOD_ENTRY, dict(second, kind="version")])
+    assert problem.startswith("start_basis[0] must have exactly the fields")
+
+
+def test_the_reader_ties_the_kind_to_the_basis():
+    for basis in sde.START_BASES:
+        for kind in ("effective", "version", "snapshot", "unclear", None, ["version"]):
+            problems = sbm.shape_problems([dict(GOOD_ENTRY, basis=basis, kind=kind)])
+            assert (problems == []) is (kind in sde.START_KINDS_OF_BASIS[basis])
+    # The date of a version is never read as a stated effective date.
+    assert "effective" not in sde.START_KINDS_OF_BASIS["revision"]
 
 
 def test_writer_is_off_by_default():
@@ -517,6 +632,10 @@ def test_verifier_refuses_a_malformed_start_basis(signed_promotion):
     verified, _root, _digest, issues = _verify(repo, promotion, expected)
     assert verified is None
     assert any("start_basis[0].basis" in str(issue) for issue in issues)
+    promotion[sbm.FIELD] = [dict(GOOD_ENTRY, kind="effective")]
+    verified, _root, _digest, issues = _verify(repo, promotion, expected)
+    assert verified is None
+    assert any("start_basis[0].kind" in str(issue) for issue in issues)
 
 
 def test_verifier_refuses_a_start_basis_on_a_model_manifest(signed_promotion):
@@ -1873,6 +1992,7 @@ def test_writer_computes_the_basis_of_each_start(tmp_path, monkeypatch):
             "field": "versions[0].effective_from",
             "effective_from": "2024-12-16",
             "basis": "metadata",
+            "kind": "unclear",
         }
     ]
     assert sbm.shape_problems(payload[sbm.FIELD]) == []

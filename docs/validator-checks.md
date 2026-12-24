@@ -617,14 +617,38 @@ date is never offered as a start, in any document class.
 
 The basis is also a signed record. A reviewed-candidate promotion manifest can
 carry `start_basis`, one entry per stated start (`rule`, `field`,
-`effective_from`, `basis`), computed by
+`effective_from`, `basis`, `kind`), computed by
 [`start_basis_manifest.py`](../src/axiom_encode/start_basis_manifest.py) from
 the validator's evidence. The module bytes do not carry it. The verifier
 admits the field and checks its shape (`manifest:start-basis/shape`: a real
 calendar date, a start field of the form `versions[N].effective_from`,
-`versions[N].from` or a rule-level `effective_from`/`from`, and no
-`(rule, field)` pair twice); the writer is off until the RuleSpec repositories
-pin an encoder whose verifier admits it.
+`versions[N].from` or a rule-level `effective_from`/`from`, a `kind` that the
+basis can have, and no `(rule, field)` pair twice); the writer is off until the
+RuleSpec repositories pin an encoder whose verifier admits it. The verifier
+still admits a record without any `kind`, from before the field existed (#2782).
+
+The basis says where the date stands. The `kind` says what the date is
+(`start_kind`). It decides nothing: the same starts pass and fail without it.
+
+- `effective`: a stated effective date. `Effective`, `Effective Date` or `eff.`
+  stands directly in front of the printed date, or the witnessed heading or a
+  field in `EFFECTIVE_DATE_FIELDS` states it.
+- `version`: the date of this version of the text, which does not show when the
+  rule began. `Issue Date`, `Revision Date`, `Last revised` or `Last updated`
+  stands directly in front of it, a field in `CURRENCY_DATE_FIELDS` states it
+  (also a current-through date), or the basis is `revision`.
+- `snapshot`: the basis is `snapshot`.
+- `unclear`: nothing above shows the kind. This is the kind of an
+  `expression_date` alone, because the corpus writes printed effective dates,
+  revision and publication dates and even file dates there, and has no typed
+  field that says which.
+
+A label counts only when it opens its clause. It does not count in a sentence
+(`the change is effective July 1, 2024` can be an example), behind another label
+without a date (`Issue Date: Effective Date: 8/1/2020 9/1/2020`), or at the start
+of an outside proof text, where the cut may have removed `no longer`. A date with
+both labels is `effective`. The label does not show that the date belongs to this
+rule: a labelled date of another document that the page names counts too.
 
 Migration and re-sign do not reach this rule. The retired-source-metadata
 migration measures each module with `static_ci_findings`, and the waiver audit

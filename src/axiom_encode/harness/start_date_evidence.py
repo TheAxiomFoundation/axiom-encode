@@ -93,6 +93,9 @@ Nothing else is support: not the ``0001-01-01`` scaffold, not a date that
 equals a start of a context or imported module, not a date derived from a
 printed one. Every unproven case is no basis. ``validate`` of an existing
 module (no attestation supplied) keeps the narrow manual-only rule above.
+
+The basis says where a start stands; its *kind* (:func:`start_kind`, #2782)
+says what the date is. A kind never decides whether a start is supported.
 """
 
 from __future__ import annotations
@@ -131,6 +134,24 @@ START_BASES = (
     START_BASIS_REVISION,
     START_BASIS_SNAPSHOT,
 )
+
+# What kind of date a start rests on (#2782). ``effective``: the source states
+# it as an effective date. ``version``: it dates this version of the text (its
+# issue or revision, or the day through which the compilation is current); it
+# does not show when the rule began. ``unclear``: nothing shows which one.
+START_KIND_EFFECTIVE = "effective"
+START_KIND_VERSION = "version"
+START_KIND_SNAPSHOT = "snapshot"
+START_KIND_UNCLEAR = "unclear"
+_STATED_DATE_KINDS = (START_KIND_EFFECTIVE, START_KIND_VERSION, START_KIND_UNCLEAR)
+#: The kinds that each basis can have.
+START_KINDS_OF_BASIS: Mapping[str, tuple[str, ...]] = {
+    START_BASIS_PRINTED: _STATED_DATE_KINDS,
+    START_BASIS_HEADING: (START_KIND_EFFECTIVE,),
+    START_BASIS_METADATA: _STATED_DATE_KINDS,
+    START_BASIS_REVISION: (START_KIND_VERSION,),
+    START_BASIS_SNAPSHOT: (START_KIND_SNAPSHOT,),
+}
 
 # Row metadata fields whose value is the date a publisher states for the text
 # itself. ``EFFECTIVE_DATE_FIELDS`` state an effective date;
@@ -1288,6 +1309,12 @@ def text_prints_date(text: str, value: date) -> bool:
     2026``, ``the end of March 2026``).
     """
 
+    return next(_printed_date_starts(text, value), None) is not None
+
+
+def _printed_date_starts(text: str, value: date) -> Iterator[int]:
+    """Where ``text`` prints ``value``, in the forms of :func:`text_prints_date`."""
+
     year, month, day = value.year, value.month, value.day
     name = _month_alternatives(month)
     ordinal = _ORDINAL
@@ -1303,23 +1330,70 @@ def text_prints_date(text: str, value: date) -> bool:
         # is no 21 February 2012.
         rf"(?<![\d/-])0?{day}{ordinal}{_DAY_OF}\s+{name},?\s+{year:04d}(?!\d)",
     ]
-    if any(re.search(pattern, text) for pattern in patterns):
-        return True
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            yield match.start()
     if day != 1:
-        return False
+        return
     numeric = rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])"
     named = rf"\b{name},?\s+{year:04d}(?!\d)"
-    if re.search(
-        rf"\b(?:issue|effective|revision)\s+date\s*:?\s*(?:{numeric}|{named})",
+    for match in re.finditer(
+        rf"\b(?:issue|effective|revision)\s+date\s*:?\s*(?P<date>{numeric}|{named})",
         text,
         re.IGNORECASE,
     ):
-        return True
-    return any(
-        _month_level_lead(text, match.start())
-        for pattern in (numeric, named)
-        for match in re.finditer(pattern, text)
-    )
+        yield match.start("date")
+    for pattern in (numeric, named):
+        for match in re.finditer(pattern, text):
+            if _month_level_lead(text, match.start()):
+                yield match.start()
+
+
+# The label directly in front of a printed date that says what kind of date it
+# is, on folded text: a blank line is a line break, any other white space is one
+# space. The label opens its clause, so "no longer effective July 1, 2024" and
+# "Prior Effective Date" give no kind. Nor does a sentence ("the change is
+# effective July 1, 2024" can be an example) or a bare "Revised", "Rev." or
+# "Issued", which can date a form that the text names.
+_DATE_KIND_LABEL = re.compile(
+    r"(?:^|\n|\d|(?<!\w)[-\u2010\u2011]|[.,:;()\[\]\u2013\u2014\u2022\"\u201c]) ?"
+    r"(?P<label>(?P<effective>(?:effective|eff\.)(?: dates?)? ?[:,]?"
+    r"(?: (?:is|on|on (?:and|or) after|as of|in|for|from|with|beginning|starting))?"
+    r"(?: the month of)?)"
+    r"|(?:(?:issue|revision) date|last (?:revised|updated)) ?:?(?: (?:is|on|in))?) ?\Z",
+    re.IGNORECASE,
+)
+# What takes the label from the date: another label without a date ("Issue Date:
+# Effective Date: 8/1/2020 9/1/2020": which date is which?) or a negation ("not
+# (yet) effective").
+_LABEL_NOT_OF_DATE = re.compile(
+    r"\b(?:dates?|effective|eff\.?|issued?|revised|revision|rev\.?|updated"
+    r"|not|never|longer)[^\w.;]*(?:\(\w+\)[^\w.;]*)?$",
+    re.IGNORECASE,
+)
+
+
+def _printed_date_kinds(text: str, value: date, *, excerpt: bool = False) -> set[str]:
+    """The kinds that the labels in ``text`` give the printed date ``value``.
+
+    At the start of an ``excerpt`` no clause opens: the cut may have removed
+    the word in front of the label ("no longer").
+    """
+
+    kinds: set[str] = set()
+    for start in _printed_date_starts(text, value):
+        before = text[max(0, start - _LABEL_WINDOW) : start]
+        if excerpt or start > _LABEL_WINDOW:
+            before = "x" + before
+        before = re.sub(
+            r"\s+", lambda run: "\n" if run[0].count("\n") > 1 else " ", before
+        )
+        found = _DATE_KIND_LABEL.search(before)
+        if found and not _LABEL_NOT_OF_DATE.search(before[: found.start("label")]):
+            kinds.add(
+                START_KIND_EFFECTIVE if found["effective"] else START_KIND_VERSION
+            )
+    return kinds
 
 
 _MONTH_NAMES = (
@@ -2929,9 +3003,46 @@ def start_basis(
     return None
 
 
+def start_kind(
+    evidence: StartDateEvidence,
+    start: date,
+    basis: str | None,
+    *,
+    source_text: str,
+    proof_texts: Sequence[str] = (),
+) -> str | None:
+    """What kind of date the ``basis`` of ``start`` is, computed by code (#2782).
+
+    ``effective`` and ``version`` need a positive form: a label directly in
+    front of the printed date, the witnessed heading, or a field of
+    :data:`EFFECTIVE_DATE_FIELDS` or :data:`CURRENCY_DATE_FIELDS`. Every other
+    printed or metadata date is ``unclear``, also an ``expression_date`` that
+    nothing else explains: the corpus writes effective, revision, publication
+    and even file dates there.
+    """
+
+    if basis is None:
+        return None
+    if len(START_KINDS_OF_BASIS[basis]) == 1:
+        return START_KINDS_OF_BASIS[basis][0]
+    kinds = _printed_date_kinds(source_text, start)
+    for text in proof_texts:
+        kinds |= _printed_date_kinds(text, start, excerpt=True)
+    if heading_effective_date(evidence.publisher_heading) == start:
+        kinds.add(START_KIND_EFFECTIVE)
+    for name, value in (evidence.stated_metadata or MetadataStartDates()).dates:
+        if value == start and name in EFFECTIVE_DATE_FIELDS:
+            kinds.add(START_KIND_EFFECTIVE)
+        elif value == start and name in CURRENCY_DATE_FIELDS:
+            kinds.add(START_KIND_VERSION)
+    return next(
+        (kind for kind in _STATED_DATE_KINDS if kind in kinds), START_KIND_UNCLEAR
+    )
+
+
 @dataclass(frozen=True)
 class StartBasisRecord:
-    """The basis of one stated start: where it stands, its date, its basis."""
+    """One stated start: where it stands, its date, its basis and its kind."""
 
     rule: str
     field: str
@@ -2939,6 +3050,7 @@ class StartBasisRecord:
     basis: str | None
     # The rule's position in ``rules``; not part of a manifest entry.
     rule_index: int = -1
+    kind: str | None = None
 
 
 def module_start_bases(
@@ -2963,30 +3075,29 @@ def module_start_bases(
     for stated in _stated_starts(start_payload):
         start = stated.start
         basis: str | None = None
+        kind: str | None = None
         if isinstance(start, date):
             proof_rule = (
                 proof_rules[stated.rule_index]
                 if stated.rule_index < len(proof_rules)
                 else None
             )
-            basis = start_basis(
-                evidence,
-                start,
-                source_text=source_text,
-                proof_texts=(
-                    start_date_proof_texts(
-                        proof_rule,
-                        citation_paths=evidence.unit_citation_paths,
-                        unit_text=source_text,
-                    )
-                    if isinstance(proof_rule, Mapping)
-                    else ()
-                ),
+            proof_texts = (
+                start_date_proof_texts(
+                    proof_rule,
+                    citation_paths=evidence.unit_citation_paths,
+                    unit_text=source_text,
+                )
+                if isinstance(proof_rule, Mapping)
+                else ()
             )
+            texts = {"source_text": source_text, "proof_texts": proof_texts}
+            basis = start_basis(evidence, start, **texts)
+            kind = start_kind(evidence, start, basis, **texts)
             start = start.isoformat()
         records.append(
             StartBasisRecord(
-                stated.rule_label, stated.field, start, basis, stated.rule_index
+                stated.rule_label, stated.field, start, basis, stated.rule_index, kind
             )
         )
     return tuple(records)
@@ -3174,12 +3285,18 @@ def start_basis_manifest_entries(
                 f"start `{record.effective_from}` of `{record.rule}` "
                 f"({record.field}) has no start basis"
             )
+        if record.kind not in START_KINDS_OF_BASIS[record.basis]:
+            raise ValueError(
+                f"start `{record.effective_from}` of `{record.rule}` "
+                f"({record.field}) has no kind of date"
+            )
         entries.append(
             {
                 "rule": record.rule,
                 "field": record.field,
                 "effective_from": record.effective_from,
                 "basis": str(record.basis),
+                "kind": str(record.kind),
             }
         )
     return entries
