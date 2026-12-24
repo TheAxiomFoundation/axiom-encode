@@ -188,6 +188,10 @@ again before the read, because the tool cannot open `us-ca/regulation`.
 - The modules with right neighbours were not read again, except for the base. So
   36% mixes two setups. A read of the whole sample under protocol 1 would give
   one number.
+- **Correction, later the same day: 35% (28% to 43%), 67 of 186.** Two third readers of
+  the first read were not new: they were resumed. New readers read their 13 cases again,
+  12 kept their result, and one fault became right. The tables above show the state
+  before this. With it the first read has 59 faults, 31% (24% to 38%).
 
 ## Blind content read
 
