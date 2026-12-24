@@ -757,3 +757,10 @@ def test_the_detector_sees_no_date_outside_the_places():
         for start, end in places:
             rest = rest[:start] + "#" * (end - start) + rest[end:]
         assert not sde.text_prints_any_date(rest), text
+
+
+def test_the_verb_may_is_not_the_month():
+    """A State that may pay agrees with no start in May; the month does."""
+    assert not list(sde._date_parts("a State may pay beginning in any month"))
+    for printed in ("effective in May", "May 1", "may 1, 2008", "MAY 2008"):
+        assert any(month == 5 for _year, month, _day in sde._date_parts(printed))

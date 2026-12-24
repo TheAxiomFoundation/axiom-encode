@@ -1118,6 +1118,8 @@ def _date_parts(printed: str) -> Iterator[tuple[int | None, int | None, int | No
             if name is not None and not name.isdigit():
                 if re.fullmatch(rf"(?:{_MONTH_WORD}|may)", name, re.IGNORECASE) is None:
                     continue
+                if name == "may" and not any(map(parts.get, "dyw")):
+                    continue  # The verb: "the State may pay".
                 month = _MONTH_NUMBERS[name[:3].lower()]
             else:
                 month = int(name) if name is not None else None

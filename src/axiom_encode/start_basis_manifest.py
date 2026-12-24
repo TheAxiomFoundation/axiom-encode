@@ -129,9 +129,9 @@ def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
             problems.append(f"{where}.effective_from must be a YYYY-MM-DD date")
         if entry["basis"] not in admitted:
             problems.append(f"{where}.basis must be one of {list(admitted)}")
-        elif entry["basis"] == START_BASIS_CARRIED and start in {
+        elif entry["basis"] == START_BASIS_CARRIED and start in [
             item.isoformat() for item in NEVER_CARRIED_STARTS
-        }:
+        ]:  # A list: a malformed start can be unhashable.
             problems.append(f"{where}: the start {start} is never `carried`")
     return problems
 
