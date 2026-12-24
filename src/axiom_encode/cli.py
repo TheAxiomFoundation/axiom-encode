@@ -123,6 +123,7 @@ from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
+from . import start_basis_manifest as _start_basis_manifest
 from . import validation_waiver_hold_restate as _hold_restate
 from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
@@ -12644,6 +12645,14 @@ def cmd_promote_reviewed_candidate(args):
                         "source_attestation": unit["source_attestation"],
                         "validation_execution": validation_execution,
                     }
+                    _add_promotion_start_basis(
+                        payload,
+                        citation=unit["citation"],
+                        rulespec_bytes=before[unit["rulespec_relative"]],
+                        normalized_source=unit["normalized_source"],
+                        source_attestation=unit["source_attestation"],
+                        local_corpus_release=local_corpus_release,
+                    )
                     validated_policy = validation_execution.get("policy_pre_apply")
                     validated_waiver_set_sha256 = (
                         validated_policy.get("validation_waiver_set_sha256")
@@ -13902,6 +13911,14 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     "source_attestation": source_attestation,
                     "validation_execution": validation_execution,
                 }
+                _add_promotion_start_basis(
+                    payload,
+                    citation=selector.citation,
+                    rulespec_bytes=new[primary],
+                    normalized_source=normalized_source,
+                    source_attestation=source_attestation,
+                    local_corpus_release=local_corpus_release,
+                )
                 validated_policy = validation_execution.get("policy_pre_apply")
                 validated_waiver_set_sha256 = (
                     validated_policy.get("validation_waiver_set_sha256")
@@ -14203,6 +14220,43 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             "reviewed replacement changed paths other than its owner manifests"
         )
     print(f"promoted reviewed replacement {layouts[0]}")
+
+
+def _add_promotion_start_basis(
+    payload: dict[str, object],
+    *,
+    citation: str,
+    rulespec_bytes: bytes,
+    normalized_source: str,
+    source_attestation: Mapping[str, object],
+    local_corpus_release: LocalCorpusRelease,
+) -> None:
+    """Add the code-computed ``start_basis`` while its writer is on (#2212).
+
+    Off (the default) the payload is unchanged. On, a start without a basis
+    stops the promotion before any signature (``ValueError``).
+    """
+
+    if not _start_basis_manifest.writer_enabled():
+        return
+    # The requested path, as the validator reads it: a sliced unit's row is
+    # then read at the attested resolved path (`candidate_start_date_evidence`).
+    corpus_citation_path = str(
+        source_attestation.get("requested_corpus_citation_path") or ""
+    )
+    amendment_context = bool(
+        resolve_corpus_source_unit(citation, local_corpus_release).amendment_documents
+    )
+    entries = _start_basis_manifest.promotion_start_basis(
+        corpus_citation_path=corpus_citation_path,
+        rulespec_content=rulespec_bytes.decode("utf-8"),
+        source_text=normalized_source,
+        source_attestation=source_attestation,
+        local_corpus_release=local_corpus_release,
+        amendment_context=amendment_context,
+    )
+    if entries is not None:
+        payload[_start_basis_manifest.FIELD] = entries
 
 
 def _validate_reviewed_candidate_unit(
@@ -37588,6 +37642,23 @@ def _applied_manifest_exact_schema_issues(
             )
             for problem in _replacement_review_shape_problems(payload)
         )
+    if (
+        contract == "reviewed candidate promotion"
+        and not v6
+        and _start_basis_manifest.FIELD in payload
+    ):
+        # The code-computed start basis (#2212): the same contract plus the
+        # one optional field. The reader admits it; the writer is off.
+        variants = tuple(fields | {_start_basis_manifest.FIELD} for fields in variants)
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {problem}",
+                check=_start_basis_manifest.CHECK_START_BASIS_SHAPE,
+            )
+            for problem in _start_basis_manifest.shape_problems(
+                payload[_start_basis_manifest.FIELD]
+            )
+        )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:
         if VALIDATION_WAIVER_BINDINGS_FIELD in payload and contract in {
@@ -53389,9 +53460,10 @@ def _embedded_scalar_parameter_rule(
     source_atom: dict[str, Any],
     corpus_citation_path: str | None = None,
 ) -> dict[str, Any]:
-    effective_from = (
-        _normalized_rulespec_date(source_version.get("effective_from")) or "0001-01-01"
-    )
+    # The extracted parameter starts where its source version starts, under
+    # either start key; the scaffold only when the source states no start
+    # (the start-basis rule then refuses it).
+    effective_from = _stated_rulespec_start(source_version) or "0001-01-01"
     parameter_version: dict[str, Any] = {
         "effective_from": effective_from,
         "formula": literal,
@@ -53412,6 +53484,20 @@ def _embedded_scalar_parameter_rule(
     if unit is not None:
         parameter_rule["unit"] = unit
     return parameter_rule
+
+
+def _stated_rulespec_start(container: Mapping[str, Any]) -> str | None:
+    """The start that a version (or a rule's implicit version) states.
+
+    ``from`` is the engine's alias of ``effective_from``. A container with
+    both keys, or with neither, states no start this function can copy.
+    """
+
+    if "effective_from" in container and "from" in container:
+        return None
+    return _normalized_rulespec_date(
+        container.get("effective_from", container.get("from"))
+    )
 
 
 def _normalized_rulespec_date(value: Any) -> str | None:
@@ -55719,15 +55805,24 @@ def _negated_sum_where_predicate_rule(
 
 
 def _first_effective_from(rule: dict[str, Any]) -> str:
+    """The first start ``rule`` states, for a helper rule built from it.
+
+    Explicit versions are read in order; a rule with no versions is its own
+    implicit version. Either start key counts (``from`` is the engine's
+    alias). The scaffold only when the rule states no start: the start-basis
+    rule then refuses it.
+    """
+
     versions = rule.get("versions")
-    if isinstance(versions, list):
+    if isinstance(versions, list) and versions:
         for version in versions:
             if not isinstance(version, dict):
                 continue
-            effective_from = version.get("effective_from")
-            if isinstance(effective_from, str) and effective_from.strip():
-                return effective_from.strip()
-    return "0001-01-01"
+            start = _stated_rulespec_start(version)
+            if start is not None:
+                return start
+        return "0001-01-01"
+    return _stated_rulespec_start(rule) or "0001-01-01"
 
 
 def _source_atom_for_negated_sum_where_predicate(
@@ -74148,6 +74243,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
     engine_record_is_evidence: bool = True,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
 
@@ -74175,6 +74271,11 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         capture_companion_actuals=capture_companion_actuals,
         engine_record_is_evidence=engine_record_is_evidence,
         record_apply_snapshot=True,
+        **(
+            {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+            if repair_predecessor_rulespec is not None
+            else {}
+        ),
     )
 
 
@@ -74307,6 +74408,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
     engine_record_is_evidence: bool = True,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate generated artifacts in a temporary policy-repo overlay.
 
@@ -74320,6 +74422,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
 
     ``record_apply_snapshot`` records the signed apply transaction's
     validation snapshot on success. Only the apply entry point sets it.
+
+    ``repair_predecessor_rulespec`` is the signed predecessor module of a
+    reviewed repair; only ``apply-reviewed-repair`` passes it, and only the
+    target's validation reads it (its byte-equal starts are carried).
     """
     amendment_documents = copy.deepcopy(tuple(amendment_documents))
     setattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
@@ -74720,6 +74826,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
+            **(
+                {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+                if repair_predecessor_rulespec is not None
+                else {}
+            ),
             existing_target_oracle_contract=existing_target_oracle_contract,
             capture_companion_actuals_for=(
                 overlay_target if capture_companion_actuals else None
@@ -75427,6 +75538,7 @@ def _run_generated_encoding_overlay_validation(
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
     engine_record_is_evidence: bool = True,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -75453,6 +75565,11 @@ def _run_generated_encoding_overlay_validation(
         **({"validation_observer": validation_observer} if validation_observer else {}),
         **({"capture_companion_actuals": True} if capture_companion_actuals else {}),
         **({} if engine_record_is_evidence else {"engine_record_is_evidence": False}),
+        **(
+            {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+            if repair_predecessor_rulespec is not None
+            else {}
+        ),
     )
 
 

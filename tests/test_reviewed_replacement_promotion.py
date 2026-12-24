@@ -179,6 +179,7 @@ class Writer:
         self.wrapper = False
         self.signed = 0
         self.validated: list[object] = []
+        self.validation_kwargs: list[dict] = []
         self.fail_post_install = False
         self.args = SimpleNamespace(
             repo=self.repo,
@@ -436,6 +437,7 @@ class Writer:
     @hides_environment
     def _validate(self, result, **_kwargs):
         self.validated.append(vars(result).get(cli._REVIEWED_REPLACEMENT_BASELINE_ATTR))
+        self.validation_kwargs.append(_kwargs)
         setattr(
             result,
             cli._APPLY_VALIDATION_SNAPSHOT_ATTR,
@@ -722,6 +724,11 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, to
     assert run.status() == expected
     # The dependents baseline is the base tree's jurisdiction, not the checkout.
     assert len(run.validated) == 1
+    # A reviewed replacement is a new encode: no start is carried from the
+    # replaced module, so its validation gets no repair predecessor.
+    assert all(
+        "repair_predecessor_rulespec" not in kwargs for kwargs in run.validation_kwargs
+    )
     baseline = run.validated[0]
     assert baseline.name == "us" and baseline.parent.name == "rulespec-us"
     assert baseline.parent != run.repo

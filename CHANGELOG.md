@@ -1,3 +1,7 @@
+## 0.2.2529
+
+- Speed up whole-tree replacement validation: owner index and affected-test selection (inactive) (#2753)
+
 ## 0.2.2528
 
 - Require the trusted review status in the reviewed replacement lane (inactive) (#2750)

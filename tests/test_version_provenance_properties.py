@@ -632,10 +632,15 @@ def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
             f"Bump encoder version to {written}",
         )
         assert version_provenance._numeric(written) > max(numeric)
+        assert version_provenance.versions_at(repo, "HEAD") == dict.fromkeys(
+            ("pyproject", "package", "lock"), written
+        )
+        committed = _git(repo, "rev-parse", "HEAD")
         verdicts = _verdicts(repo, root / "home")
         note(f"after the bump: {verdicts!r}")
-        assert {verdict.refuses for verdict in verdicts.values()} == {False}, verdicts
-        assert len(set(verdicts.values())) == 1, verdicts
+        assert verdicts == dict.fromkeys(
+            ("version_provenance", "guard", "provisioner"), _Verdict(False, committed)
+        )
 
 
 @settings(max_examples=8, **_HISTORY_SETTINGS)

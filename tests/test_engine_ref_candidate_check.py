@@ -186,7 +186,7 @@ def make_world(tmp_path, bodies, name="consumer.yaml"):
                     "version": RELEASE,
                     "source_path": f"sources/ca/policy/{RELEASE}/fixture-source.txt",
                     "source_as_of": "2031-01-01",
-                    "expression_date": "2025-01-01",
+                    "expression_date": "2031-01-01",
                 }
             )
             + "\n"
@@ -337,9 +337,10 @@ def test_a_named_engine_passes_nothing_that_is_refused_without_one(
     world.candidate.write_text(consumer(**module))
     world.candidate.with_name("consumer.test.yaml").write_text(companion(**outputs))
     issues, reason = refused_alike(world, real_engine, engine_commit, capsys)
-    # The cases run and give the expected amounts; this finding stays.
-    assert any(FORMULA_CHECK in issue for issue in issues)
-    assert not any("Test case" in issue for issue in issues), issues
+    # The cases run and give the expected amounts; only this check refuses.
+    if shape == "limit reached":
+        issues = [text for text in issues if "Embedded scalar literal" not in text]
+    assert issues and all(FORMULA_CHECK in issue for issue in issues), issues
     assert reason == READABLE
 
 
@@ -732,6 +733,7 @@ def test_a_promotion_with_a_named_engine_gives_the_verdict_without_one(
 
     recorded = []
 
+    @hides_environment
     def record(result, **options):
         # Signing provenance needs a clean official encoder checkout.
         recorded.append(options["axiom_rules_engine_ref"])
@@ -1076,6 +1078,7 @@ def test_a_pipeline_that_accepts_no_record_makes_none(tmp_path, monkeypatch):
     pipe.engine_record_is_evidence = False
     given = []
 
+    @hides_environment
     def run(rules_file, **options):
         given.append((rules_file, options))
         return SimpleNamespace(details={})
