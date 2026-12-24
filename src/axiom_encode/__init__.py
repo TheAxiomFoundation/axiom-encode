@@ -1,4 +1,4 @@
-__version__ = "0.2.2519"
+__version__ = "0.2.2523"
 # Axiom Encode - AI-assisted RuleSpec encoding
 # Self-contained encoding infrastructure -- no external plugin dependencies.
 
