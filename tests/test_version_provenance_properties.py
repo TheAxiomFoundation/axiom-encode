@@ -249,6 +249,7 @@ class _Commit:
     parents: tuple[int, ...]
     tree: _Tree
     date: int
+    landing: bool = False  # GitHub's merge of the bump App's pull request
 
 
 def _data(content: bytes) -> bytes:
@@ -316,6 +317,9 @@ class _History:
             self.changes += 1
             merged = replace(merged, encoder=self.changes)
         self.main.append(self._commit((self.main[-1], side), merged, self.clock))
+        if extra != "person":  # "person": a private merge of the bump's commit
+            mark = self.main[-1]
+            self.commits[mark] = replace(self.commits[mark], landing=True)
 
     def apply(self, operation: tuple) -> None:
         if operation[0] == "last_fetch":
@@ -361,7 +365,11 @@ class _History:
         out = bytearray()
         for commit in self.commits.values():
             out += f"commit refs/heads/main\nmark :{commit.mark}\n".encode()
-            out += f"committer T <t@example.com> {commit.date} +0000\n".encode()
+            person = b"T <t@example.com>"
+            author = version_provenance._BUMP_MERGE_AUTHOR if commit.landing else person
+            github = version_provenance._GITHUB_COMMITTER if commit.landing else person
+            for field, identity in ((b"author", author), (b"committer", github)):
+                out += b"%s %s %d +0000\n" % (field, identity, commit.date)
             out += _data(f"commit {commit.mark}".encode())
             if commit.parents:
                 out += f"from :{commit.parents[0]}\n".encode()
@@ -434,7 +442,7 @@ _MERGES = st.tuples(
 _LATE_BUMPS = st.tuples(
     st.just("late_bump"),
     st.lists(_EDITS, max_size=2),  # what lands between the bump's base and its merge
-    st.sampled_from(["", "", "commit", "merge", "plain"]),
+    st.sampled_from(["", "", "commit", "merge", "plain", "person"]),
 )
 _OPERATIONS = st.lists(
     st.one_of(_EDITS, _MERGES, _LATE_BUMPS, st.just(("last_fetch",))),
@@ -447,6 +455,7 @@ _LATE_BUMP_THEN_A_CHANGE = [*_LATE_BUMP, ("docs",), ("encoder",)]
 _LATE_BUMPS_THAT_ARE_NONE = [
     ("late_bump", [("encoder",)], "commit"),
     ("late_bump", [("encoder",)], "merge"),
+    ("late_bump", [("encoder",)], "person"),
     ("last_fetch",),
     ("late_bump", [("encoder",)], ""),
 ]

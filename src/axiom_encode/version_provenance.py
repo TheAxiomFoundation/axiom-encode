@@ -540,11 +540,13 @@ def counted_from(
     holds that pull request. Changes after the merge need a new bump, as before.
 
     Only ``ref``'s first-parent arrival at ``version`` can count, only when
-    that merge is on the first-parent line of ``PUBLISHED_MAIN``, and only when
+    that merge is on the first-parent line of ``PUBLISHED_MAIN``, GitHub made it
+    for the bump App's pull request (``_is_the_apps_landing``), and
     ``_bump_landing_refusal`` finds nothing. Any other merge, such as one of a
     pull request with a hand bump, counts from ``bump`` as before. So does a
     merge of the bump's commit into a private branch, whose own changes no
-    published version names, and every merge in a repository without that ref.
+    published version names: a person's merge has neither identity, also when
+    the origin is a private clone or a fork.
     The ``--apply`` guard calls this function; the provisioner keeps its own
     copy.
     """
@@ -556,6 +558,8 @@ def counted_from(
     if _parents(repo, arrival, environment)[1:] != [bump]:
         return bump
     if not _is_published(repo, arrival, environment):
+        return bump
+    if not _is_the_apps_landing(repo, arrival, environment):
         return bump
     if _bump_landing_refusal(repo, arrival, environment) is not None:
         return bump
@@ -582,6 +586,36 @@ def _is_published(
         return False
     line = _git(repo, "rev-list", "--first-parent", *published, environment=environment)
     return commit in line.split()
+
+
+# The identities on the merge of a bump pull request: the merge queue names the
+# pull request's author as the author, and GitHub commits it.
+_BUMP_MERGE_AUTHOR = (
+    b"axiom-encoder-version-bump[bot] "
+    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>"
+)
+_GITHUB_COMMITTER = b"GitHub <noreply@github.com>"
+
+
+def _is_the_apps_landing(
+    repo: Path, commit: str, environment: dict[str, str] | None = None
+) -> bool:
+    """Whether GitHub made this commit for the bump App's pull request.
+
+    Read from the commit's header. It guards against a private branch that
+    merges the bump by accident, not against a person who forges a commit: who
+    writes these identities by hand can also edit this check.
+    """
+    header = _object_bytes(repo, "commit", commit, environment).split(b"\n\n", 1)[0]
+    identities = {}
+    for line in header.split(b"\n"):
+        field, _, value = line.partition(b" ")
+        if field in (b"author", b"committer"):
+            identities[field] = value.rsplit(b" ", 2)[0]
+    return identities == {
+        b"author": _BUMP_MERGE_AUTHOR,
+        b"committer": _GITHUB_COMMITTER,
+    }
 
 
 def main_history_changes(
@@ -804,11 +838,11 @@ def _raw_diff(
     return entries
 
 
-def _blob_bytes(
-    repo: Path, oid: str, environment: dict[str, str] | None = None
+def _object_bytes(
+    repo: Path, kind: str, oid: str, environment: dict[str, str] | None = None
 ) -> bytes:
     return subprocess.run(
-        [_git_binary(), "-C", str(repo), "cat-file", "blob", oid],
+        [_git_binary(), "-C", str(repo), "cat-file", kind, oid],
         capture_output=True,
         check=True,
         env=environment if environment is not None else _git_environment(),
@@ -869,14 +903,16 @@ def _bump_landing_refusal(
     blobs = {entry[5]: (entry[2], entry[3]) for entry in bumped}
     declared = _first(
         _PYPROJECT_VERSION,
-        _blob_bytes(repo, blobs["pyproject.toml"][1], environment).decode(
+        _object_bytes(repo, "blob", blobs["pyproject.toml"][1], environment).decode(
             "utf-8", "replace"
         ),
     )
     if not declared:
         return "pyproject.toml declares no version in the merged head"
     for path, pattern in _VERSION_PATTERNS.items():
-        old, new = (_blob_bytes(repo, oid, environment) for oid in blobs[path])
+        old, new = (
+            _object_bytes(repo, "blob", oid, environment) for oid in blobs[path]
+        )
         if _with_version(old, pattern, declared) != new:
             return f"{path} changes more than the encoder version"
     return None
@@ -973,8 +1009,8 @@ def bump_pull_request_refusal(repo: Path, ref: str = "HEAD") -> str | None:
     ):
         return "the merge commit changes the base by more than the bump's files"
 
-    old = {path: _blob_bytes(repo, pair[0]) for path, pair in blobs.items()}
-    new = {path: _blob_bytes(repo, pair[1]) for path, pair in blobs.items()}
+    old = {path: _object_bytes(repo, "blob", pair[0]) for path, pair in blobs.items()}
+    new = {path: _object_bytes(repo, "blob", pair[1]) for path, pair in blobs.items()}
     version = _first(
         _PYPROJECT_VERSION, new["pyproject.toml"].decode("utf-8", "replace")
     )

@@ -2034,8 +2034,9 @@ def _version_counted_from(
 
     A pull request that lands between the main head a bump was written on and
     the bump's merge is part of the state that the version names on main. Only
-    a merge on the published main counts: a private branch that merges the
-    bump's commit gets no version from it.
+    a merge on the published main that GitHub made for the bump App's pull
+    request counts: a private branch that merges the bump's commit gets no
+    version from it.
     """
     version = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
         "pyproject"
@@ -2047,6 +2048,7 @@ def _version_counted_from(
         arrival is not None
         and arrival != version_commit
         and _is_published(trusted_git, git_dir, home, arrival)
+        and _is_the_apps_landing(trusted_git, git_dir, home, arrival)
         and _lands_exactly_the_bump(trusted_git, git_dir, home, arrival, version_commit)
     ):
         return arrival
@@ -2070,6 +2072,32 @@ def _is_published(trusted_git: Path, git_dir: Path, home: Path, commit: str) -> 
         trusted_git, git_dir, home, "rev-list", "--first-parent", *published
     )
     return commit in line.split()
+
+
+_BUMP_MERGE_AUTHOR = (
+    b"axiom-encoder-version-bump[bot] "
+    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>"
+)
+_GITHUB_COMMITTER = b"GitHub <noreply@github.com>"
+
+
+def _is_the_apps_landing(
+    trusted_git: Path, git_dir: Path, home: Path, commit: str
+) -> bool:
+    """version_provenance._is_the_apps_landing: whether GitHub made this
+    commit for the bump App's pull request, by the commit's header."""
+    header = _hardened_git(
+        trusted_git, git_dir, home, "cat-file", "commit", commit
+    ).split(b"\n\n", 1)[0]
+    identities = {}
+    for line in header.split(b"\n"):
+        field, _, value = line.partition(b" ")
+        if field in (b"author", b"committer"):
+            identities[field] = value.rsplit(b" ", 2)[0]
+    return identities == {
+        b"author": _BUMP_MERGE_AUTHOR,
+        b"committer": _GITHUB_COMMITTER,
+    }
 
 
 def _lands_exactly_the_bump(

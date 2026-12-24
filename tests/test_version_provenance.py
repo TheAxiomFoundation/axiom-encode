@@ -831,6 +831,30 @@ def _publish(repo: Path) -> str:
     return _git(repo, "rev-parse", "HEAD")
 
 
+APP = version_provenance._BUMP_MERGE_AUTHOR.decode()
+GITHUB = version_provenance._GITHUB_COMMITTER.decode()
+
+
+def _land(repo: Path, *parents: str, author: str = APP, committer: str = GITHUB) -> str:
+    """Remake HEAD's merge with the identities of a landed bump pull request."""
+    date = _git(repo, "show", "-s", "--format=%ct", "HEAD") + " +0000"
+    parents = parents or tuple(_git(repo, "show", "-s", "--format=%P", "HEAD").split())
+    lines = [
+        f"tree {_git(repo, 'rev-parse', 'HEAD^{tree}')}",
+        *(f"parent {parent}" for parent in parents),
+        f"author {author} {date}",
+        f"committer {committer} {date}",
+    ]
+    commit = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=("\n".join(lines) + "\n\nmerge\n").encode(),
+        check=True,
+        capture_output=True,
+    ).stdout.decode()
+    _git(repo, "reset", "-q", "--hard", commit.strip())
+    return _publish(repo)
+
+
 def _late_bump(
     repo: Path,
     *,
@@ -863,7 +887,7 @@ def _late_bump(
     if _git(repo, "status", "--porcelain"):
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "--amend", "--no-edit")
-    return bump, _publish(repo)
+    return bump, _land(repo)
 
 
 def test_a_bump_that_lands_behind_a_pull_request_covers_it_in_every_copy(
@@ -952,12 +976,12 @@ def test_a_merge_that_is_not_exactly_a_bump_counts_from_its_commit(
 
 
 @pytest.mark.parametrize("work", ["by-merge", "plain"])
-@pytest.mark.parametrize("main", ["fetched", "behind", "absent"])
+@pytest.mark.parametrize("main", ["fetched", "behind", "absent", "private"])
 def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, work: str, main: str
 ):
-    """The merge has the exact shape of a landing, but it is not on the
-    published main, so the private work under it stays unversioned."""
+    """The merge has the exact shape of a landing, but a person made it, so the
+    private work under it stays unversioned, whatever origin/main names."""
     bump, landed = _late_bump(repo)
     if main == "behind":  # the fetch is older than the bump's landing
         _git(repo, "update-ref", version_provenance.PUBLISHED_MAIN, f"{landed}^1")
@@ -973,6 +997,8 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
         _git(repo, "merge", "-q", "--no-ff", "topic", "-m", "merge topic")
     _git(repo, "merge", "-q", "--no-ff", bump, "-m", "merge the bump")
     merge = _git(repo, "rev-parse", "HEAD")
+    if main == "private":  # a clone of this checkout, or of a fork
+        _publish(repo)
     assert version_provenance._bump_landing_refusal(repo, merge) is None
     assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
     assert version_provenance.unversioned_changes(repo) == [
@@ -983,6 +1009,50 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
     _git(repo, "checkout", "-q", landed)
     refused = main != "fetched"
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {refused}
+
+
+@pytest.mark.parametrize(
+    "identities",
+    [
+        {"author": "T <t@example.com>"},
+        {"committer": "T <t@example.com>"},
+        {"author": GITHUB},
+        {"committer": APP},
+        {"author": APP.replace("353372766", "1")},
+    ],
+)
+def test_only_githubs_merge_of_the_apps_pull_request_is_a_landing(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    identities: dict[str, str],
+):
+    bump, _merge = _late_bump(repo)
+    merge = _land(repo, **identities)
+    assert version_provenance._is_published(repo, merge)
+    assert version_provenance._bump_landing_refusal(repo, merge) is None
+    assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_landing_that_main_holds_only_on_a_second_parent_does_not_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """main never had that state as its head, so no version names it."""
+    bump, inner = _late_bump(repo)
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "reset", "-q", "--hard", f"{inner}^1")
+    _git(repo, "merge", "-q", "--no-ff", inner, "-m", "a pull request with it")
+    _publish(repo)
+    _git(repo, "checkout", "-q", inner)
+    assert version_provenance.counted_from(repo, inner, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_both_copies_know_the_same_landing_identities():
+    for name in ("_BUMP_MERGE_AUTHOR", "_GITHUB_COMMITTER"):
+        assert getattr(version_provenance, name) == getattr(provisioner, name)
+    assert APP.startswith(f"{version_provenance.BUMP_APP_LOGIN} <")
 
 
 def test_a_bump_written_on_a_commit_beside_main_counts_from_its_commit(
@@ -998,7 +1068,7 @@ def test_a_bump_written_on_a_commit_beside_main_counts_from_its_commit(
     _encoder_merge(repo, "ahead")
     _git(repo, "merge", "-q", "--no-ff", "feature", "-X", "ours", "-m", "merge feature")
     _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
-    _publish(repo)
+    _land(repo)
     assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == bump
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
@@ -1018,14 +1088,6 @@ def test_a_dependency_that_lands_ahead_of_the_bump_makes_its_merge_the_bump(
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
 
 
-def _merge_commit(repo: Path, *parents: str) -> str:
-    """HEAD's tree as one more merge commit, with these parents."""
-    options = [option for parent in parents for option in ("-p", parent)]
-    commit = _git(repo, "commit-tree", "HEAD^{tree}", *options, "-m", "merge")
-    _git(repo, "reset", "-q", "--hard", commit)
-    return _publish(repo)
-
-
 def test_an_octopus_or_a_swapped_merge_counts_from_the_bumps_commit(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -1033,10 +1095,10 @@ def test_an_octopus_or_a_swapped_merge_counts_from_the_bumps_commit(
     base = _git(repo, "rev-parse", f"{merge}^1")
     side = _git(repo, "rev-parse", "ahead")
     for parents in ((base, bump, side), (base, side, bump)):
-        octopus = _merge_commit(repo, *parents)
+        octopus = _land(repo, *parents)
         assert version_provenance.counted_from(repo, octopus, bump, "0.2.11") == bump
         assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
-    swapped = _merge_commit(repo, bump, base)
+    swapped = _land(repo, bump, base)
     assert version_provenance.counted_from(repo, swapped, bump, "0.2.11") == bump
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
@@ -1081,7 +1143,14 @@ def test_a_missing_blob_in_the_version_history_is_a_failure(repo: Path, tmp_path
 
 
 @pytest.mark.parametrize(
-    "command", ["for-each-ref", "rev-list --first-parent", "diff --raw", "blob"]
+    "command",
+    [
+        "for-each-ref",
+        "rev-list --first-parent",
+        "cat-file commit",
+        "diff --raw",
+        "blob",
+    ],
 )
 def test_a_git_failure_while_proving_the_landing_is_never_an_answer(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
@@ -1615,7 +1684,7 @@ def test_a_run_signs_from_the_merge_of_a_bump_that_landed_late(
     _git(repo, "checkout", "-q", "main")
     ahead = _encoder_merge(repo, "ahead")
     _git(repo, "merge", "-q", "--no-ff", "bump-2", "-m", "Merge bump-2")
-    merge = _publish(repo)
+    merge = _land(repo)
     head = _encoder_merge(repo, "behind")
 
     assert version_provenance.signing_commit(repo, merge) == merge
