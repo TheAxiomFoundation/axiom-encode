@@ -284,9 +284,9 @@ def test_the_prompt_names_the_start_words_only_where_they_count():
 
 
 def test_the_capture_day_stays_barred(tmp_path):
-    """The other dates of the text still say that the unit is not silent."""
+    """An end that is no start still says that the unit is not silent."""
 
-    text = "An alien who resided here on August 22, 1996, is eligible."
+    text = "An alien who resided here until August 22, 1996, is eligible."
     _release, _attestation, body, ev = _candidate(
         tmp_path, [_row(STATUTE, body=text)], STATUTE
     )

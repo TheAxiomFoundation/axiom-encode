@@ -269,7 +269,7 @@ def render_start_basis_guidance(
             "first day of the first full calendar month that starts on or after "
             f"the corpus `source_as_of` `{source_as_of.isoformat()}`) or "
             "`source_as_of` itself, only because the unit text, its heading and "
-            "its metadata state no date"
+            "its metadata state no date that starts, ends or changes this text"
         )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)

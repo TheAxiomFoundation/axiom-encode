@@ -652,6 +652,24 @@ versions), in this order (`start_basis`):
   yearly date above takes nothing away. A manual block has no stored row above
   it, so the opening text of its page is not seen (#3015).
 
+  In a statute or regulation (not the tariff schedule) a printed date in the unit
+  text does not bar the capture day when every date of the text is a month in
+  words, a day and a four-digit year on or before `source_as_of`, and none of them
+  starts or ends anything
+  ([`harness/past_dates.py`](../src/axiom_encode/harness/past_dates.py)): "lawfully
+  residing in the United States on August 22, 1996" does not make "in force on the
+  capture day" false. A date still bars when it stands in a start form of
+  `printed`, when a period begins on the day after it, when its clause holds a word
+  of an end or a deadline ("until", "through", "before", "by", "not later than",
+  "ends"), or when the unit prints a word that ends a rule anywhere ("expires",
+  "sunset", "repealed", "former"). So does a bare year, a month with its year, a
+  numeric date, a day without a year and any later date. The capture day then says
+  only "in force at least since the corpus read it"; the rule can be much older.
+  Not seen: an end in other words ("is allowed for the last time in the year of May
+  7, 1975"), and an older date that dates one rule of the unit only. A proved
+  `text_unchanged_since` day is not opened by this: with any printed date it is no
+  basis, and the capture day stands or falls alone.
+
 A capture note is a top-level `discovered_via` or `access_note` string: how the
 corpus found or fetched the document. An ISO date directly after a lead that the
 ingest writes (`gap list `, `needs-closure-`, `confirmed by agent `,

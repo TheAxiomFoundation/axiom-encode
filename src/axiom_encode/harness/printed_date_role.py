@@ -150,9 +150,14 @@ def starts_a_rule(
     """
 
     return any(_is_start(text, *span, *_LEADS) for span in spans) or (
-        bool(spans)
-        and any(_is_start(text, *span, _DAY_BEFORE_LEAD) for span in day_before)
+        bool(spans) and starts_the_next_day(text, day_before)
     )
+
+
+def starts_the_next_day(text: str, spans: Sequence[tuple[int, int]]) -> bool:
+    """Whether a period begins after a date at ``spans``, whose next day is not printed."""
+
+    return any(_is_start(text, *span, _DAY_BEFORE_LEAD) for span in spans)
 
 
 def ends_a_version(text: str, spans: Sequence[tuple[int, int]]) -> bool:
