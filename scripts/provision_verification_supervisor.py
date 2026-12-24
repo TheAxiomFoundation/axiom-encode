@@ -2033,7 +2033,9 @@ def _version_counted_from(
     the merge that brought it to main when that merge is exactly a bump.
 
     A pull request that lands between the main head a bump was written on and
-    the bump's merge is part of the state that the version names on main.
+    the bump's merge is part of the state that the version names on main. Only
+    a merge on the published main counts: a private branch that merges the
+    bump's commit gets no version from it.
     """
     version = _encoder_versions_at_ref(trusted_git, git_dir, home, commit).get(
         "pyproject"
@@ -2044,10 +2046,30 @@ def _version_counted_from(
     if (
         arrival is not None
         and arrival != version_commit
+        and _is_published(trusted_git, git_dir, home, arrival)
         and _lands_exactly_the_bump(trusted_git, git_dir, home, arrival, version_commit)
     ):
         return arrival
     return version_commit
+
+
+def _is_published(trusted_git: Path, git_dir: Path, home: Path, commit: str) -> bool:
+    """version_provenance._is_published: whether ``commit`` is on the
+    first-parent line of main as the copied repository last fetched it."""
+    published = _hardened_git_text(
+        trusted_git,
+        git_dir,
+        home,
+        "for-each-ref",
+        "--format=%(objectname)",
+        "refs/remotes/origin/main",
+    ).split()
+    if len(published) != 1:
+        return False
+    line = _hardened_git_text(
+        trusted_git, git_dir, home, "rev-list", "--first-parent", *published
+    )
+    return commit in line.split()
 
 
 def _lands_exactly_the_bump(
@@ -2095,15 +2117,7 @@ def _lands_exactly_the_bump(
     starts = parents(bump)
     if len(starts) != 1:
         return False
-    main_line = [
-        line.split()
-        for line in git("rev-list", "--first-parent", "--parents", base).splitlines()
-    ]
-    commits = [each[0] for each in main_line]
-    if starts[0] not in commits:
-        return False
-    # Only merges may have landed ahead of the bump, as the merge queue lands.
-    if any(len(each) != 3 for each in main_line[: commits.index(starts[0])]):
+    if starts[0] not in git("rev-list", "--first-parent", base).split():
         return False
     bumped = raw_diff(starts[0], bump)
     if set(bumped) != {*_ENCODER_VERSION_FILES, "CHANGELOG.md"}:

@@ -2,8 +2,8 @@
 
 The encoder version must name exactly one encoder state: an encoder-affecting
 file may not change after the latest commit that increased the version, or
-after the merge that landed that commit on ``main`` when the merge is exactly a
-version bump (``counted_from``). The
+after the merge that landed that commit on the published ``main`` when the
+merge is exactly a version bump (``counted_from``). The
 ``--apply`` guard in ``cli.py`` and the provisioner enforce this at ``HEAD``.
 This module checks the same rule at any ref, so that
 
@@ -539,10 +539,14 @@ def counted_from(
     merge, so it still names one encoder state there: the merge's own, which
     holds that pull request. Changes after the merge need a new bump, as before.
 
-    Only ``ref``'s first-parent arrival at ``version`` can count, and only when
+    Only ``ref``'s first-parent arrival at ``version`` can count, only when
+    that merge is on the first-parent line of ``PUBLISHED_MAIN``, and only when
     ``_bump_landing_refusal`` finds nothing. Any other merge, such as one of a
-    pull request with a hand bump, counts from ``bump`` as before. The
-    ``--apply`` guard calls this function; the provisioner keeps its own copy.
+    pull request with a hand bump, counts from ``bump`` as before. So does a
+    merge of the bump's commit into a private branch, whose own changes no
+    published version names, and every merge in a repository without that ref.
+    The ``--apply`` guard calls this function; the provisioner keeps its own
+    copy.
     """
     arrival = _first_parent_arrival(
         first_parent_versions(repo, ref, environment), version
@@ -551,9 +555,33 @@ def counted_from(
         return bump
     if _parents(repo, arrival, environment)[1:] != [bump]:
         return bump
+    if not _is_published(repo, arrival, environment):
+        return bump
     if _bump_landing_refusal(repo, arrival, environment) is not None:
         return bump
     return arrival
+
+
+# main as the last fetch from the origin remote saw it.
+PUBLISHED_MAIN = "refs/remotes/origin/main"
+
+
+def _is_published(
+    repo: Path, commit: str, environment: dict[str, str] | None = None
+) -> bool:
+    """Whether ``commit`` is on ``PUBLISHED_MAIN``'s first-parent line; False
+    without that ref. A git failure raises."""
+    published = _git(
+        repo,
+        "for-each-ref",
+        "--format=%(objectname)",
+        PUBLISHED_MAIN,
+        environment=environment,
+    ).split()
+    if len(published) != 1:
+        return False
+    line = _git(repo, "rev-list", "--first-parent", *published, environment=environment)
+    return commit in line.split()
 
 
 def main_history_changes(
@@ -803,9 +831,7 @@ def _bump_landing_refusal(
 
     1. ``merge`` has two parents, the base and the bump commit. The bump commit
        has one parent, and that parent is on the base's first-parent line, so it
-       was a main head. Every first-parent commit after it up to the base is a
-       two-parent merge, as the merge queue makes them: plain commits in a
-       private checkout get no version from a bump that is merged into it.
+       was a main head.
     2. The bump commit changes exactly ``BUMP_FILES``, each a regular file
        before and after (mode 100644, status M).
     3. The merge changes its base by the same files, from the same blobs to the
@@ -825,22 +851,11 @@ def _bump_landing_refusal(
     if len(head_parents) != 1:
         return "the merged head is not one commit on a single parent"
     (start,) = head_parents
-    main_line = [
-        line.split()
-        for line in _git(
-            repo,
-            "rev-list",
-            "--first-parent",
-            "--parents",
-            base,
-            environment=environment,
-        ).splitlines()
-    ]
-    commits = [each[0] for each in main_line]
-    if start not in commits:
+    main_line = _git(
+        repo, "rev-list", "--first-parent", base, environment=environment
+    ).split()
+    if start not in main_line:
         return "the merged head's parent is not on the base's first-parent line"
-    if any(len(each) != 3 for each in main_line[: commits.index(start)]):
-        return "a commit that is not a two-parent merge landed ahead of the bump"
     bumped = sorted(_raw_diff(repo, start, head, environment), key=lambda e: e[5])
     if [entry[5] for entry in bumped] != sorted(BUMP_FILES):
         return f"the merged head does not change exactly {', '.join(BUMP_FILES)}"

@@ -264,6 +264,7 @@ class _History:
         self.changes = 0
         self.main = [self._commit((), _Tree(), self.clock)]
         self.shas: dict[int, str] = {}
+        self.fetched: int | None = None  # the main head that origin/main names
 
     def _commit(self, parents: tuple[int, ...], tree: _Tree, date: int) -> int:
         mark = len(self.commits) + 1
@@ -317,6 +318,9 @@ class _History:
         self.main.append(self._commit((self.main[-1], side), merged, self.clock))
 
     def apply(self, operation: tuple) -> None:
+        if operation[0] == "last_fetch":
+            self.fetched = self.main[-1]
+            return
         if operation[0] == "late_bump":
             self._late_bump(*operation[1:])
             return
@@ -395,6 +399,13 @@ class _History:
         for line in marks.read_text().splitlines():
             mark, sha = line.split()
             self.shas[int(mark.removeprefix(":"))] = sha
+        published = self.shas[self.fetched or self.main[-1]]
+        subprocess.run(
+            ["git", "-C", str(repo), "update-ref"]
+            + [version_provenance.PUBLISHED_MAIN, published],
+            check=True,
+            capture_output=True,
+        )
         return repo
 
 
@@ -425,14 +436,19 @@ _LATE_BUMPS = st.tuples(
     st.lists(_EDITS, max_size=2),  # what lands between the bump's base and its merge
     st.sampled_from(["", "", "commit", "merge", "plain"]),
 )
-_OPERATIONS = st.lists(st.one_of(_EDITS, _MERGES, _LATE_BUMPS), min_size=1, max_size=7)
+_OPERATIONS = st.lists(
+    st.one_of(_EDITS, _MERGES, _LATE_BUMPS, st.just(("last_fetch",))),
+    min_size=1,
+    max_size=7,
+)
 # An encoder change lands between the bump's base and its merge, then another.
 _LATE_BUMP = [("late_bump", [("encoder",)], "")]
 _LATE_BUMP_THEN_A_CHANGE = [*_LATE_BUMP, ("docs",), ("encoder",)]
 _LATE_BUMPS_THAT_ARE_NONE = [
     ("late_bump", [("encoder",)], "commit"),
     ("late_bump", [("encoder",)], "merge"),
-    ("late_bump", [("encoder",)], "plain"),
+    ("last_fetch",),
+    ("late_bump", [("encoder",)], ""),
 ]
 
 _REVIEW_NON_NUMERIC_HEAD = [("version", "0.2.11rc1")]
