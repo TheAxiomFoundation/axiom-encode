@@ -1,6 +1,6 @@
 # EncodeBench reference v2 (design)
 
-Status: design. Nothing here is built or frozen yet. Reference v1
+Status: accepted design (2026-12-24). Nothing here is built or frozen yet. Reference v1
 ([`encodebench-reference-set.md`](encodebench-reference-set.md)) stays as it
 is, byte for byte, and keeps its trend line.
 
@@ -42,13 +42,19 @@ the production queue of the same days:
    wrong formula. It comes from a sample, weighted to the whole. Lower is
    better.
 
-The program of a unit comes from its citation, by one fixed rule for every unit
-that the queue ran. A manual that serves several programs is its own group,
-"multi-program manual". The readers' label (see the protocol) checks the rule;
-it never moves a unit between groups.
+**Program of a unit.** It comes from the unit's source path and the class table,
+never from the name of a run:
 
-A pass rate that rises while the fault rate rises is not progress. The core
-units (below) give a third line: the pass rate per runtime on fixed units.
+1. A table in Git maps source path prefixes to a program. The longest prefix
+   that fits decides.
+2. A manual that serves several programs is marked "multi-program" there. For
+   its units the class table (the queue's record of each unit's class and
+   reason) decides. It gets a `program` field for this; it has none today.
+3. A unit that neither names stands in the group "multi-program manual".
+
+The same rule covers every unit that the queue ran, so the pass rate, the
+strata and the weights agree. The readers' label (see the protocol) checks the
+rule; it never moves a unit between groups.
 
 ### First value (2026-12-24)
 
@@ -141,7 +147,7 @@ persons outside the rule; an output whose name says more than its formula.
    votes and 0.84 for formulas. The brief defines `0001-01-01` as a
    placeholder, which is never right.
 7. **Program.** Each reader names the program of the unit from the text. This
-   checks the citation rule above.
+   checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
    in the same output: fault; the test persons may differ. Two `UNSURE` votes:
    unsettled. Anything else, also two `FAULT` votes for different errors, goes
@@ -268,19 +274,53 @@ and corpus release.
   pass, so the fault rate of a cell has 20 reads only after about two rounds,
   and the second round reads new modules of the same units. The SNAP control
   cell is judged by the key and gets no fault rate.
-- Quotas: in each SNAP cell at least 5 units of State regulation; in Medicaid
-  and CHIP at least 6 units of State statute or regulation; in unemployment
-  insurance at least 10 of State statute and 4 of State regulation. In the last
-  two cells at most 5 of 20 units are controls.
-- A quota that the eligible units cannot fill is stated at the freeze. It is
-  not filled with chosen units.
+- The SNAP cells come only from State manual units that were never in a pool and
+  from federal units that no program reads (see "The draw"). State regulation
+  and State statute come from the other two cells: at least 6 units in Medicaid
+  and CHIP; in unemployment insurance at least 10 of State statute and 4 of
+  State regulation. In these two cells at most 5 of 20 units are controls.
+- A quota or a cell that the eligible units cannot fill is stated at the freeze
+  and stays short. It is not filled with chosen or excluded units.
 - Order: SNAP, then Medicaid and CHIP, then unemployment insurance.
-- The draw is seeded. A unit is eligible when it is in the pinned corpus
-  release, its class is `encode` (for controls: a class that computes nothing),
-  and no module in the pinned policy tree holds it, a parent or a part of it.
 - Each of the four files holds 5 units of every cell, so each week is a small
   version of the whole.
-- Two fresh readers set the rule kind before any run.
+- Two fresh readers set the class and the rule kind before any run.
+
+**The draw.** The benchmark may not take one unit that the served programs need.
+A unit is eligible when it is in the pinned corpus release, its class is
+`encode` (for controls: a class that computes nothing), no module in the pinned
+policy tree holds it, and it is on none of these lists:
+
+| List | Content |
+|---|---|
+| `tier1-read` | units that a tier 1 program file or output reads, also through imports |
+| `arizona` | every citation under `us-az/` |
+| `second-runtime-federal-snap` | the federal SNAP list of the second runtime |
+| `pools` | units in a live pool or in a pool approved by the day of the draw |
+| `ever-pooled` | units that were ever in a pool (SNAP cells only) |
+| `program-read` | federal units that any program reads (SNAP cells only) |
+
+- A unit that contains, or is part of, a listed unit is excluded too.
+- The queue owner writes the lists. Each states its date, its source and its
+  count. The draw refuses to start when a list is missing, empty, older than
+  the day before, or has another count than it states. There is no option to
+  skip a list.
+- The draw writes the seed, the digest of each list, the number of eligible
+  units per cell and the drawn units. The union of the lists stands in Git
+  beside the hold-out file.
+- **Tests.** (1) An invented corpus holds one unit of each list, a parent and a
+  child of a listed unit, and enough free units. Over many seeds the draw takes
+  none of the listed ones, and it stays short when the free units run out.
+  (2) Each kind of bad list stops the draw. (3) In CI, the frozen hold-out file
+  and the union of the lists have no unit, parent or child in common, and no
+  hold-out unit starts with `us-az/`.
+- **After the draw production comes first.** Before each weekly point the lists
+  are read again. A held-out unit that is now on a list goes back to the queue
+  the same day and leaves the panel. It is not replaced, and the cell shows its
+  smaller number. The queue skips a held-out unit only while that check is not
+  older than seven days.
+- **Review date:** three months after the freeze. The hold-out ends on that day
+  unless it is renewed.
 
 The `cells` units get no hand-written key of values and conditions. Their truth
 is the content read of their passes. A key per unit costs more reader time and
@@ -459,7 +499,8 @@ kit that has not run keeps its key out of Git until its result is posted.
 
 ## The weekly point
 
-The accepted window is 60 minutes, at most once a week. One attempt takes about
+The accepted window is 60 minutes, at most once a week, and 70 minutes for the
+first point. One attempt takes about
 117 seconds at concurrency 4.
 
 | Week | Runs | Attempts | Minutes |
@@ -471,14 +512,12 @@ The accepted window is 60 minutes, at most once a week. One attempt takes about
 The minutes come from a simulation with 240 measured attempts. They are above
 attempts times 117 seconds, because the workers wait at the end of each run.
 
+- The first point gets a window of 70 minutes, once.
 - The core runs first. What does not fit is the end of the other part. Its
   units stand as "not measured" and run first in that part the next time.
 - The runner stops new attempts 300 seconds before the deadline by default.
   These windows set `--min-start 120`. A normal week then loses at most one
   unit, and the fifth week about two.
-- The first point does not fit: 4 to 5 units of the third core run stay open.
-  They resume in the next window, on the same runtime. If the runtime changed,
-  the first point has two runs.
 - All cells are complete after five weeks. A runtime can change in that time, so
   a cell gives the level of a month, not of one runtime. The core gives the
   trend.
@@ -498,15 +537,17 @@ for reviewer yes**, is noise.
 4. Check cases: index, bundle command and the first cases.
 5. Reviewer replay record and its reader in `kit-records`.
 6. Input mapping and the engine scorer for stored test cases.
-7. The seeded draw of the `cells` units, kind labels, then the freeze.
+7. The program table, the exclusion lists, the draw with its tests, the kind
+   labels, then the freeze.
 
-## Open decisions
+## Decisions (2026-12-24)
 
-| Decision | Recommendation |
+| Decision | Result |
 |---|---|
-| Is the weighted fault rate behind a yes the headline? | yes, always beside the pass rate |
-| Weekly read, about 1.8 million new input tokens | yes, reported over four weeks |
-| Do `cells` units use the read instead of a written key? | yes |
-| Hold 120 units (80 of SNAP) out of the production queue | yes, with an end: a unit goes back to the queue when the panel is replaced, at the latest after six months |
-| One `cells` file inside each weekly window | yes, after the core |
-| Is the v1 file the core, unchanged? | yes, the trend line does not break |
+| The weighted fault rate behind a yes is the headline, beside the pass rate and with its interval | yes |
+| Weekly read, about 1.8 million new input tokens, reported over four weeks | yes |
+| The 120 `cells` units use the blind read instead of a written key | yes |
+| Hold 120 units out of the production queue | yes, under the rules of "The draw", with a review after three months |
+| One `cells` file in each normal weekly window, after the core | yes |
+| The v1 file is the core, unchanged | yes |
+| Window of the first point | 70 minutes, once |
