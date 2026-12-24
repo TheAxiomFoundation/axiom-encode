@@ -169,6 +169,7 @@ from axiom_encode.harness.coverage_exemptions import (
     filter_coverage_demands,
     has_reviewed_repeal,
 )
+from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
@@ -543,8 +544,10 @@ def _compile_issue_module(rules_file: Path, roots: Sequence[Path | None]) -> str
 
 
 def _rules_engine_compile_failed_issue(detail: str, module: str) -> str:
-    line_match = _ENGINE_LINE_RE.search(detail)
-    first_line = detail.splitlines()[0] if detail else ""
+    # The message keeps the warnings; the line and the finding are the error's.
+    error = without_engine_warnings(detail)
+    line_match = _ENGINE_LINE_RE.search(error)
+    first_line = error.splitlines()[0] if error else ""
     return ValidationIssue(
         f"Axiom rules engine compile failed: {detail}",
         check=CHECK_RULES_ENGINE_COMPILE_FAILED,
