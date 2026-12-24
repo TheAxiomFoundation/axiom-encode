@@ -211,6 +211,7 @@ def render_date_silent_start_guidance(
     preferred_start: date,
     publisher_heading: str | None = None,
     heading_start: date | None = None,
+    floor_barred_by_heading: bool = False,
 ) -> str:
     """Return the start-date rule for a date-silent manual unit (#2212).
 
@@ -218,7 +219,11 @@ def render_date_silent_start_guidance(
     ``complete-source-unit:effective-date/start-unsupported`` check enforces
     the same rule for the same units. ``publisher_heading`` is the unit's
     witnessed publisher heading that ``./provision-metadata.txt`` shows;
-    without it the text is unchanged.
+    without it the text is unchanged. ``floor_barred_by_heading`` is true when
+    the unit's witnessed heading dates the text (``heading_looks_dated``) or
+    states a start (``heading_effective_date``) and does not state the floor
+    itself: the check then refuses the evidence floor, and the rule does not
+    offer it.
     """
     supported = [
         "a date printed in `./source.txt`, or printed in the excerpt of a "
@@ -235,7 +240,11 @@ def render_date_silent_start_guidance(
             f"{json.dumps(publisher_heading, ensure_ascii=False)} (shown in "
             "`./provision-metadata.txt`) states after its effective label"
         )
-    if source_as_of is not None and evidence_floor is not None:
+    if (
+        source_as_of is not None
+        and evidence_floor is not None
+        and not floor_barred_by_heading
+    ):
         supported.append(
             f"the evidence floor `{evidence_floor.isoformat()}`: the first day "
             "of the first full calendar month that starts on or after the "
@@ -261,7 +270,20 @@ def render_date_silent_start_guidance(
         if publisher_heading is not None and heading_start is not None
         else "Prefer a printed date."
     )
-    if evidence_floor is None:
+    if evidence_floor is not None and floor_barred_by_heading:
+        preference = (
+            f"{printed} The unit's recorded publisher heading in the corpus "
+            "dates the unit's text (a month with a year, a full date, a year "
+            "after a temporal label, or another stated start), so the "
+            "evidence floor is not "
+            "support: without a printed date, use "
+            + (
+                f"the corpus `expression_date` {chosen}."
+                if expression_date is not None
+                else f"the neutral scaffold {chosen}."
+            )
+        )
+    elif evidence_floor is None:
         preference = (
             f"{printed} The corpus metadata gives no `source_as_of`, "
             "so there is no evidence floor: without a printed date, use "
