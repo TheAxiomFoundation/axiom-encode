@@ -2150,8 +2150,13 @@ def test_a_dropped_or_moved_end_bars_the_carry(key):
     # The same end carries, in either spelling.
     for line in ("effective_to: 2025-08-31", "to: '2025-08-31'"):
         assert _replacement_issues(_with_end(PREDECESSOR, line), old) == []
-    # A new end on a version without one only shortens it.
-    assert _replacement_issues(old, PREDECESSOR) == []
+    # A new end is refused as well: when the later version ends, the open earlier
+    # one applies again.
+    assert _refused(_replacement_issues(old, PREDECESSOR)) == both
+    ended = PREDECESSOR.replace(
+        _SECOND_VERSION, _SECOND_VERSION + "        effective_to: 2025-10-01\n"
+    )
+    assert _refused(_replacement_issues(ended, PREDECESSOR)) == both
 
 
 @pytest.mark.parametrize(
@@ -2372,7 +2377,7 @@ def test_the_reader_admits_a_carried_start_only_beside_a_receipt(
 
     assert (issues() == []) is receipt_on
     assert basis_is_refused() is not receipt_on
-    for start in ("0001-01-01", "1974-01-01", "2024-01-01"):
+    for start in ("0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"):
         payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried", effective_from=start)]
         assert issues()
         assert any("never `carried`" in str(issue) for issue in issues()) is receipt_on
