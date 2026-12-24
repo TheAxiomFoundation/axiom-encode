@@ -160,3 +160,11 @@ def test_other_texts_open_no_list(source):
 def test_other_units_open_no_list():
     assert leaf_paragraph_roman_items(SOURCE, "us/regulation/7/999/9") == ()
     assert leaf_paragraph_roman_items("", UNIT) == ()
+
+
+def test_wrapped_reference_does_not_end_the_list():
+    source = (
+        "(1) Pay:\n\n(i) one;\n\n(ii) two as in paragraph (c)\n"
+        "(1)(i) of this section;\n\n(iii) three."
+    )
+    assert _paths(source) == [("1",), ("i",), ("ii",), ("iii",)]

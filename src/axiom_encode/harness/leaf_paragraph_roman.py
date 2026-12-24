@@ -227,7 +227,12 @@ def leaf_paragraph_roman_items(
     if chain is None or not isinstance(text, str):
         return ()
     stop = len(text) if end is None else end
-    markers = list(_LINE_MARKER.finditer(text, start, stop))
+    markers = [
+        marker
+        for index, marker in enumerate(_LINE_MARKER.finditer(text, start, stop))
+        # Only the root can introduce (i) without a space.
+        if index == 0 or not text.startswith("(i)", marker.end())
+    ]
     markers[1:1] = _opener_on_root_line(text, markers, stop)
     if len(markers) < 3:
         return ()
