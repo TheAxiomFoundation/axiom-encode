@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import __version__
 from ..corpus_resolver import LocalCorpusRelease, ResolvedCorpusSource
+from .surrounding_context import SURROUNDING_CONTEXT_FILE_NAME
 
 COMPLETE_SOURCE_UNIT_CATEGORIES = (
     "authoritative-source",
@@ -501,6 +502,35 @@ def _read_frozen_artifact(
     return raw
 
 
+def _surrounding_context_artifact(root: Path, record: object) -> dict[str, str]:
+    """Check the frozen surrounding context file that the manifest names."""
+
+    if record is None:
+        record = {}
+    if (
+        isinstance(record, dict)
+        and not record.keys() & {"file", "sha256", "ancestors", "page_blocks"}
+        and not (root / SURROUNDING_CONTEXT_FILE_NAME).exists()
+    ):
+        return {}  # no text was given
+    digest = record.get("sha256") if isinstance(record, dict) else None
+    if (
+        not isinstance(digest, str)
+        or record.get("file") != SURROUNDING_CONTEXT_FILE_NAME
+    ):
+        raise _FrozenContextError(
+            "invalid-context-artifact",
+            "The manifest must name the surrounding context file and its sha256",
+        )
+    artifact = _read_frozen_artifact(
+        root / SURROUNDING_CONTEXT_FILE_NAME,
+        label="surrounding_context",
+        category="context-artifact",
+        expected_sha256=digest,
+    )
+    return {"surrounding_context": hashlib.sha256(artifact).hexdigest()}
+
+
 def _generation_failed_without_workspace(result) -> bool:
     """Whether the row itself records a generation that left no workspace.
 
@@ -729,6 +759,11 @@ def _preflight_frozen_context(
                 expected_sha256=context.get(key.removesuffix("_file") + "_sha256"),
             )
             artifacts[key] = hashlib.sha256(artifact).hexdigest()
+    artifacts.update(
+        _surrounding_context_artifact(
+            manifest.parent, context.get("surrounding_context")
+        )
+    )
     for key in ("context_files", "review_findings_files"):
         for item in context.get(key, []):
             artifact = _read_frozen_artifact(

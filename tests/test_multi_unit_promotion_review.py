@@ -34,6 +34,7 @@ from axiom_encode.harness import evals as evals_module
 from axiom_encode.harness import validator_pipeline
 from axiom_encode.reviewed_pr_admission import AdmissionError, verify_reviewed_pr
 from tests.environment_assertions import Names, hides_environment
+from tests.surrounding_context_fixtures import ancestor_text_of
 from tests.test_multi_unit_promotion_admission import (
     HEAD,
     ROOT,
@@ -87,6 +88,7 @@ class Reviewed(Run):
         # could read from its working directory, at the time of the review.
         self.visible: dict[str, list[str]] = {}
         self.sources: dict[str, str] = {}
+        self.prompts: dict[str, str] = {}
         self.trees: dict[str, list[str]] = {}
         self.crlf = False
         self.outputs: dict[str, object] = {}
@@ -139,6 +141,7 @@ class Reviewed(Run):
             return real_source(text, **kwargs)
 
         def reviewer(prompt, **_kwargs):
+            self.prompts[_unit_of(prompt)] = prompt
             output = self.outputs.get(_unit_of(prompt), PASS)
             return output if isinstance(output, tuple) else (output, 0)
 
@@ -443,6 +446,10 @@ def test_each_review_reads_the_normalized_source_text(reviewed, monkeypatch):
         assert reviewed.sources[name] == (
             f"source text of {citation(name)}\nsecond line\nthird line\n"
         )
+        # The text around this unit, and around no other unit of the batch.
+        for other in NAMES:
+            text = ancestor_text_of(citation(other))
+            assert (text in reviewed.prompts[name]) is (other == name)
 
 
 # --- (e) the source pin of every unit -----------------------------------------
