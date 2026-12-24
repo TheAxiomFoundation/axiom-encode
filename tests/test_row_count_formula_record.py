@@ -252,7 +252,7 @@ def with_record(monkeypatch):
         test_cases,
         change=lambda records: None,
         fresh=lambda: True,
-        **bound,
+        bound=(),
     ):
         content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
         policy, normalized = evidence._normalized_source_inputs(payload, test_cases)
@@ -276,7 +276,7 @@ def with_record(monkeypatch):
                     "sources": {CITATION: SOURCE},
                     "policy": policy,
                     "observations": evidence._with_shown_counts(observations),
-                    **bound,
+                    **dict(bound),
                 }
             ),
         )
@@ -342,7 +342,7 @@ def test_a_record_of_other_inputs_never_counts(with_record):
     ids=["file", "source", "rules"],
 )
 def test_a_record_of_another_file_or_source_never_counts(with_record, bound):
-    assert with_record(module(), cases(), **bound) == {FORMULA_CHECK}
+    assert with_record(module(), cases(), bound=bound) == {FORMULA_CHECK}
 
 
 def test_a_formula_that_gives_the_amounts_by_chance_is_refused(with_record):
@@ -1046,7 +1046,7 @@ def test_a_new_zealand_clause_with_publisher_marks_passes(ci):
             text = text.replace(old, new)
         return yaml.safe_load(text)
 
-    def run(payload, test_cases, **options):
+    def run(payload, test_cases, named=True):
         return ci(
             translate(payload),
             translate(test_cases),
@@ -1054,7 +1054,7 @@ def test_a_new_zealand_clause_with_publisher_marks_passes(ci):
             citation=citation,
             path=path,
             metadata={"publisher_spans": marks},
-            **options,
+            named=named,
         )
 
     assert run(module(), cases()) == (set(), [])
