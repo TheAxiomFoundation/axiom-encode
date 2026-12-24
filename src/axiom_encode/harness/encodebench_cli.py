@@ -374,7 +374,9 @@ def _start_release(
         return NO_RELEASE
     try:
         return bind_release(corpus, pins, Path(kept).expanduser())
-    except StartsError:
+    except StartsError as exc:
+        # The detail can hold a local path, so it stays out of the row.
+        print(f"encodebench: starts not measured: {exc}", file=sys.stderr)
         return "the corpus release or its key file is gone or does not fit"
 
 
@@ -565,6 +567,19 @@ def cmd_reference(args: argparse.Namespace) -> int:
             f"{row['units'] - row['units_measured']} units are not measured yet; "
             "resume the run first, or pass --allow-partial (the ledger keeps one "
             "row per run id)"
+        )
+    if (
+        row["origin"] in ("run", "kit")
+        and row["starts"]
+        and row["starts"]["not_measured"]
+        and args.ledger
+        and not args.dry_run
+        and not args.allow_partial
+    ):
+        raise ValueError(
+            f"the starts are not measured: {row['starts']['not_measured']}; give "
+            "--trust-roots, or pass --allow-partial (the ledger keeps one row per "
+            "run id)"
         )
     ledger_rows = read_ledger(args.ledger) if args.ledger else []
     previous = previous_row(ledger_rows, row, run_id=args.compare_to)
@@ -800,7 +815,7 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument(
         "--allow-partial",
         action="store_true",
-        help="append a run or kit row with unmeasured units to the ledger",
+        help="append a run or kit row with unmeasured units or starts to the ledger",
     )
     ref.set_defaults(func=cmd_reference)
     return parser

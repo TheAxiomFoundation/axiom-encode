@@ -123,8 +123,8 @@ check is the measure.
 ### First value of the landed modules (2026-12-24)
 
 This is the other population: modules that are on main, whatever encoder and
-reviewer made them. A seeded sample of 240 was read by two readers, and a third
-one on a split.
+reviewer made them. A seeded sample of 240 was read by two readers. A third
+one read the splits and 7 cases with two fault votes.
 
 | Result | Modules |
 |---|---:|
@@ -523,7 +523,8 @@ date in v1, so its `only` waits for two readers.
 - The row names the package version and the digest of the rule that decided the
   basis (`starts.basis_code`). Two rows are paired on `correct_v2` only with the
   same start expectations, too. `same_basis_code: false` says that the rule itself
-  changed between them; then fold the older run again, which needs no model call.
+  changed between them; then fold the older run again into
+  a new ledger file (a ledger keeps one row per run id). This needs no model call.
 
 **Check on stored runs.** The audit gives the numbers that the A/B test found with
 its own script: 27 of 74 gate passes with a baseless start in one arm (18 of them

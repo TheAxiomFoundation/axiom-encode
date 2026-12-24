@@ -626,7 +626,11 @@ def audited(monkeypatch):
         calls.append((module.is_file(), citation, source, release))
         return BASELESS
 
-    monkeypatch.setattr(encodebench_cli, "bind_release", lambda *_: "the release")
+    def bind(_corpus, _pins, roots):
+        assert roots == Path("/opt/x/signing-trust-roots.json")
+        return "the release"
+
+    monkeypatch.setattr(encodebench_cli, "bind_release", bind)
     monkeypatch.setattr(reference_module, "audit_starts", audit)
     return calls
 
@@ -671,9 +675,33 @@ def test_a_kit_run_gets_its_starts_measured(tmp_path, core, audited, monkeypatch
         "corpus_texts",
         lambda kit, _load: {u.citation: _text(u.citation) for u in kit.units},
     )
-    row = _fold(tmp_path, "--kit", str(kit.root), "--arm", "A", "--run", "r1")
+    kit_run = ("--kit", str(kit.root), "--arm", "A", "--run", "r1")
+    row = _fold(tmp_path, *kit_run)
     assert audited == [(True, PASSING, _text(PASSING), "the release")]
     assert row["starts"]["passes_with_a_finding"] == 1
+
+
+def test_unmeasured_starts_enter_the_ledger_only_when_allowed(
+    tmp_path, core, audited, monkeypatch, capsys
+):
+    from tests.test_encodebench_reference import _outcomes
+    from tests.test_encodebench_reference import _row as reference_row
+
+    passes = {u["citation"] for u in core.units if u["expect"]["computed"]}
+    outcomes = _outcomes(core, passes)
+    for outcome in outcomes:
+        outcome.starts = UNREAD if outcome.gate_pass else None
+    row = reference_row(core, outcomes, "0.2.2531")
+    monkeypatch.setattr(encodebench_cli, "_kit_row", lambda *_: copy.deepcopy(row))
+    ledger = tmp_path / "ledger.jsonl"
+    command = ["reference", "--reference", str(REFERENCE), "--kit", str(tmp_path)]
+    command += ["--suite-manifest", str(REFERENCE.with_name(f"{SUITE}.yaml"))]
+    command += ["--ledger", str(ledger)]
+    assert encodebench_cli.main(command) == 2
+    assert "starts are not measured" in capsys.readouterr().err
+    assert not ledger.exists()
+    assert encodebench_cli.main([*command, "--allow-partial"]) == 0
+    assert ledger.exists()
 
 
 def test_a_stored_row_says_that_its_starts_are_not_measured(tmp_path, core):

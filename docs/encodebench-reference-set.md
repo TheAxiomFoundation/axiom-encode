@@ -119,7 +119,8 @@ The release is checked with the key file of the run's runtime or of the kit;
 `--trust-roots <signing-trust-roots.json>` names another one. When an input is
 gone or differs, the starts of that pass are "not measured" and the row says
 why; the rest of the row does not change. The row gives `correct_v2` only when
-every gate pass was measured. The starts of a stored queue row never are.
+every gate pass was measured. The starts of a stored queue row never are. A run
+or kit row with unmeasured starts enters the ledger only with `--allow-partial`.
 
 ## Row
 
