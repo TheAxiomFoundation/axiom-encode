@@ -891,8 +891,9 @@ an unknown form: nothing unknown becomes non-blocking.
 6,000, companion over 3,000 or source over 4,000 characters) is reviewed in
 several calls. `calls` lists each one. Whether the calls showed every byte is
 the statement of the embedded v2 record (`coverage`, `files[].complete`),
-which is reused, not repeated: a review that did not show every byte of both
-files and of the source is `partial` there and so here, never `passed`. A
+which is reused, not repeated: when the calls cannot show every byte of both
+files and of the source, no call is made, `calls` is empty and the status is
+`unavailable` there and so here, never `passed` (`partial` in older records). A
 `passed` record must also list every planned call as made and passed, in
 order, with prompt digests that give the prompt digest of the review.
 

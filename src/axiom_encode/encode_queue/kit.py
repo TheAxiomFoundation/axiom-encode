@@ -82,6 +82,9 @@ BUNDLE_SCHEMA = "axiom-encode/contributor-results-bundle/v1"
 # Below this the runtime lacks fixes the first worklists need (PR 2486,
 # numeric-only values).
 MINIMUM_RUNTIME_VERSION = "0.2.2429"
+# After each version bump, the Contributor runtime floor workflow
+# (scripts/contributor_runtime_floor.py) reports when the floor below is behind
+# and the installable version to raise it to.
 # The oldest runtime a contributor run may use. Preflight accepts a runtime R
 # with CONTRIBUTOR_RUNTIME_FLOOR <= R <= the signing version (main's latest
 # bump), so a version bump on main does not force a new install. Landing does
@@ -93,7 +96,7 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2523"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2529"
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
 VERSION_RX = re.compile(r"\d+(?:\.\d+)+")
 # The names the live runner refuses (values are never read).
