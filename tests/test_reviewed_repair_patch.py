@@ -777,6 +777,9 @@ def test_command_preserves_validation_and_transaction_boundaries(
         assert kwargs["amendment_source_texts"] == {
             "ca/statute/amending-act": "The amount is amended."
         }
+        # The signed predecessor module reaches the start-basis rule, which
+        # carries its byte-equal starts (a repair is not a new encode).
+        assert kwargs["repair_predecessor_rulespec"] == before[target].decode()
         setattr(
             result,
             c._APPLY_VALIDATION_SNAPSHOT_ATTR,
@@ -1033,6 +1036,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
     )
     setattr(result, c._REPLACEMENT_OVERLAY_SCOPE_ATTR, True)
     reached = []
+    predecessor_text = "format: rulespec/v1\nrules: []\n"
 
     class ControlledPipeline:
         def __init__(self, **kwargs):
@@ -1044,6 +1048,8 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             )
             assert kwargs["require_complete_source_unit"] is True
             assert kwargs["source_metadata"]["source_attestation"] == attestation
+            # The repair predecessor reaches the target's validator unchanged.
+            assert kwargs.get("repair_predecessor_rulespec") == predecessor_text
 
         def validate(self, path, *, skip_reviewers):
             assert skip_reviewers is True
@@ -1079,6 +1085,7 @@ def test_actual_signed_guard_verifies_reconstruction_and_rejects_signed_wrong_po
             local_corpus_release=release,
             validate_dependents=False,
             require_complete_source_unit=True,
+            repair_predecessor_rulespec=predecessor_text,
         )
         assert (ok, failures, supplemental) == (True, [], {})
         assert len(reached) == 2 and reached[-1] == "snapshot"
