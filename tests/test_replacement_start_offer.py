@@ -80,8 +80,8 @@ def _offered(content: str, *, path: str = REPLACED_PATH, source=SILENT, **fields
 def test_each_carriable_start_is_offered_with_its_place():
     content = _module(("allowance", "2008-10-01"), ("second_rule", "2015-07-01"))
     assert _offered(content) == (
-        ("allowance", "versions[0].effective_from", OLD),
-        ("second_rule", "versions[0].effective_from", date(2015, 7, 1)),
+        ("allowance", "versions[0].effective_from", OLD, None),
+        ("second_rule", "versions[0].effective_from", date(2015, 7, 1), None),
     )
 
 
@@ -100,7 +100,9 @@ def _versions(*starts: str, field: str = "effective_from") -> str:
 def test_a_rule_is_offered_all_its_starts_or_none():
     """A start is carried only beside every other start of its rule: a part of
     them would offer a start that the check then refuses."""
-    assert [start for *_, start in _offered(_versions("2008-10-01", "2015-07-01"))] == [
+    assert [
+        start for *_, start, _ in _offered(_versions("2008-10-01", "2015-07-01"))
+    ] == [
         OLD,
         date(2015, 7, 1),
     ]
@@ -110,6 +112,19 @@ def test_a_rule_is_offered_all_its_starts_or_none():
     gap = yaml.safe_load(_versions("2008-10-01", "2015-07-01"))
     del gap["rules"][0]["versions"][0]["effective_from"]
     assert _offered(yaml.safe_dump(gap, sort_keys=False)) == ()
+
+
+def test_an_old_end_is_offered_with_its_start():
+    """The check refuses a replacement that drops the end, so the text names it."""
+    ended = yaml.safe_load(_versions("2008-10-01", "2015-07-01"))
+    ended["rules"][0]["versions"][0]["effective_to"] = "2012-09-30"
+    offered = _offered(yaml.safe_dump(ended, sort_keys=False))
+    assert [end for *_, end in offered] == [date(2012, 9, 30), None]
+    text = _guidance(carried_starts=offered)
+    assert "`2008-10-01` with `effective_to: 2012-09-30`, `allowance` at" in text
+    assert "Write a listed `effective_to` too, unchanged" in text
+    ended["rules"][0]["versions"][0]["effective_to"] = "September 2012"
+    assert _offered(yaml.safe_dump(ended, sort_keys=False)) == ()
 
 
 def test_another_start_key_is_not_offered():
@@ -196,7 +211,10 @@ def test_the_text_of_every_other_encode_names_no_carried_start():
 
 
 def test_the_text_names_each_offered_start_and_the_preference():
-    text = _guidance(carried_starts=(("allowance", "versions[0].effective_from", OLD),))
+    text = _guidance(
+        carried_starts=(("allowance", "versions[0].effective_from", OLD, None),)
+    )
+    assert "effective_to" not in text
     assert "Only these: `allowance` at `versions[0].effective_from`: `2008-10-01`." in (
         text
     )

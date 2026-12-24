@@ -2713,13 +2713,14 @@ def replacement_carry_refusal(
 
 def offered_carried_starts(
     evidence: StartDateEvidence, source_text: str
-) -> tuple[tuple[str, str, date], ...]:
+) -> tuple[tuple[str, str, date, date | None], ...]:
     """The starts of the replaced module that a replacement may write again.
 
-    ``(rule name, field, start)`` per start, in the module's order, for each
+    ``(rule name, field, start, end)`` per start, in the module's order, for each
     rule whose every start :func:`replacement_carry_refusal` admits in a new
     module equal to the replaced one. A rule with one refused start is offered
-    nothing: a start is carried only beside every other start of its rule. The
+    nothing: a start is carried only beside every other start and end of its
+    rule. The
     fields must be ``versions[0].effective_from`` and so on without a gap, the
     form that the prompt asks for. The new module is checked again with its own
     bytes. Empty without a replaced module, and for a module that cannot be
@@ -2737,11 +2738,12 @@ def offered_carried_starts(
     for item in stated:
         by_rule.setdefault(item.rule_index, []).append(item)
     return tuple(
-        (item.rule_name, item.field, item.start)
+        (item.rule_name, item.field, item.start, item.end)
         for items in by_rule.values()
         if all(
             item.field == f"versions[{index}].effective_from"
             and isinstance(item.start, date)
+            and (item.end is None or isinstance(item.end, date))
             and replacement_carry_refusal(
                 evidence,
                 source_text=source_text,
@@ -2754,7 +2756,7 @@ def offered_carried_starts(
             for index, item in enumerate(items)
         )
         for item in items
-        if isinstance(item.start, date)
+        if isinstance(item.start, date) and not isinstance(item.end, str)
     )
 
 

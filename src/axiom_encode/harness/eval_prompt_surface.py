@@ -208,7 +208,7 @@ def render_start_basis_guidance(
     heading_start: date | None = None,
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
-    carried_starts: Sequence[tuple[str, str, date]] = (),
+    carried_starts: Sequence[tuple[str, str, date, date | None]] = (),
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -221,7 +221,7 @@ def render_start_basis_guidance(
     is named only when the heading states it in the effective-label shape.
     ``preferred_start`` is the metadata date to prefer, or the floor when the
     snapshot is a basis, or ``None``. ``carried_starts`` are the starts that a
-    replacement may keep, ``(rule name, field, start)``
+    replacement may keep, ``(rule name, field, start, end)``
     (``start_date_evidence.offered_carried_starts``); without them the text is
     that of every other encode.
     """
@@ -267,7 +267,13 @@ def render_start_basis_guidance(
     if carried_starts:
         listed = ", ".join(
             f"`{name}` at `{field}`: `{value.isoformat()}`"
-            for name, field, value in carried_starts
+            + (f" with `effective_to: {end.isoformat()}`" if end else "")
+            for name, field, value, end in carried_starts
+        )
+        keep_end = (
+            ". Write a listed `effective_to` too, unchanged"
+            if any(end for *_, end in carried_starts)
+            else ""
         )
         bases.append(
             "`carried`: the start that the module this encode replaces already "
@@ -275,7 +281,7 @@ def render_start_basis_guidance(
             "exact rule name, write that date once, at that field, and give the "
             "rule no `effective_period` proof atom that quotes a date. A rule that "
             "is listed with several starts keeps each of them with the content of "
-            "that version: do not give today's content an earlier start"
+            "that version: do not give today's content an earlier start" + keep_end
         )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)
