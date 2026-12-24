@@ -1,0 +1,23 @@
+{
+  "id": "local-usda-snap-fy2027-cola-asset-limit-existence-20261222",
+  "run_id": "local-usda-snap-fy2027-cola-asset-limit-existence-20261222",
+  "citation": "us/guidance/usda/fns/snap-fy2027-cola/page-7",
+  "module": "policies/usda/fns/snap-fy2027-cola/page-7.yaml",
+  "imports_resolved": 1,
+  "imports_unresolved": [],
+  "deferral_providers_resolved": [],
+  "deferral_providers_unresolved": [],
+  "split": "visible",
+  "control": false,
+  "expected_class": null,
+  "expected_subclass": null,
+  "issues": [
+    "[complete-source-unit:tests] Companion tests do not exercise every source-stated boundary input; missing: source unit=1. Boundary details: source unit=1 at us/guidance/usda/fns/snap-fy2027-cola/page-7 [source unit]; source `...1, 2026, TO SEPTEMBER 30, 2027 Household Type Maximum Amount Households with at least one member who is age 60 or older or is disabled*...`; covering principal output(s) `snap_asset_limit`, `snap_substantial_lottery_or_gambling_winnings_threshold`; no input is compared directly with 1. For each listed boundary, first establish from the source which input represents its quantity; the formula-derived hints do not prove that identity. Write a case at exactly the listed source value and assert the covering principal output with the value the source requires at that boundary (whether the source includes or excludes the value itself). When no principal output covers the branch, first encode the source comparison in a principal derived rule whose `versions[N].formula` proof excerpt quotes that branch, with the threshold as a source-bound parameter or formula constant."
+  ],
+  "advisory": [],
+  "rules": {
+    "complete-source-unit:tests": 1
+  },
+  "error": null,
+  "seconds": 0.18
+}

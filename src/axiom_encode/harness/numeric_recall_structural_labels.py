@@ -80,6 +80,21 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     notes are discharged whole. In an editorial note only the code designators
     are discharged (``N.J.A.C. 10:87-2.20``, ``(a)2``); a quantity that it
     quotes keeps its demand. Nothing before the marker is read.
+``footnote/us-code``
+    The marks of the editors' notes that the U.S. Code prints inline, as the
+    stored text flattens them: the marker, the note's own number and one of four
+    note openings (``the $4,150 2 2 So in original. amount``). Both numbers are
+    the same, from 1 to 99, and the unit's notes count up by one: from 1 in a
+    whole section, from any number in a unit below it, because the Code numbers
+    its notes by section. One note out of turn voids the release for the unit.
+``section-label/us-code``
+    The numbers of a U.S. Code section list (``sections 642(b), 651, and 661,``):
+    items joined by commas and closed by one ``and`` or ``or``. The cue is the
+    plural ``sections``, or the list ends in ``of this title``, ``of this
+    chapter`` or ``of this subchapter``. After a last item without parentheses
+    only an end (punctuation, those words, or ``and``/``or`` and a new noun
+    phrase) keeps the release; any other text can make the number a quantity
+    (``sections 642(b) and 3 dependents``) and keeps every demand.
 ``section-label/own-document``
     A cross-reference to a section of the unit's own document: a cue
     (``Section``, ``Sections``, ``§``, ``§§``, or a recorded document cue such as
@@ -177,6 +192,9 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     group, ``%`` or a unit word. The unsplit code is read in
     ``source_completeness``.
 
+The closed forms of citations, form codes and addresses, the paragraph lists
+and the English article are in ``numeric_recall_closed_forms``.
+
 No rule is a list of words near which numbers are ignored: each matches the
 whole label, and a number that the grammar does not cover keeps its demand.
 """
@@ -189,6 +207,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness.numeric_recall_closed_forms import (
+    CLOSED_FORM_RULES,
+    RULE_ENGLISH_ARTICLE,
+    RULE_PARAGRAPH_RUN,
+    citation_and_address_spans,
+    english_article_spans,
+    paragraph_run_labels,
+)
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
     EDGE_TOP,
@@ -200,6 +226,8 @@ RULE_INLINE_LIST_ORDINAL = "list-ordinal/inline-run"
 RULE_WHOLE_LIST_ORDINAL = "list-ordinal/whole-run"
 RULE_REGISTER_HISTORY = "register-history/state-register-note"
 RULE_HISTORY_BLOCK = "register-history/annotation-block"
+RULE_US_NOTE = "footnote/us-code"
+RULE_US_SECTION_LIST = "section-label/us-code"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
 RULE_SIBLING_PAGE_HEADER = "running-header/sibling-page-counter"
@@ -230,6 +258,8 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_HISTORY_BLOCK: (
         "a note of a New Jersey History block whose every sentence parses"
     ),
+    RULE_US_NOTE: "a numbered inline editorial note in the US Code",
+    RULE_US_SECTION_LIST: "a member of a US Code section list",
     RULE_SECTION_LABEL: "a cued label of the unit's own document's sections",
     RULE_RUNNING_HEADER: (
         "the one whole line that prints the document's recorded page header"
@@ -252,6 +282,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     ),
     RULE_CAPTION_LABEL: "the number of a caption paragraph above a pipe table",
     RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
+    **CLOSED_FORM_RULES,
 }
 
 
@@ -264,8 +295,13 @@ class StructuralLabelDischarge:
     span: tuple[int, int]
     #: The whole grammar match that proves the label.
     matched: tuple[int, int]
+    #: Only the occurrence whose span is this whole span is discharged; a
+    #: number inside it keeps its demand (a derived reading, not a label).
+    whole: bool = False
 
     def covers(self, span: tuple[int, int] | None) -> bool:
+        if self.whole:
+            return span == self.span
         return (
             span is not None
             and self.span[0] <= span[0]
@@ -927,6 +963,85 @@ def history_block_discharges(
     if not register_notes:
         return ()
     return tuple(found)
+
+
+# -- US Code: editors' notes and section lists ----------------------------------
+
+_US_NOTE = re.compile(
+    r"(?<!\S)([0-9]{1,6})\s{1,8}([0-9]{1,6})\s{1,8}"
+    r"(?:So in original|See (?:References in Text|Codification) note below"
+    r"|Another subpar)\.(?!\w)"
+)
+
+
+def _us_code_notes(
+    text: str, *, corpus_citation_path: str
+) -> Iterable[StructuralLabelDischarge]:
+    notes = list(_US_NOTE.finditer(text))
+    # The Code numbers its notes by section, so a unit below the section
+    # (``us/statute/42/1472/h``) may open at any number.
+    below_section = corpus_citation_path.strip("/").count("/") > 3
+    first = int(notes[0][1]) if notes and below_section else 1
+    if any(
+        not 1 <= number <= 99 or not note[1] == note[2] == str(number)
+        for number, note in enumerate(notes, first)
+    ):
+        return
+    for note in notes:
+        for mark in (1, 2):
+            yield StructuralLabelDischarge(RULE_US_NOTE, note.span(mark), note.span())
+
+
+_US_SECTION_ITEM = re.compile(
+    r"[0-9]{1,5}+(?:\((?:[0-9]{1,3}|[a-z]{1,2}|[ivx]{3,5})\)){0,6}+(?![.,]\d)", re.I
+)
+# One list, which its own "and" or "or" before the last item closes. The bound
+# keeps the records of a page of comma-separated numbers small.
+_US_SECTION_LIST = re.compile(
+    rf"\bsection(?P<plural>s)?\s{{1,16}}"
+    rf"(?:{_US_SECTION_ITEM.pattern}\s{{0,8}},\s{{1,8}}){{0,62}}"
+    rf"{_US_SECTION_ITEM.pattern}(?:\s{{0,8}},)?\s{{1,8}}(?:and|or)\s{{1,8}}"
+    rf"{_US_SECTION_ITEM.pattern}",
+    re.I,
+)
+# What may follow the last item. After an item without parentheses, anything
+# else can be a unit, a count noun or a comparison that makes it a quantity.
+_US_SECTION_TAIL = re.compile(
+    r"\s{1,8}(?P<own>of\s{1,8}this\s{1,8}(?:title|chapter|subchapter)\b)"
+    r"|(?<=\))"
+    r"|\s{0,8}(?:\Z|[.;)]|,(?!\s{0,8}(?:\d|(?:and|or|but|not)\b)))"
+    r"|(?:\s{0,8},)?\s{1,8}(?:and|or)\s{1,8}"
+    r"(?:the|this|any|such|section|subsection|paragraph)\b"
+    # "or any greater number of", "or such other number of", "and the 3
+    # succeeding years"
+    r"(?!(?:\s{1,8}\w{1,20})?\s{1,8}(?:greater|higher|larger|longer|lesser|lower"
+    r"|shorter|smaller|fewer|number|more|less|additional|further|later|earlier"
+    r"|succeeding|preceding|maximum|minimum|excess)\b)",
+    re.I,
+)
+
+
+def _us_section_lists(text: str) -> Iterable[StructuralLabelDischarge]:
+    for found in _US_SECTION_LIST.finditer(text):
+        tail = _US_SECTION_TAIL.match(text, found.end())
+        if tail and (found["plural"] or tail["own"]):
+            for item in _US_SECTION_ITEM.finditer(text, *found.span()):
+                yield StructuralLabelDischarge(
+                    RULE_US_SECTION_LIST, item.span(), found.span()
+                )
+
+
+def us_code_discharges(
+    text: str, *, corpus_citation_path: str
+) -> tuple[StructuralLabelDischarge, ...]:
+    """Proven editors' note marks and section list members of a US Code unit."""
+
+    if not corpus_citation_path.startswith("us/statute/"):
+        return ()
+    return (
+        *_us_code_notes(text, corpus_citation_path=corpus_citation_path),
+        *_us_section_lists(text),
+    )
 
 
 # -- R4: labels of the unit's own document's sections --------------------------
@@ -2068,14 +2183,31 @@ def structural_label_discharges(
         if item.span not in covered:
             covered.add(item.span)
             ordinals.append(item)
+    for digits, label in paragraph_run_labels(
+        source_text, corpus_citation_path=corpus_citation_path
+    ):
+        if digits not in covered:
+            covered.add(digits)
+            ordinals.append(StructuralLabelDischarge(RULE_PARAGRAPH_RUN, digits, label))
     found = [
         *ordinals,
+        *(
+            StructuralLabelDischarge(RULE_ENGLISH_ARTICLE, span, span, whole=True)
+            for span in english_article_spans(source_text)
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in citation_and_address_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
         *register_history_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
         *history_block_discharges(
             source_text, corpus_citation_path=corpus_citation_path
         ),
+        *us_code_discharges(source_text, corpus_citation_path=corpus_citation_path),
         *section_labels,
         *footnote_marker_discharges(source_text),
         *caption_label_discharges(source_text),

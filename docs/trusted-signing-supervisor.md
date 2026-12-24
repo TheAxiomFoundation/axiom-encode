@@ -278,15 +278,26 @@ in ordered chunks, so the reviewer still sees the whole content:
   entry: a top-level key, one rule, one test case. The positions come from the
   YAML parser. The source excerpt is cut after a blank line, and a paragraph
   larger than one chunk is cut after a line break. A cut is never inside a
-  line, a rule or a test case.
+  line, a rule, a recorded reading or a test case.
+- When those cuts give no plan, the module may also be cut at the start of an
+  item of `module.interpretations`. Each item is one recorded reading of the
+  law. A module with an alias, a merge key or the same key written twice gets no
+  such cut. Two spellings of one key, such as `1` and `0x1`, are not caught here:
+  the calls are made, and the record is then `unavailable`.
+  When a module is cut this way, each call says which readings it shows, by
+  number, and that the outline does not list them. A module that has a plan
+  without these cuts keeps its chunks, calls and prompts.
 - A chunk has at most 24,000 characters. One call shows one module chunk, at
   most one source chunk and at most one companion chunk, each between two
   marker lines that carry the SHA-256 of that chunk. The calls together show
   every module chunk beside every source chunk, and every companion chunk
   once.
 - A module with several chunks also gets an outline in every call: one line
-  for each import, unit, input and rule of the whole module (name, kind,
-  entity, dtype, period). The outline comes from the candidate, so it stands
+  for each import, unit, input entry and rule of the whole module (name, kind,
+  entity, dtype, period). RuleSpec needs no entry for a fact that the caller
+  supplies, such as `household_size`, so the outline can lack a name that a test
+  sets. Each call is told that this alone is not a defect, and that such a name
+  can still be a mistake. The outline comes from the candidate, so it stands
   in a marked data block of its own. A name or attribute that is not a plain
   identifier is shown as `[not-an-identifier sha256=...]`, never as text. A
   module whose root names one key twice gets no outline and no chunk plan. The
@@ -303,23 +314,25 @@ in ordered chunks, so the reviewer still sees the whole content:
   calls.
 
 The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
-calls for one unit. Above a cap, with one rule, test case or source line
-larger than a chunk, with a file the YAML parser cannot read, or with a prompt
-above 120,000 bytes, the reviewer makes the one call on the start of each
-file, as before. The record is then `partial` (`review_saw_truncated_file`, or
-`review_saw_truncated_source` when only the source excerpt was cut), and the
-flag refuses it.
+calls for one unit. Above a cap, with one rule, recorded reading, test case or
+source line larger than a chunk, with a file the YAML parser cannot read, or
+with a prompt above 120,000 bytes, the reviewer makes the one call on the start
+of each file, as before. A pass then makes the record `partial` at best
+(`review_saw_truncated_file`, or `review_saw_truncated_source` when only the
+source excerpt was cut). Any other verdict makes it `failed` or `unavailable`,
+as in every review. The flag refuses all three.
 
-Of the 65 replay-benchmark candidates in this repository, 62 get a full chunk
-plan under these caps (4 in the one unchanged call, 35 in one chunked call),
-with a median of 1 call, a mean of 2.4 and a maximum of 11. The other 3 have a
-companion test file above 180,000 characters. A full plan is not yet a record
-that can pass: with a reviewer that passes every call, 58 of the 65 get a
-`passed` record. One of the 3 above the caps is `partial`. Six are
-`unavailable` because a file has no canonical content digest (see below): five
-have a companion test file with anchors and aliases or merge keys (two of them
-are also above the caps), and one has a module with a merge key. That digest
-limit is the next one to lift (#2252).
+These counts are from November 2026, when this repository had 65
+replay-benchmark candidates. It has gained more since, and the counts were not
+taken again. Then 62 got a full chunk plan under these caps (4 in the one
+unchanged call, 35 in one chunked call), with a median of 1 call, a mean of 2.4
+and a maximum of 11. The other 3 had a companion test file above 180,000
+characters. A full plan is not yet a record that can pass: with a reviewer that
+passes every call, 58 of the 65 got a `passed` record. One of the 3 above the
+caps was `partial`. Six were `unavailable` because a file had no canonical
+content digest (see below): five had a companion test file with anchors and
+aliases or merge keys (two of them were also above the caps), and one had a
+module with a merge key. That digest limit is the next one to lift (#2252).
 
 Chunked review is on for every generalist review, also without the flag: a
 large candidate in an `encode` run costs up to 12 reviewer calls of up to 300
@@ -340,10 +353,13 @@ binds the reviewed file to the applied file, as described below.
 
 Limits of a chunked review, to weigh before a lane requires it. A call judges
 what it shows, so a defect that needs two parts at once can pass every call:
-a test case against a rule body in another chunk, or, when the source excerpt
-itself is split, a rule that no part of the source supports. The measured
-effect of chunking on review verdicts is unknown: no model call was made to
-build or test this.
+a test case against a rule body in another chunk, a rule against its recorded
+reading in another chunk, or, when the source excerpt itself is split, a rule
+that no part of the source supports. The second case is common in a module cut
+between readings: the readings can fill the first chunks and the rules the later
+ones, so that no call shows a rule beside its reading. The measured effect of
+chunking on review verdicts is unknown: no model call was made to build or test
+this.
 
 A verdict is exactly one JSON object that is the whole reviewer reply. Two
 shapes are read: the object alone, or one code fence (plain or marked `json`,

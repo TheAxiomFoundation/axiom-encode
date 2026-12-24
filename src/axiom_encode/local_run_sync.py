@@ -57,7 +57,9 @@ from .supabase_sync import (
     LOCAL_BATCH_DATA_SOURCE,
     encoding_run_payload,
     get_supabase_client,
+    publishable_run_row,
     upsert_encoding_run_payload,
+    withheld_fields,
 )
 
 # Keep the original imports available to local batch callers.
@@ -119,7 +121,7 @@ class SyncPlan:
     skipped: Counter = dataclasses.field(default_factory=Counter)
     scrubbed: Counter = dataclasses.field(default_factory=Counter)
     runs: dict[str, dict[str, int]] = dataclasses.field(default_factory=dict)
-    refusals: list[dict] = dataclasses.field(default_factory=list)
+    withheld: list[dict] = dataclasses.field(default_factory=list)
 
     def summary(self) -> dict:
         return {
@@ -130,7 +132,7 @@ class SyncPlan:
             },
             "skipped": dict(sorted(self.skipped.items())),
             "scrubbed": dict(sorted(self.scrubbed.items())),
-            "privacy_refusals": self.refusals,
+            "withheld_text": self.withheld,
         }
 
 
@@ -428,18 +430,12 @@ def plan_sync(
             if row["id"] in seen_ids:
                 plan.skipped["duplicate_attempt"] += 1
                 continue
-            # Before the scrub too: it can replace half of a credential (the
-            # ``password@host`` of a connection URL reads as an address).
-            raw_auth = auth_material_in(row)
-            row = scrub(row, plan.scrubbed)
-            violations = [*raw_auth, *privacy_violations(row, tokens)]
-            if violations:
-                plan.skipped["refused_privacy"] += 1
-                plan.refusals.append(
-                    {"id": row["id"], "kinds": sorted(set(violations))}
-                )
-                continue
             seen_ids.add(row["id"])
+            row, withheld = publishable_run_row(row, tokens, plan.scrubbed)
+            if withheld:
+                plan.withheld.append(
+                    {"id": row["id"], "fields": withheld_fields(withheld)}
+                )
             plan.rows.append(row)
             counts["rows"] += 1
     return plan
@@ -512,11 +508,11 @@ def main(argv: Optional[list[str]] = None, *, stdout: Optional[TextIO] = None) -
             for row in plan.rows:
                 print(json.dumps(row, ensure_ascii=False, sort_keys=True), file=out)
         print(json.dumps({"summary": summary}, sort_keys=True), file=out)
-        return 1 if plan.refusals else 0
+        return 0
 
     summary.update(write_rows(plan, client))
     print(json.dumps({"summary": summary}, sort_keys=True), file=out)
-    return 1 if plan.refusals or summary["failed"] else 0
+    return 1 if summary["failed"] else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

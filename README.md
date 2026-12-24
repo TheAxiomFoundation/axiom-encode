@@ -325,7 +325,15 @@ Both paths [check the complete session](docs/local-run-telemetry-sync.md#encoder
 before uploading any part of it. They clear the working directory and replace
 local paths and email addresses. If a check fails, `encode` warns and prints
 `supabase_sync=run` when the run row succeeded. Its exit status is unchanged.
-The separate run row does not receive the session scrub.
+
+The run row goes through the same scrub and the same check, but it is always
+sent, because the dashboard counts runs by it. A text that still fails the check
+is replaced by `<withheld: ...>` with the kind of finding,
+and a module that fails becomes empty. The row lists those
+fields in `outcome.withheld_text`, and `encode` prints a `run_text_withheld=`
+line to stderr. Neither shows the text.
+[Which fields can hold free text](docs/local-run-telemetry-sync.md#run-rows)
+is documented with the check.
 
 `sync-transcripts` and the `sync-agent-sessions --all` option have been removed.
 `transcript-stats` still reads the local transcript database.
