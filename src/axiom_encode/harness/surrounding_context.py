@@ -786,9 +786,9 @@ def _reviewer_heading_guidance(context: SurroundingContext) -> str:
         return ""
     return f"""
 
-Publisher heading of the source slice: {json.dumps(context.unit_heading, ensure_ascii=False)}. It stands over the slice, or over the section that holds it, in the source document. It is not part of the slice text. It is authoritative for one question only, whom and what the slice covers. For that question this section decides, not the sentence that asks you to judge the slice text alone.
+Publisher heading of the source slice: {json.dumps(context.unit_heading, ensure_ascii=False)}. It stands over the slice, or over the section that holds it, in the source document. It is not part of the slice text. It is authoritative for one question only, whom and what the slice covers. For that question the sentence that asks you to judge the slice text alone does not apply. The heading can only add a limit that no text states: where the slice text or the surrounding context states its own coverage, that text decides.
 - BLOCKING: the heading limits the program, the people or the cases that the slice covers, the RuleSpec gives the slice's effect outside that limit, and nothing carries the limit: no condition, import, input, output name, label or entity. Example: the heading names self-employed applicants, and the RuleSpec gives the slice's deduction to every applicant.
-- NOT blocking: the heading only names the topic of the slice; the RuleSpec carries the limit in other words; the heading states a date, a revision or a section number (other checks decide the start date). Do not ask for a proof excerpt of the heading."""
+- NOT blocking: the heading only names the topic of the slice; the RuleSpec carries the limit in other words. An effective date, a revision date or a section number in the heading is by itself no limit (other checks decide the start date); judge the rest of the heading. Do not ask for a proof excerpt of the heading."""
 
 
 def _reviewer_text_guidance(context: SurroundingContext) -> str:

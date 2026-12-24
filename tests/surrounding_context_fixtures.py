@@ -1,6 +1,5 @@
 """A stand-in for the text around a unit, for tests without a real release."""
 
-from contextlib import contextmanager
 from unittest.mock import patch
 
 from axiom_encode.harness.surrounding_context import AncestorText, SurroundingContext
@@ -27,21 +26,35 @@ def surrounding_context_of(citation_path, release) -> SurroundingContext:
     )
 
 
-@contextmanager
+class _Patches:
+    """The text around a unit patched, and no unit heading. Used like ``patch``."""
+
+    def __init__(self, **surrounding_context):
+        self._patches = (
+            patch(FUNCTION, **surrounding_context),
+            patch(HEADING_FUNCTION, return_value=None),
+        )
+
+    def start(self):
+        for item in self._patches:
+            item.start()
+
+    def stop(self):
+        for item in reversed(self._patches):
+            item.stop()
+
+    def __enter__(self):
+        self.start()
+
+    def __exit__(self, *_exc):
+        self.stop()
+
+
 def stub_surrounding_context():
-    with (
-        patch(FUNCTION, side_effect=surrounding_context_of),
-        patch(HEADING_FUNCTION, return_value=None),
-    ):
-        yield
+    return _Patches(side_effect=surrounding_context_of)
 
 
-@contextmanager
 def no_surrounding_context():
     """A unit with no text around it: every prompt is what it was before."""
 
-    with (
-        patch(FUNCTION, return_value=SurroundingContext()),
-        patch(HEADING_FUNCTION, return_value=None),
-    ):
-        yield
+    return _Patches(return_value=SurroundingContext())
