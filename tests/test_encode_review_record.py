@@ -17,7 +17,6 @@ import re
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -644,30 +643,19 @@ def test_ordinary_words_are_no_local_detail(tmp_path, capsys, login):
 
 def test_a_write_failure_is_visible_and_changes_nothing(tmp_path, capsys):
     encode = Encode(tmp_path)
-    encode.args.write_candidate_review_record = tmp_path / "absent" / "record.json"
-    assert encode.run() == 0
-    assert said(capsys) == (
-        "not_written:the directory of the record file does not exist"
-    )
+    full = patch.object(err, "write_record_files", side_effect=OSError("disk full"))
+    assert encode.run(extra=[full]) == 0
+    _not_written(capsys, encode, "OSError: disk full")
 
 
 @pytest.mark.parametrize("name", ["record.json", "record.json.raw.txt"])
-def test_an_existing_file_is_kept(tmp_path, capsys, name):
+def test_a_file_made_during_the_run_is_kept(tmp_path, capsys, name):
     encode = Encode(tmp_path)
-    (tmp_path / name).write_text("earlier")
-    assert encode.run() == 0
+    file = tmp_path / name
+    assert encode.run(after=lambda _run: file.write_text("earlier")) == 0
     assert said(capsys) == f"not_written:the file already exists: {name}"
-    assert (tmp_path / name).read_text() == "earlier"
+    assert file.read_text() == "earlier"
     assert encode.file.exists() is (name == "record.json")
-
-
-def test_the_record_is_never_written_into_the_checkout(tmp_path, capsys):
-    encode = Encode(tmp_path)
-    target = encode.args.policy_repo_path / "record.json"
-    encode.args.write_candidate_review_record = target
-    assert encode.run() == 0
-    assert "must be outside the RuleSpec checkout" in said(capsys)
-    assert not target.exists()
 
 
 def test_a_record_that_cannot_be_written_whole_leaves_no_file(tmp_path):
@@ -680,21 +668,67 @@ def test_a_record_that_cannot_be_written_whole_leaves_no_file(tmp_path):
 # --- The request ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["apply", "skip_reviewers"])
-def test_a_contradictory_request_is_refused_before_any_model_call(tmp_path, flag):
-    args = SimpleNamespace(write_candidate_review_record=tmp_path / "r.json")
-    err.check_encode_review_record_request(args)
-    setattr(args, flag, True)
-    with pytest.raises(ValueError, match="--write-candidate-review-record"):
-        err.check_encode_review_record_request(args)
-    encode = Encode(tmp_path / "e")
-    encode.args.skip_reviewers = True
+def _refused_before_the_run(encode: Encode, reason: str) -> None:
     with (
         patch("axiom_encode.cli._cmd_encode_under_current_trust") as started,
-        pytest.raises(ValueError, match="--skip-reviewers"),
+        pytest.raises(ValueError, match=reason),
     ):
         cli.cmd_encode(encode.args)
     started.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "flag,value,reason",
+    [
+        ("apply", True, "cannot be used with --apply"),
+        ("skip_reviewers", True, "cannot be used with --skip-reviewers"),
+        ("replace_rulespec_path", MODULE_PATH, "cannot be used for a replacement"),
+        ("replacement_trial", True, "cannot be used for a replacement"),
+    ],
+)
+def test_a_contradictory_request_is_refused_before_any_model_call(
+    tmp_path, flag, value, reason
+):
+    encode = Encode(tmp_path)
+    err.check_encode_review_record_request(encode.args)
+    setattr(encode.args, flag, value)
+    # The hosted lane's own refusals of --apply come first in ``cmd_encode``.
+    with pytest.raises(ValueError, match=reason):
+        err.check_encode_review_record_request(encode.args)
+    _refused_before_the_run(encode, reason)
+
+
+def test_a_file_that_cannot_be_written_is_refused_before_any_model_call(tmp_path):
+    encode = Encode(tmp_path / "e")
+    checkout = encode.args.policy_repo_path
+    link = tmp_path / "link"
+    link.symlink_to(checkout / "us", target_is_directory=True)
+    for target, reason in (
+        (tmp_path / "absent" / "r.json", "directory of the record file does not exist"),
+        (checkout / "r.json", "outside the RuleSpec checkout"),
+        (link / "r.json", "outside the RuleSpec checkout"),
+    ):
+        encode.args.write_candidate_review_record = target
+        _refused_before_the_run(encode, reason)
+        assert not target.exists()
+    encode.args.write_candidate_review_record = encode.file
+    for file in (encode.file, encode.raw):
+        file.write_text("earlier")
+        _refused_before_the_run(encode, f"the file already exists: {file.name}")
+        assert file.read_text() == "earlier"
+        file.unlink()
+
+
+def test_the_encoder_commit_is_the_one_at_the_start_of_the_run(tmp_path):
+    commits = ["a" * 40]
+    encode = Encode(tmp_path)
+    head = patch(
+        "axiom_encode.cli._review_record_encoder_commit",
+        side_effect=lambda: commits[0],
+    )
+    assert encode.run(extra=[head], after=lambda _r: commits.insert(0, "b" * 40)) == 0
+    record = json.loads(encode.file.read_text())
+    assert commits[0] == "b" * 40 and record["encoder"]["commit"] == "a" * 40
 
 
 def test_the_option_is_off_unless_given(tmp_path):

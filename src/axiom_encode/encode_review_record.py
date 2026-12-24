@@ -57,9 +57,14 @@ def requested_record_file(args: Any) -> Path | None:
 
 
 def check_encode_review_record_request(args: Any) -> None:
-    """Refuse a contradictory request before any model call."""
+    """Refuse a request that cannot give a record, before any model call.
 
-    if requested_record_file(args) is None:
+    For a valid request, keep the commit of the encoder that starts the run:
+    the checkout can move on while the run is on its way.
+    """
+
+    target = requested_record_file(args)
+    if target is None:
         return
     if getattr(args, "apply", False) is True:
         raise ValueError(
@@ -68,6 +73,22 @@ def check_encode_review_record_request(args: Any) -> None:
         )
     if getattr(args, "skip_reviewers", False) is True:
         raise ValueError(f"encode {OPTION} cannot be used with --skip-reviewers")
+    if (
+        getattr(args, "replace_rulespec_path", None) is not None
+        or getattr(args, "replacement_trial", False) is True
+    ):
+        raise ValueError(
+            f"encode {OPTION} cannot be used for a replacement; use review-record "
+            "create --replacement-base"
+        )
+    try:
+        _check_target(target, Path(args.policy_repo_path))
+    except ReviewRecordError as exc:
+        raise ValueError(f"encode {OPTION}: {exc}") from exc
+
+    from axiom_encode import cli
+
+    args.review_record_encoder_commit = cli._review_record_encoder_commit()
 
 
 def _texts(value: object) -> Iterable[str]:
@@ -175,6 +196,22 @@ def encode_review_record_text(
     return text
 
 
+def _raw_target(target: Path) -> Path:
+    return target.with_name(target.name + ".raw.txt")
+
+
+def _check_target(target: Path, checkout: Path) -> None:
+    """Refuse a file that ``review-record create`` would refuse too."""
+
+    for path in (target, _raw_target(target)):
+        if os.path.lexists(path):
+            raise ReviewRecordError(f"the file already exists: {path.name}")
+    if not target.parent.is_dir():
+        raise ReviewRecordError("the directory of the record file does not exist")
+    if checkout.resolve() in (target.parent.resolve() / target.name).parents:
+        raise ReviewRecordError("the record file must be outside the RuleSpec checkout")
+
+
 def write_record_files(
     target: Path, text: str, raw_output: object, *, checkout: Path
 ) -> None:
@@ -182,20 +219,14 @@ def write_record_files(
 
     The same two files as ``review-record create``: an existing file is never
     replaced, and the RuleSpec checkout is never written. A record is never
-    left in part or without its raw output.
+    left in part or without its raw output. The target is checked again: the
+    check of the request is from the start of the run.
     """
 
-    raw_target = target.with_name(target.name + ".raw.txt")
-    for path in (target, raw_target):
-        if os.path.lexists(path):
-            raise ReviewRecordError(f"the file already exists: {path.name}")
-    if not target.parent.is_dir():
-        raise ReviewRecordError("the directory of the record file does not exist")
-    if checkout.resolve() in (target.parent.resolve() / target.name).parents:
-        raise ReviewRecordError("the record file must be outside the RuleSpec checkout")
+    _check_target(target, checkout)
     contents = {target: text}
     if isinstance(raw_output, str):
-        contents = {raw_target: raw_output, target: text}
+        contents = {_raw_target(target): raw_output, target: text}
     created: list[Path] = []
     try:
         for path, content in contents.items():
@@ -305,7 +336,7 @@ def _final_candidate_record_text(
         review=review,
         generalist_review=cli._reviewed_unit_record(review, files, relative),
         encoder_version=__version__,
-        encoder_commit=cli._review_record_encoder_commit(),
+        encoder_commit=getattr(args, "review_record_encoder_commit", None),
         run_id=f"local:{run_id}",
         attempt=attempt,
         local_paths=[
