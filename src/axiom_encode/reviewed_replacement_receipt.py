@@ -146,8 +146,11 @@ _WHOLE_TREE_KEYS: Final = frozenset(
         "accepted_composed_compile_failures",
         "unowned_composition_modules",
         "composition_owners",
+        "companion_tests",
     }
 )
+_COMPANION_TESTS_KEYS: Final = frozenset({"mode", "runs", "skipped", "skipped_sha256"})
+_COMPANION_TEST_MODES: Final = frozenset({"all", "affected"})
 _READ_SET_KEYS: Final = frozenset({"sha256", "count"})
 _TOOL_KEYS: Final = {
     "validation_engine": frozenset({"commit", "sha256"}),
@@ -946,6 +949,27 @@ def _whole_tree_issues(value: object) -> list[str]:
                 check=CHECK_RECEIPT_SHAPE,
             )
         )
+    # Which companion tests ran (``reviewed_replacement_universe``): the
+    # mode, the counts, and the digest of the skipped tests. ``all`` skips
+    # none.
+    selection = value["companion_tests"]
+    if (
+        not isinstance(selection, dict)
+        or set(selection) != _COMPANION_TESTS_KEYS
+        or not isinstance(selection["mode"], str)
+        or selection["mode"] not in _COMPANION_TEST_MODES
+        or type(selection["runs"]) is not int
+        or selection["runs"] < 0
+        or type(selection["skipped"]) is not int
+        or selection["skipped"] < 0
+        or (selection["mode"] == "all" and selection["skipped"] != 0)
+        or not _is_sha256(selection["skipped_sha256"])
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} companion_tests is invalid", check=CHECK_RECEIPT_SHAPE
+            )
+        )
     # Owner decision 2026-12-05 (D1): unowned composition modules and the
     # owners each owned composition's companion ran under.
     unowned = value["unowned_composition_modules"]
@@ -1481,8 +1505,13 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
 
     Paths are read for the manifest's layout as the existing readers read
     them (a ``<jurisdiction>/.axiom`` manifest lists jurisdiction-relative
-    paths). ``None`` when it cannot be read. The same rule as
-    ``reviewed_replacement_admission.owner_coverage``.
+    paths). An entry of a manifest at the historical-root position names the
+    pair also when it is read under the primary's jurisdiction (a
+    pre-monorepo owner lists ``statutes/7/2014/a.yaml``), as the merge
+    guard's old-layout owner reader may read it. ``None`` when it cannot be
+    read. The same paths as ``reviewed_replacement_admission.owner_coverage``,
+    which admits no manifest it would count here as ignored (it supersedes
+    an exact pre-monorepo owner and refuses an ambiguous one).
     """
     try:
         payload = strict_loads(raw)
@@ -1492,13 +1521,16 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
     if not isinstance(entries, list):
         return None
     layouts = owner_layout_paths(primary)
-    prefix = primary.split("/", 1)[0] + "/" if path == layouts[1] else ""
+    jurisdiction = primary.split("/", 1)[0]
+    prefix = jurisdiction + "/" if path == layouts[1] else ""
     covered = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             return None
         if entry.get("deleted") is not True:
             covered.add(prefix + entry["path"])
+            if path == layouts[2]:
+                covered.add(f"{jurisdiction}/{entry['path']}")
     return bool(covered & {primary, companion_path(primary)})
 
 
