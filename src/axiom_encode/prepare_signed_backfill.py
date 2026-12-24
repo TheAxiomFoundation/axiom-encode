@@ -1375,12 +1375,23 @@ def split_atomic_source_input(atomic_source_json: str) -> dict[str, object]:
         except ImportError:  # run outside the package: the key stays unknown
             batch_on = False
         batch_keys = {"units"} if batch_on else set()
+        # ``replacement`` (docs/reviewed-pr-promotion.md, "Reviewed
+        # replacement (inactive)") exists only while both replacement lane
+        # switches are on: with either off it is an unknown key and refused
+        # below, exactly as before the key existed.
+        try:
+            from axiom_encode import reviewed_replacement_run
+
+            replacement_on = reviewed_replacement_run.enabled()
+        except ImportError:  # run outside the package: the key stays unknown
+            replacement_on = False
+        replacement_keys = {"replacement"} if replacement_on else set()
         # ``require_review_record`` is optional and may only be exactly
         # ``true``: the signing run then refuses a unit without a passed
         # review record, bound to its exact bytes, in the candidate pull
         # request body (docs/reviewed-pr-promotion.md, "Review record").
         # Without the key nothing is read and the result has no new key.
-        optional_keys = batch_keys | {"require_review_record"}
+        optional_keys = batch_keys | replacement_keys | {"require_review_record"}
         if set(payload) - optional_keys != {"schema", "transaction", "rulespec_pr"}:
             raise ValueError(
                 "reviewed PR promotion requires exactly transaction and rulespec_pr"
@@ -1423,6 +1434,26 @@ def split_atomic_source_input(atomic_source_json: str) -> dict[str, object]:
         normalized = split_atomic_source_input(json.dumps(inner, allow_nan=False))
         if normalized.get("reviewed_candidate_promotion") is not True:
             raise ValueError("reviewed PR promotion requires promotion mode")
+        if "replacement" in payload:
+            # One module replaced in place: one unit, and always with a
+            # passed review record that binds the old and new bytes.
+            if units is not None:
+                raise ValueError("a reviewed replacement names one unit, not units")
+            if payload.get("require_review_record") is not True:
+                raise ValueError(
+                    "a reviewed replacement requires require_review_record true"
+                )
+            problems = reviewed_replacement_run.replacement_request_problems(
+                payload["replacement"]
+            )
+            if problems:
+                raise ValueError("; ".join(problems))
+            return {
+                **normalized,
+                "rulespec_pr": number,
+                **review_record,
+                "promotion_replacement": payload["replacement"],
+            }
         if units is not None:
             return {
                 **normalized,
