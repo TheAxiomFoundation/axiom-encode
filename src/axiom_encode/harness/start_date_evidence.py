@@ -181,6 +181,17 @@ CURRENCY_DATE_FIELDS = (
 STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
 #: The one of them that says when the text was last revised.
 REVISION_DATE_FIELD = "manual_revision_date"
+# The effective-date fields that date the rule itself (#2782): two of them, and
+# only on a row that is one instrument, such as a memorandum, a notice or a plan
+# amendment. The corpus copies the metadata of a document to each of its rows. On
+# a statute, regulation or manual row these two hold the date of the current text
+# of a section or a whole chapter. Every other effective-date field holds the
+# date of a page version or a whole book: the current version of a POMS section
+# (``effective_date_printed``) or of a whole Colorado rule
+# (``rule_effective_date``), the active filing of a whole Rhode Island part
+# (``regulation_effective_date``), a manual's edition or its latest change.
+INSTRUMENT_DATE_FIELDS = ("effective_date", "effective_start")
+INSTRUMENT_DOCUMENT_CLASSES = frozenset({"policy", "guidance", "rulemaking"})
 # Metadata keys (at any depth) whose date records how the corpus captured the
 # text, not what the text says: they never bar the snapshot. Any other date
 # bars it unless it equals ``source_as_of`` (it then restates the snapshot,
@@ -1367,36 +1378,68 @@ _DATE_KIND_LABEL = re.compile(
     re.IGNORECASE,
 )
 # What takes the label from the date: another label without a date ("Issue Date:
-# Effective Date: 8/1/2020 9/1/2020": which date is which?), a negation ("not
-# (yet) effective") or an end ("repealed, effective").
+# Effective Date: 8/1/2020 9/1/2020": which date is which?), also any other word
+# with a colon ("Published: Effective: ..."), a negation ("not (yet) effective")
+# or an end ("repealed, effective", "Repealed. Effective"; for a repeal also with
+# its law in between: "Repealed. 1991, No. 186, s. 8(b), eff. May 7, 1992"). The
+# lists name words, so a word that they do not name lets the label through.
 _LABEL_NOT_OF_DATE = re.compile(
-    r"\b(?:dates?|effective|eff\.?|issued?|revised|revision|rev\.?|updated"
-    r"|not|never|longer|ends?|ended|ceases?|expired|repealed|rescinded|revoked"
-    r"|terminated|discontinued|deleted|obsolete)[^\w.;]*(?:\(\w+\)[^\w.;]*)?$",
+    r"(?:\b(?:dates?|effective|eff\.?|issued?|revised|revision|rev\.?|versions?"
+    r"|updated|not|never|longer)[^\w.;]*(?:\(\w+\)[^\w.;]*)?"
+    r"|\b(?:ends?|ended|ceases?|expired|repealed|rescinded|revoked|terminated"
+    r"|discontinued|deleted|obsolete|withdrawn|suspended|removed)\W*"
+    r"(?:\(\w+\)\W*)?"
+    r"|\b(?:repealed|rescinded|revoked)\b[^;\n]*"
+    r"|[^\d\s] ?:\s*)\Z",
     re.IGNORECASE,
+)
+# A revision stamp in front of an effective-date label: the word, at most two
+# more words, and its number or date. The label then dates the page version:
+# "Revision 25-4; Effective Oct. 1, 2025" (Texas), "Release Date: 04/04/2022
+# Effective Date: 04/04/2022" (Wisconsin).
+_REVISION_STAMP = re.compile(
+    r"\b(?:revision|revised|rev|version|release|updated|transmittal)\b[^\w\s]*"
+    r"(?:\s[^\s\d]+){0,2}\s?[^\s\d]*\d\S*(?:\s[^\s\d]*\d\S*)*\W*\Z",
+    re.IGNORECASE,
+)
+# "Effective Dates: 08/08/2023 - Present", at the date: the header of a POMS
+# section, which dates its current version.
+_DATE_TO_PRESENT = re.compile(
+    r".{4,28}?\d\s*(?:[-\u2010-\u2014]|to|through)\s*present\b",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
 def _printed_date_kinds(text: str, value: date, *, excerpt: bool = False) -> set[str]:
     """The kinds that the labels in ``text`` give the printed date ``value``.
 
-    At the start of an ``excerpt`` no clause opens: the cut may have removed
-    the word in front of the label ("no longer").
+    Where the text in front is cut off, at the start of an ``excerpt`` or of the
+    window, the label needs a whole word in front of it: the cut may have removed
+    "no longer" or "repealed".
     """
 
     kinds: set[str] = set()
     for start in _printed_date_starts(text, value):
-        before = text[max(0, start - _LABEL_WINDOW) : start]
-        if excerpt or start > _LABEL_WINDOW:
-            before = "x" + before
+        window = max(0, start - _LABEL_WINDOW)
+        before = text[window:start]
+        if window:
+            # The window can cut a word in two. What is left of it says nothing.
+            before = re.sub(r"\A\w+", "", before)
         before = re.sub(
             r"\s+", lambda run: "\n" if run[0].count("\n") > 1 else " ", before
         )
         found = _DATE_KIND_LABEL.search(before)
-        if found and not _LABEL_NOT_OF_DATE.search(before[: found.start("label")]):
-            kinds.add(
-                START_KIND_EFFECTIVE if found["effective"] else START_KIND_VERSION
-            )
+        if found is None:
+            continue
+        lead = before[: found.start("label")]
+        if (excerpt or window) and not re.search(r"[^\W\d_]", lead):
+            continue
+        if _LABEL_NOT_OF_DATE.search(lead):
+            continue
+        if not found["effective"]:
+            kinds.add(START_KIND_VERSION)
+        elif not (_REVISION_STAMP.search(lead) or _DATE_TO_PRESENT.match(text, start)):
+            kinds.add(START_KIND_EFFECTIVE)
     return kinds
 
 
@@ -3018,11 +3061,13 @@ def start_kind(
     """What kind of date the ``basis`` of ``start`` is, computed by code (#2782).
 
     ``effective`` and ``version`` need a positive form: a label directly in
-    front of the printed date, the witnessed heading, or a field of
-    :data:`EFFECTIVE_DATE_FIELDS` or :data:`CURRENCY_DATE_FIELDS`. Every other
-    printed or metadata date is ``unclear``, also an ``expression_date`` that
-    nothing else explains: the corpus writes effective, revision, publication
-    and even file dates there.
+    front of the printed date, the witnessed heading, a field of
+    :data:`CURRENCY_DATE_FIELDS`, or a field of :data:`INSTRUMENT_DATE_FIELDS`
+    on a unit that is one instrument (:data:`INSTRUMENT_DOCUMENT_CLASSES`).
+    Every other printed or metadata date is ``unclear``: a metadata field with
+    the effective date of a page version or a whole book, and an
+    ``expression_date`` that nothing else explains (the corpus writes effective,
+    revision, publication and even file dates there).
     """
 
     if basis is None:
@@ -3034,11 +3079,13 @@ def start_kind(
         kinds |= _printed_date_kinds(text, start, excerpt=True)
     if heading_effective_date(evidence.publisher_heading) == start:
         kinds.add(START_KIND_EFFECTIVE)
+    classes = {citation_document_class(path) for path in evidence.unit_citation_paths}
+    instrument = bool(classes) and classes <= INSTRUMENT_DOCUMENT_CLASSES
     for name, value in (evidence.stated_metadata or MetadataStartDates()).dates:
-        if value == start and name in EFFECTIVE_DATE_FIELDS:
-            kinds.add(START_KIND_EFFECTIVE)
-        elif value == start and name in CURRENCY_DATE_FIELDS:
+        if value == start and name in CURRENCY_DATE_FIELDS:
             kinds.add(START_KIND_VERSION)
+        elif value == start and name in INSTRUMENT_DATE_FIELDS and instrument:
+            kinds.add(START_KIND_EFFECTIVE)
     return next(
         (kind for kind in _STATED_DATE_KINDS if kind in kinds), START_KIND_UNCLEAR
     )

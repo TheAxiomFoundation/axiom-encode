@@ -474,10 +474,15 @@ effective | (a) Effective on and after October 1, 2024, the limit is $50.
 effective | Section 5, eff. 10-1-24.
 effective | Page 5 Effective~10/1/2024
 effective | ISSUE DATE 10/2024. Effective Date: 10/2024
+effective | The form was revised. Effective October 1, 2024, the limit is $50.
+effective | Effective Dates: 10/1/2024 - 9/30/2025
+effective | Section 4 was repealed in 2019.~~Effective October 1, 2024, the limit is $5.
+effective | Repealed, 10 SDR 82, effective 1/1/1984; 11 SDR 5, effective 10/1/2024
 version | COMBINED MANUAL ISSUE DATE 10/2024 The household receives it.
 version | COMBINED MANUAL~~ISSUE DATE 10/2024
 version | Revision Date: October 1, 2024
 version | Last revised 10/1/2024
+version | Rev. 5, Issue Date 10/2024
 unclear | Beginning October 1, 2024, the limit is $50.
 unclear | Use Form 9 (Rev. 10/2024).
 unclear | The change is effective October 1, 2024.
@@ -492,7 +497,34 @@ unclear | Effective Date~~10/1/2024
 unclear | Issue Date: Effective Date: 10/1/2024 11/1/2024
 unclear | Issue Date ! Effective Date~10/1/2024 ! 11/1/2024
 unclear | Issue Date~Effective Date~10/1/2024~11/1/2024
+unclear | Published: Effective: 10/1/2024 11/1/2024
+unclear | Supersedes: Effective Date: 10/1/2024
+unclear | Published:~~Effective 10/1/2024
+unclear | [Removed (2024)] Effective October 1, 2024
+unclear | Repealed. 2024, No. 186 (Adj. Sess.), s. 8(b), eff. October 1, 2024.
+unclear | Revision 24-4; Effective Oct. 1, 2024 The household gets a notice.
+unclear | Revision 24-4~~Effective October 1, 2024
+unclear | Revision Notice No. 24-4 (Effective 10/1/2024)
+unclear | Rev. 5, Effective 10/1/2024
+unclear | Version 3.2 Effective 10/1/2024
+unclear | Manual Transmittal 24-3, effective 10/1/2024
+unclear | Supersedes Transmittal 23-1, effective 10/1/2024
+unclear | Release Number: 24-3 Release Date: 10/01/2024 Effective Date: 10/01/2024
+unclear | Page revised September 1, 2024, effective October 1, 2024
+unclear | Last updated: 9/1/2024. Effective 10/1/2024
+unclear | Prior version (effective 10/1/2024, superseded 1/1/2025)
+unclear | Effective Dates: 10/01/2024 - Present
+unclear | Effective October 1, 2024 to present
 """
+_OTHER_LABELS = (
+    "date dates effective eff eff. issue issued revised revision rev rev. version"
+    " versions updated not never longer"
+).split()
+_ENDS = (
+    "end ends ended cease ceases expired repealed rescinded revoked terminated"
+    " discontinued deleted obsolete withdrawn suspended removed"
+).split()
+_STAMPS = "revision revised rev rev. version release updated transmittal".split()
 
 
 @pytest.mark.parametrize("line", _LABELLED.strip().splitlines())
@@ -500,6 +532,30 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
     kind, _, text = line.partition(" | ")
     text = text.replace("~", "\n").replace("!", "|")
     assert _kind("2024-10-01", evidence(), text) == ("printed", kind)
+
+
+@pytest.mark.parametrize(
+    "front",
+    [f"{word}, " for word in _OTHER_LABELS + _ENDS]
+    + [f"{word}{mark} " for word in _ENDS for mark in ".;"]
+    + [f"{word} by Laws 2024, c. 5, " for word in ("repealed", "rescinded", "revoked")]
+    + [f"{word} 24-3; " for word in _STAMPS]
+    + ["not (yet) ", "Published: "],
+)
+def test_a_word_in_front_takes_the_label_from_the_date(front):
+    text = f"{front}effective October 1, 2024"
+    # Also as the first word of the unit text or of a proof text (#2782).
+    for body in (text, f"The rule: {text}", text[0].upper() + text[1:]):
+        assert _kind("2024-10-01", evidence(), body) == ("printed", "unclear")
+        assert _kind("2024-10-01", evidence(), excerpt=body) == ("printed", "unclear")
+
+
+def test_the_window_in_front_of_the_date_can_cut_the_word():
+    # The label is seen in the last 64 characters: every place of the cut.
+    for front in ("This is no longer effective", "Repealed, effective"):
+        for gap in range(70):
+            text = f"{front}{' ' * gap} 10/1/2024"
+            assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
 
 
 def test_a_joined_word_or_a_long_gap_gives_no_kind():
@@ -516,19 +572,42 @@ def test_a_joined_word_or_a_long_gap_gives_no_kind():
     ("field", "kind"),
     [
         ("effective_date", "effective"),
-        ("latest_register_effective_date", "effective"),
+        ("effective_start", "effective"),
+        # The date of a page version or of a whole book, on every row.
+        ("effective_date_printed", "unclear"),
+        ("source_document_effective_date", "unclear"),
+        ("latest_register_effective_date", "unclear"),
+        ("regulation_effective_date", "unclear"),
+        ("rule_effective_date", "unclear"),
+        ("manual_effective_date", "unclear"),
         ("compiled_through_date", "version"),
+        ("nmac_current_through", "version"),
         # A "last revised" date, a printed effective date or a file date.
         ("expression_date", "unclear"),
     ],
 )
 def test_the_metadata_field_gives_the_kind(field, kind):
     stated = {} if field == "expression_date" else {field: "2024-10-01"}
+    guidance = POLICY.replace("/policy/", "/guidance/")
+    for path in (POLICY, guidance, MANUAL, REGULATION, STATUTE, None):
+        ev = evidence(
+            stated_metadata=metadata_start_dates(stated),
+            expression_date=date(2024, 10, 1),
+            unit_citation_paths=(path,) if path else (),
+        )
+        # Only a row that is one instrument has the date of the rule itself.
+        instrument = path in (POLICY, guidance)
+        expected = "unclear" if kind == "effective" and not instrument else kind
+        assert _kind("2024-10-01", ev) == ("metadata", expected)
+        assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", expected)
+
+
+def test_a_label_in_the_text_decides_beside_a_version_field():
     ev = evidence(
-        stated_metadata=metadata_start_dates(stated), expression_date=date(2024, 10, 1)
+        stated_metadata=metadata_start_dates({"effective_date_printed": "2024-10-01"})
     )
-    assert _kind("2024-10-01", ev) == ("metadata", kind)
-    assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", kind)
+    text = "Effective October 1, 2024, the limit is $50."
+    assert _kind("2024-10-01", ev, text) == ("printed", "effective")
 
 
 def test_the_other_bases_have_one_kind():
@@ -542,7 +621,9 @@ def test_the_other_bases_have_one_kind():
 def test_an_excerpt_shows_the_label_only_with_the_text_in_front():
     whole, cut = "Amended, effective March 1, 2026.", "effective March 1, 2026."
     assert _kind("2026-03-01", evidence(), excerpt=whole) == ("printed", "effective")
-    assert _kind("2026-03-01", evidence(), excerpt=cut) == ("printed", "unclear")
+    # Punctuation or a number in front does not show what was cut off.
+    for text in (cut, f", {cut}", f"({cut}", f"-{cut}", f"2/1/2026 {cut}"):
+        assert _kind("2026-03-01", evidence(), excerpt=text) == ("printed", "unclear")
 
 
 def test_the_writer_never_leaves_out_the_kind():
@@ -1996,7 +2077,8 @@ def test_writer_computes_the_basis_of_each_start(tmp_path, monkeypatch):
             "field": "versions[0].effective_from",
             "effective_from": "2024-12-16",
             "basis": "metadata",
-            "kind": "effective",
+            # The row's field is ``effective_date_printed``.
+            "kind": "unclear",
         }
     ]
     assert sbm.shape_problems(payload[sbm.FIELD]) == []
