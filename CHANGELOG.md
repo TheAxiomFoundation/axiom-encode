@@ -1,3 +1,7 @@
+## 0.2.2526
+
+- Accept a start that the unit's recorded publisher heading states (#2761)
+
 ## 0.2.2525
 
 - Raise the contributor runtime floor to the release with the surrounding text (after #2814) (#2911)
