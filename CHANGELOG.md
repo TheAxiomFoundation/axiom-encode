@@ -1,3 +1,11 @@
+## 0.2.2518
+
+- Ask for no pair of cases on the lines that only name a tax form (#2885)
+
+## 0.2.2517
+
+- Release closed citation, form code, address and list-label numbers from numeric recall (#2887)
+
 ## 0.2.2516
 
 - Accept a contributor runtime between a declared floor and main's version (#2872)
