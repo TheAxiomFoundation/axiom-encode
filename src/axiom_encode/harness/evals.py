@@ -1337,17 +1337,17 @@ class EvalWorkspace:
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
     # `excluded-import-modules.txt`: context modules left out as import
-    # targets (`import_load_guard.py`); None unless the default-off context
-    # import guard ran and left a module out.
+    # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
     # `surrounding-context.txt`: the own text of the units above this unit or
     # the other blocks of its manual page (`surrounding_context.py`).
     surrounding_context: _surrounding_context.SurroundingContext | None = None
 
 
-#: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
-#: do not load out of the copied context, with a note naming them. It changes
-#: what the model reads, so it stays off until an EncodeBench run measures it.
+#: Default-off EncodeBench arm: also leave modules that do not load out of the
+#: copied context (modules whose source contains the unit are always left out).
+#: It changes what the model reads, so it stays off until an EncodeBench run
+#: measures it.
 CONTEXT_IMPORT_GUARD_ENV = "AXIOM_ENCODE_CONTEXT_IMPORT_GUARD"
 EXCLUDED_IMPORT_FILE_NAME = "excluded-import-modules.txt"
 
@@ -7405,8 +7405,9 @@ def prepare_eval_workspace(
     ``surrounding_context`` is the text around this unit that can decide how
     it applies; an empty one leaves the workspace unchanged.
 
-    ``context_import_probe`` turns on the context import guard (see
-    `_context_import_exclusions`); without it the workspace is unchanged.
+    ``context_import_probe`` also leaves out context modules that do not load
+    (see `_context_import_exclusions`, which always leaves out a module whose
+    source contains the unit).
     """
     if producer_review_guidance is not None:
         if review_findings_paths:
@@ -7721,16 +7722,18 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
-        if context_import_probe is not None:
-            expanded_context, excluded_imports = _context_import_exclusions(
-                expanded_context,
-                context_corpus_root,
-                target_rel,
-                probe=context_import_probe,
-                source_citation_path=(
-                    citation if _looks_like_corpus_citation_path(citation) else None
-                ),
-            )
+        # The ancestor exclusion always runs: it is decided by corpus
+        # containment alone, and the compile gate refuses every import of an
+        # ancestor module. The load probe runs only while its arm is on.
+        expanded_context, excluded_imports = _context_import_exclusions(
+            expanded_context,
+            context_corpus_root,
+            target_rel,
+            probe=context_import_probe,
+            source_citation_path=(
+                citation if _looks_like_corpus_citation_path(citation) else None
+            ),
+        )
 
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
@@ -10059,7 +10062,11 @@ def _select_own_cfr_section_context_files(
     the live modules at that paragraph's path, or at its nearest ancestor
     paragraph that has any, and then the section file and its live
     subdirectory modules, so the encoder can import the value instead of
-    declaring a new input. The unit's own module is never selected.
+    declaring a new input. The unit's own module is never selected. A
+    selected module whose source contains the unit (the section file, or an
+    ancestor paragraph of the unit) is later left out by
+    `_context_import_exclusions` and listed in the excluded-imports note,
+    because the compile gate refuses its import.
     """
     group = _own_cfr_section_reference_group(citation, source_text)
     if group is None:
@@ -20003,22 +20010,41 @@ _CONTEXT_IMPORT_GUARD_KINDS = frozenset(
 )
 
 
+def _gate_resolved_context_module(
+    source_path: Path, base: str, policy_root: Path
+) -> Path:
+    """The file that the compile gate reads for an import of ``base``.
+
+    The gate resolves an import of the active jurisdiction in the active root.
+    For a context module of another checkout that is the active root's own file
+    at the same path, when it exists.
+    """
+
+    prefix, _, relative = base.partition(":")
+    if relative and prefix == jurisdiction_prefix(policy_root):
+        own = policy_root / f"{relative}.yaml"
+        if own.is_file():
+            return own
+    return source_path
+
+
 def _context_import_exclusions(
     expanded_context: list[tuple[Path, str]],
     policy_root: Path,
     target_rel: Path | None,
     *,
-    probe: Callable[[Path], _import_load_guard.LoadProbe],
+    probe: Callable[[Path], _import_load_guard.LoadProbe] | None,
     source_citation_path: str | None = None,
 ) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
     """Leave out context modules that the target must not import.
 
     A module whose source contains this unit's source (corpus containment,
-    as in the eval refusal) and a module that does not load on the pinned
-    engine are left out with their companion tests. The exclusions map each
-    import base to the reason and its rules with entity, dtype and period, so
-    the model can declare same-name inputs. A probe that cannot decide or
-    fails keeps the module.
+    as in the eval refusal) and, with a probe, a module that does not load on
+    the pinned engine are left out with their companion tests. The exclusions
+    map each import base to the reason and its rules with entity, dtype and
+    period, so the model can declare same-name inputs. Without a probe (its
+    arm is off) only the containment exclusion runs. A probe that cannot
+    decide or fails keeps the module.
     """
 
     excluded: dict[str, tuple[str, list[str]]] = {}
@@ -20033,7 +20059,11 @@ def _context_import_exclusions(
         if not base:
             continue
         try:
-            payload = _import_load_guard.parse_module(source_path.read_text())
+            payload = _import_load_guard.parse_module(
+                _gate_resolved_context_module(
+                    source_path, base, policy_root
+                ).read_text()
+            )
         except OSError:
             continue
         target_module = (
@@ -20061,6 +20091,8 @@ def _context_import_exclusions(
                 "modules of its sub-units replace it"
             )
         else:
+            if probe is None:
+                continue
             try:
                 verdict = probe(source_path)
             except Exception:
@@ -20072,10 +20104,13 @@ def _context_import_exclusions(
                 + (verdict.detail or "load failed")
                 + ")"
             )
-        excluded[base] = (
-            reason,
-            _import_load_guard.exported_rule_descriptions(payload),
-        )
+        try:
+            descriptions = _import_load_guard.exported_rule_descriptions(payload)
+        except ValueError:
+            # A rule name that cannot become text (a huge hex integer) lists
+            # no names; the module is still left out.
+            descriptions = []
+        excluded[base] = (reason, descriptions)
         excluded_modules.add(source_path.resolve())
     if not excluded_modules:
         return expanded_context, excluded
