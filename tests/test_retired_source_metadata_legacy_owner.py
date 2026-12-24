@@ -448,8 +448,11 @@ def test_guard_admits_only_the_landing_change_and_never_generator_ownership(
     assert base_issues == [
         f"{owner_path(PRIMARY).as_posix()} is not an encoder apply manifest",
         f"{IMPORTER} is missing a matching .axiom/encoding-manifests manifest",
-        f"{COMPANION} has only an encoder apply manifest that could not be verified",
-        f"{PRIMARY} has only an encoder apply manifest that could not be verified",
+        *(
+            f"{owner_path(PRIMARY).as_posix()} could not be verified, so {path} "
+            "has no verified manifest"
+            for path in (COMPANION, PRIMARY)
+        ),
     ]
     report = migrate(checkout, capsys)
     assert guard(checkout, changed(report)) == []

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, repin_allowance
 from axiom_encode import corpus_attestation_carry as carry_module
 from axiom_encode.corpus_attestation_carry import (
     GUARD_SWITCH_ON,
@@ -38,6 +38,9 @@ from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
 )
+from tests.test_repin_allowance import file as allowance_file
+from tests.test_repin_allowance import record as allowance_record
+from tests.test_repin_allowance import toolchain as allowance_toolchain
 
 UNIT = ("us", "statute", "2026-01-01-unit")
 SIBLING = ("us", "statute", "2026-01-02-sibling")
@@ -1433,8 +1436,8 @@ class TestGuardEndToEnd:
 
     # What `--all` says about the file of a manifest that it refuses.
     UNVERIFIED = (
-        "us/statutes/26/1.yaml has only an encoder apply manifest that could "
-        "not be verified"
+        ".axiom/encoding-manifests/us/statutes/26/1.json could not be verified, "
+        "so us/statutes/26/1.yaml has no verified manifest"
     )
 
     def test_switch_off_keeps_the_five_identity_issues(self, tmp_path):
@@ -1473,6 +1476,37 @@ class TestGuardEndToEnd:
         assert issues == cli._guard_generated_change_issues(
             repo, corpus_path=corpus, base_ref=base, all_files=True
         )
+
+    def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path):
+        """`--all` names the file of the stale manifest; a record can list it."""
+
+        repo, corpus, base = self._build(tmp_path, switch=False, new_body="changed")
+        issues = [str(issue) for issue in self._guard(repo, corpus, base)]
+        path = ".axiom/encoding-manifests/us/statutes/26/1.json"
+        assert self.UNVERIFIED in issues
+        raw = (repo / path).read_bytes()
+        records = allowance_file(
+            allowance_record(
+                module="us/statutes/26/1.yaml",
+                manifest=path,
+                manifest_sha256=hashlib.sha256(raw).hexdigest(),
+                issue_fingerprints=[
+                    repin_allowance.guard_issue_fingerprint(i) for i in issues
+                ],
+            )
+        )
+        admission = repin_allowance.admit(
+            base_allowances=records,
+            head_allowances=records,
+            base_toolchain=allowance_toolchain(("release-a", "a" * 64)),
+            head_toolchain=allowance_toolchain(("release-b", "b" * 64)),
+            changed_files=sorted(repin_allowance.REPIN_PATHS),
+            added_issues=issues,
+            today=date(2026, 12, 11),
+            head_manifests={path: raw},
+            allowed_record_sha256s=[hashlib.sha256(records).hexdigest()],
+        )
+        assert admission.refused == () and set(admission.admitted) == set(issues)
 
     def test_change_beyond_the_pin_keeps_today_s_refusal(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=True)

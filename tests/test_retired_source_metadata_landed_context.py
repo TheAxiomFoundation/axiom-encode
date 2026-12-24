@@ -196,14 +196,16 @@ def manifest_statements(built, issues) -> set[str]:
     other issues name.
     """
 
-    suffix = " has only an encoder apply manifest that could not be verified"
-    files = {str(i).removesuffix(suffix) for i in issues if str(i).endswith(suffix)}
-    others = {str(i) for i in issues if not str(i).endswith(suffix)}
-    listed = set()
+    lines = {str(i) for i in issues if " could not be verified, so " in str(i)}
+    others = {str(i) for i in issues} - lines
+    expected = set()
     for owner in {issue.split(" ", 1)[0] for issue in others}:
         payload = json.loads((built.repo / owner).read_bytes())
-        listed |= {item["path"] for item in payload["applied_files"]}
-    assert files == listed
+        expected |= {
+            f"{owner} could not be verified, so {item['path']} has no verified manifest"
+            for item in payload["applied_files"]
+        }
+    assert lines == expected
     return others
 
 

@@ -48115,7 +48115,10 @@ class TestGuardGenerated:
                 )
 
         missing = "{} is missing a matching .axiom/encoding-manifests manifest"
-        unverified = "{} has only an encoder apply manifest that could not be verified"
+        unverified = (
+            ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+            "so us/policies/held.yaml has no verified manifest"
+        )
         hand = "us-az/policies/hand.yaml"
 
         # Rows 1 and 2: modules without manifests, then one more by hand.
@@ -48142,7 +48145,7 @@ class TestGuardGenerated:
         standing = ".axiom/encoding-manifests/us/policies/other.json is not an "
         assert row_3 == [
             standing + "encoder apply manifest",
-            unverified.format("us/policies/held.yaml"),
+            unverified.format("other"),
             missing.format("us/policies/plain.yaml"),
         ]
         assert set(row_4) - set(row_3) == {missing.format(hand)}
@@ -48164,7 +48167,7 @@ class TestGuardGenerated:
         # A manifest that cannot be read names the module at its position.
         broken.unlink()
         manifest("us/policies/held.json", "not json")
-        assert unverified.format("us/policies/held.yaml") in guard(all_files=True)
+        assert unverified.format("held") in guard(all_files=True)
 
         # Taking the bad manifest away does not read as a standing issue.
         (tmp_path / ".axiom/encoding-manifests/us/policies/held.json").unlink()

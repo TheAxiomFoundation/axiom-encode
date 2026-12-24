@@ -31594,20 +31594,21 @@ def _guard_generated_change_issues(
     # manifest issue must not hide the module issues. A changed-file result is
     # not compared; its manifest issues alone refuse the change.
     issues: list[str] = []
-    unverified_paths = (
-        _unverified_manifest_claimed_paths(repo_path, surviving_manifest_paths)
+    unverified_owners = (
+        _unverified_manifest_claims(repo_path, surviving_manifest_paths)
         if manifest_issues
-        else frozenset()
+        else {}
     )
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if path in unverified_paths:
+            if path in unverified_owners:
                 # One text for every reason, so that a standing issue reads
-                # the same at the base and at the head.
+                # the same at the base and at the head. It starts with the
+                # manifest, as each issue that a re-pin allowance can name.
                 issues.append(
-                    f"{path} has only an encoder apply manifest that could not be "
-                    "verified"
+                    f"{unverified_owners[path]} could not be verified, so {path} "
+                    "has no verified manifest"
                 )
             elif all_files:
                 issues.append(
@@ -31666,18 +31667,18 @@ def _guard_generated_change_issues(
     return [*manifest_issues, *issues]
 
 
-def _unverified_manifest_claimed_paths(
+def _unverified_manifest_claims(
     repo_path: Path, manifest_paths: Sequence[str]
-) -> frozenset[str]:
-    """The files that these manifests name, read without any verification.
+) -> dict[str, str]:
+    """The first of these manifests that names each file, without verification.
 
     The guard uses this only to word the issue of a module that no verified
     manifest covers, never to accept one. A manifest that cannot be read, or
     names no file, stands for the module at its own position.
     """
 
-    claimed: set[str] = set()
-    for manifest_path in manifest_paths:
+    claimed: dict[str, str] = {}
+    for manifest_path in sorted(manifest_paths):
         relative = Path(manifest_path)
         try:
             payload = json.loads(
@@ -31704,8 +31705,9 @@ def _unverified_manifest_claimed_paths(
                 module.with_suffix(suffix).as_posix()
                 for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX)
             }
-        claimed |= named
-    return frozenset(claimed)
+        for path in named:
+            claimed.setdefault(path, relative.as_posix())
+    return claimed
 
 
 @dataclass(frozen=True)

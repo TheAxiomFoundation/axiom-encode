@@ -782,8 +782,8 @@ class TestEarlierReleaseEndToEnd:
         # Without the carry the guard also names the file of the refused manifest.
         assert [i for i in unwrapped if i not in issues] == [
             *self._identity(unwrapped),
-            "us/statutes/26/1.yaml has only an encoder apply manifest that could "
-            "not be verified",
+            f"{self.MANIFEST} could not be verified, so us/statutes/26/1.yaml "
+            "has no verified manifest",
         ]
         assert [i for i in issues if i not in unwrapped] == []
         assert report["carried_from_earlier_release"] == {self.MANIFEST: "rel-r"}
