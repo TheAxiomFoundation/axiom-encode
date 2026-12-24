@@ -99,12 +99,12 @@ def read_case_formula(source_text: str, start: int, end: int) -> CaseFormula | N
     """Read the paragraph whose item (ii) opens the clause at ``start:end``."""
 
     lines = list(_LABEL_LINE.finditer(source_text))
-    ends = [*(line.start() for line in lines[1:]), len(source_text)]
-    labels = [line[1] for line in lines]
-    texts = [source_text[a.end() : b].strip() for a, b in zip(lines, ends, strict=True)]
     at = next((i for i, line in enumerate(lines) if line.start() >= start), 0)
     if at < 2 or at + 1 == len(lines) or lines[at + 1].start() >= end:
         return None
+    ends = [*(line.start() for line in lines[1:]), len(source_text)]
+    labels = [line[1] for line in lines]
+    texts = [source_text[a.end() : b].strip() for a, b in zip(lines, ends, strict=True)]
     first = max((i for i in range(at) if labels[i] == "a"), default=0)
     letters = _LIST.match(" ".join(labels[first:]))
     if letters is None or (first and not labels[first - 1][0].isdigit()):

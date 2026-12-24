@@ -213,6 +213,11 @@ def test_a_doubtful_list_keeps_the_joined_clause(old, new):
     assert _reading(AGE.replace(old, new)) is None
 
 
+@pytest.mark.parametrize("before", ["", "2\n", "a\n", "i\n", "b\ni\n"])
+def test_a_text_with_few_labels_is_not_read(before):
+    assert _reading(f"{before}The levy is the rate (divided by 52).") is None
+
+
 def _reading(text):
     """What is read of the clause that holds the division, as the check cuts clauses."""
 
