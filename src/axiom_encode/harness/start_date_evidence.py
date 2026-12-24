@@ -2553,7 +2553,9 @@ def replacement_carry_refusal(
     not read), no amendment document dates the unit, and no start-date proof
     text of the rule prints a date, and (3) the replaced module writes the
     same date for the one rule with the same name, at the same version and
-    start key. A changed name, a moved date and a repeated name carry nothing.
+    start key. A changed name, a moved date and a repeated name carry nothing,
+    and no start of a rule is carried when the new module drops another start of
+    that rule: today's content would reach back over the dropped version.
     Neither does a default date of earlier encodes (:data:`DEFAULT_STARTS`), in
     any module, nor the capture date of the release
     (:attr:`StartDateEvidence.snapshot_dates`; a silent source gives it the
@@ -2650,6 +2652,15 @@ def replacement_carry_refusal(
                     f"the reviewed date reading says that `{text[slice(*place)]}` is "
                     f"no start of `{rule_name}`, but the rule has the start `{stated}`"
                 )
+    dropped = _starts_of(replaced.content, rule_name) - _starts_of(
+        raw_content, rule_name
+    )
+    if dropped:
+        return (
+            f"the replaced module has another start of `{rule_name}` "
+            f"(`{min(dropped)}`) that the new module does not write, so this start "
+            "would give one version's content to the period of another"
+        )
     return None
 
 
