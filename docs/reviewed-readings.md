@@ -83,13 +83,16 @@ findings says what would meet it. A module that meets today's demands passes.
 ## Reviewed date readings
 
 `src/axiom_encode/harness/data/reviewed_date_readings.jsonl` is a separate file
-with one use. A reviewed replacement may keep the start of the replaced module
+with two uses. First, a reviewed replacement may keep the start of the replaced module
 only while the source states no date
 ([start basis](validator-checks.md)). A text can print a date that starts
 nothing, such as the year in the name of an Act, or words such as `effective for
 the month` that start no rule. A record says so for one rule
 and one exact text, and then the printed dates are no barrier. It gives no start
-and no basis, and it has no effect on a new module.
+and no basis, and it has no effect on a new module. Second, a record can state
+that the rule was in force on a date (`in_force`). The start `2008-10-01` needs
+this statement, also when the text prints no date. The code checks only that the
+statement is there: the reviewer must read the source for it.
 
 Run `uv run python scripts/reviewed_date_reading_digest.py SOURCE.txt`. It prints
 the digest and each printed date with its offset, as the check finds them. Add

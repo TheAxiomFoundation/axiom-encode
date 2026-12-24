@@ -226,7 +226,7 @@ def promotion_start_basis(
         payload, source_text, evidence=evidence, raw_content=rulespec_content
     )
     if amendment_context:
-        for record in unsupported_replacement_starts(records, evidence):
+        for record in unsupported_replacement_starts(records, evidence, source_text):
             raise ValueError(
                 f"start `{record.effective_from}` of `{record.rule}` "
                 f"({record.field}) has no start basis"

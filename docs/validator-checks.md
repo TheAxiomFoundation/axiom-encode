@@ -653,8 +653,8 @@ no start (`replacement_carry_refusal`). All of these hold:
   start on it. A replacement carries it only when a
   [reviewed record](reviewed-readings.md#reviewed-date-readings) states that this
   rule was in force on that date (`in_force`). 7 USC 2017(a) and 2012(j) need no
-  statement (owner decision 2026-12-24). A unit with amendment documents gets no
-  `carried` label, so there the reviewer must look at this date.
+  statement (owner decision 2026-12-24). The record must also cover every date
+  that the text prints. The same holds with amendment documents.
 - The date is not a capture date of the release (`source_as_of`, or the first of
   the month after it), with or without a reading record: only the `snapshot`
   basis supports it. The check does not know the capture date of an older
@@ -696,8 +696,8 @@ an amendment document or a proof text.
 A unit with amendment or commencement documents is out of the start-basis rule,
 and its manifest has no label. A replacement of such a unit is still refused a
 start without a basis of its own that is `0001-01-01`, `1974-01-01`,
-`1990-01-01` or `2024-01-01`, or that a listed module already had. A real commencement on one of
-these dates that only the document prints is refused too. Nothing compares the
+`1990-01-01` or `2024-01-01`, that is `2008-10-01` without the statement above, or
+that a listed module already had. A real commencement on one of these dates that only the document prints is refused too. Nothing compares the
 old and the new periods of such a unit.
 
 The signed manifest labels the start `carried`, and `manifest:start-basis/shape`

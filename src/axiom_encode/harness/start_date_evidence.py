@@ -2023,8 +2023,8 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "imported module have no basis. With amendment or commencement "
         "context only the scaffold is refused (in a reviewed replacement also "
         "a start without a basis that is `1974-01-01`, `1990-01-01` or "
-        "`2024-01-01`, or that "
-        "a module on the list below already had), because an authenticated "
+        "`2024-01-01`, that is `2008-10-01` without the statement named below, "
+        "or that a module on the list below already had), because an authenticated "
         "commencement date can date the text. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
@@ -2034,7 +2034,9 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "start key, only while the source states no date, the unit is no "
         "manual unit, the date is not `1974-01-01`, `1990-01-01` or "
         "`2024-01-01` (which "
-        "earlier encodes wrote by default), the module is not on the list of "
+        "earlier encodes wrote by default), a reviewed record states that the "
+        "rule was in force on the date when it is `2008-10-01` (7 USC 2012(j) "
+        "and 2017(a) need none), the module is not on the list of "
         "modules known to have an unsupported start and the signed manifest "
         "labels the start `carried`. For this the reader also sees year ranges, "
         "dates without separators, days in words and words that date a start "
@@ -2549,6 +2551,32 @@ def _has_reviewed_reading(
     }
 
 
+def _lacks_in_force_statement(
+    evidence: StartDateEvidence, source_text: str, rule_name: str, start: date
+) -> bool:
+    """Whether this start needs a statement that nobody made.
+
+    True for a date of :data:`IN_FORCE_STATEMENT_STARTS` outside
+    :data:`IN_FORCE_DECIDED_MODULES`, when no reviewed record of this rule and
+    this exact text states that the rule was in force on it. The record must
+    also name exactly the dates that the text prints.
+    """
+
+    replaced = evidence.replaced_module
+    if start not in IN_FORCE_STATEMENT_STARTS or (
+        replaced is not None and replaced.path in IN_FORCE_DECIDED_MODULES
+    ):
+        return False
+    text = scanned_source_text(source_text)
+    requested = (evidence.unit_citation_paths or ("",))[0]
+    record = reviewed_date_readings.lookup(requested, text, rule_name)
+    return not (
+        reviewed_date_readings.states_in_force(record, start)
+        and reviewed_date_readings.recorded_dates(record)
+        == {(a, text[a:b]) for a, b in carry_date_spans(text)}
+    )
+
+
 def _starts_of(content: str, rule_name: str | None = None) -> set[date]:
     """The readable starts of a module, or of its rule with this name."""
 
@@ -2689,13 +2717,7 @@ def replacement_carry_refusal(
         barriers.append(f"an `{START_DATE_PROOF_KIND}` proof text prints a date")
     if barriers:
         return "the source is not silent on dates (" + "; ".join(barriers) + ")"
-    if (
-        start in IN_FORCE_STATEMENT_STARTS
-        and replaced.path not in IN_FORCE_DECIDED_MODULES
-        and not reviewed_date_readings.states_in_force(
-            reviewed_date_readings.lookup(requested, text, rule_name), start
-        )
-    ):
+    if _lacks_in_force_statement(evidence, source_text, rule_name, start):
         return (
             f"earlier encodes also wrote `{start}` by default, and no reviewed "
             f"record states that `{rule_name}` was in force on it"
@@ -2736,7 +2758,9 @@ def replacement_carry_refusal(
 
 
 def unsupported_replacement_starts(
-    records: Sequence[StartBasisRecord], evidence: StartDateEvidence
+    records: Sequence[StartBasisRecord],
+    evidence: StartDateEvidence,
+    source_text: str,
 ) -> list[StartBasisRecord]:
     """The starts that a replacement never writes, also with amendment documents.
 
@@ -2744,8 +2768,9 @@ def unsupported_replacement_starts(
     document can date it. But a start without a basis of its own that is the
     scaffold or a default date of earlier encodes, or that the replaced module
     writes and that module is on the list of known unsupported starts, came
-    from the replaced module and not from a document. Empty for a new module
-    and for a repair.
+    from the replaced module and not from a document. So does a date that needs
+    a statement that nobody made (:func:`_lacks_in_force_statement`). Empty for
+    a new module and for a repair.
     """
 
     replaced = evidence.replaced_module
@@ -2757,7 +2782,15 @@ def unsupported_replacement_starts(
     return [
         record
         for record in records
-        if record.basis is None and record.effective_from in never
+        if record.basis is None
+        and (
+            record.effective_from in never
+            or any(
+                record.effective_from == start.isoformat()
+                and _lacks_in_force_statement(evidence, source_text, record.rule, start)
+                for start in IN_FORCE_STATEMENT_STARTS
+            )
+        )
     ]
 
 
@@ -3423,7 +3456,7 @@ def start_basis_issues(
         if raw_content is not None
         else frozenset()
     )
-    never = unsupported_replacement_starts(records, evidence)
+    never = unsupported_replacement_starts(records, evidence, source_text)
     refused: dict[tuple[bool, str], list[StartBasisRecord]] = {}
     for record in records:
         if record.basis is not None or (record.rule_index, record.field) in carried:

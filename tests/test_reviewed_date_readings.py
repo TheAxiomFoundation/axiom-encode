@@ -137,13 +137,16 @@ def test_the_default_date_of_2008_needs_a_statement(monkeypatch):
     assert UNSTATED in message()
     use(monkeypatch, record(**silent, in_force=IN_FORCE))
     assert refused(text=SILENT, path=UNDECIDED) == []
-    # Another date, rule, text or a pending review states nothing.
+    # Another date, rule, text, a pending review or a date that the text does
+    # not print: the record states nothing.
     for change in (
         {"in_force": {**IN_FORCE, "start": "2008-10-02"}},
         {"in_force": IN_FORCE, "rule": "another_rule"},
         {"in_force": IN_FORCE, "source_text_sha256": text_sha256(TEXT)},
+        {"in_force": IN_FORCE, "reviewer": "pending-owner-review", "reviewed_at": None},
+        {"in_force": IN_FORCE, "dates": record()["dates"]},
     ):
-        use(monkeypatch, record(**silent, **change))
+        use(monkeypatch, {**record(**silent), **change})
         assert UNSTATED in message()
     # The reading of the printed dates is no statement, and the reverse.
     use(monkeypatch, record())
@@ -155,6 +158,20 @@ def test_the_default_date_of_2008_needs_a_statement(monkeypatch):
     # Another date needs no statement.
     use(monkeypatch)
     assert refused(text=SILENT, path=UNDECIDED, start="2009-10-01") == []
+
+
+def test_amendment_documents_do_not_replace_the_statement(monkeypatch):
+    unit = {"text": SILENT, "amendment_context": True}
+    [(check, message)] = refused(**unit, path=UNDECIDED)
+    assert check == WITHOUT and START in message
+    # A real commencement on another date is left to the documents.
+    assert refused(**unit, path=UNDECIDED, start="2009-10-01") == []
+    for path in sde.IN_FORCE_DECIDED_MODULES:
+        assert refused(**unit, path=path) == []
+    # A new module is not a replacement.
+    assert refused(**unit, path=UNDECIDED, replaced=False) == []
+    use(monkeypatch, record(text=SILENT, printed=[], in_force=IN_FORCE))
+    assert refused(**unit, path=UNDECIDED) == []
 
 
 def test_the_owner_decision_names_two_modules():
@@ -533,9 +550,6 @@ def test_the_writer_stops_at_a_default_date_beside_an_amendment_document(
     unit = (release, attestation, CITE, yaml.safe_load(module(start)), body)
     replaced = sde.ReplacedModule("us/statutes/42/1397jj/c/1.yaml", module(start))
     assert sbm.FIELD not in _write(monkeypatch, *unit)
-    if start == START:
-        assert sbm.FIELD not in _write(monkeypatch, *unit, replaced)
-        return
     with pytest.raises(ValueError, match="has no start basis"):
         _write(monkeypatch, *unit, replaced)
     # The date stays when the unit text prints it.
