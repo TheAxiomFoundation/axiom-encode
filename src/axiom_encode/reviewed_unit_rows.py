@@ -33,12 +33,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.corpus_resolver import require_canonical_corpus_citation_path
 from axiom_encode.unit_classification import EXCLUDED, SCHEMA
 
 #: Top-level folder of a jurisdiction repository that holds the files.
@@ -101,7 +102,7 @@ CHECK_MODULE = declare_check(
     title="Module defers a duty that has no landed, valid row",
     requires=(
         "A changed module comes after the reviewed rows of its unit, and it "
-        "defers no branch text whose reviewed row was withdrawn."
+        "defers no branch whose reviewed row was withdrawn."
     ),
     why=(
         "The row is the only proof that a deferred branch states no rule. A "
@@ -158,6 +159,8 @@ class UnitDutyRows:
 
     citation_path: str
     branches: Mapping[tuple[str, ...], frozenset[str]]
+    #: Hashes of the unit's withdrawn texts, of every corpus version.
+    withdrawn: frozenset[str] = frozenset()
 
     def proves(self, path: tuple[str, ...], branch_text: str) -> bool:
         """The exact branch, with exactly this text, is a reviewed duty."""
@@ -166,7 +169,17 @@ class UnitDutyRows:
             bool(path)
             and bool(branch_text.strip())
             and text_sha256(branch_text) in self.branches.get(path, frozenset())
+            and not self.withdraws(branch_text)
         )
+
+    def withdraws(self, branch_text: str) -> bool:
+        """The decision on this text was withdrawn, in any version or branch.
+
+        A deferral covers the descendants of its branch as well, so a valid
+        row of a parent does not cover a child with a withdrawn text.
+        """
+
+        return text_sha256(branch_text) in self.withdrawn
 
 
 def _text(value: object, label: str) -> str:
@@ -405,20 +418,22 @@ def checkout_row_files(checkout_root: Path) -> RowFiles:
     return RowFiles(lambda relative: _read_plain(checkout_root, relative))
 
 
-def load_unit_duty_rows(
-    checkout_root: Path,
+def unit_duty_rows(
+    rows: Iterable[ReviewedRow],
     citation_path: str,
     *,
     source_sha256: str,
     corpus_row_version: str,
 ) -> UnitDutyRows | None:
-    """The duty rows of a checkout that bind this text and corpus version."""
+    """The duty rows of one unit that bind this text and corpus version."""
 
     branches: dict[tuple[str, ...], set[str]] = {}
-    for row in checkout_row_files(checkout_root).unit(citation_path):
-        if (
-            row.withdrawn is None
-            and row.unit_class == AGENCY_OR_STAFF_PROCEDURE
+    withdrawn: set[str] = set()
+    for row in rows:
+        if row.withdrawn is not None:
+            withdrawn.add(row.branch_sha256)
+        elif (
+            row.unit_class == AGENCY_OR_STAFF_PROCEDURE
             and row.source_sha256 == source_sha256
             and row.corpus_row_version == corpus_row_version
         ):
@@ -426,7 +441,26 @@ def load_unit_duty_rows(
     if not branches:
         return None
     return UnitDutyRows(
-        citation_path, {path: frozenset(found) for path, found in branches.items()}
+        citation_path,
+        {path: frozenset(found) for path, found in branches.items()},
+        frozenset(withdrawn),
+    )
+
+
+def load_unit_duty_rows(
+    checkout_root: Path,
+    citation_path: str,
+    *,
+    source_sha256: str,
+    corpus_row_version: str,
+) -> UnitDutyRows | None:
+    """:func:`unit_duty_rows` from the files of a checkout."""
+
+    return unit_duty_rows(
+        checkout_row_files(checkout_root).unit(citation_path),
+        citation_path,
+        source_sha256=source_sha256,
+        corpus_row_version=corpus_row_version,
     )
 
 
@@ -449,7 +483,13 @@ def is_classification_path(relative: str) -> bool:
 def classification_change_issues(
     relative: str, base: RowFiles, head: RowFiles
 ) -> list[ValidationIssue]:
-    """A change may add a row or withdraw one; it may not delete or edit one."""
+    """A change may add a row or withdraw one; it may not delete or edit one.
+
+    A file on the base that this parser cannot read refuses every change of it,
+    a repair as well. Such a file cannot land through this check. A later,
+    stricter parser must therefore still read the rows that landed before it,
+    or come with a reviewed migration of the files.
+    """
 
     def issue(message: str, row: ReviewedRow | None = None) -> ValidationIssue:
         return ValidationIssue(
@@ -462,6 +502,19 @@ def classification_change_issues(
             ),
         )
 
+    if classification_document(relative) is None:
+        try:
+            deleted = head.raw(relative) is None
+        except ReviewedRowError:
+            deleted = False
+        if deleted:
+            return []
+        return [
+            issue(
+                f"not a classification file; {CLASSIFICATION_ROOT}/ holds only "
+                "<document>.json"
+            )
+        ]
     try:
         before = base.rows(relative)
     except ReviewedRowError as exc:
@@ -500,19 +553,19 @@ def module_row_issues(
     citation_path: str,
     base: RowFiles,
     head: RowFiles,
-    duty_texts: Callable[[], Mapping[tuple[str, ...], frozenset[str]]],
+    unproven_deferrals: Callable[[tuple[ReviewedRow, ...]], Sequence[tuple[str, ...]]],
 ) -> list[ValidationIssue]:
     """Issues of one new or changed module with the rows at the protected base.
 
     - The rows of the module's unit may not change with the module: they are
       reviewed and landed before their use.
-    - A deferral of a branch that has a withdrawn row needs a valid row for the
-      text of the branch in the pinned corpus. This also finds a module that
-      was signed before the withdrawal.
+    - In a unit with a withdrawn row, each deferral of the module must hold with
+      the rows that are left. This also finds a module that was signed before
+      the withdrawal.
 
-    ``duty_texts`` gives the texts of the deferred branches that no other
-    ground covers. It is called only when the unit has a withdrawn row, and it
-    raises ``ValueError`` when the unit cannot be read.
+    ``unproven_deferrals`` gives the deferred branches that the validator does
+    not accept with these rows. It is called only when the unit has a withdrawn
+    row, and an error in it is a refusal.
     """
 
     def issue(message: str, branch: tuple[str, ...] = ()) -> ValidationIssue:
@@ -527,6 +580,11 @@ def module_row_issues(
         )
 
     try:
+        # Another spelling of the unit would find no row of it.
+        require_canonical_corpus_citation_path(citation_path)
+    except (TypeError, ValueError) as exc:
+        return [issue(f"the unit of a module with deferrals is not named: {exc}")]
+    try:
         rows = base.unit(citation_path)
         now = head.unit(citation_path)
     except ReviewedRowError as exc:
@@ -540,25 +598,29 @@ def module_row_issues(
                 "the rows first, then the module"
             )
         ]
-    withdrawn = {row.branch: row.withdrawn for row in rows if row.withdrawn is not None}
-    if not withdrawn:
+    reasons = sorted(
+        {
+            f"branch {'/'.join(row.branch) or '<whole unit>'}: {row.withdrawn}"
+            for row in rows
+            if row.withdrawn is not None
+        }
+    )
+    if not reasons:
         return []
     try:
-        texts = duty_texts()
-    except ValueError as exc:
+        unproven = unproven_deferrals(rows)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
         return [
             issue(
-                f"a reviewed row of the unit was withdrawn, and the unit text cannot be read: {exc}"
+                "a reviewed row of the unit was withdrawn, and the deferrals "
+                f"cannot be judged again: {exc}"
             )
         ]
-    valid = {(row.branch, row.branch_sha256) for row in rows if row.withdrawn is None}
     return [
         issue(
-            f"the reviewed duty row of branch {'/'.join(branch)} was withdrawn: "
-            f"{withdrawn[branch]}",
+            f"the deferral of branch {'/'.join(branch) or '<whole unit>'} does not "
+            f"hold after a reviewed row was withdrawn ({'; '.join(reasons)})",
             branch,
         )
-        for branch, found in texts.items()
-        if branch in withdrawn
-        and not (found and all((branch, text_sha256(text)) in valid for text in found))
+        for branch in unproven
     ]

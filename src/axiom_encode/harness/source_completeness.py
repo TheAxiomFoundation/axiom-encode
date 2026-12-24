@@ -12971,43 +12971,51 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((base, module_root)))
 
 
-def uncovered_deferral_texts(
-    payload: object, *, corpus_citation_path: str, source_text: str
-) -> dict[tuple[str, ...], frozenset[str]]:
-    """The texts of the deferred branches that no ground but a duty row covers.
+def unproven_deferral_branches(
+    payload: object,
+    *,
+    corpus_citation_path: str,
+    source_text: str,
+    authenticated_same_act_aliases: Sequence[str] = (),
+    reviewed_duty_rows: UnitDutyRows | None = None,
+) -> list[tuple[str, ...]]:
+    """The deferred source branches that the deferral check does not accept.
 
-    A branch that the source does not hold has no text.
+    It reads the text as :func:`analyze_complete_source_unit` does. An output
+    outside the unit's own anchors names no source branch and is not listed.
     """
 
     module = payload.get("module") if isinstance(payload, dict) else None
     records = module.get("deferred_outputs") if isinstance(module, dict) else None
     if not isinstance(records, list):
-        return {}
-    branches = recognize_source_structure(
-        source_text, corpus_citation_path=corpus_citation_path
-    )
+        return []
+    source_text = source_text.strip()
     covered, _issues = _deferred_coverage(
         payload,
         corpus_citation_path=corpus_citation_path,
         source_text=source_text,
-        branches=branches,
+        branches=recognize_source_structure(
+            source_text, corpus_citation_path=corpus_citation_path
+        ),
+        authenticated_same_act_aliases=authenticated_same_act_aliases,
+        reviewed_duty_rows=reviewed_duty_rows,
     )
-    found: dict[tuple[str, ...], frozenset[str]] = {}
+    anchors = [
+        anchor.lower() for anchor in _deferral_anchor_bases(corpus_citation_path)
+    ]
+    found: list[tuple[str, ...]] = []
     for record in records:
         if not isinstance(record, dict):
             continue
         target = str(record.get("output") or "").strip().split("#", 1)[0].lower()
-        for anchor in _deferral_anchor_bases(corpus_citation_path):
-            if not target.startswith(f"{anchor.lower()}/"):
+        for anchor in anchors:
+            if target != anchor and not target.startswith(f"{anchor}/"):
                 continue
-            tail = target[len(anchor) + 1 :]
-            path = tuple(part for part in tail.split("/") if part)
+            path = tuple(part for part in target[len(anchor) :].split("/") if part)
             if path not in covered:
-                found[path] = frozenset(
-                    branch.text for branch in branches if branch.path == path
-                )
+                found.append(path)
             break
-    return found
+    return list(dict.fromkeys(found))
 
 
 def _manual_or_form_module_target(corpus_citation_path: str) -> str | None:
@@ -20025,7 +20033,8 @@ def _reviewed_duty_covers_branch(
 
     A deferral covers every branch with this path and all their descendants,
     also when a unit uses one label twice. So each text with this path needs
-    its row, and a descendant must stand inside one of these texts.
+    its row, a descendant must stand inside one of these texts, and no text of
+    a descendant may have a withdrawn row.
     """
 
     if reviewed_duty_rows is None or not path:
@@ -20039,7 +20048,8 @@ def _reviewed_duty_covers_branch(
             for branch in own
         )
         and all(
-            any(
+            not reviewed_duty_rows.withdraws(branch.text)
+            and any(
                 owner.start <= branch.start and branch.end <= owner.end for owner in own
             )
             for branch in branches

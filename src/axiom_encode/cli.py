@@ -35243,7 +35243,7 @@ def _guard_reviewed_row_issues(
         except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
             # Another check reads the module; this one needs a citation.
             continue
-        if module.get("deferred_outputs") and isinstance(citation, str):
+        if module.get("deferred_outputs"):
             modules.append((relative, payload, citation))
     if not files and not modules:
         return []
@@ -35266,8 +35266,8 @@ def _guard_reviewed_row_issues(
                 citation_path=citation,
                 base=base,
                 head=head,
-                duty_texts=partial(
-                    _guard_uncovered_deferral_texts,
+                unproven_deferrals=partial(
+                    _guard_unproven_deferrals,
                     payload,
                     citation,
                     local_corpus_release,
@@ -35277,14 +35277,34 @@ def _guard_reviewed_row_issues(
     return issues
 
 
-def _guard_uncovered_deferral_texts(
-    payload: dict[str, Any], citation: str, local_corpus_release: LocalCorpusRelease
-) -> dict[tuple[str, ...], frozenset[str]]:
-    from axiom_encode.harness.source_completeness import uncovered_deferral_texts
+def _guard_unproven_deferrals(
+    payload: dict[str, Any],
+    citation: str,
+    local_corpus_release: LocalCorpusRelease,
+    rows: Sequence[Any],
+) -> list[tuple[str, ...]]:
+    """The module's deferrals that do not hold with these rows on the pinned text."""
+
+    from axiom_encode.harness.source_completeness import unproven_deferral_branches
+    from axiom_encode.harness.validator_pipeline import (
+        _authenticated_same_act_aliases_from_metadata,
+    )
+    from axiom_encode.reviewed_unit_rows import unit_duty_rows
 
     source = resolve_local_corpus_source(citation, local_corpus_release)
-    return uncovered_deferral_texts(
-        payload, corpus_citation_path=citation, source_text=source.body
+    return unproven_deferral_branches(
+        payload,
+        corpus_citation_path=citation,
+        source_text=source.body,
+        authenticated_same_act_aliases=_authenticated_same_act_aliases_from_metadata(
+            {"source_attestation": source.to_attestation()}
+        ),
+        reviewed_duty_rows=unit_duty_rows(
+            rows,
+            citation,
+            source_sha256=source.resolved_text_sha256,
+            corpus_row_version=source.row.version,
+        ),
     )
 
 

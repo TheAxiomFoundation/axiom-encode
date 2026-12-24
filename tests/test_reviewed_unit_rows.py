@@ -11,11 +11,16 @@ import pytest
 from axiom_encode import cli
 from axiom_encode import reviewed_unit_rows as rows
 from axiom_encode.content_merge_guard import CONTROL_PLANE_ROOT_DIRECTORIES
+from axiom_encode.corpus_resolver import resolve_local_corpus_source
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.unit_classification import SCHEMA
 from axiom_encode.validation_waiver_scope import audit_unread_class
 from tests.reviewed_row_fixtures import duty_rows
+from tests.test_evals import (
+    _canonical_rulespec_content_root,
+    _write_test_corpus_release,
+)
 
 DOCUMENT = "us/regulation/7/273"
 UNIT = "us/regulation/7/273/90"
@@ -398,7 +403,12 @@ def _guard(root, monkeypatch, base_files, head_files, *, source=SOURCE, base=Tru
     def resolve(_citation, _release):
         if source is None:
             raise ValueError("no such unit")
-        return SimpleNamespace(body=source)
+        return SimpleNamespace(
+            body=source,
+            resolved_text_sha256=rows.text_sha256(source),
+            row=SimpleNamespace(version=VERSION),
+            to_attestation=lambda: {},
+        )
 
     monkeypatch.setattr(cli, "resolve_local_corpus_source", resolve)
     judged = []
@@ -442,14 +452,14 @@ def test_the_guard_admits_a_module_with_the_row_of_another_unit(tmp_path, monkey
 def test_the_guard_refuses_a_module_after_the_withdrawal(tmp_path, monkeypatch):
     base = {PATH: _file(WITHDRAWN)}
     (issue,) = _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT})
-    assert "withdrawn: It states a rule." in issue
+    assert "branch a does not hold" in issue and "It states a rule." in issue
 
 
 def test_a_valid_row_of_another_text_does_not_hide_a_withdrawal(tmp_path, monkeypatch):
     other = _row(branch_sha256="1" * 64)
     base = {PATH: _file(WITHDRAWN, other)}
     (issue,) = _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT})
-    assert "withdrawn: It states a rule." in issue
+    assert "branch a does not hold" in issue and "It states a rule." in issue
 
 
 def test_a_withdrawal_of_an_old_text_does_not_stop_the_new_text(tmp_path, monkeypatch):
@@ -471,6 +481,134 @@ def test_a_withdrawal_does_not_stop_a_named_dependency(tmp_path, monkeypatch):
     }
     head = {"us/statutes/7/2099.yaml": module.replace("us/regulation/7/273/90", unit)}
     assert _guard(tmp_path, monkeypatch, base, head, source=text) == []
+
+
+# Branch (a) holds two items; the second one states a rule.
+NESTED = (
+    "(a) The State agency must publish the plan.\n\n(1) It files one copy.\n\n"
+    "(2) The household is not eligible for that month.\n\n"
+    "(b) The allotment equals 30 percent of net income."
+)
+
+
+def _nested_row(branch, source, **changes):
+    (text,) = (
+        found.text
+        for found in sc.recognize_source_structure(source, corpus_citation_path=UNIT)
+        if found.path == tuple(branch.split("/"))
+    )
+    digest = rows.text_sha256(source)
+    return _row(branch=branch, text=text, source_sha256=digest, **changes)
+
+
+@pytest.mark.parametrize("child_version", [VERSION, "older"])
+def test_a_parent_row_does_not_cover_a_withdrawn_child(
+    tmp_path, monkeypatch, child_version
+):
+    before = NESTED
+    if child_version != VERSION:
+        before = NESTED.replace("one copy", "two copies")
+    child = _nested_row("a/2", before, corpus_row_version=child_version)
+    withdrawn = {**child, "withdrawn": "It states a rule."}
+    parent = _nested_row("a", NESTED)
+
+    reviewed = _load(tmp_path, _file(parent), source=NESTED)
+    assert _coverage(reviewed, source=NESTED)[0] == {("a",)}
+    reviewed = _load(tmp_path, _file(parent, withdrawn), source=NESTED)
+    assert _coverage(reviewed, source=NESTED)[0] == set()
+    base = {PATH: _file(parent, withdrawn)}
+    (issue,) = _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT}, source=NESTED)
+    assert "branch a does not hold" in issue and "a/2: It states a rule." in issue
+
+
+def test_a_withdrawn_parent_does_not_stop_a_child_with_its_own_row(
+    tmp_path, monkeypatch
+):
+    parent = _nested_row("a", NESTED, withdrawn="Item 2 states a rule.")
+    base = {PATH: _file(parent, _nested_row("a/1", NESTED))}
+    head = {MODULE: MODULE_TEXT.replace("/90/a#", "/90/a/1#")}
+    assert _guard(tmp_path, monkeypatch, base, head, source=NESTED) == []
+
+
+def test_the_guard_reads_the_text_as_the_validator_does(tmp_path, monkeypatch):
+    # The body of the corpus ends with a line break; the last branch of a bare
+    # outline keeps it unless the text is stripped first.
+    unit = "nz/statute/act/public/2018/0032/section/71"
+    document = unit.rsplit("/", 1)[0]
+    body = (
+        "The secretary shall perform the following actions:—\n"
+        "a\nThe secretary shall file an annual administration report;\n"
+        "b\nThe secretary shall publish a copy of the plan.\n"
+    )
+    raw, stripped = (
+        [
+            branch.text
+            for branch in sc.recognize_source_structure(text, corpus_citation_path=unit)
+            if branch.path == ("b",)
+        ]
+        for text in (body, body.strip())
+    )
+    assert raw != stripped
+    digest = rows.text_sha256(body)
+    valid = _row("b", stripped[0], citation_path=unit, source_sha256=digest)
+    old = {**valid, "branch_sha256": "1" * 64, "withdrawn": "It states a rule."}
+    base = {
+        f"unit-classification/{document}.json": _file(valid, old, document=document)
+    }
+    module = MODULE_TEXT.replace(UNIT, unit).replace(
+        "us:regulations/7-cfr/273/90/a", "nz:statutes/act/public/2018/0032/section/71/b"
+    )
+    head = {"nz/statutes/act/public/2018/0032/section/71.yaml": module}
+    assert _guard(tmp_path, monkeypatch, base, head, source=body) == []
+    (tmp_path / "second").mkdir()
+    changed = body.replace("the plan", "the plan and pay 10 dollars")
+    assert _guard(tmp_path / "second", monkeypatch, base, head, source=changed)
+
+
+def test_the_guard_passes_the_authenticated_act_name(monkeypatch):
+    unit = "us-ms/statute/27-7-5"
+    text = (
+        "(a) For calendar year 2030 and later, except as otherwise provided in "
+        "Section 2 of this act, the rate shall be three percent (3%)."
+    )
+    payload = {
+        "module": {
+            "deferred_outputs": [
+                {
+                    "output": "us-ms:statutes/27-7-5/a#rate",
+                    "reason": f"{unit}(a) cannot be encoded because Section 2 of "
+                    "the 2025 act is unavailable.",
+                }
+            ]
+        }
+    }
+    vintage = {"law_vintage": {"bill": "House Bill 1", "legislature": "2025 Session"}}
+
+    def unproven(metadata):
+        source = SimpleNamespace(
+            body=text,
+            resolved_text_sha256="0" * 64,
+            row=SimpleNamespace(version=VERSION),
+            to_attestation=lambda: {"row": {"metadata": metadata}},
+        )
+        monkeypatch.setattr(cli, "resolve_local_corpus_source", lambda *_: source)
+        return cli._guard_unproven_deferrals(payload, unit, None, ())
+
+    assert unproven({}) == [("a",)]
+    assert unproven(vintage) == []
+
+
+def test_a_module_with_another_spelling_of_the_unit_is_refused(tmp_path, monkeypatch):
+    base = {PATH: _file(WITHDRAWN)}
+    head = {MODULE: MODULE_TEXT.replace(UNIT, f"/{UNIT}")}
+    (issue,) = _guard(tmp_path, monkeypatch, base, head)
+    assert "is not named" in issue
+
+
+def test_only_classification_files_enter_the_folder():
+    other = "unit-classification/README.md"
+    assert "holds only" in _changes(None, b"text", other)[0]
+    assert _changes(b"text", None, other) == []
 
 
 def test_an_unreadable_unit_with_a_withdrawal_is_refused(tmp_path, monkeypatch):
@@ -532,3 +670,44 @@ def test_the_validator_reads_the_rows_of_its_own_checkout(tmp_path, monkeypatch)
     assert pipeline._complete_source_reviewed_duty_rows(UNIT) is None
     pipeline.local_corpus_release = None
     assert pipeline._complete_source_reviewed_duty_rows(UNIT) is None
+
+
+def _release(tmp_path, body):
+    release = _write_test_corpus_release(
+        tmp_path, [{"citation_path": UNIT, "body": body}]
+    )
+    return release, resolve_local_corpus_source(UNIT, release)
+
+
+@pytest.mark.parametrize("tail", ["", "\n"])
+def test_the_complete_source_analysis_uses_the_rows(tmp_path, tail):
+    release, source = _release(tmp_path, SOURCE + tail)
+    root = _canonical_rulespec_content_root(tmp_path, "us")
+    bound = {
+        "source_sha256": source.resolved_text_sha256,
+        "corpus_row_version": source.row.version,
+    }
+    pipeline = vp.ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path,
+        local_corpus_release=release,
+        enable_oracles=False,
+        require_complete_source_unit=True,
+    )
+
+    def refused(row):
+        checkout = vp._rulespec_checkout_root_for_active_path(root)
+        (checkout / PATH).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / PATH).write_bytes(_file(row))
+        with vp._authoritative_corpus_scope(release):
+            analysis = pipeline._complete_source_unit_analysis(
+                MODULE_TEXT, validation_source_texts=None, test_cases=[]
+            )
+        return [
+            issue
+            for issue in analysis.issues
+            if getattr(issue, "check", None) == sc.CHECK_DEFERRAL_REASON_IMPRECISE.id
+        ]
+
+    assert refused(_row(**bound)) == []
+    assert len(refused(_row(**bound, withdrawn="It states a rule."))) == 1
