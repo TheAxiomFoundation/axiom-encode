@@ -3474,9 +3474,8 @@ def main():
         help="Explicit axiom-compose executable for composition modules",
     )
     if _replacement_receipt.enabled():
-        # Exposed only with both replacement switches on: switched off, the
-        # parser, its help and its errors are those of main, and the admission
-        # module is not imported.
+        # Exposed only with both replacement switches on. With either one off,
+        # the parser, its help and its errors are those of main.
         from . import reviewed_replacement_admission as _replacement_admission
 
         if _replacement_admission.REVIEWED_REPLACEMENT_ENABLED is True:
