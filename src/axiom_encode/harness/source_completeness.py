@@ -9590,6 +9590,125 @@ def _worksheet_referral_typography_spans(
     return tuple(spans)
 
 
+# A flattened lookup table by household size with percentages in its column
+# headings: `Household Size Maximum Net Monthly Income (100% FPIG) ... Maximum
+# Gross Monthly Income* 160% FPIG ... 1 $973 $1,265 ... 2 $1,311 $1,705 ...`.
+# The headings hold only words, percentages in front of a capitalized word and
+# footnote stars. The row for each further member, if any, starts with `Each`.
+_PRINTED_SIZE_TABLE_HEADING_WORD = r"[A-Za-z]+(?:['’/-][A-Za-z]+)*"
+_PRINTED_SIZE_TABLE_PERCENTAGE = r"\d{1,3}(?:\.\d+)?%"
+_PRINTED_SIZE_TABLE = re.compile(
+    r"(?<!\S)Household[ \t]+Size(?P<headings>(?:\s+(?:"
+    rf"{_PRINTED_SIZE_TABLE_HEADING_WORD}\*?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}(?=\s+[A-Z][A-Za-z])"
+    rf"|\({_PRINTED_SIZE_TABLE_PERCENTAGE}\s+[A-Z][A-Za-z]+\)\*?"
+    r")(?=\s)){1,60})"
+    r"(?P<rows>(?:\s+[1-9]\d?(?:\s+\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,]))+)+)"
+    r"(?:\s+Each\s+[Aa]dditional\s+(?:[Mm]ember|[Pp]erson)"
+    r"(?P<further>(?:\s+\+?\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,]))+))?"
+    r"(?=\s|$)"
+)
+# The star of `Monthly Income* 160% FPIG`: it touches the word before it and
+# stands apart from the percentage of the next label. `Income *160%`,
+# `Income * 160%` and `Income*160%` stay multiplication.
+_PRINTED_SIZE_TABLE_HEADING_STAR = re.compile(
+    rf"(?<=[A-Za-z]{{2}})\*(?=\s+{_PRINTED_SIZE_TABLE_PERCENTAGE}\s+[A-Z][A-Za-z])"
+)
+# A heading with one of these words may state how an amount is worked out, or
+# is a sentence.
+_PRINTED_SIZE_TABLE_OPERATION_WORD = re.compile(
+    r"\b(?:add(?:ed|s)?|appl(?:y|ied|ies)|are|be|by|calculat\w*|comput\w*|"
+    r"deduct\w*|determin\w*|differences?|divid\w*|doubled?|equals?|factors?|"
+    r"half|increas\w*|is|less|may|minus|multipl\w*|must|over|per|percent\w*|"
+    r"plus|products?|quarters?|rates?|ratios?|reduc\w*|remain\w*|round\w*|"
+    r"shall|subtract\w*|sums?|take|thirds?|times|triple|twice|use|will|x)\b",
+    flags=re.IGNORECASE,
+)
+# The other text of a page that prints only such tables: capitalized words,
+# numbers without a dollar or percent sign, and small words of a title.
+_PRINTED_SIZE_TABLE_PAGE_TITLE = re.compile(
+    r"(?:\s|(?<!\S)\(?(?:[A-Z][A-Za-z]*(?:['’/-][A-Za-z]+)*|\d+(?:[/.-]\d+){0,2}"
+    r"|a|an|and|at|for|from|in|of|on|or|the|through|to|with)\)?[.,:;]?(?!\S))*"
+)
+# Unit tables by household size whose heading stars are proven footnote marks.
+_PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
+    contextvars.ContextVar("proven_printed_size_tables", default=frozenset())
+)
+
+
+def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
+    """Whether the table prints every cell, so no column has to be worked out.
+
+    The sizes run from 1 without a gap, each row has the same number of dollar
+    amounts, also the row for each further member, and there is an amount for
+    each percentage. So a percentage labels a printed column.
+    """
+
+    if _PRINTED_SIZE_TABLE_OPERATION_WORD.search(table["headings"]):
+        return False
+    rows = re.split(r"\s+(?=\d)", table["rows"])[1:]
+    widths = {row.count("$") for row in rows}
+    if table["further"]:
+        widths.add(table["further"].count("$"))
+    return (
+        len(rows) > 1
+        and [int(row.split()[0]) for row in rows] == list(range(1, len(rows) + 1))
+        and len(widths) == 1
+        and table["headings"].count("%") <= min(widths)
+    )
+
+
+def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
+    """The tables of a unit that holds only printed tables and their titles.
+
+    Next to any other text nothing is proven. The other checks read some stated
+    calculations as plain text (`Multiply the income by 160%`), and there the
+    star is what keeps the demand for a formula.
+    """
+
+    tables = list(_PRINTED_SIZE_TABLE.finditer(unit_source_text))
+    if not tables or not all(map(_is_complete_printed_size_table, tables)):
+        return frozenset()
+    rest = list(unit_source_text)
+    for table in tables:
+        rest[table.start() : table.end()] = " " * len(table[0])
+    title = "".join(rest)
+    if _PRINTED_SIZE_TABLE_OPERATION_WORD.search(
+        title
+    ) or not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch(title):
+        return frozenset()
+    return frozenset(table[0] for table in tables)
+
+
+def _printed_size_table_heading_star_spans(source_text: str) -> list[tuple[int, int]]:
+    """Spans of the footnote stars before a percentage in proven headings."""
+
+    proven = _PROVEN_PRINTED_SIZE_TABLES.get()
+    if not proven:
+        return []
+    return [
+        star.span()
+        for table in _PRINTED_SIZE_TABLE.finditer(source_text)
+        if table[0] in proven
+        for star in _PRINTED_SIZE_TABLE_HEADING_STAR.finditer(
+            source_text, *table.span("headings")
+        )
+    ]
+
+
+@contextlib.contextmanager
+def _proven_printed_size_table_scope(unit_source_text: str) -> Iterator[None]:
+    """Read the heading stars of the unit's proven tables as footnote marks."""
+
+    token = _PROVEN_PRINTED_SIZE_TABLES.set(
+        _proven_printed_size_tables(unit_source_text)
+    )
+    try:
+        yield
+    finally:
+        _PROVEN_PRINTED_SIZE_TABLES.reset(token)
+
+
 def _without_manual_typography_operators(source_text: str) -> str:
     """Blank manual typography that only looks like arithmetic, keeping offsets."""
 
@@ -9604,6 +9723,7 @@ def _without_manual_typography_operators(source_text: str) -> str:
     for start, end in (
         *_worksheet_referral_typography_spans(source_text),
         *_proven_household_size_row_dash_spans(source_text),
+        *_printed_size_table_heading_star_spans(source_text),
     ):
         masked[start:end] = _TYPOGRAPHY_MASK * (end - start)
     other_bullets: list[tuple[int, int]] = []
@@ -10164,6 +10284,7 @@ def analyze_complete_source_unit(
         ),
         _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
         _proven_household_size_row_scope(authoritative_source_text),
+        _proven_printed_size_table_scope(authoritative_source_text),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
