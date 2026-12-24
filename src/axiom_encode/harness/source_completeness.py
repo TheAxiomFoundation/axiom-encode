@@ -33149,6 +33149,7 @@ def _companion_test_issues(
                 branch.text,
                 branch_path=branch.path,
                 independently_covered_paths=independently_covered_paths,
+                following=source_text[branch.end :],
             )
         )
         unconditional_nonapplicability_branches = tuple(
@@ -47464,6 +47465,30 @@ def _source_is_agency_review_interrogative(text: str) -> bool:
     )
 
 
+# A clause that only names a form: its title or the foot of the page before (as on
+# form T2209), its protection marking, the credit's name and what the form calculates.
+# "When completed" is about the paper. But the demand that it raises also covers a
+# condition with no condition word in the same clause, such as "Only residents of
+# Ontario can claim this credit." So every word is listed, and any other word keeps it.
+_FORM_CREDIT = (
+    r"(?:(?:federal|foreign|income|non-business|provincial or territorial|tax) )+"
+    r"credits?"
+)
+_FORM_YEAR = r"(?: for 20(?:(?P=title_year)|(?P=foot_year)))?"
+_FORM_PURPOSE_CLAUSE = re.compile(
+    rf"(?:CRA Form [A-Z]+\d+ 20(?P<title_year>\d\d) (?i:{_FORM_CREDIT})"
+    r"|[A-Z]+\d+ E \((?P<foot_year>\d\d)\) Page \d+ of \d+)"
+    rf" Protected [ABC] when completed (?i:{_FORM_CREDIT})"
+    rf" Use this form to calculate the (?:{_FORM_CREDIT}|amount){_FORM_YEAR}"
+    r"(?: (?:that )?you can deduct from (?:your federal tax|the income tax payable to "
+    r"the province or territory you resided in at the end of the tax year)"
+    rf"{_FORM_YEAR})?\."
+)
+# A capital and a small letter must follow. "(a) ...", "A. ..." and "(for residents of
+# Ontario only)" belong to the clause.
+_NEW_SENTENCE = re.compile(r"\s*[A-Z][a-z]")
+
+
 def _source_exception_requires_paired_witness(
     text: str,
     *,
@@ -47471,15 +47496,20 @@ def _source_exception_requires_paired_witness(
     independently_covered_paths: set[tuple[str, ...]] | frozenset[tuple[str, ...]] = (
         frozenset()
     ),
+    following: str = "",
 ) -> bool:
     """Return whether a source condition has two locally testable states.
 
     Cross-reference reservations and unconditional non-applicability rules are
     still validated as source structure and formula/output coverage.  They do
     not, however, describe a local condition that companion cases can toggle.
+    Nor does a clause that only names a form and what it calculates, if
+    ``following``, the source after the clause, starts a new sentence.
     """
 
     collapsed = _collapse_text(text)
+    if _FORM_PURPOSE_CLAUSE.fullmatch(collapsed) and _NEW_SENTENCE.match(following):
+        return False
     if _source_is_agency_review_interrogative(collapsed):
         return False
     if _source_is_nonoperative_guidance_instruction(collapsed):

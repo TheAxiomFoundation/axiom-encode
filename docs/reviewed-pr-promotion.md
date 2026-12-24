@@ -378,11 +378,20 @@ Each of these two steps, and no other step, sets `AXIOM_ADMISSION_READ_TOKEN`
 to that token. The script of the step reads the variable and passes it to the
 admission module explicitly (`read_token`, `token`); the module never reads
 the environment. With no value the reads are anonymous, as before. A value
-that does not look like a GitHub token (20 to 255 letters, digits and
-underscores) is refused, with no anonymous fallback; the refusal does not
-repeat it. If GitHub ever changes the token format, every preflight then
-fails with "the admission read token is not a GitHub token". Redirects are refused, so the header goes to `api.github.com`
-only.
+that does not look like a GitHub token is refused, with no anonymous
+fallback; the refusal does not repeat it. Two formats pass:
+
+- the opaque format: 20 to 255 letters, digits and underscores;
+- the stateless installation token that GitHub also issues as the workflow
+  token (`ghs_APPID_JWT`): `ghs_`, then 36 to 2,044 letters, digits,
+  underscores, dots and hyphens. The characters and the minimum are
+  [GitHub's recommended pattern](https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header).
+  GitHub gives a length of about 520 that varies and states no maximum; the
+  upper bound is ours.
+
+If GitHub changes the token format again, every preflight fails with "the
+admission read token is not a GitHub token". Redirects are refused, so the
+header goes to `api.github.com` only.
 
 Why these two may: both run before the signing supervisor is provisioned and
 before the signing key enters the job. Neither hands later steps an

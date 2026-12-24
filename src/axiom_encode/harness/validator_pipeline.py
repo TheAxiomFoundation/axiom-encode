@@ -2797,6 +2797,11 @@ _SOURCE_REFERENCE_PATTERNS = (
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
 _DIRECT_SCALAR_VALUE_PATTERN = re.compile(r"-?[\d,]+(?:\.\d+)?")
+# A proper fraction of two whole numbers as the whole formula of a parameter
+# (`1 / 2`): the parameter names that one value, as its decimal form does.
+_DIRECT_FRACTION_VALUE_PATTERN = re.compile(
+    r"(?P<numerator>[1-9]\d{0,3})[ \t]*/[ \t]*(?P<denominator>[1-9]\d{0,3})"
+)
 _MONTH_NAME_BODY = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
     r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
@@ -19495,8 +19500,19 @@ def extract_named_scalar_occurrences(content: str) -> list[NamedScalarOccurrence
                         raw = str(formula)
                     elif isinstance(formula, str):
                         stripped = formula.strip()
+                        fraction = _DIRECT_FRACTION_VALUE_PATTERN.fullmatch(stripped)
                         if _DIRECT_SCALAR_VALUE_PATTERN.fullmatch(stripped):
                             raw = stripped
+                        elif (
+                            fraction is not None
+                            and rule.get("kind") == "parameter"
+                            and int(fraction["numerator"])
+                            < int(fraction["denominator"])
+                        ):
+                            raw = repr(
+                                int(fraction["numerator"])
+                                / int(fraction["denominator"])
+                            )
                     if raw is not None:
                         with contextlib.suppress(ValueError):
                             occurrences.append(
