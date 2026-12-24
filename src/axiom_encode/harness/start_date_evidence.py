@@ -468,16 +468,23 @@ class StartDateEvidence:
 
     @property
     def revision_dates(self) -> frozenset[date]:
-        """The stated revision dates that nothing states as an effective date."""
+        """The stated revision dates that nothing else states.
+
+        A date that another metadata field, the heading's effective label or an
+        "effective" phrase of the unit text states too keeps the basis that it
+        has without the revision date.
+        """
 
         dates = (self.stated_metadata or MetadataStartDates()).dates
-        effective = {value for name, value in dates if name in EFFECTIVE_DATE_FIELDS}
-        effective.add(heading_effective_date(self.publisher_heading))
+        others: set[date | None] = {
+            value for name, value in dates if name != REVISION_DATE_FIELD
+        }
+        others.add(heading_effective_date(self.publisher_heading))
         return frozenset(
             value
             for name, value in dates
             if name == REVISION_DATE_FIELD
-            and value not in effective
+            and value not in others
             and not any(text_prints_date(p, value) for p in self.effective_phrases)
         )
 
@@ -491,6 +498,12 @@ class StartDateEvidence:
         """
 
         return self.revision_dates if self.effective_phrases else frozenset()
+
+    @property
+    def refused_revision_dates(self) -> tuple[date, ...]:
+        """The revision dates that are no basis, also where the page prints them."""
+
+        return tuple(sorted(self.revision_dates - self.metadata_dates))
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -868,14 +881,19 @@ _MONTH_NAME = (
     r"|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)"
 )
 _MONTH_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|ST|ND|RD|TH)?"
-# "Effective", then a full date: "Effective July 1, 2024", "effective date:
-# 10/1/08", "effective as of October 1, 2025". "Effective through June 30, 2024"
-# states an end, and "effective May 1" has no year.
+# "Effective", then a full date, on text with single spaces: "Effective July 1,
+# 2024", "effective date: 10/1/08", "effective as of October 1, 2025". The day
+# after "through" is an end and "effective May 1" has no year: neither counts.
+# The pattern only takes a basis away, so it also reads "no longer effective
+# June 30, 2024" and a range that starts with a date.
 _EFFECTIVE_FULL_DATE = re.compile(
-    r"\b(?i:effective(?:\s+date)?\s*:?(?:\s+(?:on|as\s+of))?)\s*"
-    rf"(?:{_MONTH_NAME}\s+{_MONTH_DAY},?\s+(?:19|20)\d\d"
+    r"\beffective(?: dates?)? ?[:,]?"
+    r"(?: (?:is|on|as of|from|with|beginning|starting))? ?"
+    rf"(?:{_MONTH_NAME}\s{_MONTH_DAY},? ?(?:19|20)\d\d"
+    rf"|{_MONTH_DAY} (?:day )?(?:of )?{_MONTH_NAME},? (?:19|20)\d\d"
     r"|\d{1,2}[/-]\d{1,2}[/-](?:(?:19|20)\d\d|\d\d)"
-    r"|(?:19|20)\d\d-\d\d-\d\d)(?![\d/-])"
+    r"|(?:19|20)\d\d-\d\d-\d\d)(?!\d)",
+    re.IGNORECASE,
 )
 _DAY_WITHOUT_YEAR = re.compile(
     rf"\b{_MONTH_NAME}\s+{_MONTH_DAY}(?!\w|[-/.]\d)"
@@ -1111,6 +1129,7 @@ def _without_name_and_section_years(text: str) -> str:
 def effective_date_phrases(text: str) -> tuple[str, ...]:
     """The places where ``text`` prints "effective" directly before a full date."""
 
+    text = " ".join(text.split())
     return tuple(dict.fromkeys(m.group(0) for m in _EFFECTIVE_FULL_DATE.finditer(text)))
 
 
@@ -2953,6 +2972,17 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     return fields
 
 
+def refused_revision_dates_text(dates: Sequence[date]) -> str:
+    """The revision dates that are no basis, as the prompt and the issue say it."""
+
+    return (
+        "not a basis, also where the unit text prints it: "
+        + ", ".join(f"`{value}`" for value in dates)
+        + ", the corpus revision date of the page or its volume, because an "
+        "effective date is stated"
+    )
+
+
 def available_start_bases_text(evidence: StartDateEvidence, source_text: str) -> str:
     """The bases this unit offers, as the issue and its `expected` name them."""
 
@@ -2975,6 +3005,8 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
                 for value, names in sorted(metadata.items())
             )
         )
+    if evidence.refused_revision_dates:
+        parts.append(refused_revision_dates_text(evidence.refused_revision_dates))
     barriers = evidence.snapshot_barriers(source_text)
     if not barriers:
         parts.append(
