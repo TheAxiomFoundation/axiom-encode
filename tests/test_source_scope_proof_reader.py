@@ -76,13 +76,6 @@ def test_a_rule_that_agrees_with_its_text_still_passes(place, field):
 
 
 def test_an_atom_with_both_fields_is_read_in_both():
-    assert v._rule_proof_source_contexts(
-        yaml.safe_load(document(atom(excerpt=PERSON_TEXT, quote=UNIT_TEXT)))["rules"][0]
-    ) == [
-        ("excerpt", PERSON_TEXT),
-        ("excerpt", UNIT_TEXT),
-        ("corpus_citation_path", CITATION),
-    ]
     assert refused(document(atom(excerpt="The rule applies.", quote=UNIT_TEXT)))
 
 
@@ -105,13 +98,6 @@ def test_a_quote_does_not_release_what_the_excerpt_refuses(entity, excerpt, quot
     assert issues(document(atom(excerpt=excerpt, quote=quote), entity=entity)) == usual
 
 
-def test_the_same_text_in_both_fields_is_read_once():
-    rule = yaml.safe_load(document(atom(excerpt=UNIT_TEXT, quote=UNIT_TEXT)))["rules"][
-        0
-    ]
-    assert v._rule_proof_source_excerpts(rule) == [UNIT_TEXT]
-
-
 def test_a_path_without_text_under_metadata_gives_no_scope():
     # Also not the module summary: a cited path is not rule-specific text.
     assert issues(document(atom(), summary=UNIT_TEXT)) == []
@@ -122,9 +108,43 @@ def test_a_rule_level_proof_without_a_scope_leaves_the_summary_compared(source):
     assert refused(document(atom(**source), place="rule", summary=UNIT_TEXT))
 
 
-def test_the_own_text_of_a_rule_goes_before_the_summary():
-    content = document(atom(quote=PERSON_TEXT), place="rule", summary=UNIT_TEXT)
-    assert issues(content) == []
+def test_a_rule_level_text_does_not_release_what_the_summary_refuses():
+    assert refused(document(atom(quote=PERSON_TEXT), place="rule", summary=UNIT_TEXT))
+
+
+@pytest.mark.parametrize(
+    ("citation", "entity", "formula", "excerpt", "quote"),
+    [
+        (
+            "us/regulation/42/435/118",
+            "Person",
+            "household_income <= limit and age < 19",
+            "The household is eligible when household income is at or below 133 percent.",
+            "Each child is eligible under this section.",
+        ),
+        (
+            "us/statute/26/36B",
+            "TaxUnit",
+            "true",
+            "The household is eligible for the credit.",
+            "Household income for the taxable year is determined under § 36B(d).",
+        ),
+    ],
+)
+def test_a_quote_opens_no_exemption(citation, entity, formula, excerpt, quote):
+    def content(**source):
+        payload = yaml.safe_load(document(atom(**source), entity=entity))
+        rule = payload["rules"][0]
+        rule["name"] = "child_eligible"
+        rule["versions"][0]["formula"] = formula
+        rule["metadata"]["proof"]["atoms"][0]["source"]["corpus_citation_path"] = (
+            citation
+        )
+        return yaml.safe_dump(payload)
+
+    usual = issues(content(excerpt=excerpt))
+    assert usual
+    assert issues(content(excerpt=excerpt, quote=quote)) == usual
 
 
 @pytest.mark.parametrize("quote", ["", "  ", 7, None])

@@ -26006,90 +26006,58 @@ def _rule_proof_source_excerpts(rule: dict[str, Any]) -> list[str]:
     return [text for key, text in _rule_proof_source_contexts(rule) if key == "excerpt"]
 
 
-def _rule_proof_sources(
-    rule: dict[str, Any],
-) -> list[tuple[tuple[str, ...], str | None]]:
-    """Return the evidence texts and the cited corpus path of each proof atom.
+def _rule_proof_sources(rule: dict[str, Any]) -> list[dict[str, str]]:
+    metadata = rule.get("metadata")
+    if not isinstance(metadata, dict):
+        return []
+    proof = metadata.get("proof")
+    if not isinstance(proof, dict):
+        return []
+    atoms = proof.get("atoms")
+    if not isinstance(atoms, list):
+        return []
 
-    The atoms and their texts come from the proof validator's reader, so a
-    check reads exactly the evidence that proof validation authenticates.
-    """
-    sources: list[tuple[tuple[str, ...], str | None]] = []
-    for atom in rule_proof_atoms(rule):
+    sources: list[dict[str, str]] = []
+    for atom in atoms:
+        if not isinstance(atom, dict):
+            continue
         source = atom.get("source")
         if not isinstance(source, dict):
             continue
-        path = source.get("corpus_citation_path")
         sources.append(
-            (
-                # One text in both fields is one piece of evidence.
-                tuple(
-                    dict.fromkeys(
-                        text for _field, text in proof_source_evidence_texts(source)
-                    )
-                ),
-                path.strip() if isinstance(path, str) and path.strip() else None,
-            )
+            {
+                key: value.strip()
+                for key in ("excerpt", "corpus_citation_path")
+                if isinstance(value := source.get(key), str) and value.strip()
+            }
         )
     return sources
 
 
 def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
-    """Pair each evidence text with ``excerpt``, whichever field holds it."""
-    contexts: list[tuple[str, str]] = []
-    for texts, path in _rule_proof_sources(rule):
-        contexts.extend(("excerpt", text) for text in texts)
-        if path is not None:
-            contexts.append(("corpus_citation_path", path))
-    return contexts
+    return [item for source in _rule_proof_sources(rule) for item in source.items()]
 
 
 def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | None]]:
-    """Return each proof evidence text with the corpus path that its atom cites."""
-    return [(text, path) for texts, path in _rule_proof_sources(rule) for text in texts]
+    """Return each proof excerpt with the corpus path that its atom cites."""
+    return [
+        (source["excerpt"], source.get("corpus_citation_path"))
+        for source in _rule_proof_sources(rule)
+        if "excerpt" in source
+    ]
 
 
 def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    """Return whom the rule's proof text, or else the module's text, is about."""
-    record = _cited_texts_scope(_rule_proof_cited_excerpts(rule), rule)
-    if record is not None:
-        return record
-    # When all the texts together name no single scope, a `quote` or a proof
-    # outside `metadata` must not release a rule that the rest would refuse.
-    metadata = rule.get("metadata")
-    if (
-        isinstance(metadata, dict)
-        and isinstance(metadata.get("proof"), dict)
-        and _rule_proof_source_contexts(rule)
-    ):
+    source_texts = _rule_proof_cited_excerpts(rule)
+    if not source_texts and _rule_proof_source_contexts(rule):
         # Path-only proof citations are not rule-specific source text.
-        return _cited_texts_scope(_rule_metadata_proof_excerpts(rule), rule)
-    if not fallback_source_text:
         return None
-    return _cited_texts_scope([(fallback_source_text, None)], rule)
+    if not source_texts and fallback_source_text:
+        source_texts = [(fallback_source_text, None)]
 
-
-def _rule_metadata_proof_excerpts(
-    rule: dict[str, Any],
-) -> list[tuple[str, str | None]]:
-    """Return the cited excerpts without the texts that only `quote` holds."""
-    atoms = []
-    for atom in rule_proof_atoms(rule):
-        source = atom.get("source")
-        if isinstance(source, dict):
-            source = {key: value for key, value in source.items() if key != "quote"}
-        atoms.append({"source": source})
-    return _rule_proof_cited_excerpts({"metadata": {"proof": {"atoms": atoms}}})
-
-
-def _cited_texts_scope(
-    source_texts: list[tuple[str, str | None]],
-    rule: dict[str, Any],
-) -> tuple[str, str | None] | None:
-    """Return the one scope and unit entity that the texts name, if they agree."""
     classifications = [
         (
             scope,
@@ -26135,6 +26103,50 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     for rule in rules:
         if not isinstance(rule, dict):
             continue
+        found = _source_scope_mismatch_issues(
+            [rule], source_text, unit_relation_aggregate_helper_names
+        )
+        if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
+            # Only a second look: another spelling never releases a rule.
+            found = _source_scope_mismatch_issues(
+                [respelled], source_text, unit_relation_aggregate_helper_names
+            )
+        issues.extend(found)
+    return issues
+
+
+def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
+    """The rule with each proof text that proof validation reads as an excerpt.
+
+    Proof validation also accepts a text in ``source.quote`` and atoms under
+    ``rules[].proof``. The scope check reads ``source.excerpt`` under
+    ``metadata.proof``.
+    """
+    atoms: list[dict[str, Any]] = []
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        texts = [text for _field, text in proof_source_evidence_texts(source)]
+        if not isinstance(source, dict) or not texts:
+            atoms.append(atom)
+            continue
+        rest = {key: value for key, value in source.items() if key != "quote"}
+        atoms.extend({**atom, "source": {**rest, "excerpt": text}} for text in texts)
+    if not atoms:
+        return rule
+    metadata = rule.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    proof = metadata.get("proof")
+    proof = proof if isinstance(proof, dict) else {}
+    return {**rule, "metadata": {**metadata, "proof": {**proof, "atoms": atoms}}}
+
+
+def _source_scope_mismatch_issues(
+    rules: list[dict[str, Any]],
+    source_text: str,
+    unit_relation_aggregate_helper_names: set[str],
+) -> list[str]:
+    issues: list[str] = []
+    for rule in rules:
         kind = str(rule.get("kind") or "").strip().lower()
         if kind != "derived":
             continue
