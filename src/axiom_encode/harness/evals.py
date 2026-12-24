@@ -20867,6 +20867,7 @@ def _run_codex_prompt_eval(
     usage_payload: dict | None = None
     unexpected_accesses: list[str] = []
     error = None
+    stream_error = None
     runtime_initialization_error = None
 
     for line in (stdout_text + stderr_text).splitlines():
@@ -20905,8 +20906,12 @@ def _run_codex_prompt_eval(
                     unexpected_accesses.append(command)
         elif payload.get("type") == "turn.completed":
             usage_payload = payload.get("usage") or {}
+            # Codex reports a dropped connection as an error even when it
+            # reconnects. The turn completed, so that error did not end it.
+            stream_error = None
         elif payload.get("type") == "error":
-            error = payload.get("message") or "Codex eval error"
+            stream_error = payload.get("message") or "Codex eval error"
+    error = error or stream_error
 
     tokens = None
     if usage_payload is not None:
