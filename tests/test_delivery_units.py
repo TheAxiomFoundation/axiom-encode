@@ -32,14 +32,13 @@ def test_source_class_is_the_second_path_segment():
 
 
 def test_the_largest_row_inside_the_limits_is_the_unit_and_covers_its_children():
-    corpus = _corpus(
-        {
-            "us/statute/7/2014/d": 1200,
-            "us/statute/7/2014/d/1": 500,
-            "us/statute/7/2014/d/2": 60,
-        }
-    )
-    found = encode_units(corpus, ["us/statute/7/2014/d"])
+    part = "The " + _rule(40, "part")
+    text = {
+        "us/statute/7/2014/d": f"(1) Heading {part} " + _rule(60, "rest"),
+        "us/statute/7/2014/d/1": part,  # a heading stands before its place
+        "us/statute/7/2014/d/2": "The rate is 10 percent.",
+    }
+    found = encode_units(_texts(text), ["us/statute/7/2014/d"], text=text)
     assert found.states == {
         "us/statute/7/2014/d": UNIT,
         "us/statute/7/2014/d/1": COVERED,
@@ -55,9 +54,10 @@ def test_the_largest_row_inside_the_limits_is_the_unit_and_covers_its_children()
         ACT_PAGE: 0,
         UNPROVEN_PARENT: 0,
         "short_covered": 0,
-        "covered_not_tested": 1,
     }
-    assert found.covered_not_tested_by_jurisdiction() == {"us": 1}
+    # with no text nothing shows that the unit holds a row under it
+    blind = encode_units(_texts(text), ["us/statute/7/2014/d"])
+    assert blind.owed == set(text)
 
 
 def _rule(words: int, word: str) -> str:
@@ -135,8 +135,10 @@ def test_the_floor_and_the_limit_are_inclusive():
 
 
 def test_a_row_is_judged_once_when_cited_paths_overlap():
-    corpus = _corpus({"us/statute/7/2014/d": 1200, "us/statute/7/2014/d/1": 500})
-    found = encode_units(corpus, ["us/statute/7/2014/d/1", "us/statute/7/2014/d"])
+    rule = _rule(40, "rule")
+    text = {"us/statute/7/2014/d": f"(1) {rule}", "us/statute/7/2014/d/1": rule}
+    paths = ["us/statute/7/2014/d/1", "us/statute/7/2014/d"]
+    found = encode_units(_texts(text), paths, text=text)
     assert found.units == {"us/statute/7/2014/d"}
     assert found.states["us/statute/7/2014/d/1"] == COVERED
 
@@ -160,14 +162,14 @@ def test_a_cited_path_with_no_row_counts_through_the_row_that_holds_it():
 
 
 def test_a_path_in_a_long_holder_is_reported_when_the_holder_is_also_a_parent():
-    corpus = _corpus(
-        {
-            "us/statute/7/2014": 9000,
-            "us/statute/7/2014/d": 1200,
-            "us/statute/7/2014/d/1": 500,
-        }
-    )
-    found = encode_units(corpus, ["us/statute/7/2014/z", "us/statute/7/2014/d"])
+    rule = _rule(40, "rule")
+    text = {
+        "us/statute/7/2014": "x" * 9000,
+        "us/statute/7/2014/d": f"(1) {rule}",
+        "us/statute/7/2014/d/1": rule,
+    }
+    paths = ["us/statute/7/2014/z", "us/statute/7/2014/d"]
+    found = encode_units(_texts(text), paths, text=text)
     assert found.states == {
         "us/statute/7/2014/d": UNIT,
         "us/statute/7/2014/d/1": COVERED,
@@ -187,8 +189,10 @@ def test_the_holder_is_never_above_the_document():
 
 
 def test_a_sized_holder_is_the_unit_and_covers_the_cited_rows_under_it():
-    corpus = _corpus({"us/statute/1/s": 1400, "us/statute/1/s/1": 300})
-    found = encode_units(corpus, ["us/statute/1/s/1", "us/statute/1/s/9"])
+    rule = _rule(40, "rule")
+    text = {"us/statute/1/s": f"(1) {rule}", "us/statute/1/s/1": rule}
+    paths = ["us/statute/1/s/1", "us/statute/1/s/9"]
+    found = encode_units(_texts(text), paths, text=text)
     assert found.states == {"us/statute/1/s": UNIT, "us/statute/1/s/1": COVERED}
 
 
@@ -278,13 +282,86 @@ def test_a_short_row_and_a_sized_row_under_it_are_both_owed():
     assert found.states == {"us/statute/1/s": SHORT_UNIT, "us/statute/1/s/1": UNIT}
 
 
-def test_a_covered_row_can_be_longer_than_the_unit_above_it():
-    corpus = _corpus({"us-pa/regulation/t/c": 1400, "us-pa/regulation/t/c/1": 5000})
-    found = encode_units(corpus, ["us-pa/regulation/t/c"])
+def test_known_bad_a_row_longer_than_the_unit_above_it_stays_owed():
+    """Known bad: a unit covered a row with more text than the unit has."""
+    text = {
+        "us-pa/regulation/t/c": _rule(40, "unit"),
+        "us-pa/regulation/t/c/1": _rule(40, "unit") + " " + _rule(300, "more"),
+    }
+    found = encode_units(_texts(text), ["us-pa/regulation/t/c"], text=text)
     assert found.states == {
         "us-pa/regulation/t/c": UNIT,
-        "us-pa/regulation/t/c/1": COVERED,
+        "us-pa/regulation/t/c/1": NEEDS_SPLIT,
     }
+
+
+def test_known_bad_a_title_page_does_not_cover_the_sections_under_it():
+    """Known bad: a covered row shared little text with its unit, or none."""
+    one, two = _rule(40, "one"), _rule(40, "two")
+    text = {
+        "de/statute/code": _rule(40, "title") + " (1) The rate is 10 percent.",
+        "de/statute/code/1": "(1) " + one + " (2) " + two,
+        "de/statute/code/1/1": one,  # held by the section, now a unit
+        "de/statute/code/1/3": "The rate is 12 percent.",
+        "de/statute/code/2": _rule(300, "long"),
+        "de/statute/code/3": "Section 5 is repealed. " * 8,
+    }
+    found = encode_units(_texts(text), ["de/statute/code"], text=text)
+    assert found.states == {
+        "de/statute/code": UNIT,
+        "de/statute/code/1": UNIT,
+        "de/statute/code/1/1": COVERED,
+        "de/statute/code/1/3": SHORT_UNIT,
+        "de/statute/code/2": NEEDS_SPLIT,
+        "de/statute/code/3": ACT_PAGE,
+    }
+
+
+def test_known_bad_a_row_is_not_covered_by_text_that_is_cut_or_used():
+    row = "The deduction for " + " ".join(f"item{n}" for n in range(30)) + " is 10"
+    rest = " " + _rule(30, "rest")
+    owed = [
+        row + "0 dollars." + rest,  # inside a number
+        row + ".5 percent." + rest,
+        row + " 500 dollars." + rest,
+        row + " percent only if income is low." + rest,  # inside a clause
+        rest + " Any" + row + rest,  # inside a word
+        "If income is low, t" + row[1:] + "." + rest,  # a condition before it
+        row.replace("item7", "item8") + rest,  # one word differs
+        row.replace(" ", "", 1) + rest,
+    ]
+    for unit in owed:
+        child = "t" + row[1:] if unit.startswith("If") else row
+        text = {"us/statute/1/s": unit.strip(), "us/statute/1/s/1": child}
+        found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
+        assert found.owed == set(text), unit
+    held = [
+        (rest + " (1) Heading " + row + " (2) Next." + rest, row),
+        (rest + " (1) " + row, row),
+        (rest + " (1) t" + row[1:], "t" + row[1:]),
+        (row + ". Next." + rest, row + "."),
+        ("(1) " + row + ", and (2) more" + rest, row + ", and"),
+        ("(1) " + row + ", a person is eligible" + rest, row + ","),
+        (row.replace(" ", "\n ") + ";" + rest, row + ";"),  # white space only
+    ]
+    for unit, child in held:
+        text = {"us/statute/1/s": unit.strip(), "us/statute/1/s/1": child}
+        found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
+        assert found.states["us/statute/1/s/1"] == COVERED, unit
+    # one place covers one row: the same text under another paragraph stays owed
+    text = {
+        "us/statute/1/s": f"(1) {row}. (2) " + rest,
+        "us/statute/1/s/1": f"{row}.",
+        "us/statute/1/s/2": f"{row}.",
+    }
+    found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
+    assert found.owed == {"us/statute/1/s", "us/statute/1/s/2"}
+    # a part of the text of the unit or of the row shows nothing
+    for path in ("us/statute/1/s", "us/statute/1/s/1"):
+        chars = {key: len(body) for key, body in text.items()}
+        cut = _corpus({**chars, path: chars[path] + 9})
+        found = encode_units(cut, ["us/statute/1/s"], text=text)
+        assert "us/statute/1/s/1" in found.owed, path
 
 
 def test_cited_paths_are_cleaned_of_spaces_and_end_slashes():
@@ -593,7 +670,7 @@ def test_known_bad_one_place_covers_two_rows_only_when_one_is_above_the_other():
 def test_the_unit_above_a_short_row_is_the_highest_row_inside_the_limits():
     text = {
         "us/statute/1/s": "(1) " + _rule(40, "top") + " (A) The rate is 10 percent.",
-        "us/statute/1/s/1": _rule(40, "low"),  # a row inside the limits, covered
+        "us/statute/1/s/1": _rule(40, "low"),  # its text is in no unit above it
         "us/statute/1/s/1/A": "The rate is 10 percent.",
     }
     found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
@@ -753,7 +830,7 @@ def test_known_bad_more_false_covers_of_a_short_row():
     }
     found = encode_units(_texts(text), ["us/statute/1/t"], text=text)
     assert found.states["us/statute/1/t/2"] == SHORT_UNIT
-    assert found.covered_not_tested_by_jurisdiction() == {"us": 1}
+    assert found.states["us/statute/1/t/1"] == COVERED
 
 
 def test_the_rules_take_little_time_on_long_lists():
