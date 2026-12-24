@@ -2672,25 +2672,49 @@ def rewrite_target_issues(
 
 
 def unrefreshed_pin_issues(
-    record: Mapping, *, primary: str, old_sha256: str, read_head: ReadBytes
+    record: Mapping,
+    *,
+    primary: str,
+    old_sha256: str,
+    listing: bytes,
+    read_head: ReadBytes,
 ) -> list[str]:
-    """No published pinner still holds the old hash of a changed module.
+    """No module of the head still pins the old bytes of a changed module.
 
-    A receipt can name one pin of a pinner and omit a second one. The bytes
-    then replay, and the omitted pin lands stale. A pin that was stale on the
-    base holds another hash, so it does not count here.
+    A receipt can name one pin of a pinner and omit a second one, or omit a
+    whole pinner. The named bytes then replay, and the omitted pin lands
+    stale. ``listing`` names every file of the candidate's tree. Each listed
+    pinner is scanned, and each other module whose bytes hold an old digest.
+    Only a pin counts, by its own target: not a comment, and not a fresh pin
+    of another module with equal bytes. A pin that was stale on the base
+    holds another hash, so it does not count here.
     """
     changed = {primary: old_sha256}
     changed.update({item["path"]: item["before_sha256"] for item in record["pinners"]})
-    return [
-        _cascade_issue(
-            f"{pinner['path']} still pins the old bytes of {path}",
-            module=pinner["path"],
+    pinners = set(changed) - {primary}
+    digests = tuple(digest.encode() for digest in changed.values())
+    issues = []
+    for entry in listing.split(b"\0"):
+        path = entry.partition(b"\t")[2].decode("utf-8", "surrogateescape")
+        if not is_module_path(path):
+            continue
+        raw, read_issues = read_head(path)
+        issues.extend(read_issues)
+        if raw is None:
+            issues.append(_cascade_issue(f"cannot read {path}", module=path))
+            continue
+        if path not in pinners and not any(digest in raw for digest in digests):
+            continue
+        issues.extend(
+            _cascade_issue(
+                f"{path} line {pin.line} still pins the old bytes of {pin.target_path}",
+                module=path,
+            )
+            for pin in _exact_pins(raw, path)
+            if pin.target_path in changed
+            and pin.declared == _digest_pin(changed[pin.target_path])
         )
-        for pinner in record["pinners"]
-        for path, digest in changed.items()
-        if _digest_pin(digest).encode() in (read_head(pinner["path"])[0] or b"")
-    ]
+    return issues
 
 
 def record_matches(record: Mapping, cascade: Cascade) -> bool:
@@ -3616,6 +3640,8 @@ def verify_publication(
             binding["pin_cascade"],
             primary=binding["rulespec_path"],
             old_sha256=binding["predecessor"]["primary_sha256"],
+            # The checkout holds the candidate's modules (checked above).
+            listing=list_tree(candidate_commit),
             read_head=read_head,
         )
     )

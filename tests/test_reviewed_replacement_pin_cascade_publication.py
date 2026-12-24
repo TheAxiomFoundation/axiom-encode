@@ -47,6 +47,7 @@ NY = "us-ny/regulations/18-nycrr/387/12.yaml"
 CO = "us-co/regulations/10-ccr-2506-1/4.207.3.yaml"
 US_COMPANION = "us/statutes/7/2015/g.test.yaml"
 IMPORTED = "us/statutes/7/2012/j.yaml"
+BYSTANDER = "us/statutes/7/2091/a.yaml"
 OTHER_OWNER = receipt.owner_layout_paths(IMPORTED)[0]
 TOOLCHAIN = ".axiom/workflow-toolchain.toml"
 INDEX = admission.INDEX_PATH
@@ -118,7 +119,8 @@ class Landing(receipt_case.Replacement):
     records another owner class, ``unrelated`` gives the candidate no parent,
     ``executable`` is a file that the candidate makes executable. ``stale``
     adds to each pinner a pin of the primary that is stale on the base,
-    ``second`` one that is fresh.
+    ``second`` one that is fresh. ``late`` are base files that the writer's
+    cascade derivation does not see.
     """
 
     def __init__(
@@ -134,6 +136,7 @@ class Landing(receipt_case.Replacement):
         executable=None,
         stale=False,
         second=False,
+        late=None,
     ):
         self.kept = frozenset(kept)
         self.classes = classes or {}
@@ -170,6 +173,7 @@ class Landing(receipt_case.Replacement):
                 receipt.owner_layout_paths(path)[index]: owner(path, backend, index)
                 for index, backend in layouts.items()
             }
+        files.update(late or {})
         files.update(self.owners)
         for owners in self.pinner_owners.values():
             files.update(owners)
@@ -178,7 +182,11 @@ class Landing(receipt_case.Replacement):
         self.files = files
         self.base = self.commit("base")
 
-        modules = {path: raw for path, raw in files.items() if pc.is_module_path(path)}
+        modules = {
+            path: raw
+            for path, raw in files.items()
+            if pc.is_module_path(path) and path not in (late or {})
+        }
         new = pc_case.metadata_only()
         self.cascade, self.guarded = pc.admit_cascade(modules, PRIMARY, new)
         assert {item.path for item in self.cascade.pinners} == set(pinners)
@@ -727,7 +735,37 @@ def test_an_omitted_pin_of_a_changed_module_refuses(tmp_path, lane_on):
     second = tmp_path / "second"
     second.mkdir()
     landing = Landing(second, ONE, second=True, edit={CO: edit})
-    assert landing.issues() == [f"{CO} still pins the old bytes of {PRIMARY}"]
+    (issue,) = landing.issues()
+    assert issue.startswith(f"{CO} line ")
+    assert issue.endswith(f" still pins the old bytes of {PRIMARY}")
+
+
+def _bystander(pins, comment: str = "") -> bytes:
+    """A module that the receipt does not name."""
+    return pc_case.module([("snap_bystander", pins)]) + comment.encode()
+
+
+def test_a_pinner_that_the_receipt_omits_refuses(tmp_path, lane_on):
+    """The writer lost a whole pinner: nothing in the receipt shows it."""
+    old = pc_case.pin(pc_case.primary())
+    pins = [(f"{reference(PRIMARY)}#{STALE_NAME}", old)]
+    landing = Landing(tmp_path, ONE, late={BYSTANDER: _bystander(pins)})
+    (issue,) = landing.issues()
+    assert issue.startswith(f"{BYSTANDER} line ")
+    assert issue.endswith(f" still pins the old bytes of {PRIMARY}")
+
+
+def test_an_old_hash_that_is_no_pin_of_a_changed_module_publishes(tmp_path, lane_on):
+    """A comment, and a fresh pin of another module with equal bytes."""
+    old = pc_case.pin(pc_case.primary())
+    twin = "us/statutes/7/2090/twin.yaml"
+    pins = [(f"{reference(twin)}#{STALE_NAME}", old)]
+    landing = Landing(
+        tmp_path,
+        ONE,
+        late={twin: pc_case.primary(), BYSTANDER: _bystander(pins, f"# was {old}\n")},
+    )
+    assert landing.verify().installed == one_installed()
 
 
 @pytest.mark.parametrize(
