@@ -1,0 +1,659 @@
+"""`encode --write-candidate-review-record`: the encode's own review, kept.
+
+The encode runs for real: the retry loop, the eval, the source binding and the
+reviewer code. Stand-ins: the generating model (``GENERATED``), the engine
+compile, the CI stage and the reviewer CLI. The record is then given to the
+checks of the signing side: ``review-record verify`` and
+``promote-reviewed-candidate --require-review-record``.
+"""
+
+from __future__ import annotations
+
+import copy
+import getpass
+import hashlib
+import json
+import subprocess
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from axiom_encode import candidate_review_record as crr
+from axiom_encode import cli
+from axiom_encode import encode_review_record as err
+from axiom_encode.checks import ValidationIssue
+from axiom_encode.harness.evals import EvalPromptResponse
+from axiom_encode.harness.validator_pipeline import ValidationResult
+from tests.test_candidate_review_record import CLEAN, FAIL, PASS, scripted
+from tests.test_check_enforcement import GATES
+from tests.test_cli import (
+    TestCmdEncode as _CmdEncode,
+)
+from tests.test_cli import (
+    _reviewed_candidate_binding,
+    _write_reviewed_rulespec_records,
+)
+from tests.test_generalist_review_promotion import _Promotion
+from tests.test_review_record_promotion import run_cli, write_document
+
+CITATION = "us/statute/7/2015/f"
+MODULE_PATH = "us/statutes/7/2015/f.yaml"
+SOURCE = "A household is eligible unless a member is disqualified."
+GENERATED = (
+    "format: rulespec/v1\n"
+    "module:\n"
+    "  source_verification:\n"
+    f"    corpus_citation_path: {CITATION}\n"
+    "rules:\n"
+    "  - name: probe_value\n"
+)
+COMPANION = "[]\n"
+LINE = "  candidate_review_record="
+
+
+class Encode:
+    """One non-apply encode of the synthetic unit, every model scripted."""
+
+    def __init__(self, tmp_path: Path):
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        self.root = tmp_path
+        self.file = tmp_path / "record.json"
+        self.raw = tmp_path / "record.json.raw.txt"
+        self.args = _CmdEncode()._make_args(
+            tmp_path, citation=CITATION, sync=False, corpus_body=SOURCE
+        )
+        self.args.write_candidate_review_record = self.file
+        self.args.axiom_compose_path = None
+        self.args.require_complete_source_unit = False
+        self.args.replacement_trial = False
+        self.generated: list[tuple[str, str]] = []
+        self.prompts: list[str] = []
+        self.generation_prompts: list[str] = []
+
+    @property
+    def module(self) -> Path:
+        return self.root / "out/codex-test-model/statutes/7/2015/f.yaml"
+
+    @property
+    def companion(self) -> Path:
+        return self.module.with_name("f.test.yaml")
+
+    def run(self, review=PASS, *, ci=(), files=None, extra=(), after=None) -> int:
+        """Encode; ``ci`` holds the CI result of each evaluation, then passes."""
+
+        files = list(files or [(GENERATED, COMPANION)])
+        ci = list(ci)
+        reviewer = scripted(review)
+
+        def generate(**call):
+            self.generation_prompts.append(call["prompt"])
+            module, companion = files.pop(0) if len(files) > 1 else files[0]
+            output = call["output_file"]
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(module)
+            test = output.with_name(output.stem + ".test.yaml")
+            test.write_text(companion)
+            return (
+                EvalPromptResponse(text="generated", duration_ms=1),
+                True,
+                0,
+                frozenset({output, test}),
+            )
+
+        def review_call(prompt, **kwargs):
+            self.prompts.append(prompt)
+            return reviewer(prompt, **kwargs)
+
+        def ci_stage(_pipeline, _path):
+            return ci.pop(0) if ci else ValidationResult("ci", True)
+
+        pipeline = "axiom_encode.harness.validator_pipeline."
+        real_outcome = cli._record_encode_outcome
+
+        def record_outcome(**kwargs):
+            manifest = real_outcome(**kwargs)
+            if after is not None:
+                after(self)
+            return manifest
+
+        with ExitStack() as stack:
+            for target, kwargs in {
+                "axiom_encode.cli.codex_auth_error": {"return_value": None},
+                "axiom_encode.harness.evals."
+                "_run_prompt_eval_with_empty_artifact_retry": {"side_effect": generate},
+                "axiom_encode.cli._record_encode_outcome": {
+                    "side_effect": record_outcome
+                },
+                pipeline + "run_claude_code": {"side_effect": review_call},
+                pipeline + "ValidatorPipeline._run_compile_check": {
+                    "new": lambda _self, _path: ValidationResult("compile", True)
+                },
+                pipeline + "ValidatorPipeline._run_ci": {"new": ci_stage},
+            }.items():
+                stack.enter_context(patch(target, **kwargs))
+            for context in extra:
+                stack.enter_context(context)
+            with pytest.raises(SystemExit) as exit_info:
+                cli.cmd_encode(self.args)
+        return exit_info.value.code
+
+
+def said(capsys) -> str:
+    """The one line that the run printed about the record."""
+
+    (line,) = [
+        line for line in capsys.readouterr().out.splitlines() if line.startswith(LINE)
+    ]
+    return line[len(LINE) :]
+
+
+def sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def signing_side(tmp_path: Path, encode: Encode) -> _Promotion:
+    """A candidate commit that holds exactly the files the encode left."""
+
+    promotion = _Promotion(tmp_path)
+    promotion.rule.write_bytes(encode.module.read_bytes())
+    promotion.companion.write_bytes(encode.companion.read_bytes())
+    commit(promotion)
+    return promotion
+
+
+def commit(promotion: _Promotion) -> None:
+    git = ["git", "-C", str(promotion.repo)]
+    subprocess.run([*git, "commit", "-am", "x"], check=True, capture_output=True)
+    promotion.ref = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True)
+    promotion.ref = promotion.ref.strip()
+    promotion.args.reviewed_rulespec_ref = promotion.ref
+    promotion.record_root = _write_reviewed_rulespec_records(
+        promotion.repo.parent / f"refs-{promotion.ref[:8]}",
+        (
+            "us",
+            promotion.ref,
+            _reviewed_candidate_binding(promotion.rule, promotion.companion),
+        ),
+    )
+
+
+# --- The record of a clean candidate --------------------------------------------
+
+
+def test_the_signing_side_admits_the_record_unchanged(tmp_path, capsys):
+    encode = Encode(tmp_path / "e")
+    assert encode.run() == 0
+    assert said(capsys) == f"written:{encode.file}"
+    record = json.loads(encode.file.read_text())
+    promotion = signing_side(tmp_path / "p", encode)
+    arguments = ("--repo", str(promotion.repo), "--citation", CITATION)
+    assert run_cli("verify", *arguments, "--record-file", str(encode.file)) == 0
+    # Through the candidate pull request body, as it travels.
+    body = tmp_path / "body.md"
+    assert run_cli("render", "--record-file", str(encode.file), "--out", str(body)) == 0
+    assert crr.extract_records(body.read_text()) == [record]
+    promotion.args.require_review_record = write_document(
+        tmp_path, [record], promotion.ref
+    )
+    promotion.run()
+    assert promotion.order == ["validate", "sign"]
+    assert promotion.prompts == []
+
+
+@pytest.mark.parametrize("changed", ["rule", "companion"])
+def test_the_signing_side_refuses_bytes_changed_after_the_review(
+    tmp_path, capsys, changed
+):
+    encode = Encode(tmp_path / "e")
+    assert encode.run() == 0
+    record = json.loads(encode.file.read_text())
+    promotion = signing_side(tmp_path / "p", encode)
+    path = getattr(promotion, changed)
+    path.write_text(path.read_text() + "# later edit\n")
+    commit(promotion)
+    arguments = ("--repo", str(promotion.repo), "--citation", CITATION)
+    assert run_cli("verify", *arguments, "--record-file", str(encode.file)) == 1
+    assert "changed after the review" in capsys.readouterr().out
+    promotion.args.require_review_record = write_document(
+        tmp_path, [record], promotion.ref
+    )
+    with pytest.raises(RuntimeError, match="changed after the review"):
+        promotion.run()
+    assert promotion.signed == []
+
+
+def test_the_record_holds_what_the_reviewer_read(tmp_path):
+    encode = Encode(tmp_path)
+    assert encode.run() == 0
+    record = json.loads(encode.file.read_text())
+    (prompt,) = encode.prompts
+    digest = sha(prompt.encode())
+    assert record["reviewers"][0]["prompt_sha256"] == digest
+    assert record["calls"] == [
+        {
+            "index": 1,
+            "total": 1,
+            "status": "passed",
+            "score": 9.0,
+            "prompt_sha256": digest,
+        }
+    ]
+    assert encode.raw.read_text() == PASS
+    assert record["raw_output_sha256"] == sha(PASS.encode())
+    assert [item["text"] for item in record["findings"]] == [
+        "The test names are terse."
+    ]
+    assert record["reviewed"] == {
+        "rulespec_sha256": sha(encode.module.read_bytes()),
+        "companion_sha256": sha(encode.companion.read_bytes()),
+        "commit": None,
+    }
+    embedded = record["generalist_review"]
+    assert embedded["reviewed"]["source_sha256"] == sha(SOURCE.encode())
+    assert record["encoder"]["version"] == cli.__version__
+    assert record["run"]["id"].startswith("local:")
+    assert record["run"]["attempt"] == 1
+    # The binder wrote the pin before the review, so the reviewer read it.
+    assert "source_sha256: " in encode.module.read_text()
+    assert encode.module.read_text() in prompt
+    # Nothing of this machine.
+    text = encode.file.read_text()
+    assert str(tmp_path) not in text and str(Path.home()) not in text
+
+
+def test_a_chunked_review_lists_every_call(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    rules = "".join(
+        f"  - name: probe_{n}\n    note: {'text ' * 150}\n" for n in range(40)
+    )
+    module = GENERATED + rules
+    assert encode.run(CLEAN, files=[(module, COMPANION)]) == 0
+    assert said(capsys).startswith("written:")
+    record = json.loads(encode.file.read_text())
+    assert len(encode.prompts) > 1
+    assert [call["prompt_sha256"] for call in record["calls"]] == [
+        sha(prompt.encode()) for prompt in encode.prompts
+    ]
+    assert encode.raw.read_text() == "\n".join([CLEAN] * len(encode.prompts))
+
+
+# --- No change of what a model reads --------------------------------------------
+
+
+def _advisory() -> ValidationResult:
+    issue = ValidationIssue("[complete-source-unit] Two gates.", check=GATES)
+    return ValidationResult("ci", True, advisory_issues=[issue])
+
+
+@pytest.mark.parametrize("ci", [[], [_advisory]], ids=["plain", "advisory"])
+def test_the_model_calls_are_the_same_with_and_without_the_option(tmp_path, capsys, ci):
+    outcomes = []
+    for target in (Path("record.json"), None):
+        encode = Encode(tmp_path / str(target))
+        if target is None:
+            encode.args.write_candidate_review_record = None
+        code = encode.run(ci=[make() for make in ci])
+        printed = capsys.readouterr().out
+        assert (LINE in printed) is (target is not None)
+        assert encode.file.exists() is encode.raw.exists() is (target is not None)
+        # The generation prompt names its own workspace directory.
+        prompts = [
+            text.replace(str(encode.root), "ROOT") for text in encode.generation_prompts
+        ]
+        outcomes.append((code, encode.prompts, prompts, encode.module.read_bytes()))
+    assert outcomes[0] == outcomes[1]
+    assert outcomes[0][0] == 0 and len(outcomes[0][1]) == len(outcomes[0][2]) == 1
+
+
+def test_the_prompt_is_the_one_of_review_record_create(tmp_path):
+    """Without an advisory finding the two reviews read the same text."""
+
+    encode = Encode(tmp_path / "e")
+    assert encode.run() == 0
+    record = json.loads(encode.file.read_text())
+    promotion = signing_side(tmp_path / "p", encode)
+    prompts = []
+
+    def reviewer(prompt, **_kwargs):
+        prompts.append(prompt)
+        return PASS, 0
+
+    release = encode.args.corpus_release
+    with (
+        patch(
+            "axiom_encode.cli.load_rulespec_local_corpus_release", return_value=release
+        ),
+        patch(
+            "axiom_encode.harness.validator_pipeline.run_claude_code",
+            side_effect=reviewer,
+        ),
+    ):
+        out = tmp_path / "created.json"
+        assert (
+            run_cli(
+                "create",
+                *("--repo", str(promotion.repo), "--citation", CITATION),
+                *("--corpus-path", str(encode.args.corpus_path), "--out", str(out)),
+                *("--run-id", record["run"]["id"]),
+            )
+            == 0
+        )
+    assert prompts == encode.prompts
+    created = json.loads(out.read_text())
+    # The two records differ only in the commit and in the time.
+    assert created["reviewed"].pop("commit") == promotion.ref
+    assert record["reviewed"].pop("commit") is None
+    assert created.pop("created_at") and record.pop("created_at")
+    assert created == record
+
+
+# --- No record ------------------------------------------------------------------
+
+
+def _not_written(capsys, encode: Encode, reason: str) -> None:
+    line = said(capsys)
+    assert line.startswith("not_written:") and reason in line
+    assert not encode.file.exists() and not encode.raw.exists()
+
+
+@pytest.mark.parametrize(
+    "review,reason",
+    [
+        (FAIL, "the review status is failed"),
+        ("not JSON", "the review status is unavailable"),
+        ((("no login", 1),), "the review status is unavailable"),
+    ],
+    ids=["blocking", "unreadable", "refused"],
+)
+def test_a_review_that_did_not_pass_leaves_no_record(tmp_path, capsys, review, reason):
+    encode = Encode(tmp_path)
+    # The review does not decide the encode, and the option changes nothing.
+    assert encode.run(list(review) if isinstance(review, tuple) else review) == 0
+    _not_written(capsys, encode, reason)
+
+
+def test_a_candidate_that_failed_a_gate_leaves_no_record(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    failed = ValidationResult("ci", False, issues=["refused"], error="refused")
+    assert encode.run(ci=[failed, copy.deepcopy(failed)]) == 1
+    assert encode.prompts == []
+    _not_written(capsys, encode, "the candidate is not clean (standalone_failed)")
+
+
+def test_a_candidate_refused_after_its_review_leaves_no_record(tmp_path, capsys):
+    """The numeric checks of the eval run after the reviewer."""
+
+    encode = Encode(tmp_path)
+    late = patch(
+        "axiom_encode.harness.evals.find_admin_agency_aggregate_entity_issues",
+        return_value=["late refusal"],
+    )
+    assert encode.run(extra=[late]) == 1
+    assert len(encode.prompts) == 1
+    _not_written(capsys, encode, "the candidate is not clean (standalone_failed)")
+
+
+@pytest.mark.parametrize("name", ["module", "companion"])
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda text: text.replace("probe_value", "other_value") + "- {}\n",
+        # The same loaded value: the content digest of the v2 record is equal,
+        # so only the byte digests of the reviewer call refuse it.
+        lambda text: text + "# a comment\n",
+    ],
+    ids=["value", "comment"],
+)
+def test_bytes_changed_after_the_review_leave_no_record(tmp_path, capsys, name, edit):
+    encode = Encode(tmp_path)
+
+    def change(run):
+        path = getattr(run, name)
+        path.write_text(edit(path.read_text()))
+
+    assert encode.run(after=change) == 0
+    line = said(capsys)
+    assert line.startswith("not_written:")
+    assert "reviewed_content_not_applied" in line or "changed after the review" in line
+    assert not encode.file.exists()
+
+
+def test_a_repair_after_the_review_gets_the_record_of_the_second_review(
+    tmp_path, capsys
+):
+    """The first review read other bytes; its verdict is not the record."""
+
+    encode = Encode(tmp_path)
+    issues = [["late refusal"], []]
+
+    def repair(*, rulespec_file, issues, **_kwargs):
+        if not issues:
+            return []
+        text = rulespec_file.read_text()
+        rulespec_file.write_text(text.replace("probe_value", "repaired_value"))
+        return ["synthetic_repair"]
+
+    extra = [
+        patch(
+            "axiom_encode.harness.evals.find_admin_agency_aggregate_entity_issues",
+            side_effect=lambda *_a, **_k: issues.pop(0),
+        ),
+        patch(
+            "axiom_encode.harness.evals._apply_generated_eval_repairs",
+            side_effect=repair,
+        ),
+    ]
+    assert encode.run([PASS, CLEAN], extra=extra) == 0
+    assert said(capsys).startswith("written:")
+    record = json.loads(encode.file.read_text())
+    first, second = encode.prompts
+    assert "probe_value" in first and "repaired_value" in second
+    assert record["generalist_review"]["prompt_sha256"] == sha(second.encode())
+    assert record["reviewed"]["rulespec_sha256"] == sha(encode.module.read_bytes())
+    assert record["run"]["attempt"] == 2
+    assert encode.raw.read_text() == CLEAN
+
+
+def test_a_retry_gets_the_record_of_the_last_try(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    encode.args.escalation_enabled = True
+    encode.args.escalation_model = encode.args.model
+    encode.args.escalate_after = 2
+    issues = [["late refusal"], []]
+    late = patch(
+        "axiom_encode.harness.evals.find_admin_agency_aggregate_entity_issues",
+        side_effect=lambda *_a, **_k: issues.pop(0),
+    )
+    files = [
+        (GENERATED, COMPANION),
+        (GENERATED.replace("probe_value", "retried_value"), COMPANION),
+    ]
+    no_repair = patch(
+        "axiom_encode.harness.evals._apply_generated_eval_repairs", return_value=[]
+    )
+    assert encode.run([FAIL, CLEAN], files=files, extra=[late, no_repair]) == 0
+    assert said(capsys).startswith("written:")
+    record = json.loads(encode.file.read_text())
+    assert "retried_value" in encode.prompts[-1]
+    assert record["generalist_review"]["prompt_sha256"] == sha(
+        encode.prompts[-1].encode()
+    )
+    assert record["reviewed"]["rulespec_sha256"] == sha(encode.module.read_bytes())
+    assert record["run"]["attempt"] == 2
+
+
+def test_a_module_with_zero_rules_leaves_no_record(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    empty = GENERATED.replace("rules:\n  - name: probe_value\n", "rules: []\n")
+    assert encode.run(files=[(empty, COMPANION)]) == 0
+    assert len(encode.prompts) == 1
+    _not_written(capsys, encode, "[admission:non-computational-module]")
+
+
+def _replay(encode: Encode, capsys, *, outcome=(), result=()) -> None:
+    """Run a clean encode, then ask for its record with changed facts."""
+
+    calls = []
+    name = "axiom_encode.cli.write_encode_review_record"
+    capture = patch(name, side_effect=lambda *a, **k: calls.append((a, k)))
+    assert encode.run(extra=[capture]) == 0
+    ((args, target, final, final_outcome), kwargs) = calls[0]
+    for field, value in dict(result).items():
+        setattr(final, field, value)
+    capsys.readouterr()
+    changed = {**final_outcome, **dict(outcome)}
+    err.write_encode_review_record(args, target, final, changed, **kwargs)
+
+
+def test_the_replay_of_a_clean_encode_writes_the_record(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    _replay(encode, capsys)
+    assert said(capsys).startswith("written:")
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [{"final_success": False}, {"status": "replacement_trial"}],
+    ids=["not-final", "other-status"],
+)
+def test_an_outcome_that_is_not_clean_leaves_no_record(tmp_path, capsys, outcome):
+    encode = Encode(tmp_path)
+    _replay(encode, capsys, outcome=outcome)
+    _not_written(capsys, encode, "the candidate is not clean")
+
+
+def test_a_candidate_at_another_path_leaves_no_record(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    _replay(encode, capsys, result={"citation": "us/statute/7/2015/e"})
+    _not_written(capsys, encode, "not at the RuleSpec path of us/statute/7/2015/e")
+
+
+def test_a_candidate_that_no_reviewer_read_leaves_no_record(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    encode.args.skip_reviewers = True
+    # Past the check of the request: a skipped reviewer has no result to keep.
+    allowed = patch("axiom_encode.cli.check_encode_review_record_request")
+    assert encode.run(extra=[allowed]) == 0
+    assert encode.prompts == []
+    _not_written(capsys, encode, "no reviewer ran on the final candidate")
+
+
+@pytest.mark.parametrize(
+    "finding,reason",
+    [
+        ("See /Users/someone/checkout/f.yaml.", "a machine-local path"),
+        ("See {root}/f.yaml.", "a machine-local path"),
+        ("Ask someone@example.org.", "an e-mail address"),
+        ("Written by {login}.", "the login name"),
+    ],
+)
+def test_a_finding_with_a_local_detail_leaves_no_record(
+    tmp_path, capsys, finding, reason
+):
+    encode = Encode(tmp_path)
+    text = finding.format(root=tmp_path, login=getpass.getuser())
+    reply = {"score": 9.0, "passed": True, "blocking_issues": []}
+    reply["non_blocking_issues"] = [text]
+    assert encode.run(json.dumps(reply)) == 0
+    _not_written(capsys, encode, reason)
+
+
+def test_a_path_of_this_run_is_local_in_any_directory():
+    """The directories of the run count also outside the usual places."""
+
+    text = '{"text": "See /opt/work/rulespec-us/f.yaml."}'
+    assert err._local_detail(text, [], []) is None
+    found = err._local_detail(text, [], [Path("/opt/work/rulespec-us")])
+    assert found == "a machine-local path"
+
+
+@pytest.mark.parametrize("login", ["runner", "root", "axiom"])
+def test_the_fixed_text_of_a_record_is_not_a_login_name(tmp_path, capsys, login):
+    """A common login name does not refuse every record of that machine."""
+
+    encode = Encode(tmp_path)
+    assert encode.run(CLEAN, extra=[patch("getpass.getuser", return_value=login)]) == 0
+    assert said(capsys).startswith("written:")
+
+
+# --- A write that fails ---------------------------------------------------------
+
+
+def test_a_write_failure_is_visible_and_changes_nothing(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    encode.args.write_candidate_review_record = tmp_path / "absent" / "record.json"
+    assert encode.run() == 0
+    assert said(capsys) == (
+        "not_written:the directory of the record file does not exist"
+    )
+
+
+@pytest.mark.parametrize("name", ["record.json", "record.json.raw.txt"])
+def test_an_existing_file_is_kept(tmp_path, capsys, name):
+    encode = Encode(tmp_path)
+    (tmp_path / name).write_text("earlier")
+    assert encode.run() == 0
+    assert said(capsys) == f"not_written:the file already exists: {name}"
+    assert (tmp_path / name).read_text() == "earlier"
+    assert encode.file.exists() is (name == "record.json")
+
+
+def test_the_record_is_never_written_into_the_checkout(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    target = encode.args.policy_repo_path / "record.json"
+    encode.args.write_candidate_review_record = target
+    assert encode.run() == 0
+    assert "must be outside the RuleSpec checkout" in said(capsys)
+    assert not target.exists()
+
+
+def test_a_record_that_cannot_be_written_whole_leaves_no_file(tmp_path):
+    target = tmp_path / "record.json"
+    with pytest.raises(UnicodeEncodeError):
+        err.write_record_files(target, "\ud800", "raw", checkout=tmp_path / "repo")
+    assert list(tmp_path.iterdir()) == []
+
+
+# --- The request ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", ["apply", "skip_reviewers"])
+def test_a_contradictory_request_is_refused_before_any_model_call(tmp_path, flag):
+    args = SimpleNamespace(write_candidate_review_record=tmp_path / "r.json")
+    err.check_encode_review_record_request(args)
+    setattr(args, flag, True)
+    with pytest.raises(ValueError, match="--write-candidate-review-record"):
+        err.check_encode_review_record_request(args)
+    encode = Encode(tmp_path / "e")
+    encode.args.skip_reviewers = True
+    with (
+        patch("axiom_encode.cli._cmd_encode_under_current_trust") as started,
+        pytest.raises(ValueError, match="--skip-reviewers"),
+    ):
+        cli.cmd_encode(encode.args)
+    started.assert_not_called()
+
+
+def test_the_option_is_off_unless_given(tmp_path):
+    seen = []
+    base = ["axiom-encode", "encode", CITATION]
+    for argument in (
+        "--corpus-path",
+        "--axiom-rules-engine-path",
+        "--policy-repo-path",
+    ):
+        base += [argument, str(tmp_path)]
+    for extra in ([], ["--write-candidate-review-record", "r.json"]):
+        with (
+            patch("sys.argv", [*base, *extra]),
+            patch("axiom_encode.cli.cmd_encode", side_effect=seen.append),
+        ):
+            cli.main()
+    assert [args.write_candidate_review_record for args in seen] == [
+        None,
+        Path("r.json"),
+    ]
+    assert [err.requested_record_file(args) for args in seen] == [None, Path("r.json")]

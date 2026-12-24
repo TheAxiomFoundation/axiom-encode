@@ -937,6 +937,37 @@ then. It signs nothing and changes no file of the checkout. The three public key
 verification-only local encode; without them the reviewer gets the scrubbed
 environment of a protected run, which is not made for a subscription CLI.
 
+**A record from the encode itself.** Step 1 is a second reviewer call for
+bytes that a plain `encode` has already reviewed. To keep that first review
+instead, give the encode a file name:
+
+```bash
+uv run axiom-encode encode <citation> ... --write-candidate-review-record records/<unit>.json
+```
+
+The run then writes the same two files as `create` (the record, and
+`<file>.raw.txt` with the raw reviewer output), with the same builder, and
+prints one line: `candidate_review_record=written:<file>` or
+`candidate_review_record=not_written:<reason>`. Commit the module and its
+companion test unchanged and go on with step 2. The option adds no model call
+and changes no prompt, and it never changes the result of the encode.
+
+- A record is written only for a clean candidate whose review passed, and only
+  when the check of the signing run admits it for the exact bytes on disk. A
+  repair or a retry makes a new review; the record is the last one's, for the
+  last bytes, and `run.attempt` counts the reviews of that run.
+- `reviewed.commit` is null, because the candidate is in no commit yet. The
+  two file digests bind the review.
+- The reviewer inside `encode` also reads the advisory validator findings of
+  the run, when there are any; `create` has none to show. The prompt digest is
+  that of the prompt really sent, so it can differ from the one of `create`
+  for the same bytes. The signing run does not compare it.
+- A finding that holds a machine-local path, an e-mail address or the login
+  name leaves no record. The raw output is not searched: keep it local.
+- The file must not exist, its directory must, and it must be outside the
+  RuleSpec checkout. The option is refused with `--apply` and with
+  `--skip-reviewers`. A replacement still needs `create --replacement-base`.
+
 `render` writes one block per record. The block starts and ends with a marker
 line, holds a readable part (status, hashes, reviewer, every finding with its
 mark) and ends with one fenced `json` block that carries the record on one
