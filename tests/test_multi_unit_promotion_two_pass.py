@@ -18,6 +18,7 @@ import itertools
 import json
 import random
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -26,6 +27,7 @@ import axiom_encode.cli as cli
 from axiom_encode import prepare_signed_backfill as helper
 from axiom_encode import reviewed_pr_admission as admission
 from axiom_encode.harness.validator_pipeline import (
+    _find_duplicate_upstream_executable_issues,
     _parse_rulespec_target,
     _resolve_rulespec_target_file,
     find_missing_child_exception_import_issues,
@@ -598,3 +600,96 @@ def test_a_linked_overlay_root_is_resolved_and_contained(tmp_path):
     alias.symlink_to(real, target_is_directory=True)
     cli._isolate_promotion_batch_overlay(alias, (Path("us/a.yaml"),))
     assert not (real / "us/a.yaml").exists() and real.is_dir()
+
+
+# --- The refusal names the first cause (#2656) ---------------------------------
+
+
+LIMIT = {
+    "name": "complaint_limit_days",
+    "kind": "parameter",
+    "dtype": "Integer",
+    "versions": [{"effective_from": "2026-01-01", "formula": "7"}],
+}
+
+
+def limit_files(name: str) -> dict[str, str]:
+    """A unit that states the shared limit beside a rule of its own."""
+    files = unit_files(name)
+    module = yaml.safe_load(files[primary(name)])
+    module["rules"].append(LIMIT)
+    files[primary(name)] = yaml.safe_dump(module, sort_keys=False)
+    return files
+
+
+class FailingProbe(Promotion):
+    """A run whose overlay validation itself fails with the judge's issues."""
+
+    def _probe(self, pipeline, *, dependent_pipeline, overlay_target, dependents):
+        super()._probe(
+            pipeline,
+            dependent_pipeline=dependent_pipeline,
+            overlay_target=overlay_target,
+            dependents=dependents,
+        )
+        verdicts = self.full_verdicts if self._second else self.verdicts
+        issues = verdicts[overlay_target.stem]
+        self.rounds.append((overlay_target.stem, tuple(issues)))
+        ci = SimpleNamespace(validator_name="ci", issues=issues, error=None)
+        return [
+            (
+                overlay_target,
+                SimpleNamespace(all_passed=not issues, results={"ci": ci}),
+            )
+        ]
+
+
+def limit_judge(overlay_target: Path, content_root: Path) -> list[str]:
+    """The real duplicate check, and a stand-in for numeric recall of the 7."""
+    rules = yaml.safe_load(overlay_target.read_text())["rules"]
+    issues = _find_duplicate_upstream_executable_issues(
+        rules=rules, rules_file=overlay_target, rulespec_dependency_roots=()
+    )
+    if not any(rule.get("name") == LIMIT["name"] for rule in rules):
+        issues.append("numeric value 7 has no named scalar representation")
+    return issues
+
+
+def test_a_duplicate_across_the_units_is_named_by_the_batch_refusal(
+    tmp_path, monkeypatch
+):
+    units = {name: limit_files(name) for name in "ab"}
+    repo, head = candidate(tmp_path, units)
+    run = FailingProbe(tmp_path, repo, head, units, batch=True)
+    run.rounds = []
+    run.judge = limit_judge
+    with pytest.raises(RuntimeError) as refusal:
+        run(monkeypatch)
+    message = str(refusal.value)
+    assert "with the other units of the batch present: " in message
+    assert "Upstream placement violation: " in message
+    assert f"`{LIMIT['name']}` duplicates existing RuleSpec target" in message
+    # The repair of the duplicate would lose the 7 and report only that.
+    assert "no named scalar" not in message
+    # One validation in each pass: the isolated one passes, no repair round.
+    assert [(name, bool(issues)) for name, issues in run.rounds] == [
+        ("a", False),
+        ("a", True),
+    ]
+    assert run.signed == [] and run.manifests() == []
+
+
+def test_a_change_before_the_first_validation_names_the_changed_file(
+    tmp_path, monkeypatch
+):
+    def change(*, rules_file, repo_path):
+        rules_file.write_text(rules_file.read_text() + "# changed\n")
+        return ["changed"]
+
+    monkeypatch.setattr(cli, "_repair_generated_import_symbol_near_misses", change)
+    run, error = run_alone(tmp_path, "a", (), monkeypatch)
+    assert str(error).endswith(
+        "reviewed candidate validation produced supplemental changes: "
+        + primary("a").removeprefix("us/")
+    )
+    assert run.signed == []

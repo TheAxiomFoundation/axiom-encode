@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from axiom_encode.harness import encodebench_cli, evals
+from axiom_encode.harness.encodebench_facts import QUEUE_OUTCOME_CLASSES
 from axiom_encode.harness.encodebench_local_ab import read_local_run
 from axiom_encode.harness.encodebench_reference import (
     ReferenceError,
@@ -528,6 +529,12 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
             infra_kind="rate_limit",
         ),
         _queue_row(reference, cits[9], tmp_path, attempt=2, run_id="enc-x"),
+        # Records without an encoder call are notes, also on the pins.
+        *(
+            _queue_row(reference, cits[9], tmp_path, outcome=outcome, run_name=outcome)
+            for outcome, kind in QUEUE_OUTCOME_CLASSES.items()
+            if kind == "note"
+        ),
         # A row of an old schema with an unknown outcome is left out.
         {"schema": "old/v0", "citation": cits[0], "outcome": "legacy_name"},
     ]
@@ -552,6 +559,7 @@ def test_stored_outcomes_apply_the_pins(tmp_path, reference):
         "pin:corpus": 1,
         "pin:attempt": 3,
         "infra": 2,
+        "note": 3,
     }
     none, _ = stored_outcomes(
         rows, reference, encoder_version="0.2.2446", policy_tree_of=lambda _c: "0" * 40
