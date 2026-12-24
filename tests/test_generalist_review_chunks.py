@@ -1684,6 +1684,14 @@ def test_an_alias_and_what_is_below_it_give_no_cut():
     ]
 
 
+def test_an_alias_to_a_value_inside_a_flow_list_gives_no_cut_in_that_list():
+    text = "- name: a\n  input: [\n    &k foo,\n    2 ]\n  *k : 3\n"
+
+    cuts = companion_case_cuts(text, 1)
+
+    assert [text[cut:].split("\n", 1)[0] for cut in cuts] == ["  input: ["]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -1703,8 +1711,14 @@ def test_a_part_of_a_case_names_the_keys_of_the_whole_case():
     _chunked, positions = chunk_companion_test(case)
     assert "keys of that whole case: `tables`, `output`)" in positions[0]
 
-    _chunked, positions = chunk_companion_test(case[: case.index("  output:\n")])
+    without_output = case[: case.index("  output:\n")]
+    _chunked, positions = chunk_companion_test(without_output)
     assert "keys of that whole case: `tables`)" in positions[0]
+
+    # A case that expects a refusal has no output, and is complete.
+    refusal = without_output + "  expected_refusal: input_missing\n"
+    _chunked, positions = chunk_companion_test(refusal)
+    assert "keys of that whole case: `tables`, `expected_refusal`)" in positions[0]
 
 
 def test_the_position_of_a_deep_cut_is_short():
@@ -1715,7 +1729,8 @@ def test_the_position_of_a_deep_cut_is_short():
     _chunked, positions = chunk_companion_test(text)
 
     assert len(positions) > 1
-    assert max(map(len, positions)) < 400
+    assert max(map(len, positions)) < 500
+    assert "/ ...`" in positions[0]
 
 
 def test_the_prompts_of_a_plan_from_before_did_not_change():

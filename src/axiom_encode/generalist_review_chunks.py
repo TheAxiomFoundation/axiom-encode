@@ -101,7 +101,9 @@ _ENTRY_PREFIX = re.compile(r" *(?:- +)*")
 _INNER_ENTRY_PREFIX = re.compile(r" *(?:[-?] +)*")
 # The keys of a test case that a notice may name. The notice stands outside the
 # quoted blocks, so another key of the candidate is given by its position.
-_TEST_KEYS = frozenset({"input", "inputs", "output", "outputs", "tables"})
+_TEST_KEYS = frozenset(
+    {"input", "inputs", "output", "outputs", "tables", "expected_refusal"}
+)
 # A notice names at most this many keys and items on the way to a cut.
 _POSITION_DEPTH = 6
 # The dash of a list item, on the line where the item itself starts.
@@ -368,7 +370,7 @@ def _case_keys(case: yaml.Node) -> str:
     pairs = case.value if isinstance(case, yaml.MappingNode) else []
     names = [getattr(key, "value", None) for key, _value in pairs]
     present = [name for name in names if isinstance(name, str) and name in _TEST_KEYS]
-    return ", ".join(f"`{name}`" for name in present) or "none"
+    return ", ".join(f"`{name}`" for name in dict.fromkeys(present)) or "none"
 
 
 def _test_entries(text: str) -> list[_Entry]:
@@ -381,6 +383,7 @@ def _test_entries(text: str) -> list[_Entry]:
 
     entries: list[_Entry] = []
     seen: set[int] = set()
+    position = -1
     # The next node to visit is the last one of the list.
     waiting: list[tuple[yaml.Node, int, int, tuple[str, ...], bool]] = [
         (item, 1, number, (), True)
@@ -388,10 +391,13 @@ def _test_entries(text: str) -> list[_Entry]:
     ][::-1]
     while waiting:
         node, depth, case, path, is_entry = waiting.pop()
-        if id(node) in seen:
+        start = node.start_mark.index
+        # The second test finds an alias to a node inside a flow value, whose
+        # inner nodes are not visited.
+        if id(node) in seen or start < position:
             continue
         seen.add(id(node))
-        start = node.start_mark.index
+        position = start
         if is_entry:
             line_start = text.rfind("\n", 0, start) + 1
             if _INNER_ENTRY_PREFIX.fullmatch(text, line_start, start) is not None and (
@@ -399,6 +405,7 @@ def _test_entries(text: str) -> list[_Entry]:
             ):
                 entries.append(_Entry(line_start, depth, case, path))
         if getattr(node, "flow_style", None):
+            position = node.end_mark.index
             continue
         below: list[tuple[yaml.Node, int, int, tuple[str, ...], bool]] = []
         if isinstance(node, yaml.SequenceNode):
@@ -465,7 +472,7 @@ def chunk_companion_test(
 def _case_positions(text: str, chunked: ChunkedText) -> tuple[str, ...]:
     """For each chunk, the test case that its start and its end are inside of.
 
-    Each cut case comes with the list of its input, table and output keys, so
+    Each cut case comes with the list of its keys of :data:`_TEST_KEYS`, so
     a call that sees a part knows whether the case has the others at all.
     """
 
@@ -477,9 +484,11 @@ def _case_positions(text: str, chunked: ChunkedText) -> tuple[str, ...]:
         if entry is None or entry.depth == 1:
             return None
         path = " / ".join(entry.path[:_POSITION_DEPTH])
+        if len(entry.path) > _POSITION_DEPTH:
+            path += " / ..."
         return (
-            f"test case {entry.case}, {where} `{path}` (input, table and output "
-            f"keys of that whole case: {_case_keys(cases[entry.case - 1])})"
+            f"test case {entry.case}, {where} `{path}` (input, table, output "
+            f"and refusal keys of that whole case: {_case_keys(cases[entry.case - 1])})"
         )
 
     positions: list[str] = []
@@ -907,8 +916,7 @@ _NOTICE_SPLIT_CASE = (
     "- A test case of the companion test file is larger than one call can show, "
     "so the file is also split inside that case. The part in this call {position}. "
     "Another call shows the rest of that case. An input, a table row or an "
-    "expected output that is in another part is not a defect of this call. A "
-    "whole case without an output key is a defect.\n"
+    "expected output that is in another part is not a defect of this call.\n"
 )
 _NOTICE_SPLIT_SOURCE = (
     "- The source excerpt is shown in part. A rule whose source words are not "

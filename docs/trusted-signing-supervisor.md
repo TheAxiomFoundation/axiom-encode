@@ -283,7 +283,7 @@ in ordered chunks, so the reviewer still sees the whole content:
   own entries: a key or a list item, such as a row of a table. The outermost
   entries that give parts within a chunk are used. Each call that shows a part
   of such a file says in which case and entry the part starts or stops, by
-  number, which input, table and output keys the whole case has, and that an
+  number, which input, table, output and refusal keys the whole case has, and that an
   input or output in another part is not a defect. When the inputs and the
   expected output are in different parts, no call can check one against the
   other. A file whose cases all fit keeps the cuts between cases.
