@@ -150,6 +150,10 @@ def said(capsys) -> str:
     return line[len(LINE) :]
 
 
+def _written(encode: Encode) -> str:
+    return f"written:{encode.file}"
+
+
 def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -186,7 +190,7 @@ def commit(promotion: _Promotion) -> None:
 def test_the_signing_side_admits_the_record_unchanged(tmp_path, capsys):
     encode = Encode(tmp_path / "e")
     assert encode.run() == 0
-    assert said(capsys) == f"written:{encode.file}"
+    assert said(capsys) == _written(encode)
     record = json.loads(encode.file.read_text())
     promotion = signing_side(tmp_path / "p", encode)
     arguments = ("--repo", str(promotion.repo), "--citation", CITATION)
@@ -271,7 +275,7 @@ def test_a_chunked_review_lists_every_call(tmp_path, capsys):
     )
     module = GENERATED + rules
     assert encode.run(CLEAN, files=[(module, COMPANION)]) == 0
-    assert said(capsys).startswith("written:")
+    assert said(capsys) == _written(encode)
     record = json.loads(encode.file.read_text())
     assert len(encode.prompts) > 1
     assert [call["prompt_sha256"] for call in record["calls"]] == [
@@ -447,7 +451,7 @@ def test_a_repair_after_the_review_gets_the_record_of_the_second_review(
         ),
     ]
     assert encode.run([PASS, CLEAN], extra=extra) == 0
-    assert said(capsys).startswith("written:")
+    assert said(capsys) == _written(encode)
     record = json.loads(encode.file.read_text())
     first, second = encode.prompts
     assert "probe_value" in first and "repaired_value" in second
@@ -475,7 +479,7 @@ def test_a_retry_gets_the_record_of_the_last_try(tmp_path, capsys):
         "axiom_encode.harness.evals._apply_generated_eval_repairs", return_value=[]
     )
     assert encode.run([FAIL, CLEAN], files=files, extra=[late, no_repair]) == 0
-    assert said(capsys).startswith("written:")
+    assert said(capsys) == _written(encode)
     record = json.loads(encode.file.read_text())
     assert "retried_value" in encode.prompts[-1]
     assert record["generalist_review"]["prompt_sha256"] == sha(
@@ -483,6 +487,41 @@ def test_a_retry_gets_the_record_of_the_last_try(tmp_path, capsys):
     )
     assert record["reviewed"]["rulespec_sha256"] == sha(encode.module.read_bytes())
     assert record["run"]["attempt"] == 2
+
+
+def test_a_review_before_a_round_without_one_is_counted(tmp_path, capsys):
+    """Try 1 is reviewed, repaired and then refused by the CI stage without a
+    second review; the review of try 2 is the second one of the run."""
+
+    encode = Encode(tmp_path)
+    encode.args.escalation_enabled = True
+    encode.args.escalation_model = encode.args.model
+    encode.args.escalate_after = 2
+    late, repairs = [["late refusal"]], [["synthetic_repair"]]
+
+    def repair(*, rulespec_file, **_kwargs):
+        if not repairs:
+            return []
+        text = rulespec_file.read_text()
+        rulespec_file.write_text(text.replace("probe_value", "broken_value"))
+        return repairs.pop(0)
+
+    extra = [
+        patch(
+            "axiom_encode.harness.evals.find_admin_agency_aggregate_entity_issues",
+            side_effect=lambda *_a, **_k: late.pop(0) if late else [],
+        ),
+        patch(
+            "axiom_encode.harness.evals._apply_generated_eval_repairs",
+            side_effect=repair,
+        ),
+    ]
+    refused = ValidationResult("ci", False, issues=["refused"], error="refused")
+    ci = [ValidationResult("ci", True), refused]
+    assert encode.run([FAIL, CLEAN], ci=ci, extra=extra) == 0
+    assert said(capsys) == _written(encode)
+    assert len(encode.prompts) == 2 and len(encode.generation_prompts) == 2
+    assert json.loads(encode.file.read_text())["run"]["attempt"] == 2
 
 
 def test_a_module_with_zero_rules_leaves_no_record(tmp_path, capsys):
@@ -511,7 +550,7 @@ def _replay(encode: Encode, capsys, *, outcome=(), result=()) -> None:
 def test_the_replay_of_a_clean_encode_writes_the_record(tmp_path, capsys):
     encode = Encode(tmp_path)
     _replay(encode, capsys)
-    assert said(capsys).startswith("written:")
+    assert said(capsys) == _written(encode)
 
 
 @pytest.mark.parametrize(
@@ -576,7 +615,7 @@ def test_the_fixed_text_of_a_record_is_not_a_login_name(tmp_path, capsys, login)
 
     encode = Encode(tmp_path)
     assert encode.run(CLEAN, extra=[patch("getpass.getuser", return_value=login)]) == 0
-    assert said(capsys).startswith("written:")
+    assert said(capsys) == _written(encode)
 
 
 # --- A write that fails ---------------------------------------------------------

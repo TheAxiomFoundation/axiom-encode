@@ -12096,7 +12096,8 @@ def _evaluate_generated_artifact_with_repairs(
             return None
         if hasattr(metrics, GENERALIST_REVIEW_RESULT_ATTR):
             reviews += 1
-            setattr(metrics, GENERALIST_REVIEW_COUNT_ATTR, reviews)
+        # Also on a round without a review: an earlier round may have had one.
+        setattr(metrics, GENERALIST_REVIEW_COUNT_ATTR, reviews)
         if source_binding_refusal is not None:
             metrics.ci_pass = False
             metrics.ci_issues.append(_source_binding_issue(source_binding_refusal))
