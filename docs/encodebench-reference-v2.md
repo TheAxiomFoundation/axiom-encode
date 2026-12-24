@@ -424,6 +424,31 @@ would turn the outcome; other assumed inputs, which are not tried.
 What it does not show: a confirmed case rests on one author's reading of the text. A
 close reading stays close. A fault that the readers missed is not found here.
 
+**First run (2026-12-24),** 110 claims, `claude-opus-5-6` at high effort for authors and
+mappers. The check is usable: 16 of 16 planted cases confirm, all 16 refute on the module
+before the edit, and no right module confirms (14 refute; for 2 the text does not decide).
+Validation engine and artifact engine gave the same values.
+
+| Faults | Number | Engine confirms | Engine refutes | Not testable |
+|---|---:|---:|---:|---:|
+| Weekly read, production | 16 | 11 | 1 | 4 |
+| Weekly read, stored core run | 3 | 2 | 0 | 1 |
+| Landed modules, new in the second read | 10 | 10 | 0 | 0 |
+| Reported by other readers | 7 | 6 | 1 | 0 |
+
+- In both refuted faults the readers and the mapper entered the same fact differently.
+  So the open point is what an input means, not what the module computes.
+- In the 5 faults that are not testable, both authors say that the text does not decide.
+- In 3 of the 11 confirmed weekly faults the module has no input for the fact that
+  decides. The case then shows a missing condition, not a wrong computation.
+- **A confirmed case does not settle a close reading.** On 3 more modules most readers had
+  taken a fault back. There 5 of 6 cases still confirm. The author sees which point is in
+  dispute, so it tends to follow the reader who raised it. The engine adds one certain
+  fact: which value the module gives.
+- The mark for facts without an input is on 53 of the 78 cases that confirm. Most of
+  these facts are harmless (such as "the household applies for SNAP"), so the mark alone
+  does not make a case weak.
+
 ### First weekly read (2026-12-24)
 
 The window 2026-12-17 to 2026-12-23 had 1,033 candidates with a reviewer yes. The
