@@ -308,9 +308,15 @@ def test_legacy_classifier_accepts_json_with_child_origin_diagnostic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = tmp_path / "rulespec-us"
+    # Made-up module for a fictional statute.
+    module = repo / "us" / "statutes" / "a.yaml"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "format: rulespec/v1\nrules: [{kind: derived, name: imaginary}]\n"
+    )
     selection = ci_parity.Selection(
         mode="changed",
-        rulespec_files=(repo / "us" / "statutes" / "a.yaml",),
+        rulespec_files=(module,),
         test_files=(),
     )
     report = {
