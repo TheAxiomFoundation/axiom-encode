@@ -1,5 +1,7 @@
 """True names of the switched fact that the pair check missed (#2968, #2944)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from axiom_encode.harness import pair_input_names as names
@@ -31,11 +33,26 @@ def test_a_name_may_end_in_the_place_that_defines_its_term(condition, formula, r
     assert (_finding(law, "entitled", formula, name) is None) is right
 
 
-def test_a_place_that_the_sentence_contradicts_stays_in_the_name():
-    name = "is_beneficiary_under_regulation_57"
+def test_a_place_that_the_text_contradicts_stays_in_the_name():
     short = names._name_without_defining_place
-    for place in ("section 12", "reg 58", "s 57", "article 4", "the Act"):
-        assert short(name, f"unless the person is a beneficiary under {place}") is None
+    name = "is_beneficiary_under_regulation_57"
+    unless = "unless the person is a beneficiary"
+    for place in (
+        "under section 12",
+        "under reg 58",
+        "under s 57",
+        "under article 4",
+        "under the Act",
+        "as defined in the Order",
+        "under these Rules",
+        "within the meaning of Division C",
+        "as described in item IV",
+    ):
+        assert short(name, f"{unless} {place}", "") is None
+    # The law's own numbers for regulations.
+    assert short(name, unless, "Regulation 58 defines a beneficiary.") is None
+    assert short(name, unless, "Regulation 57 defines a beneficiary.")
+    assert short(name, "unless the partner is an active beneficiary", "")
 
 
 JOINED = "two_or_more_entitlement_periods_form_one_continuous_period"
@@ -55,15 +72,26 @@ VETERAN = "person_is_veteran"
         ("The days are 90 unless the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("This ceases to apply if the person is a veteran.", "allowed", f"not {VETERAN}", False),
         ("The days are 90 even if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        # A condition of another sentence, of a part, or beside another condition.
+        ("Where the person is insured, it is 90. If the person is a veteran, tell the insurer.", "allowed", f"not {VETERAN}", False),
+        ("The days are 90. If the person is a veteran, this paragraph is suspended.", "allowed", f"not {VETERAN}", False),
+        ("Illness counts, and, if the person is a veteran, counts double.", "allowed", f"not {VETERAN}", False),
+        ("Where the person is insured, it is 90, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a worker without a break, the days are 90.", "allowed", "not person_is_worker", False),
+        ("If the person is a veteran, it is 90, when the person is a worker.", "allowed", f"not {VETERAN}", False),
+        ("The days are 90 for an illness, if the person is a veteran.", "allowed", f"not {VETERAN}", True),
+        ("The days are 90. The insurer is told, if the person is a veteran.", "allowed", f"not {VETERAN}", False),
+        ("If the person is a veteran, the days are 90.", "no claim is allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 90.", "refused", VETERAN, False),
     ],
 )  # fmt: skip
 def test_a_name_may_state_the_condition_of_the_cited_paragraph(
     first, second, formula, right
 ):
+    claim = second if " " in second else f"the claim is {second}"
     law = (
         f"The days are counted as follows:\n(1) {first}\n(2) For a period to which "
-        f"paragraph (1) does not apply, the claim is {second}.\n"
+        f"paragraph (1) does not apply, {claim}.\n"
         "(3) If the person is a veteran, the insurer is notified."
     )
     name = formula.removeprefix("not ")
@@ -98,6 +126,7 @@ def test_one_not_is_no_neither_for_a_second_clause():
     assert active("if the person is not registered or resident", name)
     assert active("if the person is neither registered nor resident", name)
     assert not active("if the person is not registered or is a resident", name)
+    assert not active("if the person is not registered or lives as a resident", name)
 
 
 REFUSED = "employer_refused_to_conform_to_agreement"
@@ -106,8 +135,16 @@ HELPER = "nonconformity_precludes_labor_dispute_disqualification"
 
 @pytest.mark.parametrize(
     ("fact", "bar", "right"),
-    [(REFUSED, f"not {HELPER}", True), (REFUSED, HELPER, False), ("employer_is_insured", f"not {HELPER}", False)],
-)  # fmt: skip
+    [
+        (REFUSED, f"not {HELPER}", True),
+        (REFUSED, HELPER, False),
+        ("employer_is_insured", f"not {HELPER}", False),
+        # One telling word isn't enough behind a helper.
+        ("is_refused", f"not {HELPER}", False),
+        ("agreement", f"not {HELPER}", False),
+        ("employer_is_new", f"not {HELPER}", False),
+    ],
+)
 def test_a_helper_rule_carries_the_exception_of_its_input(fact, bar, right):
     law = f"{DISPUTE}the employer refused to conform to the agreement."
     rules = {HELPER: fact, "bar_applies": f"dispute and {bar}"}
@@ -116,3 +153,66 @@ def test_a_helper_rule_carries_the_exception_of_its_input(fact, bar, right):
         for v in (False, True)
     ]  # fmt: skip
     assert (pair_finding(law, rules, cases) is None) is right
+
+
+def _behind(helper, held, facts=({REFUSED: False}, {REFUSED: True}), active=True):
+    """The input behind a helper with the values ``held`` in two cases."""
+
+    cases = [
+        {"input": given, "output": {"helper": "holds" if value else "not_holds"}}
+        for given, value in zip(facts, held, strict=True)
+    ]
+    witness = SimpleNamespace(
+        selector_name="helper", active_value=active, case_pair_identity=(0, 1)
+    )
+    rules = {"helper": {"name": "helper", "versions": [{"formula": helper}]}}
+    return names._switched_input(witness, dict(enumerate(cases)), rules)
+
+
+def test_the_value_of_the_input_counts_and_not_the_helpers():
+    assert _behind(REFUSED, (False, True)) == (REFUSED, True)
+    assert _behind(f"not {REFUSED}", (True, False)) == (REFUSED, False)
+    # A helper with one value, two changed inputs, and an input it doesn't read.
+    assert _behind(REFUSED, (True, True)) is None
+    two = ({REFUSED: False, "other": False}, {REFUSED: True, "other": True})
+    assert _behind(f"{REFUSED} or other", (False, True), two) is None
+    assert _behind("other", (False, True)) is None
+
+
+@pytest.mark.parametrize(
+    ("helper", "right"), [(REFUSED, True), (f"not {REFUSED}", False)]
+)
+def test_a_helper_that_turns_the_fact_round_shows_the_reverse(helper, right):
+    """The bar falls away with the helper, whatever the helper's value says."""
+
+    held = [value == right for value in (False, True)]
+    cases = [
+        {"input": {REFUSED: value}, "output": {"helper": "holds" if h else "not_holds"}}
+        for value, h in zip((False, True), held, strict=True)
+    ]
+    witness = sc._ExceptionWitness(
+        "bar",
+        "helper",
+        active_value=True,
+        blocks=True,
+        boolean_effect=True,
+        zeroes=False,
+        numeric_transition=None,
+        case_pair_identity=tuple(id(case) for case in cases),
+    )
+    shown = names.named_witnesses(
+        {witness},
+        SimpleNamespace(text="", path=()),
+        condition_text="if the employer refused to conform to the agreement.",
+        numeric_interval=None,
+        requirement="exclude",
+        source_text="",
+        corpus_citation_path="",
+        principal_rules={
+            "bar": {"name": "bar", "versions": [{"formula": "not helper"}]},
+            "helper": {"name": "helper", "versions": [{"formula": helper}]},
+        },
+        asserted_by_rule={"bar": cases},
+    )
+    # Marked as a pair that may add a match and never displace one.
+    assert [pair.one_version for pair in shown] == ([True] if right else [])

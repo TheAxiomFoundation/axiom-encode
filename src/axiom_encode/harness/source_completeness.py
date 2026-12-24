@@ -50768,23 +50768,6 @@ def _exception_witnesses_for_branch(
         equality_witnesses
         | residence_witnesses
         | clause_comparison_witnesses
-        | named_witnesses(
-            {
-                witness
-                for witness in toggled_exception_selectors
-                - residence_candidates
-                - equality_candidates
-                if witness.rule_name in affecting_rules
-            },
-            branch,
-            condition_text=condition_text,
-            numeric_interval=numeric_interval,
-            requirement=requirement,
-            source_text=source_text,
-            corpus_citation_path=corpus_citation_path,
-            principal_rules=principal_rules,
-            asserted_by_rule=asserted_by_rule,
-        )
         | {
             witness
             for witness in toggled_exception_selectors
@@ -50873,6 +50856,24 @@ def _exception_witnesses_for_branch(
                 rule=principal_rules[witness.rule_name],
             )
         }
+        # Last: of two equal pairs, a union keeps the first, and these only add.
+        | named_witnesses(
+            {
+                witness
+                for witness in toggled_exception_selectors
+                - residence_candidates
+                - equality_candidates
+                if witness.rule_name in affecting_rules
+            },
+            branch,
+            condition_text=condition_text,
+            numeric_interval=numeric_interval,
+            requirement=requirement,
+            source_text=source_text,
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+        )
     )
 
 
@@ -53185,6 +53186,8 @@ def _source_selector_distinctive_concept_matches(
 _ONE_NOT_FOR_A_LIST = re.compile(
     r"^(?!.*\bneither\b).*\bnot\b"
     r"(?!.*\b(?:not|and|but|is|are|was|were|has|have|does|do)\b).*\bor\b"
+    # "is not registered or lives abroad" has a verb of its own.
+    r"(?!\s+(?:\w+ly\s+)?\w+s\b)"
 )
 
 

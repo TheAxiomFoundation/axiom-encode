@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from . import source_completeness as sc
 
 _DEFINING_PLACE = re.compile(
-    r"_(?:under|in|of)_(?:section|regulation|clause|schedule)_\d+[a-z]{0,2}$"
+    r"_(?:under|in|of)_(?P<unit>section|regulation|clause|schedule)_"
+    r"(?P<number>\d+[a-z]{0,2})$"
 )
 # Any place that the condition itself names could be another one.
 _NAMED_PLACE = re.compile(
-    r"\b(?:(?:sub)?(?:section|regulation|clause|schedule|paragraph|part)s?|act|chapter|"
-    r"title|code|(?:under|in|of)\s+(?:the\s+)?[a-z]+\.?\s*\d)|§",
+    r"\b(?:(?:sub)?(?:section|regulation|clause|schedule|paragraph|part|rule|order|"
+    r"division|item|act)s?|chapter|title|code)\b|§|"
+    r"\b(?:under|in|of)\s+(?:the\s+)?[a-z]+\.?\s*\d",
     re.IGNORECASE,
 )
 _CITED_CONDITION = re.compile(
@@ -29,27 +32,42 @@ _CITED_CONDITION = re.compile(
 )
 
 
-def _name_without_defining_place(name: str, condition: str) -> str | None:
-    """Drop "under regulation 57" from a name, unless the text names a place."""
+def _name_without_defining_place(name: str, condition: str, law: str) -> str | None:
+    """Drop "under regulation 57" from a name, unless the text names other places.
+
+    The condition may name none. Where the law numbers places of that kind, the
+    name's number must be one of them.
+    """
 
     place = _DEFINING_PLACE.search(name)
     if place is None or _NAMED_PLACE.search(condition):
+        return None
+    numbered = re.findall(rf"\b{place['unit']}s?\s+(\d+[a-z]{{0,2}})\b", law, re.I)
+    if numbered and place["number"] not in map(str.lower, numbered):
         return None
     return name[: place.start()]
 
 
 def _plain_condition(text: str) -> str:
-    """The one "if" or "when" that opens a sentence or follows a comma, else nothing.
+    """The one "if" or "when" of a one-sentence paragraph, else nothing.
 
-    A text with an exception or a negation has none.
+    It opens or ends the sentence, and nothing else in the text limits it.
     """
 
-    if re.search(r"\b(?:unless|except|other|not|no|neither|nor|ceas\w+)\b", text, re.I):
+    text = re.sub(r"^\s*(?:\([a-z0-9]+\)\s*)+", "", text, flags=re.I).strip()
+    if re.search(r"[.;:]\s*\S", text) or re.search(
+        r"\b(?:unless|except|other|not|no|neither|nor|without|lacks?|cannot|ceas\w+|"
+        r"where|in the case of|provided)\b",
+        text,
+        re.I,
+    ):
         return ""
-    found = re.findall(r"(\S*)\s*\b((?:if|when)\b[^,.;:()]*)", text, re.I)
-    if len(found) != 1 or found[0][0][-1:] not in {"", ",", ".", ")", "—"}:
+    found = list(re.finditer(r"\b(?:if|when)\b[^,()]*", text, re.I))
+    if len(found) != 1:
         return ""
-    return found[0][1]
+    opens = found[0].start() == 0
+    ends = found[0].end() == len(text) and text[: found[0].start()].rstrip()[-1:] == ","
+    return found[0][0].rstrip(".;:") if opens or ends else ""
 
 
 def _switched_input(
@@ -77,7 +95,7 @@ def _switched_input(
     name = str(changed[0]).rsplit("#", 1)[-1].rsplit(".", 1)[-1]
     if value is None or name not in sc._rule_transitive_read_names(helper, rules):
         return None
-    return name, value
+    return sc._normalized_selector_name(name), value
 
 
 def named_witnesses(
@@ -134,20 +152,20 @@ def named_witnesses(
                 # The clause doesn't show which way its yes-or-no result goes.
                 return False
             return states(cited_words, name, not witness.active_value)
-        short = _name_without_defining_place(name, condition_text)
+        short = _name_without_defining_place(name, condition_text, source_text)
         if short is not None and states(condition_text, short, witness.active_value):
             return True
-        switched = (
-            _switched_input(witness, cases, principal_rules)
-            if witness.selector_name in principal_rules
-            else None
-        )
-        return switched is not None and states(
-            condition_text, sc._normalized_selector_name(switched[0]), switched[1]
+        if witness.selector_name not in principal_rules:
+            return False
+        name, value = _switched_input(witness, cases, principal_rules) or ("", False)
+        # One telling word, such as "refused", could name another fact.
+        return len(sc._source_selector_distinctive_tokens(name)) > 1 and states(
+            condition_text, name, value
         )
 
+    # Marked so that they add matches and never displace an older one.
     return {
-        witness
+        replace(witness, one_version=True)
         for witness in witnesses
         if witness.numeric_transition is None
         and witness.calendar_attainment_age is None
