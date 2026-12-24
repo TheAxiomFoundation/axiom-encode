@@ -1,3 +1,7 @@
+## 0.2.2527
+
+- Supersede a historical-root owner manifest of the replaced module (inactive) (#2752)
+
 ## 0.2.2526
 
 - Accept a start that the unit's recorded publisher heading states (#2761)

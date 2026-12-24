@@ -29,12 +29,13 @@ not leave a review that was shown but not counted.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Callable, Final, Sequence
 
 from axiom_encode import auto_promotion_gate as gate
-from axiom_encode import candidate_review_record
+from axiom_encode import candidate_review_record, reviewed_replacement_review
 
 STATUSES_PER_PAGE: Final = 100
 # The reader stops here and reports the list as not completely read. Every
@@ -56,6 +57,12 @@ _LEDGER_ENTRY_FIELDS: Final = frozenset(
     }
 )
 _STATES: Final = ("success", "failure")
+# A reviewed replacement (docs/reviewed-replacement-review-record.md): the
+# status names one digest of the unit's review record AND its replacement
+# review binding, under its own prefix, so that a new-module status never
+# stands for a replacement and the other way round.
+REPLACEMENT_DESCRIPTION_PREFIX: Final = "replacement-sha256:"
+REPLACEMENT_STATUS_SCHEMA: Final = "axiom-encode/replacement-review-status/v1"
 # Every status that a well-formed record can have: the ledger holds each
 # review that ``count_reviews`` enters, so it must read each of them back.
 _LEDGER_STATUSES: Final = frozenset(
@@ -139,6 +146,41 @@ def read_statuses(
         if len(entries) < STATUSES_PER_PAGE:
             return tuple(statuses), True
     return tuple(statuses), False
+
+
+def trusted_review_statuses(
+    statuses: Sequence[gate.CommitStatus],
+) -> list[gate.CommitStatus]:
+    """The review statuses among ``statuses`` that an enrolled publisher made.
+
+    Every other status of the review context carries no weight: every
+    account with write access can create one.
+    """
+
+    return [
+        status
+        for status in statuses
+        if status.context == gate.REVIEW_STATUS_CONTEXT
+        and gate._enrolled_publisher(status)
+    ]
+
+
+def replacement_review_digest(record: object, binding: object) -> str:
+    """The digest that a replacement's trusted review status names.
+
+    SHA-256 of the canonical JSON of the record, the binding and a schema
+    string. The publisher and the replacement writer compute it from the same
+    two plain JSON objects.
+    """
+
+    text = candidate_review_record.canonical_json(
+        {
+            "schema": REPLACEMENT_STATUS_SCHEMA,
+            "record": record,
+            "replacement_review_binding": binding,
+        }
+    )
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
 # --- The review machine's ledger ---------------------------------------------
@@ -359,6 +401,7 @@ def plan_publication(
     statuses: Sequence[gate.CommitStatus],
     statuses_complete: object,
     ledger: dict,
+    replacement_binding: object = None,
 ) -> Publication:
     """Return the one status to create for this head, or refuse.
 
@@ -372,6 +415,10 @@ def plan_publication(
     The state is ``success`` only when every record has the status
     ``passed``; a failed or errored review is published as ``failure``, so
     that it is on the head and in the ledger and cannot be repeated.
+
+    ``replacement_binding`` is the replacement review binding of a reviewed
+    replacement (one unit, a passed record): the status then names
+    ``replacement_review_digest`` of the record and the binding.
     """
 
     if not _enrolled(publisher):
@@ -394,11 +441,7 @@ def plan_publication(
         raise PublishRefused("two units name the same citation")
     if statuses_complete is not True:
         raise PublishRefused("the statuses of the head were not completely read")
-    if any(
-        status.context == gate.REVIEW_STATUS_CONTEXT
-        and gate._enrolled_publisher(status)
-        for status in statuses
-    ):
+    if trusted_review_statuses(statuses):
         raise PublishRefused(
             "the head already has a review status by an enrolled publisher"
         )
@@ -460,9 +503,57 @@ def plan_publication(
     passed = all(
         record["status"] == candidate_review_record.STATUS_PASSED for record in ordered
     )
+    if replacement_binding is None:
+        description = gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(ordered)
+    else:
+        description = REPLACEMENT_DESCRIPTION_PREFIX + replacement_review_digest(
+            ordered[0],
+            _replacement_binding(replacement_binding, units, ordered, passed),
+        )
     payload = {
         "context": gate.REVIEW_STATUS_CONTEXT,
         "state": _STATES[0] if passed else _STATES[1],
-        "description": gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(ordered),
+        "description": description,
     }
     return Publication(payload, {"schema": LEDGER_SCHEMA, "entries": entries})
+
+
+def _replacement_binding(
+    binding: object,
+    units: Sequence[CommittedUnit],
+    records: Sequence[dict],
+    passed: bool,
+) -> dict:
+    """The plain binding of the one replaced unit, or refuse.
+
+    Only what the review machine can see: the binding is the one written
+    for this record (its review digest) and for the bytes at the head. The
+    signing run verifies the rest against the predecessor on main.
+    """
+
+    plain = gate._plain_record(binding)
+    if len(units) != 1 or len(records) != 1:
+        raise PublishRefused("a replacement status is for exactly one unit")
+    if not passed:
+        raise PublishRefused("a replacement binding exists only for a passed review")
+    (unit,) = units
+    (record,) = records
+    if (
+        plain is None
+        or plain.get("schema") != reviewed_replacement_review.BINDING_SCHEMA
+        or plain.get("rulespec_path") != unit.module_path
+        or plain.get("new")
+        != {
+            "rulespec_sha256": unit.module_sha256,
+            "companion_sha256": unit.companion_sha256,
+        }
+        or plain.get("generalist_review_sha256")
+        != reviewed_replacement_review.canonical_sha256(
+            record.get(candidate_review_record.GENERALIST_REVIEW_FIELD)
+        )
+    ):
+        raise PublishRefused(
+            "the replacement binding is not the binding of this record and of "
+            "the bytes at the head"
+        )
+    return plain
