@@ -253,13 +253,31 @@ call is a note. An outcome not in this table is refused.
 | Outcome | Producer treatment (queue runner) | Class | In rates |
 |---|---|---|---|
 | `clean_candidate` | `CLEAN`, terminal result | attempt | yes |
-| `deferred_module` | `DEFERRED`, terminal result | attempt | yes |
+| `deferred_module`, `deferred_only` | `DEFERRED`, terminal result (a module with no rules) | attempt | no: counted apart (`deferred_module` column), never a gate pass |
+| `non_computational` | terminal result (a gate-clean module that proves the unit encodes nothing) | attempt | no: counted apart (`non_computational` column), never a gate pass |
 | `refused` | in `MODEL_OUTCOMES` (attempt budget) | attempt | yes, failure |
 | `timeout` | in `MODEL_OUTCOMES` | attempt | yes, failure |
 | `unknown` | in `MODEL_OUTCOMES` | attempt | yes, failure |
 | `incomplete_output` | added to `MODEL_OUTCOMES` by the parallel runner (validated, companion test file missing) | attempt | yes, failure at `tests` |
 | `infra_error`, `rate_limited`, `interrupted` | `NO_RESULT_OUTCOMES` (repeated) | infra | no |
 | `already_cited_on_main`, `review_retry_not_run` | `NOTE_OUTCOMES` (attempt 0, no encoder call) | note | not a fact row |
+
+A module with no rules is never a gate pass: it is never progress, and it
+cannot land. Two dates matter when a series crosses them:
+
+- From 2026-12-08 the gate-pass rate leaves `deferred_module` and
+  `non_computational` rows out of both counts. Reports made before then
+  (the first retro reports of 2026-12-05 and 2026-12-06) counted a queue
+  `deferred_module` attempt as a pass. Over the 37 stored retro queue runs
+  that is 132 attempts: the pooled rate is 49.6% under the old rule and
+  47.0% under the current one, and per run the change is between 0 and
+  -20.8 points (largest in small runs with many deferrals).
+- From 2026-12-24 the fact table's `gate_pass` column is also false for a
+  queue `deferred_module` or `deferred_only` row (eval-suite rows were
+  already false, `eval_board.result_gate_pass`). Rates, the ops summary and
+  the reference-set ledger do not change with it: they already left these
+  rows out. Stored fact tables keep the value they were written with; read
+  `gate_pass and not deferred_module` to compare across the date.
 | `context_incomplete` | final, no attempt budget: the pre-encode gate stopped before a model call | note | not a fact row |
 
 Follow the local A/B process (design file first, three or more reps, paired
