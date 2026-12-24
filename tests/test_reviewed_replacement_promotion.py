@@ -85,7 +85,18 @@ OTHER_MODULE = {
     "backend": "manual",
     "applied_files": [{"path": "us-tn/statutes/7/2015/f.yaml"}],
 }
+# A pre-monorepo owner at the historical-root position (shape of
+# .axiom/encoding-manifests/statutes/7/2014/a.json): paths without the
+# jurisdiction, the unit as citation. Admission supersedes it (gap D1).
+PRE_MONOREPO = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "codex",
+    "tool": "axiom-encode encode --apply",
+    "citation": CITATION,
+    "applied_files": PAIR_IN_JURISDICTION,
+}
 SITUATIONS = {
+    "pre-monorepo-v1": {HISTORICAL: PRE_MONOREPO},
     "verified-v5": {CANONICAL: V5},
     "v1-manual": {JURISDICTION: V1_MANUAL},
     "v1-generated": {CANONICAL: V1_GENERATED},
@@ -2486,3 +2497,23 @@ def test_a_git_command_that_does_not_finish_refuses(tmp_path, monkeypatch):
     with pytest.raises(AdmissionError, match="cannot run git ls-tree: TimeoutExpired"):
         local(ROOT + f"/git/trees/{run.base}?recursive=1")
     assert seen == [admission._LOCAL_GIT_SECONDS]
+
+
+def test_inventory_and_admission_name_the_same_pre_monorepo_owner(tmp_path):
+    """Gap D1: the inventory tool called the historical-root manifest the
+    predecessor while the admission left it as ``unrelated``. With this one
+    owner both now name it, and the admission supersedes it. (The inventory
+    still needs exactly one manifest at an owner position.)"""
+    from axiom_encode import reviewed_replacement
+
+    run = Writer(tmp_path, "pre-monorepo-v1")
+    (entry,) = reviewed_replacement.inventory(run.repo, run.base, run.head)[
+        "replacements"
+    ]
+    (owner,) = run.record["predecessor"]["owners"]
+    assert entry["predecessor_manifest"] == {
+        "path": owner["path"],
+        "sha256": owner["sha256"],
+    }
+    assert owner["path"] == HISTORICAL and owner["coverage"] == "exact"
+    assert run.record["predecessor"]["ignored_at_position"] == []
