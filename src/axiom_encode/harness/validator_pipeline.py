@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -276,6 +276,7 @@ from .source_statement_checks import (
 from .start_date_evidence import (
     StartDateEvidence,
     start_date_evidence_from_metadata,
+    version_bound,
 )
 
 logger = logging.getLogger(__name__)
@@ -22677,7 +22678,9 @@ def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
             if not isinstance(formula, str):
                 continue
             for dependency in sorted(
-                _formula_local_identifiers(formula) & coverage_by_rule.keys()
+                # A name in a comment is no use of the rule.
+                _formula_local_identifiers(_blank_formula_strings_and_comments(formula))
+                & coverage_by_rule.keys()
             ):
                 yield LocalRuleUse(
                     name,
@@ -22722,51 +22725,74 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
     return issues
 
 
-def _version_bound(version: Mapping[str, object], bound: str) -> object:
-    """A version's `from` or `to` date, under either name the engine reads."""
+def _dated_versions(
+    versions: Sequence[object],
+) -> list[tuple[int, date, date | None]]:
+    """The index, start and end of each version whose dates can be read."""
 
-    return version.get(f"effective_{bound}", version.get(bound))
+    dated: list[tuple[int, date, date | None]] = []
+    for index, version in enumerate(versions):
+        if not isinstance(version, dict):
+            continue
+        start, end = (version_bound(version, bound) for bound in ("from", "to"))
+        if isinstance(start, date) and not isinstance(end, str):
+            dated.append((index, start, end))
+    return dated
+
+
+def _version_index_in_force(
+    dated: Sequence[tuple[int, date, date | None]], day: date
+) -> int | None:
+    """The version the engine runs on a day: the latest start that covers it.
+
+    A version without an end is in force again when a bounded one that replaced
+    it has ended.
+    """
+
+    in_force = [
+        (start, index)
+        for index, start, end in dated
+        if start <= day and (end is None or day <= end)
+    ]
+    return max(in_force)[1] if in_force else None
 
 
 def _rule_effective_intervals(
     rule: Mapping[str, object],
 ) -> tuple[tuple[int, dict[str, Any], date, date | None], ...]:
-    """Return explicit or next-version-bounded inclusive rule intervals."""
+    """Return the inclusive intervals in which each version is in force, in order.
+
+    A version has two intervals when a bounded one interrupts it.
+    """
 
     versions = rule.get("versions")
     if not isinstance(versions, list):
         return ()
-    dated: list[tuple[int, dict[str, Any], date]] = []
-    for index, version in enumerate(versions):
-        if not isinstance(version, dict):
-            continue
-        try:
-            effective_from = date.fromisoformat(
-                str(_version_bound(version, "from")).strip()
-            )
-        except ValueError:
-            continue
-        dated.append((index, version, effective_from))
-    dated.sort(key=lambda item: (item[2], item[0]))
+    # The version in force can change only on these days.
+    dated = _dated_versions(versions)
+    days: set[date] = set()
+    for _index, start, end in dated:
+        days.add(start)
+        if end is not None and end != date.max:
+            days.add(end + timedelta(days=1))
 
     intervals: list[tuple[int, dict[str, Any], date, date | None]] = []
-    for position, (index, version, effective_from) in enumerate(dated):
-        raw_effective_to = _version_bound(version, "to")
-        if raw_effective_to not in (None, ""):
-            try:
-                effective_to = date.fromisoformat(str(raw_effective_to).strip())
-            except (TypeError, ValueError):
-                continue
-        elif position + 1 < len(dated):
-            next_effective_from = dated[position + 1][2]
-            if next_effective_from <= effective_from:
-                continue
-            effective_to = date.fromordinal(next_effective_from.toordinal() - 1)
-        else:
-            effective_to = None
-        if effective_to is not None and effective_to < effective_from:
+    ordered = sorted(days)
+    for position, day in enumerate(ordered):
+        index = _version_index_in_force(dated, day)
+        if index is None:
             continue
-        intervals.append((index, version, effective_from, effective_to))
+        last = position + 1 == len(ordered)
+        end = None if last else ordered[position + 1] - timedelta(days=1)
+        if last and version_bound(versions[index], "to") is not None:
+            end = date.max
+        if (
+            intervals
+            and intervals[-1][0] == index
+            and intervals[-1][3] == day - timedelta(days=1)
+        ):
+            day = intervals.pop()[2]
+        intervals.append((index, versions[index], day, end))
     return tuple(intervals)
 
 
@@ -23979,26 +24005,6 @@ def find_missing_derived_companion_output_issues(
     return issues
 
 
-def _version_index_in_force(versions: Sequence[object], day: date) -> int | None:
-    """The version the engine runs on a day: the latest one that covers it."""
-
-    in_force: list[tuple[date, int]] = []
-    for index, version in enumerate(versions):
-        if not isinstance(version, dict):
-            continue
-        end = _version_bound(version, "to")
-        try:
-            start = date.fromisoformat(str(_version_bound(version, "from")).strip())
-            ends_before = (
-                end not in (None, "") and date.fromisoformat(str(end).strip()) < day
-            )
-        except ValueError:
-            continue
-        if start <= day and not ends_before:
-            in_force.append((start, index))
-    return max(in_force)[1] if in_force else None
-
-
 def find_untested_derived_version_issues(
     content: str,
     cases: list[Any],
@@ -24042,8 +24048,9 @@ def find_untested_derived_version_issues(
         ]
         if target is None or not asserting:
             continue
+        dated = _dated_versions(versions)
         tested = {
-            _version_index_in_force(versions, start)
+            _version_index_in_force(dated, start)
             for case in asserting
             # A refusal case asserts no value.
             if "expected_refusal" not in case
@@ -24053,8 +24060,8 @@ def find_untested_derived_version_issues(
             if index in tested:
                 continue
             dates = version if isinstance(version, dict) else {}
-            start, end = (_version_bound(dates, bound) for bound in ("from", "to"))
-            span = f"from {start}" if end in (None, "") else f"{start} through {end}"
+            start, end = (version_bound(dates, bound) for bound in ("from", "to"))
+            span = f"from {start}" if end is None else f"{start} through {end}"
             issues.append(
                 ValidationIssue(
                     "[tests:version-coverage] Derived rule version missing "

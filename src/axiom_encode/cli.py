@@ -370,6 +370,7 @@ from .harness.source_completeness import (
     recognize_source_structure,
     split_imprecise_deferral_branches,
 )
+from .harness.start_date_evidence import version_bound
 from .harness.validator_pipeline import (
     _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS,
     _US_TAX_JOINT_ONLY_ANY_OTHER_CASE_TEXT_PATTERN,
@@ -416,7 +417,6 @@ from .harness.validator_pipeline import (
     _safe_load_unique_keys,
     _symlink_audit_memo_scope,
     _table_row_id_keys,
-    _version_bound,
     extract_embedded_source_text,
     extract_typed_numeric_occurrences_from_text,
     find_interval_table_reencoding_candidates,
@@ -76612,8 +76612,8 @@ def _latest_earliest_parameter_effective_date(
         for version in versions:
             if not isinstance(version, dict):
                 continue
-            parsed = _parse_iso_date(version.get("effective_from"))
-            if parsed is not None:
+            parsed = version_bound(version, "from")
+            if isinstance(parsed, date):
                 rule_dates.append(parsed)
         if rule_dates:
             effective_dates.append(min(rule_dates))
@@ -76630,8 +76630,8 @@ def _earliest_rule_effective_date(rule: dict[str, Any] | None) -> date | None:
         parsed
         for version in versions
         if isinstance(version, dict)
-        for parsed in [_parse_iso_date(_version_bound(version, "from"))]
-        if parsed is not None
+        for parsed in [version_bound(version, "from")]
+        if isinstance(parsed, date)
     ]
     return min(dates) if dates else None
 

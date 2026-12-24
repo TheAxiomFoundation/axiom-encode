@@ -9,6 +9,7 @@ import inspect
 import textwrap
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -317,3 +318,263 @@ def test_a_manifest_refresh_does_not_ask_for_the_check(tmp_path):
 def test_the_earliest_date_reads_both_date_names():
     rule = {"versions": [{"from": "2025-01-01"}, {"effective_from": "2026-01-01"}]}
     assert cli._earliest_rule_effective_date(rule) == date(2025, 1, 1)
+
+
+# --- dates and version choice, as the engine reads them -----------------------
+
+OPEN_THEN_BOUNDED = _module(
+    """
+    - effective_from: '2025-01-01'
+      formula: 1
+    - effective_from: '2026-01-01'
+      effective_to: '2026-12-31'
+      formula: 2
+    """
+)
+
+
+def _intervals(module: str) -> list[tuple[int, date, date | None]]:
+    rule = yaml.safe_load(module)["rules"][0]
+    return [
+        (index, start, end)
+        for index, _version, start, end in vp._rule_effective_intervals(rule)
+    ]
+
+
+def _engine_failures(tmp_path, real_engine, module, values):
+    """Run one case per (start day, expected value) through the engine."""
+    repo = _canonical_rulespec_content_root(tmp_path / "rulespec-us", "us-co")
+    rules_file = repo / "regulations" / "example.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text(module)
+    cases = [{**_case(day), "output": {TARGET: value}} for day, value in values]
+    test_file = rules_file.with_name("example.test.yaml")
+    test_file.write_text(yaml.safe_dump(cases))
+    return cli._rulespec_companion_test_failures(
+        test_file, root=repo, axiom_rules_path=real_engine.root
+    )
+
+
+def test_an_open_version_resumes_after_a_bounded_one():
+    assert _intervals(OPEN_THEN_BOUNDED) == [
+        (0, date(2025, 1, 1), date(2025, 12, 31)),
+        (1, date(2026, 1, 1), date(2026, 12, 31)),
+        (0, date(2027, 1, 1), None),
+    ]
+    versions = yaml.safe_load(OPEN_THEN_BOUNDED)["rules"][0]["versions"]
+    days = [date(2024, 12, 31), date(2025, 1, 1), date(2026, 12, 31), date(2027, 1, 1)]
+    dated = vp._dated_versions(versions)
+    assert [vp._version_index_in_force(dated, day) for day in days] == [
+        None,
+        0,
+        1,
+        0,
+    ]
+
+
+def test_a_version_that_only_starts_earlier_does_not_split_a_later_one():
+    module = OPEN_THEN_BOUNDED.replace("2026-01-01", "2024-01-01")
+    assert _intervals(module.replace("2026-12-31", "2025-06-30")) == [
+        (1, date(2024, 1, 1), date(2024, 12, 31)),
+        (0, date(2025, 1, 1), None),
+    ]
+
+
+def test_a_date_under_both_names_is_not_read():
+    # The engine refuses the duplicate field.
+    both = TWO_VERSIONS.replace(
+        "      - effective_from: '2026",
+        "      - from: '2026-01-01'\n        effective_from: '2026",
+    )
+    assert "        effective_from: '2026-01-01'" in both
+    assert [index for index, *_dates in _intervals(both)] == [0]
+
+
+def test_the_engine_resumes_an_open_version(tmp_path, real_engine):
+    values = [("2025-06-01", 1), ("2026-12-31", 2), ("2027-01-01", 1)]
+    assert _engine_failures(tmp_path, real_engine, OPEN_THEN_BOUNDED, values) == []
+
+
+def test_a_dependency_that_resumes_covers_the_rule_that_uses_it():
+    versions = yaml.safe_load(OPEN_THEN_BOUNDED)["rules"][0]["versions"]
+    module = {
+        "format": "rulespec/v1",
+        "rules": [
+            {"name": "rate", "kind": "parameter", "versions": versions},
+            {
+                "name": "fee",
+                "kind": "derived",
+                "versions": [{"effective_from": "2025-01-01", "formula": "rate"}],
+            },
+        ],
+    }
+    assert vp.find_local_dependency_temporal_coverage_issues(yaml.dump(module)) == []
+
+
+UNPADDED = TWO_VERSIONS.replace("2026-01-01", "2026-1-1").replace(
+    "2025-12-31", "2025-12-31 "
+)
+
+
+def test_unpadded_dates_are_read(tmp_path):
+    both = [_case("2025-01-01"), _case("2026-01-01")]
+    assert _issues(tmp_path, UNPADDED, both) == []
+    assert len(_issues(tmp_path, UNPADDED, both[:1])) == 1
+    assert _intervals(UNPADDED) == _intervals(TWO_VERSIONS)
+    rule = {"versions": [{"from": "2026-1-1"}, {"effective_from": "2026-02-01"}]}
+    assert cli._earliest_rule_effective_date(rule) == date(2026, 1, 1)
+    assert cli._latest_earliest_parameter_effective_date(
+        scalar_output_keys={"fee"}, scalar_parameter_rules={"fee": rule}
+    ) == date(2026, 1, 1)
+
+
+def test_the_engine_reads_an_unpadded_date(tmp_path, real_engine):
+    module = UNPADDED.replace("2025-12-31 ", "2025-12-31")
+    values = [("2025-12-31", 1), ("2026-01-01", 2)]
+    assert _engine_failures(tmp_path, real_engine, module, values) == []
+
+
+@pytest.mark.parametrize("names", [("effective_from", "effective_to"), ("from", "to")])
+@pytest.mark.parametrize("bounded_first", [True, False])
+def test_two_versions_with_one_start_do_not_crash(tmp_path, names, bounded_first):
+    start, end = names
+    versions = [
+        {start: "2025-01-01", end: "2025-12-31", "formula": "rate"},
+        {start: "2025-01-01", "formula": "rate"},
+    ]
+    if not bounded_first:
+        versions.reverse()
+    module = yaml.dump(
+        {
+            "format": "rulespec/v1",
+            "rules": [
+                {"name": "rate", "kind": "parameter", "versions": versions},
+                {"name": "fee", "kind": "derived", "versions": versions},
+            ],
+        }
+    )
+    assert vp.find_local_dependency_temporal_coverage_issues(module) == []
+    _issues(tmp_path, module, [_case("2025-03-01"), _case("2026-03-01")])
+
+
+def test_a_name_in_a_comment_is_no_use_of_a_rule():
+    versions = "versions: [{effective_from: '2025-01-01', formula: '%s'%s}]"
+    module = (
+        "format: rulespec/v1\nrules:\n"
+        "  - {name: rate, kind: parameter, "
+        + versions % ("1", ", effective_to: '2025-12-31'")
+        + "}\n  - {name: fee, kind: derived, "
+        + versions % ("%s", "")
+        + "}\n"
+    )
+    assert len(list(vp.local_rule_uses(module % "rate + 1 # half"))) == 1
+    assert list(vp.local_rule_uses(module % "77 # rate")) == []
+
+
+# --- what the check leaves alone ----------------------------------------------
+
+
+def test_a_rule_of_another_kind_is_not_checked(tmp_path):
+    parameter = TWO_VERSIONS.replace("kind: derived", "kind: parameter")
+    assert _issues(tmp_path, parameter, [_case("2025-03-01")]) == []
+
+
+def test_a_single_version_is_not_checked(tmp_path):
+    single = _module("- effective_from: '2025-01-01'\n  formula: 1")
+    assert _issues(tmp_path, single, [_case("2024-03-01")]) == []
+
+
+@pytest.mark.parametrize("output", [None, [TARGET], TARGET])
+def test_an_output_that_is_no_mapping_asserts_nothing(tmp_path, output):
+    malformed = {**_case("2026-03-01"), "output": output}
+    [issue] = _issues(tmp_path, TWO_VERSIONS, [_case("2025-03-01"), malformed])
+    assert "version 2" in issue
+
+
+# --- through generation and apply ---------------------------------------------
+
+
+@pytest.fixture
+def generated(tmp_path):
+    """A generated module with two versions, and a function to write its cases."""
+    policy_repo = _canonical_rulespec_content_root(tmp_path / "rulespec-us", "us-co")
+    rules_file = tmp_path / "out" / "codex-test-model" / "regulations" / "example.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text(TWO_VERSIONS)
+
+    def write(*cases):
+        rules_file.with_name("example.test.yaml").write_text(yaml.safe_dump([*cases]))
+
+    return policy_repo, rules_file, write
+
+
+FIRST, SECOND = _case("2025-03-01"), {**_case("2026-03-01"), "output": {TARGET: 2}}
+
+
+def test_generation_refuses_an_untested_version(tmp_path, generated, real_engine):
+    policy_repo, rules_file, write = generated
+    release = _write_test_corpus_provision(tmp_path / "release")
+
+    def found():
+        metrics = evals.evaluate_artifact(
+            rulespec_file=rules_file,
+            policy_repo_root=policy_repo,
+            axiom_rules_path=real_engine.root,
+            source_text="The fee is 1, then 2.",
+            local_corpus_release=release,
+            skip_reviewers=True,
+        )
+        assert metrics.compile_pass, metrics.compile_issues
+        return [issue for issue in metrics.ci_issues if issue.startswith(ISSUE)]
+
+    write(FIRST)
+    assert len(found()) == 1
+    write(FIRST, SECOND)
+    assert found() == []
+
+
+def test_two_versions_with_one_start_keep_the_compilers_message(
+    tmp_path, generated, real_engine
+):
+    policy_repo, rules_file, write = generated
+    rules_file.write_text(TWO_VERSIONS.replace("2026-01-01", "2025-01-01"))
+    write(FIRST)
+    metrics = evals.evaluate_artifact(
+        rulespec_file=rules_file,
+        policy_repo_root=policy_repo,
+        axiom_rules_path=real_engine.root,
+        source_text="The fee is 1, then 2.",
+        local_corpus_release=_write_test_corpus_provision(tmp_path / "release"),
+        skip_reviewers=True,
+    )
+    [issue] = metrics.compile_issues
+    assert "declares more than one version effective from 2025-01-01" in issue
+
+
+def test_apply_refuses_an_untested_version(
+    tmp_path, generated, real_engine, monkeypatch
+):
+    policy_repo, rules_file, write = generated
+    # The made-up module has no resolver attestation to stamp.
+    monkeypatch.setattr(cli, "_generated_result_source_metadata", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        cli, "_stamp_generated_source_attestation_for_apply", lambda *_a, **_k: None
+    )
+    release = test_cli._bind_test_corpus_release(policy_repo, tmp_path / "corpus")
+
+    def found():
+        _ok, issues, _files = cli._validate_generated_encoding_in_policy_overlay(
+            SimpleNamespace(
+                output_file=str(rules_file), runner="codex-test-model", backend="codex"
+            ),
+            output_root=tmp_path / "out",
+            policy_repo_path=policy_repo,
+            axiom_rules_path=real_engine.root,
+            local_corpus_release=release,
+        )
+        return [issue for issue in issues if ISSUE in issue]
+
+    write(FIRST)
+    assert len(found()) == 1
+    write(FIRST, SECOND)
+    assert found() == []
