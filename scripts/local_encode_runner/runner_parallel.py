@@ -1652,6 +1652,12 @@ class ParallelRunner(R.Runner):
             if not auth["ok"]:
                 return "subscription auth pre-check failed: " + "; ".join(auth["problems"]), None
             return None, None
+        if outcome == R.CONTEXT_INCOMPLETE:
+            # The gate stopped the unit before any model call. It is final and uses no attempt. It is no proof
+            # that the login works, so the infra, pause and unknown counters stay as they are.
+            self.log(f"{citation}: {R.CONTEXT_INCOMPLETE} (no model call, no attempt used): "
+                     f"{result['outcome_detail']}")
+            return None, None
         self.consecutive_infra = 0
         if outcome in READABLE_OUTCOMES:
             self.unknown_streak = 0
