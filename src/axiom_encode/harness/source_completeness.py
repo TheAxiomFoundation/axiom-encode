@@ -13146,6 +13146,22 @@ CHECK_DEFERRAL_MANUAL_UNIT_UNCREDITED = declare_check(
     gate="ci",
     site=_SITE_DEFERRED_COVERAGE,
 )
+CHECK_DEFERRAL_STATUS_WITH_RULES = declare_check(
+    "complete-source-unit:deferral/status-with-rules",
+    title="Deferred module has rules but lists no missing outputs",
+    requires=(
+        "A module with rules and status deferred or entity_not_supported "
+        "must have a nonempty list of deferred outputs."
+    ),
+    why="Dropping the list hides gaps and bypasses validation of their reasons.",
+    fix=(
+        "List each omitted output in `module.deferred_outputs` with the exact "
+        "missing dependency, or remove `module.status` and encode the whole unit."
+    ),
+    cause="encoder_output",
+    gate="ci",
+    site=_SITE_DEFERRED_COVERAGE,
+)
 CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT = declare_check(
     "complete-source-unit:deferral/no-rule-foreign-unit",
     title="No-rule module whose deferrals name no output of its own unit",
@@ -13303,7 +13319,25 @@ def _deferred_coverage(
 
     module = payload.get("module")
     records = module.get("deferred_outputs") if isinstance(module, dict) else None
-    if not isinstance(records, list):
+    if not isinstance(records, list) or not records:
+        rules = payload.get("rules")
+        if isinstance(rules, list) and rules and isinstance(module, dict):
+            status = str(module.get("status") or "").strip().lower()
+            if status in {"deferred", "entity_not_supported"}:
+                return set(), [
+                    ValidationIssue(
+                        f"[complete-source-unit:deferral] The module has rules "
+                        f"and status `{status}` but lists no omitted outputs. "
+                        f"{CHECK_DEFERRAL_STATUS_WITH_RULES.fix}",
+                        check=CHECK_DEFERRAL_STATUS_WITH_RULES,
+                        subject=IssueSubject(
+                            citation=corpus_citation_path,
+                            field="module.deferred_outputs",
+                        ),
+                        expected="a nonempty list of omitted outputs",
+                        found="no list or an empty list",
+                    )
+                ]
         return set(), []
     deferral_anchors = _deferral_anchor_bases(corpus_citation_path)
     base_target = deferral_anchors[0]
@@ -48689,7 +48723,15 @@ def _unwitnessed_exception_branches(
             list_feedback if list_feedback is not None else {},
         )
         missing = tuple(branch for branch in missing if branch not in proven)
-    return missing
+    from .exception_fact_orientation import reversed_exceptions
+
+    # Only added here, after every match and excuse above has been settled.
+    reversed_branches = reversed_exceptions(
+        candidate_witnesses, missing, principal_rules=principal_rules
+    )
+    if list_feedback is not None:
+        list_feedback.update(reversed_branches)
+    return (*missing, *reversed_branches)
 
 
 def _bare_definition_condition_outputs(
