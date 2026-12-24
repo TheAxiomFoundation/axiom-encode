@@ -93,7 +93,7 @@ A worker that got no answer (a timeout) sends the same request again:
 
 | Document | Content | Written by |
 | --- | --- | --- |
-| `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it | `add`, `move`, `package` |
+| `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it; the `holds: required` marker | `add`, `move`, `package`; `holds publish` (the marker) |
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
 | `lists/holds.json` | The hold list: units that must not be claimed, encoded or published now (see "Holds") | `holds publish` only |
