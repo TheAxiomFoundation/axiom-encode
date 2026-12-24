@@ -7,12 +7,18 @@ person reads the text. A record holds that reading for one rule and one exact
 text: every date that the text prints, at its offset, with the reason why it is
 no start of the rule.
 
+A record can also hold ``in_force``: the reviewer's statement that the rule was
+in force on one date. Some dates need it before a replacement carries them
+(``start_date_evidence.IN_FORCE_STATEMENT_STARTS``). Such a record may be about
+a text that prints no date.
+
 The only reader is ``start_date_evidence.replacement_carry_refusal``. It
 compares the dates of a record with the dates that its own detector finds. A
 record gives no start and no basis, and it lifts no other barrier.
 """
 
 import json
+from datetime import date
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +30,7 @@ FIELDS = set(
     "citation_path source_text_sha256 rule dates author reviewer reviewed_at review_evidence".split()
 )
 DATE_FIELDS = {"physical_start", "text", "reason"}
+IN_FORCE_FIELDS = {"start", "statement"}
 
 
 def parse(raw):
@@ -36,12 +43,24 @@ def parse(raw):
         row = json.loads(
             line, object_pairs_hook=registry._object_without_duplicate_keys
         )
-        readings.require(isinstance(row, dict) and set(row) == FIELDS)
+        readings.require(isinstance(row, dict) and set(row) - {"in_force"} == FIELDS)
+        if "in_force" in row:
+            stated = row["in_force"]
+            readings.require(
+                isinstance(stated, dict) and set(stated) == IN_FORCE_FIELDS
+            )
+            registry._literal(stated["start"], "start")
+            readings.require(
+                date.fromisoformat(stated["start"]).isoformat() == stated["start"]
+            )
+            registry._one_line(stated["statement"], "statement")
         for field in ("citation_path", "rule"):
             registry._literal(row[field], field)
             readings.require(row[field].strip() == row[field])
         registry._digest(row["source_text_sha256"], "digest")
-        readings.require(isinstance(row["dates"], list) and row["dates"])
+        # Without a printed date a record holds only the in-force statement.
+        readings.require(isinstance(row["dates"], list))
+        readings.require(row["dates"] or "in_force" in row)
         end = 0
         for item in row["dates"]:
             readings.require(isinstance(item, dict) and set(item) == DATE_FIELDS)
@@ -119,3 +138,9 @@ def recorded_dates(row):
     """``(offset, text)`` of every date that a record covers."""
 
     return {(item["physical_start"], item["text"]) for item in row["dates"]}
+
+
+def states_in_force(row, start):
+    """Whether the reviewer states that the rule was in force on this date."""
+
+    return row is not None and row.get("in_force", {}).get("start") == start.isoformat()

@@ -101,6 +101,7 @@ one JSON object on one line:
 | `source_text_sha256` | The digest of the unit text without outer whitespace. |
 | `rule` | The name of the one rule that the reading is about. |
 | `dates` | Every printed date in source order: `physical_start`, `text` (verbatim) and `reason`, one line that says why this date is no start of the rule. |
+| `in_force` | Optional: `start` (an ISO date) and `statement`, one line that says why the rule was in force on that date and where you read it. A replacement keeps `2008-10-01` only with it. `dates` may then be empty, when the text prints no date. |
 | `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above, but `reviewer` is the GitHub login (`@name`) of a code owner of the file: a person answers for the reading. The author is another person or a model; `name` and `@Name` are one person. |
 
 The dates of a record must be exactly the places that the script prints. A date
