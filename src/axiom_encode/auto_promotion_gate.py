@@ -157,8 +157,9 @@ class Facts:
     # Sign at landing time: a manifest binds the corpus release, so a new pin
     # makes every signature that has not landed stale. Numbers of the open
     # pull requests that are not a draft and change a corpus pin file, and of
-    # all open pull requests, drafts included, that change an encoding
-    # manifest (the signing lane opens its pull requests as drafts).
+    # all open pull requests, drafts included, that hold an encoding manifest
+    # which can land on the present pin (the signing lane opens its pull
+    # requests as drafts).
     corpus_pin_pull_requests: object
     signed_pull_requests: object
 

@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
+import tomllib
 import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -47,6 +49,7 @@ MAX_FILE_BYTES: Final = 10 * 1024 * 1024
 MERGE_QUEUE_REF_PREFIX: Final = "heads/gh-readonly-queue/main/"
 _EXECUTABLE_KINDS: Final = frozenset({"parameter", "derived", "derived_relation"})
 _SHA1 = re.compile(r"[0-9a-f]{40}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _MODULE_SUFFIX: Final = ".yaml"
 _COMPANION_SUFFIX: Final = ".test.yaml"
 
@@ -65,19 +68,36 @@ Fetch = Callable[[str], object]
 # One GraphQL request: the query and its variables, giving the decoded answer.
 Query = Callable[[str, dict[str, object]], object]
 
-_FILES: Final = "totalCount pageInfo{hasNextPage endCursor} nodes{path}"
+# Manifests that one request reads, and that one pull request may change to be
+# read at all. A pull request with more counts as signed, unread.
+MANIFESTS_PER_REQUEST: Final = 50
+
+_FILES: Final = "totalCount pageInfo{hasNextPage endCursor} nodes{path changeType}"
+_BLOB: Final = "{...on Blob{text isTruncated}}"
+_PIN: Final = 'pin:object(expression:"refs/heads/main:.axiom/toolchain.toml")' + _BLOB
 OPEN_PULL_REQUESTS_QUERY: Final = (
     "query($owner:String!,$name:String!,$after:String)"
-    "{repository(owner:$owner,name:$name)"
-    "{pullRequests(states:OPEN,first:100,after:$after,"
+    "{repository(owner:$owner,name:$name){" + _PIN + ""
+    " pullRequests(states:OPEN,first:100,after:$after,"
     "orderBy:{field:CREATED_AT,direction:ASC})"
     "{totalCount pageInfo{hasNextPage endCursor}"
-    " nodes{number isDraft changedFiles files(first:100){" + _FILES + "}}}}}"
+    " nodes{number isDraft headRefOid changedFiles files(first:100){" + _FILES + "}}}}}"
 )
 PULL_REQUEST_FILES_QUERY: Final = (
     "query($owner:String!,$name:String!,$number:Int!,$after:String)"
     "{repository(owner:$owner,name:$name){pullRequest(number:$number)"
     "{files(first:100,after:$after){" + _FILES + "}}}}"
+)
+MANIFESTS_QUERY: Final = (
+    "query($owner:String!,$name:String!,"
+    + ",".join(f"$e{n}:String!" for n in range(MANIFESTS_PER_REQUEST))
+    + "){repository(owner:$owner,name:$name){"
+    + _PIN
+    + " "
+    + " ".join(
+        f"m{n}:object(expression:$e{n})" + _BLOB for n in range(MANIFESTS_PER_REQUEST)
+    )
+    + "}}"
 )
 
 
@@ -284,9 +304,77 @@ class LandingState:
     # Not a draft (a queued pull request is not a draft) and changes a file
     # of ``CORPUS_PIN_PATHS``.
     corpus_pin_pull_requests: tuple[int, ...] | None
-    # Changes an encoding manifest. Drafts count: the signing lane opens its
-    # pull requests as drafts.
+    # Holds an encoding manifest that can land on the pin of ``main``
+    # (``manifest_can_land``). Drafts count: the signing lane opens its pull
+    # requests as drafts.
     signed_pull_requests: tuple[int, ...] | None
+
+
+@dataclass(frozen=True)
+class LandingPin:
+    """What ``.axiom/toolchain.toml`` on ``main`` asks a new manifest to bind."""
+
+    corpus_release: str
+    corpus_release_content_sha256: str
+    waiver_set_sha256: str
+
+
+def landing_pin(content: object) -> LandingPin | None:
+    if type(content) is not str:
+        return None
+    try:
+        table = tomllib.loads(content)
+    except tomllib.TOMLDecodeError:
+        return None
+    release = _field(table, "toolchain", "axiom_corpus_release")
+    content_sha256 = _field(table, "toolchain", "axiom_corpus_release_content_sha256")
+    waivers = _field(table, "toolchain", "validation_waiver_set_sha256")
+    if (
+        type(release) is not str
+        or not release
+        or type(content_sha256) is not str
+        or not _SHA256.fullmatch(content_sha256)
+        or type(waivers) is not str
+        or not _SHA256.fullmatch(waivers)
+    ):
+        return None
+    return LandingPin(release, content_sha256, waivers)
+
+
+def manifest_can_land(raw: object, pin: LandingPin) -> bool:
+    """Whether the merge guard can still take this new or changed manifest.
+
+    ``False`` only for what the guard refuses by an exact comparison: a
+    manifest of the retired v1 form, one that attests another corpus release
+    than the pin, and one that binds another waiver set. The carry to a new
+    release does not help it: that needs the same bytes on ``main``. A
+    manifest with a binding for each file stays valid when the waiver set
+    changes, so its set digest decides nothing. Everything else can land as
+    far as this reader knows, also what it cannot read.
+    """
+
+    if type(raw) is not str:
+        return True
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return True
+    if type(payload) is not dict:
+        return True
+    if payload.get("schema_version") == "axiom-encode/applied-rulespec/v1":
+        return False
+    release = _field(payload, "source_attestation", "corpus_release")
+    content = _field(payload, "source_attestation", "corpus_release_content_sha256")
+    if type(release) is str and release != pin.corpus_release:
+        return False
+    if type(content) is str and content != pin.corpus_release_content_sha256:
+        return False
+    waivers = payload.get("validation_waiver_set_sha256")
+    return (
+        "validation_waiver_bindings" in payload
+        or type(waivers) is not str
+        or waivers == pin.waiver_set_sha256
+    )
 
 
 def _connection(
@@ -327,7 +415,13 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
     A manifest binds the corpus release, so a signed unit should land before
     the next one is signed, and nothing should be signed while a change of
     the pin is ready to land. This reads every open pull request, into any
-    branch, with its changed files.
+    branch, with its changed files and its manifests.
+
+    A signed unit counts when its manifest can land on the pin that ``main``
+    holds now (``manifest_can_land``). A stale one needs a new signature, so
+    nothing waits for it. A pull request that changes a pin file itself, one
+    with more manifests than one request holds and one with a manifest that
+    GitHub does not give whole count without a look at the manifest.
 
     Not seen: a signing run that has not opened its pull request yet (the
     caller looks at the unfinished runs), and the old path of a renamed file
@@ -338,6 +432,8 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
     unread = LandingState(None, None)
     owner, _, name = repository.partition("/")
 
+    pin_texts: set[object] = set()
+
     def ask(text: str, *path: str, **variables: object) -> object:
         try:
             answer = query(text, {"owner": owner, "name": name, **variables})
@@ -345,6 +441,10 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
             return None
         if type(answer) is not dict or answer.get("errors"):
             return None
+        if text != PULL_REQUEST_FILES_QUERY:
+            whole = _field(answer, "data", "repository", "pin", "isTruncated") is False
+            pin_text = _field(answer, "data", "repository", "pin", "text")
+            pin_texts.add(pin_text if whole and type(pin_text) is str else None)
         return _field(answer, "data", "repository", *path)
 
     pulls = _connection(
@@ -354,14 +454,18 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
     if pulls is None:
         return unread
     pins: list[int] = []
-    signed: list[int] = []
+    signed: set[int] = set()
+    manifests: list[tuple[int, str]] = []
     seen: set[int] = set()
     for pull in pulls:
         number = pull.get("number")
         draft = pull.get("isDraft")
         changed = pull.get("changedFiles")
+        head = pull.get("headRefOid")
         if (
-            type(number) is not int
+            type(head) is not str
+            or not _SHA1.fullmatch(head)
+            or type(number) is not int
             or number <= 0
             or number in seen
             or type(draft) is not bool
@@ -372,7 +476,7 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
         if changed != _field(pull, "files", "totalCount"):
             if not draft:
                 pins.append(number)
-            signed.append(number)
+            signed.add(number)
             continue
 
         def files_page(
@@ -392,15 +496,46 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
         if (
             files is None
             or len(files) != changed
-            or not all(type(item.get("path")) is str for item in files)
+            or not all(
+                type(item.get(key)) is str
+                for item in files
+                for key in ("path", "changeType")
+            )
         ):
             return unread
         paths = [str(item["path"]) for item in files]
-        if not draft and not CORPUS_PIN_PATHS.isdisjoint(paths):
+        changes_pin = not CORPUS_PIN_PATHS.isdisjoint(paths)
+        if changes_pin and not draft:
             pins.append(number)
-        if any(path.startswith(MANIFEST_PREFIX) for path in paths):
-            signed.append(number)
-    return LandingState(tuple(pins), tuple(signed))
+        held = [
+            f"{head}:{item['path']}"
+            for item in files
+            if str(item["path"]).startswith(MANIFEST_PREFIX)
+            and item["changeType"] != "DELETED"
+        ]
+        if held and (changes_pin or len(held) > MANIFESTS_PER_REQUEST):
+            signed.add(number)
+        else:
+            manifests.extend((number, expression) for expression in held)
+    texts: list[tuple[int, object]] = []
+    for start in range(0, len(manifests), MANIFESTS_PER_REQUEST):
+        part = manifests[start : start + MANIFESTS_PER_REQUEST]
+        # The query has a fixed number of variables; the rest repeat the last.
+        full = part + part[-1:] * (MANIFESTS_PER_REQUEST - len(part))
+        blobs = ask(
+            MANIFESTS_QUERY, **{f"e{n}": item[1] for n, item in enumerate(full)}
+        )
+        if type(blobs) is not dict:
+            return unread
+        for n, (number, _expression) in enumerate(part):
+            whole = _field(blobs, f"m{n}", "isTruncated") is False
+            texts.append((number, _field(blobs, f"m{n}", "text") if whole else None))
+    # One pin for the whole read: a landing in between makes the read stale.
+    pin = landing_pin(pin_texts.pop()) if len(pin_texts) == 1 else None
+    if pin is None:
+        return unread
+    signed.update(number for number, raw in texts if manifest_can_land(raw, pin))
+    return LandingState(tuple(pins), tuple(sorted(signed)))
 
 
 def read_facts(

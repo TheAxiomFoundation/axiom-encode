@@ -289,11 +289,18 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
     request is not a draft, so it counts. Any change of these files counts:
     the first one also holds the digest of the waiver set.
   - It refuses while any open pull request, draft or not and into any branch,
-    changes a file under `.axiom/encoding-manifests/`. Drafts count, because
-    the signing lane opens its pull requests as drafts. So an abandoned signed
-    pull request stops the lane until somebody closes it, and a unit is signed
-    again only after its stale signed pull request is closed. The refusal
-    names at most five of them.
+    holds a new or changed file under `.axiom/encoding-manifests/` that can
+    land on the pin of `main` (`manifest_can_land`). Drafts count, because the
+    signing lane opens its pull requests as drafts. The rule is positive: a
+    manifest counts unless the merge guard must refuse it by an exact
+    comparison, that is when it attests another corpus release, binds another
+    waiver set (a manifest with a binding for each file does not depend on
+    it), or has the retired v1 form. A stale manifest needs a new signature
+    in any case, so nothing waits for it. What cannot be read counts, and so
+    does the manifest of a pull request that changes the pin itself, because
+    it binds that pin. The refusal names at most five pull requests. A signed
+    pull request that is abandoned stops the lane only until the next change
+    of the pin or the waiver set, or until somebody closes it.
   - GitHub lists at most 3,000 files of a pull request. One with more counts
     as a signed unit and, when it is not a draft, as a pin change, because its
     list cannot show what it changes.
@@ -533,8 +540,9 @@ review-fix cycle.
      the queue entries replaces the proxy when one exists.
    - `read_landing_state` asks the GraphQL API, which needs a token, so the
      caller supplies a `query` for it, as it supplies `fetch`. On 2026-12-23 it
-     took 11 requests for the open pull requests of `rulespec-us`: one for
-     each 100 pull requests and one for each further 100 files of one. The
+     took 13 requests for the open pull requests of `rulespec-us`: one for
+     each 100 pull requests, one for each further 100 files of one, and one
+     for each 50 manifests. The
      root provisioner has no token. It must take the two facts from the step
      that read them, which is weaker than a fact that it reads itself. A wrong
      value there costs a signature that is stale at landing; it admits no
@@ -564,9 +572,11 @@ request does them.
    changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the
    signing key and a token that can open the lane pull request.
-   Close the signed pull requests that will not land. On 2026-12-23 there
-   were 75 open pull requests in `rulespec-us` that change a manifest, and
-   each one keeps the lane closed.
+   Run `read_landing_state` once and close what it names and what will not
+   land. On 2026-12-23, 75 open pull requests of `rulespec-us` changed a
+   manifest. None of the 74 with a complete file list held one that could
+   still land. The last one (911) has more files than GitHub lists, so it
+   counts until it is closed.
 7. Canaries on the hosted runner, switch still off for everything else:
    first a candidate with a forged status (must be refused before the
    supervisor is provisioned), then a candidate with a failed review, then one
