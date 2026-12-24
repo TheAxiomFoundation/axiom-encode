@@ -112,6 +112,9 @@ def test_the_ambiguous_inputs_of_2366_keep_their_reading(name):
 
 
 def _clause(*lines: str) -> str:
+    # A lone (i) is refused for itself, so each case gets a clause (ii).
+    if not any(line.startswith("(ii)") for line in lines):
+        lines = (*lines, "(ii) clause two.")
     return "(1) One.\n(A) Up a.\n" + "\n".join(lines) + "\n(B) Up b.\n(2) Two."
 
 
@@ -122,7 +125,7 @@ REFUSED = {
         "(i) clause one.", "(ii) clause two.", "Such term excludes—", *SUBCLAUSES
     ),
     "clause (ii) inside a line": _clause(
-        "(i) clause one; and (ii) clause two that includes—", *SUBCLAUSES
+        "(i) one;", "(ii) two; and (iii) three that includes—", *SUBCLAUSES
     ),
     "subclause (III) after a number": _clause(
         "(i) clause one—", "(I) sub one;", "(II) at most 30 (III) sub three."
@@ -130,7 +133,7 @@ REFUSED = {
     "bare letter list": _clause("(i) clause one—", *SUBCLAUSES, "a) other list."),
     "decimal label": _clause("(i) clause one—", *SUBCLAUSES, "(1.5) inserted."),
     "marker glued to a word": _clause(
-        "(i) clause one—", *SUBCLAUSES, "(ii)clause two."
+        "(i) clause one—", *SUBCLAUSES, "(ii) two.", "(iii)clause three."
     ),
     "wrapped reference": _clause(
         "(i) clause one applies under subclause", "(I) sub one;", "(II) sub two."
@@ -147,6 +150,28 @@ REFUSED = {
     "skipped level": "(1) One.\n(A) Up a—\n(I) sub one;\n(II) sub two.\n(2) Two.",
     "skipped label": _clause("(i) clause one—", *SUBCLAUSES, "(IV) sub four."),
     "list that starts late": _clause("(i) clause one—", "(II) two;", "(III) three."),
+    "inline items that skip a level": ISSUE_USC
+    + "\n(2) Exceptions.—(I) Not x. (II) Not y.\n(3) End.",
+    "two provisions with one label": "(a) Rule.\n(1) One.\n(A) Up.\n(i) c—\n"
+    "(I) sub one; or\n(II) sub two.\n(ii) d.\n"
+    + "".join(f"({letter}) Rule.\n" for letter in "bcdefgh")
+    + "(1) One.\n(2) Two shall—\n(A) x; and\n(B) y.\n"
+    "(i) Reports.\n(i) Study.\n(j) End.",
+    "doubled letters after (z)": "".join(
+        f"({letter}) Rule.\n" for letter in "abcdefghijklmnopqrstuvwxyz"
+    )
+    + "(1) One.\n(A) Up a.\n(i) one.\n(ii) two—\n(I) x; or\n(II) y.\n"
+    "(aa) Guam.\n(bb) Year.",
+    "wrapped reference after a comma": _clause(
+        "(i) clause one—", "(I) one;", "(II) meets clause (i)(I), or", "(III) if so."
+    ),
+    "wrapped section number": _clause(
+        "(i) clause one—", "(I) one;", "(II) meets section 12, or", "(III) if so."
+    ),
+    "repealed range": _clause("(i) one—", "(I) one.", "(II) to (IV) Repealed."),
+    "spaced label": _clause(
+        "(i) clause one—", *SUBCLAUSES, "(ii) two.", "( iii ) three."
+    ),
     "carriage returns": ISSUE_USC.replace("\n", "\r\n"),
     "line separators": ISSUE_USC.replace("\n", "\u2028"),
 }
@@ -160,14 +185,12 @@ def test_a_text_with_a_doubtful_marker_is_not_read(name):
 
 
 def test_two_possible_readings_are_not_read():
-    # After (H)(i)(I)(II), the next (I) could only be the letter after (H). But a
-    # lone (I) after (H)(i) could be that letter or a subclause, and here both
-    # fit up to the end of the text.
+    # The last (I) could be the letter after (H) or a subclause of (H)(ii).
     letters = "".join(f"({letter}) Duty.\n" for letter in "ABCDEFG")
     text = (
-        "(1) One.\n(A) Up a.\n(i) x.\n(I) s.\n(II) t.\n(2) Two.\n"
+        "(1) One.\n(A) Up a.\n(i) x.\n(I) s.\n(II) t.\n(ii) y.\n(2) Two.\n"
         + letters
-        + "(H) Duty.\n(i) Clause.\n(I) Which?"
+        + "(H) Duty.\n(i) Clause.\n(ii) Clause.\n(I) Which?"
     )
     assert _strict_paths(text) == []
     assert _strict_paths(text.replace("(I) Which?", "(I) Sub.\n(II) Sub.")) != []
@@ -181,8 +204,13 @@ def test_other_citation_paths_are_not_read(citation):
     assert _strict_paths(ISSUE_USC, citation) == []
 
 
-def test_an_outline_without_a_second_subclause_is_not_read():
-    text = _clause("(i) as in section 36(b)(1)(A)(i)(II)—", "(I) only one.")
+def test_a_lone_clause_is_not_read():
+    text = "(1) One.\n(A) Up a.\n(i) one—\n(I) x;\n(II) y.\n(B) Up b.\n(2) Two."
+    assert _strict_paths(text) == []
+
+
+def test_an_outline_without_subclauses_is_not_read():
+    text = _clause("(i) as in section 36(b)(1)(A)(i)(II).")
     assert _strict_paths(text) == []
 
 
@@ -211,7 +239,7 @@ def _outlines(draw):
     paths: list[str] = []
 
     def render(level: int, parent: tuple[str, ...]) -> None:
-        for index in range(draw(st.integers(1, 3))):
+        for index in range(draw(st.integers(2, 3))):
             label = USC_LEVELS[level][index]
             path = (*parent, label.lower())
             paths.append("/".join(path))

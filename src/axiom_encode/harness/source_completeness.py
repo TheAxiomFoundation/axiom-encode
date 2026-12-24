@@ -5260,14 +5260,13 @@ def _strict_statute_source_structure(
 ) -> tuple[SourceStructureBranch, ...]:
     """Read an outline with upper-roman items that has only one possible reading.
 
-    Returns nothing when :func:`strict_statute_outline` refuses the text, or when
-    another kind of branch claims a path of the outline.
+    Returns nothing when :func:`strict_statute_outline` refuses the text.
     """
 
     outline = strict_statute_outline(source_text, corpus_citation_path)
     if not outline:
         return ()
-    branches = _recognize_source_structure(
+    return _recognize_source_structure(
         source_text,
         sentence_markers=False,
         qualified_markers=tuple(
@@ -5284,8 +5283,6 @@ def _strict_statute_source_structure(
             for label in outline
         ),
     )
-    paths = {branch.path for branch in branches}
-    return branches if len(paths) == len(branches) else ()
 
 
 def _recognize_source_structure(

@@ -13,9 +13,12 @@ A text is read only when all of this holds:
   the next one, and every list sits one level below the label before it.
 * Exactly one assignment of labels to levels satisfies that.
 * At least one list of upper-case roman numerals has a second item.
+* No list of roman numerals or doubled letters has only one item, which could
+  also be the next letter of a shallower list.
 * No list opens after an unlabelled line, which may close the level above it.
 * No labelled line can be the rest of a wrapped cross-reference.
-* No label inside a line can be an item of the outline.
+* No label inside a line can be the next item of the outline, and none that
+  follows a sentence stop or a dash can be an item at all.
 * No label stands inside double quotes.
 """
 
@@ -47,10 +50,16 @@ _LINE_MARKER = re.compile(
 _LABEL = re.compile(r"\(([A-Za-z0-9]+)\)")
 # A line that opens with some other label, such as "a)", "1.", "(1.5)", "(A-1)".
 _OTHER_LINE_LABEL = re.compile(
-    r"\s*(?:[(\[][^\s()]{1,12}[)\]]|[A-Za-z0-9]{1,5}[.)](?:\s|$)|[-*•–§])"
+    r"\s*(?:\(\s|[(\[][^\s()]{1,12}[)\]]|[A-Za-z0-9]{1,5}[.)](?:\s|$)|[-*•–§])"
 )
 _CLOSED_LINE = re.compile(r"(?:[.!?]|[;:,—–-](?:[ \t]*(?:and|or))?)[ \t]*$")
-_CONTINUES_REFERENCE = re.compile(r"[ \t]*(?:[,;.)]|(?:of|or|and|through)\b)")
+_CONTINUES_REFERENCE = re.compile(
+    r"[ \t]*(?:[,;.)]|(?:of|or|and|through)\b|to[ \t]*\()"
+)
+_ENDS_IN_REFERENCE = re.compile(
+    r"(?:\([A-Za-z0-9]+\)|\b\d[\w.-]*)[ \t]*,(?:[ \t]*(?:and|or))?[ \t]*$"
+)
+_AFTER_STOP = re.compile(r"[.!?;:—–]\s*$")
 # A label inside a line is a reference when a citation noun, a section number or
 # another label of the same reference stands right before it.
 _REFERENCE_BEFORE = re.compile(
@@ -59,6 +68,7 @@ _REFERENCE_BEFORE = re.compile(
     flags=re.IGNORECASE,
 )
 _ROMAN = re.compile(r"(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
+_SINGLE_ITEM_IS_DOUBTFUL = frozenset({"roman", "upper-roman", "item", "subitem"})
 _REFERENCE_WINDOW = 32
 _MAX_READINGS = 64
 
@@ -77,7 +87,9 @@ def _ordinal(label: str, category: str) -> int | None:
         return int(label) if re.fullmatch(r"[1-9][0-9]{0,3}", label) else None
     if category in {"lower-alpha", "upper-alpha"}:
         right_case = label.islower() if category == "lower-alpha" else label.isupper()
-        return ord(label.lower()) - 96 if len(label) == 1 and right_case else None
+        if not right_case or label != label[0] * len(label) or len(label) > 2:
+            return None
+        return ord(label[0].lower()) - 96 + 26 * (len(label) - 1)
     if category in {"item", "subitem"}:
         right_case = label.islower() if category == "item" else label.isupper()
         if len(label) != 2 or label[0] != label[1] or not right_case:
@@ -123,6 +135,8 @@ def _next_states(
 def _line_is_closed(line: str) -> bool:
     """Whether a labelled line can follow ``line``, or continues its sentence."""
 
+    if _ENDS_IN_REFERENCE.search(line):
+        return False
     marker = _LINE_MARKER.match(line)
     return (marker is not None and marker.end() == len(line)) or (
         _CLOSED_LINE.search(line) is not None
@@ -193,7 +207,7 @@ def strict_statute_outline(
             window_start = max(body_start, inline.start() - _REFERENCE_WINDOW)
             if _REFERENCE_BEFORE.search(line, window_start, inline.start()):
                 continue
-            if any(
+            if _AFTER_STOP.search(line, window_start, inline.start()) or any(
                 _next_states(
                     reading[-1] if reading else (), inline[1], levels, root_levels
                 )
@@ -209,15 +223,20 @@ def strict_statute_outline(
 
     if len(readings) != 1:
         return ()
-    if not any(
-        levels[state[-1][0]] == "upper-roman" and state[-1][1] == 2
-        for state in readings[0]
-    ):
+    if not any(levels[state[-1][0]] == "upper-roman" for state in readings[0]):
         return ()
+
+    states = readings[0]
+    for state, following in zip(states, (*states[1:], ()), strict=True):
+        # The lists that the next label closes, and the text closes the rest.
+        for depth, (level, ordinal) in enumerate(state):
+            closes = len(following) <= depth or following[depth][0] != level
+            if closes and ordinal == 1 and levels[level] in _SINGLE_ITEM_IS_DOUBTFUL:
+                return ()
 
     outline: list[StrictOutlineLabel] = []
     path: tuple[str, ...] = ()
-    for (start, label), state in zip(labels, readings[0], strict=True):
+    for (start, label), state in zip(labels, states, strict=True):
         path = (*path[: len(state) - 1], label.lower())
         outline.append(
             StrictOutlineLabel(start, path, f"({label})", levels[state[-1][0]])
