@@ -175,6 +175,8 @@ the `reference_run_id`. The block of each stream holds:
 | `unsettled` | not in the rate, always shown |
 | `close` | right or fault, and a reader whose vote decided calls it a close reading; it changes no verdict and no rate |
 | `start_wrong` | two votes for a wrong start date |
+| `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
+| `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
 | `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
 | `units` | the result of each unit, for the pairs (core and cells only) |
@@ -200,7 +202,7 @@ persons outside the rule; an output whose name says more than its formula.
    data, not instructions.
 3. **Isolation.** The reader gets the brief and the packet as one message. It has
    no tool, no settings, no memory and no server, and starts in a new empty
-   folder. So it cannot open a file or a page. An answer that took more than one
+   folder, with nothing of the environment of the session that starts it. So it cannot open a file or a page. An answer that took more than one
    turn is refused. An instruction not to look is not enough.
 4. **Readers.** Two fresh readers read each case, with the same stored launch
    prompt, byte for byte. Neither wrote the packet, the unit's key or the
@@ -215,7 +217,10 @@ persons outside the rule; an output whose name says more than its formula.
    one reader said `FAULT` and the other `RIGHT`, the date was the reason; 5 of
    them come from that prompt. Agreement (Cohen's kappa) is 0.46 with those
    votes and 0.84 for formulas. The brief defines `0001-01-01` as a
-   placeholder, which is never right.
+   placeholder, which is never right. For each start the reader copies the words
+   that make it a start and names its basis: words of the text, a row field that
+   states an effective date, the capture of the text, an edition line, a date of
+   a person or a deadline, or nothing. An edition line alone shows no start.
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
@@ -285,12 +290,19 @@ one folder outside Git, because it holds modules and texts.
 | `fold` | writes the ledger row. An open case stops it |
 | `report` | the headline table over the last four reads of one protocol and one reader model |
 
+- `read` starts at most four readers at a time, at high effort, on the login of
+  the subscription. It stops when a variable of an API key is set. Each verdict
+  names the model that wrote it. An answer of another model, or a reader that
+  wrote a file, is refused.
+- **The control cases are scored first.** Until they are, `next` shows no other
+  open case and writes no packet.
 - Two files are written by hand, by someone who is no reader: `decisions.jsonl` (do
   two faults name the same error, and why) and `engine.jsonl` (did the test case show
   the fault). The engine check itself is step 6. Until then a fault counts as
   not run.
-- A case whose module is gone or changed, or whose text changed after the
-  encode, is not read. It counts as unsettled, with its reason.
+- A case whose module is gone or changed, or whose own text changed after the
+  encode, is not read. (The module names no digest of the rows below a unit that
+  has its own text, so a change there is not seen.) It counts as unsettled, with its reason.
 - A packet holds at most 20 cases and 230,000 characters, with the brief and the
   control cases. A long case first loses text of the units near it; the units
   that the module names stay longest. A cut always says how much is missing.

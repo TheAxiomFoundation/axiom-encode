@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from axiom_encode.corpus_resolver import resolve_local_corpus_source
 from axiom_encode.harness import encodebench_cli
 from axiom_encode.harness import encodebench_content_packets as packets
 from axiom_encode.harness import encodebench_content_read as reads
@@ -199,8 +201,11 @@ def _verdict(number, verdict="RIGHT", **over):
         "verdict": verdict,
         **proof,
         "quote": "may keep" if verdict == "FAULT" else None,
+        "fault_class": "missing_condition" if verdict == "FAULT" else None,
         "close": False,
         "start": "right",
+        "start_words": ["effective July 1, 2024"],
+        "start_basis": "quoted",
         "program": "snap",
         "reason": "",
         **over,
@@ -226,7 +231,7 @@ def _answer(folder: Path, votes) -> None:
         (target / "reader.json").write_text(
             json.dumps(
                 {
-                    "models": ["claude-x"],
+                    "model": "claude-x",
                     "protocol_sha256": reads.protocol_sha256(),
                     "seconds": 1,
                     "tokens": tokens,
@@ -330,6 +335,13 @@ def test_the_units_that_the_module_names_come_before_its_neighbours(tmp_path, re
     assert "[us-xx/statute/1-6]" not in near and "[cut here: 8 more units]" in near
 
 
+def test_named_units_stay_when_only_a_few_fit(tmp_path, release, monkeypatch):
+    monkeypatch.setattr(packets, "CASE_LIMITS", ((None, None, 1, 900, 900, None),))
+    case = _case(tmp_path, "us-xx/statute/1-5", "# us-xx/statute/1-44\n")
+    text, _ = packets.render_case(case, packets.CorpusView(release))
+    assert "[us-xx/statute/1-44]" in text.split("--- UNITS NEAR IT")[1]
+
+
 def test_imports_come_from_the_policy_tree_of_the_encode(tmp_path, release):
     repo = tmp_path / "policy"
 
@@ -423,6 +435,14 @@ def test_a_case_that_cannot_be_read_has_a_reason(tmp_path, release, change, reas
     assert text is None and reason in why
 
 
+def test_a_case_with_the_right_source_digest_is_read(tmp_path, release):
+    unit = "us-xx/statute/1-1"
+    now = resolve_local_corpus_source(unit, release).stored_body_sha256
+    case = _case(tmp_path, unit, f"source_sha256: {now}\n")
+    text, why = packets.render_case(case, packets.CorpusView(release))
+    assert why is None and "Rule 1:" in text
+
+
 def test_a_read_needs_its_controls_and_a_folder_outside_git(
     build, tmp_path, monkeypatch
 ):
@@ -448,6 +468,8 @@ def test_a_read_needs_its_controls_and_a_folder_outside_git(
         ([_verdict(1), _verdict(2, start="unknown")], "start is"),
         ([_verdict(1), _verdict(2, program="food")], "program is"),
         ([_verdict(1), _verdict(2, close="no")], "close is"),
+        ([_verdict(1), _verdict(2, start_basis="text")], "start_basis is"),
+        ([_verdict(1), _verdict(2, "FAULT", fault_class="bad")], "fault_class is"),
         ([_verdict(1), {"case": 2}], "has the keys"),
     ],
 )
@@ -460,45 +482,106 @@ def test_a_fault_without_proof_is_unsure():
     text = json.dumps(_verdict(1, "FAULT", quote=None))
     (verdict,) = parse_verdicts(f"```json\n{text}\n```", 1)
     assert verdict["verdict"] == "UNSURE" and verdict["fault_without_proof"]
+    assert verdict["fault_class"] is None
+    (verdict,) = parse_verdicts(json.dumps(_verdict(1, "FAULT", fault_class=None)), 1)
+    assert (verdict["verdict"], verdict["fault_class"]) == ("FAULT", "other")
 
 
 READER = """
 import json, os, re, sys
 prompt = sys.stdin.read()
 cases = len(re.findall("######## Case ", prompt))
-turns = int(os.environ.get("TURNS", "1"))
+mode = os.environ.get("MODE", "")
 assert os.listdir(".") == [], "the folder of a reader is empty"
+assert os.getcwd().endswith(".noindex")
+assert "SECRET" not in os.environ and "CLAUDE_CODE_MAX_OUTPUT_TOKENS" in os.environ
+if mode == "writes":
+    open("notes.txt", "w").close()
+used = {sys.argv[-1] + "[1m]": {"outputTokens": 9}, "small": {"outputTokens": 1}}
+if mode == "other":
+    used["small"]["outputTokens"] = 90
 line = {"case": 0, "verdict": "RIGHT", "close": False, "start": "right",
+        "fault_class": None, "start_words": None, "start_basis": "snapshot",
         "program": "snap", "reason": "", **dict.fromkeys(
         ("output", "error", "inputs", "by_text", "by_module", "quote"))}
 result = "\\n".join(json.dumps({**line, "case": n + 1}) for n in range(cases))
-print(json.dumps({"is_error": False, "num_turns": turns, "result": result,
-      "modelUsage": {sys.argv[-1]: {}}, "usage": {"input_tokens": 5}}))
+print(json.dumps({"is_error": False, "num_turns": 2 if mode == "turns" else 1,
+      "result": result, "modelUsage": used, "usage": {"input_tokens": 5}}))
 """
+
+
+@pytest.fixture(autouse=True)
+def no_key(monkeypatch):
+    for name in [k for k in os.environ if reads._KEY_VARIABLE.fullmatch(k)]:
+        monkeypatch.delenv(name)
 
 
 def test_a_reader_runs_once_in_an_empty_folder(build, monkeypatch):
     folder, _ = build(4)
     command = (sys.executable, "-c", READER)
-    monkeypatch.setenv("TURNS", "2")
-    only = ["p01-A"]
-    assert run_readers(folder, model="claude-x", only=only, command=command) == {
-        "answered": 0,
-        "rejected": 1,
-    }
-    assert "one turn" in (folder / "readers/p01-A/rejected-1.json").read_text()
-    monkeypatch.setenv("TURNS", "1")
+    monkeypatch.setattr(reads, "_ENVIRONMENT", (*reads._ENVIRONMENT, "MODE"))
+    monkeypatch.setenv("SECRET", "of the session")
+    refused = ("turns", "one turn"), ("writes", "notes.txt"), ("other", "small")
+    for number, (mode, why) in enumerate(refused, 1):
+        monkeypatch.setenv("MODE", mode)
+        counts = run_readers(folder, model="claude-x", only=["p01-A"], command=command)
+        assert counts == {"answered": 0, "rejected": 1}
+        rejected = folder / f"readers/p01-A/rejected-{number}.json"
+        assert why in json.loads(rejected.read_text())["why"]
+    monkeypatch.setenv("MODE", "")
     counts = run_readers(folder, model="claude-x", command=command)
     assert counts == {"answered": 2, "rejected": 0}
     assert run_readers(folder, model="claude-x", command=command)["answered"] == 0
-    assert not read_state(folder).open
-    with pytest.raises(ContentReadError, match="family of the encoder"):
-        run_readers(folder, model="gpt-7", command=command)
-    key = json.loads((folder / "key.json").read_text())
-    key["streams"][0]["reviewer_model"] = "opus"
+    state = read_state(folder)
+    assert not state.open
+    assert {v["model"] for c in state.cases.values() for v in c.votes.values()} == {
+        "claude-x[1m]"
+    }
+    # The key is gone, the answers are not: they must not count for new packets.
+    (folder / "key.json").unlink()
+    with pytest.raises(ContentReadError, match="answer to another packet"):
+        build(4)
+
+
+@pytest.mark.parametrize(
+    "maker",
+    ["opus", "opus[1m]", "opusplan", "us.anthropic.claude-opus-5", "Sonnet-5", ""],
+)
+def test_a_reader_is_not_of_the_family_of_a_maker(build, maker):
+    folder, key = build(4)
+    key["streams"][0]["reviewer_model"] = maker
     (folder / "key.json").write_text(json.dumps(key))
     with pytest.raises(ContentReadError, match="or its reviewer"):
+        run_readers(folder, model="claude-x", command=("false",))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CLAUDE_CODE_USE_BEDROCK",
+    ],
+)
+def test_no_reader_starts_while_a_key_is_set(build, monkeypatch, name):
+    folder, _ = build(4)
+    command = (sys.executable, "-c", READER)
+    monkeypatch.setenv(name, "x")
+    with pytest.raises(ContentReadError, match=f"unset {name}"):
         run_readers(folder, model="claude-x", command=command)
+    assert not list(folder.glob("readers/*/re*.json"))
+    monkeypatch.setenv(name, "")
+    assert run_readers(folder, model="claude-x", command=command)["answered"] == 2
+
+
+def test_a_reader_has_a_full_model_name_and_three_others_at_most(build):
+    folder, _ = build(4)
+    with pytest.raises(ContentReadError, match="full name"):
+        run_readers(folder, model="opus")
+    with pytest.raises(ContentReadError, match="at a time"):
+        run_readers(folder, model="claude-x", parallel=5)
 
 
 def test_a_reader_that_does_not_end_is_rejected(build):
@@ -511,7 +594,9 @@ def test_a_reader_that_does_not_end_is_rejected(build):
 
 def test_the_real_reader_has_no_tool_and_no_setting():
     command = list(reads.READER_COMMAND)
+    assert command[:4] == ["nice", "-n", "10", "claude"]
     assert command[command.index("--tools") + 1] == ""
+    assert command[command.index("--effort") + 1] == "high"
     assert {"--safe-mode", "--strict-mcp-config", "--print"} <= set(command)
 
 
@@ -619,7 +704,7 @@ def test_a_whole_read(build, tmp_path):
         (one, "B"): F,
         (two, "A"): F,
         (two, "B"): {"close": True},
-        (two, "C"): F,
+        (two, "C"): {"verdict": F, "fault_class": "outside_rule"},
         (three, "A"): F,
         (three, "B"): F,
         (three, "D"): R,
@@ -634,12 +719,15 @@ def test_a_whole_read(build, tmp_path):
     with pytest.raises(ContentReadError, match="not finished"):
         fold_read(folder, read_on=date(2026, 12, 25))
     lines = {line["case"]: line for line in to_do(read_state(folder))}
-    assert lines[one]["faults"]["A"]["error"] == "some error"
+    # The controls are scored first: nothing else is shown, no packet is made.
+    assert set(lines) == set(controls) and next_packets(folder) == []
     assert lines[controls[0]]["known_fault"] == "the limit is 600"
-    _add(folder, "decisions.jsonl", _same(one, "AB"), _same(three, "AB"))
     _add(folder, "decisions.jsonl", _same(controls[0], "A"))
     _add(folder, "decisions.jsonl", _same(controls[0], "B", False))
     _add(folder, "decisions.jsonl", _same(controls[1], "A"))
+    lines = {line["case"]: line for line in to_do(read_state(folder))}
+    assert lines[one]["faults"]["A"]["error"] == "some error"
+    _add(folder, "decisions.jsonl", _same(one, "AB"), _same(three, "AB"))
     _add(folder, "engine.jsonl", _engine(one, 1, "shown"))
     _add(folder, "engine.jsonl", _engine(three, 1, "not_shown"))
     assert next_packets(folder) == ["q01-C", "q01-D"]
@@ -663,6 +751,17 @@ def test_a_whole_read(build, tmp_path):
     }
     assert {k: block[k] for k in wanted} == wanted
     assert block["weighted_rate"]["rate"] == 0.5
+    assert block["fault_classes"] == {
+        "missing_condition": 1,
+        "missing_condition/outside_rule": 1,
+    }
+    # Verdicts: 4 of 5 the same; A has 3 faults, B has 2: chance 12 of 25.
+    # Starts: 4 of 5 the same; A has 2 wrong, B has 1: chance 14 of 25.
+    assert block["agreement"] == {
+        "cases": 5,
+        "verdict": {"same": 0.8, "kappa": 0.6154},
+        "start": {"same": 0.8, "kappa": 0.5455},
+    }
     assert row["controls"] == {
         "attention": {"shown": 2, "found": 1},
         "miss_estimate": {"shown": 2, "found": 1},
@@ -739,9 +838,13 @@ def test_the_ledger_and_the_report(build, tmp_path, capsys):
     assert "| **All** | 100% (85% to 100%) of 22 | 14% (6% to 27%) | 6 of 44 |" in text
     assert "| not named, state statute | " in text
     assert "| attention | 0 of 8 |" in text
+    assert "| missing condition | 6 |" in text
+    assert "| verdict | 100% of 44 | 1.00, 1.00 |" in text
+    assert "| start | 100% of 44 | none, none |" in text
     # Another reader model starts a new line: the older reads do not count.
     third = {**second, "read_id": "w4", "reader_models": ["claude-y"]}
     third["read_on"] = "2026-12-31"
+    append_row(ledger, third)  # so it may read the same days again
     assert "1 reads up to 2026-12-31" in report([first, second, third])
 
 

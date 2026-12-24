@@ -462,7 +462,7 @@ def render_case(
     named = [corpus.row(name) for name in sorted(set(_CITATION.findall(module)))]
     near = {
         r.row.citation_path: r
-        for r in (*parents, *named, *corpus.around(citation))
+        for r in (*named, *parents, *corpus.around(citation))
         if r is not None and r.row.citation_path not in own
     }
     imports = _import_texts(
@@ -527,6 +527,8 @@ def write_reader(
     target = folder / "readers" / name
     # A folder that the key does not name is left from a step that was stopped.
     target.mkdir(parents=True, exist_ok=True)
+    if any(p.name != "prompt.txt" for p in target.iterdir()):
+        raise ContentReadError(f"{target} holds an answer to another packet")
     (target / "prompt.txt").write_text(prompt, encoding="utf-8")
     key["readers"].append(
         {

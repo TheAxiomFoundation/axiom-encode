@@ -9,6 +9,7 @@ is no reader of this read adds to the folder:
     ``{"case", "readers": ["A", "B"], "same": true, "why", "by"}``: do two
     ``FAULT`` votes name the same error in the same output? For a control:
     ``{"case", "readers": ["A"], "same": true, ...}``: is it the known fault?
+    The controls come first: until they are scored, nothing else is shown.
 ``engine.jsonl``
     ``{"case", "stage": 1, "result": "shown", "mapping", "by"}``: the test case
     of a settled fault in the rules engine. ``result`` is ``shown``,
@@ -24,6 +25,7 @@ votes fall and a fresh reader (D) reads the case again.
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import shutil
@@ -31,6 +33,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
 from itertools import combinations
@@ -63,6 +66,9 @@ SYSTEM_PROMPT = (
     "Follow the brief in the message."
 )
 READER_COMMAND = (
+    "nice",
+    "-n",
+    "10",
     "claude",
     "--print",
     "--safe-mode",
@@ -72,15 +78,59 @@ READER_COMMAND = (
     "json",
     "--tools",
     "",
+    "--effort",
+    "high",
     "--system-prompt",
     SYSTEM_PROMPT,
 )
-#: Short names that the command accepts for its models.
-_CLAUDE_NAMES = frozenset({"claude", "opus", "sonnet", "haiku", "fable"})
+#: The one setting that a reader gets: room for its thinking and its answer in
+#: one turn.
+READER_SETTINGS = {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000"}
+#: All that a reader sees of the environment. It uses the login of the
+#: subscription, so nothing of the session that starts it may reach it.
+_ENVIRONMENT = (
+    "CLAUDE_CONFIG_DIR",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TMPDIR",
+    "USER",
+)
+#: With one of these set, a model call could go to a key and not to the login.
+_KEY_VARIABLE = re.compile(
+    r"(ANTHROPIC|CLAUDE|CODEX|OPENAI)_(\w+_)?(API_KEY|AUTH_TOKEN)|CLAUDE_CODE_USE_\w+"
+)
+MAX_PARALLEL = 4
+#: The reader command runs Claude models, so no maker may be one, by any name.
+_CLAUDE_NAME = re.compile(r"claude|anthropic|opus|sonnet|haiku|fable", re.IGNORECASE)
 VERDICTS = ("RIGHT", "FAULT", "UNSURE")
 START_ANSWERS = ("right", "wrong", "unsure")
+START_BASES = (
+    "quoted",
+    "row-field",
+    "snapshot",
+    "edition-line",
+    "person-or-deadline-date",
+    "none",
+)
+FAULT_CLASSES = (
+    "missing_condition",
+    "extra_condition",
+    "missing_exception",
+    "wrong_value",
+    "wrong_comparison",
+    "wrong_period",
+    "missing_version",
+    "outside_rule",
+    "name_too_wide",
+    "other",
+)
 _PROOF = ("output", "error", "inputs", "by_text", "by_module", "quote")
-_VERDICT_KEYS = {"case", "verdict", *_PROOF, "close", "start", "program", "reason"}
+_VERDICT_KEYS = {"case", "verdict", *_PROOF, "fault_class", "close", "program"}
+_VERDICT_KEYS |= {"start", "start_words", "start_basis", "reason"}
 _TOKENS = {
     "input": "input_tokens",
     "cache_write": "cache_creation_input_tokens",
@@ -99,6 +149,7 @@ def protocol_sha256() -> str:
         "version": PROTOCOL_VERSION,
         "brief_sha256": sha256(brief()),
         "command": list(READER_COMMAND),
+        "settings": READER_SETTINGS,
     }
     return sha256(json.dumps(launch, sort_keys=True))
 
@@ -129,6 +180,8 @@ def parse_verdicts(text: str, cases: int) -> list[dict[str, Any]]:
             ("verdict", VERDICTS),
             ("close", (True, False)),
             ("start", START_ANSWERS),
+            ("start_basis", START_BASES),
+            ("fault_class", (*FAULT_CLASSES, None)),
             ("program", READER_PROGRAMS),
         ):
             if verdict[key] not in allowed:
@@ -137,6 +190,10 @@ def parse_verdicts(text: str, cases: int) -> list[dict[str, Any]]:
             verdict[key] not in (None, "") for key in _PROOF
         ):
             verdict = {**verdict, "verdict": "UNSURE", "fault_without_proof": True}
+        if verdict["verdict"] != "FAULT":
+            verdict = {**verdict, "fault_class": None}
+        elif verdict["fault_class"] is None:
+            verdict = {**verdict, "fault_class": "other"}
         verdicts.append(verdict)
     if len(verdicts) != cases:
         raise ContentReadError(f"{len(verdicts)} verdicts for {cases} cases")
@@ -155,18 +212,14 @@ def load_key(folder: Path) -> dict[str, Any]:
     return key
 
 
-def _family(model: str) -> str:
-    name = re.split(r"[-.\d]", model.lower(), maxsplit=1)[0]
-    return "claude" if name in _CLAUDE_NAMES else name
-
-
 def run_readers(
     folder: Path,
     *,
     model: str,
     only: Sequence[str] = (),
     command: Sequence[str] = READER_COMMAND,
-    timeout: float = 1_800,
+    timeout: float = 3_600,
+    parallel: int = MAX_PARALLEL,
 ) -> dict[str, int]:
     """Start one fresh reader for each packet without an answer. Model calls.
 
@@ -176,82 +229,106 @@ def run_readers(
     """
     folder = Path(folder)
     key = load_key(folder)
+    keys = sorted(k for k, v in os.environ.items() if v and _KEY_VARIABLE.fullmatch(k))
+    if keys:
+        raise ContentReadError(f"unset {', '.join(keys)}: a reader uses the login only")
+    if not model.startswith("claude-"):
+        raise ContentReadError(f"{model!r} is not the full name of a Claude model")
     makers = {c.get("encoder_model") for c in key["cases"].values()} - {None}
     makers |= {s["reviewer_model"] for s in key["streams"]}
-    if _family(model) in {_family(m) for m in makers}:
+    if any(not m or _CLAUDE_NAME.search(m) for m in makers):
         raise ContentReadError(
-            f"{model} is of the family of the encoder or its reviewer ({sorted(makers)})"
+            f"a reader is of the family of the encoder or its reviewer ({sorted(makers)})"
         )
+    if not 1 <= parallel <= MAX_PARALLEL:
+        raise ContentReadError(f"1 to {MAX_PARALLEL} readers run at a time")
     unknown = set(only) - {r["folder"] for r in key["readers"]}
     if unknown:
         raise ContentReadError(f"no such reader folder: {sorted(unknown)}")
-    counts: Counter[str] = Counter(answered=0, rejected=0)
-    for reader in key["readers"]:
-        target = folder / "readers" / reader["folder"]
-        if (only and reader["folder"] not in only) or (target / "reader.json").exists():
-            continue
-        prompt = (target / "prompt.txt").read_text(encoding="utf-8")
-        if sha256(prompt) != reader["prompt_sha256"]:
+    waiting = [
+        reader
+        for reader in key["readers"]
+        if (not only or reader["folder"] in only)
+        and not (folder / "readers" / reader["folder"] / "reader.json").exists()
+    ]
+    for reader in waiting:
+        prompt = folder / "readers" / reader["folder"] / "prompt.txt"
+        if sha256(prompt.read_bytes()) != reader["prompt_sha256"]:
             raise ContentReadError(f"{reader['folder']}: the prompt was changed")
-        started = time.monotonic()
-        stdout = stderr = ""
-        tokens = dict.fromkeys(_TOKENS, 0)
-        try:
-            with tempfile.TemporaryDirectory(prefix="reader-") as empty:
-                done = subprocess.run(
-                    [*command, "--model", model],
-                    input=prompt,
-                    capture_output=True,
-                    text=True,
-                    cwd=empty,
-                    timeout=timeout,
-                )
-            stdout, stderr = done.stdout, done.stderr
-            if done.returncode != 0:
-                raise ContentReadError(f"the reader ended with {done.returncode}")
-            answer = json.loads(stdout)
-            if isinstance(answer, dict):
-                usage = answer.get("usage") or {}
-                tokens = {k: usage.get(v, 0) for k, v in _TOKENS.items()}
-            if not isinstance(answer, dict) or answer.get("is_error"):
-                raise ContentReadError("the reader reports an error")
-            if answer.get("num_turns") != 1:
-                raise ContentReadError("the reader took more than one turn")
-            models = sorted(answer.get("modelUsage") or {})
-            if not models:
-                raise ContentReadError("the answer names no model")
-            verdicts = parse_verdicts(str(answer.get("result")), len(reader["cases"]))
-        except (
-            ContentReadError,
-            json.JSONDecodeError,
-            subprocess.TimeoutExpired,
-        ) as exc:
-            number = len(list(target.glob("rejected-*.json"))) + 1
-            write_json(
-                target / f"rejected-{number}.json",
-                {
-                    "why": str(exc),
-                    "tokens": tokens,
-                    "stdout": stdout,
-                    "stderr": stderr,
-                },
-            )
-            counts["rejected"] += 1
-            continue
-        (target / "verdicts.jsonl").write_text(
-            "".join(json.dumps(v, sort_keys=True) + "\n" for v in verdicts), "utf-8"
-        )
-        write_json(
-            target / "reader.json",
-            {
-                "models": models,
-                "protocol_sha256": protocol_sha256(),
-                "seconds": round(time.monotonic() - started, 1),
-                "tokens": tokens,
-            },
-        )
-        counts["answered"] += 1
+
+    def start(reader: Mapping[str, Any]) -> str:
+        target = folder / "readers" / reader["folder"]
+        return _run_reader(target, len(reader["cases"]), model, command, timeout)
+
+    counts: Counter[str] = Counter(answered=0, rejected=0)
+    with ThreadPoolExecutor(max_workers=parallel) as pool:
+        counts.update(pool.map(start, waiting))
     return dict(counts)
+
+
+def _run_reader(
+    target: Path, cases: int, model: str, command: Sequence[str], timeout: float
+) -> str:
+    """One fresh reader; returns ``answered`` or ``rejected``."""
+    environment = {k: os.environ[k] for k in _ENVIRONMENT if k in os.environ}
+    started = time.monotonic()
+    stdout = stderr = ""
+    tokens = dict.fromkeys(_TOKENS, 0)
+    try:
+        with tempfile.TemporaryDirectory(prefix="reader-", suffix=".noindex") as empty:
+            done = subprocess.run(
+                [*command, "--model", model],
+                input=(target / "prompt.txt").read_text(encoding="utf-8"),
+                capture_output=True,
+                text=True,
+                cwd=empty,
+                env={**environment, **READER_SETTINGS},
+                timeout=timeout,
+            )
+            written = sorted(p.name for p in Path(empty).iterdir())
+        stdout, stderr = done.stdout, done.stderr
+        if done.returncode != 0:
+            raise ContentReadError(f"the reader ended with {done.returncode}")
+        answer = json.loads(stdout)
+        if isinstance(answer, dict):
+            usage = answer.get("usage") or {}
+            tokens = {k: usage.get(v, 0) for k, v in _TOKENS.items()}
+        if not isinstance(answer, dict) or answer.get("is_error"):
+            raise ContentReadError("the reader reports an error")
+        if answer.get("num_turns") != 1:
+            raise ContentReadError("the reader took more than one turn")
+        if written:
+            raise ContentReadError(f"the reader wrote files: {written}")
+        # The command can use a small model beside the reader, never for the answer.
+        models = answer.get("modelUsage") or {}
+        wrote = max(models, key=lambda m: models[m].get("outputTokens", 0), default="")
+        if not wrote.startswith(model):
+            raise ContentReadError(f"{wrote or 'no model'} answered, not {model}")
+        verdicts = parse_verdicts(str(answer.get("result")), cases)
+    except (
+        ContentReadError,
+        json.JSONDecodeError,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        number = len(list(target.glob("rejected-*.json"))) + 1
+        write_json(
+            target / f"rejected-{number}.json",
+            {"why": str(exc), "tokens": tokens, "stdout": stdout, "stderr": stderr},
+        )
+        return "rejected"
+    lines = [json.dumps({**v, "model": wrote}, sort_keys=True) for v in verdicts]
+    (target / "verdicts.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_json(
+        target / "reader.json",
+        {
+            "model": wrote,
+            "all_models": sorted(models),
+            "protocol_sha256": protocol_sha256(),
+            "seconds": round(time.monotonic() - started, 1),
+            "tokens": tokens,
+        },
+    )
+    return "answered"
 
 
 # -- votes -----------------------------------------------------------------------
@@ -294,7 +371,11 @@ class ReadState:
 
     @property
     def open(self) -> list[CaseState]:
-        return [c for c in self.cases.values() if c.waits_for]
+        """The open cases. The control cases come first and alone: they say how
+        well the readers read, and that is settled before any other result."""
+        waiting = [c for c in self.cases.values() if c.waits_for]
+        controls = [c for c in waiting if c.entry["stream"] == "control"]
+        return controls or waiting
 
 
 def _lines(path: Path) -> list[dict[str, Any]]:
@@ -521,7 +602,7 @@ def weighted_rate(groups: Sequence[tuple[float, int, int]]) -> dict[str, Any] | 
     }
 
 
-def _count(cases: Sequence[CaseState]) -> dict[str, int]:
+def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
     faults = [c for c in cases if c.result == FAULT]
     return {
         "read": sum(c.result in (RIGHT, FAULT) for c in cases),
@@ -530,7 +611,37 @@ def _count(cases: Sequence[CaseState]) -> dict[str, int]:
         "unsettled": sum(c.result == UNSETTLED for c in cases),
         "close": sum(c.close for c in cases),
         "start_wrong": sum(c.start_wrong for c in cases),
+        # Two readers can name two classes for one error: both stand, joined.
+        "fault_classes": dict(
+            sorted(
+                Counter(
+                    "/".join(sorted({c.votes[r]["fault_class"] for r in c.fault_by}))
+                    for c in faults
+                ).items()
+            )
+        ),
     }
+
+
+def agreement(cases: Sequence[CaseState]) -> dict[str, Any] | None:
+    """How often readers A and B gave the same first answer, with Cohen's kappa."""
+    pairs = [
+        (c.votes["A"], c.votes["B"]) for c in cases if {"A", "B"} <= c.votes.keys()
+    ]
+    if not pairs:
+        return None
+    result: dict[str, Any] = {"cases": len(pairs)}
+    for name in ("verdict", "start"):
+        first = Counter(a[name] for a, _ in pairs)
+        second = Counter(b[name] for _, b in pairs)
+        same = sum(a[name] == b[name] for a, b in pairs) / len(pairs)
+        chance = sum(first[k] * second[k] for k in first) / len(pairs) ** 2
+        kappa = (same - chance) / (1 - chance) if chance < 1 else None
+        result[name] = {
+            "same": round(same, 4),
+            "kappa": None if kappa is None else round(kappa, 4),
+        }
+    return result
 
 
 def fold_read(folder: Path, *, read_on: date) -> dict[str, Any]:
@@ -539,8 +650,8 @@ def fold_read(folder: Path, *, read_on: date) -> dict[str, Any]:
     if state.open:
         waits = Counter(c.waits_for for c in state.open)
         raise ContentReadError(f"the read is not finished: {dict(waits)}")
-    models = sorted({m for r in state.readers for m in r["models"]})
-    if len({tuple(r["models"]) for r in state.readers}) != 1:
+    models = sorted({r["model"] for r in state.readers})
+    if len(models) != 1:
         raise ContentReadError(f"the readers are not of one model: {models}")
     row: dict[str, Any] = {
         "schema": ROW_SCHEMA,
@@ -561,6 +672,7 @@ def fold_read(folder: Path, *, read_on: date) -> dict[str, Any]:
         block["not_read"] = dict(
             Counter(c.entry["not_read"] for c in cases if c.entry.get("not_read"))
         )
+        block["agreement"] = agreement(cases)
         # Both readers name one program and the path rule names another.
         block["program_differs"] = sum(
             len(names := {c.votes[r]["program"] for r in "AB" if r in c.votes}) == 1
@@ -647,12 +759,18 @@ def read_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def append_row(path: Path, row: Mapping[str, Any]) -> None:
-    """Add a read once. Two production windows may not share a day."""
+    """Add a read once.
+
+    Under one protocol and reader model, a run stands once and two production
+    windows do not share a day. A new reader model may read the same cases again.
+    """
     window = row["streams"].get(PRODUCTION, {}).get("window")
     runs = {b["reference_run_id"] for n, b in row["streams"].items() if n != PRODUCTION}
     for other in read_rows(path):
         if other["read_id"] == row["read_id"]:
             raise ContentReadError(f"the ledger already has read {row['read_id']!r}")
+        if any(other[k] != row[k] for k in ("protocol", "reader_models")):
+            continue
         for name, block in other["streams"].items():
             if name != PRODUCTION and block["reference_run_id"] in runs:
                 raise ContentReadError(
@@ -726,7 +844,7 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
         def table_row(name: str, items: Sequence[tuple[float, Mapping[str, int]]]):
             total: Counter[str] = Counter()
             for _, cell in items:
-                total.update({k: v for k, v in cell.items() if k != "queue"})
+                total.update({k: v for k, v in cell.items() if isinstance(v, int)})
             passed = _queue_rate([cell["queue"] for _, cell in items])
             fault = "fewer than 20 cases"
             if total["read"] >= MIN_CELL or name.startswith("**"):
@@ -755,6 +873,27 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             "Fault rate: weighted, 95% interval, a lower bound.",
             "",
         ]
+        blocks = [row["streams"][PRODUCTION] for row in used]
+        classes: Counter[str] = Counter()
+        for block in blocks:
+            classes.update(block["fault_classes"])
+        out += ["| Fault class | Cases |", "|---|---:|"]
+        out += [
+            f"| {name.replace('_', ' ')} | {n} |" for name, n in classes.most_common()
+        ]
+        out += [
+            "",
+            "| Readers A and B | Same answer | Cohen's kappa of each read |",
+            "|---|---:|---:|",
+        ]
+        agreed = [b["agreement"] for b in blocks if b["agreement"]]
+        votes = sum(a["cases"] for a in agreed)
+        for name in ("verdict", "start") if votes else ():
+            same = sum(a["cases"] * a[name]["same"] for a in agreed) / votes
+            kappas = [a[name]["kappa"] for a in agreed]
+            shown = ", ".join("none" if k is None else f"{k:.2f}" for k in kappas)
+            out.append(f"| {name} | {_percent(same)} of {votes} | {shown} |")
+        out.append("")
     out += ["| Control cases | Found of shown |", "|---|---:|"]
     pooled = used or [last]
     for kind in CONTROL_TYPES:

@@ -32,6 +32,7 @@ from axiom_encode.harness.encodebench_content_packets import (
     write_json,
 )
 from axiom_encode.harness.encodebench_content_read import (
+    MAX_PARALLEL,
     append_row,
     case_results,
     fold_read,
@@ -108,7 +109,9 @@ def cmd_packets(args: argparse.Namespace) -> int:
 
 
 def cmd_read(args: argparse.Namespace) -> int:
-    counts = run_readers(args.folder, model=args.model, only=args.only or ())
+    counts = run_readers(
+        args.folder, model=args.model, only=args.only or (), parallel=args.parallel
+    )
     print(json.dumps(counts))
     return 1 if counts["rejected"] else 0
 
@@ -193,7 +196,8 @@ def add_content_read(sub: argparse._SubParsersAction) -> None:
 
     read = step("read", "start the readers (model calls)", cmd_read)
     read.add_argument("folder", type=Path)
-    read.add_argument("--model", required=True)
+    read.add_argument("--model", required=True, help="full name of a Claude model")
+    read.add_argument("--parallel", type=int, default=MAX_PARALLEL)
     read.add_argument("--only", action="append", help="reader folder; repeatable")
 
     following = step("next", "write the next packets; print what is open", cmd_next)
