@@ -11,6 +11,7 @@ and not encoder outputs.
 from __future__ import annotations
 
 import functools
+import re
 
 import pytest
 
@@ -58,8 +59,16 @@ def _further(columns=COLUMNS) -> str:
 TABLE = f"{HEADINGS} {_rows()} {_further()}"
 
 
+def _moved_table() -> str:
+    """A second table, whose amounts are each 5,000 higher."""
+
+    return re.sub(
+        r"\$([\d,]+)", lambda m: f"${int(m[1].replace(',', '')) + 5000:,}", TABLE
+    )
+
+
 def _states(text: str) -> bool:
-    with sc._proven_printed_size_table_scope(text):
+    with sc._proven_printed_size_table_scope(CITATION, text):
         return sc.source_states_explicit_computation(
             text, corpus_citation_path=CITATION
         )
@@ -76,6 +85,7 @@ def _states(text: str) -> bool:
         f"Appendix A SNAP Income Limits {TABLE}",
         f"{TABLE} Page 5.",
         f"{TABLE} Effective October 1, 2025",
+        f"{TABLE} {_moved_table()}",
         TABLE.replace("member $349 $457 $541 $131", "person +$349 +$457 +$541 +$131"),
         # The start of the page in the issue.
         "Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG Maximum "
@@ -135,7 +145,7 @@ STAR = "Income* 160% FPIG"
         f"{TABLE} Fee $20",
         f"{TABLE} Households with an elderly member use another table.",
         f"Double the amounts for a couple. {TABLE}",
-        f"{TABLE} {TABLE.replace(' $131', '')}",
+        f"{TABLE} {_moved_table().removesuffix(' $5,131')}",
         f"{TABLE} The limit is 160 percent of the net income.",
         f"{TABLE} Income* 160% FPIG is the limit.",
         f"Income* 160% FPIG is the limit. {TABLE}",
@@ -169,6 +179,13 @@ STAR = "Income* 160% FPIG"
         TABLE.replace("$911", "$1,187"),
         TABLE.replace("$911", "$130"),
         TABLE.replace("$911", "$1.60"),
+        # Numbers that differ in print and still count as one: the check reads
+        # floats and allows a difference of 0.000001.
+        TABLE.replace("$911", "$1.30").replace("130%", "130.00001%"),
+        TABLE.replace("$911", "$1.30").replace("130%", "130.00015%"),
+        TABLE.replace("$911", "$9,007,199,254,740,992").replace(
+            "$1,187", "$9,007,199,254,740,993"
+        ),
         TABLE.replace("member $349", "member $457"),
         f"{TABLE} Page 911",
         f"{TABLE} {TABLE}",
@@ -182,7 +199,7 @@ STAR = "Income* 160% FPIG"
         "Gross Monthly Income 1 $911 $1,433 2 $1,207 $1,951",
         # One row fits the one reading, the next row fits the other.
         "Household Size 130% FPIG Maximum Net Monthly Income* 160% FPIG Maximum "
-        "Gross Monthly Income 1 $911 $1,433 2 $1,207 $1,433 $1,951",
+        "Gross Monthly Income 1 $911 $1,433 2 $1,207 $1,951 $1,952",
         # A single row.
         f"{HEADINGS} 1 $911 $1,187 $1,433 $187",
         "Household Size Maximum Net Monthly Income* 160% FPIG Maximum Thrifty Food "
@@ -387,6 +404,27 @@ def test_a_calculation_beside_the_table_keeps_its_demand(sentence):
     }
 
 
+@pytest.mark.parametrize(
+    ("printed", "ratio"),
+    [("130.00001%", "1.3000001"), ("130%", "1.30")],
+)
+def test_a_ratio_cannot_stand_for_an_omitted_amount(printed, ratio):
+    source = TABLE.replace("$911", "$1.30").replace("130%", printed)
+    module = _module(skip=("net_income_limit", 1)).replace("1.30\n", f"{ratio}\n")
+    cases = [case for case in _cases() if case["name"] != "size_1"]
+    assert _issues(module, cases, source) != []
+
+
+def test_a_page_with_very_many_amounts_keeps_its_reading():
+    rows = " ".join(f"{n} ${1000 + n:,} ${2000 + n:,}" for n in range(1, 100))
+    head = "Household Size 130% FPIG Maximum Net Monthly Income* 160% FPIG"
+    assert not _states(f"{head} {rows}")
+    more = " ".join(f"{n} ${3000 + n:,} ${4000 + n:,}" for n in range(1, 100))
+    last = " ".join(f"{n} ${5000 + n:,} ${6000 + n:,}" for n in range(1, 4))
+    assert not _states(f"{head} {rows} {head} {more}")
+    assert _states(f"{head} {rows} {head} {more} {head} {last}")
+
+
 def test_a_table_has_at_most_twenty_labels():
     label = " Maximum Gross Monthly Income* 160% FPIG"
     assert sc._PRINTED_SIZE_TABLE.search("Household Size" + label * 20 + " 1 $1")
@@ -399,7 +437,7 @@ def test_the_prompt_index_reads_the_page_as_the_check_does():
 
 
 def test_a_table_is_proven_only_inside_its_own_unit():
-    with sc._proven_printed_size_table_scope(TABLE):
+    with sc._proven_printed_size_table_scope(CITATION, TABLE):
         assert not sc.source_states_explicit_computation(TABLE)
         assert sc.source_states_explicit_computation(TABLE.replace("$911", "$912"))
     assert sc.source_states_explicit_computation(TABLE)

@@ -9669,32 +9669,88 @@ def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
     )
 
 
-def _each_printed_amount_is_asked_for(unit_source_text: str) -> bool:
-    """Whether each dollar amount differs from every other number of the unit.
+# A page with more dollar amounts is not proven: each is compared with the rest.
+_PRINTED_SIZE_TABLE_MAX_AMOUNTS = 400
 
-    Numeric recall asks for a number once, however often it is printed. Of two
-    equal numbers, such as an amount in two columns or `$3` and the size 3, a
-    module could leave one out.
+
+def _no_number_stands_for_a_printed_amount(
+    corpus_citation_path: str, unit_source_text: str
+) -> bool:
+    """Whether no other number of the unit would do for a dollar amount.
+
+    Numeric recall asks for a number that the validator reads, and is content
+    with any scalar of the module that `numeric_value_is_grounded` matches to
+    it. So of two numbers that count as one, such as an amount in two columns,
+    `$3` and the size 3, or `$1.30` and `130.00001%`, a module could leave one
+    out. The same reader and the same match decide here.
     """
+    from .validator_pipeline import (
+        NUMERIC_GROUNDING_ABS_TOLERANCE,
+        _numeric_profile_for_citation_path,
+        extract_typed_numeric_inventory_occurrences_from_text,
+        numeric_value_is_grounded,
+    )
 
-    amounts: list[Decimal] = []
-    others: set[Decimal] = set()
-    for number in re.finditer(
-        r"(?P<dollar>\$)?(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)(?P<percent>%)?",
-        unit_source_text,
+    printed = list(
+        re.finditer(
+            r"(?P<dollar>\$)?(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)", unit_source_text
+        )
+    )
+    if sum(bool(number["dollar"]) for number in printed) > (
+        _PRINTED_SIZE_TABLE_MAX_AMOUNTS
     ):
-        value = Decimal(number["value"].replace(",", ""))
-        if number["dollar"]:
-            amounts.append(value)
-        else:
-            others.add(value)
-            if number["percent"]:
-                others.add(value / 100)
-    # Recall does not ask for a zero.
-    return 0 not in amounts and len(set(amounts) - others) == len(amounts)
+        return False
+    read = extract_typed_numeric_inventory_occurrences_from_text(
+        unit_source_text,
+        profile=_numeric_profile_for_citation_path(corpus_citation_path),
+    )
+    # The values that a module may hold for the number at each place. One number
+    # in the middle can match two that are up to two tolerances apart.
+    held: list[tuple[tuple[int, int], set[float]]] = []
+    for number in printed:
+        start, end = number.span("value")
+        values = {float(number["value"].replace(",", ""))}
+        for occurrence in read:
+            if occurrence.start < end and start < occurrence.end:
+                values |= {occurrence.value, *occurrence.alternative_values}
+                if occurrence.source_value is not None:
+                    values.add(occurrence.source_value)
+        held.append(
+            (
+                (start, end),
+                {
+                    value + step
+                    for value in values
+                    for step in (
+                        -NUMERIC_GROUNDING_ABS_TOLERANCE,
+                        0.0,
+                        NUMERIC_GROUNDING_ABS_TOLERANCE,
+                    )
+                },
+            )
+        )
+    for number in printed:
+        if not number["dollar"]:
+            continue
+        place = number.span("value")
+        asked = [
+            occurrence
+            for occurrence in read
+            if occurrence.start < place[1] and place[0] < occurrence.end
+        ]
+        if not asked or any(
+            numeric_value_is_grounded(value, asked)
+            for other, values in held
+            if other != place
+            for value in values
+        ):
+            return False
+    return True
 
 
-def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
+def _proven_printed_size_tables(
+    corpus_citation_path: str, unit_source_text: str
+) -> frozenset[str]:
     """The tables of a unit that holds only printed tables and their titles.
 
     Next to any other text nothing is proven. The other checks read some stated
@@ -9710,7 +9766,9 @@ def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
         rest[table.start() : table.end()] = " " * len(table[0])
     if not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch(
         "".join(rest)
-    ) or not _each_printed_amount_is_asked_for(unit_source_text):
+    ) or not _no_number_stands_for_a_printed_amount(
+        corpus_citation_path, unit_source_text
+    ):
         return frozenset()
     return frozenset(table[0] for table in tables)
 
@@ -9732,11 +9790,13 @@ def _printed_size_table_heading_star_spans(source_text: str) -> list[tuple[int, 
 
 
 @contextlib.contextmanager
-def _proven_printed_size_table_scope(unit_source_text: str) -> Iterator[None]:
+def _proven_printed_size_table_scope(
+    corpus_citation_path: str, unit_source_text: str
+) -> Iterator[None]:
     """Read the heading stars of the unit's proven tables as footnote marks."""
 
     token = _PROVEN_PRINTED_SIZE_TABLES.set(
-        _proven_printed_size_tables(unit_source_text)
+        _proven_printed_size_tables(corpus_citation_path, unit_source_text)
     )
     try:
         yield
@@ -10319,7 +10379,9 @@ def analyze_complete_source_unit(
         ),
         _proven_running_header_scope(corpus_citation_path, authoritative_source_text),
         _proven_household_size_row_scope(authoritative_source_text),
-        _proven_printed_size_table_scope(authoritative_source_text),
+        _proven_printed_size_table_scope(
+            corpus_citation_path, authoritative_source_text
+        ),
         _condition_cue_scope(corpus_citation_path),
     ):
         source_text = authoritative_source_text.strip()
