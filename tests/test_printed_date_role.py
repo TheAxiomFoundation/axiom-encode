@@ -316,3 +316,49 @@ def test_the_refusal_says_which_printed_dates_count(tmp_path):
         tmp_path / "m", [_row(manual)], manual
     )
     assert '"residing on"' not in available_start_bases_text(ev, body)
+
+
+def two_versions(tmp_path, text, *starts):
+    _release, _attestation, body, ev = _candidate(
+        tmp_path, [_row(STATUTE, body=text)], STATUTE
+    )
+    payload = module(starts[0], cite=STATUTE)
+    payload["rules"][0]["versions"] = [
+        {"effective_from": start, "formula": "0.10"} for start in starts
+    ]
+    issues = found(payload, ev, citation=STATUTE, text=body)
+    assert {check for check, _start in issues} <= {WITHOUT}
+    return [start for _check, start in issues]
+
+
+ENDED = (
+    "For tax years beginning on or after January 1, 2018, but before January 1, "
+    "2026, a credit of 10 percent is allowed."
+)
+
+
+def test_the_end_of_a_version_starts_the_next_one_only(tmp_path):
+    assert two_versions(tmp_path / "a", ENDED, "2018-01-01", "2026-01-01") == []
+    assert two_versions(tmp_path / "b", ENDED, "2026-01-01") == ["2026-01-01"]
+    # Another rule's earlier version, or a placeholder, is no earlier version.
+    _release, _attestation, body, ev = _candidate(
+        tmp_path / "c", [_row(STATUTE, body=ENDED)], STATUTE
+    )
+    rules = module("2018-01-01", "2026-01-01", cite=STATUTE)
+    assert found(rules, ev, citation=STATUTE, text=body) == [(WITHOUT, "2026-01-01")]
+    scaffold = two_versions(tmp_path / "d", ENDED, "0001-01-01", "2026-01-01")
+    assert "2026-01-01" in scaffold
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "The agency must report by January 1, 2026.",
+        "It waits for an alien who entered before January 1, 2026.",
+        "The State plan in effect on January 1, 2026, applies.",
+        "It applies to convictions after January 1, 2026.",
+    ],
+)
+def test_a_later_version_still_needs_the_end_of_the_earlier_one(tmp_path, end):
+    text = f"Effective January 1, 2018, the rate is 10 percent. {end}"
+    assert two_versions(tmp_path, text, "2018-01-01", "2026-01-01") == ["2026-01-01"]

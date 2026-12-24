@@ -523,7 +523,10 @@ versions), in this order (`start_basis`):
   or `On` that opens a sentence (also behind `Notwithstanding ...,`) with `shall`
   or `will` in the next words; or `on` with `and on each October 1 thereafter`
   behind the date. Or the text prints
-  the date and also says `beginning after` the day before it. These take the basis
+  the date and also says `beginning after` the day before it. A version that
+  follows an earlier version of the same rule may also start on the day that ends
+  that one (`before January 1, 2026`, `prior to`, `until`, without `who` in the
+  clause): a credit for the years before 2026 is 0 from then on. These take the basis
   away: the end of a rule (`repeal`, `expire`, `terminate`, `sunset`, `cease`,
   `discontinue`, `suspend`, `void`, `eliminate`, `abolish`, `inoperative`, `no
   longer`, `shall not apply`, `not be allowed`) in the clause
