@@ -301,6 +301,30 @@ def test_the_command_fails_naming_the_version_and_passes_when_current(
     assert floor.main([*args, "--floor", "0.2.9"]) == 2
 
 
+def test_warn_only_names_the_version_and_the_changes_and_succeeds(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pull_request(repo, 1, ("src/axiom_encode/checks.py", "CHECK = 1\n"))
+    _bump(repo, 2)
+    _pull_request(repo, 3, ("src/axiom_encode/checks.py", "CHECK = 3\n"))
+    bodies = tmp_path / "bodies.json"
+    bodies.write_text(json.dumps({"1": LOOSEN, "3": TIGHTEN}))
+    args = ["--repo", str(repo), "--pr-bodies", str(bodies), "--warn-only"]
+    assert floor.main(args) == 0
+    out = capsys.readouterr().out
+    warnings = [line for line in out.splitlines() if line.startswith("::")]
+    # #3 waits for a bump, so the raise names only #1.
+    assert warnings == [
+        "::warning::the contributor runtime floor 0.2.10 is behind; "
+        "raise it to 0.2.11 for #1"
+    ]
+    # An error warns too: a push to main never turns main red.
+    assert floor.main([*args, "--floor", "0.2.9"]) == 0
+    assert capsys.readouterr().out.startswith(
+        "::warning::contributor runtime floor check failed"
+    )
+
+
 def test_the_workflow_reports_with_a_read_only_token() -> None:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/contributor-runtime-floor.yml").read_text()
@@ -313,6 +337,11 @@ def test_the_workflow_reports_with_a_read_only_token() -> None:
     text = yaml.safe_dump(job)
     assert "secrets." not in text
     assert "python3 -I scripts/contributor_runtime_floor.py" in text
+    # Only a push warns instead of failing.
+    (step,) = [s for s in job["steps"] if "run" in s]
+    assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
+    assert '[ "$EVENT_NAME" = "push" ]' in step["run"]
+    assert "warn=(--warn-only)" in step["run"]
     checkout = job["steps"][0]["with"]
     assert checkout["fetch-depth"] == 0
     assert checkout["persist-credentials"] is False

@@ -32,7 +32,10 @@ landing counts (``version_provenance.counted_from``).
 
 Exit status: 0 when the floor is current, 1 when it is behind (the report names
 the version), 2 on an error. Pull requests that no installable version carries
-yet are reported and do not fail the check: the next bump brings them.
+yet are reported and do not fail the check: the next bump brings them. With
+``--warn-only`` (the workflow's push to main, which must never turn main red)
+a floor that is behind or an error is one ``::warning::`` line, and the exit
+status is 0.
 
 It uses only the standard library and ``version_provenance``, so a workflow
 can run it with a bare ``python3``.
@@ -443,6 +446,11 @@ def main(argv: list[str] | None = None) -> int:
         "--repository", default=os.environ.get("GITHUB_REPOSITORY") or REPOSITORY
     )
     parser.add_argument("--summary", type=Path, help="also append the report here")
+    parser.add_argument(
+        "--warn-only",
+        action="store_true",
+        help="report a floor that is behind, or an error, as a warning; exit 0",
+    )
     args = parser.parse_args(argv)
     bodies = None
     if args.pr_bodies:
@@ -458,21 +466,24 @@ def main(argv: list[str] | None = None) -> int:
             token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"),
         )
     except (ValueError, subprocess.CalledProcessError, OSError) as exc:
-        print(
-            f"::error::contributor runtime floor check failed: {exc}", file=sys.stderr
-        )
-        return 2
+        level = "warning" if args.warn_only else "error"
+        print(f"::{level}::contributor runtime floor check failed: {exc}")
+        return 0 if args.warn_only else 2
     text = report(verdict)
     print(text, end="")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as summary:
             summary.write(text)
     if verdict.raise_to:
-        print(
-            f"::error::the contributor runtime floor {verdict.floor} is behind; "
-            f"raise it to {verdict.raise_to}"
+        names = ", ".join(
+            change.name for change in verdict.changes if change not in verdict.pending
         )
-        return 1
+        level = "warning" if args.warn_only else "error"
+        print(
+            f"::{level}::the contributor runtime floor {verdict.floor} is behind; "
+            f"raise it to {verdict.raise_to} for {names}"
+        )
+        return 0 if args.warn_only else 1
     return 0
 
 

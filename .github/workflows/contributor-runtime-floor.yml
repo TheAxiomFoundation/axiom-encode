@@ -3,10 +3,11 @@ name: Contributor runtime floor
 # CONTRIBUTOR_RUNTIME_FLOOR (src/axiom_encode/encode_queue/kit.py) must move up
 # when a merged change makes the output of an older runtime invalid or unsafe,
 # and only to a version that the provisioner can install. After each version
-# bump (and each floor change) this job reads main's history and fails when the
-# floor is behind, naming the version to raise it to. The job summary holds the
-# changes and the versions that cannot be installed. A maintainer then opens
-# the one-line floor pull request.
+# bump (and each floor change) this job reads main's history. When the floor is
+# behind, a push to main gets one warning that names the version and the pull
+# requests, and the job succeeds: a push must never turn main red. A manual
+# run fails instead. The job summary holds the changes and the versions that
+# cannot be installed. A maintainer then opens the one-line floor pull request.
 #
 # Report only: it opens no pull request. A pull request that GITHUB_TOKEN opens
 # runs no workflows, so its required checks would never report; opening one
@@ -47,6 +48,13 @@ jobs:
         env:
           # Reads pull request bodies (GraphQL); read-only for this repository.
           GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          # On a push the check warns and succeeds; a manual run fails when
+          # the floor is behind.
+          warn=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            warn=(--warn-only)
+          fi
           python3 -I scripts/contributor_runtime_floor.py \
-            --repo . --ref HEAD --summary "$GITHUB_STEP_SUMMARY"
+            --repo . --ref HEAD --summary "$GITHUB_STEP_SUMMARY" "${warn[@]}"
