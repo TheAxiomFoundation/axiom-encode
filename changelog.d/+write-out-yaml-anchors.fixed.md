@@ -1,0 +1,1 @@
+Write out the YAML anchors and aliases of a generated module and its companion test before the first check, instead of refusing the draft. The text is replaced only when it is proved to mean the same to the checks and to the rules engine's YAML reader, and is at most 512 KiB; a merge key, a repeated key, an alias inside its own anchor or an explicit tag is refused as before.
