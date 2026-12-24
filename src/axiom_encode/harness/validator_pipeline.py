@@ -26022,7 +26022,12 @@ def _rule_proof_sources(
         path = source.get("corpus_citation_path")
         sources.append(
             (
-                tuple(text for _field, text in proof_source_evidence_texts(source)),
+                # One text in both fields is one piece of evidence.
+                tuple(
+                    dict.fromkeys(
+                        text for _field, text in proof_source_evidence_texts(source)
+                    )
+                ),
                 path.strip() if isinstance(path, str) and path.strip() else None,
             )
         )
@@ -26048,13 +26053,43 @@ def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    source_texts = _rule_proof_cited_excerpts(rule)
-    if not source_texts and _rule_proof_source_contexts(rule):
+    """Return whom the rule's proof text, or else the module's text, is about."""
+    record = _cited_texts_scope(_rule_proof_cited_excerpts(rule), rule)
+    if record is not None:
+        return record
+    # When all the texts together name no single scope, a `quote` or a proof
+    # outside `metadata` must not release a rule that the rest would refuse.
+    metadata = rule.get("metadata")
+    if (
+        isinstance(metadata, dict)
+        and isinstance(metadata.get("proof"), dict)
+        and _rule_proof_source_contexts(rule)
+    ):
         # Path-only proof citations are not rule-specific source text.
+        return _cited_texts_scope(_rule_metadata_proof_excerpts(rule), rule)
+    if not fallback_source_text:
         return None
-    if not source_texts and fallback_source_text:
-        source_texts = [(fallback_source_text, None)]
+    return _cited_texts_scope([(fallback_source_text, None)], rule)
 
+
+def _rule_metadata_proof_excerpts(
+    rule: dict[str, Any],
+) -> list[tuple[str, str | None]]:
+    """Return the cited excerpts without the texts that only `quote` holds."""
+    atoms = []
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        if isinstance(source, dict):
+            source = {key: value for key, value in source.items() if key != "quote"}
+        atoms.append({"source": source})
+    return _rule_proof_cited_excerpts({"metadata": {"proof": {"atoms": atoms}}})
+
+
+def _cited_texts_scope(
+    source_texts: list[tuple[str, str | None]],
+    rule: dict[str, Any],
+) -> tuple[str, str | None] | None:
+    """Return the one scope and unit entity that the texts name, if they agree."""
     classifications = [
         (
             scope,

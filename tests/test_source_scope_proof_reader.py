@@ -76,7 +76,6 @@ def test_a_rule_that_agrees_with_its_text_still_passes(place, field):
 
 
 def test_an_atom_with_both_fields_is_read_in_both():
-    # Neither text hides the other: together they name no single scope.
     assert v._rule_proof_source_contexts(
         yaml.safe_load(document(atom(excerpt=PERSON_TEXT, quote=UNIT_TEXT)))["rules"][0]
     ) == [
@@ -92,10 +91,40 @@ def test_metadata_proof_takes_precedence_over_rule_proof():
     assert issues(document(atom(excerpt=PERSON_TEXT), extra=extra)) == []
 
 
-@pytest.mark.parametrize("place", PLACES)
-def test_a_path_without_text_still_gives_no_scope(place):
+@pytest.mark.parametrize(
+    ("entity", "excerpt", "quote"),
+    [
+        ("Person", UNIT_TEXT, PERSON_TEXT),
+        ("Household", PERSON_TEXT, UNIT_TEXT),
+        ("TaxUnit", UNIT_TEXT, "The tax unit is eligible for the credit."),
+    ],
+)
+def test_a_quote_does_not_release_what_the_excerpt_refuses(entity, excerpt, quote):
+    usual = issues(document(atom(excerpt=excerpt), entity=entity))
+    assert usual
+    assert issues(document(atom(excerpt=excerpt, quote=quote), entity=entity)) == usual
+
+
+def test_the_same_text_in_both_fields_is_read_once():
+    rule = yaml.safe_load(document(atom(excerpt=UNIT_TEXT, quote=UNIT_TEXT)))["rules"][
+        0
+    ]
+    assert v._rule_proof_source_excerpts(rule) == [UNIT_TEXT]
+
+
+def test_a_path_without_text_under_metadata_gives_no_scope():
     # Also not the module summary: a cited path is not rule-specific text.
-    assert issues(document(atom(), place=place, summary=UNIT_TEXT)) == []
+    assert issues(document(atom(), summary=UNIT_TEXT)) == []
+
+
+@pytest.mark.parametrize("source", [{}, {"excerpt": "The rule applies."}])
+def test_a_rule_level_proof_without_a_scope_leaves_the_summary_compared(source):
+    assert refused(document(atom(**source), place="rule", summary=UNIT_TEXT))
+
+
+def test_the_own_text_of_a_rule_goes_before_the_summary():
+    content = document(atom(quote=PERSON_TEXT), place="rule", summary=UNIT_TEXT)
+    assert issues(content) == []
 
 
 @pytest.mark.parametrize("quote", ["", "  ", 7, None])
