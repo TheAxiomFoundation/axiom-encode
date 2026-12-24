@@ -586,9 +586,9 @@ hold:
   exactly the line above, with two real dates.
 - No other text of the page (each block, the unit too, and the headings of the
   blocks and of the page) prints a start word with a date: `effective`, `begin`,
-  `start`, `commence`, `as of`, `on and after`, or `On or after` at the start of a
-  sentence, near a full date, a month and day without a year, a year, a month name,
-  a fiscal year or the COLA. Such a text can state another start, so no block of
+  `start`, `commence`, `as of`, `on and after`, or `On or after` with a capital,
+  before a full date, a month and day without a year, a year, a month name,
+  a fiscal year or the COLA; `effective` also after the date. Such a text can state another start, so no block of
   the page gets a start from the line. A date without a start word (the year of an
   Act, a tax that is due each October) refuses nothing in the other blocks.
 - The effective date is not after `source_as_of`. The rule uses no clock: a later
@@ -609,8 +609,8 @@ The line is also a barrier. While a page prints it, the snapshot and the
 `expression_date` (there the revision date) are no basis, and a replacement
 carries no start. This is also so when the line gives no start: two lines, a
 second start date, another form, a line in another place, a future date, or a page
-that is not whole. Another form is any block that prints `revised` or `updated`
-with a date and `effective` (also `eff.`, `effect`) with a date, in any order. The
+that is not whole. Another form is any block that prints `revised`, `revision`,
+`rev.` or `updated` with a date and `effective` (also `eff.`, `effect`) with a date, in any order. The
 words without a date (`was last revised to be effective`) are no barrier. A page
 with only `last revised <date>` stays as it was. In the pinned corpus 7 pages with
 89 blocks print the line; 81 blocks get a start from it, the 7 last blocks print it
@@ -756,9 +756,12 @@ Known limits of the rule:
   blocks no start from that date: they start at the snapshot or at a metadata
   date, which can be later than the true start. The prompt says the same.
 - The reader of a second start date on an Arizona manual page knows the start words
-  above only. "Applications filed on or after 05/01/2026", "from 5/1" or "until
-  9/30" in another block does not refuse the page's last line, because the same
-  words also date events and ends. In the unit's own text each full date does.
+  above only. A date without one of them in another block is not seen as a second
+  start: "Implementation date: 05/01/2026", "10/01/2025 - 09/30/2026", "This rule
+  applies 05/01/2026", "Applications filed on or after 05/01/2026", "from 5/1",
+  "until 9/30". In the unit's own text each full date refuses the line.
+- A revision date in one block and an effective date in another block are not seen
+  as another form of the line, so they do not bar the snapshot.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on
   the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a

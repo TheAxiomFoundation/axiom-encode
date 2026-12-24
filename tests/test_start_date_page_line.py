@@ -173,6 +173,11 @@ def test_the_quote_is_compared_as_proof_validation_compares_it(tmp_path):
         ("last revised 04/13/2026 eff. March 1",),
         ("revised 04/13/2026 effective 03/01/2026",),
         ("last updated 04/13/2026 effective 03/01/2026",),
+        ("Rev. 04/13/2026 eff. 03/01/2026",),
+        ("Revision date 04/13/2026 effective 03/01/2026",),
+        ("last revised by the Assistance office 04/13/2026 effective 03/01/2026",),
+        ("last revised 04/13/2026 (03/01/2026 effective)",),
+        ("last revised, effective 03/01/2026",),
         ("last\u200brevised 04/13/2026 effective 03/01/2026",),
         # A second effective date above the exact line.
         ("effective 04/01/2026", LINE),
@@ -213,6 +218,9 @@ def test_a_page_with_only_a_revision_date_stays_as_it_is(tmp_path):
         ("The form was last revised to be effective.",),
         ("last revised 04/13/2026", "The change has effect."),
         ("last revised 04/13/2026", "The change is effective. The agency files it."),
+        ("The change is effective.", "last revised 04/13/2026"),
+        ("Notice of the effective change", "last revised 04/13/2026"),
+        ("last revised 04/13/2026", "Effective under AAC R6-12-704"),
     ],
 )
 def test_words_without_an_effective_date_are_no_barrier(tmp_path, footer):
@@ -240,6 +248,14 @@ SECOND_STARTS = [
     "Effective for each application and renewal that the office receives, 10/1.",
     "The change takes effect\non 5\u20111.",
     "Effec\u200btive 10/1 the household is paid.",
+    "05/01/2026 is the effective date of these rules.",
+    "New rules (05/01/2026 effective).",
+    "Effective under 7 CFR 273.9, on 05/01/2026 the household is paid.",
+    "Effective for U.S. citizens 05/01/2026.",
+    "Effective for U.S. Citizens 05/01/2026.",
+    "Effective at 8 a.m. 10/1 the household is paid.",
+    "ON OR AFTER 05/01/2026 the household is paid.",
+    "Effective 10-1 the household is paid.",
 ]
 
 
@@ -269,6 +285,18 @@ def test_a_second_start_in_a_heading_refuses_the_line(tmp_path, path):
     assert checked(tmp_path / "b", rows, rules(START, atom())) == NO_BASIS
 
 
+AMOUNTS = [
+    "The interview starts 10-15 minutes after the call.",
+    "The period begins within 30-60 days.",
+    "The period begins within 3-5 business days.",
+    "The approval begins when the household has 3-5 members.",
+]
+SECTIONS = [
+    "The rule is effective under AAC R6-12-704.",
+    "The rule is effective under section 6-12-704.",
+]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -276,11 +304,28 @@ def test_a_second_start_in_a_heading_refuses_the_line(tmp_path, path):
         "A person paroled on or after 04/21/1980 under the act of 1980.",
         "The approval period begins with the first month of the claim.",
         "The change became effective. October taxes are due.",
-        "As of the request, the household pays $600/12 a month.",
+        "As of the request, the household pays $612/12 a month.",
+        "The rule is effective under AAC R6-12.",
+        "The rule is effective under ARS 46-29.",
+        "The change became effective.\n2026 wages count.",
+        "The household may start work. May wages count.",
+        *AMOUNTS,
+        *SECTIONS,
     ],
 )
 def test_other_dates_in_another_block_keep_the_line(tmp_path, text):
     assert checked(tmp_path, page(LINE, first=text), rules(START, atom())) == ACCEPTED
+
+
+@pytest.mark.parametrize("text", AMOUNTS + SECTIONS)
+def test_an_amount_or_a_section_in_the_unit_does_not_refuse_the_page(tmp_path, text):
+    _release, _attestation, body, evidence = _candidate(
+        tmp_path, page(LINE, unit=text), UNIT
+    )
+    assert evidence.page_line.refusal is None
+    # The wide reader of the unit's own text takes a section number for a date.
+    expected = NO_BASIS if text in SECTIONS else ACCEPTED
+    assert outcome(evidence, rules(START, atom()), body) == expected
 
 
 def test_the_line_in_another_block_than_the_last_gives_no_start(tmp_path):

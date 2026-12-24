@@ -2033,8 +2033,13 @@ _AZ_PAGE_LINE = re.compile(
 _LAST_REVISED = re.compile(r"last\s+revised", re.IGNORECASE)
 # A date, or a phrase that names a time of the year: a month and day (also
 # without a year), a year, a month name, a fiscal year or the yearly COLA.
+# "10-15 minutes" is an amount and "R6-12-704" a section, not a month and day.
 _PAGE_WHEN = (
-    r"(?:(?<![\d$.,])\d{1,2}\s?[/-]\s?\d{1,2}(?!\d)(?:\s?[/-]\s?\d{2,4})?"
+    r"(?:(?<![\w$.,-])(?:0?[1-9]|1[0-2])\s?"
+    r"(?:/\s?(?:0?[1-9]|[12]\d|3[01])|-\s?(?:0?[1-9]|[12]\d|3[01])"
+    r"(?!\d|[\s-]?(?i:(?:business|calendar|working)\s)?"
+    r"(?i:minute|hour|day|week|month|year|member|person|people|percent|%)))"
+    r"(?:\s?[/-]\s?(?:\d{4}|\d{2}))?(?!\d|-\d)"
     r"|(?<![\d$.,])\d{1,2}\.\d{1,2}\.\d{2,4}(?!\d)"
     r"|(?<![\d$.,])(?:19|20)\d{2}(?!\d)"
     r"|\b(?i:january|february|march|april|june|july|august|september|october"
@@ -2045,18 +2050,26 @@ _PAGE_WHEN = (
     r"|\b(?i:fiscal\s+year|cost[\s-]of[\s-]living)\b"
     r"|\bCOLA\b)"
 )
-# The words between, in one clause.
-_PAGE_GAP = r"[^.;]"
+# The words between, in one sentence. A period ends it only at the end of a line or
+# before a capitalized word, and not after a single letter ("U.S. Code").
+_PAGE_GAP = r"(?:[^.;]|(?<=\b[A-Za-z])\.|\.(?!\s*\n|\s*\Z|\s+[A-Z][a-z]))"
 _EFFECTIVE_WORD = r"(?i:eff\.|eff(?:ect(?:ive)?)?\b)"
-_EFFECTIVE_WHEN = re.compile(rf"\b{_EFFECTIVE_WORD}{_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}")
+# In both orders: "effective 05/01/2026", "05/01/2026 is the effective date".
+_EFFECTIVE_WHEN = re.compile(
+    rf"\b{_EFFECTIVE_WORD}{_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}"
+    rf"|{_PAGE_WHEN}{_PAGE_GAP}{{0,40}}?\b{_EFFECTIVE_WORD}"
+)
 # "On or after" counts only where it opens a sentence: inside one it also dates an
 # event ("paroled on or after 04/21/1980").
 _START_WHEN = re.compile(
-    rf"\b(?:{_EFFECTIVE_WORD}|(?i:begin(?:s|ning)?|start(?:s|ing)?|commenc(?:es?|ing)"
-    rf"|as\s+of|on\s+and\s+after)\b|On\s+or\s+after\b){_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}"
+    rf"{_EFFECTIVE_WHEN.pattern}"
+    r"|\b(?:(?i:begin(?:s|ning)?|start(?:s|ing)?|commenc(?:es?|ing)"
+    r"|as\s+of|on\s+and\s+after)|On\s+or\s+after|ON\s+OR\s+AFTER)\b"
+    rf"{_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}"
 )
 _REVISED_WHEN = re.compile(
-    rf"\b(?i:(?:last\s*)?(?:revised|updated))\b{_PAGE_GAP}{{0,20}}?{_PAGE_WHEN}"
+    rf"\b(?i:(?:last\s*)?(?:revised|updated)|revision|rev)\b"
+    rf"{_PAGE_GAP}{{0,80}}?{_PAGE_WHEN}"
 )
 
 
@@ -2071,12 +2084,20 @@ def _page_text(text: str | None) -> str:
 def _states_revision_and_effect(text: str | None) -> bool:
     """Whether one block prints a revision date and an effective date.
 
-    ``revised`` or ``updated``, and ``effective`` in any form, each with a date
-    near it. The words alone (``was last revised to be effective``) date nothing.
+    ``revised``, ``revision``, ``rev.`` or ``updated``, and ``effective`` in any
+    form, each with a date near it. The words alone (``was last revised to be
+    effective``) date nothing, and the date of a revision is no effective date.
     """
 
+    def undated(revision: re.Match[str]) -> str:
+        found = revision.group()
+        return found if re.search(rf"\b{_EFFECTIVE_WORD}", found) else ";"
+
     read = _page_text(text)
-    return bool(_REVISED_WHEN.search(read) and _EFFECTIVE_WHEN.search(read))
+    return bool(
+        _REVISED_WHEN.search(read)
+        and _EFFECTIVE_WHEN.search(_REVISED_WHEN.sub(undated, read))
+    )
 
 
 def _us_date(value: str) -> date | None:
