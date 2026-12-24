@@ -638,6 +638,102 @@ def test_a_rule_that_gives_some_people_nothing_uses_the_item(findings):
     )
 
 
+SHARE = "* weekly_periods / weeks_in_year"
+RIGHT = f"(prescribed_amount - net_kite_income - gifts) {SHARE}"
+
+
+@pytest.mark.parametrize("free", [1000, 8000])
+@pytest.mark.parametrize(
+    "helper,formula",
+    [
+        *(
+            (helper, amount("prescribed_amount - used - gifts"))
+            for helper in (
+                "if net_kite_income > free: 0 else: net_kite_income",
+                "if net_kite_income > free: gifts else: net_kite_income",
+            )
+        ),
+        (
+            "gifts",
+            f"if net_kite_income < free: {RIGHT} else: "
+            f"(prescribed_amount - used) {SHARE}",
+        ),
+    ],
+)
+def test_a_rule_uses_the_item_at_the_amount_of_each_case(
+    findings, free, helper, formula
+):
+    """A third review: the rule used the item below an amount that no case is under."""
+    rules = {
+        "used": (helper, []),
+        "formula_amount": (formula, quotes_of(TEXT)),
+        "kite_credit": CREDIT,
+    }
+    given = GIVEN[:2] + GIVEN[3:]
+    assert LIST_CLAUSE in named(findings(rules, given=given, constants={"free": free}))
+
+
+@pytest.mark.parametrize("partner", [0, 1])
+def test_a_case_that_cannot_be_worked_out_is_no_case_without_an_amount(
+    findings, partner
+):
+    """The rule takes the amount of KE 4 in place of the item, for one person."""
+    rules = {
+        "used": ("if has_partner: other_income else: net_kite_income", []),
+        "formula_amount": (
+            amount("prescribed_amount - used - gifts"),
+            quotes_of(TEXT),
+        ),
+        "kite_credit": CREDIT,
+    }
+    given = [g | {"has_partner": n == partner} for n, g in enumerate(GIVEN)]
+    imports = {"other_income": (ACT + "ke-4", 500)}
+    assert LIST_CLAUSE in named(findings(rules, given=given, imports=imports))
+
+
+def test_a_case_with_an_amount_at_its_own_income_alone_uses_the_item(findings, dropped):
+    rules = {
+        "used": ("if net_kite_income > free: prescribed_amount - gifts else: 0", []),
+        "formula_amount": (
+            f"if has_partner: used else: {RIGHT}",
+            quotes_of(TEXT),
+        ),
+        "kite_credit": CREDIT,
+    }
+    findings(rules, given=PARTNERS, constants={"free": 5000})
+    assert dropped == [False]
+
+
+def test_a_limit_on_an_imported_item_stays_refused(findings):
+    given = [{k: v for k, v in g.items() if k != "net_kite_income"} for g in GIVEN]
+    found = findings(
+        formula=amount(
+            "prescribed_amount - min(net_kite_income, limit) - gifts", "gifts"
+        ),
+        given=[given[0], given[1], given[3]],
+        imports={"net_kite_income": (ACT + "ke-3", 20000)},
+        constants={"limit": 200},
+    )
+    assert LIST_CLAUSE in named(found)
+
+
+def test_a_case_from_before_the_rule_says_nothing(findings):
+    findings()
+    module, cases, marks = build({"formula_amount": amount(), "kite_credit": CREDIT})
+    period = dict(period_kind="tax_year", start="2020-04-01", end="2021-03-31")
+    cases.append(cases[0] | dict(name="early", period=period, output={}))
+    assert LIST_CLAUSE not in named(check(module, cases, marks))
+
+
+def test_a_case_without_any_of_the_item_counts(findings):
+    given = [GIVEN[0] | {"net_kite_income": 0}, *GIVEN]
+    assert LIST_CLAUSE not in named(findings(given=given))
+
+
+def test_a_printed_formula_without_a_rule_takes_nothing():
+    assert not rr.takes_the_item(set(), {}, [], {"net_kite_income"}, {})
+
+
 def test_a_rule_that_takes_only_the_higher_part_of_the_item_stays_refused(findings):
     formula = amount("prescribed_amount - max(net_kite_income - free, 0) - gifts")
     found = findings(formula=formula, constants={"free": 200})

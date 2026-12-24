@@ -100,28 +100,34 @@ The entry drops one demand: the case that the list asks for
   demand, and so does the printed formula.
 * Each clause that prints the item's name, alone between two signs, has a rule that takes
   the item from an input, or from an import of the cited section or a part of it. The
-  name holds one group of `operand_words`, and not the longer name of another item. In a
-  case for each version, the values 100, 200 and 300 for the item give three results that
-  differ in turn. In any other case the result is nothing at all three. Each other rule
-  for that clause is one that such a rule reads. So a module that leaves the item out, or
-  leaves it out in one of its cases, stays refused, and so does one that only compares it
-  or limits it to less than 200.
+  name holds one group of `operand_words`, and not the longer name of another item. The
+  input is one that the module declares. In each case, two steps of the item move the
+  rule's result twice: the values 100, 200 and 300, and the case's own amount, 1 percent
+  less and 2 percent less. The result can be nothing at all three instead, as it is with
+  an income above the limit, but each version needs a case that moves from 100. A case
+  that the check can't work out counts against the rule. Each other rule for that clause
+  is one that such a rule reads. So a rule that quotes the printed formula can't leave the
+  item out, not even in one of its cases, or only compare it.
 
 The demand that stays for the printed formula is a weak one: it takes many wrong formulas,
 with or without such a list. So this doesn't examine:
 
-* the arithmetic. A module that doubles, drops, caps or rounds another item passes, and so
-  does one that takes this item twice, rounds it, or caps it above 300, if its cases
-  assert the same wrong result. A credit that ignores the formula passes too;
+* the arithmetic. A module that doubles, drops, caps or rounds another item passes, and
+  so does one that takes this item twice, rounds it, or caps it above 300 and above the
+  amount of each case, if its cases assert the same wrong result. So does a credit that
+  ignores the formula, or that takes a rule without the item for some people, if that
+  rule doesn't quote the formula;
 * a name that says more, such as `prior_year_net_income` or `net_income_limit`;
-* a wrong branch that no case reaches at these values, such as one for an amount below
-  zero;
+* a wrong branch that no case reaches, at its own amount or at these values, such as one
+  for an amount below zero;
 * what the imported rule gives, or whether an input is the amount of the cited section.
 
 State these under `reviewer_must_verify`. No other check on the source text sees them.
 
 A right module stays refused if its formula doesn't move at these values, such as one
-that gives nothing above an income of 250, or if it reads another imported rule. So does
-one that imports from the whole section where the words cite a subsection: use an input
-there. The name has small letters only, and the citation is a section number with its
-subsections in brackets, so "tier 1 income" or "section 273.9(d)" can't have an entry.
+that gives nothing above an income of 250, or one with a rate for an item and a floor at
+zero. One case with less than 300 of room is enough for that. It stays refused too if it
+reads another imported rule. So does one that imports from the whole section where the
+words cite a subsection: use an input there. The name has small letters only, and the
+citation is a section number with its subsections in brackets, so "tier 1 income" or
+"section 273.9(d)" can't have an entry.
