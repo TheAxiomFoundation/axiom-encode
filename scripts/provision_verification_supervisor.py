@@ -2408,6 +2408,7 @@ def _publish_runtime_attestation(
     reviewed_pr_admission: dict | None = None,
     workflow_commit: str | None = None,
     program_rules_engine: dict[str, str] | None = None,
+    reviewed_replacement: tuple[dict, dict] | None = None,
 ) -> Path:
     """Atomically publish the attestation into a root-owned prefix, fail-closed.
 
@@ -2455,6 +2456,13 @@ def _publish_runtime_attestation(
         # Only when the run provisions it: without it the attestation is
         # byte-for-byte what it was before this member existed.
         attestation["program_rules_engine"] = dict(program_rules_engine)
+    if reviewed_replacement is not None:
+        # Only for a run the replacement preflight admitted: the six members
+        # the writer reads, and the whole run admission for the publication
+        # recheck. Every other attestation is byte-for-byte what it was.
+        member, run_admission = reviewed_replacement
+        attestation["reviewed_replacement_admission"] = member
+        attestation["reviewed_replacement_run"] = run_admission
     payload = json.dumps(attestation, indent=2, sort_keys=True) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -2669,6 +2677,96 @@ def _verify_reviewed_pr_selector(
     return admission
 
 
+_MAX_REPLACEMENT_SELECTOR_BYTES = 600 * 1024
+# Seconds the isolated run binding may take; its reads retry within this.
+_REPLACEMENT_BINDING_TIMEOUT = 900
+
+# Runs in a separate ``-I -B`` interpreter. ``axiom_encode`` is an empty
+# package object whose path is the exported tree: the package ``__init__`` is
+# not run, and every ``axiom_encode`` import, relative or absolute, resolves
+# to the exported files. A module loaded from anywhere else refuses.
+_REPLACEMENT_BINDING_CHILD = """
+import json, os, sys, types
+package_dir, selector_path, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+package = types.ModuleType("axiom_encode")
+package.__path__ = [package_dir]
+package.__package__ = "axiom_encode"
+sys.modules["axiom_encode"] = package
+import importlib
+with open(selector_path, "rb") as stream:
+    raw = stream.read(limit + 1)
+if len(raw) > limit:
+    sys.exit("reviewed replacement selector is oversized")
+try:
+    module = importlib.import_module("axiom_encode.reviewed_replacement_run")
+    selector, request = module.read_selector_file(json.loads(raw))
+    admission = module.verify_replacement_run(selector)
+    member = module.attestation_member(admission, request)
+except Exception as exc:
+    sys.exit(f"reviewed replacement admission refused: {exc}")
+root = os.path.realpath(package_dir) + os.sep
+for name, loaded in sorted(sys.modules.items()):
+    if name.startswith("axiom_encode."):
+        origin = getattr(loaded, "__file__", None)
+        if origin is None or not os.path.realpath(origin).startswith(root):
+            sys.exit(
+                f"reviewed replacement binding loaded {name} outside the "
+                "attested encoder"
+            )
+json.dump({"member": member, "admission": admission}, sys.stdout)
+"""
+
+
+def _verify_reviewed_replacement_selector(
+    encoder_package: Path, selector_path: Path, workflow_commit: str
+) -> tuple[dict, dict]:
+    """The replacement members of the attestation, read live by exported code.
+
+    Only the run-scoped selector file crosses from the caller (the selector
+    and the dispatch request). The exported encoder's run binding, run in a
+    separate isolated interpreter that imports only the exported tree, reads
+    the signing run, the reviews and the candidate from GitHub, and builds
+    the writer's six members; switched off, it refuses before any read.
+    """
+    if not (encoder_package / "reviewed_replacement_run.py").is_file():
+        raise SystemExit(
+            "reviewed replacement run binding is absent from attested encoder"
+        )
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _REPLACEMENT_BINDING_CHILD,
+            str(encoder_package),
+            str(selector_path),
+            str(_MAX_REPLACEMENT_SELECTOR_BYTES),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_REPLACEMENT_BINDING_TIMEOUT,
+    )
+    if completed.returncode != 0:
+        lines = [line for line in completed.stderr.splitlines() if line.strip()]
+        raise SystemExit(
+            lines[-1] if lines else "reviewed replacement admission refused"
+        )
+    try:
+        result = json.loads(completed.stdout)
+        member, admission = result["member"], result["admission"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SystemExit("reviewed replacement binding gave no admission") from exc
+    if not isinstance(admission, dict) or not isinstance(member, dict):
+        raise SystemExit("reviewed replacement binding gave no admission")
+    if admission.get("workflow_commit") != workflow_commit:
+        raise SystemExit(
+            "reviewed replacement run does not use the attested workflow commit"
+        )
+    return member, admission
+
+
 def provision(
     destination: Path,
     supervisor: Path,
@@ -2692,7 +2790,22 @@ def provision(
     workflow_commit: str | None = None,
     program_rules_engine_binary: Path | None = None,
     program_rules_engine_commit: str | None = None,
+    reviewed_replacement_selector: Path | None = None,
 ) -> None:
+    if reviewed_replacement_selector is not None:
+        # A replacement is one promotion: never together with a new-module
+        # admission, and never without the attested encoder and the program
+        # engine that whole-tree validation compiles the programs with.
+        if reviewed_pr_selector is not None:
+            raise SystemExit(
+                "refusing to provision: a reviewed replacement and a reviewed PR "
+                "admission cannot share one runtime"
+            )
+        if program_rules_engine_binary is None:
+            raise SystemExit(
+                "refusing to provision: a reviewed replacement requires the "
+                "program engine"
+            )
     if (program_rules_engine_binary is None) != (program_rules_engine_commit is None):
         raise SystemExit(
             "refusing to provision: --program-rules-engine-binary and "
@@ -2723,6 +2836,10 @@ def provision(
     provision_encoder = all(arg is not None for arg in encoder_attestation_args)
     if reviewed_pr_selector is not None and not provision_encoder:
         raise SystemExit("reviewed PR admission requires an attested encoder snapshot")
+    if reviewed_replacement_selector is not None and not provision_encoder:
+        raise SystemExit(
+            "reviewed replacement admission requires an attested encoder snapshot"
+        )
     if workflow_commit is not None and not provision_encoder:
         raise SystemExit(
             "refusing to provision: --workflow-commit requires an attested encoder "
@@ -2785,6 +2902,15 @@ def provision(
             reviewed_pr_admission = _verify_reviewed_pr_selector(
                 encoder_package,
                 reviewed_pr_selector,
+                workflow_commit if workflow_commit is not None else encoder_commit,
+            )
+        reviewed_replacement = None
+        if reviewed_replacement_selector is not None:
+            assert encoder_package is not None
+            assert encoder_commit is not None
+            reviewed_replacement = _verify_reviewed_replacement_selector(
+                encoder_package,
+                reviewed_replacement_selector,
                 workflow_commit if workflow_commit is not None else encoder_commit,
             )
         runtime = destination / "python"
@@ -2871,6 +2997,7 @@ def provision(
                 reviewed_pr_admission,
                 workflow_commit,
                 program_rules_engine,
+                reviewed_replacement,
             )
         shutil.copy2(supervisor, destination / "axiom-encode-signing-supervisor")
         (destination / "axiom-encode-signing-supervisor").chmod(0o755)
@@ -2994,6 +3121,15 @@ def _argument_parser() -> argparse.ArgumentParser:
         default=None,
         help="Full 40-hex commit of --program-rules-engine-binary.",
     )
+    parser.add_argument(
+        "--reviewed-replacement-selector",
+        type=Path,
+        default=None,
+        help="Run-scoped reviewed replacement selector file (inactive lane). "
+        "The attested encoder's run binding reads the live run, reviews and "
+        "candidate before admission. Requires an attested encoder and the "
+        "program engine; not with --reviewed-pr-selector.",
+    )
     return parser
 
 
@@ -3027,4 +3163,5 @@ if __name__ == "__main__":
         if args.program_rules_engine_binary is not None
         else None,
         args.program_rules_engine_commit,
+        reviewed_replacement_selector=args.reviewed_replacement_selector,
     )

@@ -2390,7 +2390,7 @@ def _citation_lookup_groups(
         (_LookupCandidate(citation_path, citation_path, False),)
     ]
     seen = {citation_path}
-    parent_paths = ((citation_path, _parent_citation_paths(citation_path)),)
+    parent_paths = ((citation_path, parent_citation_paths(citation_path)),)
     max_parent_depth = max((len(paths) for _, paths in parent_paths), default=0)
     for parent_index in range(max_parent_depth):
         group: list[_LookupCandidate] = []
@@ -2407,7 +2407,9 @@ def _citation_lookup_groups(
     return tuple(groups)
 
 
-def _parent_citation_paths(citation_path: str) -> tuple[str, ...]:
+def parent_citation_paths(citation_path: str) -> tuple[str, ...]:
+    """The legal ancestor paths of a unit, nearest first; none by class else."""
+
     parts = citation_path.split("/")
     if len(parts) < 4 or parts[1] not in {"statute", "regulation", "legislation"}:
         return ()

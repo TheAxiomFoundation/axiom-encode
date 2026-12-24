@@ -1,3 +1,54 @@
+## 0.2.2527
+
+- Supersede a historical-root owner manifest of the replaced module (inactive) (#2752)
+
+## 0.2.2526
+
+- Accept a start that the unit's recorded publisher heading states (#2761)
+
+## 0.2.2525
+
+- Raise the contributor runtime floor to the release with the surrounding text (after #2814) (#2911)
+- Recheck the replacement run authorization before signing (inactive) (#2708)
+
+## 0.2.2524
+
+- Automatic promotion signing: the trusted review status (reader, publisher, ledger) (#2543)
+
+## 0.2.2523
+
+- Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
+
+## 0.2.2522
+
+- Leave the ancestor unit's module out of the encode context without the probe arm (#2678)
+- Give the encoder and the reviewer the text around a unit that decides how it applies (#2814)
+
+## 0.2.2521
+
+- Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
+- Automatic promotion signing: the decision rules as an inert module, with the plan (#2539)
+
+## 0.2.2520
+
+- Don't ask a formula for numbers that only name or cite something (#2897)
+
+## 0.2.2519
+
+- Accept GitHub's stateless token format in the admission reads (#2901)
+
+## 0.2.2518
+
+- Ask for no pair of cases on the lines that only name a tax form (#2885)
+
+## 0.2.2517
+
+- Release closed citation, form code, address and list-label numbers from numeric recall (#2887)
+
+## 0.2.2516
+
+- Accept a contributor runtime between a declared floor and main's version (#2872)
+
 ## 0.2.2515
 
 - Keep sibling-section references and chart labels of the Georgia SNAP manual out of numeric recall (#2384)

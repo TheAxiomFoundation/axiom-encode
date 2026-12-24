@@ -2798,3 +2798,52 @@ def test_waiver_rules_refuse_a_record_that_is_not_valid(on):
     typed(caught.value, CHECK_SPLIT_RECORD)
     with pytest.raises(SplitContentError):
         content.waiver_postimage_issues(record, BASE_LEDGER, POST_LEDGER)
+
+
+# --- A pre-monorepo owner at the historical-root position (gap D1) ------------
+
+HISTORICAL_OWNER = ".axiom/encoding-manifests/regulations/7-cfr/273/4.json"
+
+
+def _pre_monorepo(citation: str = CITATION) -> bytes:
+    """Paths without the jurisdiction, the unit as citation."""
+    from tests.test_reviewed_replacement_admission import encode, generated_v1
+
+    return encode(
+        generated_v1(citation)
+        | {
+            "applied_files": [
+                {"path": OLD.split("/", 1)[1], "sha256": _sha(OLD_MODULE)},
+                {"path": OLD_TEST.split("/", 1)[1], "sha256": "0" * 64},
+            ]
+        }
+    )
+
+
+def test_split_supersedes_an_exact_pre_monorepo_owner(on):
+    manifest = _pre_monorepo()
+    base, head = base_files(), head_files()
+    base[HISTORICAL_OWNER] = head[HISTORICAL_OWNER] = manifest
+    record = admit(make_api(base, head))
+    assert [(item["path"], item["coverage"]) for item in record["owners"]] == [
+        (HISTORICAL_OWNER, "exact")
+    ]
+    assert record["ignored_at_position"] == []
+    assert content.record_issues(record) == []
+
+
+@pytest.mark.parametrize("change", ["citation", "rival"])
+def test_split_refuses_an_ambiguous_pre_monorepo_owner(on, change):
+    base, head = base_files(), head_files()
+    manifest = _pre_monorepo(
+        "us/regulation/7/273/5" if change == "citation" else CITATION
+    )
+    base[HISTORICAL_OWNER] = head[HISTORICAL_OWNER] = manifest
+    if change == "rival":
+        rival = "us-tn/regulations/7-cfr/273/4.yaml"
+        base[rival] = head[rival] = b"x\n"
+    refused(
+        make_api(base, head),
+        "names this module only through paths without the jurisdiction",
+        CHECK_SPLIT_ADMISSION,
+    )

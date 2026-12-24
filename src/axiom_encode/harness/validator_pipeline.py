@@ -118,6 +118,7 @@ from axiom_encode.corpus_resolver import (
     require_canonical_corpus_citation_path,
     resolve_local_corpus_source,
 )
+from axiom_encode.dated_rule_join import DatedRuleJoinError
 from axiom_encode.editorial_source_ancestry import (
     BIBLIOGRAPHIC_NOTICE,
     confirms_bibliographic_editorial_scope,
@@ -175,7 +176,15 @@ from axiom_encode.harness.running_header_witness import (
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
+from axiom_encode.program_year_join import (
+    check_composed_program,
+    composed_program_roots,
+    stage_joined_checkout,
+)
 from axiom_encode.repo_routing import (
     _path_identity_fingerprint,
     _path_mutation_stamp,
@@ -274,6 +283,8 @@ from .source_statement_checks import (
 )
 from .start_date_evidence import (
     StartDateEvidence,
+    corpus_publisher_heading,
+    is_manual_citation,
     start_date_evidence_from_metadata,
 )
 
@@ -19489,8 +19500,11 @@ def extract_named_scalar_occurrences(content: str) -> list[NamedScalarOccurrence
                         raw = str(formula)
                     elif isinstance(formula, str):
                         stripped = formula.strip()
+                        fraction = proper_fraction_value(rule, formula)
                         if _DIRECT_SCALAR_VALUE_PATTERN.fullmatch(stripped):
                             raw = stripped
+                        elif fraction is not None:
+                            raw = repr(fraction)
                     if raw is not None:
                         with contextlib.suppress(ValueError):
                             occurrences.append(
@@ -39821,8 +39835,16 @@ class ValidatorPipeline:
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            return start_date_evidence_from_metadata(
+            evidence = start_date_evidence_from_metadata(
                 self.source_metadata, amendment_context=amendment_context
+            )
+            attestation = (
+                self.source_metadata.get("source_attestation")
+                if isinstance(self.source_metadata, Mapping)
+                else None
+            )
+            return self._with_publisher_heading(
+                evidence, corpus_citation_path, attestation
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -39837,10 +39859,38 @@ class ValidatorPipeline:
                 ("the bound corpus release does not resolve the citation",),
                 amendment_context,
             )
-        return start_date_evidence_from_metadata(
-            {"source_attestation": attestation},
-            amendment_context=amendment_context,
+        return self._with_publisher_heading(
+            start_date_evidence_from_metadata(
+                {"source_attestation": attestation},
+                amendment_context=amendment_context,
+            ),
+            corpus_citation_path,
+            attestation,
         )
+
+    def _with_publisher_heading(
+        self,
+        evidence: StartDateEvidence,
+        corpus_citation_path: str,
+        attestation: object,
+    ) -> StartDateEvidence:
+        """Add the unit's recorded publisher heading from the bound release.
+
+        Only for a manual unit (the scope of the check), and only for the row
+        the attestation resolved for this citation in this release: a heading
+        of any other row or release is never this unit's evidence.
+        """
+
+        if not is_manual_citation(corpus_citation_path):
+            return evidence
+        heading = corpus_publisher_heading(
+            corpus_citation_path,
+            self.local_corpus_release,
+            attestation=attestation,
+        )
+        if heading is None:
+            return evidence
+        return dataclass_replace(evidence, publisher_heading=heading)
 
     def _complete_source_unit_deferred_outputs(
         self,
@@ -40498,7 +40548,11 @@ class ValidatorPipeline:
         result = run_rulespec_compile(
             binary=binary,
             program=compile_file,
-            rulespec_roots=self._rulespec_compile_roots(),
+            rulespec_roots=(
+                self._composed_compile_roots(compile_file)
+                if is_composition
+                else self._rulespec_compile_roots()
+            ),
             output=output_path,
             cwd=self.axiom_rules_path if self.axiom_rules_path.exists() else None,
             env=self._rulespec_engine_env(),
@@ -40561,8 +40615,25 @@ class ValidatorPipeline:
             return subprocess.CompletedProcess([], 1, "", message), None
 
         composed_file = output_directory / "composed-program.yaml"
-        command = [str(compose_binary), str(program_specs[0]), "-o", str(composed_file)]
-        for root in self._rulespec_compile_roots():
+        checkout_root = _rulespec_checkout_root_for_active_path(self.policy_repo_path)
+        program_spec = program_specs[0]
+        try:
+            joined = stage_joined_checkout(
+                checkout_root,
+                program_spec,
+                output_directory,
+                dependency_roots=self.rulespec_dependency_roots,
+            )
+        except DatedRuleJoinError as exc:
+            message = f"the program's fiscal years cannot be joined: {exc}"
+            return subprocess.CompletedProcess([], 1, "", message), None
+        except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
+            return subprocess.CompletedProcess([], 1, "", str(exc)), None
+        if joined is not None:
+            program_spec = joined.spec
+        command = [str(compose_binary), str(program_spec), "-o", str(composed_file)]
+        for root in self._composed_compile_roots(composed_file):
             command.extend(("--rulespec-root", str(root)))
         try:
             result = subprocess.run(
@@ -40593,7 +40664,22 @@ class ValidatorPipeline:
             message = "axiom-compose succeeded without a regular output file"
             self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
+        if joined is not None:
+            try:
+                check_composed_program(joined, composed_file)
+            except DatedRuleJoinError as exc:
+                message = f"the program's fiscal years cannot be joined: {exc}"
+                return subprocess.CompletedProcess(command, 1, "", message), None
         return result, composed_file
+
+    def _composed_compile_roots(self, composed_file: Path) -> tuple[Path, ...]:
+        """The roots to compile a composed program with (``program_year_join``)."""
+
+        return composed_program_roots(
+            composed_file,
+            _rulespec_checkout_root_for_active_path(self.policy_repo_path),
+            self._rulespec_compile_roots(),
+        )
 
     def _owning_program_specs(self, rules_file: Path) -> tuple[Path, ...]:
         """Return ProgramSpecs whose transitive import scope contains ``rules_file``."""
