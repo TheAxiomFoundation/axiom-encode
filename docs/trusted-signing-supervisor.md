@@ -95,25 +95,52 @@ ligature spelling of either name, and CPython never imports it.
   trusted ancestors, so the caller cannot add a stdlib zip to it after the
   check. A symlink by either name above the root must resolve.
 - The interpreter must sit directly in the runtime's `bin/`, and every entry
-  in `bin/` must be a regular file. On Linux and on some macOS builds, such as
-  CPython 3.13.9 and 3.14.0, path configuration searches for the standard
-  library from the interpreter's directory upward, so a `bin/lib/python3.X`
-  tree moves `sys.prefix`. With the interpreter in `bin/`, no directory sits
-  between it and the runtime root where such a tree could hide.
+  in `bin/` must be a regular file. This prevents a `bin/lib/python3.X` tree
+  from setting `sys.prefix` on builds that search from `bin/`.
 - No entry named `Modules`, in any case, file or directory, may sit directly
-  in the runtime root, `bin/`, `lib/`, or `lib64/`. Path configuration takes
+  in the runtime root, `bin/`, `lib/`, or `lib64/`. The supervisor refuses
+  the marker in every directory the search could read, on every platform,
+  whichever directory a build starts from. Path configuration takes
   `Modules/Setup.local` as the mark of a build tree in the directory it treats
-  as the interpreter's. On Linux and on the macOS 3.13.9 and 3.14.0 builds,
-  it uses `bin/`. macOS builds that derive the directory from libpython's
-  location, such as 3.13.13 and 3.14.4, use the runtime root. The marker
-  moves `sys.prefix` to the build's configured prefix and puts that prefix's
-  `lib/python3XY.zip` first on `sys.path`. CPython 3.14.7 no longer reads it.
+  as the interpreter's. The marker moves `sys.prefix` to the build's
+  configured prefix and puts that prefix's `lib/python3XY.zip` first on
+  `sys.path`. CPython 3.13.15 and 3.14.7 removed the landmark check.
+  ([gh-151544, CVE-2026-12003][gh-151544], [3.13 diff][diff-313],
+  [3.14 diff][diff-314])
 - No entry named `lib` or `lib64`, in any case, may sit directly in the
-  runtime's `lib/` or `lib64/`. CPython 3.14.0 starts its prefix search in
-  libpython's own directory, `lib/`, so `lib/lib/python314.zip` or
-  `lib/lib/python3.14/os.py` moves `sys.prefix` to `lib/`. The 3.13.9
-  getpath code holds the same branch, but on the 3.13.9 macOS build a
-  `lib/lib` plant leaves `sys.prefix` alone.
+  runtime's `lib/` or `lib64/`. On the CPython 3.14.0 macOS build used for
+  the #2370 checks, `lib/lib/python314.zip` or `lib/lib/python3.14/os.py`
+  moves `sys.prefix` to `lib/`. On the CPython 3.13.9 macOS build used for
+  those checks, a `lib/lib` plant leaves `sys.prefix` alone.
+
+CPython's `Modules/getpath.py` and `Modules/getpath.c` have identical blob
+IDs in 3.13.9 and 3.13.13, and in 3.14.0 and 3.14.4. For
+python-build-standalone, the getpath patch determines where a build looks
+for the marker. It changes `dirname(library)` to `dirname(dirname(library))`
+in the macOS directory selection and the library-relative prefix search.
+macOS builds incorporating the 3.14 patch
+(`patch-python-getpath-3.14.patch`, merged 2025-12-05 in
+[python-build-standalone #896][pbs-896]) or its 3.11–3.13 extension
+([#924][pbs-924], merged 2025-12-16, which adds
+`patch-python-getpath-backport-3.1x.patch` and applies the same patch,
+renamed `patch-python-getpath-library.patch`, to 3.11 and later) search for
+`Modules/Setup.local` in the runtime root while the check is present.
+The backport also brings the code that fills `library` to 3.11–3.13.
+
+Older 3.13 macOS builds look for the marker in `bin/`. An unpatched 3.14.0
+macOS build starts its library-relative prefix search in `lib/` because
+upstream `getpath.c` fills `library` via `dladdr`. It can read the marker
+in `lib/` when it finds a nested library there. The CPython 3.13.9 and
+3.14.0 macOS builds used for the #2370 checks read the marker in `bin/`.
+CPython 3.13.15 and 3.14.7 removed the landmark check itself.
+([`getpath.c` in CPython 3.14.0][getpath-c], [gh-151544][gh-151544])
+
+[pbs-896]: https://github.com/astral-sh/python-build-standalone/pull/896
+[pbs-924]: https://github.com/astral-sh/python-build-standalone/pull/924
+[getpath-c]: https://github.com/python/cpython/blob/v3.14.0/Modules/getpath.c
+[gh-151544]: https://github.com/python/cpython/issues/151544
+[diff-313]: https://github.com/python/cpython/compare/v3.13.14...v3.13.15
+[diff-314]: https://github.com/python/cpython/compare/v3.14.6...v3.14.7
 
 `scripts/provision_verification_supervisor.py` purges these forms, in any
 case, from the runtime it builds, and refuses an interpreter that sits at the
@@ -142,7 +169,8 @@ when the bootstrap imports the module. Planting one needs write access to the
 root-owned runtime or to the source prefix the provisioner copied it from,
 which already allows any other change. A pinned digest of the whole runtime
 tree, names and bytes, checked before exec would close all five; the
-supervisor does not check one yet.
+supervisor does not check one yet
+([#2378](https://github.com/TheAxiomFoundation/axiom-encode/issues/2378)).
 
 ## Protected trust roots
 
@@ -250,15 +278,26 @@ in ordered chunks, so the reviewer still sees the whole content:
   entry: a top-level key, one rule, one test case. The positions come from the
   YAML parser. The source excerpt is cut after a blank line, and a paragraph
   larger than one chunk is cut after a line break. A cut is never inside a
-  line, a rule or a test case.
+  line, a rule, a recorded reading or a test case.
+- When those cuts give no plan, the module may also be cut at the start of an
+  item of `module.interpretations`. Each item is one recorded reading of the
+  law. A module with an alias, a merge key or the same key written twice gets no
+  such cut. Two spellings of one key, such as `1` and `0x1`, are not caught here:
+  the calls are made, and the record is then `unavailable`.
+  When a module is cut this way, each call says which readings it shows, by
+  number, and that the outline does not list them. A module that has a plan
+  without these cuts keeps its chunks, calls and prompts.
 - A chunk has at most 24,000 characters. One call shows one module chunk, at
   most one source chunk and at most one companion chunk, each between two
   marker lines that carry the SHA-256 of that chunk. The calls together show
   every module chunk beside every source chunk, and every companion chunk
   once.
 - A module with several chunks also gets an outline in every call: one line
-  for each import, unit, input and rule of the whole module (name, kind,
-  entity, dtype, period). The outline comes from the candidate, so it stands
+  for each import, unit, input entry and rule of the whole module (name, kind,
+  entity, dtype, period). RuleSpec needs no entry for a fact that the caller
+  supplies, such as `household_size`, so the outline can lack a name that a test
+  sets. Each call is told that this alone is not a defect, and that such a name
+  can still be a mistake. The outline comes from the candidate, so it stands
   in a marked data block of its own. A name or attribute that is not a plain
   identifier is shown as `[not-an-identifier sha256=...]`, never as text. A
   module whose root names one key twice gets no outline and no chunk plan. The
@@ -275,23 +314,25 @@ in ordered chunks, so the reviewer still sees the whole content:
   calls.
 
 The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
-calls for one unit. Above a cap, with one rule, test case or source line
-larger than a chunk, with a file the YAML parser cannot read, or with a prompt
-above 120,000 bytes, the reviewer makes the one call on the start of each
-file, as before. The record is then `partial` (`review_saw_truncated_file`, or
-`review_saw_truncated_source` when only the source excerpt was cut), and the
-flag refuses it.
+calls for one unit. Above a cap, with one rule, recorded reading, test case or
+source line larger than a chunk, with a file the YAML parser cannot read, or
+with a prompt above 120,000 bytes, the reviewer makes the one call on the start
+of each file, as before. A pass then makes the record `partial` at best
+(`review_saw_truncated_file`, or `review_saw_truncated_source` when only the
+source excerpt was cut). Any other verdict makes it `failed` or `unavailable`,
+as in every review. The flag refuses all three.
 
-Of the 65 replay-benchmark candidates in this repository, 62 get a full chunk
-plan under these caps (4 in the one unchanged call, 35 in one chunked call),
-with a median of 1 call, a mean of 2.4 and a maximum of 11. The other 3 have a
-companion test file above 180,000 characters. A full plan is not yet a record
-that can pass: with a reviewer that passes every call, 58 of the 65 get a
-`passed` record. One of the 3 above the caps is `partial`. Six are
-`unavailable` because a file has no canonical content digest (see below): five
-have a companion test file with anchors and aliases or merge keys (two of them
-are also above the caps), and one has a module with a merge key. That digest
-limit is the next one to lift (#2252).
+These counts are from November 2026, when this repository had 65
+replay-benchmark candidates. It has gained more since, and the counts were not
+taken again. Then 62 got a full chunk plan under these caps (4 in the one
+unchanged call, 35 in one chunked call), with a median of 1 call, a mean of 2.4
+and a maximum of 11. The other 3 had a companion test file above 180,000
+characters. A full plan is not yet a record that can pass: with a reviewer that
+passes every call, 58 of the 65 got a `passed` record. One of the 3 above the
+caps was `partial`. Six were `unavailable` because a file had no canonical
+content digest (see below): five had a companion test file with anchors and
+aliases or merge keys (two of them were also above the caps), and one had a
+module with a merge key. That digest limit is the next one to lift (#2252).
 
 Chunked review is on for every generalist review, also without the flag: a
 large candidate in an `encode` run costs up to 12 reviewer calls of up to 300
@@ -312,10 +353,13 @@ binds the reviewed file to the applied file, as described below.
 
 Limits of a chunked review, to weigh before a lane requires it. A call judges
 what it shows, so a defect that needs two parts at once can pass every call:
-a test case against a rule body in another chunk, or, when the source excerpt
-itself is split, a rule that no part of the source supports. The measured
-effect of chunking on review verdicts is unknown: no model call was made to
-build or test this.
+a test case against a rule body in another chunk, a rule against its recorded
+reading in another chunk, or, when the source excerpt itself is split, a rule
+that no part of the source supports. The second case is common in a module cut
+between readings: the readings can fill the first chunks and the rules the later
+ones, so that no call shows a rule beside its reading. The measured effect of
+chunking on review verdicts is unknown: no model call was made to build or test
+this.
 
 A verdict is exactly one JSON object that is the whole reviewer reply. Two
 shapes are read: the object alone, or one code fence (plain or marked `json`,
@@ -493,7 +537,9 @@ when the body of the candidate pull request holds, for every unit, one review
 record (`axiom-encode/candidate-review-record/v1`) with the status `passed`
 whose citation, module path and SHA-256 of the module and of the companion
 equal the bytes that the command signs. The workflow reads the body once, in a
-step without a token, and gives the supervised command the document it wrote.
+step that holds only the job's read-only workflow token (before provisioning;
+`docs/reviewed-pr-promotion.md`, "Which reads send a credential"), and gives
+the supervised command the document it wrote.
 The record comes from `axiom-encode review-record create` on the machine that
 encoded the candidate. It is not signed: the gate proves that a hash-bound
 review record was published for exactly the signed bytes, not that a model
@@ -859,12 +905,19 @@ token from being copied out by accident, not a deliberate leak. A child that
 encodes a token (for example as base64) or prints it in pieces gets it past
 the redaction, so treat Codex output as sensitive wherever it is kept.
 
-Generation runs Codex in a temporary home whose `auth.json` symlinks or copies
-the encoder's own. A token refresh that writes through the symlink updates the
-encoder's file. A refresh that replaces the file, or any refresh of a copy,
-stays in the temporary home and is discarded with it, so the encoder's file
-keeps the older token, which the provider may already have rotated out. Under
-the supervisor, the encoder's file is the `auth.json` in the supervisor's
+Generation runs Codex in a temporary home whose `auth.json` and `auth.lock` are
+symlinks to the encoder's own. The login is never copied: if either file cannot
+be linked, or the lock cannot be opened or created for writing, the run stops
+before Codex starts, with an error that names the source home. A login with no
+refresh token, such as a saved API key, is never refreshed, so a run on one
+goes ahead without a lock it cannot use. A token refresh that writes through
+the symlink updates the encoder's file. A refresh that replaces the symlink
+itself stays in the temporary home and is discarded with it, so the encoder's
+file keeps the older token, which the provider may already have rotated out.
+Codex 0.177.3 takes `auth.lock` while it saves a login, so the link makes
+generation wait for any other Codex process that is saving to the same home.
+Codex creates the lock in the source home, through the link, if it is not there
+yet. Under the supervisor, the encoder's files are those in the supervisor's
 scratch home. The reviewer runs in that home directly.
 
 After a launch, the supervisor validates the scratch `auth.json` once it has
@@ -1128,7 +1181,39 @@ fails closed at startup.
 
 Before rotating the root, the owner freezes protected main for each affected
 repository, records its exact commit SHA, and builds and reviews an inventory of
-the historical attestations that remain in use. Provision that inventory with
+the historical attestations that remain in use. Run the commands separately
+from the encoder checkout with the base64 Ed25519 public key, repeating
+`--repo CHECKOUT FULL_SHA` for each complete checkout with an up-to-date
+`origin/HEAD`.
+
+The builder reports earlier HMAC manifests (`axiom-encode-apply-v1`) as unlisted
+because no Ed25519 key can verify them, and the historical signature readers
+also reject HMAC. When there are exclusions, the first command writes the
+review file and exits with an error. Run the second command only after
+reviewing and accepting every omission.
+
+```bash
+python scripts/build_retired_apply_inventory.py \
+  --repo "$RULESPEC_CHECKOUT" "$CUTOFF_SHA" \
+  --retired-apply-root "$RETIRED_APPLY_PUBLIC_ROOT" \
+  --write-unlisted unlisted.tsv \
+  --output "$OWNER_FROZEN_APPLY_INVENTORY"
+
+# After reviewing unlisted.tsv
+python scripts/build_retired_apply_inventory.py \
+  --repo "$RULESPEC_CHECKOUT" "$CUTOFF_SHA" \
+  --retired-apply-root "$RETIRED_APPLY_PUBLIC_ROOT" \
+  --allow-unlisted-file unlisted.tsv \
+  --output "$OWNER_FROZEN_APPLY_INVENTORY"
+```
+
+Each file entry must match an unlisted `REPOSITORY:PATH` exactly. The builder
+ignores blank lines, `#` comments and everything from the first tab onward.
+You can repeat `--allow-unlisted-file` and combine it with individual
+`--allow-unlisted REPOSITORY:PATH` flags. A stale entry or an unaccepted
+exclusion prevents the build.
+Check the counts and SHA-256 before copying the inventory into protected storage.
+Provision that inventory with
 the retired **public** roots into the protected runner trust file:
 
 ```bash

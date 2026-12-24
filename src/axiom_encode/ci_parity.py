@@ -55,6 +55,7 @@ from axiom_encode.corpus_materialize import (
     remote_fetch_is_disabled,
 )
 from axiom_encode.corpus_resolver import MAX_RELEASE_OBJECT_BYTES
+from axiom_encode.supabase_keys import protect_project_key, supabase_headers
 from axiom_encode.toolchain import (
     RuleSpecToolchain,
     load_rulespec_local_corpus_release,
@@ -3451,15 +3452,10 @@ def acquire_workflow_release_object(
             f"{registry}/rest/v1/release_objects?select=release_object"
             f"&release_name=eq.{release}&content_sha256=eq.{content_sha256}&limit=2"
         )
-        raw = _acquire(
-            fetch,
-            url,
-            {
-                "apikey": anon_key,
-                "Authorization": f"Bearer {anon_key}",
-                "Accept-Profile": "corpus",
-            },
-        )
+        with protect_project_key(anon_key):
+            raw = _acquire(
+                fetch, url, {**supabase_headers(anon_key), "Accept-Profile": "corpus"}
+            )
         acquisition = "registry"
         source = f"registry {registry}"
     else:

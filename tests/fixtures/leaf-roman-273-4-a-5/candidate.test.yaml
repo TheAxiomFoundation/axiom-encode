@@ -1,0 +1,168 @@
+- name: certified_trafficked_alien
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.is_alien_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.certified_by_hhs: true
+  output:
+    us:regulations/7-cfr/273/4/a/5#certified_trafficked_alien_refugee_treatment: holds
+- name: certification_without_trafficked_alien_status
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.is_alien_subject_to_severe_trafficking: false
+    us:regulations/7-cfr/273/4/a/5#input.certified_by_hhs: true
+  output:
+    us:regulations/7-cfr/273/4/a/5#certified_trafficked_alien_refugee_treatment: not_holds
+- name: trafficked_alien_without_certification
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.is_alien_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.certified_by_hhs: false
+  output:
+    us:regulations/7-cfr/273/4/a/5#certified_trafficked_alien_refugee_treatment: not_holds
+- name: trafficked_alien_under_eighteen
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.is_alien_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.is_under_age_eighteen: true
+  output:
+    us:regulations/7-cfr/273/4/a/5#minor_trafficked_alien_refugee_treatment: holds
+- name: minor_without_trafficked_alien_status
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.is_alien_subject_to_severe_trafficking: false
+    us:regulations/7-cfr/273/4/a/5#input.is_under_age_eighteen: true
+  output:
+    us:regulations/7-cfr/273/4/a/5#minor_trafficked_alien_refugee_treatment: not_holds
+- name: trafficked_alien_at_eighteen
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.is_alien_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.is_under_age_eighteen: false
+  output:
+    us:regulations/7-cfr/273/4/a/5#minor_trafficked_alien_refugee_treatment: not_holds
+- name: younger_victim_spouse
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: holds
+- name: younger_relative_without_severe_trafficking
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: false
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: not_holds
+- name: younger_relative_path_at_victim_age_twenty_one
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: false
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: not_holds
+- name: younger_relative_without_derivative_visa
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: false
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: not_holds
+- name: younger_victim_unlisted_relative
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: cousin
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: not_holds
+- name: younger_victim_child
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: child
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: holds
+- name: younger_victim_parent
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: parent
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: holds
+- name: younger_victim_unmarried_minor_sibling
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_under_age_twenty_one: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: unmarried_minor_sibling
+  output:
+    us:regulations/7-cfr/273/4/a/5#younger_victim_relative_refugee_treatment: holds
+- name: adult_victim_spouse
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_age_twenty_one_or_older: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#adult_victim_relative_refugee_treatment: holds
+- name: adult_relative_without_severe_trafficking
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: false
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_age_twenty_one_or_older: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#adult_victim_relative_refugee_treatment: not_holds
+- name: adult_relative_path_below_victim_age_twenty_one
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_age_twenty_one_or_older: false
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#adult_victim_relative_refugee_treatment: not_holds
+- name: adult_relative_without_derivative_visa
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_age_twenty_one_or_older: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: false
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: spouse
+  output:
+    us:regulations/7-cfr/273/4/a/5#adult_victim_relative_refugee_treatment: not_holds
+- name: adult_victim_parent
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_age_twenty_one_or_older: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: parent
+  output:
+    us:regulations/7-cfr/273/4/a/5#adult_victim_relative_refugee_treatment: not_holds
+- name: adult_victim_child
+  period: 2026-04
+  input:
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_subject_to_severe_trafficking: true
+    us:regulations/7-cfr/273/4/a/5#input.related_victim_is_age_twenty_one_or_older: true
+    us:regulations/7-cfr/273/4/a/5#input.received_derivative_t_visa: true
+    us:regulations/7-cfr/273/4/a/5#input.relationship_to_same_victim: child
+  output:
+    us:regulations/7-cfr/273/4/a/5#adult_victim_relative_refugee_treatment: holds

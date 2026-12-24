@@ -51,12 +51,13 @@ REVIEW_DESCRIPTION_PREFIX: Final = "records-sha256:"
 # The oldest encoder version whose review is accepted. Raise it in a reviewed
 # change whenever the reviewer (prompt, source text given to it, verdict
 # rule) changes in a way that makes earlier reviews unequal to present ones.
-REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2435"
+REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2436"
 
 # The most units of one automatic promotion. Not above the limit of one
 # signing run (``reviewed_pr_admission.MAX_PROMOTION_UNITS``); a test pins
-# that relation.
-MAX_AUTO_UNITS: Final[int] = 6
+# that relation. One below that limit, to keep room in the anonymous request
+# budget of the run (docs/reviewed-pr-promotion.md) for the status pages.
+MAX_AUTO_UNITS: Final[int] = 5
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -148,6 +149,7 @@ class Facts:
     # Entries in the RuleSpec merge queue.
     merge_queue_entries: object
     # Signing runs already started for ``head_sha`` by the automatic lane.
+    # A signing run that decides again counts the other runs, never itself.
     prior_dispatches: object
 
 
@@ -178,6 +180,20 @@ def _is_sha1(value: object) -> bool:
 
 def _is_sha256(value: object) -> bool:
     return _text(value) and _SHA256.fullmatch(value) is not None
+
+
+def _sequence(value: object) -> tuple | None:
+    """A copy of an exact ``list`` or ``tuple``, or ``None``.
+
+    Compared by identity: ``type(x) in (list, tuple)`` uses ``==`` on the
+    type, which a metaclass can answer as it likes. The copy is taken once,
+    and every rule reads only the copy, so a collection cannot show one set
+    of entries to a check and another to the use.
+    """
+
+    if type(value) is list or type(value) is tuple:
+        return tuple(value)
+    return None
 
 
 def _count(value: object) -> int | None:
@@ -227,7 +243,7 @@ def _plain_record(record: object) -> dict | None:
 
     The gate judges and digests this copy and nothing else, so an object that
     answers comparisons or iteration as it likes has no effect, and a value
-    that is not JSON refuses. Every exception of a hostile object refuses.
+    that is not JSON refuses. Every ``Exception`` of a hostile object refuses.
     """
 
     try:
@@ -288,14 +304,14 @@ def _main_reasons(facts: Facts) -> list[str]:
 
 
 def _units(facts: Facts) -> tuple[Unit, ...] | None:
-    units = facts.units
-    if type(units) not in (list, tuple):
+    units = _sequence(facts.units)
+    if units is None:
         return None
     if not 1 <= len(units) <= MAX_AUTO_UNITS:
         return None
     if not all(type(unit) is Unit for unit in units):
         return None
-    return tuple(units)
+    return units
 
 
 def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
@@ -314,9 +330,9 @@ def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
     # ignores case.
     if len({path.lower() for path in expected}) != 2 * len(units):
         return ["two units name the same file"]
-    files = facts.changed_files
+    files = _sequence(facts.changed_files)
     unread = ["the list of changed files was not completely read"]
-    if facts.changed_files_complete is not True or type(files) not in (list, tuple):
+    if facts.changed_files_complete is not True or files is None:
         return unread
     if not all(
         type(entry) is ChangedFile and _text(entry.path) and _text(entry.status)
@@ -352,6 +368,15 @@ def _unit_reasons(
     country = str(facts.repository)[-2:]
     reasons: list[str] = []
     admitted: list[tuple[str, dict]] = []
+    # The signing selector takes one unit per citation; two units of one
+    # citation (also by letter case) are refused before it is asked.
+    citations = [
+        str(unit.citation).lower()
+        for unit in units
+        if _is_citation(unit.citation, country)
+    ]
+    if len(set(citations)) != len(citations):
+        reasons.append("two units name the same citation")
     for unit in units:
         name = str(unit.module_path)
         rules = _count(unit.rule_count)
@@ -396,6 +421,29 @@ def _unit_reasons(
     return reasons, admitted
 
 
+def _readable_status(status: object) -> bool:
+    """A status whose every field has its type: text, and an identity that
+    is either complete (``int`` id, text login and type) or absent (all
+    ``None``, a deleted account). Anything else is not read, and a list
+    that holds it is not completely read: a malformed earlier status must
+    not be skipped as if it were another account's."""
+
+    if type(status) is not CommitStatus:
+        return False
+    if not (_text(status.context) and _text(status.state)):
+        return False
+    if status.description is not None and not _text(status.description):
+        return False
+    identity = (status.creator_id, status.creator_login, status.creator_type)
+    if all(part is None for part in identity):
+        return True
+    return (
+        type(status.creator_id) is int
+        and _text(status.creator_login)
+        and _text(status.creator_type)
+    )
+
+
 def _enrolled_publisher(status: CommitStatus) -> bool:
     identity = status.creator_id
     if type(identity) is not int:
@@ -413,11 +461,11 @@ def _enrolled_publisher(status: CommitStatus) -> bool:
 def _review_status_reasons(
     facts: Facts, records: Sequence[tuple[str, dict]] | None
 ) -> list[str]:
-    statuses = facts.statuses
+    statuses = _sequence(facts.statuses)
     unread = ["the commit statuses of the candidate head were not completely read"]
-    if facts.statuses_complete is not True or type(statuses) not in (list, tuple):
+    if facts.statuses_complete is not True or statuses is None:
         return unread
-    if not all(type(status) is CommitStatus for status in statuses):
+    if not all(_readable_status(status) for status in statuses):
         return unread
     # Statuses of the review context by an account that is not enrolled carry
     # no weight in either direction: every account with write access can

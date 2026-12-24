@@ -4,7 +4,8 @@ Run on the review machine, after ``axiom-encode review-record create`` wrote
 one record file for each unit and the candidate pull request body shows the
 rendered records. NOBODY IS ENROLLED: until an account is in
 ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS`` this script refuses before
-it writes anything.
+it reads the candidate or posts anything. It still enters the reviews it was
+given in the ledger first: a review that was made counts.
 
 It creates exactly one status on the exact head commit (context
 ``axiom/candidate-review``): ``success`` when every record passed, otherwise
@@ -97,67 +98,15 @@ def publish(
     from axiom_encode import candidate_review_record as crr
     from axiom_encode import candidate_review_status as crs
 
-    if _REPOSITORY.fullmatch(repository) is None:
-        raise crs.PublishRefused("the repository is not a RuleSpec repository")
-    if _SHA.fullmatch(head) is None:
-        raise crs.PublishRefused("the head is not a full commit SHA")
-    user = api("/user")
-    if type(user) is not dict:
-        raise crs.PublishRefused("the logged-in account could not be read")
-    publisher = crs.Publisher(user.get("id"), user.get("login"), user.get("type"))
-    # Checked first, and again inside the plan: with nobody enrolled the
-    # script stops here, before it reads the candidate.
-    if not crs._enrolled(publisher):
-        raise crs.PublishRefused(
-            "the logged-in account is not an enrolled review publisher"
-        )
-    pull = api(f"/repos/{repository}/pulls/{pull_request}")
-    if type(pull) is not dict or pull.get("number") != pull_request:
-        raise crs.PublishRefused("the candidate pull request could not be read")
-    pull_head = pull.get("head")
-    if type(pull_head) is not dict or pull_head.get("sha") != head:
-        raise crs.PublishRefused("the candidate pull request head is not this head")
-    # A candidate that the gate always refuses gets no review status and
-    # spends no ledger entry: closed, or with a head or base in a fork.
-    names = []
-    for side in (pull_head, pull.get("base")):
-        repo_object = side.get("repo") if type(side) is dict else None
-        names.append(
-            repo_object.get("full_name") if type(repo_object) is dict else None
-        )
-    if pull.get("state") != "open" or names != [repository, repository]:
-        raise crs.PublishRefused(
-            "the candidate pull request is not open with its head and base in "
-            "this repository"
-        )
-    body = pull.get("body")
-    try:
-        body_records = crr.extract_records("" if body is None else body)
-        records = [
-            crr.load_record_file_text(path.read_text(encoding="utf-8"))
-            for path in record_files
-        ]
-    except crr.ReviewRecordError as exc:
-        raise crs.PublishRefused(str(exc)) from exc
-    units = []
-    for record in records:
-        path = record.get("rulespec_path")
-        citation = record.get("citation")
-        if type(path) is not str or type(citation) is not str:
-            raise crs.PublishRefused("a record names no module path or citation")
-        if not path.endswith(".yaml") or path.endswith(".test.yaml"):
-            raise crs.PublishRefused("a record names a path that is not a module")
-        companion = path[: -len(".yaml")] + ".test.yaml"
-        units.append(
-            crs.CommittedUnit(
-                citation=citation,
-                module_path=path,
-                module_sha256=hashlib.sha256(_committed(repo, head, path)).hexdigest(),
-                companion_sha256=hashlib.sha256(
-                    _committed(repo, head, companion)
-                ).hexdigest(),
-            )
-        )
+    # Every record file that loads is counted below, also when another one
+    # does not load: one unreadable file must not leave the others uncounted.
+    records = []
+    unreadable: list[str] = []
+    for path in record_files:
+        try:
+            records.append(crr.load_record_file_text(path.read_text(encoding="utf-8")))
+        except (crr.ReviewRecordError, OSError, UnicodeDecodeError) as exc:
+            unreadable.append(f"{path.name}: {exc}")
     # A symlink and its target must share one lock and one file.
     ledger_path = ledger_path.resolve()
     # One publisher at a time, from the existence check and the read of the
@@ -180,26 +129,127 @@ def publish(
             if new_ledger
             else crs.load_ledger(ledger_path.read_text(encoding="utf-8"))
         )
-        statuses, complete = crs.read_statuses(api, repository, head)
-        plan = crs.plan_publication(
-            publisher=publisher,
-            units=units,
+        # Every review that was made counts, before any network read: the
+        # body may already show it, and a refusal below (a malformed
+        # repository or head, an account or a candidate that cannot be read, a new head, a closed candidate, a
+        # list that was not read) must not leave it uncounted. A run that
+        # stops before this point is repeated with the same record files.
+        counted = crs.count_reviews(ledger, records)
+        if new_ledger or counted != ledger:
+            _write_ledger(ledger_path, counted)
+        if unreadable:
+            raise crs.PublishRefused(
+                "a record file could not be read: " + "; ".join(unreadable)
+            )
+        if _REPOSITORY.fullmatch(repository) is None:
+            raise crs.PublishRefused("the repository is not a RuleSpec repository")
+        if _SHA.fullmatch(head) is None:
+            raise crs.PublishRefused("the head is not a full commit SHA")
+        user = api("/user")
+        if type(user) is not dict:
+            raise crs.PublishRefused("the logged-in account could not be read")
+        publisher = crs.Publisher(user.get("id"), user.get("login"), user.get("type"))
+        # Checked here, and again inside the plan: with nobody enrolled the
+        # script stops here, before it reads the candidate.
+        if not crs._enrolled(publisher):
+            raise crs.PublishRefused(
+                "the logged-in account is not an enrolled review publisher"
+            )
+        payload = _plan_and_post(
+            repository=repository,
+            pull_request=pull_request,
+            head=head,
+            repo=repo,
             records=records,
-            body_records=body_records,
-            statuses=statuses,
-            statuses_complete=complete,
-            ledger=ledger,
+            ledger=counted,
+            ledger_path=ledger_path,
+            publisher=publisher,
+            api=api,
         )
-        # The ledger first: a status that was created but not recorded could
-        # be followed by a second review of the same bytes on another head.
-        # If the request then fails, the same record is published again by
-        # the next run.
+    return payload
+
+
+def _plan_and_post(
+    *,
+    repository: str,
+    pull_request: int,
+    head: str,
+    repo: Path,
+    records: list[dict],
+    ledger: dict,
+    ledger_path: Path,
+    publisher: object,
+    api: Api,
+) -> dict:
+    """Read the candidate, plan, record and post. Called under the lock."""
+
+    from axiom_encode import candidate_review_record as crr
+    from axiom_encode import candidate_review_status as crs
+
+    pull = api(f"/repos/{repository}/pulls/{pull_request}")
+    if type(pull) is not dict or pull.get("number") != pull_request:
+        raise crs.PublishRefused("the candidate pull request could not be read")
+    pull_head = pull.get("head")
+    if type(pull_head) is not dict or pull_head.get("sha") != head:
+        raise crs.PublishRefused("the candidate pull request head is not this head")
+    # A candidate that the gate always refuses gets no review status: closed,
+    # or with a head or base in a fork. Its reviews are already counted.
+    names = []
+    for side in (pull_head, pull.get("base")):
+        repo_object = side.get("repo") if type(side) is dict else None
+        names.append(
+            repo_object.get("full_name") if type(repo_object) is dict else None
+        )
+    if pull.get("state") != "open" or names != [repository, repository]:
+        raise crs.PublishRefused(
+            "the candidate pull request is not open with its head and base in "
+            "this repository"
+        )
+    body = pull.get("body")
+    try:
+        body_records = crr.extract_records("" if body is None else body)
+    except crr.ReviewRecordError as exc:
+        raise crs.PublishRefused(str(exc)) from exc
+    units = []
+    for record in records:
+        path = record.get("rulespec_path")
+        citation = record.get("citation")
+        if type(path) is not str or type(citation) is not str:
+            raise crs.PublishRefused("a record names no module path or citation")
+        if not path.endswith(".yaml") or path.endswith(".test.yaml"):
+            raise crs.PublishRefused("a record names a path that is not a module")
+        companion = path[: -len(".yaml")] + ".test.yaml"
+        units.append(
+            crs.CommittedUnit(
+                citation=citation,
+                module_path=path,
+                module_sha256=hashlib.sha256(_committed(repo, head, path)).hexdigest(),
+                companion_sha256=hashlib.sha256(
+                    _committed(repo, head, companion)
+                ).hexdigest(),
+            )
+        )
+    statuses, complete = crs.read_statuses(api, repository, head)
+    plan = crs.plan_publication(
+        publisher=publisher,  # type: ignore[arg-type]
+        units=units,
+        records=records,
+        body_records=body_records,
+        statuses=statuses,
+        statuses_complete=complete,
+        ledger=ledger,
+    )
+    # The ledger first: a status that was created but not recorded could
+    # be followed by a second review of the same bytes on another head.
+    # If the request then fails, the same record is published again by
+    # the next run.
+    if plan.ledger != ledger:
         _write_ledger(ledger_path, plan.ledger)
-        api(
-            f"/repos/{repository}/statuses/{head}",
-            method="POST",
-            fields=plan.payload,
-        )
+    api(
+        f"/repos/{repository}/statuses/{head}",
+        method="POST",
+        fields=plan.payload,
+    )
     return plan.payload
 
 

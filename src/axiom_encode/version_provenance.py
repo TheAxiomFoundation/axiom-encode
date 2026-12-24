@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -643,11 +644,14 @@ def _changelog_entry(repo: Path, ref: str, bump_commit: str | None) -> str:
     return "\n".join(lines)
 
 
-def bump(repo: Path, ref: str = "HEAD") -> str:
+def bump(repo: Path, ref: str = "HEAD", *, files: Path | None = None) -> str:
     """Write the next version into the version files and a changelog header.
 
     Changes the working tree only; the caller commits it. Returns the version.
+    ``files`` is the directory that holds the four files (default: ``repo``);
+    ``bump_pull_request_refusal`` points it at a copy to regenerate a bump.
     """
+    tree = repo if files is None else files
     current = versions_at(repo, ref)["pyproject"]
     if not current:
         raise ValueError(f"pyproject.toml declares no version at {ref}")
@@ -655,14 +659,188 @@ def bump(repo: Path, ref: str = "HEAD") -> str:
     # so a merge that lowered the version never makes us reissue a used number.
     highest = _highest([current, *(v for _, v in first_parent_versions(repo, ref))])
     version = next_version(highest or current)
-    _replace_once(repo / "pyproject.toml", _PYPROJECT_VERSION, version)
-    _replace_once(repo / "src/axiom_encode/__init__.py", _PACKAGE_VERSION, version)
-    _replace_once(repo / "uv.lock", _LOCK_VERSION, version)
+    _replace_once(tree / "pyproject.toml", _PYPROJECT_VERSION, version)
+    _replace_once(tree / "src/axiom_encode/__init__.py", _PACKAGE_VERSION, version)
+    _replace_once(tree / "uv.lock", _LOCK_VERSION, version)
     entry = _changelog_entry(repo, ref, latest_version_commit(repo, ref))
-    changelog = repo / CHANGELOG
+    changelog = tree / CHANGELOG
     previous = changelog.read_text() if changelog.exists() else ""
     changelog.write_text(f"## {version}\n\n{entry}\n\n{previous}")
     return version
+
+
+# The files a bump pull request changes: exactly what the bump workflow commits.
+BUMP_FILES = (*VERSION_FILES, CHANGELOG)
+_VERSION_PATTERNS = {
+    "pyproject.toml": _PYPROJECT_VERSION,
+    "src/axiom_encode/__init__.py": _PACKAGE_VERSION,
+    "uv.lock": _LOCK_VERSION,
+}
+_REGULAR_FILE = "100644"
+
+
+def _raw_diff(
+    repo: Path, old: str, new: str
+) -> list[tuple[str, str, str, str, str, str]]:
+    """``(old mode, new mode, old blob, new blob, status, path)`` per changed
+    path: every path, no rename pairing, no hidden submodule."""
+    out = _git(
+        repo,
+        "diff",
+        "--raw",
+        "-z",
+        "--no-abbrev",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "--no-relative",
+        "--no-ext-diff",
+        "--no-textconv",
+        old,
+        new,
+    )
+    fields = out.split("\0")
+    entries = []
+    for index in range(0, len(fields) - 1, 2):
+        meta, path = fields[index], fields[index + 1]
+        parts = meta.lstrip(":").split()
+        if len(parts) != 5:
+            raise ValueError(f"unreadable diff entry {meta!r}")
+        entries.append((*parts, path))
+    return entries
+
+
+def _blob_bytes(repo: Path, oid: str) -> bytes:
+    return subprocess.run(
+        [_git_binary(), "-C", str(repo), "cat-file", "blob", oid],
+        capture_output=True,
+        check=True,
+        env=_git_environment(),
+    ).stdout
+
+
+def _parents(repo: Path, commit: str) -> list[str]:
+    return _git(repo, "rev-list", "--parents", "-n", "1", commit).split()[1:]
+
+
+def bump_pull_request_refusal(repo: Path, ref: str = "HEAD") -> str | None:
+    """Why the pull request merge commit ``ref`` is not exactly a version bump,
+    or None when it is.
+
+    CI takes a short path for a bump pull request (no second full suite before
+    the merge queue, which runs the full suite on the tree that lands) only when
+    this returns None. Every condition is read from the commits, never from the
+    author, branch or title:
+
+    1. ``ref`` merges the pull request head (second parent) into its base (first
+       parent), and the head is one commit on top of P, an ancestor of the base.
+    2. P to head changes exactly ``BUMP_FILES``, each a regular file before and
+       after (mode 100644, status M): no other path, no new, deleted, moved,
+       executable or symlinked file, no submodule.
+    3. The base to ``ref`` changes exactly the same files to the same blobs, so
+       the tree under test is the base plus the bump and nothing else; for that,
+       the base still has P's ``BUMP_FILES``.
+    4. In each version file the head differs from P only in the version value
+       itself; in ``uv.lock`` only the version of the ``axiom-encode`` package
+       entry, so no dependency, hash or source changes.
+    5. ``bump`` run on P's files and history writes the head's four files byte
+       for byte.
+    6. The version files agree at ``ref``, and no encoder change at ``ref`` is
+       left unversioned.
+    """
+    if _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+        return f"{repo} is a shallow clone; the proof needs full history"
+    try:
+        merge = _git(
+            repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
+        ).strip()
+    except subprocess.CalledProcessError:
+        return f"{ref} does not name a commit"
+    parents = _parents(repo, merge)
+    if len(parents) != 2:
+        return f"{ref} is not a two-parent pull request merge commit"
+    base, head = parents
+    head_parents = _parents(repo, head)
+    if len(head_parents) != 1:
+        return "the pull request head is not one commit on a single parent"
+    (start,) = head_parents
+    ancestor = subprocess.run(
+        [_git_binary(), "-C", str(repo), "merge-base", "--is-ancestor", start, base],
+        capture_output=True,
+        env=_git_environment(),
+    )
+    if ancestor.returncode != 0:
+        return "the pull request head's parent is not an ancestor of its base"
+
+    expected = set(BUMP_FILES)
+    head_diff = _raw_diff(repo, start, head)
+    paths = [entry[5] for entry in head_diff]
+    if sorted(paths) != sorted(expected):
+        shown = ", ".join(sorted(set(paths) ^ expected)[:8])
+        return f"the pull request does not change exactly {', '.join(BUMP_FILES)} ({shown})"
+    blobs: dict[str, tuple[str, str]] = {}
+    for old_mode, new_mode, old_blob, new_blob, status, path in head_diff:
+        if (old_mode, new_mode, status) != (_REGULAR_FILE, _REGULAR_FILE, "M"):
+            return (
+                f"{path} is not a modified regular file "
+                f"({old_mode} -> {new_mode}, status {status})"
+            )
+        blobs[path] = (old_blob, new_blob)
+    if any(entry[5] in expected for entry in _raw_diff(repo, start, base)):
+        return "the base changed a bump file after the pull request's parent"
+    merge_diff = sorted(_raw_diff(repo, base, merge), key=lambda entry: entry[5])
+    if merge_diff != sorted(
+        (
+            (_REGULAR_FILE, _REGULAR_FILE, old_blob, new_blob, "M", path)
+            for path, (old_blob, new_blob) in blobs.items()
+        ),
+        key=lambda entry: entry[5],
+    ):
+        return "the merge commit changes the base by more than the bump's files"
+
+    old = {path: _blob_bytes(repo, pair[0]) for path, pair in blobs.items()}
+    new = {path: _blob_bytes(repo, pair[1]) for path, pair in blobs.items()}
+    version = _first(
+        _PYPROJECT_VERSION, new["pyproject.toml"].decode("utf-8", "replace")
+    )
+    if not version:
+        return "pyproject.toml declares no version in the pull request"
+    for path, pattern in _VERSION_PATTERNS.items():
+        try:
+            text = old[path].decode("utf-8")
+        except UnicodeDecodeError:
+            return f"{path} is not UTF-8 at the pull request's parent"
+        match = pattern.search(text)
+        if match is None:
+            return f"{path} declares no encoder version at the pull request's parent"
+        spliced = text[: match.start(1)] + version + text[match.end(1) :]
+        if spliced.encode("utf-8") != new[path]:
+            return f"{path} changes more than the encoder version"
+
+    with tempfile.TemporaryDirectory(prefix="bump-proof-") as scratch:
+        files = Path(scratch)
+        for path, content in old.items():
+            (files / path).parent.mkdir(parents=True, exist_ok=True)
+            (files / path).write_bytes(content)
+        try:
+            regenerated = bump(repo, start, files=files)
+        except ValueError as exc:
+            return f"the bump tool refuses the pull request's parent: {exc}"
+        if regenerated != version:
+            return f"the bump tool assigns {regenerated}, the pull request {version}"
+        for path in BUMP_FILES:
+            if (files / path).read_bytes() != new[path]:
+                return f"{path} is not byte for byte the bump tool's output"
+
+    versions = versions_at(repo, merge)
+    if set(versions.values()) != {version}:
+        return f"the version files disagree at {ref}: {versions}"
+    try:
+        pending = unversioned_changes(repo, merge)
+    except ValueError as exc:
+        return str(exc)
+    if pending:
+        return f"encoder changes at {ref} stay unversioned: {', '.join(pending[:8])}"
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -689,6 +867,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="refuse unless --ref itself is versioned",
     )
+    proof = sub.add_parser(
+        "bump-pull-request",
+        help="report whether the pull request merge commit --ref is exactly a "
+        "version bump (short=true) or not (short=false)",
+    )
+    proof.add_argument("--repo", type=Path, default=Path("."))
+    proof.add_argument("--ref", default="HEAD")
+    proof.add_argument(
+        "--github-output",
+        type=Path,
+        required=True,
+        help="write short=true|false here; every refusal or error writes false",
+    )
     do_bump = sub.add_parser(
         "bump", help="write the next version and a changelog header"
     )
@@ -709,6 +900,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "bump":
         print(bump(args.repo, args.ref))
+        return 0
+    if args.command == "bump-pull-request":
+        # Only a completed proof may write true; a refusal, an exception or a
+        # git failure writes false, and CI then runs the full suite.
+        try:
+            reason = bump_pull_request_refusal(args.repo, args.ref)
+        except Exception as exc:  # any failure is "not proven", never a pass
+            reason = f"the proof failed ({type(exc).__name__}: {exc})"
+        with args.github_output.open("a") as output:
+            output.write(f"short={'false' if reason else 'true'}\n")
+        if reason:
+            # The reason can quote path names from the pull request; repr()
+            # keeps a newline in one from starting a workflow command line.
+            print(
+                f"encoder version provenance: not a bump pull request: {reason!r}; "
+                "the full suite runs",
+                file=sys.stderr,
+            )
+        else:
+            print("encoder version provenance: exactly the bump tool's output")
         return 0
     if args.command == "signing-commit":
         try:

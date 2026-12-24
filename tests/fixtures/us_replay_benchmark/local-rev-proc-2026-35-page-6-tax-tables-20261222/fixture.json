@@ -1,0 +1,39 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-rev-proc-2026-35-page-6-tax-tables-20261222",
+  "citation": "us/guidance/irs/rev-proc-2026-35/page-6",
+  "module_path": "policies/irs/rev-proc-2026-35/page-6.yaml",
+  "policy_prefix": "us",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "c841f45b29c6e70824908c3251d8c4d8fd645c3d",
+  "encoder_tree": "fe571d6e5bdd83cc5e6bb4e5ff2cc1324dce975b",
+  "encoder_version": "0.2.2505",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "capture_entrypoint": "scripts.replay_us_failure_bundles.replay_case (offline Python API)",
+  "candidate_origin": {
+    "encoder_version": "0.2.2492",
+    "recorded_refusal": "local run d2e562bb",
+    "kind": "refused local encode, unsigned",
+    "metadata_change": "source-metadata.json: rulespec_root replaced by <local-run-root>/rulespec-us/us"
+  },
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/rev-proc-2026-35-page-6-tax-tables/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/rev-proc-2026-35-page-6-tax-tables/candidate.test.yaml",
+    "source.txt": "tests/fixtures/rev-proc-2026-35-page-6-tax-tables/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:tests"
+  ],
+  "files": {
+    "candidate.test.yaml": "a436ab7995119a68368cde62babcde4ad62e6f11b24b693123d6d690bab36436",
+    "candidate.yaml": "253c919ae507fd03bca7f39241e7399eae3e67243c550f896755e92d306f9593",
+    "issues.json": "690729a9d46a50376481c203e65a431f490ee4be7520d17a02b639f59b2eb9c0",
+    "source-metadata.json": "aa6a0ee0635088b6042c20f424144ac2d156ad757e18ca9f8df842b02c6874cc",
+    "source.txt": "675281515482cc0f9b9bc5dfed3f25bcd836fe39dd28dfaed9434fd97b652a97"
+  }
+}

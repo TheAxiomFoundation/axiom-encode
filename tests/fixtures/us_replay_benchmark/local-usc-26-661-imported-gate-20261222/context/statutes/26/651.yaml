@@ -1,0 +1,231 @@
+format: rulespec/v1
+module:
+  proof_validation:
+    required: true
+  source_verification:
+    corpus_citation_path: us/statute/26/651
+    source_sha256: 2748dc0b75a179882a131d5323ebbc5b1791fcae95c4fdd02515035cca4ed189
+  summary: 'This section shall not apply in any taxable year in which the trust distributes
+    amounts other than amounts of income described in paragraph (1).
+
+    For this purpose, the computation of distributable net income shall not include
+    items of income which are not included in the gross income of the trust and the
+    deductions allocable thereto.
+
+
+    The deduction holds only for a domestic trust with no section 642(c) amounts and
+    no section 1202 exclusion. The required distribution is income determined under
+    section 643(b) from the governing instrument and applicable local law. Section
+    642(c) identifies the purposes used to classify provisions of the trust instrument.'
+  interpretations:
+  - id: adjusted-income-comparison
+    status: open
+    question: Which computation of distributable net income governs the comparison
+      in subsection (b)?
+    texts:
+    - corpus_citation_path: us/statute/26/651
+      excerpt: exceeds the distributable net income of the trust for the taxable year
+    - corpus_citation_path: us/statute/26/651
+      excerpt: For this purpose, the computation of distributable net income shall
+        not include items of income which are not included in the gross income of
+        the trust and the deductions allocable thereto.
+    reading: Compare required current income against the adjusted, nonnegative deduction
+      limit.
+    alternatives:
+    - id: unadjusted-comparison
+      reading: Compare required current income against distributable net income before
+        applying the subsection (b) adjustments.
+    basis: The phrase “For this purpose” applies the special computation to the limitation
+      in the preceding sentence, including its comparison.
+    affects:
+    - income_required_to_be_distributed_currently_exceeds_distributable_net_income
+    - section_651_distribution_deduction
+  - id: zero-deduction-floor
+    status: open
+    question: How does the allowance operate when required income or the adjusted
+      limit is negative?
+    texts:
+    - corpus_citation_path: us/statute/26/651
+      excerpt: there shall be allowed as a deduction in computing the taxable income
+        of the trust the amount of the income for the taxable year which is required
+        to be distributed currently.
+    - corpus_citation_path: us/statute/26/651
+      excerpt: shall be limited to the amount of the distributable net income
+    reading: A nonpositive required amount or adjusted limit allows zero deduction.
+    alternatives:
+    - id: signed-deduction
+      reading: Carry a negative required amount or adjusted limit through as a signed
+        deduction.
+    basis: The provision allows a deduction for income required to be distributed
+      and caps that allowance. A negative amount supplies no deduction to allow.
+    affects:
+    - current_income_distribution_deduction_limit
+    - section_651_distribution_deduction
+rules:
+- name: current_income_distribution_deduction_limit
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 651(b), second sentence
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: For this purpose, the computation of distributable net income shall
+            not include items of income which are not included in the gross income
+            of the trust and the deductions allocable thereto.
+      - path: versions[0].formula
+        kind: amount
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: the deduction shall be limited to the amount of the distributable
+            net income.
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_for_subpart_b_without_small_business_stock_exclusion
+          output: domestic_noncharitable_distributable_net_income_for_subpart_b_without_small_business_stock_exclusion
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+      - path: versions[0].formula
+        kind: import
+        import:
+          target: us:statutes/26/643/a#net_tax_exempt_interest
+          output: net_tax_exempt_interest
+          hash: sha256:e0f5dd476d5358fe4ee807c27b59deb1f0b34974c7f2e7b643af593928329195
+  versions:
+  - effective_from: '1990-01-01'
+    formula: max(0, domestic_noncharitable_distributable_net_income_for_subpart_b_without_small_business_stock_exclusion
+      - net_tax_exempt_interest)
+- name: income_required_to_be_distributed_currently_exceeds_distributable_net_income
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: 26 USC 651(b), first sentence
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: If the amount of income required to be distributed currently exceeds
+            the distributable net income of the trust for the taxable year, the deduction
+            shall be limited to the amount of the distributable net income.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: income_required_to_be_distributed_currently > current_income_distribution_deduction_limit
+- name: section_651_distribution_deduction
+  kind: derived
+  entity: TaxUnit
+  dtype: Money
+  period: Year
+  unit: USD
+  source: 26 USC 651(a)–(b)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: there shall be allowed as a deduction in computing the taxable
+            income of the trust the amount of the income for the taxable year which
+            is required to be distributed currently.
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: This section shall not apply in any taxable year in which the trust
+            distributes amounts other than amounts of income described in paragraph
+            (1).
+      - path: versions[0].formula
+        kind: formula
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: If the amount of income required to be distributed currently exceeds
+            the distributable net income of the trust for the taxable year, the deduction
+            shall be limited to the amount of the distributable net income.
+  versions:
+  - effective_from: '1990-01-01'
+    formula: "if trust_is_subject_to_subpart_b:\n  if income_required_to_be_distributed_currently_exceeds_distributable_net_income:\n\
+      \    current_income_distribution_deduction_limit\n  else:\n    max(0, income_required_to_be_distributed_currently)\n\
+      else:\n  0"
+- name: trust_is_subject_to_subpart_b
+  kind: derived
+  entity: TaxUnit
+  dtype: Judgment
+  period: Year
+  source: 26 USC 651(a), including (a)(1) and (a)(2)
+  metadata:
+    proof:
+      atoms:
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: In the case of any trust the terms of which—
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: (1) provide that all of its income is required to be distributed
+            currently
+      - path: versions[0].formula
+        kind: condition
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: (2) do not provide that any amounts are to be paid, permanently
+            set aside, or used for the purposes specified in section 642(c) (relating
+            to deduction for charitable, etc., purposes)
+      - path: versions[0].formula
+        kind: exception
+        source:
+          corpus_citation_path: us/statute/26/651
+          excerpt: This section shall not apply in any taxable year in which the trust
+            distributes amounts other than amounts of income described in paragraph
+            (1).
+  versions:
+  - effective_from: '1990-01-01'
+    formula: 'is_estate_or_trust
+
+      and is_trust
+
+      and trust_terms_require_all_income_to_be_distributed_currently
+
+      and not trust_terms_provide_for_amounts_paid_set_aside_or_used_for_section_642_c_purposes
+
+      and not trust_distributes_amounts_other_than_current_income'
+imports:
+- us:statutes/26/643/a#domestic_noncharitable_distributable_net_income_for_subpart_b_without_small_business_stock_exclusion
+- us:statutes/26/643/a#net_tax_exempt_interest
+inputs:
+- name: is_estate_or_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: is_trust
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: trust_terms_require_all_income_to_be_distributed_currently
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: trust_terms_provide_for_amounts_paid_set_aside_or_used_for_section_642_c_purposes
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: trust_distributes_amounts_other_than_current_income
+  entity: TaxUnit
+  dtype: Boolean
+  period: Year
+- name: income_required_to_be_distributed_currently
+  entity: TaxUnit
+  dtype: Money
+  period: Year

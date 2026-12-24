@@ -19,10 +19,12 @@ from axiom_encode import cli
 from axiom_encode import validation_waiver_scope as scope
 from axiom_encode.harness.validator_pipeline import (
     _extract_import_items_from_content,
+    _normalize_rulespec_import_path_static,
     _parse_rulespec_target,
     _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
     _rulespec_import_file_candidates_static,
+    _rulespec_import_prefix_static,
     _rulespec_resolution_cache_scope,
     _rulespec_target_file_candidates,
     _safe_load_unique_keys,
@@ -140,7 +142,9 @@ def test_manifest_of_a_module_path_is_classified_as_that_module(
         ".axiom/index/provisions_to_rules.json",
         ".axiom/validation-waiver-audit-costs.json",
         "known-validation-gaps.yaml",
-        "oracle-coverage-pending.yaml",
+        # A root file of no known class. `oracle-coverage-pending.yaml` is an
+        # unread class now (tests/test_validation_waiver_scope_unread_paths.py).
+        "oracle-coverage-ceiling.yaml",
     ],
 )
 def test_other_axiom_paths_and_malformed_manifests_force_the_full_audit(
@@ -248,11 +252,15 @@ def test_manifest_alone_selects_exactly_what_its_module_selects(tmp_path: Path):
     )
 
     assert by_manifest.scope == by_module.scope == "incremental"
-    assert by_manifest.paths == by_module.paths == (module, peer, importer)
+    # Without the base revision a changed module is searched by every waiver
+    # of its jurisdiction. A manifest alone leaves the module's rules as they
+    # were, and this module has no executable rule that the placement index
+    # could match (tests/test_validation_waiver_scope_rule_lookup.py).
+    assert by_module.paths == (module, peer, importer)
+    assert by_manifest.paths == (module, importer)
     label = f"{module} (applied manifest {manifest})"
     assert by_manifest.reasons == {
         module: [f"module changed: {label}"],
-        peer: [f"validation searches changed module: {label}"],
         importer: [f"validation reads changed path: {label}"],
     }
 
@@ -409,7 +417,7 @@ def test_manifest_inside_a_configured_execution_input_forces_the_full_audit(
     )
 
 
-def test_any_changed_module_selects_a_composition_in_another_jurisdiction(
+def test_changed_module_selects_a_composition_only_without_the_base_revision(
     tmp_path: Path,
 ):
     root = tmp_path / "rulespec-us"
@@ -420,23 +428,33 @@ def test_any_changed_module_selects_a_composition_in_another_jurisdiction(
     module = "us-az/policies/des/block-7.yaml"
     _module(root, module)
     waivers = [composition, atomic]
+    signed = _signed_change(root, module)
 
-    by_module = select_validation_waiver_scope(
-        waivers, root=root, changed_paths=_signed_change(root, module)
+    without_base = select_validation_waiver_scope(
+        waivers, root=root, changed_paths=signed
+    )
+    with_base = select_validation_waiver_scope(
+        waivers, root=root, changed_paths=signed, base_content=lambda path: None
     )
     by_manifest = select_validation_waiver_scope(
         waivers, root=root, changed_paths={_manifest(root, module)}
     )
 
-    # Composing a program loads every module of the checkout. The atomic
-    # federal module searches only its own jurisdiction.
-    assert by_module.paths == by_manifest.paths == (composition,)
-    assert by_module.reasons[composition] == [
-        f"validation reads changed path: {module}"
+    # The composer loads every YAML file of the checkout. Without the base
+    # revision the selector cannot tell whether it loaded the module before.
+    # No ProgramSpec scope reaches the module, so with the base revision the
+    # composition is not selected. A manifest alone changes no YAML file. The
+    # atomic federal module searches only its own jurisdiction.
+    # tests/test_validation_waiver_scope_composition_closure.py holds the rule.
+    assert without_base.paths == (composition,)
+    assert without_base.reasons[composition] == [
+        f"composer loads changed file, and its base version was not given: {module}"
     ]
+    assert with_base.scope == by_manifest.scope == "incremental"
+    assert with_base.paths == by_manifest.paths == ()
 
 
-def test_companion_only_change_selects_a_composition_only_when_it_is_read(
+def test_companion_only_change_selects_a_composition_only_when_a_scope_reads_it(
     tmp_path: Path,
 ):
     root = tmp_path / "rulespec-us"
@@ -445,15 +463,22 @@ def test_companion_only_change_selects_a_composition_only_when_it_is_read(
     module = "us-az/policies/des/block-7.yaml"
     _module(root, module)
     companion = _companion(root, module)
-
-    unread = select_validation_waiver_scope(
-        [composition], root=root, changed_paths={companion}
-    )
-    # A module anywhere in the country names the companion as a target.
+    # A module that no ProgramSpec scope reaches names the companion.
     _module(
         root,
         "us-ca/statutes/names-it.yaml",
         imports=("us-az:policies/des/block-7.test",),
+    )
+
+    unread = select_validation_waiver_scope(
+        [composition], root=root, changed_paths={companion}
+    )
+    program = root / "programs/us-ca/demo/fy-2026.yaml"
+    program.parent.mkdir(parents=True)
+    program.write_text(
+        "program: us-ca/demo\nperiod: '2026'\noutputs: [a]\n"
+        "scope:\n  state:\n    - statutes/names-it\n",
+        encoding="utf-8",
     )
     read = select_validation_waiver_scope(
         [composition], root=root, changed_paths={companion}
@@ -462,7 +487,9 @@ def test_companion_only_change_selects_a_composition_only_when_it_is_read(
     assert unread.scope == read.scope == "incremental"
     assert unread.paths == ()
     assert read.paths == (composition,)
-    assert read.reasons[composition] == [f"validation reads changed path: {companion}"]
+    assert read.reasons[composition] == [
+        f"a ProgramSpec scope reads changed path: {companion}"
+    ]
 
 
 def test_unreadable_closure_selects_only_the_waivers_that_reach_it(tmp_path: Path):
@@ -598,23 +625,29 @@ def _resolver_closure(reader: _ReadSets, module: Path, content_root: Path) -> se
         if isinstance(declared, list):
             imports.extend(item for item in declared if isinstance(item, str))
         for imported in dict.fromkeys(imports):
-            for resolution_root in resolution_roots:
-                dependencies.update(
-                    _rulespec_import_file_candidates_static(
-                        imported,
+            # Static checks such as the child-fragment check drop the prefix
+            # and resolve the path as an unprefixed import.
+            spellings = [imported]
+            if _rulespec_import_prefix_static(imported):
+                spellings.append(_normalize_rulespec_import_path_static(imported))
+            for spelling in spellings:
+                for resolution_root in resolution_roots:
+                    dependencies.update(
+                        _rulespec_import_file_candidates_static(
+                            spelling,
+                            rules_file=current,
+                            policy_repo_path=resolution_root,
+                            rulespec_dependency_roots=roots,
+                        )
+                    )
+                    target = _resolve_rulespec_import_file_static(
+                        spelling,
                         rules_file=current,
                         policy_repo_path=resolution_root,
                         rulespec_dependency_roots=roots,
                     )
-                )
-                target = _resolve_rulespec_import_file_static(
-                    imported,
-                    rules_file=current,
-                    policy_repo_path=resolution_root,
-                    rulespec_dependency_roots=roots,
-                )
-                if target is not None:
-                    pending.append(target)
+                    if target is not None:
+                        pending.append(target)
         for value in scope._yaml_strings(payload):
             target_ref = _parse_rulespec_target(value)
             if target_ref is None:
@@ -694,12 +727,30 @@ def test_import_candidates_equal_the_validator_resolver_candidates(
     with _rulespec_routing_cache_scope(), _rulespec_resolution_cache_scope():
         reader = _ReadSets(root, ())
         for resolution_root in (root / "us-ca", root / "us", root / "us-ny"):
-            expected = tuple(
+            # The resolver's candidates, then those of the same path without
+            # its prefix, which static checks such as the child-fragment
+            # check read.
+            routed = tuple(
                 _rulespec_import_file_candidates_static(
                     imported,
                     rules_file=rules_file,
                     policy_repo_path=resolution_root,
                     rulespec_dependency_roots=(),
+                )
+            )
+            spellings = [imported]
+            if routed and _rulespec_import_prefix_static(imported):
+                spellings.append(_normalize_rulespec_import_path_static(imported))
+            expected = tuple(
+                dict.fromkeys(
+                    candidate
+                    for spelling in spellings
+                    for candidate in _rulespec_import_file_candidates_static(
+                        spelling,
+                        rules_file=rules_file,
+                        policy_repo_path=resolution_root,
+                        rulespec_dependency_roots=(),
+                    )
                 )
             )
             actual = reader.import_candidates(
@@ -930,40 +981,6 @@ def test_waiver_of_an_absent_jurisdiction_still_searches_its_ancestors(
     ]
 
 
-def test_signed_change_selects_a_composition_without_walking_the_country(
-    tmp_path: Path, monkeypatch
-):
-    root = tmp_path / "rulespec-us"
-    composition = "us/policies/tariff/composition.yaml"
-    _composition(root, composition)
-    for index in range(12):
-        _module(root, f"us-tx/statutes/unrelated-{index}.yaml")
-    changed = _signed_change(root, "us-az/policies/des/block-7.yaml")
-    walked: list[Path] = []
-    original = _ReadSets.country_keys
-
-    def country_keys(self, content_root):
-        walked.append(content_root)
-        return original(self, content_root)
-
-    monkeypatch.setattr(_ReadSets, "country_keys", country_keys)
-
-    signed = select_validation_waiver_scope(
-        [composition], root=root, changed_paths=changed
-    )
-    companion_only = select_validation_waiver_scope(
-        [composition],
-        root=root,
-        changed_paths={"us-az/policies/des/block-7.test.yaml"},
-    )
-
-    # A changed module selects the composition by itself. Only a change with
-    # no module needs the walk over every module of the country.
-    assert signed.paths == (composition,)
-    assert companion_only.paths == ()
-    assert walked == [(root / "us").resolve()]
-
-
 def test_full_fallback_returns_the_given_paths_once_and_sorted(tmp_path: Path):
     root = tmp_path / "rulespec-us"
     waivers = ["us-ny/statutes/b.yaml", "us-ca/statutes/a.yaml", "us/statutes/c.yaml"]
@@ -983,7 +1000,7 @@ def test_full_fallback_returns_the_given_paths_once_and_sorted(tmp_path: Path):
     assert list(selection.reasons) == list(selection.paths)
 
 
-def test_unclassifiable_country_walk_selects_each_composition_and_runs_once(
+def test_unclassifiable_program_closure_selects_each_composition_and_runs_once(
     tmp_path: Path, monkeypatch
 ):
     root = tmp_path / "rulespec-us"
@@ -997,31 +1014,38 @@ def test_unclassifiable_country_walk_selects_each_composition_and_runs_once(
     atomic = "us/policies/tariff/atomic.yaml"
     _module(root, atomic)
     _module(root, "us-tx/statutes/odd.yaml", imports=("data/terminal#value",))
+    program = root / "programs/us-tx/demo/fy-2026.yaml"
+    program.parent.mkdir(parents=True)
+    program.write_text(
+        "program: us-tx/demo\nperiod: '2026'\noutputs: [a]\n"
+        "scope:\n  state:\n    - statutes/odd\n",
+        encoding="utf-8",
+    )
     module = "us-az/policies/des/block-7.yaml"
     _module(root, module)
     companion = _companion(root, module)
     walks: list[Path] = []
-    original = _ReadSets.country_modules
+    original = _ReadSets._established_program_scope_keys
 
-    def country_modules(self):
-        walks.append(self.root)
-        return original(self)
+    def walk(self, content_root):
+        walks.append(content_root)
+        return original(self, content_root)
 
-    monkeypatch.setattr(_ReadSets, "country_modules", country_modules)
+    monkeypatch.setattr(_ReadSets, "_established_program_scope_keys", walk)
 
     selection = select_validation_waiver_scope(
         [*compositions, atomic], root=root, changed_paths={companion}
     )
 
-    # A companion-only change needs the country-wide walk for a composition.
-    # One module of the country cannot be classified, so every composition is
-    # audited, the atomic waiver is not, and the walk is attempted once.
+    # One module that a ProgramSpec scope reaches cannot be classified, so
+    # every composition is audited, the atomic waiver is not, and the walk is
+    # attempted once.
     assert selection.scope == "incremental"
     assert selection.paths == tuple(compositions)
     for path in compositions:
         assert selection.reasons[path] == [
-            "validation read set could not be established: "
-            "unclassifiable import 'data/terminal#value' in us-tx/statutes/odd.yaml"
+            "ProgramSpec scopes could not be established; composition reads "
+            f"every changed path: {companion}"
         ]
     assert len(walks) == 1
 
@@ -1041,7 +1065,15 @@ def test_absent_candidate_is_a_dependency_with_a_name_key(tmp_path: Path):
     assert absent in node.dependencies
     assert node.targets == ()
     assert ("name", os.path.abspath(absent).casefold()) in keys
-    assert keys == frozenset({("name", os.path.abspath(absent).casefold())})
+    # The same path without its prefix, as static checks resolve it: beside
+    # the jurisdiction root and beside the importing file.
+    unprefixed = {
+        root / "us-ca/statutes/gone.yaml",
+        root / "us-ca/statutes/statutes/gone.yaml",
+    }
+    assert keys == frozenset(
+        ("name", os.path.abspath(path).casefold()) for path in {absent, *unprefixed}
+    )
 
 
 def test_target_in_a_dependency_checkout_is_read_from_that_checkout(tmp_path: Path):

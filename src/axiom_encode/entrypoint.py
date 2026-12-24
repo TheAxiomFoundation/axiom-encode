@@ -71,6 +71,14 @@ def main() -> int | None:
         from axiom_encode.repin_allowance import run_repin_allowance
 
         return run_repin_allowance(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "program-entity-reads":
+        from axiom_encode.program_entity_reads import run_program_entity_reads
+
+        return run_program_entity_reads(dispatch_argv[1:])
+    if dispatch_argv and dispatch_argv[0] == "programs":
+        from axiom_encode.program_assemble import run_programs
+
+        return run_programs(dispatch_argv[1:])
     from axiom_encode.cli import main as cli_main
 
     return cli_main()

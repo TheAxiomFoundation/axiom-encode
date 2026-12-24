@@ -1,0 +1,60 @@
+- name: qualifying_child_receives_oss_without_payment_limit
+  period: 2026-10
+  input:
+    us:policies/ssa/poms/si/00520.011/block-10#input.age: 17
+    us:policies/ssa/poms/si/00520.011/block-10#input.applicable_payment_limit: 30
+    us:policies/ssa/poms/si/00520.011/block-10#input.payment_limit_is_due_to_private_health_insurance_payments: true
+    us:policies/ssa/poms/si/00520.011/block-10#input.medicaid_alone_share_of_care_cost: 0.4
+    us:policies/ssa/poms/si/00520.011/block-10#input.oss_amount_without_payment_limit: 100
+  output:
+    us:policies/ssa/poms/si/00520.011/block-10#oss_amount_for_child_limited_due_to_private_insurance: 100
+- name: age_limit_excludes_eighteen_year_old
+  period: 2026-10
+  input:
+    us:policies/ssa/poms/si/00520.011/block-10#input.age: 18
+    us:policies/ssa/poms/si/00520.011/block-10#input.applicable_payment_limit: 30
+    us:policies/ssa/poms/si/00520.011/block-10#input.payment_limit_is_due_to_private_health_insurance_payments: true
+    us:policies/ssa/poms/si/00520.011/block-10#input.medicaid_alone_share_of_care_cost: 0.4
+    us:policies/ssa/poms/si/00520.011/block-10#input.oss_amount_without_payment_limit: 100
+  output:
+    us:policies/ssa/poms/si/00520.011/block-10#oss_amount_for_child_limited_due_to_private_insurance: 0
+- name: specified_payment_limit_required
+  period: 2026-10
+  input:
+    us:policies/ssa/poms/si/00520.011/block-10#input.age: 17
+    us:policies/ssa/poms/si/00520.011/block-10#input.applicable_payment_limit: 60
+    us:policies/ssa/poms/si/00520.011/block-10#input.payment_limit_is_due_to_private_health_insurance_payments: true
+    us:policies/ssa/poms/si/00520.011/block-10#input.medicaid_alone_share_of_care_cost: 0.4
+    us:policies/ssa/poms/si/00520.011/block-10#input.oss_amount_without_payment_limit: 100
+  output:
+    us:policies/ssa/poms/si/00520.011/block-10#oss_amount_for_child_limited_due_to_private_insurance: 0
+- name: private_insurance_cause_required
+  period: 2026-10
+  input:
+    us:policies/ssa/poms/si/00520.011/block-10#input.age: 17
+    us:policies/ssa/poms/si/00520.011/block-10#input.applicable_payment_limit: 30
+    us:policies/ssa/poms/si/00520.011/block-10#input.payment_limit_is_due_to_private_health_insurance_payments: false
+    us:policies/ssa/poms/si/00520.011/block-10#input.medicaid_alone_share_of_care_cost: 0.4
+    us:policies/ssa/poms/si/00520.011/block-10#input.oss_amount_without_payment_limit: 100
+  output:
+    us:policies/ssa/poms/si/00520.011/block-10#oss_amount_for_child_limited_due_to_private_insurance: 0
+- name: medicaid_alone_over_half_excluded
+  period: 2026-10
+  input:
+    us:policies/ssa/poms/si/00520.011/block-10#input.age: 17
+    us:policies/ssa/poms/si/00520.011/block-10#input.applicable_payment_limit: 30
+    us:policies/ssa/poms/si/00520.011/block-10#input.payment_limit_is_due_to_private_health_insurance_payments: true
+    us:policies/ssa/poms/si/00520.011/block-10#input.medicaid_alone_share_of_care_cost: 0.6
+    us:policies/ssa/poms/si/00520.011/block-10#input.oss_amount_without_payment_limit: 100
+  output:
+    us:policies/ssa/poms/si/00520.011/block-10#oss_amount_for_child_limited_due_to_private_insurance: 0
+- name: medicaid_alone_exactly_half_permitted
+  period: 2026-10
+  input:
+    us:policies/ssa/poms/si/00520.011/block-10#input.age: 17
+    us:policies/ssa/poms/si/00520.011/block-10#input.applicable_payment_limit: 30
+    us:policies/ssa/poms/si/00520.011/block-10#input.payment_limit_is_due_to_private_health_insurance_payments: true
+    us:policies/ssa/poms/si/00520.011/block-10#input.medicaid_alone_share_of_care_cost: 0.5
+    us:policies/ssa/poms/si/00520.011/block-10#input.oss_amount_without_payment_limit: 100
+  output:
+    us:policies/ssa/poms/si/00520.011/block-10#oss_amount_for_child_limited_due_to_private_insurance: 100
