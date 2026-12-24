@@ -270,7 +270,6 @@ from .start_date_evidence import (
     metadata_date_fields,
     metadata_start_dates,
     publisher_heading_in_records,
-    refused_revision_dates_text,
     start_date_evidence_from_metadata,
 )
 from .validator_pipeline import (
@@ -3549,12 +3548,22 @@ def _prompt_response_timeout_evidence(
     )
 
 
+# The stored error starts with this line. Other errors of the run may follow it.
+_DISALLOWED_SKILLS_ERROR = (
+    "Codex eval attempted to use PolicyEngine skills, "
+    "which are disallowed for Axiom encoding"
+)
+
+
 def _response_allows_empty_artifact_retry(response: EvalPromptResponse) -> bool:
     """Return true when a missing artifact should get one forced retry."""
     if response.codex_login_refused:
         return False
     if response.error is None:
         return True
+    # A second try replaces the error, so it would clear the disallowed command.
+    if response.error.startswith(_DISALLOWED_SKILLS_ERROR):
+        return False
     return not response.text.strip() and "timed out" in response.error.lower()
 
 
@@ -15711,13 +15720,6 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
-                refused_dates_note=(
-                    refused_revision_dates_text(
-                        start_date_evidence.refused_revision_dates
-                    )
-                    if start_date_evidence.refused_revision_dates
-                    else None
-                ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
                     or (
@@ -20907,10 +20909,7 @@ def _run_codex_prompt_eval(
                 if _command_uses_policyengine_skill(command):
                     unexpected_accesses.append(command)
                     if not error:
-                        error = (
-                            "Codex eval attempted to use PolicyEngine skills, "
-                            "which are disallowed for Axiom encoding"
-                        )
+                        error = _DISALLOWED_SKILLS_ERROR
                 if _command_looks_out_of_bounds(command, workspace.root):
                     unexpected_accesses.append(command)
         elif payload.get("type") == "turn.completed":
@@ -20977,12 +20976,13 @@ def _run_codex_prompt_eval(
         and not error
         and not ((wait_result.terminated_after_output or timed_out) and final_text)
     ):
-        # An error that the turn recovered from says more than the whole stream.
+        # An error that the turn recovered from says more than the whole stream,
+        # but it may not be why the process failed, so keep stderr beside it.
         error = (
-            last_stream_error
-            or (stdout_text + stderr_text).strip()
-            or "Codex eval failed"
-        )
+            "\n".join(filter(None, (last_stream_error, stderr_text.strip())))
+            if last_stream_error
+            else (stdout_text + stderr_text).strip()
+        ) or "Codex eval failed"
     error = with_codex_model_availability_hint(error)
 
     return EvalPromptResponse(
