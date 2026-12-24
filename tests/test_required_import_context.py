@@ -153,3 +153,86 @@ def test_target_yields_to_required_modules(context):
     assert [f["source_path"] for f in files[:4]] == list(map(str, imports))
     assert files[-1]["kind"] == cb.CONTEXT_INTERFACE_KIND
     assert files[-1]["source_path"] == str(target)
+
+
+TARGET_MODULE = """format: rulespec/v1
+rules:
+  - name: toy_total
+    kind: derived
+    entity: TaxUnit
+    dtype: Money
+    period: Year
+    versions:
+      - effective_from: '2024-01-01'
+        formula: toy_received
+"""
+
+
+@pytest.mark.parametrize("target_fits", [True, False])
+def test_abridged_target_keeps_its_contract_in_the_prompt(context, target_fits):
+    module, prepare = context
+    target = module(1)
+    target.write_text(TARGET_MODULE + "#" + "x" * (75000 if not target_fits else 0))
+    imports = [module(i, 61000) for i in range(2, 6)]
+    workspace = prepare(target, required_import_paths=imports)
+    (item,) = [i for i in workspace.context_files if i.source_path == str(target)]
+    assert item.kind == (
+        "existing_target" if target_fits else cb.CONTEXT_INTERFACE_KIND
+    )
+    prompt = evals._build_eval_prompt(
+        "us/statute/99/1",
+        "repo-augmented",
+        workspace,
+        workspace.context_files,
+        target_file_name="1.yaml",
+        target_ref_prefix="us:statutes/99/1",
+        require_complete_source_unit=True,
+    )
+    assert "`us:statutes/99/1#toy_total` (kind=derived; entity=TaxUnit" in prompt
+    assert "`us:statutes/99/1#input.toy_received`" in prompt
+    listing = next(
+        line
+        for line in prompt.splitlines()
+        if line.startswith(f"- inspect `{item.workspace_path}`")
+    )
+    assert "import only the exact rule names" not in listing
+    if not target_fits:
+        assert "never import it" in listing
+
+
+def test_required_import_that_contains_the_unit_is_refused_with_the_reason(context):
+    module, prepare = context
+    parent = module(1).parent.with_suffix(".yaml")
+    parent.write_text(
+        "format: rulespec/v1\nmodule:\n  source_verification:\n"
+        "    corpus_citation_path: us/statute/99\nrules:\n  - name: toy_2\n"
+    )
+    with pytest.raises(
+        ValueError, match="99.yaml: its source `us/statute/99` contains"
+    ):
+        prepare(required_import_paths=[parent])
+
+
+def test_abridged_target_supplied_as_the_baseline_is_not_listed_again(context):
+    module, prepare = context
+    target = module(1)
+    target.write_text(TARGET_MODULE + "#" + "x" * 75000)
+    workspace = prepare(
+        target, required_import_paths=[module(i, 61000) for i in range(2, 6)]
+    )
+    (item,) = [i for i in workspace.context_files if i.source_path == str(target)]
+    prompt = evals._build_eval_prompt(
+        "us/statute/99/1",
+        "repo-augmented",
+        workspace,
+        workspace.context_files,
+        target_file_name="1.yaml",
+        target_ref_prefix="us:statutes/99/1",
+        validation_retry_candidate=evals.ValidationRetryCandidate(
+            rulespec=target.read_text(),
+            tests=None,
+            context_role="replacement_baseline",
+        ),
+    )
+    assert f"- inspect `{item.workspace_path}`" not in prompt
+    assert "`us:statutes/99/1#toy_total` (kind=derived" not in prompt
