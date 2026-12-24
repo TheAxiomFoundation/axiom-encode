@@ -193,6 +193,10 @@ def test_every_rule_is_registered():
         "list-ordinal/paragraph-run",
         "citation/public-law-number",
         "citation/us-code-hyphen-section",
+        "citation/federal-guidance-number",
+        "citation/amendments-act-year",
+        "citation/revenue-code-sections",
+        "citation/cfr-part-list",
         "form-code/virginia-full",
         "address/state-zip",
     }

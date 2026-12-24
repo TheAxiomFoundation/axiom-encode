@@ -46,13 +46,28 @@ An import that cannot be verified contributes nothing.
 ``effective_to``, ``values`` keys and companion test periods are not examined.
 Rule-level starts are examined when the engine uses an implicit version: the
 ``versions`` list is absent or empty and the rule has a formula or start.
+
+*Recorded publisher heading.* A corpus row records the unit's ``heading``
+apart from its body, so a date printed only there (a table block headed
+"Effective: October 1, 2025") is not in ``./source.txt``. Such a date is
+support only when the heading is shown to be this unit's own text cut from
+the publisher document (:func:`recorded_publisher_heading`), and only when
+the heading states it in the effective-label shape: a commencement label
+right before the date, the date at the end, and before the label only a
+short subject of neutral words such as "Policy" or "Income Limits"
+(:func:`heading_effective_date`). A limit ("prior to", "before", "ended as
+of"), a revision or transmittal stamp, another date, or a date without the
+label states no start. The witness is structural and reads release-bound row
+fields only; it uses no word list, and every unproven case counts as no
+heading. Extractors also synthesize headings ("Page 12", a manifest title, a
+sheet name); those never count.
 """
 
 from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -79,13 +94,16 @@ class StartDateEvidence:
     contradictory. A field with a problem is ``None`` and supports nothing.
     ``amendment_context`` is true when the run binds amendment or commencement
     documents; their dates are evidence this module does not read, so the
-    check leaves such a unit alone.
+    check leaves such a unit alone. ``publisher_heading`` is the unit's
+    recorded corpus heading when :func:`recorded_publisher_heading` shows it
+    to be the unit's own publisher text, else ``None``.
     """
 
     source_as_of: date | None
     expression_date: date | None
     problems: tuple[str, ...] = ()
     amendment_context: bool = False
+    publisher_heading: str | None = None
 
     @property
     def evidence_floor(self) -> date | None:
@@ -289,6 +307,360 @@ def text_prints_date(text: str, value: date) -> bool:
     return False
 
 
+_MONTH_NAMES = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+# English names whatever the locale: the full name, its first three letters,
+# and "sept".
+_MONTH_NUMBERS = {
+    **{name: n for n, name in enumerate(_MONTH_NAMES, start=1)},
+    **{name[:3]: n for n, name in enumerate(_MONTH_NAMES, start=1)},
+    "sept": 9,
+}
+# The date at the very end of a heading, with a four-digit year from 1900 to
+# 2099; only closing punctuation may follow it.
+_HEADING_TAIL_DATE = re.compile(
+    r"(?P<date>"
+    r"(?P<mdy_month>[A-Za-z]{3,9})\.?\s+(?P<mdy_day>\d{1,2})(?:st|nd|rd|th)?,?\s+"
+    r"(?P<mdy_year>(?:19|20)\d{2})"
+    r"|(?P<dmy_day>\d{1,2})(?:st|nd|rd|th)?\s+(?P<dmy_month>[A-Za-z]{3,9})\.?,?\s+"
+    r"(?P<dmy_year>(?:19|20)\d{2})"
+    r"|(?P<my_month>[A-Za-z]{3,9})\.?,?\s+(?P<my_year>(?:19|20)\d{2})"
+    r"|(?P<num_month>\d{1,2})/(?P<num_day>\d{1,2})/(?P<num_year>(?:19|20)\d{2})"
+    r"|(?P<nmy_month>\d{1,2})/(?P<nmy_year>(?:19|20)\d{2})"
+    r"|(?P<iso_year>(?:19|20)\d{2})-(?P<iso_month>\d{1,2})-(?P<iso_day>\d{1,2})"
+    r")[\s.)\]]*$",
+    re.ASCII,
+)
+# The positive shape: the commencement label stands right before the date:
+# "Effective", "Effective:", "Effective Date:", "Effective on".
+_EFFECTIVE_LABEL = re.compile(
+    r"(?:^|(?<=[\s,;:(\[]))effective(?:\s+date)?(?:\s*:)?(?:\s+on)?\s*$",
+    re.IGNORECASE | re.ASCII,
+)
+# The positive subject before the label: an optional outline marker ("C.",
+# "2."), then a short noun phrase that names a table, a rate or a policy
+# ("Policy", "Income Limits", "Basis-of-Issuance Tables"), then an optional
+# separator. The phrase ends with a head noun, so no word that modifies the
+# label stands right before it ("Maximum Effective Date", "Or Effective"),
+# and a conjunction never opens it. Any other word (a limit, an end, a
+# negation, a revision or transmittal stamp, a condition, an identifier)
+# states no start: the lists name what may stand there, so a word they do
+# not name refuses.
+_HEADING_SUBJECT_HEAD = (
+    r"(?:policy|policies|table|tables|limit|limits|standard|standards|rate|"
+    r"rates|payment|payments|chart|charts|allowance|allowances|amount|amounts|"
+    r"principle|procedures)"
+)
+_HEADING_SUBJECT_MODIFIER = (
+    r"(?:new|basis-of-issuance|income|care|sheltered|personal|nursing|program|"
+    r"tanf|snap|maximum|operating|or|and)"
+)
+_HEADING_SUBJECT = re.compile(
+    r"(?:(?:[A-Za-z]|\d{1,2})\.\s+)?"
+    r"(?:(?!(?:or|and)\b)"
+    rf"(?:(?:{_HEADING_SUBJECT_MODIFIER}|{_HEADING_SUBJECT_HEAD})\s+)*"
+    rf"{_HEADING_SUBJECT_HEAD})?"
+    r"\s*[,:;(\[\u2014\u2013-]?\s*",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _tail_date(match: re.Match[str]) -> date | None:
+    groups = match.groupdict()
+    try:
+        if groups["mdy_month"]:
+            month = _MONTH_NUMBERS.get(groups["mdy_month"].casefold())
+            values = (int(groups["mdy_year"]), month, int(groups["mdy_day"]))
+        elif groups["dmy_month"]:
+            month = _MONTH_NUMBERS.get(groups["dmy_month"].casefold())
+            values = (int(groups["dmy_year"]), month, int(groups["dmy_day"]))
+        elif groups["my_month"]:
+            month = _MONTH_NUMBERS.get(groups["my_month"].casefold())
+            values = (int(groups["my_year"]), month, 1)
+        elif groups["nmy_month"]:
+            values = (int(groups["nmy_year"]), int(groups["nmy_month"]), 1)
+        elif groups["num_month"]:
+            first, second = int(groups["num_month"]), int(groups["num_day"])
+            if first <= 12 and second <= 12 and first != second:
+                # 01/04/2025 is 4 January or 1 April: no single start.
+                return None
+            values = (
+                int(groups["num_year"]),
+                int(groups["num_month"]),
+                int(groups["num_day"]),
+            )
+        else:
+            values = (
+                int(groups["iso_year"]),
+                int(groups["iso_month"]),
+                int(groups["iso_day"]),
+            )
+        if values[1] is None:
+            return None
+        return date(*values)
+    except ValueError:
+        return None
+
+
+def heading_effective_date(heading: str | None) -> date | None:
+    """The start date that a heading states in the effective-label shape.
+
+    The positive structure is a commencement label followed by the date at
+    the end of the heading: ``Effective: October 1, 2025``, ``Rates,
+    Effective January 1, 2025``, ``Policy Effective Date: July 1, 2023``.
+    Before the label stands only a short subject: an optional outline marker
+    (``C.``, ``2.``), neutral words that name a table, a rate or a policy
+    (``Policy``, ``Income Limits``, ``Basis-of-Issuance Tables``), and an
+    optional separator. Anything else states no start: a limit (``prior
+    to``, ``before``, ``ended as of``), an end, a negation, a condition, a
+    revision, amendment or transmittal stamp, an identifier or another date
+    or year before the label (none is a subject word), a date in the middle
+    of the heading or followed by more than closing punctuation, a heading
+    without the label, a two-digit year or a year outside 1900-2099, a
+    numeric day and month that can be read either way (``01/04/2025``), and
+    any letter or digit outside ASCII.
+    """
+
+    if not isinstance(heading, str):
+        return None
+    text = " ".join(heading.split())
+    match = _HEADING_TAIL_DATE.search(text)
+    if match is None:
+        return None
+    value = _tail_date(match)
+    if value is None:
+        return None
+    label = _EFFECTIVE_LABEL.search(text[: match.start("date")])
+    if label is None:
+        return None
+    if _HEADING_SUBJECT.fullmatch(text[: label.start()]) is None:
+        return None
+    return value
+
+
+# --------------------------------------------------------------------------
+# The recorded publisher heading
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RecordedHeadingRow:
+    """The release-bound fields of one corpus row that the witness reads."""
+
+    citation_path: str
+    version: str
+    source_path: str | None
+    heading: str | None
+    metadata: Mapping[str, Any]
+
+
+def _heading_key(value: object) -> str:
+    return " ".join(value.split()).casefold() if isinstance(value, str) else ""
+
+
+def _names_a_position(heading: str, row: RecordedHeadingRow) -> bool:
+    """Whether the heading prints the unit's own position in the document.
+
+    The position is the last segment of the citation path and the source
+    page number the row records. Extractors label positional cuts with them
+    ("Page 12", "HTS 7201", "Section 3" for ``section-3``); a heading that
+    prints one is not shown to be the publisher's own text. A separator
+    (``-``, ``_``, ``.`` or a space) in the position matches any run of them.
+    """
+
+    positions = {row.citation_path.rpartition("/")[2]}
+    page = row.metadata.get("page_number")
+    if isinstance(page, int) and not isinstance(page, bool):
+        positions.add(str(page))
+    elif isinstance(page, str) and page.strip():
+        positions.add(page.strip())
+    for position in positions:
+        parts = [part for part in re.split(r"[-_.\s]+", position) if part]
+        if not parts:
+            continue
+        joined = r"[-_.\s]+".join(re.escape(part) for part in parts)
+        if re.search(
+            rf"(?<![0-9A-Za-z]){joined}(?![0-9A-Za-z])", heading, re.IGNORECASE
+        ):
+            return True
+    return False
+
+
+def recorded_publisher_heading(
+    row: RecordedHeadingRow,
+    *,
+    parent: RecordedHeadingRow | None,
+    siblings: Sequence[RecordedHeadingRow] = (),
+) -> str | None:
+    """The unit's recorded heading when it is shown to be its own publisher text.
+
+    All of these must hold; anything else returns ``None``:
+
+    1. The heading is not empty.
+    2. The unit is a part cut from one publisher document: its parent row (the
+       citation path less its last segment) is in the same version and records
+       the same, non-empty ``source_path``. A document-level row has no such
+       parent: its heading is the manifest's title, not text cut from inside
+       the document.
+    3. The heading is not a label of the document or the unit: it differs
+       from the parent's heading and from every text field of the unit's and
+       the parent's metadata (a ``title``, a ``sheet_name``).
+    4. The heading does not print the unit's position (:func:`_names_a_position`).
+    5. No sibling (another row under the same parent, in the same version)
+       records the same heading: a shared heading is not shown to be this
+       unit's own.
+
+    The comparisons ignore case and runs of whitespace.
+    """
+
+    heading = " ".join((row.heading or "").split())
+    if not heading:
+        return None
+    parent_path = row.citation_path.rpartition("/")[0]
+    if (
+        parent is None
+        or not parent_path
+        or parent.citation_path != parent_path
+        or parent.version != row.version
+        or not row.source_path
+        or parent.source_path != row.source_path
+    ):
+        return None
+    key = heading.casefold()
+    labels = {_heading_key(parent.heading)} | {
+        _heading_key(value)
+        for metadata in (row.metadata, parent.metadata)
+        for value in metadata.values()
+        if isinstance(value, str)
+    }
+    if key in labels or _names_a_position(heading, row):
+        return None
+    for sibling in siblings:
+        if (
+            sibling.citation_path != row.citation_path
+            and sibling.citation_path.rpartition("/")[0] == parent_path
+            and sibling.version == row.version
+            and _heading_key(sibling.heading) == key
+        ):
+            return None
+    return heading
+
+
+def _heading_row(record: Any) -> RecordedHeadingRow:
+    return RecordedHeadingRow(
+        citation_path=record.row.citation_path,
+        version=record.row.version,
+        source_path=record.row.source_path,
+        heading=record.heading if isinstance(record.heading, str) else None,
+        metadata=record.metadata if isinstance(record.metadata, Mapping) else {},
+    )
+
+
+def publisher_heading_in_records(unit: Any, records: Iterable[Any]) -> str | None:
+    """The witnessed publisher heading of ``unit`` among its release's rows.
+
+    ``records`` are the active rows of the unit's jurisdiction and document
+    class (bodyless rows included). The unit's citation path and its parent's
+    must each name exactly one row there; the witness is
+    :func:`recorded_publisher_heading`. The encoder and the start-date check
+    both read the heading through this function.
+    """
+
+    citation_path = unit.row.citation_path
+    parent_path = citation_path.rpartition("/")[0]
+    if not parent_path:
+        return None
+    family = [
+        record
+        for record in records
+        if record.row.citation_path == parent_path
+        or record.row.citation_path.rpartition("/")[0] == parent_path
+    ]
+    units = [r for r in family if r.row.citation_path == citation_path]
+    parents = [r for r in family if r.row.citation_path == parent_path]
+    if len(units) != 1 or len(parents) != 1 or units[0].row != unit.row:
+        return None
+    return recorded_publisher_heading(
+        _heading_row(unit),
+        parent=_heading_row(parents[0]),
+        siblings=tuple(_heading_row(r) for r in family if r is not units[0]),
+    )
+
+
+def corpus_publisher_heading(
+    corpus_citation_path: str,
+    release: object,
+    *,
+    attestation: object,
+) -> str | None:
+    """The unit's recorded publisher heading in a bound release, or ``None``.
+
+    The source attestation must have resolved this citation in this release
+    (same release name, content digest and selector digest), and the unit
+    row must be the row it names (same ``record_id``, provision file digest
+    and citation path): a heading read for any other row or release is never
+    this unit's evidence. Without a release, an attestation or a readable
+    scope there is no heading.
+    """
+
+    from axiom_encode.corpus_resolver import (
+        LocalCorpusRelease,
+        iter_active_local_corpus_rows,
+    )
+
+    if (
+        not corpus_citation_path
+        or not isinstance(release, LocalCorpusRelease)
+        or not isinstance(attestation, Mapping)
+    ):
+        return None
+    attested_row = attestation.get("row")
+    if (
+        not isinstance(attested_row, Mapping)
+        or attestation.get("resolved_corpus_citation_path") != corpus_citation_path
+        or attestation.get("corpus_release") != release.name
+        or attestation.get("corpus_release_content_sha256") != release.content_sha256
+        or attestation.get("corpus_release_selector_sha256") != release.selector_sha256
+        or attested_row.get("citation_path") != corpus_citation_path
+    ):
+        return None
+    parts = corpus_citation_path.split("/")
+    if len(parts) < 3 or not all(parts):
+        return None
+    try:
+        records = tuple(
+            iter_active_local_corpus_rows(
+                release,
+                jurisdiction=parts[0],
+                document_class=parts[1],
+                include_bodyless=True,
+            )
+        )
+    except Exception:  # noqa: BLE001 - no heading is never a pass
+        return None
+    units = [r for r in records if r.row.citation_path == corpus_citation_path]
+    if (
+        len(units) != 1
+        or attested_row.get("record_id") != units[0].row.record_id
+        or attested_row.get("provision_file_sha256")
+        != units[0].row.provision_file_sha256
+    ):
+        return None
+    return publisher_heading_in_records(units[0], records)
+
+
 # --------------------------------------------------------------------------
 # The check
 # --------------------------------------------------------------------------
@@ -304,8 +676,11 @@ CHECK_START_UNSUPPORTED = declare_check(
         "(including its `from` alias and rule-level implicit versions) "
         "is the `0001-01-01` scaffold, the corpus `expression_date` or "
         "`source_as_of`, the evidence floor (the first day of the first full "
-        "calendar month on or after `source_as_of`), or a date printed in the "
-        "evidence text of an `effective_period` proof atom of the same rule."
+        "calendar month on or after `source_as_of`), a date printed in the "
+        "evidence text of an `effective_period` proof atom of the same rule, "
+        "or the start date that the unit's recorded publisher heading "
+        "states as a commencement label followed by its only date (for "
+        "example `Effective: <date>`)."
     ),
     why=(
         "A start date that nothing in the unit supports was copied from a "
@@ -318,7 +693,10 @@ CHECK_START_UNSUPPORTED = declare_check(
         f"Change `{_START_FIELD}` (and the companion test periods that depend "
         "on it) to a date the unit's own evidence supports: a date printed in "
         "`./source.txt`, a date printed in the evidence text of a proof atom "
-        "of the same rule with `kind: effective_period`, the "
+        "of the same rule with `kind: effective_period`, the start date that "
+        "the unit's recorded publisher heading states (`Effective: <date>`, "
+        "shown in `./provision-metadata.txt`, when the check names it as "
+        "support), the "
         "corpus `expression_date` or `source_as_of`, the evidence floor, or "
         "the `0001-01-01` scaffold. A date quoted by any other proof atom is "
         "not support. Do not copy the start date of a neighbouring "
@@ -606,6 +984,12 @@ def _permitted_dates_text(evidence: StartDateEvidence) -> str:
         f"with `kind: {START_DATE_PROOF_KIND}` (a date quoted by any other "
         "proof atom is not support)",
     ]
+    heading_start = heading_effective_date(evidence.publisher_heading)
+    if heading_start is not None:
+        parts.append(
+            f"the start date `{heading_start}` that the unit's recorded "
+            f"publisher heading `{evidence.publisher_heading}` states"
+        )
     if evidence.expression_date is not None:
         parts.append(f"the corpus `expression_date` `{evidence.expression_date}`")
     if evidence.source_as_of is not None:
@@ -665,6 +1049,11 @@ def date_silent_start_issues(
         start = stated.start
         if isinstance(start, date):
             if start in supported:
+                continue
+            if (
+                evidence.publisher_heading is not None
+                and heading_effective_date(evidence.publisher_heading) == start
+            ):
                 continue
             proof_rule = (
                 proof_rules[stated.rule_index]

@@ -93,7 +93,7 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2513"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2523"
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
 VERSION_RX = re.compile(r"\d+(?:\.\d+)+")
 # The names the live runner refuses (values are never read).
@@ -117,6 +117,7 @@ CLEAN = "clean_candidate"
 REFUSED = "refused"
 DEFERRED = "deferred_module"
 CITED = "already_cited_on_main"
+CONTEXT_INCOMPLETE = "context_incomplete"
 # A limit is "rate_limited" in the runner also when it came after model turns
 # (its regex reads the errors of the last iteration). So a limit is not an
 # attempt only when the encoder never started a run: no run id and no tokens
@@ -661,6 +662,16 @@ def queue_operation(
             "category": "already_cited_on_main",
             "unblock": "a module on RuleSpec main cites this unit; the next "
             "build removes it",
+            **base,
+        }
+    if result == CONTEXT_INCOMPLETE:
+        return {
+            "op": "report",
+            "state": model.BLOCKED,
+            "category": CONTEXT_INCOMPLETE,
+            "unblock": "stopped before a model call: the manual page of this "
+            "block is too long to show; a requeue stops again until the "
+            "encoder can show such a page",
             **base,
         }
     return {

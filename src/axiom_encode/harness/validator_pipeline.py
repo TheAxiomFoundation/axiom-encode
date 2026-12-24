@@ -176,7 +176,10 @@ from axiom_encode.harness.running_header_witness import (
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
 from axiom_encode.program_year_join import (
     check_composed_program,
     composed_program_roots,
@@ -280,6 +283,8 @@ from .source_statement_checks import (
 )
 from .start_date_evidence import (
     StartDateEvidence,
+    corpus_publisher_heading,
+    is_manual_citation,
     start_date_evidence_from_metadata,
 )
 
@@ -2797,11 +2802,6 @@ _SOURCE_REFERENCE_PATTERNS = (
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
 _DIRECT_SCALAR_VALUE_PATTERN = re.compile(r"-?[\d,]+(?:\.\d+)?")
-# A proper fraction of two whole numbers as the whole formula of a parameter
-# (`1 / 2`): the parameter names that one value, as its decimal form does.
-_DIRECT_FRACTION_VALUE_PATTERN = re.compile(
-    r"(?P<numerator>[1-9]\d{0,3})[ \t]*/[ \t]*(?P<denominator>[1-9]\d{0,3})"
-)
 _MONTH_NAME_BODY = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
     r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
@@ -19500,19 +19500,11 @@ def extract_named_scalar_occurrences(content: str) -> list[NamedScalarOccurrence
                         raw = str(formula)
                     elif isinstance(formula, str):
                         stripped = formula.strip()
-                        fraction = _DIRECT_FRACTION_VALUE_PATTERN.fullmatch(stripped)
+                        fraction = proper_fraction_value(rule, formula)
                         if _DIRECT_SCALAR_VALUE_PATTERN.fullmatch(stripped):
                             raw = stripped
-                        elif (
-                            fraction is not None
-                            and rule.get("kind") == "parameter"
-                            and int(fraction["numerator"])
-                            < int(fraction["denominator"])
-                        ):
-                            raw = repr(
-                                int(fraction["numerator"])
-                                / int(fraction["denominator"])
-                            )
+                        elif fraction is not None:
+                            raw = repr(fraction)
                     if raw is not None:
                         with contextlib.suppress(ValueError):
                             occurrences.append(
@@ -39843,8 +39835,16 @@ class ValidatorPipeline:
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            return start_date_evidence_from_metadata(
+            evidence = start_date_evidence_from_metadata(
                 self.source_metadata, amendment_context=amendment_context
+            )
+            attestation = (
+                self.source_metadata.get("source_attestation")
+                if isinstance(self.source_metadata, Mapping)
+                else None
+            )
+            return self._with_publisher_heading(
+                evidence, corpus_citation_path, attestation
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -39859,10 +39859,38 @@ class ValidatorPipeline:
                 ("the bound corpus release does not resolve the citation",),
                 amendment_context,
             )
-        return start_date_evidence_from_metadata(
-            {"source_attestation": attestation},
-            amendment_context=amendment_context,
+        return self._with_publisher_heading(
+            start_date_evidence_from_metadata(
+                {"source_attestation": attestation},
+                amendment_context=amendment_context,
+            ),
+            corpus_citation_path,
+            attestation,
         )
+
+    def _with_publisher_heading(
+        self,
+        evidence: StartDateEvidence,
+        corpus_citation_path: str,
+        attestation: object,
+    ) -> StartDateEvidence:
+        """Add the unit's recorded publisher heading from the bound release.
+
+        Only for a manual unit (the scope of the check), and only for the row
+        the attestation resolved for this citation in this release: a heading
+        of any other row or release is never this unit's evidence.
+        """
+
+        if not is_manual_citation(corpus_citation_path):
+            return evidence
+        heading = corpus_publisher_heading(
+            corpus_citation_path,
+            self.local_corpus_release,
+            attestation=attestation,
+        )
+        if heading is None:
+            return evidence
+        return dataclass_replace(evidence, publisher_heading=heading)
 
     def _complete_source_unit_deferred_outputs(
         self,

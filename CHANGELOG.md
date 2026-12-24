@@ -1,3 +1,30 @@
+## 0.2.2526
+
+- Accept a start that the unit's recorded publisher heading states (#2761)
+
+## 0.2.2525
+
+- Raise the contributor runtime floor to the release with the surrounding text (after #2814) (#2911)
+- Recheck the replacement run authorization before signing (inactive) (#2708)
+
+## 0.2.2524
+
+- Automatic promotion signing: the trusted review status (reader, publisher, ledger) (#2543)
+
+## 0.2.2523
+
+- Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
+
+## 0.2.2522
+
+- Leave the ancestor unit's module out of the encode context without the probe arm (#2678)
+- Give the encoder and the reviewer the text around a unit that decides how it applies (#2814)
+
+## 0.2.2521
+
+- Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
+- Automatic promotion signing: the decision rules as an inert module, with the plan (#2539)
+
 ## 0.2.2520
 
 - Don't ask a formula for numbers that only name or cite something (#2897)

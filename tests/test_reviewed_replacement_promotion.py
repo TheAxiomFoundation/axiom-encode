@@ -32,6 +32,10 @@ from axiom_encode.generalist_review_record import review_evidence_digests
 from axiom_encode.reviewed_pr_admission import AdmissionError
 from tests.environment_assertions import Names, environment_variable, hides_environment
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.surrounding_context_fixtures import (
+    ancestor_text_of,
+    stub_surrounding_context,
+)
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
 # Test Git calls use the real binary by absolute path: the trusted wrapper
@@ -437,7 +441,15 @@ class Writer:
         return True, [], {}
 
     def _review(
-        self, relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+        self,
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
     ):
         self.reviews.append(
             {
@@ -445,6 +457,7 @@ class Writer:
                 "rulespec": rulespec,
                 "companion": companion,
                 "advisory_context": advisory_context,
+                "surrounding_context": surrounding_context,
             }
         )
         evidence = {
@@ -595,6 +608,7 @@ class Writer:
             "_reviewed_replacement_universe_tools": {"side_effect": self._tools},
         }
         with contextlib.ExitStack() as stack:
+            stack.enter_context(stub_surrounding_context())
             for name, kwargs in stubs.items():
                 stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
             stack.enter_context(
@@ -957,6 +971,7 @@ def test_the_review_reads_the_predecessor_and_is_bound(tmp_path, monkeypatch, to
 
     assert len(run.reviews) == 1 and len(reports) == 1
     seen = run.reviews[0]
+    assert ancestor_text_of(CITATION) in seen["surrounding_context"].text
     new_primary = run.blob(run.head, PRIMARY)
     new_companion = run.blob(run.head, COMPANION)
     old_primary = run.blob(run.base, PRIMARY)
@@ -1020,7 +1035,14 @@ def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
     real_review = run._review
 
     def stale(
-        relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
     ):
         return real_review(
             relative_path,
@@ -1031,6 +1053,7 @@ def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
             source_text=source_text,
             cwd=cwd,
             advisory_context=advisory_context,
+            surrounding_context=surrounding_context,
         )
 
     run._review = stale
@@ -1912,8 +1935,18 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
     contexts: list[str] = []
     real_review = cli._review_staged_rulespec_pair
 
-    def spy(relative_path, rulespec, companion, *, source_text, cwd, advisory_context):
+    def spy(
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
+    ):
         contexts.append(advisory_context)
+        assert ancestor_text_of(CITATION) in surrounding_context.text
         return real_review(
             relative_path,
             rulespec,
@@ -1921,9 +1954,11 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
             source_text=source_text,
             cwd=cwd,
             advisory_context=advisory_context,
+            surrounding_context=surrounding_context,
         )
 
     with contextlib.ExitStack() as stack:
+        stack.enter_context(stub_surrounding_context())
         stack.enter_context(
             patch(
                 "axiom_encode.cli.load_rulespec_local_corpus_release",
@@ -1933,7 +1968,10 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
         stack.enter_context(
             patch(
                 "axiom_encode.cli.resolve_corpus_source_unit",
-                return_value=SimpleNamespace(body="source\n"),
+                return_value=SimpleNamespace(
+                    body="source\n",
+                    source_attestation={"requested_corpus_citation_path": CITATION},
+                ),
             )
         )
         stack.enter_context(
