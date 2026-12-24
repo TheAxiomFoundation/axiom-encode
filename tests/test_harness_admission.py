@@ -909,7 +909,9 @@ def _page(*pulls: dict, total: object = None, cursor: object = None) -> dict:
     }
 
 
-def _landing(*answers: object) -> tuple[facts_reader.LandingState, list[dict]]:
+def _landing(
+    *answers: object, unused: int = 0
+) -> tuple[facts_reader.LandingState, list[dict]]:
     left = list(answers)
     asked: list[dict] = []
 
@@ -919,7 +921,7 @@ def _landing(*answers: object) -> tuple[facts_reader.LandingState, list[dict]]:
         return left.pop(0)
 
     state = facts_reader.read_landing_state(query, "TheAxiomFoundation/rulespec-us")
-    assert left == []
+    assert len(left) == unused
     return state, asked
 
 
@@ -1012,14 +1014,29 @@ def test_a_file_list_that_github_cuts_short_counts_as_both() -> None:
 
 def test_a_list_past_the_page_bound_is_unread() -> None:
     pulls = facts_reader.MAX_PAGES + 1
-    endless = [_page(_open(n), total=pulls, cursor=f"p{n}") for n in range(1, pulls)]
-    assert _landing(*endless)[0] == facts_reader.LandingState(None, None)
+    listed = [_page(_open(n), total=pulls, cursor=f"p{n}") for n in range(1, pulls)]
+    listed.append(_page(_open(pulls), total=pulls))
+    state, asked = _landing(*listed, unused=1)
+    assert state == facts_reader.LandingState(None, None)
+    assert len(asked) == facts_reader.MAX_PAGES
 
     pages = facts_reader.MAX_FILE_PAGES + 1
     more = [_files("us/a.yaml", total=pages, cursor="f") for _ in range(pages - 2)]
+    more.append(_files("us/a.yaml", total=pages))
     answers = [{"data": {"repository": {"pullRequest": {"files": f}}}} for f in more]
     first = _page(_open(1, "us/a.yaml", total=pages, cursor="f"))
-    assert _landing(first, *answers)[0] == facts_reader.LandingState(None, None)
+    state, asked = _landing(first, *answers, unused=1)
+    assert state == facts_reader.LandingState(None, None)
+    assert len(asked) == facts_reader.MAX_FILE_PAGES  # the first page is in the list
+
+
+def test_files_pushed_while_the_pages_are_read_are_unread() -> None:
+    first = _page(_open(1, "us/a.yaml", total=2, cursor="f"))
+    grown = _files("us/b.yaml", "us/c.yaml", total=3)
+    state, _asked = _landing(
+        first, {"data": {"repository": {"pullRequest": {"files": grown}}}}
+    )
+    assert state == facts_reader.LandingState(None, None)
 
 
 def test_a_query_that_fails_is_unread() -> None:

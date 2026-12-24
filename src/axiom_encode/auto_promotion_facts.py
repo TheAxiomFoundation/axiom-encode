@@ -389,7 +389,11 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
             )
 
         files = _connection(files_page, MAX_FILE_PAGES)
-        if files is None or not all(type(item.get("path")) is str for item in files):
+        if (
+            files is None
+            or len(files) != changed
+            or not all(type(item.get("path")) is str for item in files)
+        ):
             return unread
         paths = [str(item["path"]) for item in files]
         if not draft and not CORPUS_PIN_PATHS.isdisjoint(paths):

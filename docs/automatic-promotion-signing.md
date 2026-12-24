@@ -295,7 +295,8 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
     again only after its stale signed pull request is closed. The refusal
     names at most five of them.
   - GitHub lists at most 3,000 files of a pull request. One with more counts
-    as both, because its list cannot show what it changes.
+    as a signed unit and, when it is not a draft, as a pin change, because its
+    list cannot show what it changes.
   - A signing run that has not opened its pull request yet is not in this
     list. The dispatcher starts nothing while such a run is unfinished; a run
     that another account starts at the same time is not seen. The wiring must
@@ -347,9 +348,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   pass reads one list of pull requests and about six requests for each
   candidate that it inspects; it inspects at most five and dispatches at most
   one. It runs every 30 minutes.
-- Only one signed candidate can land for one `main` head, because the admission
-  requires the current head ("Sign at landing time" says what keeps a second
-  signature from being made). A landing moves `main`; every other candidate
+- The admission requires the current `main` head, so signing takes one
+  candidate for each landing ("Sign at landing time" says what keeps a second
+  signature from being made on the same head). A landing moves `main`; every other candidate
   then needs a merge of `main` and its status again (published from the
   ledger, with no new review). Batches of up to five units and #2360 are the
   two ways to raise the rate.
