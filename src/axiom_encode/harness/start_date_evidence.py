@@ -3072,7 +3072,7 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
             "version (`path: versions[N].effective_from`) quotes from a bound "
             "amendment document, or from another manual page of the same "
             "publisher, where the text that states the start opens with "
-            '"Effective" and the date (or has "is effective" and the date)'
+            '"Effective" and the date (or prints "is effective" and the date)'
         )
     return "; ".join(parts)
 

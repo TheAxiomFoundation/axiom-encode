@@ -40,16 +40,15 @@ _PUBLISHER_DEPTH = 3
 _SCAFFOLD_START = date(1, 1, 1)
 
 # "Effective" (or "for the benefit month of") must open its statement: with a
-# capital at the start of a paragraph, after the end of a clause, or after "is",
+# capital at the start of a paragraph or after the end of a clause, or after "is",
 # "shall be" or another plain form. After any other word the date is not read, so
 # "no longer effective", "will not be effective" and "is repealed, effective" date
 # no start. Many right headings ("Income Limits Effective October 1, 2025") are not
 # read either: the strict side.
 _CLAUSE_OPENS = re.compile(
-    r"(?:[.;:\u2022\u25cf\u25aa]|\b(?:is|are|was|were|becomes?|became|(?:shall|will) be))"
-    r"\s*$",
-    re.IGNORECASE,
+    r"\b(?:is|are|was|were|becomes?|became|(?:shall|will) be)\s*$", re.IGNORECASE
 )
+_STATEMENT_STARTS = re.compile(r"(?:^|[.;:\u2022\u25cf\u25aa])\s*$")
 
 
 @dataclass(frozen=True)
@@ -173,8 +172,8 @@ def _year_window(phrase: str, value: date) -> bool:
 
 
 def _opens(text: str, start: int) -> bool:
-    if not text[:start].strip():
-        # A lower-case word at the start can be the rest of a cut sentence.
+    if _STATEMENT_STARTS.search(text[:start]):
+        # A lower-case word can be the rest of a sentence ("130% F.P.L. effective").
         return text[start].isupper()
     return _CLAUSE_OPENS.search(text[:start]) is not None
 
@@ -189,7 +188,7 @@ def amendment_start_supported(
 ) -> bool:
     """Whether the bound documents support ``start`` of the version ``field``."""
 
-    if starts is None:
+    if starts is None or not _ISO_DATE.fullmatch(start):
         return False
     try:
         value = date.fromisoformat(start)
@@ -234,7 +233,7 @@ def _names_version(
     """
 
     location = normalize_proof_location(str(atom.get("path") or ""))
-    if location.rpartition(".")[2] == "effective_to":
+    if location.rpartition(".")[2] in {"effective_to", "to"}:
         return False
     named = _VERSION_INDEX.match(location)
     version = _VERSION_INDEX.match(field)

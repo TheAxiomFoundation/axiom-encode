@@ -472,8 +472,8 @@ bound document, or another manual page of the same publisher, and both the quote
 and that page print "effective" directly before the date (or, for the first of a
 month, `effective 03/2026` or `benefit month of 03/2026 and ongoing`;
 `harness/amendment_start_evidence.py`). The word must open its statement: with a
-capital at the start of a paragraph, after `.`, `;`, `:` or a bullet, or after
-"is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
+capital at the start of a paragraph or after `.`, `;`, `:` or a round or square
+bullet, or after "is", "becomes" or "shall be". So "updated as of 03/23/2026", "no longer effective
 06/30/2024" and also "Income Limits Effective October 1, 2025" are not read, nor
 are "takes effect" and "comes into force". Limit: the code sees that the page
 dates something by that day, not that the day belongs to this rule or is a start.

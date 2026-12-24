@@ -176,6 +176,7 @@ def test_a_right_date_needs_its_proof():
         ("2024-06-30", NEW_PAGE, "Effective 06/30/2024."),
         # No day of the calendar.
         ("2025-13-01", OLD_PAGE, "Effective 10/01/2025"),
+        ("20251001", OLD_PAGE, "Effective 10/01/2025"),
         ("0001-01-01", NOTICE, "Effective 03/01/2026"),
     ],
 )
@@ -192,7 +193,8 @@ def test_a_proof_supports_its_own_version_only():
     assert refused(NEW, paths=("effective_from",)) == []
     assert refused(OLD, NEW, paths=("effective_from", second)) == ["2025-10-01"]
     # The proof of an end is no proof of the start.
-    assert refused(NEW, paths=("versions[0].effective_to",)) == ["2026-03-01"]
+    for path in ("versions[0].effective_to", "versions[0].to"):
+        assert refused(NEW, paths=(path,)) == ["2026-03-01"]
 
 
 def test_the_commencement_date_of_a_bound_document_passes():
@@ -273,6 +275,8 @@ def test_known_limit_the_date_of_another_rule_on_the_page_passes():
         ("Discontinued (effective 03/01/2026)", False),
         ("The rule is no longer\n\neffective 03/01/2026", False),
         ("Income Limits Effective March 1, 2026", False),
+        ("The limit is no longer 130% F.P.L. effective 03/01/2026", False),
+        ("Part 5 (Updated; Effective 03/01/2026)", True),
         ("The rule takes effect March 1, 2026", False),
         ("until the benefit month of 03/2026 and ongoing", False),
         ("for the benefit month of 03/2026", False),
