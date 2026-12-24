@@ -158,28 +158,32 @@ one read the splits and 7 cases with two fault votes.
 - There is no split by program yet: the sample has the same limit as the first
   value above.
 
-**Second read of 52 of them (same day): 36% (95% interval 29% to 43%), 68 of
+**Second read of 47 of the 240 (same day): 36% (95% interval 29% to 43%), 68 of
 186.** The packets of the first read took the neighbours of a unit in file order.
 In some files these are blocks of other pages. So 47 of the 240 modules were read
 without the text beside them. They were read again, with 5 stored candidates, on
 corrected packets, by two new readers under protocol 1 (a third one for splits).
-Ten modules whose first packet was right were read with them, to see what the new
-brief and readers change alone.
+Ten modules of the 240 whose first packet was right were read with them, to see what
+the new brief and readers change alone. They are a seeded draw; two of them were drawn
+again before the read, because the tool cannot open `us-ca/regulation`.
 
 | Set | Modules | First result | Second result |
 |---|---:|---|---|
 | Wrong neighbours, right | 22 | right | 13 right, 9 fault |
-| Wrong neighbours, no computed output | 10 | in doubt | 10 right; they stay outside the rate |
+| Wrong neighbours, no computed output | 10 | not read to an end | 10 right; they stay outside the rate |
 | Wrong neighbours, fault | 15 | fault | 14 fault, 1 right |
 | Stored candidates | 5 | right | 5 right |
 | Right neighbours (base) | 5 | right | 4 right, 1 fault |
 | Right neighbours (base) | 5 | fault | 4 fault, 1 right |
 
 - **Only 4 of the 9 new faults rest on neighbour text that the first packet did
-  not hold.** The other 5 rest on the unit itself. The base changes at a like
-  rate (1 of 5), but it is too small to measure it.
+  not hold.** The other 5 rest on the unit itself. In the base 1 of 5 changed the
+  same way, but the base is too small to measure a rate.
+- All 9 new faults are close: a reader says that another careful reader could
+  decide the other way.
 - With only these 4 changes the rate is 34% (27% to 42%). So the wrong neighbours
-  moved it by two to three points, and the new brief and readers by the rest.
+  moved it by two to three points. The rest comes from the new brief, the new
+  readers and plain variation between two reads. The data cannot separate these.
 - The modules with right neighbours were not read again, except for the base. So
   36% mixes two setups. A read of the whole sample under protocol 1 would give
   one number.
@@ -254,7 +258,9 @@ missing end date or a missing later version.
 7. **Program.** Each reader names the program of the unit from the text. This
    checks the program rule above.
 8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
-   in the same output: fault; the test persons may differ. Two `UNSURE` votes:
+   in the same output: fault; the test persons may differ. One error that hits
+   two outputs counts as the same when a reader names the output of the other in
+   the reason. Two `UNSURE` votes:
    unsettled. Anything else, also two `FAULT` votes for different errors, goes
    to a third fresh reader (its packet holds no control case), and two equal votes of three settle it. With no two
    equal votes it is unsettled. The person or agent who folds the votes decides
@@ -356,20 +362,25 @@ read took 80 of them and the 12 passes of a stored core run, in eight packets wi
 | Pass rate of the queue in the same days | 22% (21% to 23%) of 4,646 units |
 | Core passes | 3 faults of 12 |
 | Unsettled | 0 |
-| Control cases found | attention 13 of 16, planted edits 16 of 16 |
+| Control cases found, votes | attention 13 of 16, planted edits 16 of 16 |
+| Control cases found by both readers | attention 6 of 8, planted edits 8 of 8 |
 | Same first verdict of readers A and B | 98% (kappa 0.93) |
 | Start not shown by the packet | 36 of 80, of these 21 wrong |
 
-- Fault classes: 6 a missing condition, 4 a result outside the rule (one of them
+- Fault classes: 6 a missing condition (one of them also as a missing exception), 4 a result outside the rule (one of them
   also as a wrong value), 2 a wrong value, 1 each a missing exception, an extra
   condition or period, a wrong comparison, a name that is too wide.
-- **All 16 faults are close:** a reader of each one says that a careful second
-  reader could decide the other way. None is a plain error such as the planted
-  ones.
+- **All 16 faults are close:** in 15 both readers say that a careful second reader
+  could decide the other way, in 1 one of them does. Close does not mean weak: all
+  votes that found an attention case are close too, and some of the 16 are of the
+  same kind as a planted edit (no floor at zero, twice).
 - The first value above was 13% (6% to 26%), with another brief and other readers.
-  The two intervals overlap, so this is not a change of the encoder.
-- Readers A and B are the same model and get the same bytes. Their agreement shows
-  that the answer is stable. It does not show that it is right.
+  The two intervals overlap, so this does not show a change of the encoder.
+- Readers A and B are the same model and get the same bytes. Their agreement does
+  not show that the answer is right, nor that a new read gives it again. Six
+  attention cases were also in the second read of the landed modules: one went from
+  two `RIGHT` votes to two `FAULT` votes, and one from a split to two `FAULT` votes.
+  The seven planted edits in both reads got the same votes.
 - No test case ran in the engine yet (step 6).
 
 ### Cost and frequency
