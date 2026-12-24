@@ -120,6 +120,7 @@ from axiom_encode.harness.past_dates import (
 )
 from axiom_encode.harness.printed_date_role import (
     START_WORDS_TEXT,
+    ends_a_version,
     needs_start_words,
     starts_a_rule,
     starts_the_next_day,
@@ -2280,12 +2281,18 @@ def _excerpt_text(text: str) -> str:
 
 
 def _printed_start(
-    evidence: StartDateEvidence, start: date, text: str, excerpts: Sequence[str]
+    evidence: StartDateEvidence,
+    start: date,
+    text: str,
+    excerpts: Sequence[str],
+    *,
+    follows_a_version: bool = False,
 ) -> bool:
     """Whether the unit text or an outside excerpt prints ``start`` as a basis.
 
     In a statute or regulation the words around the date must make it a start
-    (:mod:`axiom_encode.harness.printed_date_role`).
+    (:mod:`axiom_encode.harness.printed_date_role`), or, for a version that
+    follows an earlier one of the same rule, the end of that earlier one.
     """
 
     texts = [text, *map(_excerpt_text, excerpts)]
@@ -2296,6 +2303,7 @@ def _printed_start(
         starts_a_rule(
             item, printed_date_spans(item, start), printed_date_spans(item, eve)
         )
+        or (follows_a_version and ends_a_version(item, printed_date_spans(item, start)))
         for item in texts
     )
 
@@ -3292,6 +3300,7 @@ def start_basis(
     *,
     source_text: str,
     proof_texts: Sequence[str] = (),
+    follows_a_version: bool = False,
 ) -> str | None:
     """The code-computed basis of one start date, or ``None`` when it has none.
 
@@ -3317,7 +3326,9 @@ def start_basis(
     if start in evidence.revision_dates:
         # Also when the page prints it: that is the page's revision label.
         return START_BASIS_REVISION if start in evidence.metadata_dates else None
-    if _printed_start(evidence, start, source_text, proof_texts):
+    if _printed_start(
+        evidence, start, source_text, proof_texts, follows_a_version=follows_a_version
+    ):
         return START_BASIS_PRINTED
     if (
         evidence.publisher_heading is not None
@@ -3364,7 +3375,14 @@ def module_start_bases(
     proof_rules = payload.get("rules")
     proof_rules = proof_rules if isinstance(proof_rules, list) else []
     records: list[StartBasisRecord] = []
-    for stated in _stated_starts(start_payload):
+    stated_starts = tuple(_stated_starts(start_payload))
+    first: dict[int, date] = {}
+    for stated in stated_starts:
+        if isinstance(stated.start, date) and stated.start != SCAFFOLD_START:
+            first[stated.rule_index] = min(
+                stated.start, first.get(stated.rule_index, stated.start)
+            )
+    for stated in stated_starts:
         start = stated.start
         basis: str | None = None
         if isinstance(start, date):
@@ -3386,6 +3404,7 @@ def module_start_bases(
                     if isinstance(proof_rule, Mapping)
                     else ()
                 ),
+                follows_a_version=start > first.get(stated.rule_index, start),
             )
             start = start.isoformat()
         records.append(

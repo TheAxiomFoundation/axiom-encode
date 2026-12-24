@@ -13,8 +13,9 @@ from collections.abc import Iterable, Sequence
 
 START_WORDS_TEXT = (
     'only behind words that start a rule, such as "effective", "beginning", '
-    '"for months on or after" or "increased to $50 on"; "residing on", "until" '
-    'and "before" start nothing'
+    '"for months on or after" or "increased to $50 on"; "residing on" starts '
+    'nothing, and a day behind "until" or "before" starts only the version that '
+    "follows an earlier version of the same rule"
 )
 
 _SPACE = re.compile(r"\s+")
@@ -92,6 +93,7 @@ _AMOUNT_LEAD = re.compile(
     r"\s*,?\s+on\s*$",
     re.IGNORECASE,
 )
+_VERSION_END_LEAD = re.compile(r"\b(?:before|prior\s+to|until)\s*$", re.IGNORECASE)
 # These make the date an end, a limit or an example. They only take the basis
 # away. The end of a rule counts in the whole clause before the date and in the
 # next words of the sentence ("is repealed, effective June 30, 2026", "Beginning January
@@ -164,6 +166,22 @@ def starts_the_next_day(text: str, spans: Sequence[tuple[int, int]]) -> bool:
     """Whether a period begins after a date at ``spans``, whose next day is not printed."""
 
     return any(_is_start(text, *span, _DAY_BEFORE_LEAD) for span in spans)
+
+
+def ends_a_version(text: str, spans: Sequence[tuple[int, int]]) -> bool:
+    """Whether the text says "before", "prior to" or "until" one of the dates.
+
+    "For tax years before January 1, 2026, a credit is allowed": the version
+    with the credit ends there, so the next version of the same rule starts there.
+    """
+
+    for start, _end in spans:
+        before = _SPACE.sub(" ", text[max(0, start - _READ) : start])
+        if _VERSION_END_LEAD.search(before) and not _PERSON.search(
+            _CLAUSE_END.split(before)[-1]
+        ):
+            return True
+    return False
 
 
 def _is_start(text: str, start: int, end: int, *leads: re.Pattern[str]) -> bool:
