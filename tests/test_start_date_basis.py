@@ -2749,13 +2749,27 @@ _NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded.
         "2014.",
         # A second Act stands outside the forms.
         _NAMES_AN_ACT + " The Agricultural Act of 2014 sets the limit.",
+        # The name does not run over a sentence end or a line without one.
+        "The person receives benefits under SNAP. The Agricultural Act of 2014 sets "
+        "the limit.",
+        "Assistance under TANF\nThe Personal Responsibility and Work Opportunity "
+        "Reconciliation Act of 1996 created this program.",
+        "Do not count payments under SSI. Under Title I of the Trade Act of 1974 a "
+        "limit applies.",
+        # A recent Act can be the start of the rule.
+        "Persons aged 55 to 64 must meet the work requirements under the One Big "
+        "Beautiful Bill Act of 2025.",
+        "The age limit is 54 in accordance with section 311 of the Fiscal "
+        "Responsibility Act of 2023.",
+        "Benefits under the Families First Act of 2020 are excluded.",
         # No name, no locator where the form needs one, or a range of years.
         "Benefits under the Act of 2008 are excluded.",
         "Benefits under an act of 2008 are excluded.",
         "The limit accords with, and is in accordance with the Agricultural Act of "
         "2014.",
         "A course as defined in the Higher Education Act of 1965 counts.",
-        "Benefits under the Budget Act of 2024\u20132025 are excluded.",
+        "Benefits under the Budget Act of 2014\u20132015 are excluded.",
+        "Subprograms under the\u00a0\u00a0Act of 2008 are excluded.",
         "Benefits under the\n\nFood and Nutrition Act of 2008 are excluded.",
         # Another relation to the Act.
         "Benefits set by the Food and Nutrition Act of 2008 are excluded.",
@@ -2764,6 +2778,31 @@ _NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded.
 )
 def test_an_act_name_beside_anything_that_can_date_still_bars(text):
     _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "word",
+    """
+    effect|effects|effective|effectively|eff|enact|enacted|enactment|re-enacted|passage
+    passed|passes|passing|became|become|becomes|becoming|adopt|adopted|adopts|adoption
+    signed|signature|since|after|afterward|afterwards|thereafter|hereafter|before|prior
+    previous|previously|earlier|later|until|till|through|thru|upon|as of|time of|wake of
+    first time|first applies|first applied|begin|begins|beginning|began|begun|commence
+    commences|commenced|commencing|commencement|start|starts|started|starting|end|ends
+    ended|ending|cease|ceases|ceased|no longer|expire|expires|expired|expiration|sunset
+    sunsets|terminate|terminates|terminated|termination|date|dates|dated|in force
+    operative|retroactive|retroactively|amend|amends|amended|amending|amendment
+    amendments|repeal|repealed|repeals|revise|revised|revises|revision|replace|replaced
+    replaces|change|changed|changes|raise|raised|raises|raising|increase|increased
+    increases|added|new|now|fiscal year|fiscal years|calendar year|calendar years
+    tax year|tax years|taxable year|taxable years|plan year|plan years|program year
+    program years
+    """.strip()
+    .replace("\n", "|")
+    .split("|"),
+)
+def test_each_word_that_can_date_keeps_the_act_year(word):
+    _bars_the_snapshot(f"({word.strip().upper()}) {_NAMES_AN_ACT}")
 
 
 @pytest.mark.parametrize(

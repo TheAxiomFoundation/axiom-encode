@@ -797,7 +797,10 @@ _US_CODE_NUMBER_YEAR = re.compile(
 #   6(d)(2) of the") and the name;
 # - "defined in" or "described in", a locator and the name;
 # - "in accordance with", a locator and the name.
-# The name is capitalized words before "Act of" and one year. A text with a
+# The name is capitalized words in one sentence, "Act of" and a year up to 2019:
+# a rule of this decade often starts with the Act that it names. A full stop
+# inside the name follows a single initial only ("Carl D. Perkins"), and a word
+# that opens a sentence ("The", "Under") is no name word. A text with a listed
 # word that can date something (:data:`_CAN_DATE`, anywhere in the unit) keeps
 # every Act year; that list only narrows. Any other year of an Act or of a
 # public law stays a stated date (7 U.S.C. 2016(f)(3): "Effective on the date
@@ -807,28 +810,158 @@ _UNDER_AN_ACT = (
     r"|[Rr]equirements?)"
 )
 _ACT_LOCATOR = (
-    rf"(?:[Ss]ection|[Tt]itle|[Pp]art|[Ss]ubtitle){_SPACE}(?:\d{{1,4}}[a-z]?|[IVX]{{1,6}}|[A-Z])"
+    rf"(?:[Ss]ection|[Tt]itle){_SPACE}(?:\d{{1,4}}|[IVX]{{1,6}})"
     rf"(?:\([A-Za-z0-9]{{1,5}}\))*(?:{_SPACE}\([^()\d]{{1,60}}\))?{_SPACE}of{_SPACE}"
 )
+_ACT_NAME_WORD = (
+    r"(?!(?:The|This|That|These|Those|Such|An?|It|If|When|Where|Under|By|In|On|At"
+    r"|For|From|With|As|No|All|Any|Each|Every|Act)\b)"
+    r"(?:[A-Z]\.|[A-Z][\w'\u2019-]*,?)"
+)
 _ACT_NAME = (
-    rf"(?:the{_SPACE})?(?:[A-Z][\w'\u2019-]*\.?,?{_SPACE}"
-    rf"(?:(?:and|of|for|[A-Z][\w'\u2019-]*\.?),?{_SPACE}){{0,12}}?)"
-    rf"Act{_SPACE}of{_SPACE}(?P<year>(?:19|20)\d{{2}})"
-    r"(?!\d|\s*[-\u2013\u2014/]\s*\d)"
+    rf"(?:the{_SPACE})?{_ACT_NAME_WORD}{_SPACE}"
+    rf"(?:(?:and|of|for|{_ACT_NAME_WORD}){_SPACE}){{0,12}}?"
+    rf"Act{_SPACE}of{_SPACE}(?P<year>19\d{{2}}|20[01]\d)"
+    r"(?!\d)"
 )
 _ACT_NAME_YEAR = re.compile(
-    rf"(?<![\w-])(?:{_UNDER_AN_ACT}{_SPACE}under{_SPACE}(?:{_ACT_LOCATOR})?"
+    rf"\b(?:{_UNDER_AN_ACT}{_SPACE}under{_SPACE}(?:the{_SPACE})?(?:{_ACT_LOCATOR})?"
     rf"|(?:(?:defined|described){_SPACE}in|[Ii]n{_SPACE}accordance{_SPACE}with)"
     rf"{_SPACE}{_ACT_LOCATOR})"
     rf"{_ACT_NAME}"
 )
+_CAN_DATE_WORDS = (
+    "effect",
+    "effects",
+    "effective",
+    "effectively",
+    "eff",
+    "enact",
+    "enacted",
+    "enactment",
+    "re-enacted",
+    "passage",
+    "passed",
+    "passes",
+    "passing",
+    "became",
+    "become",
+    "becomes",
+    "becoming",
+    "adopt",
+    "adopted",
+    "adopts",
+    "adoption",
+    "signed",
+    "signature",
+    "since",
+    "after",
+    "afterward",
+    "afterwards",
+    "thereafter",
+    "hereafter",
+    "before",
+    "prior",
+    "previous",
+    "previously",
+    "earlier",
+    "later",
+    "until",
+    "till",
+    "through",
+    "thru",
+    "upon",
+    "as of",
+    "time of",
+    "wake of",
+    "first time",
+    "first applies",
+    "first applied",
+    "begin",
+    "begins",
+    "beginning",
+    "began",
+    "begun",
+    "commence",
+    "commences",
+    "commenced",
+    "commencing",
+    "commencement",
+    "start",
+    "starts",
+    "started",
+    "starting",
+    "end",
+    "ends",
+    "ended",
+    "ending",
+    "cease",
+    "ceases",
+    "ceased",
+    "no longer",
+    "expire",
+    "expires",
+    "expired",
+    "expiration",
+    "sunset",
+    "sunsets",
+    "terminate",
+    "terminates",
+    "terminated",
+    "termination",
+    "date",
+    "dates",
+    "dated",
+    "in force",
+    "operative",
+    "retroactive",
+    "retroactively",
+    "amend",
+    "amends",
+    "amended",
+    "amending",
+    "amendment",
+    "amendments",
+    "repeal",
+    "repealed",
+    "repeals",
+    "revise",
+    "revised",
+    "revises",
+    "revision",
+    "replace",
+    "replaced",
+    "replaces",
+    "change",
+    "changed",
+    "changes",
+    "raise",
+    "raised",
+    "raises",
+    "raising",
+    "increase",
+    "increased",
+    "increases",
+    "added",
+    "new",
+    "now",
+    "fiscal year",
+    "fiscal years",
+    "calendar year",
+    "calendar years",
+    "tax year",
+    "tax years",
+    "taxable year",
+    "taxable years",
+    "plan year",
+    "plan years",
+    "program year",
+    "program years",
+)
 _CAN_DATE = re.compile(
-    r"\b(?:effect(?:s|ive\w*)?|eff|enact\w*|pass(?:age|ed)|became|becom(?:es?|ing)"
-    r"|adopt\w*|since|after|before|prior|previous\w*|earlier|later|until|till"
-    r"|through|upon|as\s+of|first\s+(?:time|appl\w*)|beg[aiu]n\w*|commenc\w*"
-    r"|start\w*|expir\w*|sunset\w*|terminat\w*|dates?|dated|in\s+force|operative"
-    r"|retroactiv\w*|amend(?:s|ed|ing|ments?)?|repeal\w*|revis\w*|new|now"
-    r"|(?:fiscal|calendar|tax|taxable|plan|program)\s+years?)\b",
+    r"\b(?:"
+    + "|".join(re.escape(word).replace(r"\ ", r"\s+") for word in _CAN_DATE_WORDS)
+    + r")\b",
     re.IGNORECASE,
 )
 
