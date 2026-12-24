@@ -136,7 +136,9 @@ def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
         elif entry["basis"] in (
             START_BASIS_CARRIED,
             START_BASIS_PAGE_LINE,
-        ) and start in {item.isoformat() for item in NEVER_CARRIED_STARTS}:
+        ) and start in [
+            item.isoformat() for item in NEVER_CARRIED_STARTS
+        ]:  # A list: a malformed start can be unhashable.
             problems.append(f"{where}: the start {start} is never `{entry['basis']}`")
     return problems
 

@@ -2275,6 +2275,9 @@ def test_only_a_replacement_manifest_may_name_a_carried_start():
     assert sbm.shape_problems([entry], replacement=True) == []
     assert sbm.shape_problems([entry])
     assert sbm.shape_problems([dict(entry, basis="scaffold")], replacement=True)
+    for start in ([], {}, None, 20081001):  # Reported, not raised.
+        malformed = dict(entry, effective_from=start)
+        assert sbm.shape_problems([malformed], replacement=True)
 
 
 @pytest.mark.parametrize("receipt_on", [True, False])

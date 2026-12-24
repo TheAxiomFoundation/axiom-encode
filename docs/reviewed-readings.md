@@ -120,8 +120,13 @@ words, such as `the first day of the month after enactment`, as a calendar date.
 **Read the whole text yourself.** The script does not see every date. It finds
 nothing in a year in words (`nineteen hundred ninety-six`), in a month alone
 (`each October`), in `(10/08)` inside a sentence, in `'08` alone, or in `the
-effective date` when nothing says that it is the date of this law. If such a form
-can be a start of the rule, do not approve the record.
+effective date` when nothing says that it is the date of this law. Forms such as
+`P.L.260-2013` and `year-2008` are also missing. Words that date a start and hold
+a year (`takes effect under the Act of 2008 on the first day of the next month`)
+appear as the year only. For a range the code compares the printed ends, not the
+years between them (`fiscal years 2007 through 2010`, a start in 2008). A dated
+proof text of another kind than `effective_period` is not read. If such a form can
+be a start of the rule, do not approve the record.
 
 A pending review lifts nothing, also in a local run. A malformed line switches
 off the whole file. Run `uv run pytest tests/test_reviewed_date_readings.py`
