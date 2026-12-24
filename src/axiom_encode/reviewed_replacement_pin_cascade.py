@@ -1,6 +1,7 @@
 """The proof-pin cascade of a reviewed same-path replacement.
 
-INACTIVE. ``PIN_CASCADE_ENABLED`` is ``False``. While it is not exactly
+``PIN_CASCADE_ENABLED`` is ``True``: the readers accept a signed pin refresh. No
+writer makes one while the replacement lane is off. While it is not exactly
 ``True`` every public entry point below refuses, and the lane keeps its
 blanket refusal of a primary that another module pins
 (``reviewed_replacement_universe.proof_import_pins``). The readers of an
@@ -54,16 +55,16 @@ from typing import Callable, Final, Iterable, Mapping, Sequence
 
 from .checks import ValidationIssue, declare_check
 
-# --- The switch. OFF. ---------------------------------------------------------
+# --- The switch. ON. ----------------------------------------------------------
 #
 # A constant on encoder main, read at call time: no environment variable, CLI
 # flag, dispatch input or repository setting turns it. Turning it on is a
 # reviewed change of this line, and it has effect only while the three
 # switches of the replacement lane are also exactly ``True``.
-PIN_CASCADE_ENABLED: Final[bool] = False
+PIN_CASCADE_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
 
-# --- The owner decision. OFF. -------------------------------------------------
+# --- The owner decision. ON. --------------------------------------------------
 #
 # Whether a pin refresh may supersede a pinner owner that does not count as
 # generated (a v1 manual or deterministic-repair manifest, or no owner).
@@ -72,7 +73,7 @@ SWITCHED_OFF: Final = "reviewed replacement pin cascade is switched off"
 # (``CHECK_PIN_OWNER``). Turning it on is the owner's decision, in a reviewed
 # change of this line. Either way, a pin-refresh manifest is its own owner
 # kind (``OWNER_PIN_REFRESH``), never a generator owner.
-PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = False
+PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER: Final[bool] = True
 
 OWNER_GENERATED: Final = "generated"
 OWNER_NOT_GENERATED: Final = "not-generated"

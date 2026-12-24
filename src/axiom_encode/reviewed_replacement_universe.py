@@ -1,8 +1,10 @@
 """Whole-tree before/after validation of a reviewed replacement.
 
-INACTIVE. ``UNIVERSE_VALIDATION_ENABLED`` is ``False``. While it is not
-exactly ``True`` every public function refuses before it reads anything, and
-nothing in ``src/``, ``scripts/`` or the workflows imports this module.
+``UNIVERSE_VALIDATION_ENABLED`` is ``True``. Only the replacement lane calls
+this module, and that lane is off
+(``reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED``). While the
+switch is not exactly ``True`` every public function refuses before it reads
+anything.
 
 Design: ``docs/reviewed-replacement-cross-jurisdiction.md``. The lane never
 decides which units a replacement can affect. It compiles every module and
@@ -51,8 +53,8 @@ from typing import Final, Iterable, Mapping
 from .dated_rule_join import DatedRuleJoinError
 from .program_year_join import check_composed_program, stage_joined_checkout
 
-# --- The switch. OFF. ---------------------------------------------------------
-UNIVERSE_VALIDATION_ENABLED: Final[bool] = False
+# --- The switch. ON. ----------------------------------------------------------
+UNIVERSE_VALIDATION_ENABLED: Final[bool] = True
 SWITCHED_OFF: Final = "reviewed replacement whole-tree validation is switched off"
 
 REPORT_SCHEMA: Final = "axiom-encode/reviewed-replacement-universe/v1"

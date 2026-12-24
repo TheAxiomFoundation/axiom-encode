@@ -312,9 +312,17 @@ class Replacement:
 # --- The switch ---------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_pinned():
-    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
-    assert receipt.enabled() is False
+def test_the_switch_is_on_and_pinned():
+    """The one pin of the shipped value."""
+    source = Path(receipt.__file__).read_text(encoding="utf-8")
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is True
+    assert "\nREVIEWED_REPLACEMENT_RECEIPT_ENABLED: Final[bool] = True\n" in source
+    assert "os.environ" not in source and "getenv" not in source
+    assert receipt.enabled() is True
+
+
+def test_switched_off_the_readers_refuse(monkeypatch):
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", False)
     with pytest.raises(receipt.ReceiptError, match="switched off"):
         receipt.binding_issues({}, manifest_label="m", manifest_path="m")
 

@@ -217,12 +217,15 @@ def changed_lines(before: bytes, after: bytes) -> list[tuple[str, str]]:
 # --- The switch ----------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_pinned():
-    """The one pin of the shipped value. Turning it on changes it here."""
+def test_the_switch_is_on_and_pinned():
+    """The one pin of the shipped value. The readers are on; no writer is:
+    ``enabled`` also needs the admission switch, which stays off."""
     source = Path(pc.__file__).read_text()
-    assert pc.PIN_CASCADE_ENABLED is False
-    assert "\nPIN_CASCADE_ENABLED: Final[bool] = False\n" in source
+    assert pc.PIN_CASCADE_ENABLED is True
+    assert "\nPIN_CASCADE_ENABLED: Final[bool] = True\n" in source
     assert "os.environ" not in source and "getenv" not in source
+    assert pc.readers_enabled() is True
+    assert admission.REVIEWED_REPLACEMENT_ENABLED is False
     assert pc.enabled() is False
 
 

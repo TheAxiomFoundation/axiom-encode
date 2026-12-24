@@ -215,9 +215,10 @@ def admitted(github=None, **record_changes) -> dict:
 # --- Switched off -------------------------------------------------------------
 
 
-def test_the_shipped_switches_are_off():
+def test_the_shipped_lane_is_off():
+    """The receipt readers are on; the admission switch keeps the lane off."""
     assert admission.REVIEWED_REPLACEMENT_ENABLED is False
-    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is False
+    assert receipt.REVIEWED_REPLACEMENT_RECEIPT_ENABLED is True
     assert run_binding.enabled() is False
 
 

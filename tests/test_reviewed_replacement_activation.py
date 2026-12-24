@@ -69,7 +69,12 @@ SWITCHES = (
 SWITCH_NAMES = tuple(name for _module, name in SWITCHES)
 # The shipped value of each switch: the only line of this file that a PR
 # which turns a switch on changes (``docs/reviewed-replacement-activation.md``).
-SHIPPED = {name: False for name in SWITCH_NAMES}
+SHIPPED = {name: False for name in SWITCH_NAMES} | {
+    "REVIEWED_REPLACEMENT_RECEIPT_ENABLED": True,
+    "PIN_CASCADE_ENABLED": True,
+    "UNIVERSE_VALIDATION_ENABLED": True,
+    "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER": True,
+}
 # A switch declaration, with or without a trailing comment.
 _DECLARATION = re.compile(
     r"^([A-Z][A-Z0-9_]*): Final\[bool\] = (True|False)\s*(?:#.*)?$", re.M

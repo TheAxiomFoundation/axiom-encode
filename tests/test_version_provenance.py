@@ -1180,6 +1180,9 @@ def test_signing_constants_match_the_provisioner():
             "src/axiom_encode/reviewed_pr_admission.py",
             "src/axiom_encode/prepare_signed_backfill.py",
             "src/axiom_encode/reviewed_replacement_pin_cascade.py",
+            "src/axiom_encode/reviewed_replacement_receipt.py",
+            "src/axiom_encode/reviewed_replacement_admission.py",
+            "src/axiom_encode/reviewed_replacement_run.py",
             "src/axiom_encode/signing_broker.py",
             "src/axiom_encode/_trusted_signing_bootstrap.py",
         }
