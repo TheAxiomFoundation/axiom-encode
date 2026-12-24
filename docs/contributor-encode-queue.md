@@ -168,6 +168,44 @@ on the newest main with only the module and test (origin must be
 reviewer call), and the push and draft-PR commands (`--push` runs them). For
 an existing candidate branch: `contributor record --branch B --citation C --out F`.
 
+## What happens after publish
+
+The queue owner reads the published branches into the local review intake
+with `scripts/contrib_branch_intake.py` (code:
+`src/axiom_encode/encode_queue/contrib_intake.py`). It reads with git only
+(no GitHub API call) and never writes to a branch or to `rulespec-us`:
+
+```text
+gh pr list --repo TheAxiomFoundation/rulespec-us --state open \
+  --search head:contrib/ --json headRefName,isCrossRepository,body \
+  --limit 200 > bodies.json        # one call; or give --review-record files
+uv run python scripts/contrib_branch_intake.py --rulespec <rulespec-us checkout> \
+  --out <intake inbox> --pr-bodies bodies.json \
+  --corpus-ref <ref> --corpus <ref>=<corpus checkout> [--login <login>]
+```
+
+It fetches `main` and `contrib/*` (into `refs/axiom-contrib-intake/`) and
+prints one line per branch: `accepted`, `harvested` (the same bytes are
+already in `--out` or a `--seen` folder; nothing is written) or `refused`
+with the reason. Exit 0: no branch refused; 1: a branch refused; 2: no run.
+
+A branch is refused unless: its commits beyond `origin/main` are one line of
+non-merge commits on a base that is an ancestor of `origin/main`; its change
+set is exactly one added module and its added companion, plus at most the
+derived index (the admission scope rule of the promotion lane), neither on
+`origin/main`; the module has `source_verification.corpus_citation_path` and
+`source_sha256` and at least one rule; exactly one passed review record binds
+these exact bytes; the record's citation is the module's own
+`corpus_citation_path`, the module is at that citation's RuleSpec path, and
+the branch name is the one `publish` gives it; and the corpus ref is known
+(from a `--bundle` that lists the unit as clean, else `--corpus-ref`).
+
+Per accepted branch it writes `<out>/<key>/unit.json` (the intake's unit
+fields; key `<short>.<module sha256[:12]>`), the module and companion bytes at
+`<generated>.yaml` and `<generated>.test.yaml`, and `intake.json` (branch,
+head, base, review record digest). `unit.json` is written last. `source` is
+`null`: the reviewer resolves the source text from `corpus` at `corpus_ref`.
+
 ## Report a refusal that looks wrong
 
 1. `uv run axiom-encode contributor bundle --run <run folder> --out bundle.json`
