@@ -1,3 +1,12 @@
+## 0.2.2523
+
+- Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
+
+## 0.2.2522
+
+- Leave the ancestor unit's module out of the encode context without the probe arm (#2678)
+- Give the encoder and the reviewer the text around a unit that decides how it applies (#2814)
+
 ## 0.2.2521
 
 - Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
