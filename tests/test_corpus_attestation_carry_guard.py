@@ -1477,12 +1477,50 @@ class TestGuardEndToEnd:
             repo, corpus_path=corpus, base_ref=base, all_files=True
         )
 
-    def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path):
-        """`--all` names the file of the stale manifest; a record can list it."""
+    @pytest.mark.parametrize(
+        "second",
+        [
+            None,
+            "{}",
+            '{"applied_files": [{"path": "us/statutes/26/2.yaml"}]}',
+        ],
+        ids=["one-file", "empty-second-manifest", "claiming-second-manifest"],
+    )
+    def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path, second):
+        """`--all` names the files of the stale manifest; a record can list them.
 
-        repo, corpus, base = self._build(tmp_path, switch=False, new_body="changed")
-        issues = [str(issue) for issue in self._guard(repo, corpus, base)]
+        With ``second`` the manifest covers a second file, and a broken
+        manifest stands at the position of that file.
+        """
+
+        from tests.test_cli import _signed_manifest_payload
+
         path = ".axiom/encoding-manifests/us/statutes/26/1.json"
+
+        def cover_second(repo):
+            if second is None:
+                return
+            rule = repo / "us/statutes/26/2.yaml"
+            rule.write_bytes((repo / "us/statutes/26/1.yaml").read_bytes())
+            payload = json.loads((repo / path).read_bytes())
+            del payload["signature"]
+            payload["applied_files"].append(
+                {
+                    "path": "us/statutes/26/2.yaml",
+                    "sha256": hashlib.sha256(rule.read_bytes()).hexdigest(),
+                }
+            )
+            (repo / path).write_text(json.dumps(_signed_manifest_payload(payload)))
+            broken = repo / path.replace("1.json", "2.json")
+            broken.write_text(second)
+            broken.chmod(0o644)
+
+        repo, corpus, base = self._build(
+            tmp_path, switch=False, new_body="changed", before_base=cover_second
+        )
+        issues = [str(issue) for issue in self._guard(repo, corpus, base)]
+        # The broken manifest stands at the base too: its issue is not new.
+        issues = [i for i in issues if "2.json is not an encoder apply" not in i]
         assert self.UNVERIFIED in issues
         raw = (repo / path).read_bytes()
         records = allowance_file(

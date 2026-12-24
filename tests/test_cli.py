@@ -48218,34 +48218,87 @@ class TestGuardGenerated:
             "us/policies/twice.yaml has overlapping apply-manifest ownership",
         ]
 
-    def test_all_mode_names_the_owner_at_the_position_of_the_module(self, tmp_path):
-        """A broken duplicate does not take the place of the module's owner."""
+    def test_all_mode_names_each_manifest_that_names_the_module(self, tmp_path):
+        """Taking one of several broken manifests away adds no line."""
 
         relative = "us/policies/held.yaml"
         self._source_backed_rule(tmp_path / relative)
         manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
         manifests.mkdir(parents=True)
-        for name in ("a", "held", "z"):
+
+        def write(name, *paths):
             path = manifests / f"{name}.json"
-            path.write_text(json.dumps({"applied_files": [{"path": relative}]}))
+            path.write_text(json.dumps({"applied_files": [{"path": p} for p in paths]}))
             path.chmod(0o644)
 
-        def guard():
-            return guard_generated_change_issues(
-                tmp_path, corpus_path=self.corpus_path, all_files=True
-            )
+        def lines():
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                issues = guard_generated_change_issues(
+                    tmp_path, corpus_path=self.corpus_path, all_files=True
+                )
+            return [i for i in issues if " is not an encoder apply" not in i]
 
-        before = guard()
         line = (
             ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
             "so us/policies/held.yaml has no verified manifest"
         )
-        assert before[3:] == [line.format("held")]
-        # Taking a broken duplicate away adds nothing to the result.
+        write("a", relative)
+        write("z", relative, relative)
+        # The manifest at the module's position names no file. It does not
+        # count beside manifests that name the module.
+        write("held")
+        assert lines() == [line.format("a"), line.format("z")]
         (manifests / "a.json").unlink()
-        assert set(guard()) < set(before)
-        (manifests / "held.json").unlink()
-        assert guard()[1:] == [line.format("z")]
+        assert lines() == [line.format("z")]
+        # Alone it stands for the module, whatever unusable paths it holds.
+        (manifests / "z.json").unlink()
+        for paths in ((), ("",), (".",), ("/" + relative,), ("us//policies/x.yaml",)):
+            write("held", *paths)
+            assert lines() == [line.format("held")], paths
+        (tmp_path / "us/policies/held.test.yaml").write_text("[]\n")
+        assert lines() == [
+            line.format("held").replace("held.yaml", "held.test.yaml"),
+            line.format("held"),
+        ]
+        # A validly signed owner that is refused stands before the others.
+        write("a", relative)
+        payload = self._model_manifest([{"path": relative, "sha256": "0" * 64}])
+        (manifests / "z.json").write_text(json.dumps(payload))
+        (manifests / "z.json").chmod(0o644)
+        (tmp_path / "us/policies/held.test.yaml").unlink()
+        assert [i for i in lines() if "could not be verified, so" in i] == [
+            line.format("z")
+        ]
+
+    def test_all_mode_states_each_issue_of_a_replaced_owner_once(self, tmp_path):
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifest = tmp_path / ".axiom/encoding-manifests/us/policies/held.json"
+        manifest.parent.mkdir(parents=True)
+        entry = {"path": relative, "sha256": _sha256_file(tmp_path / relative)}
+        manifest.write_text(json.dumps(self._model_manifest([entry])) + "\n")
+        manifest.chmod(0o644)
+        _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
+        _git(tmp_path, "commit", "-m", "base")
+        base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+        manifest.write_text(json.dumps({"applied_files": [entry]}))
+        _git(tmp_path, "add", ".axiom")
+        _git(tmp_path, "commit", "-m", "replace the owner")
+        with patch.dict(
+            os.environ,
+            {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+        ):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, base_ref=base, all_files=True
+            )
+        assert len(issues) == len(set(issues))
+        assert len([i for i in issues if "is not an encoder apply manifest" in i]) == 1
+        assert [
+            i for i in issues if "has no verified manifest" in i or "missing" in i
+        ] == [f"{relative} is missing a matching .axiom/encoding-manifests manifest"]
 
     def test_all_mode_accepts_a_moved_manifest_beside_standing_issues(self, tmp_path):
         self._source_backed_rule(tmp_path / "us/policies/plain.yaml")

@@ -31603,21 +31603,21 @@ def _guard_generated_change_issues(
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if path in unverified_owners:
+            missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
+            if path in unverified_owners and missing not in manifest_issues:
                 # One text for every reason, so that a standing issue reads
                 # the same at the base and at the head. It starts with the
                 # manifest, as each issue that a re-pin allowance can name.
-                issues.append(
-                    ValidationIssue(
-                        f"{unverified_owners[path]} could not be verified, so {path} "
-                        "has no verified manifest",
-                        check=UNVERIFIED_OWNER_CHECK,
+                for owner in unverified_owners[path]:
+                    issues.append(
+                        ValidationIssue(
+                            f"{owner} could not be verified, so {path} has no "
+                            "verified manifest",
+                            check=UNVERIFIED_OWNER_CHECK,
+                        )
                     )
-                )
             elif all_files:
-                issues.append(
-                    f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
-                )
+                issues.append(missing)
             else:
                 issues.append(
                     f"{path} changed but is not listed in a changed encoder apply manifest"
@@ -31661,7 +31661,8 @@ def _guard_generated_change_issues(
         )
     )
 
-    # The coverage check above can already have named a module.
+    # The checks above can state one issue twice, or name a module already.
+    manifest_issues = list(dict.fromkeys(manifest_issues))
     issues = [issue for issue in issues if issue not in manifest_issues]
     if issues and not manifest_issues:
         # Beside a manifest issue this would name a manifest that moved away,
@@ -31675,49 +31676,71 @@ def _guard_generated_change_issues(
 
 def _unverified_manifest_claims(
     repo_path: Path, manifest_paths: Sequence[str]
-) -> dict[str, str]:
-    """One of these manifests that names each file, read without verification.
+) -> dict[str, list[str]]:
+    """The manifests that name each file, read without a full verification.
 
-    It is the manifest at the file's own position, or else the first one.
-
-    The guard uses this only to word the issue of a module that no verified
-    manifest covers, never to accept one. A manifest that cannot be read, or
-    names no file, stands for the module at its own position.
+    The guard uses this only to word the issues of a module that no verified
+    manifest covers, never to accept one. If a manifest with a valid signature
+    names the file, the others are left out: it was the owner that went stale.
+    A manifest that names no file stands for the module at its own position,
+    but only if no other manifest names that module.
     """
 
-    claimed: dict[str, str] = {}
+    try:
+        verifier = _applied_encoding_manifest_verifier()
+    except SigningBrokerError:
+        verifier = None
+    signed: dict[str, list[str]] = defaultdict(list)
+    unsigned: dict[str, list[str]] = defaultdict(list)
+    positional: dict[str, list[str]] = defaultdict(list)
     for manifest_path in sorted(manifest_paths):
         relative = Path(manifest_path)
+        label = relative.as_posix()
+        raw, payload = b"", None
         try:
-            payload = json.loads(
-                read_bounded_regular_file(
-                    Path(repo_path),
-                    Path(repo_path) / relative,
-                    label="unverified encoder apply manifest",
-                    max_bytes=1024 * 1024,
-                )
+            raw = read_bounded_regular_file(
+                Path(repo_path),
+                Path(repo_path) / relative,
+                label="unverified encoder apply manifest",
+                max_bytes=1024 * 1024,
             )
+            payload = json.loads(raw)
         except (OSError, RuntimeError, ValueError, RecursionError):
-            payload = None
+            pass
         applied_files = (
             payload.get("applied_files") if isinstance(payload, dict) else None
         )
         named = {
             item["path"]
             for item in (applied_files if isinstance(applied_files, list) else ())
-            if isinstance(item, dict) and isinstance(item.get("path"), str)
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and _is_canonical_repo_file_path(item["path"])
         }
-        own: set[str] = set()
-        if relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
+        if named:
+            has_signature = verifier is not None and (
+                _historical_artifact_signature_issue(
+                    payload, verifier, Path(repo_path), label, raw
+                )
+                is None
+            )
+            for path in named:
+                (signed if has_signature else unsigned)[path].append(label)
+        elif relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
             module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
-            own = {
-                module.with_suffix(suffix).as_posix()
-                for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX)
-            }
-        for path in named or own:
-            if path in own or path not in claimed:
-                claimed[path] = relative.as_posix()
-    return claimed
+            for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX):
+                positional[module.with_suffix(suffix).as_posix()].append(label)
+    return {**positional, **unsigned, **signed}
+
+
+def _is_canonical_repo_file_path(text: str) -> bool:
+    path = Path(text)
+    return (
+        path.name != ""
+        and path.as_posix() == text
+        and not path.is_absolute()
+        and ".." not in path.parts
+    )
 
 
 @dataclass(frozen=True)

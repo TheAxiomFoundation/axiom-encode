@@ -610,7 +610,7 @@
       "requires": "In a full-tree guard run, every protected RuleSpec file has a verified owner manifest that lists it.",
       "severity": "important",
       "site": "axiom_encode/cli.py:_guard_generated_change_issues",
-      "title": "Only a manifest that could not be verified lists the file",
+      "title": "No verified manifest covers the file; an unverified one stands for it",
       "why": "A base and a head result are compared. Without this line one standing manifest issue hides a file that no verified manifest covers."
     },
     {

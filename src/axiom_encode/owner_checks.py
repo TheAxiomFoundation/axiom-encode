@@ -47,7 +47,7 @@ SINGLE_SIGNED_OWNER_CHECK = declare_check(
 
 UNVERIFIED_OWNER_CHECK = declare_check(
     "guard:owner/unverified",
-    title="Only a manifest that could not be verified lists the file",
+    title="No verified manifest covers the file; an unverified one stands for it",
     requires=(
         "In a full-tree guard run, every protected RuleSpec file has a verified "
         "owner manifest that lists it."
