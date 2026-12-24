@@ -77,10 +77,15 @@ def test_random_outlines_match_the_definition():
 
 
 def test_a_source_text_keeps_its_printed_case():
-    text = "(a) First duty.\n(1) Second duty.\n(A) Third duty."
+    text = "(a) First.\n  (1) Second.\n    (A) Third.\n    (B) Fourth.\n(b) Fifth."
     branches = recognize_source_structure(text)
-    assert [branch.display_path for branch in branches] == _by_definition(branches)
-    assert ("a", "1", "A") in {branch.display_path for branch in branches}
+    assert [(branch.path, branch.display_path) for branch in branches] == [
+        (("a",), ("a",)),
+        (("a", "1"), ("a", "1")),
+        (("a", "1", "a"), ("a", "1", "A")),
+        (("a", "1", "b"), ("a", "1", "B")),
+        (("b",), ("b",)),
+    ]
 
 
 class _Counted(str):
