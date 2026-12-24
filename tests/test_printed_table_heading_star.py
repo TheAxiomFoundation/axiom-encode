@@ -11,6 +11,7 @@ and not encoder outputs.
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 
 import pytest
@@ -183,6 +184,7 @@ STAR = "Income* 160% FPIG"
         # floats and allows a difference of 0.000001.
         TABLE.replace("$911", "$1.30").replace("130%", "130.00001%"),
         TABLE.replace("$911", "$1.30").replace("130%", "130.00015%"),
+        TABLE.replace("$911", "$1.30").replace("130%", "129.99985%"),
         TABLE.replace("$911", "$9,007,199,254,740,992").replace(
             "$1,187", "$9,007,199,254,740,993"
         ),
@@ -415,14 +417,46 @@ def test_a_ratio_cannot_stand_for_an_omitted_amount(printed, ratio):
     assert _issues(module, cases, source) != []
 
 
-def test_a_page_with_very_many_amounts_keeps_its_reading():
-    rows = " ".join(f"{n} ${1000 + n:,} ${2000 + n:,}" for n in range(1, 100))
+def _page_of_tables(*shapes: tuple[int, int]) -> str:
+    """Tables of (rows, columns) with 2 or 3 columns. No amount comes twice."""
+
+    amounts = itertools.count(1001)
     head = "Household Size 130% FPIG Maximum Net Monthly Income* 160% FPIG"
-    assert not _states(f"{head} {rows}")
-    more = " ".join(f"{n} ${3000 + n:,} ${4000 + n:,}" for n in range(1, 100))
-    last = " ".join(f"{n} ${5000 + n:,} ${6000 + n:,}" for n in range(1, 4))
-    assert not _states(f"{head} {rows} {head} {more}")
-    assert _states(f"{head} {rows} {head} {more} {head} {last}")
+    return " ".join(
+        head
+        + (" Maximum Thrifty Food Plan " if columns == 3 else " ")
+        + " ".join(
+            f"{size} " + " ".join(f"${next(amounts):,}" for _ in range(columns))
+            for size in range(1, rows + 1)
+        )
+        for rows, columns in shapes
+    )
+
+
+@pytest.mark.parametrize(
+    ("page", "amounts", "stated"),
+    [
+        (_page_of_tables((99, 2), (99, 2), (2, 2)), 400, False),
+        (_page_of_tables((98, 2), (98, 2), (3, 3)), 401, True),
+    ],
+)
+def test_a_page_with_more_than_400_amounts_keeps_its_reading(page, amounts, stated):
+    assert page.count("$") == amounts
+    assert _states(page) is stated
+
+
+@pytest.mark.parametrize("title", ["Chapter 8", "Chapter 10", "Chapter A"])
+def test_a_chapter_title_before_the_table_keeps_the_old_reading(title):
+    # The number reader takes the first row for a part of the title, so the
+    # amounts of that row are not asked for, with or without a star. A page is
+    # proven only where they are.
+    page = f"{title} {TABLE}"
+    assert _issues(_module(), _cases(), page) != []
+    assert _issues(_module(), _cases(), page.replace("*", "")) == []
+    module = _module(skip=("net_income_limit", 1))
+    cases = [case for case in _cases() if case["name"] != "size_1"]
+    assert _issues(module, cases, page.replace("*", "")) == []
+    assert _issues(module, cases, page) != []
 
 
 def test_a_table_has_at_most_twenty_labels():
