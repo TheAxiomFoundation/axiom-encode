@@ -238,9 +238,11 @@ class MetadataStartDates:
     not one readable date (a timestamp, a note that prints a date): they bar
     the snapshot and support nothing.
     ``unchanged_since`` is the date since which the corpus proves the text
-    unchanged. A row with that field states something about its date, so the
-    field is always one of ``unreadable_fields`` too: it bars the snapshot,
-    whether it proves a date or not.
+    unchanged. The field is then one of ``unreadable_fields`` too: the proved
+    date takes the place of the snapshot. So is a field that is no proof, for
+    any reason of form. A proof that gives this unit no date, because of the
+    text above it, says nothing against the snapshot and is not one of them
+    (:func:`candidate_start_date_evidence`).
     """
 
     dates: tuple[tuple[str, date], ...] = ()
@@ -3046,16 +3048,34 @@ def candidate_start_date_evidence(
             source_as_of=evidence.source_as_of,
         )
     )
-    if stated is not None and not components:
-        # A composed text has no proved date: a row that was removed between
-        # its rows shows in none of them.
-        since = read_text_unchanged_since(
-            resolved.selected_record.metadata,
-            citation_path=resolved.selected_record.row.citation_path,
-            source_as_of=evidence.source_as_of,
-        )
-        if since is not None and _text_above_is_dateless(corpus_citation_path, release):
-            stated = replace(stated, unchanged_since=since)
+    if stated is not None and UNCHANGED_SINCE_FIELD in stated.unreadable_fields:
+        proofs = [
+            read_text_unchanged_since(
+                record.metadata,
+                citation_path=record.row.citation_path,
+                source_as_of=evidence.source_as_of,
+            )
+            for record in (resolved.selected_record, *components)
+            if UNCHANGED_SINCE_FIELD in (record.metadata or {})
+        ]
+        if None not in proofs:
+            # A composed text has no proved date: a row that was removed between
+            # its rows shows in none of them.
+            if not components and _text_above_is_dateless(
+                corpus_citation_path, release
+            ):
+                stated = replace(stated, unchanged_since=proofs[0])
+            else:
+                # The proof says that the text stood on the capture day too. A
+                # proof that gives no start takes none away.
+                stated = replace(
+                    stated,
+                    unreadable_fields=tuple(
+                        name
+                        for name in stated.unreadable_fields
+                        if name != UNCHANGED_SINCE_FIELD
+                    ),
+                )
     return replace(
         evidence,
         basis_rule=True,

@@ -538,10 +538,13 @@ versions), in this order (`start_basis`):
   ([`harness/text_unchanged_since.py`](../src/axiom_encode/harness/text_unchanged_since.py)).
   The corpus compared the publisher's version of the section on every date of
   eCFR's change list and wrote the first day of the unbroken period, with its
-  evidence, as `text_unchanged_since` on the row. The field takes the place of
-  the snapshot: where it is present, with any value, the snapshot is barred,
-  and its date is a basis only when nothing else states a date (the conditions
-  of `snapshot` below, without this field). No earlier and no later day has
+  evidence, as `text_unchanged_since` on the row. The proved date takes the
+  place of the snapshot: it is a basis only when nothing else states a date
+  (the conditions of `snapshot` below), and then the snapshot is barred. A
+  proof that gives a unit no date, because of the text above it or because the
+  unit is a slice or composed, changes nothing: the snapshot stands or falls
+  as it does without the field. A field of any other form is no proof and bars
+  the snapshot. No earlier and no later day has
   this basis. The value must be one object with exactly the known keys, a
   known comparison method and the exact eCFR addresses of the row's own
   section on that day, and its period must end on the row's `source_as_of`.
