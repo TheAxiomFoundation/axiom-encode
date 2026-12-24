@@ -993,6 +993,14 @@ def test_a_pin_cascade_may_not_change_the_index(on, monkeypatch):
         ),
         f"changes {INDEX_PATH} together with a pin cascade",
     )
+    outside = "us/notes/7/pinner.yaml"
+    refused(
+        make_api(
+            extra_both={outside: b"rules: []\n"},
+            extra_head={outside: b"rules: []\n# refreshed\n"},
+        ),
+        f"changes {outside}, which is neither the replacement",
+    )
 
 
 # --- Scope refusals ---------------------------------------------------------------

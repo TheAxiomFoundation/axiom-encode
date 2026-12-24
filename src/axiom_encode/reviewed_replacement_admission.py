@@ -434,12 +434,20 @@ def replacement_scope_issue(
 
 
 def _is_refreshable_module(path: str) -> bool:
-    """A module unit (not a companion, not a ``.axiom`` path) with a plain path."""
-    from . import reviewed_replacement_pin_cascade as pin_cascade
+    """A module unit (not a companion, not a ``.axiom`` path) with a plain path.
 
+    It stands under a RuleSpec root, as the publication requires of every
+    path it stages, so no signature is made for a pinner that cannot publish.
+    """
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+    from .prepare_signed_backfill import RULESPEC_ATOMIC_ROOTS
+
+    parts = path.split("/")
     return (
         _plain_path(path)
         and pin_cascade.is_module_path(path)
+        and len(parts) > 2
+        and parts[1] in RULESPEC_ATOMIC_ROOTS
         and not any(_fold_segment(part) == ".axiom" for part in path.split("/"))
     )
 

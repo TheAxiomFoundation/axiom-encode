@@ -117,7 +117,8 @@ class Landing(receipt_case.Replacement):
     ``kept`` records an owner as another module's and leaves it, ``classes``
     records another owner class, ``unrelated`` gives the candidate no parent,
     ``executable`` is a file that the candidate makes executable. ``stale``
-    adds to each pinner a pin of the primary that is stale on the base.
+    adds to each pinner a pin of the primary that is stale on the base,
+    ``second`` one that is fresh.
     """
 
     def __init__(
@@ -132,6 +133,7 @@ class Landing(receipt_case.Replacement):
         unrelated=False,
         executable=None,
         stale=False,
+        second=False,
     ):
         self.kept = frozenset(kept)
         self.classes = classes or {}
@@ -160,6 +162,9 @@ class Landing(receipt_case.Replacement):
             pins = [(f"{reference(target)}#{name}", pc_case.pin(files[target]))]
             if stale:
                 pins.append((f"{reference(PRIMARY)}#{STALE_NAME}", STALE_HASH))
+            if second:
+                fresh = pc_case.pin(files[PRIMARY])
+                pins.append((f"{reference(PRIMARY)}#{STALE_NAME}", fresh))
             files[path] = pc_case.module([(rule, pins)], imports=[reference(target)])
             self.pinner_owners[path] = {
                 receipt.owner_layout_paths(path)[index]: owner(path, backend, index)
@@ -696,6 +701,50 @@ def test_a_pin_that_stays_stale_is_not_a_rewrite(tmp_path, lane_on):
     assert len(record["pinners"][0]["rewrites"]) == 1
     assert STALE_HASH.encode() in landing.read(CO)
     assert landing.verify().installed == one_installed()
+
+
+def test_a_pinner_with_two_fresh_pins_publishes_both(tmp_path, lane_on):
+    landing = Landing(tmp_path, ONE, second=True)
+    record = landing.receipt[receipt.BINDING_FIELD]["pin_cascade"]
+    assert len(record["pinners"][0]["rewrites"]) == 2
+    assert landing.verify().installed == one_installed()
+
+
+def test_an_omitted_pin_of_a_changed_module_refuses(tmp_path, lane_on):
+    """The writer refreshes and signs one pin of two: receipt, candidate, replay
+    and pin refresh agree, and the second pin would land stale."""
+
+    def edit(item: pc.Pinner) -> pc.Pinner:
+        kept = item.rewrites[:1]
+        after = pc.replay_pin_refresh(before[0], [kept[0].record()])
+        return edited(item, after, rewrites=kept)
+
+    first = tmp_path / "first"
+    first.mkdir()
+    before = [Landing(first, ONE, second=True).files[CO]]
+    second = tmp_path / "second"
+    second.mkdir()
+    landing = Landing(second, ONE, second=True, edit={CO: edit})
+    assert landing.issues() == [f"{CO} still pins the old bytes of {PRIMARY}"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"base_target_hash": "sha256:" + "9" * 64}, {"target_path": IMPORTED}],
+)
+def test_a_stale_record_that_is_not_of_a_changed_module_refuses(
+    tmp_path, lane_on, change
+):
+    landing = Landing(tmp_path, ONE, stale=True)
+    record = landing.receipt[receipt.BINDING_FIELD]["pin_cascade"]
+    (stale,) = record["preexisting_stale"]
+    stale.update(change)
+    landing.put(CANONICAL, landing.sign_receipt(landing.receipt[receipt.BINDING_FIELD]))
+    assert landing.issues() == [
+        f"{CANONICAL} reviewed_replacement preexisting_stale {CO} line "
+        f"{stale['line']} does not name a changed module with the hash of its old "
+        "bytes"
+    ]
 
 
 # --- Known bad: only one of the reused checks sees it --------------------------------
