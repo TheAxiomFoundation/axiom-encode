@@ -9612,17 +9612,32 @@ _PRINTED_SIZE_TABLE = re.compile(
     rf"(?P<further>(?:\s+\+?{_PRINTED_SIZE_TABLE_AMOUNT})+))?"
     r"(?=\s|$)"
 )
+# A percentage between two labels may belong to either: `130% FPIG Maximum Gross
+# Monthly Income* 160% FPIG` names a column `Income* 160% FPIG` when labels take
+# the percentage behind them, and `130% FPIG Maximum Gross Monthly Income*` when
+# they take the one before them.
+_PRINTED_SIZE_TABLE_LABEL_READINGS = (
+    _PRINTED_SIZE_TABLE_LABEL,
+    rf"(?:(?:{_PRINTED_SIZE_TABLE_PERCENTAGE}\s+)?"
+    r"Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
+    rf"(?:\s+\({_PRINTED_SIZE_TABLE_PERCENTAGE}\))?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}"
+    r"|Maximum\s+Thrifty\s+Food\s+Plan)",
+)
 # The star of `Monthly Income* 160% FPIG`: it touches the word before it and
 # stands apart from the percentage of the label.
 _PRINTED_SIZE_TABLE_HEADING_STAR = re.compile(
     rf"(?<=Income)\*(?=\s+{_PRINTED_SIZE_TABLE_PERCENTAGE})"
 )
-# The other text of a page that prints only such tables: a closed list of title
-# words, single capital letters, numbers and dates. It holds no verb.
+# The other text of a page that prints only such tables: these title forms and
+# nothing else. Single words and numbers could state a product (`Income X 2`).
 _PRINTED_SIZE_TABLE_PAGE_TITLE = re.compile(
-    r"(?:\s|(?<!\S)(?:Appendix|Chapter|Section|Table|Page|SNAP|Income|Limits|"
-    r"Effective|January|February|March|April|May|June|July|August|September|"
-    r"October|November|December|[A-Z]|\d{1,4}(?:\.\d{1,3})?)[.,:]?(?!\S))*"
+    r"(?:\s|(?<!\S)(?:"
+    r"(?:Appendix|Chapter|Page|Section|Table)\s+(?:[A-Z]|\d{1,4})"
+    r"|(?:SNAP\s+)?Income\s+Limits"
+    r"|Effective\s+(?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\s+\d{1,2},\s+20\d{2}"
+    r")[.,:]?(?!\S))*"
 )
 # Unit tables by household size whose heading stars are proven footnote marks.
 _PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
@@ -9634,18 +9649,23 @@ def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
     """Whether the table prints every cell, so no column has to be worked out.
 
     The sizes run from 1 without a gap, and each row, also the row for each
-    further member, has exactly one dollar amount for each column label.
+    further member, has exactly one dollar amount for each column label, whether
+    a label takes the percentage before it or behind it.
     """
 
     rows = re.split(r"\s+(?=\d)", table["rows"])[1:]
     widths = {row.count("$") for row in rows}
     if table["further"]:
         widths.add(table["further"].count("$"))
-    labels = re.findall(_PRINTED_SIZE_TABLE_LABEL, table["headings"])
+    names = {
+        len(re.findall(label, table["headings"]))
+        for label in _PRINTED_SIZE_TABLE_LABEL_READINGS
+    }
     return (
         len(rows) > 1
         and [int(row.split()[0]) for row in rows] == list(range(1, len(rows) + 1))
-        and widths == {len(labels)}
+        and len(widths) == 1
+        and widths == names
     )
 
 

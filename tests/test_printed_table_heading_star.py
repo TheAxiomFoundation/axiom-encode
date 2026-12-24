@@ -31,11 +31,12 @@ UNNAMED = "complete-source-unit:numeric-recall/value-unnamed"
 # No column is a fixed multiple of another.
 COLUMNS = {
     "net_income_limit": ((911, 1207, 1533, 1871), 349),
-    "gross_income_limit": ((1433, 1951, 2467, 2939), 541),
+    "gross_income_limit": ((1187, 1571, 1993, 2437), 457),
+    "wider_income_limit": ((1433, 1951, 2467, 2939), 541),
     "food_plan_amount": ((187, 353, 509, 641), 131),
 }
 HEADINGS = (
-    "Household Size Maximum Net Monthly Income (100% FPIG) "
+    "Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG "
     "Maximum Gross Monthly Income* 160% FPIG Maximum Thrifty Food Plan"
 )
 
@@ -72,10 +73,10 @@ def _states(text: str) -> bool:
     [
         TABLE,
         f"{HEADINGS} {_rows()}",
-        f"Appendix A Income Limits {TABLE}",
+        f"Appendix A SNAP Income Limits {TABLE}",
         f"{TABLE} Page 5.",
         f"{TABLE} Effective October 1, 2025 {TABLE}",
-        TABLE.replace("member $349 $541 $131", "person +$349 +$541 +$131"),
+        TABLE.replace("member $349 $457 $541 $131", "person +$349 +$457 +$541 +$131"),
         # The start of the page in the issue.
         "Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG Maximum "
         "Gross Monthly Income* 160% FPIG 165% FPIG 200% FPIG Maximum Thrifty Food "
@@ -122,6 +123,10 @@ STAR = "Income* 160% FPIG"
                 "Limit Net Of Shelter Costs",
                 "Benefit: Food Plan-Income",
                 "Income/2",
+                "Income Limits: Income X 1.25",
+                "Limits X 2",
+                "Chapter 5 Income X 12",
+                "Income Limits 1.6",
                 "See Chapter 5",
                 "of Income",
             )
@@ -142,7 +147,7 @@ STAR = "Income* 160% FPIG"
         TABLE.replace(" $131", ""),
         TABLE.replace("Each additional member", "Each additional member, add"),
         TABLE.replace("Each additional member", "For each additional member"),
-        TABLE.replace(" 3 $1,533 $2,467 $509", ""),
+        TABLE.replace(" 3 $1,533 $1,993 $2,467 $509", ""),
         TABLE.replace("1 $911", "0 $911"),
         TABLE.replace("$1,433", "$1,433.5"),
         # A heading that says how its column is worked out, or another label.
@@ -158,7 +163,20 @@ STAR = "Income* 160% FPIG"
         "Household Size Maximum Net Monthly Income Maximum Gross Monthly Income* "
         "160% FPIG Maximum Thrifty Food Plan 1 $911 $187 2 $1,207 $353",
         # More percentages than printed columns.
-        TABLE.replace("(100% FPIG)", "(100% FPIG) 130% FPIG 165% FPIG"),
+        TABLE.replace("(100% FPIG)", "(100% FPIG) 165% FPIG"),
+        # The columns are all printed under one reading of the labels only.
+        "Household Size Maximum Net Monthly Income (100% FPIG) Maximum Gross "
+        "Monthly Income* 160% FPIG 200% FPIG 1 $973 $1,265 $1,946 "
+        "2 $1,311 $1,705 $2,622",
+        "Household Size 130% FPIG Maximum Net Monthly Income* 160% FPIG Maximum "
+        "Gross Monthly Income 1 $911 $1,433 2 $1,207 $1,951",
+        # One row fits the one reading, the next row fits the other.
+        "Household Size 130% FPIG Maximum Net Monthly Income* 160% FPIG Maximum "
+        "Gross Monthly Income 1 $911 $1,433 2 $1,207 $1,433 $1,951",
+        # A single row.
+        f"{HEADINGS} 1 $911 $1,187 $1,433 $187",
+        "Household Size Maximum Net Monthly Income* 160% FPIG Maximum Thrifty Food "
+        "Plan 1 $911 $187 2 $1,207 $353",
         # Another kind of table.
         TABLE.replace("Household Size", "Taxable Income"),
     ],
@@ -190,8 +208,9 @@ def _module(columns=COLUMNS, *, skip: tuple = (), further: bool = True) -> str:
             "Count",
             "        formula: |-\n          4",
         ),
-        # The percentage of the column label is asked for too, as on main.
-        _parameter("gross_income_ratio", "Rate", "        formula: |-\n          1.60"),
+        # The percentages of the column labels are asked for too, as on main.
+        _parameter("gross_income_ratio", "Rate", "        formula: |-\n          1.30"),
+        _parameter("wider_income_ratio", "Rate", "        formula: |-\n          1.60"),
     ]
     for name, (amounts, more) in columns.items():
         values = "\n".join(
@@ -317,7 +336,7 @@ def test_each_printed_amount_is_asked_for(column, size):
 
 def test_the_amounts_for_each_further_member_are_asked_for():
     issues = _issues(_module(further=False), _cases(further=False))
-    assert _unnamed(issues) == ["131", "349", "541"]
+    assert _unnamed(issues) == ["131", "349", "457", "541"]
 
 
 ONCE = "(household_size - largest_tabulated_household_size) * "
