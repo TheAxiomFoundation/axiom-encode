@@ -1695,8 +1695,9 @@ def _batch_scope_issue(
     """Name the unit or the file that makes a batch's change set wrong.
 
     The change set of the candidate must be exactly the named units: each
-    unit's primary and companion, both added, and nothing else. A unit the operator did not name shows as a file of no named
-    unit; a named unit the candidate lacks shows as a missing file.
+    unit's primary and companion, both added, and nothing else. A unit the
+    operator did not name shows as a file of no named unit; a named unit the
+    candidate lacks shows as a missing file.
     """
     status = {}
     for item in files:
@@ -1842,8 +1843,9 @@ def verify_reviewed_pr(
     exact head (``True``). The admission names its basis.
 
     New modules only. The exact primary and companion are the only allowed
-    changes; the derived index (``INDEX_PATH``) is refused like any other file. No fork, stacked base, deleted/renamed file,
-    signed-manifest change, workflow change or unrelated candidate is admitted.
+    changes; the derived index (``INDEX_PATH``) is refused like any other file.
+    No fork, stacked base, deleted/renamed file, signed-manifest change,
+    workflow change or unrelated candidate is admitted.
 
     A ``BatchPromotionSelector`` (``MULTI_UNIT_PROMOTION_ENABLED``) names every
     unit of the candidate. The same reads and rules apply; the change set must

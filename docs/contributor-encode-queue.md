@@ -242,8 +242,8 @@ A branch is refused unless all of these hold:
    base that is an ancestor of `origin/main`.
 2. Its change set is exactly one added module and its added companion (the
    admission scope rule of the promotion lane). Any change to
-   `.axiom/index/provisions_to_rules.json` is refused: this is stricter than
-   the lane on purpose, because `publish` never changes the index.
+   `.axiom/index/provisions_to_rules.json` is refused, as in the lane;
+   `publish` never changes the index.
 3. Both files are regular files (mode `100644`): no symlink, gitlink or
    executable. Neither is on `origin/main`.
 4. The module has `source_verification.corpus_citation_path` and

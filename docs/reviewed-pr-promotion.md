@@ -9,17 +9,17 @@ approval.
 
 ## Scope and authority
 
-The central `targeted-signed-reencode.yml` workflow, dispatched on encoder main,
-can promote one new primary and companion from a same-repository RuleSpec PR
-based on current RuleSpec main. No other file may change; the derived reverse
-index (`.axiom/index/provisions_to_rules.json`) is refused too. Existing-module
-replacements, stacked PR bases,
-forks, workflow changes, manifests, imports, queues and repair inputs are refused.
-Scope is derived from complete recursive base/head leaf-tree differences (path,
-type, mode and object ID), not just the mutable PR-files response. Both PR files
-and immutable comparison files must agree exactly with that delta; truncated or
-contradictory evidence fails closed. Later live revalidation checks mutable
-authorization against the provisioned receipt, not repeated immutable queries.
+The central `targeted-signed-reencode.yml` workflow, dispatched on encoder
+main, can promote one new primary and companion from a same-repository RuleSpec
+PR based on current RuleSpec main. No other file may change; the derived
+reverse index (`.axiom/index/provisions_to_rules.json`) is refused too.
+Existing-module replacements, stacked PR bases, forks, workflow changes,
+manifests, imports, queues and repair inputs are refused. Scope is derived from
+complete recursive base/head leaf-tree differences (path, type, mode and object
+ID), not just the mutable PR-files response. Both PR files and immutable
+comparison files must agree exactly with that delta; truncated or contradictory
+evidence fails closed. Later live revalidation checks mutable authorization
+against the provisioned receipt, not repeated immutable queries.
 
 ## Candidate requirements: the source pin
 
@@ -830,9 +830,9 @@ switch goes on; items 3 to 5 were open when it did.
    CI runs the test on the engine commit of `ci.yml`; on 2026-12-24 it was
    also run on the commit that the signing runs use, `89571cc2a938`.
 5. **The derived index.** Done: the lane refuses it, for a batch and for a
-   single unit. RuleSpec builds the index from the modules, does not track it,
-   and has a test that fails when anything under `.axiom/index/` is tracked, so
-   a candidate that carried it could not land.
+   single unit. `rulespec-us` builds the index from the modules, does not track
+   it, and has a test that fails when anything under `.axiom/index/` is
+   tracked, so a candidate that carried it could not land.
 
 ### What is not built
 

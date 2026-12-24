@@ -299,8 +299,8 @@ def replacement_scope_issue(
     The change set must be exactly: the primary, ``modified`` and on ``main``
     as a regular 100644 blob; its companion ``modified``, ``added`` or
     unchanged (but present at the head); and at most the derived index
-    ``INDEX_PATH`` (``added`` or ``modified``), exactly as the new-module lane
-    permits it. With a pin cascade the index may not change: the receipt does
+    ``INDEX_PATH`` (``added`` or ``modified``), as the new-module lane did
+    until #3050. With a pin cascade the index may not change: the receipt does
     not name it, so ``verify_publication`` would refuse it after signing.
     Nothing is removed or renamed. No other ``.axiom`` path
     (manifests, receipts, registries) changes: the signing run writes those.

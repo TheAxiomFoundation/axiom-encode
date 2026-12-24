@@ -17,8 +17,8 @@ A branch is accepted only when all of these hold (fail closed):
 - its change set against that base is exactly one module and its companion,
   both added (``reviewed_pr_admission._batch_scope_issue``, the admission
   scope rule of the promotion lane, called directly), both regular files
-  (mode ``100644``), and neither path is on ``origin/main``. Unlike the lane,
-  a change to the derived index is refused too: ``publish`` never makes one;
+  (mode ``100644``), and neither path is on ``origin/main``. A change to the
+  derived index is refused as in the lane: ``publish`` never makes one;
 - the module has ``module.source_verification.corpus_citation_path`` and
   ``source_sha256`` and at least one rule
   (``program_checklist.units.module_has_rules``);
