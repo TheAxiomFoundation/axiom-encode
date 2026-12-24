@@ -1,0 +1,112 @@
+name: Candidate review publication
+
+# Writes the trusted review status (axiom/candidate-review) on one rulespec-us
+# candidate as the axiom-candidate-review GitHub App
+# (docs/automatic-promotion-signing.md, "The review status App").
+# INACTIVE: no App is enrolled in the encoder, so the plan job refuses and the
+# job that holds the key does not start.
+#
+# Two jobs, on two runners. "plan" runs the encoder and its locked packages on
+# the candidate and has no key. "publish" has the key and runs one
+# standard-library program of this repository, and nothing else. Neither has a
+# write permission of this repository.
+#
+# Only a dispatch on main, by an enrolled signing owner, first attempt. The
+# environment's branch rule (main only) keeps the key from every other ref.
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: rulespec-us candidate pull request number
+        required: true
+        type: string
+      head:
+        description: Its reviewed head commit (40 lowercase hex characters)
+        required: true
+        type: string
+      replacement_binding:
+        description: Reviewed replacement only, the content of its .replacement-binding.json file
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# One publication at a time for one head: two runs must not both see a head
+# without a status.
+concurrency:
+  group: candidate-review-publish-${{ inputs.head }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check the review record (no key)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      publication: ${{ steps.plan.outputs.publication }}
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::dispatch this workflow on main"
+            exit 1
+          fi
+
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install locked dependencies
+        run: uv sync --locked --python 3.13
+
+      # Objects only: no file of the candidate is written to a work tree.
+      - name: Fetch the candidate head
+        env:
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the head is not a full commit SHA"; exit 1; }
+          git init -q --bare "$RUNNER_TEMP/rulespec-us.git"
+          git -C "$RUNNER_TEMP/rulespec-us.git" fetch -q --depth=1 --no-tags \
+            https://github.com/TheAxiomFoundation/rulespec-us.git "$HEAD_SHA"
+
+      - name: Plan the status with the publisher's checks
+        id: plan
+        env:
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+          HEAD_SHA: ${{ inputs.head }}
+          REPLACEMENT_BINDING: ${{ inputs.replacement_binding }}
+        run: |
+          .venv/bin/python -I scripts/plan_app_review_status.py \
+            --repo "$RUNNER_TEMP/rulespec-us.git"
+
+  publish:
+    name: Write the status as the App
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds the App's key and client ID; its branch rule allows only main.
+    environment: candidate-review-status
+    steps:
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # The only step with the key. "exec": the program itself gets the cancel
+      # signal and revokes its token.
+      - name: Write the planned status
+        env:
+          AXIOM_CANDIDATE_REVIEW_APP_KEY: ${{ secrets.AXIOM_CANDIDATE_REVIEW_APP_KEY }}
+          AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID: ${{ vars.AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID }}
+          PUBLICATION_JSON: ${{ needs.plan.outputs.publication }}
+        run: exec /usr/bin/python3 -I -S scripts/candidate_review_app.py publish

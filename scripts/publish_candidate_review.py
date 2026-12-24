@@ -175,20 +175,25 @@ def publish(
     return payload
 
 
-def _plan_and_post(
+def plan_candidate(
     *,
     repository: str,
     pull_request: int,
     head: str,
     repo: Path,
-    records: list[dict],
+    records: list[dict] | None,
     ledger: dict,
-    ledger_path: Path,
     publisher: object,
     api: Api,
     replacement_binding_file: Path | None,
-) -> dict:
-    """Read the candidate, plan, record and post. Called under the lock."""
+) -> object:
+    """Read the candidate and return its ``Publication``, or refuse.
+
+    It writes nothing. ``records`` are the review records to publish;
+    ``None`` means the records that the pull request body shows (the App
+    workflow, which has no record files). The plan is the same: it always
+    publishes exactly what the body shows.
+    """
 
     from axiom_encode import candidate_review_record as crr
     from axiom_encode import candidate_review_status as crs
@@ -217,6 +222,8 @@ def _plan_and_post(
         body_records = crr.extract_records("" if body is None else body)
     except crr.ReviewRecordError as exc:
         raise crs.PublishRefused(str(exc)) from exc
+    if records is None:
+        records = body_records
     replacement_binding = None
     if replacement_binding_file is not None:
         try:
@@ -247,7 +254,7 @@ def _plan_and_post(
             )
         )
     statuses, complete = crs.read_statuses(api, repository, head)
-    plan = crs.plan_publication(
+    return crs.plan_publication(
         publisher=publisher,  # type: ignore[arg-type]
         units=units,
         records=records,
@@ -256,6 +263,26 @@ def _plan_and_post(
         statuses_complete=complete,
         ledger=ledger,
         replacement_binding=replacement_binding,
+    )
+
+
+def _plan_and_post(
+    *,
+    repository: str,
+    head: str,
+    ledger: dict,
+    ledger_path: Path,
+    api: Api,
+    **candidate: object,
+) -> dict:
+    """Read the candidate, plan, record and post. Called under the lock."""
+
+    plan = plan_candidate(
+        repository=repository,
+        head=head,
+        ledger=ledger,
+        api=api,
+        **candidate,  # type: ignore[arg-type]
     )
     # The ledger first: a status that was created but not recorded could
     # be followed by a second review of the same bytes on another head.

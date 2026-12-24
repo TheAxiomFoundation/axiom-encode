@@ -956,10 +956,20 @@ def test_the_command_line_reports_a_refusal_and_exits_1(
 
 
 def test_no_workflow_runs_the_publisher() -> None:
+    """The review machine's publisher, with its ledger, runs in no workflow.
+
+    The App workflow plans with the same functions and refuses while no App is
+    enrolled (``tests/test_candidate_review_app.py``).
+    """
+
+    planners = []
     for path in (REPO / ".github" / "workflows").glob("*.yml"):
         text = path.read_text(encoding="utf-8")
         assert "publish_candidate_review" not in text, path.name
         assert "candidate_review_status" not in text, path.name
+        if "plan_app_review_status" in text:
+            planners.append(path.name)
+    assert planners == ["candidate-review-publish.yml"]
 
 
 # --- Review round 3 -----------------------------------------------------------

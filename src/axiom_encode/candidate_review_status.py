@@ -15,7 +15,10 @@ need no credential of their own:
   ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS``, which is empty.
 
 Both are pure: the caller passes the function that reads GitHub and the data
-that was read. ``scripts/publish_candidate_review.py`` is the only caller.
+that was read. The callers are ``scripts/publish_candidate_review.py`` (an
+enrolled person's account, on the review machine) and
+``scripts/plan_app_review_status.py`` (an enrolled GitHub App, in a workflow);
+both plan with ``plan_publication``.
 
 One review for one set of bytes, and a bounded number for one module: the
 ledger is the review machine's own record. The same bytes are not published
@@ -390,6 +393,23 @@ def _enrolled(publisher: Publisher) -> bool:
         creator_type=publisher.type,
     )
     return gate._enrolled_publisher(probe)
+
+
+def enrolled_app() -> Publisher | None:
+    """The one enrolled GitHub App, or ``None`` when there is not exactly one.
+
+    The App workflow states with it which account must create the status. Two
+    enrolled Apps give ``None``: the plan would not know which one posts.
+    """
+
+    apps = [
+        Publisher(identity, entry.login, "Bot")
+        for identity, entry in gate.TRUSTED_REVIEW_PUBLISHERS.items()
+        if type(entry) is gate.AppPublisher
+    ]
+    if len(apps) != 1 or not _enrolled(apps[0]):
+        return None
+    return apps[0]
 
 
 def plan_publication(
