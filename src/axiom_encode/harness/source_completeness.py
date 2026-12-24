@@ -286,6 +286,13 @@ class SourceStructureBranch:
         default=frozenset(), compare=False, repr=False
     )
 
+    # Split exceptions retain their own evidence spans but share a prohibition.
+    exception_prefix: str = ""
+
+    @property
+    def exception_requirement(self) -> str:
+        return _source_exception_effect_requirement(self.exception_prefix + self.text)
+
     @property
     def computation_chapeau(self) -> tuple[int, int, str] | None:
         """The nearest authenticated cue, when a computation inherits context."""
@@ -33731,7 +33738,7 @@ def _companion_test_issues(
                     if branch.required_principal_output
                     else ""
                 )
-                + f"[{_source_exception_effect_requirement(branch.text)}]: `"
+                + f"[{branch.exception_requirement}]: `"
                 f"{_bounded_source_feedback_excerpt(branch.text, limit=220)}`"
                 for branch in missing_exception_branches
             )
@@ -46125,6 +46132,22 @@ def _source_exception_branches(
                 groups[-1].append(match)
             else:
                 groups.append([match])
+        # "X must not be used except A or except B" has two selectors.
+        # Keep the shared effect out of the text used to match each selector.
+        prefix = ""
+        if len(groups) > 1 and all(
+            group[0].group().lower() in {"except", "unless"} for group in groups
+        ):
+            lead = source_text[clause_start : groups[0][0].start()]
+            if re.search(_NEGATIVE_USE, lead, re.IGNORECASE) and all(
+                re.search(
+                    r"\b(?:and|or)\s*$",
+                    source_text[left[-1].end() : right[0].start()],
+                    re.IGNORECASE,
+                )
+                for left, right in zip(groups, groups[1:])
+            ):
+                prefix = lead
         for group_index, group in enumerate(groups):
             match = group[0]
             owner = _most_specific_containing_branch(
@@ -46181,6 +46204,7 @@ def _source_exception_branches(
                     branch_text,
                     branch_start,
                     branch_end,
+                    exception_prefix=prefix,
                     display_path=owner.display_path,
                 )
             )
@@ -50647,7 +50671,7 @@ def _exception_witnesses_for_branch(
                 corpus_citation_path=corpus_citation_path,
             )
         }
-    requirement = _source_exception_effect_requirement(branch.text)
+    requirement = branch.exception_requirement
     condition_text = _source_exception_condition_text(branch.text)
     numeric_interval = _formula_interval_from_text(
         authoritative_numeric_recall_text(condition_text),
@@ -52541,6 +52565,9 @@ def _source_positive_effect_matches(text: str) -> tuple[re.Match[str], ...]:
     )
 
 
+_NEGATIVE_USE = r"\b(?:should|must|may|shall)\s+not\s+be\s+used\b"
+
+
 def _source_negative_effect_matches(text: str) -> tuple[re.Match[str], ...]:
     return tuple(
         re.finditer(
@@ -52665,6 +52692,9 @@ def _source_has_negative_proposition(text: str) -> bool:
         return True
     negative_matches = (
         *_source_negative_effect_matches(proposition),
+        # A use prohibition is reversed by an exception. An ordinary "if"
+        # leaves the direction open (the output may itself mean prohibited).
+        *re.finditer(_NEGATIVE_USE, proposition, flags=re.IGNORECASE),
         *re.finditer(
             r"\b(?:besteht|gilt)\b[^.;]{0,80}\bnicht\b|"
             r"\bfindet\s+keine\s+anwendung\b|"
