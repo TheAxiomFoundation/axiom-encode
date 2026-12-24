@@ -1263,6 +1263,10 @@ def _git_environment() -> dict[str, str]:
 def _git(
     repo: Path, *arguments: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
+    # Always request literal, NUL-delimited names, including index flags
+    # and porcelain status. Git otherwise quotes paths with special characters.
+    if arguments[0] in {"ls-files", "status"} and "-z" not in arguments:
+        arguments = (arguments[0], "-z", *arguments[1:])
     return subprocess.run(
         ["git", "-C", str(repo), *arguments],
         check=check,
@@ -1311,7 +1315,7 @@ def verify_dependency_checkout(
         status.returncode != 0
         or any(
             line and not (line.startswith("?? ") and line[3:] in ignored_untracked)
-            for line in status.stdout.splitlines()
+            for line in status.stdout.split("\0")
         )
         or bool(_index_flags(path))
     )
@@ -1626,7 +1630,7 @@ def _index_flags(repo: Path, *pathspec: str) -> list[str]:
         return ["<git ls-files failed>"]
     return [
         line[2:]
-        for line in listing.stdout.splitlines()
+        for line in listing.stdout.split("\0")
         if len(line) > 2 and (line[0].islower() or line[0] == "S")
     ]
 
@@ -2026,16 +2030,7 @@ def resolve_roots(repo: Path, raw: str) -> tuple[str, ...]:
 
 
 def _changed_paths(repo: Path, base_ref: str) -> tuple[str, ...]:
-    result = _git(
-        repo,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--diff-filter=ACMRTD",
-        base_ref,
-        "HEAD",
-    )
-    return tuple(line for line in result.stdout.splitlines() if line)
+    return tuple(_changed_path_list(repo, base_ref, "HEAD", "ACMRTD"))
 
 
 def select_targets(repo: Path, base_ref: str, roots: Sequence[str]) -> Selection:
@@ -2066,7 +2061,7 @@ def select_targets(repo: Path, base_ref: str, roots: Sequence[str]) -> Selection
     tests: set[Path] = set()
 
     def add(path_text: str) -> None:
-        if "/programs/" in f"/{path_text}/":
+        if re.match(r"^([a-z]{2}(-[a-z0-9_]+)*/)?programs/", path_text):
             return
         path = repo / path_text
         if path_text.endswith(".test.yaml"):
@@ -2541,12 +2536,44 @@ def _layout_gate(repo: Path, roots: Sequence[str]) -> tuple[int, str]:
     )
 
 
+def _executable_output_count(module: Path) -> int:
+    """Count the outputs that the coverage report lists for one module.
+
+    The same test as the report builder's (axiom-oracles, bridges/coverage.py).
+    The gate has checked that the installed copy is the pinned classifier's.
+    """
+
+    from axiom_oracles.bridges.coverage import EXECUTABLE_RULE_KINDS
+
+    payload = yaml.safe_load(module.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return 0
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return 0
+    return sum(
+        1
+        for rule in rules
+        if isinstance(rule, dict)
+        and str(rule.get("kind") or "").strip() in EXECUTABLE_RULE_KINDS
+        and str(rule.get("name") or "").strip()
+    )
+
+
 def _classifier_gate(
     repo: Path,
     selection: Selection,
     encode_path: Path,
     encode_pin: str,
 ) -> tuple[int, str]:
+    """Check the changed modules in the pinned classifier's report.
+
+    Deliberately stricter than the two pins that use this gate. Their own step
+    looks for ``<repo>/<path>``, but the report names files relative to the
+    checkout, so it can miss changed files. This applies the
+    corrected rule of TheAxiomFoundation/.github#115.
+    """
+
     if not selection.rulespec_files:
         return 0, "No changed RuleSpec YAML files selected for oracle coverage.\n"
     code, output = _run_pinned_cli(
@@ -2562,26 +2589,61 @@ def _classifier_gate(
         return 1, f"Changed oracle coverage emitted invalid JSON: {exc}\n{output}"
     if repo.name.startswith("rulespec-be"):
         return 0, "Changed PolicyEngine oracle coverage skipped for Belgium.\n"
+    # Item paths are relative to the root the report states, so name the changed
+    # files from that root instead of assuming one checkout layout.
+    report_root = payload.get("root")
+    if not isinstance(report_root, str) or not report_root:
+        return 1, "Changed oracle coverage report states no root.\n"
+    try:
+        prefix = repo.resolve().relative_to((repo / report_root).resolve())
+    except ValueError:
+        return 1, (
+            f"Changed oracle coverage report root {report_root} does not "
+            f"contain {repo}.\n"
+        )
     changed = {
-        f"{repo.name}/{path.relative_to(repo).as_posix()}"
+        (prefix / path.relative_to(repo)).as_posix(): path
         for path in selection.rulespec_files
     }
     failures = []
-    items = [item for item in payload.get("items", []) if item.get("file") in changed]
-    for item in items:
-        if item.get("status") == "unmapped":
-            failures.append(f"{item.get('legal_id')}: unmapped")
-        elif item.get("status") == "comparable" and not item.get("tested"):
+    items_by_file = {file: [] for file in changed}
+    for item in payload.get("items", []):
+        file = item.get("file")
+        if isinstance(file, str) and file:
+            key = PurePosixPath(file).as_posix()
+            if key in items_by_file:
+                items_by_file[key].append(item)
+    for file, path in changed.items():
+        module = path.relative_to(repo).as_posix()
+        try:
+            outputs = _executable_output_count(path)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            failures.append(f"{module}: cannot read changed RuleSpec file: {exc}")
+            continue
+        if outputs and not items_by_file[file]:
             failures.append(
-                f"{item.get('legal_id')}: comparable but not covered by companion tests"
+                f"{module}: defines {outputs} executable output(s) but matched no "
+                f"oracle coverage item (report root {report_root})"
             )
+        for item in items_by_file[file]:
+            if item.get("status") == "unmapped":
+                failures.append(f"{item.get('legal_id')}: unmapped")
+            elif item.get("status") == "comparable" and not item.get("tested"):
+                message = f"{item.get('legal_id')}: comparable but not covered by companion tests"
+                if path.suffix == ".yml" and path.with_suffix(".test.yml").is_file():
+                    message += (
+                        f" ({module}: the coverage reader looks for .test.yaml only"
+                        ". Please rename both files to .yaml)"
+                    )
+                failures.append(message)
+    count = sum(map(len, items_by_file.values()))
     if failures:
         return 1, "Changed PolicyEngine oracle coverage is incomplete.\n" + "\n".join(
             f"- {failure}" for failure in failures
         )
     return (
         0,
-        f"Changed PolicyEngine oracle coverage passed for {len(items)} output(s).\n",
+        f"Changed PolicyEngine oracle coverage passed for {count} output(s).\n",
     )
 
 

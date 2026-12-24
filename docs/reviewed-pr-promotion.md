@@ -891,8 +891,9 @@ an unknown form: nothing unknown becomes non-blocking.
 6,000, companion over 3,000 or source over 4,000 characters) is reviewed in
 several calls. `calls` lists each one. Whether the calls showed every byte is
 the statement of the embedded v2 record (`coverage`, `files[].complete`),
-which is reused, not repeated: a review that did not show every byte of both
-files and of the source is `partial` there and so here, never `passed`. A
+which is reused, not repeated: when the calls cannot show every byte of both
+files and of the source, no call is made, `calls` is empty and the status is
+`unavailable` there and so here, never `passed` (`partial` in older records). A
 `passed` record must also list every planned call as made and passed, in
 order, with prompt digests that give the prompt digest of the review.
 
@@ -1191,8 +1192,9 @@ requires the composer.
 **Writer.** The encode step adds `--replace` to `promote-reviewed-candidate`
 only when the wrapper's parser and the preflight output agree, with
 `--require-review-record`, and only with the composer. The writer re-runs the
-candidate admission live, runs the replacement check and whole-tree
-validation, and signs the receipt.
+candidate admission (live for the pull request and the two refs, see "Read
+budget"), runs the replacement check and whole-tree validation, re-runs the
+candidate admission again, and signs the receipt.
 
 The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
 `--require-review` and `--require-review-record`; the hosted lane passes only
@@ -1262,18 +1264,26 @@ reviews give the same decision, and the head has the same one trusted review
 status. An attestation with both a
 new-module and a replacement admission is refused.
 
-**Read budget.** After the preflight, one replacement job takes about 64
-anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
-runner address. The count assumes one page each of changed files, of
-reviews and of the status list (one status read each in the provisioner, the
-writer's run recheck and the publication recheck). Every preflight therefore waits for the reset and reads again, and
-the job still starts with fewer reads than it needs. The last reads are the
-publication recheck and the review record read; the publication recheck runs
-after the signature, so a used-up budget there leaves a signature that is not
-published. Open before activation. Proposed fixes, not built: read with the
-job's own token (authenticated budget), or drop one of the writer's two
-candidate re-verifications (16 reads) now that the run recheck runs before
-the signature.
+**Read budget.** After the preflight, one replacement job takes 39 reads
+(`reads_after_preflight`): the root provisioner's admission (4 + 15, and one
+of the status list), the writer's two candidate re-verifications (2 x 4), its
+run revalidation (4 + 1), the publication recheck (4 + 1) and the review
+record read (1). The review record read sends the job's token, so 38 use the
+anonymous budget of the runner address (60 an hour). The count assumes one
+page each of changed files, of reviews and of the status list, and no pin
+cascade.
+
+The writer's re-verifications read from GitHub only what can change while
+the run is open: the pull request (first and last), the main ref and the
+candidate branch ref
+(`reviewed_replacement_admission.reverify_replacement_candidate`). As in the
+new-module lane, the byte-bound immutable content is not downloaded again:
+the comparison of the two commits, the pull request's file list at that
+exact head and base, the two trees and the blobs come from the writer's own
+checkout of the exact head (`local_immutable_reader`), for the attested base
+and head only; any other object refuses. The verifier runs whole on them,
+with every check, and the record it rebuilds must equal the attested record.
+The root provisioner still reads every object from GitHub.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and

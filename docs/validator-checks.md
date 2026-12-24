@@ -285,7 +285,8 @@ included:
 - **Actions log:** `apply=blocked_validation:` prints the first message of a
   try that the apply checks refused, `compile_issue=` prints up to five
   standalone compile messages, and `generalist_review=error` prints the start
-  of a reviewer's message.
+  of a reviewer's message. `generalist_review=incomplete` prints why the
+  reviewer could not be shown the whole candidate.
 - **Failure bundle:** `issues.json` of the final rejected candidate holds the
   messages of the selected try. The trace of a retry holds its whole prompt,
   with the feedback from the try before it, and a module's `.repair.json` holds
@@ -538,8 +539,19 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  and on a US Code row the top-level `created_date` are exempt), and the
-  `expression_date` equals `source_as_of`.
+  on a US Code row the top-level `created_date`, a capture note and the row's
+  own section number are exempt), and the `expression_date` equals
+  `source_as_of`.
+
+A capture note is a top-level `discovered_via` or `access_note` string: how the
+corpus found or fetched the document. An ISO date directly after a lead that the
+ingest writes (`gap list `, `needs-closure-`, `confirmed by agent `,
+`docs/ingest-runs/`, the list `_CAPTURE_DATE`) is the date of that work. The note
+still bars when it prints any other date or year, and on a row whose heading,
+`title`, `source_url` or citation path prints a year other than the snapshot. The
+row's own section number is a top-level value that equals the last segment of
+the row's citation path on a statute or regulation row and is a hyphenated
+number (`12-6-1110`); a last number from 1900 to 2099 can be a year and bars.
 
 `created_date` is a capture field only when its value is one ISO date and the
 row's `source_url` is an `http` or `https` URL whose network location, parsed
@@ -645,10 +657,19 @@ Known limits of the rule:
   public law citation is a stated year: it bars the snapshot of the unit text.
   In one text the Act only names a program, in another its enactment is the
   start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
-  2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
-  names such an Act therefore has no basis from the snapshot. Two stored pages
-  are such dead ends: `us-in/manual/dfr/snap-tanf-program-policy-manual/page-240`
-  and `page-271`.
+  2016(f)(3)). Three forms show that the Act only names a law, and there its year
+  is no date (`_ACT_NAME_YEAR`): programs, payments, benefits, allowances,
+  assistance or requirements `under` the named Act or a section or title of it;
+  `defined in` or `described in` a section of it; and `in accordance with` a
+  section of it. The year must be 2019 or earlier, because a rule of this decade
+  often starts with the Act that it names. A listed word anywhere in the unit
+  that can date something (`effective`, `enacted`, `amended`, `after`, `now`; the
+  list `_CAN_DATE_WORDS` holds stems and only narrows) keeps every Act year a
+  stated year. A date-silent unit with another form of an Act year has no basis
+  from the snapshot; two stored pages are such dead ends
+  (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
+  Limit: a dating phrase with no listed word beside an accepted form is not seen
+  (`approved`, `implemented`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an
