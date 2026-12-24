@@ -216,7 +216,7 @@ def paragraph_run_labels(
 
 # -- citations, form codes and addresses ---------------------------------------
 
-_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
+_PUBLIC_LAW = r"(?:P\.[ \t]?L\.|Pub\.?[ \t]?L\.|Public[ \t]+Law)(?:[ \t]*No\.)?"
 _LAW_NUMBER = r"[1-9][0-9]{0,2}[ \t]?[-–][ \t]?[1-9][0-9]{0,3}"
 # A further number of a list has no `P.L.` of its own: its Congress is 60 or
 # later, so that a range of ages or days (`18-49`) is not one.
@@ -346,7 +346,14 @@ _VIRGINIA_FORM = re.compile(
 )
 _STATE = (
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.(?=[ \t]+20[0-9]{3})|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
-    r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
+    r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY]"
+    r"|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware"
+    r"|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana"
+    r"|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana"
+    r"|Nebraska|Nevada|New[ \t]+(?:Hampshire|Jersey|Mexico|York)"
+    r"|(?:North|South)[ \t]+(?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania"
+    r"|Rhode[ \t]+Island|Tennessee|Texas|Utah|Vermont|(?:West[ \t]+)?Virginia"
+    r"|Washington|Wisconsin|Wyoming)"
 )
 # A word of a place name. Only initials and a short abbreviation end in a full
 # stop (`N.W.`, `St.`); another word before one ends a sentence.
