@@ -439,15 +439,35 @@ Validation engine and artifact engine gave the same values.
 - In both refuted faults the readers and the mapper entered the same fact differently.
   So the open point is what an input means, not what the module computes.
 - In the 5 faults that are not testable, both authors say that the text does not decide.
-- In 3 of the 11 confirmed weekly faults the module has no input for the fact that
-  decides. The case then shows a missing condition, not a wrong computation.
-- **A confirmed case does not settle a close reading.** On 3 more modules most readers had
-  taken a fault back. There 5 of 6 cases still confirm. The author sees which point is in
-  dispute, so it tends to follow the reader who raised it. The engine adds one certain
-  fact: which value the module gives.
-- The mark for facts without an input is on 53 of the 78 cases that confirm. Most of
-  these facts are harmless (such as "the household applies for SNAP"), so the mark alone
-  does not make a case weak.
+- In 3 of the 11 confirmed weekly faults, and in 4 of the 10 landed ones, the module has
+  no input for the fact that decides. The case then shows a missing condition, not a wrong
+  computation.
+- **A confirmed case does not settle a close reading.** On 3 more modules a later read
+  called the module right by majority. There 5 of 6 cases still confirm. In all 5 the
+  module has no input for the fact that decides, and the readers who call it right read
+  that fact into an input. So here too the open point is what an input means.
+- A lean of the author is possible, because it sees the disputed point. These cases do not
+  show one, and this run does not measure it.
+- The mark for facts without an input is on 53 of the 78 cases that confirm. In 21 of the
+  53 it holds the fact that decides. In the others the facts are harmless (such as "the
+  household applies for D-SNAP").
+- Three confirming cases are no good evidence alone: in two the mapper had to fill an
+  amount that no fact gives, in one the author used the text of another case. The mark for
+  assumed inputs stands on all three. Two of the three faults also have a sound case.
+- One fresh blind reader then read 7 open cases, mixed with 3 controls (all 3 answered
+  as known): the refuted 2, the 4 weekly ones that are not testable, and one of the 3
+  modules that most readers call right. It says fault for 3 (one refuted, two not
+  testable) and right for 4, each of them close. So the fault rate of the weekly read
+  stays as it is: no fault lost its majority.
+
+**How a later version can measure a lean and exclude it.** The author gets the persons
+and the facts, but not the output in dispute. It gets all outputs of the module in mixed
+order (name, entity, kind of value) and writes what the text gives for each. A program
+picks the disputed one afterwards. Two sorts of known answers measure a lean: disputed
+claims on modules where the text is settled, and for each claim a twin with one fact
+changed, so that the dispute falls away. This does not help where the open point is what
+an input means. There a reader has to say which fact of the text each input holds, before
+the case is entered.
 
 ### First weekly read (2026-12-24)
 
