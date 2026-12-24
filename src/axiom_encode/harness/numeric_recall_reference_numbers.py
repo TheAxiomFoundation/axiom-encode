@@ -17,25 +17,41 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     paragraph (``(d(1)``).
 ``citation/section-sign-list``
     ``§§ <part>.<n>, <part>.<n> and <part>.<n>``: the sections of one part.
+``citation/state-rule-number``
+    The rule numbers of a state code in their full shape: Oregon ``461-110-0530``
+    (also with a space or a line break at a hyphen), Washington ``388-02 WAC`` and ``WAC 388-02-0005``,
+    Michigan ``Mich Admin Code, R 400.3151 - 400.3180`` and the Florida Statutes
+    ``Sections 414.095(16) and 414.39(10), Florida Statutes``. Each is read only
+    in units of its State.
 ``reference/example-label``
-    ``Example <n>:`` that opens a line or a sentence: the label only, never a
-    number of the example. In capitals also ``EXAMPLE <n> <CAPITALS>:``.
+    ``Example <n>:``: the label only, never a number of the example. In capitals
+    also ``EXAMPLE <n> <CAPITALS>:``.
 ``reference/own-chapter-section``
     A section of the manual chapter that the citation path names
     (``540-resources`` owns ``540.312``, ``2600-...`` owns ``2640.0118``), after
     ``Section``, ``§``, ``see``, ``refer to`` or the handbook's ``HB``, with a
     list; or a label of three decimals that opens a line with its title.
+``reference/own-manual-section``
+    A section of the manual that the citation path names, in the manual's own
+    recorded grammar (``OWN_MANUAL_SECTIONS``): Montana ``CMA 602-1`` and the
+    Arkansas Medical Services ``MS F-110``, or ``D-300`` on a page whose header
+    names ``SECTION D``.
 ``reference/chapter-number``
     ``Chapter <n>`` with three or four digits.
 ``reference/reason-code``
-    ``reason code <n>`` with a list, and ``, option <n>`` behind it.
+    ``reason code <n>`` (also ``closing``, ``denial`` and ``action code``) with a
+    list, and ``, option <n>`` behind it.
 ``reference/notice-option``
     ``notice <3 digits> option <n>``.
 ``reference/question-number``
     ``question <n>``, or a list after the plural (``questions 3 and 7``). ``3
     questions`` counts questions and is not read.
+``reference/screen-or-form-position``
+    ``Field <n>``, ``Fields <n>-<n>``, ``Option <n>``, ``Box <n>``, ``Step <n>``,
+    ``Line <n>`` and ``Table <n>`` with a capital letter, and ``in field <n> of``.
+    ``4 options`` counts options and is not read.
 ``reference/appendix-number``
-    ``Appendix <letter> <n>`` and ``Appendix <n>:``.
+    ``Appendix <letter> <n>``, ``Appendix <letter>-<n>`` and ``Appendix <n>``.
 ``reference/operations-memorandum``
     ``Operations Memorandum <6 digits>``, also the plural with a list.
 ``reference/numbered-guide``
@@ -45,7 +61,7 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
     the first.
 ``form-code/named-form``
     ``State Form <4 or 5 digits>`` and ``Schedule <letter> of <return>`` for the
-    federal income tax returns.
+    federal income tax returns, and the Illinois form codes (``IL444-2891``).
 ``form-code/nonimmigrant-class``
     A class of 8 U.S.C. 1101(a)(15) (``K-3``, ``U-1``), when the unit names
     nonimmigrants or visas.
@@ -67,12 +83,15 @@ from collections.abc import Iterator
 
 RULE_FEDERAL_CITATION = "citation/federal-code-whole"
 RULE_SECTION_SIGN_LIST = "citation/section-sign-list"
+RULE_STATE_RULE_NUMBER = "citation/state-rule-number"
 RULE_EXAMPLE_LABEL = "reference/example-label"
 RULE_OWN_CHAPTER_SECTION = "reference/own-chapter-section"
+RULE_OWN_MANUAL_SECTION = "reference/own-manual-section"
 RULE_CHAPTER_NUMBER = "reference/chapter-number"
 RULE_REASON_CODE = "reference/reason-code"
 RULE_NOTICE_OPTION = "reference/notice-option"
 RULE_QUESTION_NUMBER = "reference/question-number"
+RULE_FORM_POSITION = "reference/screen-or-form-position"
 RULE_APPENDIX_NUMBER = "reference/appendix-number"
 RULE_OPERATIONS_MEMO = "reference/operations-memorandum"
 RULE_NUMBERED_GUIDE = "reference/numbered-guide"
@@ -87,12 +106,15 @@ RULE_TELEPHONE = "address/telephone"
 REFERENCE_NUMBER_RULES = {
     RULE_FEDERAL_CITATION: "a number of one whole CFR or U.S. Code citation",
     RULE_SECTION_SIGN_LIST: "a section of a `§§` list within one part",
+    RULE_STATE_RULE_NUMBER: "a rule number of the unit's own State code",
     RULE_EXAMPLE_LABEL: "the number of an example's label",
     RULE_OWN_CHAPTER_SECTION: "a section number of the unit's own manual chapter",
+    RULE_OWN_MANUAL_SECTION: "a section number in the manual's recorded grammar",
     RULE_CHAPTER_NUMBER: "the number of a manual chapter",
     RULE_REASON_CODE: "a reason code, or the option behind it",
     RULE_NOTICE_OPTION: "the number and the option of a notice",
     RULE_QUESTION_NUMBER: "the number of a question on a form",
+    RULE_FORM_POSITION: "the number of a field, option, box, step, line or table",
     RULE_APPENDIX_NUMBER: "the number of an appendix",
     RULE_OPERATIONS_MEMO: "the number of an operations memorandum",
     RULE_NUMBERED_GUIDE: "the publication number of a provider guide",
@@ -144,6 +166,28 @@ _SECTION_SIGN_LIST = re.compile(
     rf"(?P=first)\.[1-9][0-9]{{0,3}}(?:\([A-Za-z0-9]{{1,5}}\))*)+){_END}"
 )
 
+_FLORIDA_SECTION = r"[1-9][0-9]{1,3}\.[0-9]{2,4}(?:\([A-Za-z0-9]{1,3}\))*"
+#: The rule-number shapes of a State's own code, by jurisdiction.
+_STATE_RULE_NUMBERS = {
+    "us-or": re.compile(
+        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}[ \t]?-\s?[0-9]{3}[ \t]?-\s?[0-9]{4})(?![\w%-])"
+    ),
+    "us-wa": re.compile(
+        r"(?<![\w.,/$-])(?P<number>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?(?:-[0-9]{3,5})?)"
+        r"(?=[ \t]+WAC\b)|(?<![A-Za-z])WAC[ \t]+"
+        r"(?P<behind>[1-9][0-9]{2}-[0-9]{2,3}[A-Z]?(?:-[0-9]{3,5})?)(?![\w%-])"
+    ),
+    "us-mi": re.compile(
+        r"(?<![A-Za-z])Mich(?:igan)?\.?[ \t]+Admin\.?[ \t]+Code,?[ \t]+R[ \t]+"
+        r"(?P<number>[1-9][0-9]{2}\.[0-9]{1,5}(?:[ \t]?[-–][ \t]?[1-9][0-9]{2}\.[0-9]{1,5})?)"
+        r"(?![\w%])"
+    ),
+    "us-fl": re.compile(
+        rf"(?<![A-Za-z])[Ss]ections?[ \t]+(?P<number>{_listed(_FLORIDA_SECTION)})"
+        r"(?=,?[ \t]+(?:Florida[ \t]+Statutes|F\.[ \t]?S\.))"
+    ),
+}
+
 # -- the manual's own numbers ----------------------------------------------------
 
 _EXAMPLE_LABELS = (
@@ -155,12 +199,26 @@ _EXAMPLE_LABELS = (
     ),
 )
 _PATH_CHAPTER = re.compile(r"(?P<chapter>[1-9][0-9]{2,3})-[a-z]")
+#: The section labels of a manual, by its citation prefix. The Arkansas pattern
+#: takes the letter of the page's own `SECTION <letter>` header.
+OWN_MANUAL_SECTIONS = {
+    "us-mt/manual/dphhs/medicaid/": (
+        r"(?<![A-Za-z])CMA[ \t]+(?P<number>[1-9][0-9]{2,3}-[1-9][0-9]?)(?![\w%-])"
+    ),
+    "us-ar/manual/dco/medicaid/": (
+        r"(?<![A-Za-z])MS[ \t]+[A-Z]-[ \t]?(?P<number>[1-9][0-9]{2,3}(?:-[1-9][0-9]{2,3})?)(?![\w%-])"
+    ),
+}
+_ARKANSAS_MANUAL = "us-ar/manual/dco/medicaid/"
+_ARKANSAS_PAGE_SECTION = re.compile(
+    r"(?i:Medical Services Policy Manual,[ \t]?Section)[ \t]+(?P<letter>[A-Z])\b"
+)
 _CHAPTER_NUMBER = re.compile(
     rf"(?<![A-Za-z])Chapter[ \t]+(?P<number>[1-9][0-9]{{2,3}}(?:\.[0-9]{{1,3}}){{0,2}}){_END}"
 )
 _CODE = r"[\"“‘']?[0-9]{2,4}(?![0-9])[\"”’']?"
 _REASON_CODE = re.compile(
-    rf"(?<![A-Za-z])[Rr]eason[ \t]+codes?[ \t]+(?P<number>{_listed(_CODE)}"
+    rf"(?<![A-Za-z])(?:[Rr]eason|[Cc]losing|[Dd]enial|[Aa]ction)[ \t]+codes?[ \t]+(?P<number>{_listed(_CODE)}"
     rf"(?:,?[ \t]+option[ \t]+[1-9])?){_END}"
 )
 _NOTICE_OPTION = re.compile(
@@ -171,6 +229,12 @@ _QUESTION_NUMBER = re.compile(
     r"|s[ \t]+(?P<many>[1-9][0-9]?(?:,[ \t]*[1-9][0-9]?)*,?[ \t]+(?:and|or|through)[ \t]+"
     rf"[1-9][0-9]?)){_END}"
 )
+_FORM_POSITION = re.compile(
+    r"(?<![A-Za-z])(?:(?:Field|Option|Step|Line|Table)[ \t]+(?P<one>[1-9][0-9]?)"
+    r"|Fields[ \t]+(?P<many>[1-9][0-9]?[ \t]?(?:[-–]|and|or|through)[ \t]?[1-9][0-9]?)"
+    r"|Box[ \t]+(?P<box>[1-9][0-9]{0,5})"
+    rf"|in[ \t]+field[ \t]+(?P<field>[1-9][0-9]?)(?=[ \t]+of\b)){_END}"
+)
 # The extraction can part the first letter from its word (`A ppendix`).
 _APPENDIX_NUMBERS = (
     re.compile(
@@ -178,7 +242,8 @@ _APPENDIX_NUMBERS = (
         r"(?=[ \t]?[).;:,](?![0-9])|\s*\Z|[ \t]+(?:lists|shows|contains|describes|provides|may)\b)"
     ),
     re.compile(
-        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]?(?P<number>[1-9][0-9]?)[ \t]?:(?![0-9])"
+        r"(?<![A-Za-z])A[ \t]?(?:ppendix|PPENDIX)[ \t]+(?:[A-Z]-[ \t]?)?"
+        rf"(?P<number>[1-9][0-9]?){_END}"
     ),
 )
 _OPERATIONS_MEMO = re.compile(
@@ -200,6 +265,9 @@ _NAMED_FORMS = (
     re.compile(
         r"(?<![A-Za-z])Schedules?[ \t]+[A-Z](?:-[1-9])?[ \t]+of[ \t]+(?:the[ \t]+)?"
         rf"(?:Form[ \t]+)?(?P<number>104[01]|1065|1120)S?{_END}"
+    ),
+    re.compile(
+        r"(?<![\w-])IL[ \t]?(?P<number>[1-9][0-9]{2}-[ \t]?[0-9]{3,4})[A-Z]{0,3}(?![\w%])"
     ),
 )
 # 8 U.S.C. 1101(a)(15): the letter of the class and its highest printed number.
@@ -254,15 +322,33 @@ def _own_chapter_patterns(corpus_citation_path: str) -> tuple[re.Pattern[str], .
     )
 
 
+def _own_manual_patterns(
+    text: str, corpus_citation_path: str
+) -> tuple[re.Pattern[str], ...]:
+    """The section labels of the manual that the path names."""
+
+    patterns = [
+        re.compile(pattern)
+        for prefix, pattern in OWN_MANUAL_SECTIONS.items()
+        if corpus_citation_path.startswith(prefix)
+    ]
+    if corpus_citation_path.startswith(_ARKANSAS_MANUAL):
+        letters = {item["letter"] for item in _ARKANSAS_PAGE_SECTION.finditer(text)}
+        if len(letters) == 1:
+            patterns.append(
+                re.compile(
+                    rf"(?<![\w-]){letters.pop()}-[ \t]?(?P<number>[1-9][0-9]{{2,3}})(?![\w%-])"
+                )
+            )
+    return tuple(patterns)
+
+
 def reference_number_spans(
     text: str, *, corpus_citation_path: str
 ) -> Iterator[tuple[str, _Span, _Span]]:
     """The rule, the discharged span and the whole match of each closed form."""
 
-    from axiom_encode.harness.source_completeness import (
-        _us_locator_is_bound,
-        _us_locator_opens_line_or_sentence,
-    )
+    from axiom_encode.harness.source_completeness import _us_locator_is_bound
 
     def free(match: re.Match[str]) -> bool:
         return not (
@@ -274,6 +360,7 @@ def reference_number_spans(
         (RULE_FEDERAL_CITATION, (_FEDERAL_CITATION,)),
         (RULE_SECTION_SIGN_LIST, (_SECTION_SIGN_LIST,)),
         (RULE_OWN_CHAPTER_SECTION, _own_chapter_patterns(corpus_citation_path)),
+        (RULE_OWN_MANUAL_SECTION, _own_manual_patterns(text, corpus_citation_path)),
         (RULE_CHAPTER_NUMBER, (_CHAPTER_NUMBER,)),
         (RULE_REASON_CODE, (_REASON_CODE,)),
         (RULE_NOTICE_OPTION, (_NOTICE_OPTION,)),
@@ -291,8 +378,15 @@ def reference_number_spans(
                     yield rule, match.span("number"), match.span()
     for pattern in _EXAMPLE_LABELS:
         for match in pattern.finditer(text):
-            if _us_locator_opens_line_or_sentence(text, match.start()):
-                yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
+            yield RULE_EXAMPLE_LABEL, match.span("number"), match.span()
+    own_code = _STATE_RULE_NUMBERS.get(corpus_citation_path.split("/")[0])
+    for rule, pattern in (
+        (RULE_STATE_RULE_NUMBER, own_code),
+        (RULE_FORM_POSITION, _FORM_POSITION),
+    ):
+        for match in pattern.finditer(text) if pattern else ():
+            if free(match):
+                yield rule, match.span(match.lastgroup), match.span()
     for match in _QUESTION_NUMBER.finditer(text):
         if free(match):
             yield (

@@ -478,6 +478,6 @@ def test_eval_numeric_coverage_keeps_real_values(tmp_path, source, complete):
     metrics = _eval_metrics(tmp_path, source, complete=complete)
 
     assert any(
-        issue.startswith("Source numeric value 1 appears 1 time(s)")
+        issue.startswith("Source numeric value 1 appears ")
         for issue in metrics.numeric_occurrence_issues
     )

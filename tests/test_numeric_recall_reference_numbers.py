@@ -48,7 +48,46 @@ def test_every_rule_is_registered():
     assert set(forms.REFERENCE_NUMBER_RULES) <= set(labels.STRUCTURAL_LABEL_RULES)
 
 
+OREGON = "us-or/manual/agency/handbook/page-3"
+WASHINGTON = "us-wa/manual/agency/handbook/page-3"
+MICHIGAN = "us-mi/manual/agency/handbook/page-3"
+FLORIDA = "us-fl/manual/agency/handbook/page-3"
+MONTANA = "us-mt/manual/dphhs/medicaid/cma404-1/page-2"
+ARKANSAS = "us-ar/manual/dco/medicaid/policy-manual/page-7"
 POINTS = [
+    (forms.RULE_STATE_RULE_NUMBER, "Ask first (see OAR 461-160 -0015).", OREGON),
+    (forms.RULE_STATE_RULE_NUMBER, "See OAR 407-005-0100 to 407-\n005-0120.", OREGON),
+    (forms.RULE_STATE_RULE_NUMBER, "See chapter 388-02 WAC for the terms.", WASHINGTON),
+    (forms.RULE_STATE_RULE_NUMBER, "See WAC 388-406-0055 for the terms.", WASHINGTON),
+    (
+        forms.RULE_STATE_RULE_NUMBER,
+        "Mich Admin Code, R 400.3151 - 400.3180 applies.",
+        MICHIGAN,
+    ),
+    (
+        forms.RULE_STATE_RULE_NUMBER,
+        "Under Sections 414.095(16) and 414.39(10), Florida Statutes, ask.",
+        FLORIDA,
+    ),
+    (forms.RULE_EXAMPLE_LABEL, "Chapter 8: Examples TANF Example 1: Ask.", OREGON),
+    (forms.RULE_OWN_MANUAL_SECTION, "See CMA 602-1 Income Disregards.", MONTANA),
+    (
+        forms.RULE_OWN_MANUAL_SECTION,
+        "MEDICAL SERVICES POLICY MANUAL, SECTION D D- 300 State Residency",
+        ARKANSAS,
+    ),
+    (forms.RULE_OWN_MANUAL_SECTION, "The rules at MS H-200-212 apply.", ARKANSAS),
+    (forms.RULE_REASON_CODE, "Enter closing code 29, and wait.", UNIT),
+    (forms.RULE_FORM_POSITION, "Enter it in Field 33 equal to the figure.", UNIT),
+    (forms.RULE_FORM_POSITION, "Enter the figures in Fields 33-35.", UNIT),
+    (forms.RULE_FORM_POSITION, "Use the code in field 5 of the screen.", UNIT),
+    (forms.RULE_FORM_POSITION, "Select Option 10 on the screen.", UNIT),
+    (forms.RULE_FORM_POSITION, "Mail it to P.O. Box 100229, Ridge.", UNIT),
+    (forms.RULE_FORM_POSITION, "Step 2 – Income", UNIT),
+    (forms.RULE_FORM_POSITION, "The limit is in Table 2 (see the end).", UNIT),
+    (forms.RULE_APPENDIX_NUMBER, "Refer to Appendix A-9 for the amounts.", UNIT),
+    (forms.RULE_APPENDIX_NUMBER, "Use Chapter M11, Appendix 2.", UNIT),
+    (forms.RULE_NAMED_FORM, "Send the checklist (IL444-0267) to the client.", UNIT),
     (
         forms.RULE_FEDERAL_CITATION,
         "Persons without dependents\n\n7 U.S.C. § 2015(o)(3)(A)(ii)(II)\n\nThe rule goes on.",
@@ -168,7 +207,15 @@ def test_the_rules_read_only_units_of_the_united_states(rule, source, citation):
         ("540.312 is the monthly amount", [540.312]),
         ("Refer to 614.20 in the table.", [614.2]),
         ("Example: 4 persons ask.", [4.0]),
-        ("The case of Example 2: 30 days pass.", [2.0, 30.0]),
+        ("The case of Example 2: 30 days pass.", [30.0]),
+        ("Choose 4 options or 6 fields.", [4.0, 6.0]),
+        ("The field 5 acres in size is exempt.", [5.0]),
+        ("Option 10 percent of income.", [0.1]),
+        ("Table 4 persons at $914.00 and $332.00.", [4.0, 332.0, 914.0]),
+        ("Line 3 months of income.", [3.0]),
+        ("Appendix 2 persons live there.", [2.0]),
+        ("MS F-110 and CMA 602-1 apply.", [110.0]),
+        ("D-300 units are allowed.", [300.0]),
         ("Example 4:30 p.m. is late.", [4.0]),
         ("The worker asks 3 questions of 7 members.", [3.0, 7.0]),
         ("Ask the question 3 times a week.", [3.0]),
