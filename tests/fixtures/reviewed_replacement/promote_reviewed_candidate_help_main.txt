@@ -23,9 +23,10 @@ options:
   --axiom-rules-engine-path AXIOM_RULES_ENGINE_PATH
                         Exact axiom-rules-engine checkout (no sibling discovery)
   --axiom-rules-engine-ref AXIOM_RULES_ENGINE_REF
-                        Full 40-hex commit of the engine checkout. The checks then get the
-                        engine's own answer to each test case. The checkout must be at this commit
-                        and its binary must have a receipt for it; nothing is built
+                        Full 40-hex commit of the engine checkout. The checkout must be at this
+                        commit and its binary must have a receipt for it; nothing is built. The
+                        verdict stays the one without this option: no check accepts the engine's
+                        record of a test case here
   --axiom-compose-path AXIOM_COMPOSE_PATH
                         Explicit axiom-compose executable for composition modules
   --require-review      Run the generalist model reviewer on the exact candidate bytes after

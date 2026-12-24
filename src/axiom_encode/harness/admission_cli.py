@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from axiom_encode.engine_binding import NamedEngineRefAction
+
 # The model backends signed apply stamps source attestations for
 # (cli.APPLIED_ENCODING_ENCODER_BACKENDS); a test keeps them equal.
 MODEL_BACKENDS = ("claude", "codex", "openai")
@@ -58,12 +60,7 @@ def register_admission_score_parser(subparsers) -> None:
     )
     parser.add_argument(
         "--axiom-rules-engine-ref",
-        help=(
-            "Full 40-hex commit of the engine checkout. The checks then get the "
-            "engine's own answer to each test case, and the result says how many "
-            "cases had one. The checkout must be at this commit and its binary "
-            "must have a receipt for it; nothing is built"
-        ),
+        action=NamedEngineRefAction,
     )
     parser.add_argument("--axiom-compose-path", type=Path)
     parser.add_argument(
@@ -273,14 +270,13 @@ def run_admission_score(args: argparse.Namespace) -> int:
 
 
 def _emit(result) -> int:
-    from axiom_encode.harness.same_case_execution import engine_record_sentence
-
     payload = result.to_dict()
     print(json.dumps(payload, indent=2, sort_keys=True))
     engine_record = getattr(result, "engine_record", None)
     if engine_record is not None:
         print(
-            f"admission-score: {engine_record_sentence(engine_record)}",
+            "admission-score: no engine record was used as evidence: "
+            f"{engine_record['reason']}",
             file=sys.stderr,
         )
     if payload["prerequisite_failure"]:

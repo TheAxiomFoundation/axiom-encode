@@ -16,7 +16,6 @@ import subprocess
 import tempfile
 import time
 import weakref
-from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -383,14 +382,6 @@ class ExecutionCapture:
     artifact_sha256: str | None = None
     records: list[CaseExecution] = field(default_factory=list)
     overlay_origin: ExecutionOverlayOrigin | None = None
-    # Cases in the test file, and cases whose record the checks received.
-    test_cases: int = field(default=0, init=False)
-    handed_cases: int = field(default=0, init=False)
-    # The same for a page with a total over people or items, whose checks read
-    # their own records (`local_relation_source_evidence.py`).
-    relation_cases: int = field(default=0, init=False)
-    # Why no case has a record: how far the run got.
-    stopped: str | None = field(default="the module did not compile", init=False)
     _capital_gift_owned: bool = field(default=False, init=False, repr=False)
     _capital_gift_context: Any = field(default=None, init=False, repr=False)
     _capital_gift_refusals: list = field(default_factory=list, init=False, repr=False)
@@ -429,7 +420,6 @@ class ExecutionCapture:
             return False
 
     def compiled(self, artifact: Path) -> None:
-        self.stopped = "the test file was refused before a case ran"
         self.records.clear()
         self._capital_gift_refusals.clear()
         self._investment_adjustment_refusals.clear()
@@ -622,7 +612,6 @@ class ExecutionCapture:
         )
 
     def evidence(self) -> SameCaseEvidence | None:
-        self.handed_cases = 0
         if not self.records or not self.fresh() or self.artifact is None:
             return None
         evidence = SameCaseEvidence(
@@ -647,7 +636,6 @@ class ExecutionCapture:
                 getattr(self, prefix + "_context"), self, evidence
             ):
                 return None
-        self.handed_cases = len(self.records)
         return evidence
 
 
@@ -807,87 +795,13 @@ def _no_record(why: list[str] | None, reason: str) -> None:
         why.append(reason)
 
 
-def _form_engine_commit(capture: ExecutionCapture) -> str | None:
-    """The one engine commit whose answers the check of this printed form reads."""
-    from . import child_credit_execution, retirement_transfer_execution
-    from .scoped_execution import adapter
-
-    selected = adapter(capture)
-    if selected is not None:
-        return selected[0].ENGINE_PIN
-    if getattr(capture, "_child_credit_seed", None) is not None:
-        return child_credit_execution._PROFILE_PIN
-    if getattr(capture, "_retirement_transfer_seed", None) is not None:
-        return retirement_transfer_execution._PROFILE_PIN
-    return None
-
-
-_UNRECORDED_CASE = (
-    "such a case asks only for parameters or for table rows, holds a date without "
-    "quotes, expects a refusal, or got an answer in a form that is not recorded"
-)
-
-
-def engine_record_status(
-    capture: ExecutionCapture | None, reason: str | None
-) -> dict[str, Any]:
-    """How many test cases have an engine record and why the others have none.
-
-    ``reason`` says why there is no capture. ``reason`` is None in the result
-    when every case has a record.
-    """
-    recorded = 0
-    if capture is not None:
-        recorded = max(
-            getattr(capture, "handed_cases", 0), getattr(capture, "relation_cases", 0)
-        )
-        if recorded:
-            others = capture.test_cases - recorded
-            reason = (
-                f"cases without one: {others}; {_UNRECORDED_CASE}" if others else None
-            )
-        elif not capture.records:
-            commit = _form_engine_commit(capture)
-            reason = (
-                getattr(capture, "stopped", None)
-                or f"no case can be recorded; {_UNRECORDED_CASE}"
-                if commit is None or commit == capture.engine_pin
-                else "the check of this printed form reads only the answers of "
-                f"engine commit {commit}"
-            )
-        else:
-            reason = (
-                "the recorded answers could not be tied to the module and the "
-                "engine, so no check used them"
-            )
-    return {"cases_with_record": recorded, "reason": reason}
-
-
-# The status of a candidate that never got as far as its test cases.
-NO_ENGINE_RECORD = {
-    "cases_with_record": 0,
-    "reason": "the candidate was refused before its test cases ran",
-}
-
-
-def engine_record_of(results: Mapping[str, Any]) -> dict[str, Any]:
-    """The status that one validation's results hold."""
-    details = getattr(results.get("ci"), "details", {})
-    return details.get("engine_record", NO_ENGINE_RECORD)
-
-
-def engine_record_sentence(status: dict[str, Any]) -> str:
-    """The status as one line for a person."""
-    line = f"test cases with an engine record: {status['cases_with_record']}"
-    return f"{line} ({status['reason']})" if status["reason"] else line
-
-
 def _snapshot_plan(
     pipe: Any, rules_file: Path, why: list[str] | None = None
 ) -> tuple | None:
     from . import validator_pipeline as v
 
     no_reader = "no single check reads an engine record for this form of module"
+
     if not pipe.require_complete_source_unit:
         return _no_record(why, "the complete-source checks are off")
     if pipe._declared_engine_pin() is None:
@@ -1009,13 +923,38 @@ def _snapshot_plan(
         AttributeError,
         yaml.YAMLError,
         subprocess.SubprocessError,
-    ) as exc:
-        return _no_record(
-            why,
-            "the module, its imports, its git checkout or the engine could not be "
-            f"read ({exc})",
-        )
+    ):
+        return _no_record(why, _UNREADABLE)
     return root, files, head, binary, binary_sha, clone_root, origin
+
+
+_UNREADABLE = "the module, its imports, its git checkout or the engine is not readable"
+_READABLE = (
+    "a check could read one for this module, but this command does not accept it "
+    "yet, so a finding can stay for want of it"
+)
+
+
+def unused_engine_record(pipe: Any, rules_file: Path) -> str:
+    """Say why this validation used no engine record; never raise."""
+    why: list[str] = []
+    try:
+        plan = _snapshot_plan(pipe, rules_file, why)
+    except Exception:  # noqa: BLE001 - a note must not decide a verdict
+        return _UNREADABLE
+    return _READABLE if plan is not None else "; ".join(why)
+
+
+# Set on the validated result, so that its caller can print the reason.
+UNUSED_RECORD_ATTR = "_axiom_engine_record_unused"
+
+
+def unused_record_reason(result: Any) -> str:
+    """The reason that the last overlay validation of ``result`` left."""
+    return (
+        getattr(result, UNUSED_RECORD_ATTR, None)
+        or "the candidate was refused before its test cases ran"
+    )
 
 
 def _materialize_snapshot(
@@ -1145,10 +1084,9 @@ def _materialize_snapshot(
 
 @contextmanager
 def compilation_snapshot(
-    pipe: Any, rules_file: Path, why: list[str] | None = None
+    pipe: Any, rules_file: Path
 ) -> Iterator[ExecutionCapture | None]:
-    """Yield the capture, or None after noting the reason in ``why``."""
-    plan = _snapshot_plan(pipe, rules_file, why)
+    plan = _snapshot_plan(pipe, rules_file)
     if plan is None:
         yield None
         return
@@ -1159,8 +1097,6 @@ def compilation_snapshot(
             capture = _materialize_registered(pipe, rules_file, plan, directory)
         except (OSError, ValueError, subprocess.SubprocessError):
             capture = None
-        if capture is None:
-            _no_record(why, "the module could not be copied for the engine run")
         # Never catch exceptions raised by the caller's validation body.
         try:
             yield capture
@@ -1177,10 +1113,6 @@ def formula_witnesses(
 
     No imported value enters the legacy caches, case maps, boundary evaluator or
     expected-output bridge. Trace membership alone is not target reachability.
-
-    An observed amount is read as an amount of this case, like one that the
-    household enters. It is no constant of the law: an amount that happens to
-    equal a printed number must not stand in for that number.
     """
     from . import source_completeness as s
 
@@ -1194,19 +1126,14 @@ def formula_witnesses(
                 continue
             imported, observed_local = bound
             constants = kwargs["formula_environment"]
-            inputs = case.get("input")
-            if (
-                not imported
-                or not isinstance(inputs, dict)
-                or imported.keys() & (constants.keys() | inputs.keys())
-            ):
+            if not imported or imported.keys() & constants.keys():
                 continue
-            observed = {**case, "input": {**inputs, **imported}}
+            environment = {**constants, **imported}
             # This evaluator never substitutes assertions for missing imports.
             replayed = s._case_dependency_environment(
                 principal,
-                observed,
-                formula_environment=constants,
+                case,
+                formula_environment=environment,
                 require_asserted_value=False,
             )
             dependencies = {
@@ -1222,15 +1149,15 @@ def formula_witnesses(
                 continue
             execution = s._case_formula_execution(
                 principal[name],
-                observed,
-                formula_environment=constants,
+                case,
+                formula_environment=environment,
                 dependency_environment=dependencies,
             )
             if execution is None:
                 continue
             evaluation = s._case_formula_identifier_environment(
-                observed,
-                formula_environment=constants,
+                case,
+                formula_environment=environment,
                 dependency_environment=dependencies,
             )
             if evaluation is None:
@@ -1256,8 +1183,8 @@ def formula_witnesses(
                     visited.add(local)
                     child = s._case_formula_execution(
                         principal[local],
-                        observed,
-                        formula_environment=constants,
+                        case,
+                        formula_environment=environment,
                         dependency_environment=dependencies,
                     )
                     if child is not None:
@@ -1267,13 +1194,10 @@ def formula_witnesses(
             private = dict(kwargs)
             private.update(
                 rule_names={name},
-                asserted_by_rule={name: [observed]},
-                dependency_cache={id(observed): dependencies},
-                execution_cache={(name, id(observed)): execution},
+                asserted_by_rule={name: [case]},
+                formula_environment=environment,
+                dependency_cache={id(case): dependencies},
+                execution_cache={(name, id(case)): execution},
             )
-            # One case stays one witness, whichever of its two forms is read.
-            witnesses.update(
-                (rule, f"case:{id(case)}" if key == f"case:{id(observed)}" else key)
-                for rule, key in s._formula_branch_test_witnesses(branch, **private)
-            )
+            witnesses.update(s._formula_branch_test_witnesses(branch, **private))
     return witnesses

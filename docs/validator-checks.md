@@ -1059,79 +1059,44 @@ Limits:
 
 ## The engine's record of a test case
 
-Some checks need to know what the engine worked out inside a test case, such as
-the amount that an imported rule gave or each step of a printed form. They read
-the engine's own explain trace of that case, its *engine record*
+Some checks can read what the engine worked out inside a test case, such as the
+amount that an imported rule gave: the engine's explain trace of that case, its
+*engine record*
 ([`harness/same_case_execution.py`](../src/axiom_encode/harness/same_case_execution.py)).
 For example, line 2 holds an amount that another module works out from an input,
-and line 3 is printed as "Line 2 plus line 1". When the rule for line 3 reads the
-rule for line 2, a test case shows the printed sum only if the check knows what
-line 2 held: from the record, or from an `import` atom in the proof of line 2.
+and line 3 is printed as "Line 2 plus line 1". A test case shows the printed sum
+only if the check knows what line 2 held.
 
-The checks get a record only when the engine commit is named. `encode`,
-`validate`, `admission-score` and `promote-reviewed-candidate` take it as
-`--axiom-rules-engine-ref`; `apply-reviewed-repair` names it by itself. An eval
-suite names no commit when it scores a candidate, and neither does the signing
-workflow when it promotes one.
+A record exists only when the engine commit is named with
+`--axiom-rules-engine-ref`. What the option does depends on the command:
 
-`admission-score` and `promote-reviewed-candidate` accept only the engine that
-was named:
+| Command | The engine | Its record |
+| --- | --- | --- |
+| `encode`, `validate` | bound to the commit; may be built | the checks read it |
+| `admission-score`, `promote-reviewed-candidate` | bound to the commit; never built | no check reads it |
+
+The last two do not accept the record, because the formula check asks whether the
+printed operation occurs, not whether something was added. With a record, a formula
+such as `line_2 + line_1 + 1` would pass for "Line 2 plus line 1", where without
+one it is refused. So with the option these commands give the same verdict on a
+module as without it, and a right module that needs a record stays refused.
+
+`admission-score` and `promote-reviewed-candidate` accept the option once, and only
+the engine that it names:
 
 - the option is a full commit id: 40 lowercase hex digits;
 - the engine checkout is at that commit;
-- the binary has a receipt that names that commit and matches its bytes. These
-  two commands never build an engine.
+- the binary has a receipt that names that commit and matches its bytes.
 
 Otherwise no check of the module runs. `admission-score` ends with status 2 and
 the category `unresolvable-ref`; a promotion stops with an error. Neither passes
 a candidate when the engine is another one after the validation than before it.
 
-After a validation, the result says how many test cases had a record and, if some
-had none, why:
-
-| Command | Where |
-| --- | --- |
-| `admission-score` | a line on standard error; with the option also `engine_record` in the JSON |
-| `promote-reviewed-candidate` | a line on standard error for each validation of a unit; with the option also at the end of a refusal |
-
-A named commit does not always give a record. There is none when:
-
-- a dependency checkout is in use, or the module has no test file;
-- the module, or a module that it imports, reads a rule of another jurisdiction,
-  as a province's module does that reads a federal amount;
-- the module imports nothing and no check reads a record for its form;
-- the module imports something, but no check reads a record for the way it uses
-  the import;
-- the check of a printed form reads the answers of one engine commit only, and
-  another commit is named. That holds for the Canadian forms T1170 and NS479 and
-  for Quebec's schedules N and Q. Quebec's schedule M gets records from every
-  engine, but its check counts those of that one commit only;
-- the module does not compile, its test file is refused before a case runs, or a
-  test case fails.
-
-A page with a total over several people or items has a reader of its own. For
-every other module, a single test case has no record if it asks only for
-parameters or for table rows, expects a refusal, or holds a date without quotes
-(`start: 2031-01-01`).
-
-For a module that imports an amount, a record does not always help:
-
-- the formula check reads only the imported amounts of rules per person and year,
-  not those per household, tax unit or month;
-- it does not find the record of a case that is in the test file twice, that
-  writes an expected amount in quotes (`"12"`), or that has a date input;
-- it asks only which printed calculation a case shows. The checks on a printed
-  condition or limit read the record on a few known form pages only.
-
-A record shows an amount; it does not show that the formula is right. The formula
-check reads the amount as if the household had entered it. So a subtraction where
-the source prints a sum is refused, and so is a test that expects what the engine
-does not compute. An amount from the record does not stand in for a printed
-number, also not when a test case has it at that number. What the formula check
-does not see in a module without an import, it does not see here either: a
-formula with a term, a condition or a rounding that the source does not print,
-such as an extra `+ 1`, can pass with a record. Without one, the module above is
-refused with that formula, and with the right one too.
+When such a validation has judged the module, the command prints one line on
+standard error: that no record was used, and why. The reason is either that a check
+could read one for this module, so a finding can stay for want of it, or why no
+check could. `admission-score` has it as `engine_record` in the JSON too. A result
+with status 2 has no such line.
 
 ## Keys the rules engine does not read
 

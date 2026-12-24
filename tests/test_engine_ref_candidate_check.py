@@ -1,10 +1,11 @@
-"""A named engine commit gives the candidate checks the engine's own answers.
+"""A named engine commit binds the engine and changes no verdict.
 
 The module here is made up. Its line 2 holds an amount that a second module
 works out from an input, and its line 3 adds an amount from the household. What
 line 2 holds is only known when the engine runs, so the check that a test case
-works the printed sum needs the engine's record. With a named commit the module
-passes; without one it is refused.
+works the printed sum would need the engine's record. The formula check cannot
+tell the printed sum from one with something added, so the candidate check and
+the promotion do not accept the record, whether the formula is right or wrong.
 """
 
 from __future__ import annotations
@@ -12,10 +13,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import subprocess
 import sys
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -269,106 +269,114 @@ def engine_commit(real_engine):
     return binding_receipt(real_engine)["engine_commit"]
 
 
-def test_a_candidate_that_needs_the_record_passes_with_a_named_engine_only(
-    world, real_engine, engine_commit, capsys
+UNUSED = "no engine record was used as evidence: "
+READABLE = (
+    "a check could read one for this module, but this command does not accept it "
+    "yet, so a finding can stay for want of it"
+)
+
+
+def refused_alike(world, real_engine, engine_commit, capsys, citation=CITATION):
+    """Score with and without the named engine; return the one list of issues."""
+    status, named, said = score(
+        world, real_engine.root, engine_commit, capsys, citation
+    )
+    assert named["identity"]["engine"]["declared_ref"] == engine_commit
+    record = named.pop("engine_record")
+    assert record["engine_ref"] == engine_commit
+    assert record["used_as_evidence"] is False
+    assert said == [f"admission-score: {UNUSED}{record['reason']}"]
+    without_status, without, said = score(
+        world, real_engine.root, None, capsys, citation
+    )
+    assert "engine_record" not in without and UNUSED not in "".join(said)
+    for result in (named, without):
+        result.pop("identity")
+    assert (status, named) == (without_status, without)
+    assert status == 1 and named["admitted"] is False
+    return named["issues"], record["reason"]
+
+
+# (the module's formulas, the outputs that the engine computes for them)
+ONLY_THE_RECORD_COULD_PASS = {
+    # The right module. It needs the record too, so it stays refused.
+    "printed sum": ({}, {}),
+    # The printed operation is there, with something that the source does not print.
+    "constant added": ({"out": SUM + " + 1"}, {"out": 13}),
+    "constant subtracted": ({"out": SUM + " - 1"}, {"out": 11}),
+    "constant in front": ({"out": "1 + " + SUM}, {"out": 13}),
+    "local operand twice": ({"out": SUM + " + local_amount"}, {"out": 19}),
+    "imported operand twice": ({"out": SUM + " + line_2"}, {"out": 17}),
+    "import read past line 2": ({"out": SUM + " + reported"}, {"out": 17}),
+    "operand added and taken off": (
+        {"out": SUM + " + line_2 - local_amount"},
+        {"out": 10},
+    ),
+    "whole sum doubled": ({"out": f"({SUM}) * 2"}, {"out": 24}),
+    "whole sum halved": ({"out": f"({SUM}) / 2"}, {"out": 6}),
+    "one operand doubled": ({"out": "line_2 + local_amount * 2"}, {"out": 19}),
+    "limit added": ({"out": f"max(0, {SUM})"}, {"out": 12}),
+    "limit reached": ({"out": f"min(10, {SUM})"}, {"out": 10}),
+    # The fault is one line up, in a line that prints no operation.
+    "line 2 less an amount": (
+        {"line_2": "reported - local_amount"},
+        {"line_2": -2, "out": 5},
+    ),
+    "line 2 doubled": ({"line_2": "reported * 2"}, {"line_2": 10, "out": 17}),
+    # Another operation than the printed one.
+    "difference": ({"out": "line_2 - local_amount"}, {"out": -2}),
+    "product": ({"out": "line_2 * local_amount"}, {"out": 35}),
+}
+
+
+@pytest.mark.parametrize("shape", ONLY_THE_RECORD_COULD_PASS)
+def test_a_named_engine_passes_nothing_that_is_refused_without_one(
+    world, real_engine, engine_commit, capsys, shape
 ):
-    status, result, said = score(world, real_engine.root, engine_commit, capsys)
-    assert status == 0, result["issues"]
-    assert result["admitted"] is True and result["issues"] == []
-    assert result["identity"]["engine"]["declared_ref"] == engine_commit
-    assert result["engine_record"] == {
-        "engine_ref": engine_commit,
-        "cases_with_record": 1,
-        "reason": None,
-    }
-    assert said == ["admission-score: test cases with an engine record: 1"]
-
-    status, without, said = score(world, real_engine.root, None, capsys)
-    assert status == 1
-    # The finding that the record answers is the only one.
-    assert len(without["issues"]) == 1, without["issues"]
-    assert FORMULA_CHECK in without["issues"][0]
-    # The payload without a named engine has no new key.
-    assert set(result) - set(without) == {"engine_record"}
-    assert set(without) <= set(result)
-    assert said == [
-        "admission-score: test cases with an engine record: 0 (no engine commit was "
-        "named)"
-    ]
-
-
-FAILED_CASE = "a test case failed"
+    module, outputs = ONLY_THE_RECORD_COULD_PASS[shape]
+    world.candidate.write_text(consumer(**module))
+    world.candidate.with_name("consumer.test.yaml").write_text(companion(**outputs))
+    issues, reason = refused_alike(world, real_engine, engine_commit, capsys)
+    # The cases run and give the expected amounts; this finding stays.
+    assert any(FORMULA_CHECK in issue for issue in issues)
+    assert not any("Test case" in issue for issue in issues), issues
+    assert reason == READABLE
 
 
 @pytest.mark.parametrize(
-    "module, outputs, reason",
+    "module, outputs",
     [
-        # Works out, but is not the printed sum.
-        ({"out": "line_2 - local_amount"}, {"out": -2}, None),
-        ({"out": "line_2 * local_amount"}, {"out": 35}, None),
         # The test expects what the engine does not compute.
-        ({}, {"out": 13}, FAILED_CASE),
-        ({}, {"line_2": 6}, FAILED_CASE),
+        ({}, {"out": 13}),
+        ({}, {"line_2": 6}),
         # Does not run, does not compile.
-        ({"out": "line_2 + missing_amount"}, {}, FAILED_CASE),
-        (
-            {"out": SUM + " + unknown_function(line_2)"},
-            {},
-            "the module did not compile",
-        ),
+        ({"out": "line_2 + missing_amount"}, {}),
+        ({"out": SUM + " + unknown_function(line_2)"}, {}),
         # A zero branch that no case shows: the cases do not run.
-        (
-            {"line_2": "if reported > 0: reported else: 0"},
-            {},
-            "the test file was refused before a case ran",
-        ),
+        ({"line_2": "if reported > 0: reported else: 0"}, {}),
     ],
 )
-def test_a_wrong_candidate_is_refused_with_a_named_engine_too(
-    world, real_engine, engine_commit, capsys, module, outputs, reason
+def test_a_module_that_fails_is_refused_alike_with_a_named_engine(
+    world, real_engine, engine_commit, capsys, module, outputs
 ):
     world.candidate.write_text(consumer(**module))
     world.candidate.with_name("consumer.test.yaml").write_text(companion(**outputs))
-    status, result, _said = score(world, real_engine.root, engine_commit, capsys)
-    assert status == 1 and result["admitted"] is False
-    assert result["failure_kind"] == "candidate" and result["issues"]
-    assert result["engine_record"] == {
-        "engine_ref": engine_commit,
-        "cases_with_record": 1 if reason is None else 0,
-        "reason": reason,
-    }
-    # The JSON names no temporary folder, so two runs print the same.
-    assert "axiom-execution-snapshot" not in json.dumps(result)
+    assert refused_alike(world, real_engine, engine_commit, capsys)[0]
 
 
-@pytest.mark.parametrize(
-    "module, outputs, admitted",
-    [
-        ({}, {}, True),
-        ({"out": "line_2 - local_amount"}, {"out": -2}, False),
-        # The formula check asks for the printed operation. It does not see a
-        # term that the source does not print, with or without an import.
-        ({"out": SUM + " + 1"}, {"out": 13}, True),
-        ({"out": SUM + " + local_amount"}, {"out": 19}, True),
-        ({"line_2": "reported - local_amount"}, {"line_2": -2, "out": 5}, True),
-    ],
-)
-def test_a_record_gives_the_verdict_of_a_module_whose_household_enters_the_amount(
-    world, real_engine, engine_commit, capsys, module, outputs, admitted
+@pytest.mark.parametrize("formula, amount", [(SUM, 12), (SUM + " + 0", 12)])
+def test_a_module_without_an_import_is_judged_alike_with_a_named_engine(
+    world, real_engine, engine_commit, capsys, formula, amount
 ):
-    test_file = world.candidate.with_name("consumer.test.yaml")
-
-    def scored(named, imported):
-        world.candidate.write_text(consumer(**module, imported=imported))
-        test_file.write_text(companion(**outputs, imported=imported))
-        status, result, _said = score(world, real_engine.root, named, capsys)
-        return status, result["issues"]
-
-    recorded = scored(engine_commit, True)
-    assert recorded == scored(None, False)
-    assert recorded[0] == (0 if admitted else 1)
-    # Without the record each of them is refused.
-    assert scored(None, True)[0] == 1
+    """A module that passes today passes with a named engine too."""
+    world.candidate.write_text(consumer(formula, imported=False))
+    world.candidate.with_name("consumer.test.yaml").write_text(
+        companion(amount, imported=False)
+    )
+    named = score(world, real_engine.root, engine_commit, capsys)
+    without = score(world, real_engine.root, None, capsys)
+    assert named[0] == without[0] == 0, named[1]["issues"]
+    assert named[1]["engine_record"]["reason"] == NO_READER
 
 
 @pytest.mark.parametrize(
@@ -383,95 +391,26 @@ def test_a_record_gives_the_verdict_of_a_module_whose_household_enters_the_amoun
 def test_an_imported_amount_does_not_stand_in_for_a_printed_number(
     tmp_path, real_engine, engine_commit, capsys, line_3, number, works, out
 ):
-    """One test case fits both modules: its amount equals the printed number.
-
-    The right module works line 3 with the number that the law prints. The wrong
-    one works it with the imported amount, so it is wrong for any other amount.
-    """
+    """The one test case has the imported amount at the number that is printed."""
     body = f"{LINE_2} {line_3}"
     world = make_world(tmp_path, {CITATION: body, PROVIDER_CITATION: PROVIDER_BODY})
-
-    def scored(second, named, imported):
-        rules = [("line_2", "reported", LINE_2), ("out", works.format(second), line_3)]
-        module = yaml.safe_load(
-            module_text(
-                CITATION,
-                body,
-                rules,
-                [] if imported else ["reported"],
-                imports=["ca:policies/test/provider#reported"] if imported else [],
-            )
-        )
-        printed = yaml.safe_load(
-            module_text(CITATION, body, [("printed", number, line_3)], [])
-        )["rules"][0]
-        printed.update(kind="parameter")
-        del printed["entity"], printed["period"]
-        if works != "line_2 + {}":
-            printed["dtype"] = "Decimal"
-            del printed["unit"]
-        module["rules"].insert(0, printed)
-        world.candidate.write_text(yaml.safe_dump(module, sort_keys=False))
-        cases = yaml.safe_load(companion(out, number, imported=imported))
-        amount, _local = cases[0]["input"]
-        cases[0]["input"] = {amount: number}
-        world.candidate.with_name("consumer.test.yaml").write_text(
-            yaml.safe_dump(cases, sort_keys=False)
-        )
-        status, result, _said = score(world, real_engine.root, named, capsys)
-        return status, result["issues"]
-
-    # With a record as with an amount that the household enters.
-    assert scored("printed", engine_commit, True) == (0, [])
-    assert scored("printed", None, False) == (0, [])
-    status, issues = scored("reported", engine_commit, True)
-    assert status == 1 and len(issues) == 1 and FORMULA_CHECK in issues[0]
-    assert scored("reported", None, False) == (status, issues)
-
-
-def test_a_case_with_an_unquoted_date_has_no_record(
-    world, real_engine, engine_commit, capsys
-):
-    test_file = world.candidate.with_name("consumer.test.yaml")
-    text = test_file.read_text()
-    assert text.count("'2031-") == 2
-    test_file.write_text(text.replace("'", ""))
-    status, result, _said = score(world, real_engine.root, engine_commit, capsys)
-    # The right module stays refused; the reason says what to look for.
-    assert status == 1 and FORMULA_CHECK in result["issues"][0]
-    assert result["engine_record"]["cases_with_record"] == 0
-    assert result["engine_record"]["reason"].startswith("no case can be recorded; ")
-    assert "a date without quotes" in result["engine_record"]["reason"]
-
-
-def test_a_case_without_a_record_beside_one_with_a_record_is_counted(
-    world, real_engine, engine_commit, capsys
-):
-    # The second case asks for two rows; only the first has a record.
-    test_file = world.candidate.with_name("consumer.test.yaml")
-    cases = yaml.safe_load(test_file.read_text())
-    gross, amount = cases[0]["input"]
-    cases.append(
-        {
-            "name": "two_rows",
-            "period": cases[0]["period"],
-            "tables": {"Person": [{gross: 5, amount: 1}, {gross: 6, amount: 2}]},
-            "input": {},
-            "output": dict(zip(cases[0]["output"], ([5, 6], [6, 8]), strict=True)),
-        }
+    rules = [("line_2", "reported", LINE_2), ("out", works.format("reported"), line_3)]
+    imports = ["ca:policies/test/provider#reported"]
+    world.candidate.write_text(module_text(CITATION, body, rules, [], imports=imports))
+    cases = yaml.safe_load(companion(out, number))
+    cases[0]["input"] = {"ca:policies/test/provider#input.gross": number}
+    world.candidate.with_name("consumer.test.yaml").write_text(
+        yaml.safe_dump(cases, sort_keys=False)
     )
-    test_file.write_text(yaml.safe_dump(cases, sort_keys=False))
-    status, result, said = score(world, real_engine.root, engine_commit, capsys)
-    assert status == 0, result["issues"]
-    assert result["engine_record"]["cases_with_record"] == 1
-    assert result["engine_record"]["reason"].startswith("cases without one: 1; ")
-    assert "engine record: 1 (cases without one: 1; " in said[0]
+    issues, reason = refused_alike(world, real_engine, engine_commit, capsys)
+    assert any(FORMULA_CHECK in issue for issue in issues)
+    assert reason == READABLE
 
 
-def test_the_records_of_a_total_over_several_people_are_counted(
+def test_the_record_of_a_total_over_several_people_passes_nothing(
     tmp_path, real_engine, engine_commit, capsys
 ):
-    """The check of such a page reads its own set of records."""
+    """The check of such a page has a reader of its own."""
     lines = (
         "Line 1: Enter the claim for each child.",
         "Line 2: Enter the total of line 1 for all children.",
@@ -532,14 +471,11 @@ def test_the_records_of_a_total_over_several_people_are_counted(
     world.candidate.with_name("consumer.test.yaml").write_text(
         yaml.safe_dump(cases, sort_keys=False)
     )
-    status, result, said = score(world, real_engine.root, engine_commit, capsys)
-    assert status == 0, result["issues"]
-    assert said == ["admission-score: test cases with an engine record: 2"]
-    status, result, _said = score(world, real_engine.root, None, capsys)
-    assert status == 1 and FORMULA_CHECK in result["issues"][0]
+    issues, reason = refused_alike(world, real_engine, engine_commit, capsys)
+    assert FORMULA_CHECK in issues[0] and reason == READABLE
 
 
-def test_a_printed_form_that_needs_the_record_passes_with_a_named_engine_only(
+def test_a_printed_form_that_needs_the_record_stays_refused(
     tmp_path, real_engine, engine_commit, capsys
 ):
     """The captured NL479 credits of tests/test_bound_form_real_engine.py."""
@@ -551,14 +487,9 @@ def test_a_printed_form_that_needs_the_record_passes_with_a_named_engine_only(
     world.candidate.with_suffix(".test.yaml").write_text(
         yaml.safe_dump(form["cases"], sort_keys=False)
     )
-    status, result, _said = score(
-        world, real_engine.root, engine_commit, capsys, CITATION
-    )
-    assert status == 0, result["issues"]
-    assert result["engine_record"]["cases_with_record"] == len(form["cases"]) == 13
-    status, result, _said = score(world, real_engine.root, None, capsys, CITATION)
-    assert status == 1
-    assert sum(FORMULA_CHECK in issue for issue in result["issues"]) == 4
+    issues, reason = refused_alike(world, real_engine, engine_commit, capsys, CITATION)
+    assert sum(FORMULA_CHECK in issue for issue in issues) == 4
+    assert reason == READABLE
 
 
 # --- An engine that is not the named one --------------------------------------
@@ -648,8 +579,8 @@ def test_a_promotion_refuses_an_engine_that_is_not_the_named_one(
 
 
 def builds_are_refused():
-    """Whether the flag that refuses an engine build is still set."""
-    return engine_binding._REFUSE_BUILD_ENV in os.environ
+    """Whether some caller still holds that no engine may be built."""
+    return engine_binding._build_refusals > 0
 
 
 # What the candidate check and the promotion both run.
@@ -709,8 +640,13 @@ def test_a_receipt_lost_during_a_promotion_starts_no_build(world, losing_receipt
 
 
 @pytest.fixture
-def replaced_engine(engine, real_engine, monkeypatch):
+def replaced_engine(world, engine, real_engine, monkeypatch):
     """A working engine that another process replaces once the cases have run."""
+    # A module that passes, so that only the engine can be at fault.
+    world.candidate.write_text(consumer(imported=False))
+    world.candidate.with_name("consumer.test.yaml").write_text(
+        companion(imported=False)
+    )
     engine.binary.write_bytes(real_engine.binary.read_bytes())
     receipt(engine, engine.commit)
     engine.passed = []
@@ -789,7 +725,7 @@ def promote(world, engine_root, ref, **options):
     )
 
 
-def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engine_only(
+def test_a_promotion_with_a_named_engine_gives_the_verdict_without_one(
     world, real_engine, engine_commit, monkeypatch, capsys
 ):
     from axiom_encode.toolchain import local_corpus_release_verification
@@ -806,63 +742,42 @@ def test_a_promotion_passes_a_candidate_that_needs_the_record_with_a_named_engin
         )
 
     monkeypatch.setattr(cli, "_record_successful_apply_validation", record)
-    with local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY):
-        _attestation, executed, _source = promote(
-            world, real_engine.root, engine_commit
-        )
-        assert executed == {"schema": "test"} and recorded == [engine_commit]
-        line = f"ca/{MODULE}: test cases with an engine record: 1"
-        assert capsys.readouterr().err.splitlines()[-1] == line
+    test_file = world.candidate.with_name("consumer.test.yaml")
 
-        # A unit of a batch is validated twice, and each pass says its count.
+    def notes():
+        said = capsys.readouterr().err.splitlines()
+        return [line for line in said if UNUSED in line]
+
+    with local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY):
+        # Right and wrong: both need the record, and neither gets it.
+        for out, amount in ((SUM, 12), (SUM + " + 1", 13), (SUM + " * 2", 19)):
+            world.candidate.write_text(consumer(out))
+            test_file.write_text(companion(amount))
+            refusals = []
+            for number, ref in enumerate((engine_commit, None)):
+                world.candidate.write_text(consumer(out) + "\n" * number)
+                with pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused:
+                    promote(world, real_engine.root, ref)
+                refusals.append(str(refused.value))
+                line = f"ca/{MODULE}: {UNUSED}{READABLE}"
+                assert notes() == ([] if ref is None else [line])
+            assert refusals[0] == refusals[1]
+        assert recorded == []
+
+        # A module that passes today, as a unit of a batch: validated twice.
+        world.candidate.write_text(consumer(imported=False))
+        test_file.write_text(companion(imported=False))
         sibling = world.checkout / "ca/policies/test/sibling.yaml"
         sibling.write_text(PROVIDER)
-        world.candidate.write_text(consumer() + "# in a batch\n")
-        promote(
+        _attestation, executed, _source = promote(
             world,
             real_engine.root,
             engine_commit,
             isolate_from=(sibling.relative_to(world.checkout),),
         )
-        said = capsys.readouterr().err.splitlines()
-        assert [text for text in said if "engine record" in text] == [line, line]
-        recorded.clear()
-
-        world.candidate.write_text(consumer() + "\n")
-        with pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused:
-            promote(world, real_engine.root, None)
-        # Without a named engine the refusal is today's; the line is printed.
-        assert "engine record" not in str(refused.value)
-        assert capsys.readouterr().err.splitlines()[-1] == (
-            f"ca/{MODULE}: test cases with an engine record: 0 (no engine commit was "
-            "named)"
-        )
-
-        # With one, the refusal says whether the cases had a record.
-        world.candidate.write_text(consumer("line_2 - local_amount"))
-        world.candidate.with_name("consumer.test.yaml").write_text(companion(-2))
-        with pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused:
-            promote(world, real_engine.root, engine_commit)
-        assert str(refused.value).endswith("; test cases with an engine record: 1")
-    assert recorded == []
-
-
-def test_records_that_the_checks_cannot_use_are_not_counted(
-    world, real_engine, engine_commit
-):
-    """A promotion keeps the module's bytes; the checks read it with LF ends."""
-    from axiom_encode.toolchain import local_corpus_release_verification
-
-    world.candidate.write_bytes(consumer().replace("\n", "\r\n").encode())
-    with (
-        local_corpus_release_verification(TEST_RELEASE_PUBLIC_KEY),
-        pytest.raises(RuntimeError, match=FORMULA_CHECK) as refused,
-    ):
-        promote(world, real_engine.root, engine_commit)
-    assert str(refused.value).endswith(
-        "; test cases with an engine record: 0 (the recorded answers could not be "
-        "tied to the module and the engine, so no check used them)"
-    )
+        assert executed == {"schema": "test"}
+        assert set(recorded) == {engine_commit}
+        assert notes() == [f"ca/{MODULE}: {UNUSED}{NO_READER}"] * 2
 
 
 class _Seen(Exception):
@@ -927,8 +842,7 @@ def replacement(tmp_path, engine, monkeypatch):
     run.stages = []
 
     def whole_tree(*_arguments, **_options):
-        builds_refused = os.environ.get(engine_binding._REFUSE_BUILD_ENV)
-        run.stages.append(("whole tree", builds_refused))
+        run.stages.append(("whole tree", builds_are_refused()))
         return {"passed": True}
 
     monkeypatch.delenv(engine_binding._REFUSE_BUILD_ENV, raising=False)
@@ -943,7 +857,7 @@ def test_the_replacement_promotion_hands_the_named_engine_to_the_check(
 ):
     with pytest.raises(_Seen):
         replacement.run(monkeypatch)
-    assert replacement.stages == [("whole tree", "1"), engine.commit]
+    assert replacement.stages == [("whole tree", True), engine.commit]
     assert not builds_are_refused()
 
 
@@ -991,6 +905,41 @@ def test_the_promotion_command_has_the_option(monkeypatch):
     monkeypatch.setattr(sys, "argv", [*arguments, "--axiom-rules-engine-ref", "f"])
     cli.main()
     assert [args.axiom_rules_engine_ref for args in seen] == [None, "f"]
+
+
+@pytest.mark.parametrize("first, second", [("a", "b"), ("a", "a"), ("", "a")])
+@pytest.mark.parametrize("command", ["admission-score", "promote-reviewed-candidate"])
+def test_the_engine_can_be_named_only_once(monkeypatch, capsys, command, first, second):
+    named = ["--axiom-rules-engine-ref", first * 40, "--axiom-rules-engine-ref"]
+    monkeypatch.setattr(sys, "argv", ["axiom-encode", command, *named, second * 40])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 2
+    said = capsys.readouterr().err
+    assert "--axiom-rules-engine-ref can be given only once" in said
+
+
+def test_two_callers_that_refuse_builds_do_not_release_each_other(engine, monkeypatch):
+    """The first to end leaves the second's refusal; the last one leaves none."""
+    pin = engine_binding.EnginePin(engine.commit, Path("<test>"))
+    monkeypatch.setattr(
+        engine_binding, "_build_pinned_release_binary", lambda *_a, **_k: "built"
+    )
+
+    def resolve():
+        return engine_binding.resolve_pinned_engine_binary(engine.root, pin)
+
+    first = engine_binding.engine_builds_refused(True)
+    second = engine_binding.engine_builds_refused(True)
+    first.__enter__()
+    second.__enter__()
+    first.__exit__(None, None, None)
+    # Also in another thread, as the validators of a pipeline run.
+    with ThreadPoolExecutor(1) as pool:
+        with pytest.raises(engine_binding.EngineBindingError, match="is disabled"):
+            pool.submit(resolve).result()
+    second.__exit__(None, None, None)
+    assert resolve() == "built"
 
 
 # --- Why there is no record -----------------------------------------------------
@@ -1055,17 +1004,14 @@ NO_READER = "no single check reads an engine record for this form of module"
         ("stale copy", "the staged copy could not be tied to its git checkout"),
         (
             "unreadable",
-            "the module, its imports, its git checkout or the engine could not be "
-            "read (source aliases are outside the execution snapshot contract)",
+            "the module, its imports, its git checkout or the engine is not readable",
         ),
-        ("not copied", "the module could not be copied for the engine run"),
-        ("copied", None),
+        ("readable", READABLE),
     ],
 )
 def test_the_reason_for_no_record_is_named(local, monkeypatch, case, reason):
     from axiom_encode.harness import (
         child_credit_execution,
-        local_compile_custody,
         scoped_execution,
     )
 
@@ -1081,9 +1027,10 @@ def test_the_reason_for_no_record_is_named(local, monkeypatch, case, reason):
     elif case in {"two owners", "owner and form"}:
         owners = [object()] * (2 if case == "two owners" else 1)
         monkeypatch.setattr(scoped_execution, "eligible_adapters", lambda *_a: owners)
-        monkeypatch.setattr(
-            child_credit_execution, "_capture_source_binding", lambda *_a: object()
-        )
+        if case == "owner and form":
+            monkeypatch.setattr(
+                child_credit_execution, "_capture_source_binding", lambda *_a: object()
+            )
     elif case == "import without consumer":
         local.rules.write_text(
             "format: rulespec/v1\nmodule: {}\nimports: ['ca:policies/x#y']\nrules: []\n"
@@ -1110,124 +1057,38 @@ def test_the_reason_for_no_record_is_named(local, monkeypatch, case, reason):
         reader(monkeypatch)
         if case == "stale copy":
             pipe.execution_overlay_origin = object()
-        elif case == "not copied":
-            monkeypatch.setattr(
-                local_compile_custody, "_materialize_registered", lambda *_a: None
-            )
-    why = []
-    with execution.compilation_snapshot(pipe, local.rules, why) as capture:
-        assert (capture is None) is (reason is not None)
-    assert why == ([] if reason is None else [reason])
+    assert execution.unused_engine_record(pipe, local.rules) == reason
 
 
-def test_the_count_follows_what_the_checks_received(local, tmp_path):
-    binary = tmp_path / "engine"
-    capture = execution.ExecutionCapture(
-        tmp_path,
-        tmp_path,
-        "ca/x.yaml",
-        (),
-        binary,
-        execution.digest(binary.read_bytes()),
-        "a" * 40,
-        0.0,
-        "b" * 40,
-    )
-    artifact = tmp_path / "compiled.json"
-    artifact.write_text("{}")
-    capture.compiled(artifact)
-    capture.test_cases = 1
-    period = {"start": "2031-01-01"}
-    request = {
-        "mode": "explain",
-        "queries": [{"entity_id": "p", "period": period, "assessment_date": None}],
-    }
-    response = {
-        "metadata": {
-            "requested_mode": "explain",
-            "actual_mode": "explain",
-            "fallback_reason": None,
-        },
-        "results": [{**request["queries"][0], "trace": {}}],
-    }
-    status = execution.engine_record_status
-    assert "before a case ran" in status(capture, "")["reason"]
-    capture.stage({"name": "one"}, request, response, binary, artifact, 1)
-    assert status(capture, "") == {
-        "cases_with_record": 0,
-        "reason": "the recorded answers could not be tied to the module and the "
-        "engine, so no check used them",
-    }
-    assert capture.evidence() is not None
-    assert status(capture, "") == {"cases_with_record": 1, "reason": None}
-    # A second case, whose answer is in another form.
-    capture.test_cases = 2
-    capture.stage({"name": "two"}, request, {"results": []}, binary, artifact, 2)
-    assert capture.evidence() is not None
-    partial = status(capture, "")
-    assert partial["cases_with_record"] == 1
-    assert partial["reason"].startswith("cases without one: 1; such a case asks only")
-    assert execution.engine_record_sentence(partial) == (
-        f"test cases with an engine record: 1 ({partial['reason']})"
-    )
-    # The checks get nothing once the engine has changed.
-    binary.write_bytes(b"changed")
-    assert capture.evidence() is None
-    assert status(capture, "")["cases_with_record"] == 0
+def test_a_note_never_decides_a_verdict(local, monkeypatch):
+    """An unforeseen error while the reason is looked up is no refusal."""
+
+    def fail(*_arguments):
+        raise KeyError("unforeseen")
+
+    monkeypatch.setattr(execution, "_snapshot_plan", fail)
+    assert "is not readable" in execution.unused_engine_record(local.pipe, local.rules)
 
 
-@pytest.mark.parametrize(
-    "form", ["_capital_gift", "_investment_adjustment", "child", "retirement"]
-)
-def test_a_form_that_reads_one_engine_commit_only_names_it(tmp_path, form):
-    from axiom_encode.harness import scoped_execution
-    from axiom_encode.harness.child_credit_execution import _PROFILE_PIN
-
-    def status(commit):
-        capture = execution.ExecutionCapture(
-            tmp_path, tmp_path, "ca/x.yaml", (), tmp_path / "e", "", commit, 0.0, ""
-        )
-        if form.startswith("_"):
-            setattr(capture, form + "_owned", True)
-            assert scoped_execution.adapter(capture)[1] == form
-        else:
-            seed = {
-                "child": "_child_credit_seed",
-                "retirement": "_retirement_transfer_seed",
-            }[form]
-            setattr(capture, seed, object())
-        return execution.engine_record_status(capture, "")["reason"]
-
-    assert status(OTHER_COMMIT) == (
-        "the check of this printed form reads only the answers of engine commit "
-        f"{_PROFILE_PIN}"
-    )
-    assert "did not compile" in status(_PROFILE_PIN)
-
-
-def test_the_pipeline_keeps_the_reason_without_its_temporary_path(
-    tmp_path, monkeypatch
-):
+def test_a_pipeline_that_accepts_no_record_makes_none(tmp_path, monkeypatch):
+    """Every reader, that of an expected refusal too, gets its record from one place."""
     pipe = object.__new__(pipeline_module.ValidatorPipeline)
-    pipe.policy_repo_path = tmp_path / "rulespec-ca/ca"
-    pipe._run_rulespec_ci_impl = lambda *_a, **_k: SimpleNamespace(details={})
+    pipe.engine_record_is_evidence = False
+    given = []
 
-    def no_capture(_pipe, _rules, why):
-        why.append(f"cannot read {pipe.policy_repo_path}")
-        return nullcontext()
+    def run(rules_file, **options):
+        given.append((rules_file, options))
+        return SimpleNamespace(details={})
 
-    monkeypatch.setattr(pipeline_module, "compilation_snapshot", no_capture)
-    details = pipe._run_rulespec_ci(tmp_path / "x.yaml").details
-    assert details == {
-        "engine_record": {
-            "cases_with_record": 0,
-            "reason": "cannot read <rulespec-validation-root>/rulespec-ca/ca",
-        }
-    }
+    pipe._run_rulespec_ci_impl = run
+    monkeypatch.setattr(pipeline_module, "compilation_snapshot", None)
+    monkeypatch.setattr(pipeline_module, "unused_engine_record", lambda *_a: "why")
+    result = pipe._run_rulespec_ci(tmp_path / "x.yaml")
+    assert given == [(tmp_path / "x.yaml", {})]
+    assert result.details == {"engine_record_unused": "why"}
 
 
 def test_a_candidate_that_is_refused_before_its_tests_says_so():
-    assert execution.engine_record_of({}) == {
-        "cases_with_record": 0,
-        "reason": "the candidate was refused before its test cases ran",
-    }
+    assert execution.unused_record_reason(SimpleNamespace()) == (
+        "the candidate was refused before its test cases ran"
+    )

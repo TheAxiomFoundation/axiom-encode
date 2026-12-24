@@ -8,12 +8,14 @@ as replacing the binary itself.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+import threading
 import tomllib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -55,24 +57,32 @@ class EngineBindingError(ValueError):
     """The engine binary cannot be provably bound to the declared engine pin."""
 
 
+# How many callers of `engine_builds_refused` are at work.
+_build_refusals = 0
+_build_refusals_lock = threading.Lock()
+
+
 @contextmanager
 def engine_builds_refused(refused: bool) -> Iterator[None]:
     """While ``refused``, a pinned engine binds by its receipt or not at all.
 
     A validation binds the engine more than once. A caller that never builds
     holds this for all of it, so that a receipt lost on the way starts no build.
+    The validation binds in worker threads too, so this holds for the process,
+    until the last holder is done.
     """
 
-    before = os.environ.get(_REFUSE_BUILD_ENV)
-    if refused:
-        os.environ[_REFUSE_BUILD_ENV] = "1"
+    global _build_refusals
+    if not refused:
+        yield
+        return
+    with _build_refusals_lock:
+        _build_refusals += 1
     try:
         yield
     finally:
-        if before is not None:
-            os.environ[_REFUSE_BUILD_ENV] = before
-        elif refused:
-            os.environ.pop(_REFUSE_BUILD_ENV, None)
+        with _build_refusals_lock:
+            _build_refusals -= 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +208,24 @@ def load_declared_engine_pin(policy_repo_path: Path) -> EnginePin | None:
             f"commit SHA in {config_path}: {declared!r}"
         )
     return EnginePin(sha=declared, source=config_path)
+
+
+class NamedEngineRefAction(argparse.Action):
+    """The engine commit of a command that never builds; it can be named once."""
+
+    def __init__(self, option_strings, dest, **options):
+        options["help"] = (
+            "Full 40-hex commit of the engine checkout. The checkout must be at "
+            "this commit and its binary must have a receipt for it; nothing is "
+            "built. The verdict stays the one without this option: no check "
+            "accepts the engine's record of a test case here"
+        )
+        super().__init__(option_strings, dest, **options)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} can be given only once")
+        setattr(namespace, self.dest, values)
 
 
 def engine_binding_receipt_path(binary: Path) -> Path:
@@ -470,7 +498,11 @@ def resolve_pinned_engine_binary(
             "is unprovable"
             + _binding_context(pin, engine_checkout, head=head, statuses=statuses)
         )
-    if not allow_build or os.environ.get(_REFUSE_BUILD_ENV) == "1":
+    if (
+        not allow_build
+        or _build_refusals > 0
+        or os.environ.get(_REFUSE_BUILD_ENV) == "1"
+    ):
         raise EngineBindingError(
             "No candidate binary carries a verified receipt for the pinned "
             "commit and building is disabled"

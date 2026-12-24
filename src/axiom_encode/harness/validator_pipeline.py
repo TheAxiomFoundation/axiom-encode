@@ -259,7 +259,7 @@ from .same_case_execution import (
     ExecutionOverlayOrigin,
     SameCaseEvidence,
     compilation_snapshot,
-    engine_record_status,
+    unused_engine_record,
 )
 from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
@@ -39238,6 +39238,7 @@ class ValidatorPipeline:
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
+        engine_record_is_evidence: bool = True,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         capture_companion_actuals_for: Path | None = None,
         importer_interface: ImporterInterface | None = None,
@@ -39246,6 +39247,8 @@ class ValidatorPipeline:
     ):
         self.policy_repo_path = Path(policy_repo_path)
         self.execution_overlay_origin = execution_overlay_origin
+        # False: the named engine runs the cases, but no check reads its record.
+        self.engine_record_is_evidence = engine_record_is_evidence
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
@@ -42539,8 +42542,14 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
-        why: list[str] = []
-        with compilation_snapshot(self, rules_file, why) as capture:
+        if not self.engine_record_is_evidence:
+            # The same call as for a validation that names no engine commit.
+            result = self._run_rulespec_ci_impl(rules_file)
+            result.details["engine_record_unused"] = unused_engine_record(
+                self, rules_file
+            )
+            return result
+        with compilation_snapshot(self, rules_file) as capture:
             result = self._run_rulespec_ci_impl(rules_file, execution_capture=capture)
             if capture is not None:
                 result.details["same_case_snapshot"] = {
@@ -42548,12 +42557,6 @@ class ValidatorPipeline:
                     "closure_files": len(capture.files),
                     "executed_cases": len(capture.records),
                 }
-            result.details["engine_record"] = engine_record_status(
-                capture,
-                _normalize_validation_staging_text(
-                    "; ".join(why), self.policy_repo_path.parent.parent
-                ),
-            )
             return result
 
     def _run_rulespec_ci_impl(
@@ -42578,10 +42581,6 @@ class ValidatorPipeline:
             execution_pipeline.rulespec_dependency_roots = ()
             execution_file = (
                 execution_capture.snapshot_root / execution_capture.root_relative
-            )
-            # An engine error names the copied file; its folder is a random one.
-            self._register_validation_temporary_root(
-                execution_capture.snapshot_root.parent
             )
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
@@ -42959,8 +42958,6 @@ class ValidatorPipeline:
                         payload = None
                 if isinstance(payload, list):
                     complete_source_unit_test_cases = payload
-                    if execution_capture is not None:
-                        execution_capture.test_cases = len(payload)
                 if isinstance(payload, list) and compiled_payload and compiled_path:
                     pre_test_issue_count = len(issues)
                     issues.extend(
@@ -43007,10 +43004,6 @@ class ValidatorPipeline:
                             )
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
-                            if execution_capture is not None:
-                                execution_capture.stopped = (
-                                    "a test case failed" if case_issues else None
-                                )
                             issues.extend(case_issues)
                 elif isinstance(payload, list):
                     issues.extend(
@@ -43024,10 +43017,7 @@ class ValidatorPipeline:
         elif not issues and not self._is_nonassertable_rulespec_artifact(rules_file):
             issues.append("No tests found.")
 
-        from .local_relation_source_evidence import (
-            local_relation_source_scope,
-            observed_case_count,
-        )
+        from .local_relation_source_evidence import local_relation_source_scope
 
         with local_relation_source_scope(
             execution_capture,
@@ -43036,22 +43026,15 @@ class ValidatorPipeline:
             complete_source_unit_test_cases,
             proof_source_texts,
         ) as local_context:
-            execution_evidence = None
-            if execution_capture is not None:
-                execution_capture.relation_cases = observed_case_count(local_context)
-                execution_evidence = execution_capture.evidence()
-                if execution_evidence is not None and not execution_evidence.bound(
-                    content, ()
-                ):
-                    # The analysis below drops it, so no check reads a record.
-                    execution_capture.handed_cases = 0
             issues.extend(
                 self._complete_source_unit_issues(
                     content,
                     validation_source_texts=validation_source_texts,
                     proof_source_texts=proof_source_texts,
                     test_cases=complete_source_unit_test_cases,
-                    execution_evidence=execution_evidence,
+                    execution_evidence=execution_capture.evidence()
+                    if execution_capture
+                    else None,
                     rules_file=rules_file,
                     **(
                         {"local_relation_context": local_context}

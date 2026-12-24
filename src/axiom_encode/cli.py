@@ -222,6 +222,7 @@ from .encoder_cli import (
 from .engine_binding import (
     EngineBindingError,
     EnginePin,
+    NamedEngineRefAction,
     engine_builds_refused,
     require_engine_ref_sha,
     resolve_pinned_engine_binary,
@@ -362,11 +363,10 @@ from .harness.proof_validator import (
     validate_rulespec_proofs,
 )
 from .harness.same_case_execution import (
-    NO_ENGINE_RECORD,
+    UNUSED_RECORD_ATTR,
     bind_execution_overlay_origin,
     capture_execution_git_origin,
-    engine_record_of,
-    engine_record_sentence,
+    unused_record_reason,
 )
 from .harness.source_completeness import (
     MISSING_BOUNDARY_DETAIL_MARKER,
@@ -3474,12 +3474,7 @@ def main():
     )
     promote_reviewed_candidate_parser.add_argument(
         "--axiom-rules-engine-ref",
-        default=None,
-        help=(
-            "Full 40-hex commit of the engine checkout. The checks then get the "
-            "engine's own answer to each test case. The checkout must be at this "
-            "commit and its binary must have a receipt for it; nothing is built"
-        ),
+        action=NamedEngineRefAction,
     )
     promote_reviewed_candidate_parser.add_argument(
         "--axiom-compose-path",
@@ -14248,11 +14243,10 @@ def _validate_reviewed_candidate_unit(
     With an empty ``isolate_from`` (a single-unit promotion, or a batch of
     one) it runs one pass, as before.
 
-    ``axiom_rules_engine_ref`` names the engine commit, so that the checks get
-    the engine's answer to each test case. The engine must already carry a
-    receipt for that commit: a promotion never builds one. Each pass prints on
-    standard error how many cases had such a record; with a named commit a
-    refusal says it too.
+    ``axiom_rules_engine_ref`` names the engine commit. The engine must already
+    carry a receipt for it: a promotion never builds one. No check accepts the
+    engine's record of a test case as evidence, so the verdict is the one
+    without a named commit. Each pass says so on standard error.
     """
 
     refusal = zero_rule_admission_refusal(before[rulespec_relative])
@@ -14358,6 +14352,7 @@ def _validate_reviewed_candidate_unit(
                     policy_repo_path=content_root,
                     axiom_rules_path=axiom_rules_path,
                     axiom_rules_engine_ref=axiom_rules_engine_ref,
+                    engine_record_is_evidence=axiom_rules_engine_ref is None,
                     axiom_compose_path=axiom_compose_path,
                     local_corpus_release=local_corpus_release,
                     rulespec_dependency_roots=dependency_roots,
@@ -14369,13 +14364,13 @@ def _validate_reviewed_candidate_unit(
                     require_complete_source_unit=True,
                 )
             )
-            engine_record = engine_record_sentence(
-                getattr(result, _ENGINE_RECORD_ATTR, NO_ENGINE_RECORD)
-            )
-            print(f"{rulespec_relative.as_posix()}: {engine_record}", file=sys.stderr)
+            if axiom_rules_engine_ref is not None:
+                print(
+                    f"{rulespec_relative.as_posix()}: no engine record was used as "
+                    f"evidence: {unused_record_reason(result)}",
+                    file=sys.stderr,
+                )
             if not valid:
-                if axiom_rules_engine_ref is not None:
-                    validation_issues = [*validation_issues, engine_record]
                 raise RuntimeError(failure + "; ".join(validation_issues))
             reviewed_artifact_bytes = {
                 relative_output: generated_file.read_bytes(),
@@ -69650,8 +69645,6 @@ def _stamp_matching_supplemental_source_attestations(
 
 
 _APPLY_VALIDATION_SNAPSHOT_ATTR = "_axiom_apply_validation_snapshot"
-# How many test cases of the last overlay validation had an engine record.
-_ENGINE_RECORD_ATTR = "_axiom_engine_record"
 _APPLY_VALIDATED_RETAINED_COMPANION_ATTR = "_axiom_apply_validated_retained_companion"
 
 
@@ -74136,6 +74129,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    engine_record_is_evidence: bool = True,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
 
@@ -74161,6 +74155,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         retired_source_admission=retired_source_admission,
         apply_validation_observer=validation_observer,
         capture_companion_actuals=capture_companion_actuals,
+        engine_record_is_evidence=engine_record_is_evidence,
         record_apply_snapshot=True,
     )
 
@@ -74293,8 +74288,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     capture_companion_actuals: bool = False,
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
+    engine_record_is_evidence: bool = True,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate generated artifacts in a temporary policy-repo overlay.
+
+    With ``engine_record_is_evidence`` off, a named engine commit binds the
+    engine, but no check accepts what the engine recorded for a test case.
 
     ``normalize_staging_paths`` replaces the temporary overlay root in the
     returned issues with a fixed placeholder. The signed apply path leaves it
@@ -74693,6 +74692,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             ),
             axiom_rules_path=axiom_rules_path,
             axiom_rules_engine_ref=axiom_rules_engine_ref,
+            engine_record_is_evidence=engine_record_is_evidence,
             axiom_compose_path=axiom_compose_path,
             enable_oracles=False,
             require_policy_proofs=True,
@@ -74822,11 +74822,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 overlay_target=overlay_target,
                 dependents=dependents,
             )
-            setattr(
-                result,
-                _ENGINE_RECORD_ATTR,
-                engine_record_of(getattr(validations[0][1], "results", {})),
-            )
+            if not engine_record_is_evidence:
+                ci = getattr(validations[0][1], "results", {}).get("ci")
+                details = getattr(ci, "details", None) or {}
+                setattr(result, UNUSED_RECORD_ATTR, details.get("engine_record_unused"))
             return validations
 
         validations = validate_overlay()
@@ -75404,6 +75403,7 @@ def _run_generated_encoding_overlay_validation(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    engine_record_is_evidence: bool = True,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -75429,6 +75429,7 @@ def _run_generated_encoding_overlay_validation(
         retired_source_admission=retired_source_admission,
         **({"validation_observer": validation_observer} if validation_observer else {}),
         **({"capture_companion_actuals": True} if capture_companion_actuals else {}),
+        **({} if engine_record_is_evidence else {"engine_record_is_evidence": False}),
     )
 
 

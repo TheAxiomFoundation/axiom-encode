@@ -198,14 +198,13 @@ class AdmissionResult:
     scorer_error: dict[str, str] | None = None
     applicable: bool = True
     not_applicable_reason: str | None = None
-    # Whether the test cases had an engine record: the engine commit that the
-    # caller named, the number of cases and the reason for the others.
+    # Only when the caller named an engine commit: that commit, and why no check
+    # used the engine's record of a test case.
     engine_record: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
-        # A caller that names no engine commit gets the same payload as before.
-        if not (self.engine_record or {}).get("engine_ref"):
+        if self.engine_record is None:
             payload.pop("engine_record")
         if self.applicable:
             payload.pop("applicable")
@@ -944,11 +943,11 @@ def score_admission(
     ``corpus_release_content_sha256`` from a suite manifest. Resolved identities
     are recorded even when these expected values are not supplied.
 
-    ``axiom_rules_engine_ref`` names the engine commit, as
-    ``encode --axiom-rules-engine-ref`` does, so that the checks get the
-    engine's own answer to each test case. The engine checkout must be at that
-    commit and its binary must carry a receipt for it; the scorer never builds
-    one. Anything else is the ``unresolvable-ref`` prerequisite failure.
+    ``axiom_rules_engine_ref`` names the engine commit. The engine checkout must
+    be at that commit and its binary must carry a receipt for it; the scorer
+    never builds one. Anything else is the ``unresolvable-ref`` prerequisite
+    failure. Unlike in ``encode``, no check accepts the engine's record of a
+    test case as evidence, so the verdict is the one without a named commit.
     """
 
     if str(getattr(result, "backend", "") or "").strip().lower() == "claude-api":
@@ -968,7 +967,7 @@ def score_admission(
         _resolve_eval_output_path,
         resolve_corpus_source_unit,
     )
-    from .same_case_execution import engine_record_of
+    from .same_case_execution import unused_record_reason
     from .validator_pipeline import _rulespec_dependencies_for_active_root
 
     if (
@@ -1258,6 +1257,7 @@ def score_admission(
                     policy_repo_path=policy_repo_path,
                     axiom_rules_path=axiom_rules_path,
                     axiom_rules_engine_ref=axiom_rules_engine_ref,
+                    engine_record_is_evidence=axiom_rules_engine_ref is None,
                     axiom_compose_path=axiom_compose_path,
                     local_corpus_release=local_corpus_release,
                     rulespec_dependency_roots=rulespec_dependency_roots,
@@ -1307,8 +1307,13 @@ def score_admission(
             if category
             in {"unknown-prefix", "ci-other", "compile-other", "overlay-other"}
         ],
-        engine_record={
-            "engine_ref": axiom_rules_engine_ref,
-            **engine_record_of(latest),
-        },
+        engine_record=(
+            {
+                "engine_ref": axiom_rules_engine_ref,
+                "used_as_evidence": False,
+                "reason": unused_record_reason(staged_result),
+            }
+            if axiom_rules_engine_ref is not None
+            else None
+        ),
     )
