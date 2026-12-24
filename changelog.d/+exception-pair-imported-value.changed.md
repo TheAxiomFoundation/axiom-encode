@@ -1,1 +1,1 @@
-When the exception-pair check refuses a rule only because its formula reads a yes-or-no value from another module, the finding now names that value and says how to state the exception so that the pair of cases counts. What is refused does not change.
+When the exception-pair check finds a condition without a pair of cases and a rule's condition reads imported values, the finding now names those values as a possible reason. What is refused does not change.
