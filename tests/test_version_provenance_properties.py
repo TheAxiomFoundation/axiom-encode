@@ -189,6 +189,23 @@ def test_the_arrival_is_the_oldest_commit_that_declares_the_version(
 
 # --- Generated histories ------------------------------------------------------
 
+_APP, _GITHUB = (
+    identity.split(b" ", 1)[1] for identity in version_provenance._BUMP_MERGE_IDENTITIES
+)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def committer_stands_for_the_signature():
+    """fast-import writes no signature here, so the committer stands for it.
+    test_version_provenance.py covers the signature itself."""
+    with pytest.MonkeyPatch.context() as patch:
+        for copy in (version_provenance, provisioner):
+            patch.setattr(
+                copy, "_signed_by_github", lambda raw: b"\ncommitter " + _GITHUB in raw
+            )
+        yield
+
+
 _BASE_DATE = 1_780_000_000
 _VERSION_POOL = ("0.2.9", "0.2.10", "0.2.11", "0.2.12", "0.2.11rc1", "0.10.0")
 _LEADING_SPACE_PATH = " src/axiom_encode/whitespace.py"
@@ -210,6 +227,7 @@ class _Tree:
     lock_dep: int = 0
     py_dep: int = 0
     docs: int = 0
+    changelog: int = 0
 
     def files(self) -> dict[str, str]:
         dependencies = f'dependencies = ["dep{self.py_dep}"]\n' if self.py_dep else ""
@@ -230,6 +248,7 @@ class _Tree:
                 f'source = {{ editable = "." }}\n{lock_dep}'
             ),
             "docs.md": f"{self.docs}\n",
+            "CHANGELOG.md": f"{self.changelog}\n",
         }
         if self.extra:
             files[self.extra] = "EXTRA = 1\n"
@@ -247,6 +266,7 @@ class _Commit:
     parents: tuple[int, ...]
     tree: _Tree
     date: int
+    landing: bool = False  # GitHub's merge of the bump App's pull request
 
 
 def _data(content: bytes) -> bytes:
@@ -262,6 +282,7 @@ class _History:
         self.changes = 0
         self.main = [self._commit((), _Tree(), self.clock)]
         self.shas: dict[int, str] = {}
+        self.fetched: int | None = None  # the main head that origin/main names
 
     def _commit(self, parents: tuple[int, ...], tree: _Tree, date: int) -> int:
         mark = len(self.commits) + 1
@@ -288,7 +309,42 @@ class _History:
         tree = self._edited(self.tree(self.main[-1]), edit)
         self.main.append(self._commit((self.main[-1],), tree, date))
 
+    def _late_bump(self, main_edits: list[tuple], extra: str) -> None:
+        """A bump commit on main's head; main moves on; then the bump merges."""
+        self.changes += 1
+        start = self.main[-1]
+        bumped = {"version": f"0.20.{self.changes}", "changelog": self.changes}
+        tree = replace(self.tree(start), **bumped)
+        if extra == "commit":  # not a bump: its commit carries an encoder change
+            tree = replace(tree, encoder=self.changes)
+        side = self._commit((start,), tree, self.clock + 1)
+        for edit in main_edits:  # each lands by a merge, or as a plain commit
+            self.clock += 60
+            if extra == "plain":
+                self._on_main(edit, self.clock)
+                continue
+            landed = self._edited(self.tree(self.main[-1]), edit)
+            ahead = self._commit((start,), landed, self.clock)
+            self.main.append(
+                self._commit((self.main[-1], ahead), landed, self.clock + 1)
+            )
+        self.clock += 60
+        merged = replace(self.tree(self.main[-1]), **bumped)
+        if extra in ("commit", "merge"):  # the merge adds an encoder change
+            self.changes += 1
+            merged = replace(merged, encoder=self.changes)
+        self.main.append(self._commit((self.main[-1], side), merged, self.clock))
+        if extra != "person":  # "person": a private merge of the bump's commit
+            mark = self.main[-1]
+            self.commits[mark] = replace(self.commits[mark], landing=True)
+
     def apply(self, operation: tuple) -> None:
+        if operation[0] == "last_fetch":
+            self.fetched = self.main[-1]
+            return
+        if operation[0] == "late_bump":
+            self._late_bump(*operation[1:])
+            return
         if operation[0] != "merge":
             self.clock += 60
             self._on_main(operation, self.clock)
@@ -326,7 +382,11 @@ class _History:
         out = bytearray()
         for commit in self.commits.values():
             out += f"commit refs/heads/main\nmark :{commit.mark}\n".encode()
-            out += f"committer T <t@example.com> {commit.date} +0000\n".encode()
+            person = b"T <t@example.com>"
+            author = _APP if commit.landing else person
+            github = _GITHUB if commit.landing else person
+            for field, identity in ((b"author", author), (b"committer", github)):
+                out += b"%s %s %d +0000\n" % (field, identity, commit.date)
             out += _data(f"commit {commit.mark}".encode())
             if commit.parents:
                 out += f"from :{commit.parents[0]}\n".encode()
@@ -364,6 +424,11 @@ class _History:
         for line in marks.read_text().splitlines():
             mark, sha = line.split()
             self.shas[int(mark.removeprefix(":"))] = sha
+        published = self.shas[self.fetched or self.main[-1]]
+        github = _github(root)
+        _git(root, "init", "-q", "--bare", str(github))
+        (github / "objects/info/alternates").write_text(f"{repo / '.git/objects'}\n")
+        _git(github, "update-ref", "refs/heads/main", published)
         return repo
 
 
@@ -389,7 +454,26 @@ _MERGES = st.tuples(
     st.sampled_from(["main", "side"]),  # the merge's other files
     st.booleans(),  # the side branch's commits are newer than main's
 )
-_OPERATIONS = st.lists(st.one_of(_EDITS, _MERGES), min_size=1, max_size=7)
+_LATE_BUMPS = st.tuples(
+    st.just("late_bump"),
+    st.lists(_EDITS, max_size=2),  # what lands between the bump's base and its merge
+    st.sampled_from(["", "", "commit", "merge", "plain", "person"]),
+)
+_OPERATIONS = st.lists(
+    st.one_of(_EDITS, _MERGES, _LATE_BUMPS, st.just(("last_fetch",))),
+    min_size=1,
+    max_size=7,
+)
+# An encoder change lands between the bump's base and its merge, then another.
+_LATE_BUMP = [("late_bump", [("encoder",)], "")]
+_LATE_BUMP_THEN_A_CHANGE = [*_LATE_BUMP, ("docs",), ("encoder",)]
+_LATE_BUMPS_THAT_ARE_NONE = [
+    ("late_bump", [("encoder",)], "commit"),
+    ("late_bump", [("encoder",)], "merge"),
+    ("late_bump", [("encoder",)], "person"),
+    ("last_fetch",),
+    ("late_bump", [("encoder",)], ""),
+]
 
 _REVIEW_NON_NUMERIC_HEAD = [("version", "0.2.11rc1")]
 _REVIEW_LEFT_AND_DECLARED_AGAIN = [
@@ -418,8 +502,17 @@ def _written(operations: list[tuple]) -> Iterator[tuple[_History, Path, Path]]:
     for operation in operations:
         history.apply(operation)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
-        root = Path(directory)
-        yield history, history.write(root), root
+        root = Path(directory).resolve()
+        with pytest.MonkeyPatch.context() as patch:
+            address = str(_github(root))
+            patch.setattr(version_provenance, "PUBLISHED_REPOSITORY", address)
+            patch.setattr(provisioner, "_PUBLISHED_REPOSITORY", address)
+            yield history, history.write(root), root
+
+
+def _github(root: Path) -> Path:
+    """What stands for GitHub's repository in one example."""
+    return root / "github.git"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -499,6 +592,9 @@ def test_a_leading_space_keeps_a_path_outside_the_encoder(redeclaration: bool):
 @example(operations=_REVIEW_NON_NUMERIC_HEAD)
 @example(operations=_REVIEW_LEFT_AND_DECLARED_AGAIN)
 @example(operations=_REVIEW_RESTORING_MERGE)
+@example(operations=_LATE_BUMP)
+@example(operations=_LATE_BUMP_THEN_A_CHANGE)
+@example(operations=_LATE_BUMPS_THAT_ARE_NONE)
 def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
     operations: list[tuple],
 ):
@@ -536,15 +632,22 @@ def test_the_copies_give_one_verdict_and_a_bump_clears_a_refusal(
             f"Bump encoder version to {written}",
         )
         assert version_provenance._numeric(written) > max(numeric)
+        assert version_provenance.versions_at(repo, "HEAD") == dict.fromkeys(
+            ("pyproject", "package", "lock"), written
+        )
+        committed = _git(repo, "rev-parse", "HEAD")
         verdicts = _verdicts(repo, root / "home")
         note(f"after the bump: {verdicts!r}")
-        assert {verdict.refuses for verdict in verdicts.values()} == {False}, verdicts
-        assert len(set(verdicts.values())) == 1, verdicts
+        assert verdicts == dict.fromkeys(
+            ("version_provenance", "guard", "provisioner"), _Verdict(False, committed)
+        )
 
 
 @settings(max_examples=8, **_HISTORY_SETTINGS)
 @given(operations=_OPERATIONS)
 @example(operations=_REVIEW_LEFT_AND_DECLARED_AGAIN)
+@example(operations=_LATE_BUMP_THEN_A_CHANGE)
+@example(operations=_LATE_BUMPS_THAT_ARE_NONE)
 def test_one_version_names_one_encoder_state_on_main(operations: list[tuple]):
     note(f"operations={operations!r}")
     with _written(operations) as (history, repo, _root):

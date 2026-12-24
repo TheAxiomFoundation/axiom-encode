@@ -1,15 +1,22 @@
+import base64
+import functools
+import hashlib
 import importlib.util
+import inspect
 import os
 import random
 import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 import yaml
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from axiom_encode import cli, version_provenance
 from axiom_encode.ci_parity import encoder_version_at_pin
@@ -810,6 +817,781 @@ def test_two_encoder_trees_on_one_version_need_a_bump_in_every_copy(
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
 
+# --- A bump that lands behind another pull request ------------------------------
+
+
+def _write_file(path: str, text: str):
+    def write(repo: Path) -> None:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+
+    return write
+
+
+def _nothing(_repo: Path) -> None:
+    return None
+
+
+def _publish(repo: Path, commit: str = "HEAD", branch: str = "main") -> str:
+    """``commit`` becomes main on GitHub, which is a local repository here."""
+    github = repo.parent / "github.git"
+    _git(repo, "init", "-q", "--bare", str(github))
+    _git(repo, "push", "-q", "-f", str(github), f"{commit}:refs/heads/{branch}")
+    return _git(repo, "rev-parse", commit)
+
+
+@pytest.fixture(autouse=True)
+def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """No test here reads the real GitHub."""
+    path = tmp_path / "github.git"
+    monkeypatch.setattr(version_provenance, "PUBLISHED_REPOSITORY", str(path))
+    monkeypatch.setattr(provisioner, "_PUBLISHED_REPOSITORY", str(path))
+    return path
+
+
+APP, GITHUB = (
+    identity.decode().split(" ", 1)[1]
+    for identity in version_provenance._BUMP_MERGE_IDENTITIES
+)
+PERSON = "T <t@example.com>"
+
+
+@functools.cache
+def _signing_key(name: str) -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture(autouse=True)
+def github_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both copies pin a test key in GitHub's place, so tests can sign."""
+    modulus = _signing_key("github").public_key().public_numbers().n
+    for copy in (version_provenance, provisioner):
+        monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", modulus)
+
+
+def _signature(payload: bytes, key: str, **crafted) -> str:
+    """A gpgsig header over the raw commit ``payload``, in GitHub's form.
+    ``crafted`` changes one part of it."""
+    form = crafted.get("form", b"\x04\x00\x01\x08")
+    hashed = form + b"\x00\x06\x05\x02\x00\x00\x00\x01"
+    signed = payload + hashed + b"\x04\xff" + len(hashed).to_bytes(4, "big")
+    private = _signing_key(key)
+    if "encoded" in crafted:  # the raw RSA operation on any padded block
+        numbers = private.private_numbers()
+        block = crafted["encoded"](hashlib.sha256(signed).digest())
+        number = pow(int.from_bytes(block, "big"), numbers.d, numbers.public_numbers.n)
+        value = number.to_bytes(256, "big")
+    else:
+        value = private.sign(
+            signed,
+            crafted.get("padding", padding.PKCS1v15()),
+            crafted.get("algorithm", hashes.SHA256()),
+        )
+    value = crafted.get("value", value)
+    bits = int.from_bytes(value, "big").bit_length()
+    body = hashed + b"\x00\x00" + b"\x00\x00" + bits.to_bytes(2, "big") + value
+    body = body[: crafted.get("length", len(body))]
+    length = max(len(body) - 192, 0)
+    packet = bytes([0xC2, 192 + (length >> 8), length & 0xFF]) + body
+    armor = textwrap.wrap(base64.b64encode(packet).decode(), 64)
+    lines = ["-----BEGIN PGP SIGNATURE-----", "", *armor]
+    lines += ["=AAAA", "-----END PGP SIGNATURE-----", ""]
+    return "gpgsig " + "\n ".join(lines)
+
+
+def _land(
+    repo: Path,
+    *parents: str,
+    author: str = APP,
+    committer: str = GITHUB,
+    key: str | None = "github",
+    header: str | None = None,
+) -> str:
+    """Remake HEAD's merge as GitHub lands a bump pull request: with the App as
+    author, and signed. ``header`` replaces the signature."""
+    date = _git(repo, "show", "-s", "--format=%ct", "HEAD") + " +0000"
+    parents = parents or tuple(_git(repo, "show", "-s", "--format=%P", "HEAD").split())
+    lines = [
+        f"tree {_git(repo, 'rev-parse', 'HEAD^{tree}')}",
+        *(f"parent {parent}" for parent in parents),
+        f"author {author} {date}",
+        f"committer {committer} {date}",
+    ]
+    message = "\n\nmerge\n"
+    if header is None and key is not None:
+        header = _signature(("\n".join(lines) + message).encode(), key)
+    if header is not None:
+        lines.append(header)
+    commit = subprocess.run(
+        ["git", "-C", str(repo), "hash-object"]
+        # Also a commit that git itself would not write.
+        + ["--literally", "-t", "commit", "-w", "--stdin"],
+        input=("\n".join(lines) + message).encode(),
+        check=True,
+        capture_output=True,
+    ).stdout.decode()
+    _git(repo, "reset", "-q", "--hard", commit.strip())
+    return _publish(repo)
+
+
+def _late_bump(
+    repo: Path,
+    *,
+    between=_write_file("src/axiom_encode/ahead.py", "AHEAD = 1\n"),
+    in_bump=_nothing,
+    second_commit=None,
+    in_merge=_nothing,
+) -> tuple[str, str]:
+    """The bump workflow bumps main; ``between`` lands first; the bump merges.
+
+    Returns the bump commit and its merge on main.
+    """
+    _change_encoder(repo, 1)
+    _git(repo, "checkout", "-qb", "bump")
+    version_provenance.bump(repo)
+    in_bump(repo)
+    _commit(repo, "Bump encoder version to 0.2.11")
+    if second_commit is not None:
+        second_commit(repo)
+        _commit(repo, "one more commit")
+    bump = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-qb", "ahead")
+    between(repo)
+    _commit(repo, "a pull request ahead of the bump")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "ahead", "-m", "merge ahead")
+    _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
+    in_merge(repo)
+    if _git(repo, "status", "--porcelain"):
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "--amend", "--no-edit")
+    return bump, _land(repo)
+
+
+def test_a_bump_that_lands_behind_a_pull_request_covers_it_in_every_copy(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, merge = _late_bump(repo)
+    # The pull request is newer than the bump's own commit, and part of the
+    # state that main's first commit at this version holds.
+    assert version_provenance._changed_since(repo, bump, merge) == [
+        "src/axiom_encode/ahead.py"
+    ]
+    assert version_provenance.latest_version_commit(repo) == bump
+    assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == merge
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+    # The next bump lists the pull request, which this one does not name.
+    (repo / "docs.md").write_text("docs\n")
+    _commit(repo, "docs")
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+@pytest.mark.parametrize(
+    "path", ["src/axiom_encode/ahead.py", "src/axiom_encode/later.py", "uv.lock"]
+)
+def test_an_encoder_change_after_the_bumps_merge_needs_a_new_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+):
+    _late_bump(repo)
+    with (repo / path).open("a") as changed:
+        changed.write("# later\n")
+    _commit(repo, "an encoder change after the merge")
+    assert version_provenance.unversioned_changes(repo) == [path]
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def _executable(repo: Path) -> None:
+    (repo / "uv.lock").chmod(0o755)
+
+
+_POSING_BUMPS = {
+    "the merge adds an encoder change": {
+        "in_merge": _write_file("src/axiom_encode/evil.py", "EVIL = 1\n")
+    },
+    "the merge adds a script": {"in_merge": _write_file("scripts/evil.py", "x\n")},
+    "the merge changes the changelog": {
+        "in_merge": _write_file("CHANGELOG.md", "other text\n")
+    },
+    "the bump commit adds an encoder change": {
+        "in_bump": _write_file("src/axiom_encode/evil.py", "EVIL = 1\n")
+    },
+    "the bump commit adds a document": {"in_bump": _write_file("docs.md", "docs\n")},
+    "the bump commit leaves the changelog": {
+        "in_bump": lambda repo: _git(repo, "checkout", "HEAD", "--", "CHANGELOG.md")
+    },
+    "the bump commit adds a dependency": {
+        "in_bump": lambda repo: (repo / "uv.lock").write_text(
+            (repo / "uv.lock").read_text()
+            + '\n[[package]]\nname = "requests"\nversion = "2.32.5"\n'
+        )
+    },
+    "the bump commit makes a file executable": {"in_bump": _executable},
+    "the bump commit adds a project dependency": {
+        "in_bump": lambda repo: (repo / "pyproject.toml").write_text(
+            (repo / "pyproject.toml").read_text() + 'dependencies = ["requests"]\n'
+        )
+    },
+    "the bump commit adds code beside the version": {
+        "in_bump": lambda repo: (repo / "src/axiom_encode/__init__.py").write_text(
+            (repo / "src/axiom_encode/__init__.py").read_text() + "EVIL = 1\n"
+        )
+    },
+    "the branch has a second commit": {
+        "second_commit": _write_file("docs.md", "docs\n")
+    },
+}
+
+
+@pytest.mark.parametrize("case", _POSING_BUMPS)
+def test_a_merge_that_is_not_exactly_a_bump_counts_from_its_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+):
+    _bump, merge = _late_bump(repo, **_POSING_BUMPS[case])
+    commit = version_provenance.latest_version_commit(repo)
+    assert version_provenance.counted_from(repo, merge, commit, "0.2.11") == commit
+    assert "src/axiom_encode/ahead.py" in version_provenance.unversioned_changes(repo)
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+@pytest.mark.parametrize("work", ["by-merge", "plain"])
+@pytest.mark.parametrize("main", ["current", "behind", "unreadable"])
+def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, work: str, main: str
+):
+    """The merge has the exact shape of a landing, but a person made it, so the
+    private work under it stays unversioned, whatever the checkout's origin/main
+    names."""
+    bump, landed = _late_bump(repo)
+    if main == "behind":
+        _publish(repo, f"{landed}^1")
+    elif main == "unreadable":
+        shutil.rmtree(repo.parent / "github.git")
+    _git(repo, "checkout", "-qb", "private", f"{bump}^")
+    if work == "by-merge":
+        _git(repo, "checkout", "-qb", "topic")
+    (repo / "src/axiom_encode/private.py").write_text("PRIVATE = 1\n")
+    _commit(repo, "private encoder work")
+    if work == "by-merge":
+        _git(repo, "checkout", "-q", "private")
+        _git(repo, "merge", "-q", "--no-ff", "topic", "-m", "merge topic")
+    _git(repo, "merge", "-q", "--no-ff", bump, "-m", "merge the bump")
+    merge = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/origin/main", merge)
+    assert version_provenance._bump_landing_refusal(repo, merge) is None
+    assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
+    assert version_provenance.unversioned_changes(repo) == [
+        "src/axiom_encode/private.py"
+    ]
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+    # The landing itself has its version only when GitHub's main holds it.
+    _git(repo, "checkout", "-q", landed)
+    _git(repo, "update-ref", "refs/remotes/origin/main", landed)
+    refused = main != "current"
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {refused}
+
+
+def _ignores_letter_case(directory: Path) -> bool:
+    (directory / "case").touch()
+    return (directory / "CASE").exists()
+
+
+@pytest.mark.parametrize("candidate_ref", ["fetched", "moved"])
+def test_a_queue_candidate_that_never_landed_gets_no_version(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    github: Path,
+    candidate_ref: str,
+):
+    """GitHub signs the candidate too, so only its main tells it from a landing.
+    Where file names ignore letter case, fetching a branch named ``Main`` writes
+    the candidate over the checkout's origin/main."""
+    bump, candidate = _late_bump(repo)
+    base = _git(repo, "rev-parse", f"{bump}^")
+    _publish(repo, base)
+    _git(repo, "remote", "add", "origin", str(github))
+    _git(repo, "fetch", "-q", "origin")
+    if candidate_ref == "moved" or not _ignores_letter_case(tmp_path):
+        _git(repo, "update-ref", "refs/remotes/origin/main", candidate)
+    else:
+        # A server that keeps both names, as GitHub does: packed, not as files.
+        _publish(repo, candidate, "candidate")
+        (github / "packed-refs").write_text(
+            f"# pack-refs with: peeled fully-peeled sorted \n"
+            f"{candidate} refs/heads/Main\n{base} refs/heads/main\n"
+        )
+        shutil.rmtree(github / "refs/heads")
+        (github / "refs/heads").mkdir()
+        _git(repo, "fetch", "-q", "origin")
+    assert _git(repo, "rev-parse", "refs/remotes/origin/main") == candidate
+    assert version_provenance._is_the_apps_landing(repo, candidate)
+    assert version_provenance._bump_landing_refusal(repo, candidate) is None
+    assert not version_provenance._is_published(candidate)
+    assert version_provenance._is_published(base)
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_the_checkouts_settings_do_not_redirect_the_read_of_main(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, github: Path
+):
+    """A checkout whose settings send GitHub's address to a fork."""
+    _bump, candidate = _late_bump(repo)
+    _publish(repo, f"{candidate}^1")
+    fork = tmp_path / "fork.git"
+    _git(repo, "init", "-q", "--bare", str(fork))
+    _git(repo, "push", "-q", str(fork), f"{candidate}:refs/heads/main")
+    _git(repo, "config", f"url.{fork}.insteadOf", str(github))
+    seen = _git(repo, "ls-remote", str(github), "refs/heads/main").split()[0]
+    assert seen == candidate
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_read_of_main_that_stalls_is_a_failed_read(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _late_bump(repo)
+    merge = _git(repo, "rev-parse", "HEAD")
+    wrapper = tmp_path / "stalling-git"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        'case " $* " in *" fetch "*) exec sleep 60;; esac\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    monkeypatch.setattr(version_provenance, "PUBLISHED_READ_SECONDS", 0.2)
+    monkeypatch.setattr(provisioner, "_PUBLISHED_READ_SECONDS", 0.2)
+    monkeypatch.setattr(version_provenance, "_git_binary", lambda: str(wrapper))
+    assert not version_provenance._is_published(merge)
+    assert not provisioner._is_published(wrapper, tmp_path / "home", merge)
+
+
+def test_both_copies_read_main_in_the_same_way():
+    assert provisioner._FETCH_PUBLISHED_MAIN == version_provenance._FETCH_PUBLISHED_MAIN
+    seconds = provisioner._PUBLISHED_READ_SECONDS
+    assert seconds == version_provenance.PUBLISHED_READ_SECONDS
+    source = Path(provisioner.__file__).read_text(), SCRIPT.read_text()
+    address = 'PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/'
+    assert all(text.count(address + 'axiom-encode"\n') == 1 for text in source)
+
+
+def test_an_ordinary_bump_needs_no_read_of_github(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Nothing landed ahead of it, so both starts give the same verdict."""
+    _late_bump(repo, between=_write_file("docs.md", "docs\n"))
+    monkeypatch.setattr(version_provenance, "_is_published", None)
+    monkeypatch.setattr(provisioner, "_is_published", None)
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        {"key": None},
+        {"key": "a local key"},
+        {"author": PERSON},
+        {"author": GITHUB},
+        {"author": APP.replace("353372766", "1")},
+        # A signed commit with two author lines: one is checked, one is shown.
+        {"author": f"{APP} 1 +0000\nauthor {PERSON}"},
+        {"author": f"{PERSON} 1 +0000\nauthor {APP}"},
+        {"committer": PERSON},
+    ],
+    ids=[
+        "unsigned",
+        "another-key",
+        "person",
+        "github",
+        "another-id",
+        "app-then-person",
+        "person-then-app",
+        "person-commits",
+    ],
+)
+def test_a_merge_with_forged_fields_is_no_landing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, forged: dict[str, str]
+):
+    """Name and e-mail of author and committer are text that anyone can set.
+    Also on origin/main and in the exact shape, only GitHub's signature on the
+    App's merge counts."""
+    bump, _merge = _late_bump(repo)
+    merge = _land(repo, **forged)
+    assert version_provenance._is_published(merge)
+    assert version_provenance._bump_landing_refusal(repo, merge) is None
+    assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_private_merge_with_the_four_fields_in_its_environment_is_no_landing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, landed = _late_bump(repo)
+    _git(repo, "checkout", "-qb", "private", f"{bump}^")
+    (repo / "src/axiom_encode/private.py").write_text("PRIVATE = 1\n")
+    _commit(repo, "private encoder work")
+    for role, identity in (("AUTHOR", APP), ("COMMITTER", GITHUB)):
+        name, _, email = identity.partition(" <")
+        monkeypatch.setenv(f"GIT_{role}_NAME", name)
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", email.removesuffix(">"))
+    _git(repo, "merge", "-q", "--no-ff", bump, "-m", "merge the bump")
+    merge = _publish(repo)
+    fields = _git(repo, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", merge)
+    assert fields.splitlines() == [APP, GITHUB]
+    assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_signature_does_not_move_to_another_merge(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A private merge takes the signature of the real landing."""
+    bump, landed = _late_bump(repo)
+    raw = version_provenance._object_bytes(repo, "commit", landed).decode()
+    header = "gpgsig " + raw.split("\n\n")[0].split("\ngpgsig ")[1]
+    (repo / "src/axiom_encode/private.py").write_text("PRIVATE = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--amend", "--no-edit")
+    _land(repo, header=header)
+    assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+# The merge of #2934 on main, byte for byte, with GitHub's real signature.
+REAL_LANDING = base64.b64decode(
+    """
+dHJlZSAzNjRkODJmZWFmNDQwNzlhMzZjZTRkNzc3NmQ3ZWNjZWVlNmE4NTlhCnBhcmVudCAwY2U2
+YTE4ZDc2MzUxYTYyMGIxMDRiOTIyZWMzNzA1MzQxMjAwMmVlCnBhcmVudCA3M2UwZDZlMGFmZGU4
+M2MzMzhiMWYyMGFlNWJhMTlhZTc1OTVjZGJkCmF1dGhvciBheGlvbS1lbmNvZGVyLXZlcnNpb24t
+YnVtcFtib3RdIDwzNTMzNzI3NjYrYXhpb20tZW5jb2Rlci12ZXJzaW9uLWJ1bXBbYm90XUB1c2Vy
+cy5ub3JlcGx5LmdpdGh1Yi5jb20+IDE3OTgwOTAxNzYgKzAwMDAKY29tbWl0dGVyIEdpdEh1YiA8
+bm9yZXBseUBnaXRodWIuY29tPiAxNzk4MDkwMTc2ICswMDAwCmdwZ3NpZyAtLS0tLUJFR0lOIFBH
+UCBTSUdOQVRVUkUtLS0tLQogCiB3c0ZjQkFBQkNBQVFCUUpyTEszQUNSQzFhUTd1dTVVaGxBQUFx
+cVlRQURxSDN6eXlIODVDbHdsdWNmdFc3Mk5MCiBJV3NwQ0VxT1dGVkdpMGd6YVl4OXN2WHZTWDcv
+VjNYVjU1RDBTTVZFQzRJeW1veDU3NFJmS2lUdnMrcFEwdEdSCiB2OUNmUUZyblBrazZQTmVTWkpL
+d3VaYmJsbHhSd2hobERoUjh1UU5ubUdNeWNSWXROaWtaTVBTM2dVci9LRUpPCiB6Ym4rZXpaaVF6
+czQzaWpKdGZqcFJacFprS1BSTG8zQUFPSjlteno2dWF1ZkhXRjdLa2FCSzAxRG9VN2J0cGo2CiBH
+ZFNBVlVtN2l4WUptSnVDN1BVN21heXArR1lTSlFyOXlrUE42dlFTMHFodSt1SkZ5YTRZL1BDRlg1
+Qk8rT1FlCiBnWFVmNWtIWnd3czkwZitLbEJabFVTR2dUamlLTHE0TVY0OXBGY3k0MSsrczNaZGVQ
+VFFQSXEwVk5MTjZsNk81CiAzSVZwNERoUHlNYWJnemw0cW85eDhLZlgyWnpwd1hYWFkzMlhsclQ5
+SEgybWJTdnI0REREZU9LTVFIalpBRmxMCiBwNTJFVjJPMDNMWkVPcDQxV2ZwMFp5ZWY2cjZBQUxw
+Y0RrZTUzM0wvS1JVdjkzaHZJeENwb0haTnVzMVdLWDBYCiBTTGhEVU9kK2V0OG5aTzhjWUFSejJW
+NkZybG9KKzdMQXBNK0I0cEoxSkU0UGRzb2hoeHF1TTdqKzZQbDJGNWVNCiBwcFNxTnNZS21lTmZp
+UFVZcDJ2RTRDYjE0MWFwWDlvSjIwZ0F4Rk9ackZaQnZuRVVJMDc1UHZrbzNNSGlVLzcvCiBWYlB1
+U2dUc0VjVitkbmJ4bEVpVVllRFFrcG1ncEtUa2E2VUdSTnhIM2wwWFUrREwra2ZERXBEVEZDeTFT
+aS9mCiBkeWRRQlZsLzNRVnhKbjJlYkU2WAogPU1PQWUKIC0tLS0tRU5EIFBHUCBTSUdOQVRVUkUt
+LS0tLQogCgpNZXJnZSBwdWxsIHJlcXVlc3QgIzI5MzQgZnJvbSBUaGVBeGlvbUZvdW5kYXRpb24v
+YXV0b21hdGlvbi9lbmNvZGVyLXZlcnNpb24tMC4yLjI1MjItMmFjYzZjNTNhZjY0CgpCdW1wIGVu
+Y29kZXIgdmVyc2lvbiB0byAwLjIuMjUyMgo=
+    """
+)
+REAL_MODULUS = version_provenance._GITHUB_KEY_MODULUS
+
+
+@pytest.mark.parametrize("copy", [version_provenance, provisioner])
+def test_githubs_real_signature_verifies_and_no_changed_commit_does(
+    monkeypatch: pytest.MonkeyPatch, copy
+):
+    monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", REAL_MODULUS)
+    signed = copy._signed_by_github
+    assert signed(REAL_LANDING)
+    # Every changed byte refuses, but for the parts of the armor and the packet
+    # that no signature covers: its headers, checksum and the unhashed data.
+    header, _, message = REAL_LANDING.partition(b"\n\n")
+    start = header.index(b"gpgsig")
+    for index in [*range(start), *range(len(header) + 2, len(REAL_LANDING))]:
+        changed = bytearray(REAL_LANDING)
+        changed[index] ^= 1
+        assert not signed(bytes(changed)), index
+    lines = header[start:].split(b"\n")
+    for bad in (
+        REAL_LANDING.replace(header[start:], b"gpgsig x"),
+        REAL_LANDING.replace(header[start:], header[start:] + b"\n" + header[start:]),
+        REAL_LANDING.replace(b"gpgsig ", b"gpgsig-sha256 ", 1),
+        REAL_LANDING.replace(lines[4], lines[5]),
+        REAL_LANDING.replace(lines[5] + b"\n", b""),
+        REAL_LANDING.replace(b"\n" + header[start:], b""),
+        header[:start] + b"\n\n" + header[start:] + message,
+        b"",
+        b"\n\n",
+        bytes(range(256)),
+    ):
+        assert bad != REAL_LANDING and not signed(bad)
+    monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", REAL_MODULUS + 2)
+    assert not signed(REAL_LANDING)
+
+
+def test_a_landing_that_main_holds_only_on_a_second_parent_does_not_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """main never had that state as its head, so no version names it."""
+    bump, inner = _late_bump(repo)
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "reset", "-q", "--hard", f"{inner}^1")
+    _git(repo, "merge", "-q", "--no-ff", inner, "-m", "a pull request with it")
+    _publish(repo)
+    _git(repo, "checkout", "-q", inner)
+    assert version_provenance.counted_from(repo, inner, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+_DIGEST_INFO = version_provenance._SHA256_DIGEST_INFO
+
+
+def _padded(start: bytes, fill: int, end: bytes = b""):
+    """PKCS#1 v1.5 with ``fill`` bytes of padding (202 is right for this key)."""
+    return lambda digest: start + b"\xff" * fill + b"\x00" + _DIGEST_INFO + digest + end
+
+
+_CRAFTED_SIGNATURES = {
+    "sha512 signed and declared": {
+        "form": b"\x04\x00\x01\x0a",
+        "algorithm": hashes.SHA512(),
+    },
+    "sha512 signed, sha256 declared": {"algorithm": hashes.SHA512()},
+    "sha1 declared": {"form": b"\x04\x00\x01\x02"},
+    "version 3": {"form": b"\x03\x00\x01\x08"},
+    "a text document": {"form": b"\x04\x01\x01\x08"},
+    "another key algorithm": {"form": b"\x04\x00\x11\x08"},
+    "pss padding": {
+        "padding": padding.PSS(padding.MGF1(hashes.SHA256()), salt_length=32)
+    },
+    "short padding, bytes after the digest": {
+        "encoded": _padded(b"\x00\x01", 100, b"\x00" * 102)
+    },
+    "one padding byte less": {"encoded": _padded(b"\x00\x00\x01", 201)},
+    "padding type 2": {"encoded": _padded(b"\x00\x02", 202)},
+    "another byte inside the padding": {
+        "encoded": lambda digest: _padded(b"\x00\x01" + b"\xff" * 99 + b"\xfe", 102)(
+            digest
+        )
+    },
+    "no digest info": {
+        "encoded": lambda digest: b"\x00\x01" + b"\xff" * 221 + b"\x00" + digest
+    },
+    "zero": {"value": b"\x00" * 256},
+    "one": {"value": b"\x00" * 255 + b"\x01"},
+    "larger than the modulus": {"value": b"\xff" * 256},
+}
+
+
+@pytest.mark.parametrize("copy", [version_provenance, provisioner])
+def test_only_the_exact_signature_form_verifies(copy):
+    payload = b"tree 1\nauthor a <a> 1 +0000\ncommitter c <c> 1 +0000"
+    message = b"\n\nmessage\n"
+
+    def verifies(**crafted) -> bool:
+        header = _signature(payload + message, "github", **crafted).encode()
+        return copy._signed_by_github(payload + b"\n" + header + message)
+
+    assert verifies()
+    # The helper's raw RSA block is the library's when the padding is right.
+    assert verifies(encoded=_padded(b"\x00\x01", 202))
+    for name, crafted in _CRAFTED_SIGNATURES.items():
+        assert not verifies(**crafted), name
+    for length in range(274):  # a body cut at every length
+        assert not verifies(length=length), length
+    whole = _signature(payload + message, "github").encode()
+    for length in range(len(whole) - 40):  # the header text cut at every length
+        cut = payload + b"\n" + whole[:length] + message
+        assert not copy._signed_by_github(cut), length
+    assert not copy._signed_by_github(payload + b"\n" + whole + b"\n\nother\n")
+
+
+def test_the_pinned_modulus_is_the_key_of_the_published_fingerprint():
+    """OpenPGP version 4: SHA-1 over the public key packet. The fingerprint is
+    the one that a person compares with https://github.com/web-flow.gpg."""
+    created = 1_705_428_342  # 2024-01-16, from the published key
+    packet = b"\x04" + created.to_bytes(4, "big") + b"\x01"
+    for number in (REAL_MODULUS, 65537):
+        size = (number.bit_length() + 7) // 8
+        packet += number.bit_length().to_bytes(2, "big") + number.to_bytes(size, "big")
+    fingerprint = hashlib.sha1(b"\x99" + len(packet).to_bytes(2, "big") + packet)
+    assert fingerprint.hexdigest().upper() == "968479A1AFF927E37D1A566BB5690EEEBB952194"
+
+
+def test_the_library_agrees_on_githubs_real_signature():
+    """The same key and bytes through ``cryptography``, which the scripts that
+    run before any install cannot import."""
+    header, _, message = REAL_LANDING.partition(b"\n\n")
+    start = header.index(b"\ngpgsig ")
+    armor = header[start:].split(b"\n \n")[1].split(b"\n =")[0]
+    body = base64.b64decode(armor.replace(b"\n", b"").replace(b" ", b""))[3:]
+    end = 6 + int.from_bytes(body[4:6], "big")
+    value = body[end + 2 + int.from_bytes(body[end : end + 2], "big") + 4 :]
+    trailer = body[:end] + b"\x04\xff" + end.to_bytes(4, "big")
+    key = rsa.RSAPublicNumbers(65537, REAL_MODULUS).public_key()
+    signed = header[:start] + b"\n\n" + message + trailer
+    key.verify(value, signed, padding.PKCS1v15(), hashes.SHA256())
+
+
+def test_both_copies_know_the_same_landing_identities():
+    for name in (
+        "_BUMP_MERGE_IDENTITIES",
+        "_SHA256_DIGEST_INFO",
+        "_GITHUB_KEY_MODULUS",
+    ):
+        assert getattr(version_provenance, name) == getattr(provisioner, name)
+    assert REAL_MODULUS.bit_length() == 4096
+    source = inspect.getsource(version_provenance._signed_by_github)
+    assert source == inspect.getsource(provisioner._signed_by_github)
+    assert APP.startswith(f"{version_provenance.BUMP_APP_LOGIN} <")
+
+
+def test_a_bump_written_on_a_commit_beside_main_counts_from_its_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Its parent reached main through a merge, so it never was a main head."""
+    _git(repo, "checkout", "-qb", "feature")
+    _change_encoder(repo, 1)
+    _git(repo, "checkout", "-qb", "bump")
+    version_provenance.bump(repo)
+    bump = _commit(repo, "bump on the feature branch")
+    _git(repo, "checkout", "-q", "main")
+    _encoder_merge(repo, "ahead")
+    _git(repo, "merge", "-q", "--no-ff", "feature", "-X", "ours", "-m", "merge feature")
+    _git(repo, "merge", "-q", "--no-ff", "bump", "-m", "merge bump")
+    _land(repo)
+    assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_dependency_that_lands_ahead_of_the_bump_makes_its_merge_the_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """The merge then writes version files that neither parent has, so git lists
+    the merge itself as the commit that increased main's version."""
+
+    def dependency(repo: Path) -> None:
+        with (repo / "uv.lock").open("a") as lock:
+            lock.write('\n\n[[package]]\nname = "requests"\nversion = "2.32.5"\n')
+
+    _bump, merge = _late_bump(repo, between=dependency)
+    assert version_provenance.latest_version_commit(repo) == merge
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+def test_an_octopus_or_a_swapped_merge_counts_from_the_bumps_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, merge = _late_bump(repo)
+    base = _git(repo, "rev-parse", f"{merge}^1")
+    side = _git(repo, "rev-parse", "ahead")
+    for parents in ((base, bump, side), (base, side, bump)):
+        octopus = _land(repo, *parents)
+        assert version_provenance.counted_from(repo, octopus, bump, "0.2.11") == bump
+        assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+    swapped = _land(repo, bump, base)
+    assert version_provenance.counted_from(repo, swapped, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_path_that_is_not_utf8_gets_one_verdict(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A pull request with its own version and such a path lands as before."""
+    base = _git(repo, "rev-parse", "HEAD")
+    _write_version(repo, "0.2.11")
+    _git(repo, "add", "-A")
+    blob = _git(repo, "rev-parse", "HEAD:CHANGELOG.md")
+    subprocess.run(
+        ["git", "-C", str(repo), "update-index", "-z", "--index-info"],
+        input=f"100644 {blob}\t".encode() + b"docs/\xff.md\0",
+        check=True,
+        capture_output=True,
+    )
+    _git(repo, "commit", "-qm", "version and an odd path")
+    # No checkout: some file systems cannot hold a file of that name.
+    merge = _git(
+        repo, "commit-tree", "HEAD^{tree}", "-p", base, "-p", "HEAD", "-m", "merge"
+    )
+    _git(repo, "update-ref", "refs/heads/main", merge)
+    _publish(repo)
+    assert version_provenance.unversioned_changes(repo, merge) == []
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {False}
+
+
+def test_a_missing_blob_in_the_version_history_is_a_failure(repo: Path, tmp_path: Path):
+    """Not "declares no version", which would hide an earlier declaration."""
+    first = _git(repo, "rev-parse", "HEAD")
+    _late_bump(repo)
+    blob = _git(repo, "rev-parse", f"{first}:pyproject.toml")
+    (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        version_provenance.first_parent_versions(repo)
+    with pytest.raises(provisioner._HardenedGitFailure):
+        provisioner._first_parent_pyproject_versions(
+            Path(shutil.which("git")), repo / ".git", tmp_path / "home", "HEAD"
+        )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "init",
+        "rev-list --first-parent",
+        "cat-file commit",
+        "diff --raw",
+        "blob",
+    ],
+)
+def test_a_git_failure_while_proving_the_landing_is_never_an_answer(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
+):
+    bump, merge = _late_bump(repo)
+    wrapper = tmp_path / "failing-git"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        f'case " $* " in *" {command} "*) '
+        'echo "fatal: simulated I/O error" >&2; exit 128;; esac\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    with pytest.raises(provisioner._HardenedGitFailure, match="simulated I/O"):
+        provisioner._version_counted_from(
+            wrapper, repo / ".git", tmp_path / "home", merge, bump
+        )
+    monkeypatch.setattr(version_provenance, "_git_binary", lambda: str(wrapper))
+    with pytest.raises(subprocess.CalledProcessError):
+        version_provenance.counted_from(repo, merge, bump, "0.2.11")
+
+
+def test_the_apply_guard_counts_in_its_own_environment(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _late_bump(repo)
+    monkeypatch.setattr(cli, "__version__", "0.2.11")
+    monkeypatch.setenv("CANARY_SECRET", "x")
+    seen: list[Mapping[str, str] | None] = []
+    real = version_provenance.counted_from
+
+    @hides_environment
+    def spy(*args, environment=None, **kwargs):
+        seen.append(environment)
+        return real(*args, environment=environment, **kwargs)
+
+    monkeypatch.setattr(version_provenance, "counted_from", spy)
+    cli._require_axiom_encode_version_provenance(repo)
+    assert len(seen) == 1 and seen[0] is not None
+    changed = changed_names(cli._read_only_git_environment(), seen[0])
+    assert changed == []
+
+
+def test_counting_from_the_merge_reads_in_the_callers_environment(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    bump, merge = _late_bump(repo)
+    environment = Names(version_provenance._git_environment())
+    # A read that built its own environment would fail here.
+    monkeypatch.setattr(version_provenance, "_git_environment", None)
+    assert (
+        version_provenance.counted_from(
+            repo, "HEAD", bump, "0.2.11", environment=environment
+        )
+        == merge
+    )
+
+
 def test_cat_file_output_after_a_non_blob_is_still_read(repo: Path):
     # pyproject.toml as a directory at one commit: its tree content must be
     # skipped, so the next commit's version still reads right.
@@ -818,11 +1600,13 @@ def test_cat_file_output_after_a_non_blob_is_still_read(repo: Path):
     (repo / "pyproject.toml").mkdir()
     (repo / "pyproject.toml/x").write_text("x\n")
     odd = _commit(repo, "pyproject.toml as a directory")
-    assert version_provenance._pyproject_versions(repo, [odd, first, "f" * 40]) == [
-        None,
-        "0.2.10",
-        None,
-    ]
+    _git(repo, "rm", "-rq", "pyproject.toml")
+    without = _commit(repo, "no pyproject.toml")
+    read = version_provenance._pyproject_versions
+    assert read(repo, [odd, first, without, first]) == [None, "0.2.10", None, "0.2.10"]
+    # A commit that the repository lacks is a failure, not "no version".
+    with pytest.raises(subprocess.CalledProcessError):
+        read(repo, [first, "f" * 40])
 
 
 def test_a_tree_named_pyproject_toml_declares_no_version_in_either_copy(
@@ -1277,6 +2061,28 @@ def test_an_unversioned_head_signs_from_the_latest_bump(repo: Path, tmp_path: Pa
     completed = _run_script("signing-commit", "--repo", str(repo), "--ref", head)
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == bump
+
+
+def test_a_run_signs_from_the_merge_of_a_bump_that_landed_late(
+    repo: Path, tmp_path: Path
+):
+    _signing_repo(repo)
+    _encoder_merge(repo, "first")
+    _git(repo, "checkout", "-qb", "bump-2")
+    assert version_provenance.bump(repo) == "0.2.12"
+    bump = _commit(repo, "Bump encoder version to 0.2.12")
+    _git(repo, "checkout", "-q", "main")
+    ahead = _encoder_merge(repo, "ahead")
+    _git(repo, "merge", "-q", "--no-ff", "bump-2", "-m", "Merge bump-2")
+    merge = _land(repo)
+    head = _encoder_merge(repo, "behind")
+
+    assert version_provenance.signing_commit(repo, merge) == merge
+    assert version_provenance.signing_commit(repo, head) == merge
+    assert _provisioner_accepts(repo, tmp_path / "home", head, merge)
+    # Never from the bump's own commit, nor from the merge ahead of it.
+    assert not _provisioner_accepts(repo, tmp_path / "home2", head, bump)
+    assert not _provisioner_accepts(repo, tmp_path / "home3", head, ahead)
 
 
 def test_head_only_refuses_an_unversioned_head(repo: Path):
