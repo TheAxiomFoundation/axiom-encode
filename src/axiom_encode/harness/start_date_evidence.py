@@ -3218,7 +3218,7 @@ def refused_revision_dates_text(dates: Sequence[date]) -> str:
         "not a basis, also where the unit text prints it: "
         + ", ".join(f"`{value}`" for value in dates)
         + ", the corpus revision date of the page or its volume, because an "
-        "effective date is stated"
+        "effective date is stated or its month marker does not fit it"
     )
 
 
