@@ -352,8 +352,11 @@ signing key, and none after a signed commit exists.
   `23 + 2k` for the provisioner and three revalidations, or `24 + 2k` when
   the job also reads review records, even with the token. For each tree read beyond
   two in this pass, preflight reserves one more because the root provisioner
-  repeats the walk. A zero reserve stays zero. After a wait for the stated
-  reset, preflight starts again with a fresh count of tree reads. The
+  repeats the walk. A zero reserve stays zero. With the token, six units,
+  review records and 26 tree reads, the reserve is 60 and at most 59 requests
+  are left, so preflight waits for the stated reset although the rest of the
+  job takes at most 59. After a wait for the stated reset, preflight starts
+  again with a fresh count of tree reads. The
   budget numbers decide only whether to wait; the admission is decided by
   reads taken after the wait. The remaining count describes one runner
   address at one moment, and other users of that address spend it too: the

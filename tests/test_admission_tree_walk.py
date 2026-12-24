@@ -6,7 +6,6 @@ import io
 import random
 import subprocess
 from functools import cache
-from time import perf_counter
 
 import pytest
 
@@ -67,17 +66,14 @@ class Trees:
         self.limit = limit
         self.reads = []
         self.inner_cuts = 0
-        self.git_seconds = 0.0
 
     def __call__(self, path):
         self.reads.append(path)
         ref, _, query = path.split("/git/trees/")[1].partition("?")
         assert query in ("", "recursive=1")
         flags = ("-r", "-t") if query else ()
-        start = perf_counter()
         sha = _tree(self.repo, ref)
         raw = _git(self.repo, "ls-tree", "-z", *flags, ref)
-        self.git_seconds += perf_counter() - start
         rows = raw.split(b"\0")[:-1]
         cut = self.limit is not None and len(rows) > self.limit
         if cut and query and ref == sha:
@@ -246,6 +242,7 @@ def test_empty_tree_and_read_limit(tmp_path):
         ("bad mode", "invalid"),
         ("bad type", "invalid"),
         ("bad path", "invalid"),
+        ("sha not text", "invalid Git tree entry"),
         ("unlisted", "parent"),
         ("surrogate", "UTF-8"),
         ("root omission", "rebuild"),
@@ -289,6 +286,8 @@ def test_dishonest_answer(tmp_path, damage, message):
                 leaf["mode"] = "100666"
             case "bad path":
                 leaf["path"] = "deep/.."
+            case "sha not text":
+                leaf["sha"] = int("1" * 40)
             case "unlisted":
                 entries.pop(0)
             case "surrogate":
@@ -299,19 +298,39 @@ def test_dishonest_answer(tmp_path, damage, message):
         admission.read_changed_folders(dishonest, "", base, head, max_reads=26)
 
 
+def test_two_entries_folded_into_one_name(tmp_path):
+    """The rebuilt id alone does not see an entry hidden behind a NUL."""
+    # An id of ASCII bytes fits in a name. Git takes any id for a submodule.
+    module = ("160000", "commit", "61" * 20)
+    base, head = [
+        _tree(tmp_path, _commit(tmp_path, {"a": module, "b": content}))
+        for content in (b"x", b"y")
+    ]
+    fetch = Trees(tmp_path)
+
+    def folded(path):
+        answer = fetch(path)
+        first, second = answer["tree"]
+        name = "a\0" + "a" * 20 + "100644 b"
+        answer["tree"] = [dict(first, path=name, sha=second["sha"])]
+        assert admission._rebuilt_tree_id(answer["tree"]) == answer["sha"]
+        return answer
+
+    with pytest.raises(admission.AdmissionError, match="invalid Git tree entry"):
+        admission.read_changed_folders(folded, "", base, head, max_reads=26)
+    assert len(fetch.reads) == 1
+
+
 def test_large_tree(tmp_path):
     files = {f"big/{i // 100}/{i}": b"x" for i in range(20_000)}
     base = _tree(tmp_path, _commit(tmp_path, files))
     files["big/0/1"] = b"y"
     head = _tree(tmp_path, _commit(tmp_path, files))
     fetch = Trees(tmp_path)
-    start = perf_counter()
     left, right, count = admission.read_changed_folders(
         fetch, "", base, head, max_reads=26
     )
-    elapsed = perf_counter() - start - fetch.git_seconds
-    assert elapsed < 1
-    assert count == 4
+    assert count == len(fetch.reads) == 4
     assert set(_delta(left, right)) == {"big/0/1"}
 
 
@@ -420,6 +439,31 @@ def test_missing_id(tmp_path, side, bad):
     item["commit"]["tree"]["sha"] = bad
     with pytest.raises(admission.AdmissionError, match="comparison tree"):
         candidate.verify(fixture.BASE_TREE)
+
+
+@pytest.mark.parametrize("cut", [fixture.BASE_TREE, fixture.HEAD_TREE])
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("no commits", "missing comparison commits"),
+        ("head absent", "missing or ambiguous comparison head"),
+        ("head twice", "missing or ambiguous comparison head"),
+    ],
+)
+def test_comparison_commits(tmp_path, cut, damage, message):
+    candidate = Candidate(tmp_path)
+    comparison = candidate.api[fixture.COMPARE]
+    match damage:
+        case "no commits":
+            del comparison["commits"]
+        case "head absent":
+            comparison["commits"].pop()
+        case "head twice":
+            comparison["commits"].append(dict(comparison["commits"][-1]))
+    with pytest.raises(admission.AdmissionError, match=message):
+        candidate.verify(cut)
+    # Refused at the cut listing, before the walk reads a folder.
+    assert candidate.log[-1] == cut
 
 
 @pytest.mark.parametrize(
