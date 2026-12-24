@@ -37672,6 +37672,8 @@ def _condition_rule_trace(
 ) -> tuple[_FormulaTraceStep, ...]:
     """Add the tests of each yes-or-no rule that decides a reached condition.
 
+    ``rules`` are those that may give evidence: asserted, and quoting the clause.
+
     A rule decides a condition when the opposite value of the rule alone would
     turn the condition. One that is only named beside another true test, or is
     never evaluated, says nothing about how the case got its result.
@@ -37957,7 +37959,16 @@ def _formula_execution_is_source_branch_witness(
             traces.append(tuple(step for _, replay in reached for step in replay.trace))
         condition_trace = _condition_rule_trace(
             execution,
-            corroborated_rules,
+            {
+                name: dependency
+                for name, dependency in corroborated_rules.items()
+                # Another clause's number is no evidence for this one: 70 days
+                # there can't stand in for 70 dollars that the result lacks.
+                if any(
+                    _formula_source_excerpt_matches(branch, excerpt)
+                    for _citation, excerpt in _rule_formula_source_excerpts(dependency)
+                )
+            },
             case=case,
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
@@ -38091,7 +38102,8 @@ def _unbound_formula_binding_feedback(
         )
     elif diagnostic.shares_numbers:
         detail = (
-            " A rule that already proves another clause has the same numbers. If "
+            " A rule that already proves another clause has the same numbers or "
+            "the same kind of sum. If "
             "that rule computes this clause too, quote this clause on it as well; "
             "otherwise this clause needs an output of its own."
         )

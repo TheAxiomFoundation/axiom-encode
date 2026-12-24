@@ -15,6 +15,7 @@ TEXT = (
     "If the person has a 70-day period that crosses 2 tax years, the credit is the "
     "base amount multiplied by 0.20."
 )
+WORDS = "a 70-day period that crosses 2 tax years"
 CROSSES = "period_days == 70 and tax_years_crossed == 2"
 CREDIT = "if period_crosses_years: 0.20 * base_amount else: 0"
 FACTS = {"base_amount": 1000, "period_days": 70, "tax_years_crossed": 2}
@@ -77,9 +78,9 @@ def _unwitnessed(rules, outputs, **facts):
     ]
 
 
-def _module(crosses=CROSSES, credit=CREDIT):
+def _module(crosses=CROSSES, credit=CREDIT, quote=WORDS):
     return [
-        _rule("period_crosses_years", "Judgment", crosses),
+        _rule("period_crosses_years", "Judgment", crosses, quote),
         _rule("credit", "Money", credit, TEXT),
     ]
 
@@ -97,7 +98,7 @@ _TOO_SHORT = "if period_crosses_years: 0 else: 0.20 * base_amount"
 
 def test_the_condition_may_reach_the_constants_through_two_rules():
     rules = [
-        _rule("period_is_long", "Judgment", "period_days == 70"),
+        _rule("period_is_long", "Judgment", "period_days == 70", "a 70-day period"),
         *_module("period_is_long and tax_years_crossed == 2"),
     ]
     assert not _unwitnessed(rules, {**BOTH, "period_is_long": "holds"})
@@ -113,6 +114,7 @@ def test_the_condition_may_reach_the_constants_through_two_rules():
     [
         (_module(CROSSES.replace("70", "71")), BOTH, {"period_days": 71}),
         (_module(), {"credit": 200}, {}),
+        (_module(quote=None), BOTH, {}),
         (_module(credit="0.20 * base_amount"), BOTH, {}),
         (
             _module(credit=CREDIT.replace(":", " or base_amount > 0:", 1)),
@@ -134,6 +136,7 @@ def test_the_condition_may_reach_the_constants_through_two_rules():
     ids=[
         "other number",
         "not asserted",
+        "quotes nothing",
         "not named",
         "beside another true test",
         "never evaluated",
@@ -143,6 +146,48 @@ def test_the_condition_may_reach_the_constants_through_two_rules():
 )
 def test_a_wrong_or_unreached_rule_is_still_refused(rules, outputs, facts):
     assert _unwitnessed(rules, outputs, **facts)
+
+
+def test_a_helper_with_its_own_if_gives_the_numbers_of_the_branch_it_took():
+    crosses = "if period_days == 70: tax_years_crossed == 2 else: false"
+    assert not _unwitnessed(_module(crosses), BOTH)
+
+
+@pytest.mark.parametrize("quotes", [True, False])
+@pytest.mark.parametrize(
+    ("text", "helper", "credit", "facts", "paid"),
+    [
+        (
+            "(a) If the person has a long period, the credit is 20 percent of the "
+            "base amount, increased by 70 dollars.\n"
+            "(b) A long period is a period of 70 days or more.",
+            "period_days >= 70",
+            "0.20 * base_amount",
+            {},
+            200,
+        ),
+        (
+            "(a) An owner's credit is 20 percent of the base amount.\n"
+            "(b) A person is an owner if the person holds at least 20 percent of the "
+            "shares.\n(c) The bonus is 30 percent of the other amount.",
+            "share_owned >= 0.20",
+            "0.30 * base_amount",
+            {"share_owned": 0.5},
+            300,
+        ),
+    ],
+    ids=["amount missing", "other rate"],
+)
+def test_a_number_of_another_clause_does_not_stand_in(
+    text, helper, credit, facts, paid, quotes
+):
+    first, second = (line[4:] for line in text.split("\n")[:2])
+    rules = [
+        _rule("applies", "Judgment", helper, second if quotes else None),
+        _rule("credit", "Money", f"if applies: {credit} else: 0", first),
+    ]
+    outputs = {"applies": "holds", "credit": paid}
+    assert _unwitnessed(rules, outputs, text=text, **facts)
 
 
 TWO = (
@@ -166,7 +211,7 @@ def test_the_repair_hint_names_no_rule_of_another_subsection():
 
     assert "base amount" in finding
     assert "`bonus`" not in finding
-    assert "already proves another clause has the same numbers" in finding
+    assert "already proves another clause has the same numbers or" in finding
     assert "computes this clause too, quote this clause on it as well" in finding
     # A rule that quotes nothing is still offered: a quote is what it lacks.
     del rules[1]["metadata"]
