@@ -175,11 +175,42 @@ def test_a_rule_level_atom_that_names_two_scopes_gives_no_finding(fields):
     assert issues(document(atom(**fields), place="rule")) == []
 
 
-@pytest.mark.parametrize("place", PLACES)
-@pytest.mark.parametrize("leave", ["family leave", "Family and Medical Leave"])
-def test_the_name_of_a_leave_is_no_family(place, leave):
+#: The spellings that only the second look reads.
+SECOND_LOOK = [("metadata", "quote"), ("rule", "excerpt"), ("rule", "quote")]
+
+
+@pytest.mark.parametrize(("place", "field"), SECOND_LOOK)
+@pytest.mark.parametrize(
+    "leave",
+    [
+        "family leave",
+        "Family and Medical Leave",
+        "family medical leave",
+        "family care leave",
+        "paid family-leave",
+    ],
+)
+def test_the_name_of_a_leave_is_no_family(place, field, leave):
     text = f"An employee on {leave} is eligible for the benefit."
-    assert issues(document(atom(quote=text), place=place)) == []
+    assert issues(document(atom(**{field: text}), place=place)) == []
+
+
+VERB = "Should the family leave the state, it remains eligible for the benefit."
+
+
+@pytest.mark.parametrize(("place", "field"), SECOND_LOOK)
+def test_limit_leave_as_a_verb_gives_no_finding_in_the_second_look(place, field):
+    assert issues(document(atom(**{field: VERB}), place=place)) == []
+
+
+def test_leave_as_a_verb_keeps_its_finding_in_a_metadata_excerpt():
+    assert refused(document(atom(excerpt=VERB)))
+
+
+@pytest.mark.parametrize(("place", "field"), SECOND_LOOK)
+def test_another_word_before_leave_keeps_the_family(place, field):
+    text = "A family that must leave its home is eligible for the benefit."
+    assert refused(document(atom(**{field: text}), place=place))
 
 
 @pytest.mark.parametrize("place", PLACES)

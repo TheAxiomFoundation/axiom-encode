@@ -26117,8 +26117,10 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
 
 #: "An employee on family leave is eligible" is about the employee. The name of
 #: the leave is left out only of the texts that only the second look reads.
+#: Limit: "leave" as a verb looks the same, so "Should the family leave the
+#: state, it remains eligible" gives no finding there, as before the second look.
 _FAMILY_LEAVE_NAME_PATTERN = re.compile(
-    r"\bfamily(?=\s+(?:and\s+medical\s+)?leave\b)", re.IGNORECASE
+    r"\bfamily(?=(?:[\s-]+(?:and|medical|care)){0,2}[\s-]+leave\b)", re.IGNORECASE
 )
 
 
