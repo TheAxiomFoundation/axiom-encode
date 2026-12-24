@@ -669,7 +669,7 @@ request does them.
    file, so with a version bump) and `DISPATCHER_ENABLED` in the dispatcher.
    The workflow has no schedule yet, and a pass by hand is a dry run unless
    it says otherwise (with a switch off a dry run reads nothing). With one
-   candidate on the `main` head, that dry run must show the three reads that
+   candidate on the `main` head and no unfinished signing run, that dry run must show the three reads that
    no test can show: the run lists, the earlier runs of the candidate, and
    the landing state. The last one is a GraphQL read of the RuleSpec
    repository with the workflow token of the encoder repository; if GitHub

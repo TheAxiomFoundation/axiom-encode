@@ -288,7 +288,7 @@ def unfinished_runs(fetch: Fetch, country: str) -> tuple[int, ...] | None:
 
     A run moves between the statuses, so a list for each status can miss it.
     The newest page of all runs is one moment and is read first. The lists
-    for each status then find an older run.
+    for each status then normally find an older run.
     """
     found: set[int] = set()
     for status in (None, *UNFINISHED):

@@ -183,9 +183,9 @@ def test_switch_on_with_nobody_enrolled_refuses(
 
 
 def test_only_the_named_modules_import_the_gate() -> None:
-    """No workflow refers to the gate, and one module imports it.
+    """No workflow refers to the gate, and only the modules below import it.
 
-    That module publishes nothing while nobody is enrolled
+    The publisher publishes nothing while nobody is enrolled
     (``tests/test_candidate_review_status.py``).
     """
 
