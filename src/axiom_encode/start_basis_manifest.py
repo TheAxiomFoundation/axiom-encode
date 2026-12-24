@@ -70,7 +70,7 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
         "(`printed`, `heading`, `metadata` or `snapshot`; `carried` only in "
         "the manifest of a reviewed replacement, and never for `0001-01-01`, "
-        "`1974-01-01` or `2024-01-01`), one per stated "
+        "`1974-01-01`, `1990-01-01` or `2024-01-01`), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(

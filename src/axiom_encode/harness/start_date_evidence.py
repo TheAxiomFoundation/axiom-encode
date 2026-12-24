@@ -118,7 +118,7 @@ from axiom_encode.harness.reviewed_alternative_lists import scanned_source_text
 SCAFFOLD_START = date(1, 1, 1)
 # The dates that earlier encodes wrote when they had none. A replacement never
 # carries one of them (:func:`replacement_carry_refusal`).
-DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(2024, 1, 1)})
+DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(1990, 1, 1), date(2024, 1, 1)})
 # No signed manifest labels one of these dates ``carried``.
 NEVER_CARRIED_STARTS = DEFAULT_STARTS | {SCAFFOLD_START}
 MANUAL_DOCUMENT_CLASS = "manual"
@@ -2013,7 +2013,8 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
         "context only the scaffold is refused (in a reviewed replacement also "
-        "a start without a basis that is `1974-01-01` or `2024-01-01`, or that "
+        "a start without a basis that is `1974-01-01`, `1990-01-01` or "
+        "`2024-01-01`, or that "
         "a module on the list below already had), because an authenticated "
         "commencement date can date the text. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
@@ -2022,7 +2023,8 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "share a label. A reviewed replacement may keep the replaced module's "
         "start of the one rule with the same name, at the same version and "
         "start key, only while the source states no date, the unit is no "
-        "manual unit, the date is not `1974-01-01` or `2024-01-01` (which "
+        "manual unit, the date is not `1974-01-01`, `1990-01-01` or "
+        "`2024-01-01` (which "
         "earlier encodes wrote by default), the module is not on the list of "
         "modules known to have an unsupported start and the signed manifest "
         "labels the start `carried`. For this the reader also sees year ranges, "
@@ -2553,8 +2555,9 @@ def _dropped_period(replaced: str, new: str, rule_name: str) -> str | None:
 
     Without an old start or an old end, the content of one version would cover
     the period of another, or a time after the old rule ended. A start that is
-    no readable date counts too, as its text. A new end on a version that had
-    none only shortens it.
+    no readable date counts too, as its text. A new end counts as a dropped
+    period as well: the engine takes the latest start among the versions that
+    apply, so an open earlier version applies again when a later one ends.
     """
 
     def periods(content: str) -> list[_StatedStart]:
@@ -2573,12 +2576,10 @@ def _dropped_period(replaced: str, new: str, rule_name: str) -> str | None:
                 "new module does not write"
             )
     for stated in old:
-        if stated.end is not None and (stated.start, stated.end) not in {
-            (item.start, item.end) for item in now
-        }:
+        if (stated.start, stated.end) not in {(item.start, item.end) for item in now}:
             return (
-                f"ends the version of `{rule_name}` from `{stated.start}` on "
-                f"`{stated.end}`, and the new module does not"
+                f"has the end `{stated.end}` for the version of `{rule_name}` from "
+                f"`{stated.start}`, and the new module has another end"
             )
     return None
 
