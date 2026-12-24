@@ -1006,6 +1006,22 @@ def test_an_octopus_or_a_swapped_merge_counts_from_the_bumps_commit(
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
 
+def test_an_octopus_ahead_of_the_bump_counts_from_the_bumps_commit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, merge = _late_bump(repo)
+    base = _git(repo, "rev-parse", f"{merge}^1")
+    parents = _git(repo, "show", "-s", "--format=%P", base).split()
+    options = [option for parent in [*parents, bump] for option in ("-p", parent)]
+    octopus = _git(repo, "commit-tree", f"{base}^{{tree}}", *options, "-m", "octopus")
+    landed = _git(
+        repo, "commit-tree", f"{merge}^{{tree}}", "-p", octopus, "-p", bump, "-m", "m"
+    )
+    _git(repo, "reset", "-q", "--hard", landed)
+    assert version_provenance.counted_from(repo, landed, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
 def test_a_path_that_is_not_utf8_gets_one_verdict(
     repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):

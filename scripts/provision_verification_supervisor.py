@@ -1994,9 +1994,16 @@ def _first_parent_pyproject_versions(
                 )
             offset += size + 1
         elif _hardened_git(
-            trusted_git, git_dir, home, "ls-tree", each, "--", "pyproject.toml"
+            trusted_git,
+            git_dir,
+            home,
+            "ls-tree",
+            "--full-tree",
+            each,
+            "--",
+            "pyproject.toml",
         ):
-            # "missing", but the tree lists it: the repository lacks the blob.
+            # "missing", but the tree lists it: the repository lacks the object.
             # That is a failure, not "declares no version"; the read refuses.
             _hardened_git(
                 trusted_git, git_dir, home, "cat-file", "-e", f"{each}:pyproject.toml"
