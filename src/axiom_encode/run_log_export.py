@@ -47,6 +47,7 @@ from .run_log import (
     pipeline_spec_dict,
     run_log_dir,
 )
+from .unnamed_source_categories import METRICS_ATTR, run_log_attrs
 
 APPLY_MANIFEST_GLOB = ".axiom/encoding-manifests"
 
@@ -201,23 +202,18 @@ def _gate_events_from_metrics(metrics: Any) -> list[dict[str, Any]]:
     ci_pass = getattr(metrics, "ci_pass", None)
     if ci_pass is not None:
         advisory_findings = _advisory_findings(metrics)
+        attrs = run_log_attrs(getattr(metrics, METRICS_ATTR, None))
+        if advisory_findings:
+            attrs["advisory_finding_count"] = len(advisory_findings)
+            attrs["advisory_checks"] = sorted(
+                {finding.code for finding in advisory_findings}
+            )
         events.append(
             {
                 "stage": "gate.ci",
                 "status": StageStatus.passed if ci_pass else StageStatus.failed,
                 "reason_code": None if ci_pass else "ci_failure",
-                **(
-                    {
-                        "attrs": {
-                            "advisory_finding_count": len(advisory_findings),
-                            "advisory_checks": sorted(
-                                {finding.code for finding in advisory_findings}
-                            ),
-                        }
-                    }
-                    if advisory_findings
-                    else {}
-                ),
+                **({"attrs": attrs} if attrs else {}),
                 "findings": [
                     _issue_finding(m, code="ci_failure", severity=Severity.critical)
                     for m in (getattr(metrics, "ci_issues", None) or [])
