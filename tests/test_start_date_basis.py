@@ -1992,7 +1992,7 @@ def test_writer_computes_the_basis_of_each_start(tmp_path, monkeypatch):
             "field": "versions[0].effective_from",
             "effective_from": "2024-12-16",
             "basis": "metadata",
-            "kind": "unclear",
+            "kind": "effective",
         }
     ]
     assert sbm.shape_problems(payload[sbm.FIELD]) == []
