@@ -122,7 +122,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     structural_label_discharges,
 )
 from axiom_encode.harness.nz_cited_labels import (
-    LABEL_PREFIX,
+    is_label_text,
     label_texts_met,
     name_label_texts,
 )
@@ -20651,10 +20651,11 @@ def _branch_citation(
 ) -> str:
     if not branch.path:
         return f"{corpus_citation_path} [source unit]"
-    if branch.path[-1].startswith(LABEL_PREFIX):
+    if is_label_text(branch):
         # Such a text has no legal name, only a place in its parent.
         parent = _branch_citation(
-            corpus_citation_path, replace(branch, path=branch.path[:-1])
+            corpus_citation_path,
+            replace(branch, path=branch.path[:-1], kind="paragraph"),
         )
         return f"{parent} [{branch.label}]"
     if corpus_citation_path.startswith("us/guidance/"):
@@ -57930,7 +57931,7 @@ def _source_branch_direct_text(
                 # paths, even when the sentence text contains the whole list.
                 branch.kind == "sentence"
                 and branch.path
-                and branch.path[-1].startswith(("satz-", LABEL_PREFIX))
+                and branch.path[-1].startswith("satz-")
                 and candidate.kind in {"number", "letter"}
                 and len(candidate.path) >= len(branch.path)
                 and candidate.path[: len(branch.path) - 1] == branch.path[:-1]

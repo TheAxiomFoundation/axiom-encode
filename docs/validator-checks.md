@@ -1398,7 +1398,8 @@ the word is a label now
 
 `complete-source-unit:structure/branch-unencoded` still asks for the text from the label
 on, up to the next such label, because it can hold a subsection that nothing else asks
-for. The finding calls it "text from `80KW` on". A quote from inside that text meets the
+for. The finding calls it "text from `80KW` on" (only `subject.branch`, for programs, keeps
+`satz-80`). A quote from inside that text meets the
 demand, as before. A quote that runs over the label meets it too, if it holds a whole word
 of what follows the sentence with the label. If nothing follows, it must hold the label.
 So "This section is overridden by section 80KW of the Tax Administration Act 1994." can be

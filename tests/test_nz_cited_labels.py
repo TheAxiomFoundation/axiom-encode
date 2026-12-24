@@ -19,16 +19,11 @@ STRUCTURE = "complete-source-unit:structure/branch-unencoded"
 OF_ACT = "of the Tax Administration Act 1994"
 OVERRIDE = f"This section is overridden by section 80KW {OF_ACT}."
 CREDIT = "The kite credit is the yearly credit (divided by 52)."
-ME_1 = f"4\n{CREDIT}\nRelationship with section 80KW {OF_ACT}\n5\n{OVERRIDE}\n"
+ME_1 = f"1\n{CREDIT}\nRelationship with section 80KW {OF_ACT}\n2\n{OVERRIDE}\n"
 TELL = "A pilot must tell the Commissioner of a change under section 80KI or 80KL."
 STOP = "The Commissioner must stop the kite credit after 7 days."
 # As in section 80KF of that Act: nothing but the false sentence asks for (2).
 TWO = f"1\n{TELL}\n2\n{STOP}\n"
-
-
-def paths(text, citation=NZ):
-    branches = sc.recognize_source_structure(text, corpus_citation_path=citation)
-    return [(*branch.path, branch.start, branch.end) for branch in branches]
 
 
 def check(law, quotes, *, formula="yearly_credit / weeks", citation=NZ, marked=True):
@@ -101,27 +96,47 @@ def check(law, quotes, *, formula="yearly_credit / weeks", citation=NZ, marked=T
 
 
 @pytest.mark.parametrize(
-    "text", ["section 80KW", "sections 80KA to 80KW", "s 124ZG", OVERRIDE, ME_1, TWO]
+    "text, labels",
+    [
+        ("section 80KW", ["80KW"]),
+        ("sections 80KA to 80KW", ["80KA", "80KW"]),
+        ("s 124ZG", []),
+        (OVERRIDE, ["80KW"]),
+        (ME_1, ["80KW", "80KW"]),
+        (TWO, ["80KI", "80KL"]),
+    ],
 )
-def test_a_cited_label_is_no_german_sentence(text):
-    named = [path for path in paths(text) if str(path[0]).startswith("satz-")]
-    assert named == []
-    # The text from there on keeps its place, so nothing goes unasked.
-    assert [path[1:] for path in paths(text)] == [
-        path[1:] for path in paths(text, "uk/statute/x/1")
-    ]
+def test_a_cited_label_is_no_german_sentence(text, labels):
+    branches = sc.recognize_source_structure(text, corpus_citation_path=NZ)
+    assert [b.label for b in branches] == [f"text from `{x}` on" for x in labels]
+    for branch in branches:
+        assert "satz" not in sc._branch_citation(NZ, branch).lower()
+    # Only the name is new, so nothing goes unasked.
+    assert branches == tuple(
+        sc.replace(branch, label=new.label)
+        for branch, new in zip(
+            sc.recognize_source_structure(text, corpus_citation_path="uk/x/1"),
+            branches,
+            strict=True,
+        )
+    )
 
 
 def test_german_sentences_and_other_countries_read_as_before():
     german = "(1) 1Die Regel gilt.2EU-Bürger zahlen nichts nach § 80KW."
-    for citation in ("de/statute/x/1", "at/statute/x/1", "ch/statute/x/1", ""):
-        found = {path[:-2] for path in paths(german, citation)}
-        assert {("1", "satz-1"), ("1", "satz-2")} <= found
-    for citation in ("uk/statute/x/1", "ca/statute/x/1", "de/statute/x/1", ""):
-        assert paths(OVERRIDE, citation)[0][0] == "satz-80"
-    assert paths(OVERRIDE, "us/statute/26/1") == []
+    for citation in ("de/statute/x/1", "at/statute/x/1", "ch/statute/x/1", "", "uk/x"):
+        branches = sc.recognize_source_structure(german, corpus_citation_path=citation)
+        assert [b.label for b in branches] == ["(1)", "Satz 1", "Satz 2", "Satz 80"]
+        (branch,) = sc.recognize_source_structure(
+            OVERRIDE, corpus_citation_path=citation
+        )
+        assert sc._branch_citation(citation, branch).endswith("(satz-80) [Satz 80]")
+    assert sc.recognize_source_structure(OVERRIDE, corpus_citation_path="us/x/1") == ()
     # A sentence glued to its number stays one in New Zealand too.
-    assert paths("6Accommodation costs are a sum.")[0][0] == "satz-6"
+    (branch,) = sc.recognize_source_structure(
+        "6Accommodation costs are a sum.", corpus_citation_path=NZ
+    )
+    assert branch.label == "Satz 6"
 
 
 # --- the demand ---------------------------------------------------------------
@@ -164,8 +179,7 @@ def test_a_quote_that_the_law_prints_twice_meets_nothing():
 
 
 def test_the_finding_names_the_text():
-    branch = sc.recognize_source_structure(OVERRIDE, corpus_citation_path=NZ)[0]
-    assert branch.label == "text from `80KW` on"
+    (branch,) = sc.recognize_source_structure(OVERRIDE, corpus_citation_path=NZ)
     assert sc._branch_citation(NZ, branch) == f"{NZ} [source unit] [{branch.label}]"
-    nested = sc.replace(branch, path=("1", "label-80"))
+    nested = sc.replace(branch, path=("1", "satz-80"))
     assert sc._branch_citation(NZ, nested) == f"{NZ}(1) [Absatz 1] [{branch.label}]"

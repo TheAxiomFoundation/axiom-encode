@@ -3,7 +3,8 @@
 The reader of German sentence numbers ("1Die Regel gilt. 2Die Ausnahme ...") takes the 80
 of "section 80KW" for a sentence that starts there. New Zealand numbers inserted sections
 this way. But the text from there on can hold a subsection that nothing else asks for. So
-the structure check goes on asking for that text, under a name that says what it is.
+the structure check goes on asking for that text, and the finding says what it is. Only
+its path in the code keeps the old name, `satz-80`.
 
 What changes is the quote that meets the demand. It had to start in the middle of the
 label ("80KW of the Tax Administration Act 1994"), as nobody quotes a law. Now a quote
@@ -20,7 +21,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .source_completeness import SourceStructureBranch
 
-LABEL_PREFIX = "label-"
 _LABEL = re.compile(r"[1-9]\d?[A-Z]{2,}(?!\w)")
 _LABEL_LINE = re.compile(
     r"^[^\S\n]*(?:\d+[A-Z]*|[a-z]{1,4}|[A-Z]{1,2})[^\S\n]*$", re.MULTILINE
@@ -32,21 +32,19 @@ _WORD = re.compile(r"[^\W\d_]{2,}")
 def name_label_texts(
     branches: Iterable["SourceStructureBranch"], source_text: str
 ) -> list["SourceStructureBranch"]:
-    """The branches, without a German sentence that starts at such a label."""
+    """The branches, with a name for each text that starts at such a label."""
 
-    named = []
-    for branch in branches:
-        label = _LABEL.match(source_text, branch.start)
-        if branch.kind == "sentence" and label is not None:
-            *parents, sentence = branch.path
-            number = sentence.removeprefix("satz-")
-            branch = replace(
-                branch,
-                path=(*parents, LABEL_PREFIX + number),
-                label=f"text from `{label.group()}` on",
-            )
-        named.append(branch)
-    return named
+    return [
+        replace(branch, label=f"text from `{label.group()}` on")
+        if branch.kind == "sentence"
+        and (label := _LABEL.match(source_text, branch.start)) is not None
+        else branch
+        for branch in branches
+    ]
+
+
+def is_label_text(branch: "SourceStructureBranch") -> bool:
+    return branch.kind == "sentence" and branch.label.startswith("text from")
 
 
 def label_texts_met(
@@ -60,7 +58,7 @@ def label_texts_met(
 
     texts: dict[tuple[str, ...], list[SourceStructureBranch]] = {}
     for branch in branches:
-        if branch.path and branch.path[-1].startswith(LABEL_PREFIX):
+        if is_label_text(branch):
             texts.setdefault(branch.path, []).append(branch)
     if not texts:
         return {}
