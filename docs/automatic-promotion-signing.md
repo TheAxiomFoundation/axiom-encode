@@ -47,7 +47,7 @@ Earlier work that this plan builds on, and does not repeat:
 | #2237, #2286, #2287, merge guard runner | open, answered on 2026-11-23, not reviewed again | Condition 2. |
 | #2238, #2269, #2289, #2309, v6 writer | parked on 2026-11-24 | Not needed. |
 | #2360, candidate on an older `main` base | draft, off | Removes the one-candidate-for-each-`main`-head limit. |
-| #2508, #2509, #2520, #2521 | open | Condition 3 and the zero-rule rule. |
+| #2508, #2509, #2520, #2521 | merged on 2026-12-11 | Condition 3 and the zero-rule rule. |
 
 ## The three conditions
 
@@ -89,7 +89,8 @@ The trusted review step (recommended form, "R2"):
    second one, of any state, refuses. The reader uses the list endpoint of
    commit statuses, every page; the combined endpoint shows only the newest
    status of a context and would hide an earlier failure. The publisher keeps
-   a ledger by file digests and encoder version and publishes a stored result
+   a ledger by file digests (the encoder version only tells whether a stored
+   review is from before the floor) and publishes a stored result
    again for a new head with the same bytes; it does not review them again.
    An author who changes one byte gets a new review, so the ledger also
    counts the different sets of bytes of one module path and stops at three
@@ -191,7 +192,7 @@ wrote on the machine that encoded it. Writers that change a companion file:
 | apply | expected value := engine output (three repairs), typed input default | rewrites | removed by #2520 |
 | overlay loop | zero-branch append, splits, input fills, removal of assertions in dependents' tests | new and changed cases | stay on apply lanes; refused in promotion |
 
-Must be merged before activation: **#2508** (no new cases with default
+Merged, and needed before activation: **#2508** (no new cases with default
 expected values in a candidate) and **#2509** (the run result names every
 repair). Should follow: remove the oracle-hint completion, which sets an
 expected value from the rule under test. Not needed for automatic promotion:
@@ -200,7 +201,8 @@ the subject of #2520 and its follow-up.
 
 Limit: the gate cannot tell from bytes who wrote a test case. The trusted
 review reads the companion file, and the encoder version floor refuses a
-candidate reviewed before #2508.
+candidate reviewed before #2508: 0.2.2436 is the first version that contains
+it.
 
 ## Design
 
@@ -231,8 +233,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   attempt 1, and the gate decides `dispatch` from live facts. A manual run by
   an account that is not enrolled stays refused.
 - **Environment.** The automatic lane signs in an environment that has no
-  required reviewer, allows the branch `main` only and that no earlier
-  revision of the workflow names. `apply-signing` meets this. A job before the
+  required reviewer, allows the branch `main` only and that no revision of
+  the workflow on `main` names. `apply-signing` meets this: a draft branch
+  revision names it, and the branch rule refuses a run from that branch. A job before the
   signing job, with no secret, selects the environment: the automatic one only
   for a bot-started promotion while the switch is on, `production-signing`
   with its reviewers for every other run. A re-run of an old run cannot reach
@@ -240,23 +243,24 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 - **Preconditions in code** (`auto_promotion_gate.decide`; each has a known-bad
   test): open and not a draft; head and base in the RuleSpec repository of
   one two-letter country; base is the current `main` head and the candidate
-  contains it; 1 to 6 units; each module path is
+  contains it; 1 to 5 units; each module path is
   `<jurisdiction>/<legislation|policies|regulations|statutes>/[…/]name.yaml`
   with no segment that starts with a dot; the changed files are exactly each
   unit's module and companion, all new, with no two paths that differ only by
-  letter case; the citation has the form that the signing selector takes and
-  starts with the repository's country (the file mode is not a fact of the
-  gate: the tree check of the signing admission refuses a link or an
-  executable file) (a candidate that also changes the
-  index file is refused, which is stricter than the owner-dispatch
-  admission); every module has an executable rule; a well-formed `passed`
+  letter case (the file mode is not a fact of the gate: the tree check of the
+  signing admission refuses a link or an executable file; a candidate that
+  also changes the index file is refused, which is stricter than the
+  owner-dispatch admission); the citation has the form that the signing
+  selector takes, starts with the repository's country and is the citation
+  of no other unit, also by letter case; every module has an executable rule; a well-formed `passed`
   record, judged and digested as one plain JSON copy, for the unit's citation, path and exact digests, checked by the
   record reader of #2362, from an encoder version between the floor and the
   signing version; exactly one trusted `success` status whose description is
   the digest that the gate itself computes from those records; no
   outstanding changes-requested review; the encoder `main` head is covered
   by a version bump; the RuleSpec merge queue is empty; no earlier automatic
-  run for this head. A fact that is missing, of another type or not
+  run for this head (a signing run that decides again counts the other runs,
+  not itself). A fact that is missing, of another type or not
   completely read refuses.
 - **Validation** stays where it is: in the signing run, on the signing encoder
   version, before the signature.
@@ -272,7 +276,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
-| A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. Inputs name a candidate; every fact is read live. |
+| A manual dispatch with chosen inputs | The `harness` basis requires the bot as actor; other accounts need the `owner_dispatch` basis. The bot is not an identity: any workflow with `GITHUB_TOKEN` and `actions: write`, also on a branch of a write account, dispatches as the bot. So the run trusts no input: the inputs name a candidate, every fact is read live and the same gate decides. A forged early dispatch counts as an earlier automatic run of the head and blocks it (denial only; a new head clears it). |
 | A re-run of a run from before the change | The new environment is named by no earlier workflow revision. A re-run is attempt 2 and is refused. |
 | Secrets read by a branch workflow | The environment allows `main` only. RuleSpec repository secrets stay readable by branch workflows of write collaborators: revoke the unused ones (checklist). |
 | **A write account changes the signing code on encoder `main`** | **Open. Encoder `main` requires no approving review today.** With an environment that has no reviewer, whoever can merge a change of the workflow or of the code that the signing job runs controls what is signed. Checklist step 2 is a hard precondition. |
@@ -280,10 +284,16 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 
 ### Rate and cost
 
-- A signing run reads GitHub anonymously: `35 + 4k` of 60 requests an hour for
-  one address; the status read adds one page in the normal case. The reader
+- Since #2675 the preflight and the record reader of a signing run use the job
+  token, and `24 + 2k` anonymous reads remain, of 60 requests an hour for one
+  address (`docs/reviewed-pr-promotion.md`). Without the token it is
+  `35 + 4k`. The status read adds one page in the normal case; the reader
   stops at a fixed number of pages and refuses beyond it. The automatic lane
-  keeps `k` at most 5 until authenticated reads exist (#2369, #2392).
+  keeps `k` at most 5 (`MAX_AUTO_UNITS`). The facts that the signing run adds for the `harness`
+  basis are not in this count: the RuleSpec merge queue is read through the
+  GraphQL API, which needs a token, and the earlier automatic runs of the
+  head through the Actions API of the encoder repository. Pull request 3
+  names the token for each read; a fact it cannot read refuses.
 - The dispatcher uses the workflow token (1,000 requests an hour for a
   repository, apart from the 5,000 of a personal token that agents share). One
   pass reads one list of pull requests and about six requests for each
@@ -292,16 +302,18 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 - Only one candidate can be signed for one `main` head, because the admission
   requires the current head. A landing moves `main`; every other candidate
   then needs a merge of `main` and its status again (published from the
-  ledger, with no new review). Batches of up to six units and #2360 are the
+  ledger, with no new review). Batches of up to five units and #2360 are the
   two ways to raise the rate.
 - One review for each unit and each set of bytes. No API cost under R2.
 
 ### Rollback
 
-One action, effective at once, each sufficient alone: disable the dispatcher
-workflow in the Actions settings, or delete the key from the automatic
-environment. Then set `AUTO_PROMOTION_ENABLED` back to `False` in a reviewed
-change. Signatures already made stay valid: a manifest binds paths and
+One action, effective at once and sufficient alone: delete the key from the
+automatic environment. Disabling the dispatcher workflow in the Actions
+settings stops the scheduled dispatches only: any workflow that runs with
+`GITHUB_TOKEN`, also one on a branch of a write account, dispatches as the
+same Actions bot. Then set `AUTO_PROMOTION_ENABLED` back to `False` in a
+reviewed change. Signatures already made stay valid: a manifest binds paths and
 digests, not the lane that admitted it.
 
 ## Order of pull requests
@@ -327,7 +339,8 @@ Steps 1 to 6 are for the repository owner or the organization owner. No pull
 request does them.
 
 1. **Now, independent of this plan.** The environment `apply-signing` holds a
-   signing key, has no required reviewer and is selected by no workflow.
+   signing key, has no required reviewer and is named by no workflow
+   revision on `main`; a workflow on another branch can still name it.
    Delete the secret until step 6 (`docs/merge-guard-key-protection.md`,
    step A).
 2. Protect the signing boundary on encoder `main`: a ruleset that requires a
@@ -337,8 +350,8 @@ request does them.
 3. Revoke the unused RuleSpec repository secrets (the bulk token first).
 4. Decide R2 or R1. For R2, name the review publisher; the enrolment is a
    reviewed change of `TRUSTED_REVIEW_PUBLISHERS`.
-5. Merge #2508 and #2509, then pull requests 1 to 4, then a version bump.
-   Raise `REVIEW_MIN_ENCODER_VERSION` to the version that contains #2508.
+5. Merge pull requests 1 to 4, then a version bump. Decide whether reviewer
+   changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the
    signing key and a token that can open the lane pull request.
 7. Canaries on the hosted runner, switch still off for everything else:
