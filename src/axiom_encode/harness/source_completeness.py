@@ -520,7 +520,9 @@ class _ExceptionWitness:
     # source condition through `_clause_comparison_witness` alone.
     relaxed_pair: bool = False
     # Only the version of the pair's day shows it, not all versions read as one
-    # text. It's still the same pair, so it doesn't count in a comparison.
+    # text, or it rests on a settled import (`pair_imported_value`). Such a pair may
+    # add a match and never displace one. It's still the same pair, so this doesn't
+    # count in a comparison.
     one_version: bool = dataclass_field(default=False, compare=False)
 
 
@@ -54581,6 +54583,7 @@ def _toggled_formula_boolean_selectors(
         asserted_by_rule=asserted_by_rule,
         formula_environment=formula_environment,
         allow_judgment_bridges=False,
+        imported_input_reads=imported_input_reads,
     )
     numeric_witnesses = _toggled_formula_numeric_selectors(
         principal_rules,
@@ -54634,6 +54637,8 @@ def _boolean_selector_pair_witnesses(
     local_module: str | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
 ) -> set[_ExceptionWitness]:
+    from .pair_imported_value import pair_beside_imported_value
+
     toggled: set[_ExceptionWitness] = set()
     for rule_name, rule in principal_rules.items():
         joined_names = _rule_exception_selector_names(rule)
@@ -54708,16 +54713,15 @@ def _boolean_selector_pair_witnesses(
                 for selector_name, active_value in itertools.product(
                     sorted(switched), (False, True)
                 ):
-                    witness = _exception_witness_for_case_pair(
+                    build = functools.partial(
+                        _exception_witness_for_case_pair,
                         rule_name,
                         rule,
                         selector_name=selector_name,
                         active_value=active_value,
                         left_case=left_case,
-                        left_dependencies=left_dependencies,
                         left_selector_value=switched[selector_name][0],
                         right_case=right_case,
-                        right_dependencies=right_dependencies,
                         # With assertion-supplied dependencies, intervene in
                         # the ordinary case without borrowing the other closure.
                         same_bridged_judgments=not (left_bridged or right_bridged),
@@ -54725,9 +54729,30 @@ def _boolean_selector_pair_witnesses(
                         principal_rules=principal_rules,
                         imported_input_reads=imported_input_reads,
                     )
+                    witness = build(
+                        left_dependencies=left_dependencies,
+                        right_dependencies=right_dependencies,
+                    )
+                    beside_import = witness is None and not allow_judgment_bridges
+                    if beside_import:
+                        witness = pair_beside_imported_value(
+                            lambda values: build(
+                                left_dependencies={**left_dependencies, **values},
+                                right_dependencies={**right_dependencies, **values},
+                            ),
+                            rule,
+                            (left_case, right_case),
+                            (left_dependencies, right_dependencies),
+                            formula_environment=formula_environment,
+                            principal_rules=principal_rules,
+                            imported_input_reads=imported_input_reads,
+                        )
                     if witness is not None:
                         toggled.add(
-                            replace(witness, one_version=switched[selector_name][1])
+                            replace(
+                                witness,
+                                one_version=beside_import or switched[selector_name][1],
+                            )
                         )
     return toggled
 
