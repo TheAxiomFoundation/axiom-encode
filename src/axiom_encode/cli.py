@@ -31659,7 +31659,9 @@ def _guard_generated_change_issues(
 
     # The coverage check above can already have named a module.
     issues = [issue for issue in issues if issue not in manifest_issues]
-    if issues:
+    if issues and not manifest_issues:
+        # Beside a manifest issue this would name a manifest that moved away,
+        # for the sake of a module issue that stood before.
         issues.extend(
             f"{Path(path).as_posix()} does not exist in the working tree"
             for path in missing_manifest_paths
@@ -31670,7 +31672,9 @@ def _guard_generated_change_issues(
 def _unverified_manifest_claims(
     repo_path: Path, manifest_paths: Sequence[str]
 ) -> dict[str, str]:
-    """The first of these manifests that names each file, without verification.
+    """One of these manifests that names each file, read without verification.
+
+    It is the manifest at the file's own position, or else the first one.
 
     The guard uses this only to word the issue of a module that no verified
     manifest covers, never to accept one. A manifest that cannot be read, or
@@ -31699,14 +31703,16 @@ def _unverified_manifest_claims(
             for item in (applied_files if isinstance(applied_files, list) else ())
             if isinstance(item, dict) and isinstance(item.get("path"), str)
         }
-        if not named and relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
+        own: set[str] = set()
+        if relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
             module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
-            named = {
+            own = {
                 module.with_suffix(suffix).as_posix()
                 for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX)
             }
-        for path in named:
-            claimed.setdefault(path, relative.as_posix())
+        for path in named or own:
+            if path in own or path not in claimed:
+                claimed[path] = relative.as_posix()
     return claimed
 
 

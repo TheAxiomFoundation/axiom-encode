@@ -48217,6 +48217,75 @@ class TestGuardGenerated:
             "us/policies/twice.yaml has overlapping apply-manifest ownership",
         ]
 
+    def test_all_mode_names_the_owner_at_the_position_of_the_module(self, tmp_path):
+        """A broken duplicate does not take the place of the module's owner."""
+
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+        for name in ("a", "held", "z"):
+            path = manifests / f"{name}.json"
+            path.write_text(json.dumps({"applied_files": [{"path": relative}]}))
+            path.chmod(0o644)
+
+        def guard():
+            return guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, all_files=True
+            )
+
+        before = guard()
+        line = (
+            ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+            "so us/policies/held.yaml has no verified manifest"
+        )
+        assert before[3:] == [line.format("held")]
+        # Taking a broken duplicate away adds nothing to the result.
+        (manifests / "a.json").unlink()
+        assert set(guard()) < set(before)
+        (manifests / "held.json").unlink()
+        assert guard()[1:] == [line.format("z")]
+
+    def test_all_mode_accepts_a_moved_manifest_beside_standing_issues(self, tmp_path):
+        self._source_backed_rule(tmp_path / "us/policies/plain.yaml")
+        moved = "us/policies/moved.yaml"
+        self._source_backed_rule(tmp_path / moved)
+        manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+        payload = self._model_manifest(
+            [{"path": moved, "sha256": _sha256_file(tmp_path / moved)}]
+        )
+        (manifests / "alias.json").write_text(json.dumps(payload) + "\n")
+        (manifests / "bad.json").write_text("not json")
+        for path in manifests.iterdir():
+            path.chmod(0o644)
+        _git(tmp_path, "add", ".axiom", "us")
+        _git(tmp_path, "commit", "-m", "base")
+        base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+
+        def guard():
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                return guard_generated_change_issues(
+                    tmp_path,
+                    corpus_path=self.corpus_path,
+                    base_ref=base,
+                    all_files=True,
+                )
+
+        before = guard()
+        assert before == [
+            ".axiom/encoding-manifests/us/policies/bad.json is not valid JSON",
+            "us/policies/plain.yaml is missing a matching "
+            ".axiom/encoding-manifests manifest",
+        ]
+        (manifests / "alias.json").rename(manifests / "moved.json")
+        _git(tmp_path, "add", "-A", ".axiom")
+        _git(tmp_path, "commit", "-m", "move the manifest")
+        assert guard() == before
+
     def test_all_mode_rejects_empty_rulespec_corpus(self, tmp_path):
         issues = guard_generated_change_issues(
             tmp_path,
