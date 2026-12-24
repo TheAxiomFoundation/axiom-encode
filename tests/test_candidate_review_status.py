@@ -1541,3 +1541,6 @@ def test_the_script_refuses_an_unreadable_binding_file(
             replacement_binding_file=binding_file,
         )
     assert not any(call[0] == "POST" for call in api.calls)
+    # The review was made, so it counts.
+    ledger = crs.load_ledger((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert len(ledger["entries"]) == 1

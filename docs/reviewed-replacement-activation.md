@@ -87,8 +87,8 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
     way). Tests:
     `tests/test_reviewed_replacement_hosted.py` ("The trusted review status")
     and `tests/test_reviewed_replacement_promotion.py`.
-    Owner-only steps that stay open: merge the status reader and publisher
-    (#2543, with the replacement digest) and the gate it uses (#2539); enrol
+    The status reader, the publisher (#2543) and the gate (#2539) are on main.
+    Owner-only steps that stay open: enrol
     the review publisher (a reviewed change of `TRUSTED_REVIEW_PUBLISHERS`,
     empty as shipped, so every replacement run refuses until then); run the
     publisher with its ledger on the review machine
