@@ -5,13 +5,16 @@ Two commands, both for ``targeted-signed-reencode.yml``:
 
 ``decide`` (the ``attempt_budget`` job) writes the job output
 ``reviewed_candidate_promotion=true|false``: whether the dispatch asks for a
-reviewed-candidate promotion. The test is the one of
-``check_candidate_source_pin.py``.
+reviewed-candidate promotion. That is the pull request wrapper of
+``check_candidate_source_pin.py``, and also a plain v5 transaction with
+``reviewed_candidate_promotion``, which uses a static admission record.
 
 ``run`` (the unprotected ``candidate_validation`` job) starts
 ``axiom-encode promote-reviewed-candidate --validate-only`` for the dispatched
 unit, or for every unit of a multi-unit promotion, and exits with its status.
 The verdict is a filter: the signing job validates the same bytes again.
+Status 1 means that the validator refused the candidate. A call that cannot be
+built is status 2, as for the command itself.
 
 Standard library only, as ``decide`` runs without an environment.
 """
@@ -19,6 +22,7 @@ Standard library only, as ``decide`` runs without an environment.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -26,6 +30,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 OUTPUT = "reviewed_candidate_promotion"
+TRANSACTION_SCHEMA = "axiom-encode/atomic-source-transaction/v5"
 
 
 def _source_pin_module():
@@ -39,11 +44,27 @@ def _source_pin_module():
     return module
 
 
+def is_promotion(source_bundle: str, pin) -> bool:
+    """Whether the encode job would run ``promote-reviewed-candidate``."""
+
+    if pin.is_promotion_request(source_bundle):
+        return True
+    try:
+        payload = json.loads(source_bundle)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(payload, dict)
+        and payload.get("schema") == TRANSACTION_SCHEMA
+        and payload.get("reviewed_candidate_promotion") is True
+    )
+
+
 def decide(environment: Mapping[str, str]) -> str:
     """The output line of the attempt-budget job."""
 
     pin = _source_pin_module()
-    promotion = pin.is_promotion_request(pin.dispatched_source_bundle(environment))
+    promotion = is_promotion(pin.dispatched_source_bundle(environment), pin)
     return f"{OUTPUT}={'true' if promotion else 'false'}"
 
 
@@ -52,7 +73,7 @@ def validation_command(environment: Mapping[str, str]) -> list[str]:
 
     pin = _source_pin_module()
     source_bundle = pin.dispatched_source_bundle(environment)
-    if not pin.is_promotion_request(source_bundle):
+    if not is_promotion(source_bundle, pin):
         raise ValueError("the dispatch is not a reviewed-candidate promotion")
     repository, ref, path, citation = pin.candidate_selector(environment)
     workspace = Path(environment["GITHUB_WORKSPACE"])
@@ -96,7 +117,16 @@ def main(argv: list[str]) -> int:
         print(line)
         return 0
     if argv == ["run"]:
-        return subprocess.run(validation_command(os.environ), check=False).returncode
+        try:
+            command = validation_command(os.environ)
+        except Exception as exc:
+            print(
+                "candidate-validation: ERROR: no verdict on the candidate, no "
+                f"attempt spent: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+        return subprocess.run(command, check=False).returncode
     print("usage: validate_promotion_candidate.py decide|run", file=sys.stderr)
     return 2
 

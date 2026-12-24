@@ -151,8 +151,8 @@ signing runtime was built (run 51489153685,
 `complete-source-unit:list/lead-in-unjoined`).
 
 The `candidate_validation` job now runs the same validation first. It runs only
-for a reviewed-candidate promotion, after `attempt_budget`, in no environment.
-The `encode` job needs its success. It runs the encoder commit that the
+for a reviewed-candidate promotion (this lane or the static record lane), after
+`attempt_budget`, in no environment. The `encode` job needs its success. It runs the encoder commit that the
 `encode` job signs from, and this command:
 
 ```sh
@@ -168,7 +168,7 @@ axiom-encode promote-reviewed-candidate --validate-only \
 | --- | --- | --- |
 | 0 | the validator accepts every unit | the run asks for the approval |
 | 1 | the validator refuses a unit; the message names the check id | re-encode; no attempt is spent |
-| 2 | no verdict: wrong inputs or a failure of the tools | correct the cause, dispatch again; no attempt is spent |
+| 2 | no verdict: wrong inputs or a failure of the tools | read the cause, correct it, dispatch again; no attempt is spent |
 
 It is a filter and not an admission. The command calls the validation function
 of the promotion, opens no signer, writes nothing and hands nothing to the
@@ -176,6 +176,9 @@ of the promotion, opens no signer, writes nothing and hands nothing to the
 this validation included, on its own checkouts. The command refuses to run in
 the signing runtime. A composition module is not judged here, because only the
 signing job builds axiom-compose; the job says so and lets the run go on.
+
+A re-run signs from the dispatched head only. When the first attempt selected an
+older versioned encoder commit, the job refuses a re-run: dispatch a new run.
 
 The job holds one credential, the read-only R2 corpus pair, in its one fetch
 step. The corpus commit must be on that repository's main before the step runs.

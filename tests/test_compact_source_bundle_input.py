@@ -950,7 +950,7 @@ def _encode_step(name: str) -> dict:
 def test_workflow_raw_input_reaches_only_the_expansion_steps() -> None:
     assert True in _workflow()  # "on" parses as True
     assert "source_bundle_json" in _workflow()[True]["workflow_dispatch"]["inputs"]
-    assert _workflow_text().count("inputs.source_bundle_json") == 2
+    assert _workflow_text().count("inputs.source_bundle_json") == 3
     holders = [
         (job_name, step.get("name"), key)
         for job_name, _, step in _all_steps()
@@ -959,9 +959,10 @@ def test_workflow_raw_input_reaches_only_the_expansion_steps() -> None:
     ]
     assert sorted(holders) == [
         ("attempt_budget", EXPAND_STEP, "RAW_SOURCE_BUNDLE_JSON"),
+        ("candidate_validation", EXPAND_STEP, "RAW_SOURCE_BUNDLE_JSON"),
         ("encode", EXPAND_STEP, "RAW_SOURCE_BUNDLE_JSON"),
     ]
-    for job_name in ("attempt_budget", "encode"):
+    for job_name in ("attempt_budget", "candidate_validation", "encode"):
         step = _workflow()["jobs"][job_name]["steps"][_expand_index(job_name)]
         assert step["env"] == {
             "RAW_SOURCE_BUNDLE_JSON": "${{ inputs.source_bundle_json }}"
@@ -1063,7 +1064,9 @@ def test_workflow_has_no_raw_source_variables() -> None:
         assert not forbidden & set(step.get("env") or {}), (job_name, step.get("name"))
 
 
-@pytest.mark.parametrize("job_name", ["attempt_budget", "encode"])
+@pytest.mark.parametrize(
+    "job_name", ["attempt_budget", "candidate_validation", "encode"]
+)
 def test_expansion_runs_before_any_credential(job_name: str) -> None:
     steps = _workflow()["jobs"][job_name]["steps"]
     index = _expand_index(job_name)
@@ -1073,6 +1076,9 @@ def test_expansion_runs_before_any_credential(job_name: str) -> None:
     before = index - 1
     if job_name == "encode":
         assert steps[before]["name"] == "Select the versioned encoder commit"
+        before -= 1
+    elif job_name == "candidate_validation":
+        assert steps[before]["name"] == "Check out the encoder commit that will sign"
         before -= 1
     checkout = steps[before]
     assert checkout["uses"].startswith("actions/checkout@")

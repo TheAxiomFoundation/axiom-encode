@@ -189,8 +189,8 @@ def cmd_validate_reviewed_candidate(args) -> int:
         # that the validator refused the candidate, and nothing else.
         _report(
             "Candidate validation gave no verdict",
-            f"candidate-validation: ERROR: {NO_VERDICT_ADVICE}. Correct the "
-            "cause below, then dispatch again.",
+            f"candidate-validation: ERROR: {NO_VERDICT_ADVICE}. Read the "
+            "cause below and correct it before another dispatch.",
         )
         print(f"  - {type(exc).__name__}: {_one_line(exc)}", file=sys.stderr)
         return EXIT_NO_VERDICT
@@ -328,7 +328,9 @@ def _validate_units(args, cli) -> list[str]:
                 )
             except RuntimeError as exc:
                 issues = getattr(exc, "validation_issues", None)
-                if issues is None or _says_nothing_about_the_candidate(issues):
+                if issues is None or _says_nothing_about_the_candidate(
+                    issues, unjudged=getattr(exc, "validation_unjudged", False)
+                ):
                     raise RuntimeError(f"{label}: {exc}") from exc
                 raise CandidateRefused(label, issues) from exc
             accepted.append(
@@ -337,20 +339,25 @@ def _validate_units(args, cli) -> list[str]:
     return accepted
 
 
-def _says_nothing_about_the_candidate(issues: Sequence[object]) -> bool:
-    """Whether every issue is a registered failure of the tools, not a finding.
+def _says_nothing_about_the_candidate(
+    issues: Sequence[object], *, unjudged: bool = False
+) -> bool:
+    """Whether every issue is a failure of the tools, not a finding.
 
     The registry's ``cause`` decides: an engine that crashed (``infra``) or a
     validation that could not be bound, for example by an encoder checkout
     with local changes (``validator``), is no verdict on the candidate. An
-    issue without a check id counts as a finding.
+    issue without a check id counts as a finding, unless the validation says
+    that a validator did not finish (``unjudged``): a timeout or a crash is
+    reported as such a plain text. A named finding always decides.
     """
 
     from .checks import get_check
 
     checks = [get_check(str(getattr(issue, "check", None))) for issue in issues]
     return bool(checks) and all(
-        check is not None and check.cause in {"infra", "validator"} for check in checks
+        unjudged if check is None else check.cause in {"infra", "validator"}
+        for check in checks
     )
 
 

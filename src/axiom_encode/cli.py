@@ -14085,17 +14085,20 @@ def _cmd_promote_reviewed_replacement(args) -> None:
 
 
 def _reviewed_candidate_refusal(
-    message: str, issues: Sequence[str] = ()
+    message: str, issues: Sequence[str] = (), *, unjudged: bool = False
 ) -> RuntimeError:
     """The promotion's error for a candidate that its validation refuses.
 
     ``validation_issues`` keeps the issues with their check ids, so that
     ``--validate-only`` can name them and can tell a refused candidate from a
-    validation that did not finish.
+    validation that did not finish. ``validation_unjudged`` says that a
+    validator, the engine or the composer did not finish; its text is then
+    among the issues without a check id.
     """
 
     error = RuntimeError(message)
     error.validation_issues = tuple(issues) or (message,)
+    error.validation_unjudged = unjudged is True
     return error
 
 
@@ -14246,7 +14249,9 @@ def _validate_reviewed_candidate_unit(
             )
             if not valid:
                 raise _reviewed_candidate_refusal(
-                    failure + "; ".join(validation_issues), validation_issues
+                    failure + "; ".join(validation_issues),
+                    validation_issues,
+                    unjudged=getattr(result, _APPLY_OVERLAY_UNJUDGED_ATTR, False),
                 )
             reviewed_artifact_bytes = {
                 relative_output: generated_file.read_bytes(),
@@ -69507,6 +69512,9 @@ def _stamp_matching_supplemental_source_attestations(
 
 
 _APPLY_VALIDATION_SNAPSHOT_ATTR = "_axiom_apply_validation_snapshot"
+# Set on a failed overlay validation in which a validator did not finish. It
+# changes no verdict; the reviewed-candidate refusal passes it on.
+_APPLY_OVERLAY_UNJUDGED_ATTR = "_axiom_apply_overlay_unjudged"
 _APPLY_VALIDATED_RETAINED_COMPANION_ATTR = "_axiom_apply_validated_retained_companion"
 
 
@@ -75167,6 +75175,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     overlay_content_root,
                 )
                 validator_name = getattr(validator_result, "validator_name", "ci")
+                if _validation_waiver_validator_crashed(validator_result):
+                    setattr(result, _APPLY_OVERLAY_UNJUDGED_ATTR, True)
                 for issue in _full_overlay_validator_issues(
                     validator_result,
                     relative_file=relative_file,

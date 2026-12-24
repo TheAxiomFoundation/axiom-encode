@@ -7212,7 +7212,9 @@ jobs:
         && inputs.queue_id == ''
       }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A batch validates each unit twice (4 units: about 5 minutes locally),
+    # after the corpus fetch and the engine build.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -7225,18 +7227,25 @@ jobs:
           fetch-depth: 0
 
       # The budget job's commit. The encode job derives it again and refuses
-      # when it reaches another one, so both jobs run one encoder.
+      # when it reaches another one, so both jobs run one encoder. A re-run
+      # signs from the dispatched head only ("Select the versioned encoder
+      # commit"), and keeps the budget job's outputs: with an older commit it
+      # would ask for an approval that the encode job then has to refuse.
       - name: Check out the encoder commit that will sign
         env:
           ENCODER_COMMIT: ${{ needs.attempt_budget.outputs.encoder_commit }}
         run: |
           set -euo pipefail
           [[ "$ENCODER_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ] && [ "$ENCODER_COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error title=Dispatch a new run::A re-run signs only from the dispatched head, and this run selected an older encoder commit. No approval was asked and no attempt spent. Dispatch a new run."
+            exit 1
+          fi
           git -C axiom-encode merge-base --is-ancestor "$ENCODER_COMMIT" "$GITHUB_SHA"
           git -C axiom-encode -c advice.detachedHead=false checkout --quiet --detach "$ENCODER_COMMIT"
           test "$(git -C axiom-encode rev-parse HEAD)" = "$ENCODER_COMMIT"
 
-      - name: Expand source bundle input for candidate validation
+      - name: Expand source bundle input
         id: source_bundle_input
         env:
           RAW_SOURCE_BUNDLE_JSON: ${{ inputs.source_bundle_json }}

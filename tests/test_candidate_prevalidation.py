@@ -96,8 +96,10 @@ class Only:
         return prevalidation.cmd_validate_reviewed_candidate(self.args)
 
 
-def _refusal(*issues):
-    return cli._reviewed_candidate_refusal("failed: " + "; ".join(issues), issues)
+def _refusal(*issues, unjudged=False):
+    return cli._reviewed_candidate_refusal(
+        "failed: " + "; ".join(issues), issues, unjudged=unjudged
+    )
 
 
 def test_a_passing_candidate_is_validated_as_the_promotion_does(
@@ -165,6 +167,8 @@ def test_an_issue_without_a_check_id_is_still_a_refusal(tmp_path, monkeypatch, c
     [
         _refusal(_issue("compile:rules-engine/crashed")),
         _refusal(_issue("apply-plan:validation-binding")),
+        # A test case that timed out is a plain text; the pipeline marks it.
+        _refusal("ci: test case timed out after 60 seconds", unjudged=True),
         RuntimeError("no execution provenance"),
         ValueError("wrong corpus"),
         KeyError("unexpected"),
@@ -182,7 +186,10 @@ def test_a_failure_of_the_tools_is_no_verdict(tmp_path, monkeypatch, capsys, err
 def test_a_finding_beside_a_tool_failure_is_a_refusal(tmp_path, monkeypatch):
     only = Only(tmp_path, monkeypatch)
     only.errors[citation("a")] = _refusal(
-        _issue("compile:rules-engine/crashed"), _issue(LEAD_IN)
+        _issue("compile:rules-engine/crashed"),
+        "ci: test case timed out",
+        _issue(LEAD_IN),
+        unjudged=True,
     )
     assert only.run() == prevalidation.EXIT_REFUSED
 
@@ -305,13 +312,22 @@ def _dispatch(bundle) -> dict[str, str]:
 
 
 PROMOTION = {"schema": "axiom-encode/reviewed-pr-promotion/v1"}
+V5 = {"schema": "axiom-encode/atomic-source-transaction/v5"}
 
 
 @pytest.mark.parametrize(
     "bundle,expected",
-    [(PROMOTION, "true"), ("[]", "false"), ("", "false"), ({"schema": "x"}, "false")],
+    [
+        (PROMOTION, "true"),
+        ({**V5, "reviewed_candidate_promotion": True}, "true"),
+        ({**V5, "reviewed_candidate_promotion": False}, "false"),
+        (V5, "false"),
+        ("[]", "false"),
+        ("", "false"),
+        ({"schema": "x", "reviewed_candidate_promotion": True}, "false"),
+    ],
 )
-def test_decide_reads_the_wrapper_schema(bundle, expected):
+def test_decide_finds_every_promotion_form(bundle, expected):
     line = _script().decide(_dispatch(bundle))
     assert line == f"reviewed_candidate_promotion={expected}"
 
@@ -338,8 +354,22 @@ def test_run_builds_the_validate_only_call():
         ("--corpus-release-public-key", KEYS["corpus"]),
         ("--apply-public-key", KEYS["apply"]),
     ]
+    plain = _script().validation_command(
+        _dispatch({**V5, "reviewed_candidate_promotion": True})
+    )
+    assert "--batch-unit" not in plain and "--validate-only" in plain
     with pytest.raises(ValueError, match="not a reviewed-candidate promotion"):
         _script().validation_command(_dispatch("[]"))
+
+
+def test_a_call_that_cannot_be_built_is_not_a_refusal(monkeypatch, capsys):
+    for name, value in _dispatch({**PROMOTION}).items():
+        monkeypatch.setenv(name, value)
+    for name in ("ATOMIC_SOURCE_JSON_FILE", "ATOMIC_SOURCE_JSON_SHA256"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("RULESPEC_REF", "main")
+    assert _script().main(["run"]) == prevalidation.EXIT_NO_VERDICT
+    assert "no verdict on the candidate" in capsys.readouterr().err
 
 
 # --- the workflow ------------------------------------------------------------
@@ -405,6 +435,9 @@ def test_the_job_runs_the_encoder_commit_that_will_sign():
         "ENCODER_COMMIT": "${{ needs.attempt_budget.outputs.encoder_commit }}"
     }
     assert 'checkout --quiet --detach "$ENCODER_COMMIT"' in step["run"]
+    # A re-run signs from the head only: refuse before the approval.
+    guard = '[ "$GITHUB_RUN_ATTEMPT" != "1" ] && [ "$ENCODER_COMMIT" != "$GITHUB_SHA" ]'
+    assert step["run"].index(guard) < step["run"].index("checkout --quiet")
     assert job["steps"][0]["with"]["fetch-depth"] == 0
     assert job["steps"][-1]["run"].strip() == (
         'python3 -I "$GITHUB_WORKSPACE/axiom-encode/scripts/'
