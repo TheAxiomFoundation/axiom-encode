@@ -49,7 +49,8 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
 ``reference/screen-or-form-position``
     ``Field <n>``, ``Fields <n>-<n>``, ``Option <n>``, ``Box <n>``, ``Step <n>``,
     ``Line <n>`` and ``Table <n>`` with a capital letter, and ``in field <n> of``.
-    ``4 options`` counts options and is not read.
+    A ``Box`` above 99 is read only as a post office box. ``4 options``, ``Books
+    per Box 250`` and a label directly before a dollar amount are not read.
 ``reference/appendix-number``
     ``Appendix <letter> <n>``, ``Appendix <letter>-<n>`` and ``Appendix <n>``.
 ``reference/operations-memorandum``
@@ -232,8 +233,9 @@ _QUESTION_NUMBER = re.compile(
 _FORM_POSITION = re.compile(
     r"(?<![A-Za-z])(?:(?:Field|Option|Step|Line|Table)[ \t]+(?P<one>[1-9][0-9]?)"
     r"|Fields[ \t]+(?P<many>[1-9][0-9]?[ \t]?(?:[-–]|and|or|through)[ \t]?[1-9][0-9]?)"
-    r"|Box[ \t]+(?P<box>[1-9][0-9]{0,5})"
-    rf"|in[ \t]+field[ \t]+(?P<field>[1-9][0-9]?)(?=[ \t]+of\b)){_END}"
+    r"|(?:P(?:ost)?\.?[ \t]?O(?:ffice)?\.?|PO)[ \t]+Box[ \t]+(?P<postal>[1-9][0-9]{0,5})"
+    r"|(?<![Pp]er )Box[ \t]+(?P<box>[1-9][0-9]?)"
+    rf"|in[ \t]+field[ \t]+(?P<field>[1-9][0-9]?)(?=[ \t]+of\b)){_END}(?!\s*\$)"
 )
 # The extraction can part the first letter from its word (`A ppendix`).
 _APPENDIX_NUMBERS = (
