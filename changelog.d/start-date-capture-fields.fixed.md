@@ -1,0 +1,1 @@
+A new candidate's snapshot start is no longer barred by a corpus capture note (`discovered_via`, `access_note`) that states only when the corpus found the document, nor by a metadata field that repeats the row's own hyphenated section number. A note with another date form or a word that can date the document still bars it.

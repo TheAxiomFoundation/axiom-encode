@@ -538,8 +538,18 @@ versions), in this order (`start_basis`):
   does not count); only the capture
   fields in
   `MECHANICAL_DATE_FIELDS`, a value that is exactly the ISO `source_as_of`,
-  and on a US Code row the top-level `created_date` are exempt), and the
-  `expression_date` equals `source_as_of`.
+  on a US Code row the top-level `created_date`, a capture note and the row's
+  own section number are exempt), and the `expression_date` equals
+  `source_as_of`.
+
+A capture note is a top-level `discovered_via` or `access_note` string: how the
+corpus found or fetched the document. Its real ISO dates are dates of that work.
+The note still bars when it prints a date in any other form (`FY 2027`,
+`October 2025`) or has a word that can date the document (`effective`,
+`revised`, `in force`, the list `_DATES_THE_DOCUMENT`, which only narrows). The
+row's own section number is a top-level value that equals the last segment of
+the row's citation path on a statute or regulation row and is a hyphenated
+number (`12-6-1110`); a last number from 1900 to 2099 can be a year and bars.
 
 `created_date` is a capture field only when its value is one ISO date and the
 row's `source_url` is an `http` or `https` URL whose network location, parsed
