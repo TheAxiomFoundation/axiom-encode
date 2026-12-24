@@ -74322,7 +74322,9 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         / relative_output
     )
     existing_target_oracle_contract = None
-    # Refused at the end, so that a retry also learns of every other defect.
+    # Refused after validation, so that a retry also gets the validators' findings.
+    # A dropped source_relation returns before it: that retry gets the two
+    # refusals, and the validators' findings only on the next try.
     dropped_requirement_issues: list[str] = []
     if (
         replacement_overlay_scope

@@ -1,7 +1,8 @@
 """A replacement may not drop the strict-proof requirement of the module.
 
-Without ``module.proof_validation.required: true`` the test-input check and the
-proof checks of the module's own repository pass over the module. Each path
+Without ``module.proof_validation.required: true`` the test-input check skips the
+module, and the default proof validation of its repository no longer asks for a
+proof on each policy rule. It still checks the proofs that are there. Each path
 that installs a replacement is covered: encode, legacy replacement and the
 reviewed replacement writer.
 """
@@ -25,6 +26,7 @@ from axiom_encode.legacy_replacement import (
 from tests.test_encode_review_finding_apply import (
     BASE_CASES,
     BASE_RULESPEC,
+    RELATIVE_OUTPUT,
     run_encode_apply,
 )
 from tests.test_evals import _write_test_corpus_release
@@ -82,6 +84,24 @@ def test_encode_refuses_a_replacement_without_the_requirement(run_encode_apply, 
     assert DROPPED in attempt.run.outcome["apply_error"]
     attempt.apply.assert_not_called()
     assert attempt.target.read_text() == base
+
+
+def test_the_finding_names_the_file_and_its_check(run_encode_apply, monkeypatch):
+    name = "_validate_generated_encoding_candidate_in_policy_overlay_with_release"
+    real = getattr(cli, name)
+    results = []
+
+    def record(*args, **kwargs):
+        results.append(real(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(cli, name, record)
+    encode(run_encode_apply, rulespec(REQUIRED), rulespec(formula="14"))
+
+    ((ok, (issue,), _),) = results
+    assert not ok
+    assert issue.startswith(f"{RELATIVE_OUTPUT}: {DROPPED}")
+    assert issue.check == "rulespec:proof-requirement-dropped"
 
 
 def test_the_refusal_also_reports_every_other_defect(run_encode_apply):
@@ -361,9 +381,28 @@ def test_a_module_that_cannot_be_rewritten_is_still_refused(legacy_overlay):
     assert [DROPPED in issue for issue in issues] == [True]
 
 
-@pytest.mark.parametrize("base", ["module: [", "", "- a", "module: []\nrules: []\n"])
+@pytest.mark.parametrize(
+    "base",
+    [
+        "module: [",
+        "",
+        "- a",
+        "module: []\nrules: []\n",
+        "module: [proof_validation]\nrules: []\n",
+        "module: {proof_validation: [required]}\nrules: []\n",
+    ],
+)
 def test_a_base_that_is_no_strict_module_asks_for_nothing(base):
     assert proof_requirement_preservation_issues(base, rulespec()) == []
+
+
+@pytest.mark.parametrize(
+    "module", ["[proof_validation]", "{proof_validation: [required]}"]
+)
+def test_a_module_or_block_that_is_no_mapping_is_a_dropped_requirement(module):
+    generated = f"module: {module}\nrules: [1]\n"
+    (issue,) = proof_requirement_preservation_issues(rulespec(REQUIRED), generated)
+    assert DROPPED in issue
 
 
 def test_admission_scoring_knows_the_refusal():
@@ -372,22 +411,40 @@ def test_admission_scoring_knows_the_refusal():
         assert issue_category(text) == "overlay_proof_requirement_dropped"
 
 
-def test_the_reviewed_replacement_writer_refuses_before_validation(
-    tmp_path, monkeypatch
-):
+STRICT = b"module:\n  proof_validation:\n    required: true\n"
+
+
+def reviewed_writer(tmp_path, base, candidate):
     run = Writer(tmp_path, "v1-manual")
     git(run.repo, "checkout", "-q", "-B", "main", run.base)
-    strict = reviewed_module("old").replace(
-        b"module:\n", b"module:\n  proof_validation:\n    required: true\n"
-    )
-    run.write(PRIMARY, strict)
-    run.base = run.commit("base with the requirement")
-    run.write(PRIMARY, reviewed_module("new"))
-    run.head = run.commit("candidate drops it")
+    run.write(PRIMARY, base)
+    run.base = run.commit("base")
+    run.write(PRIMARY, candidate)
+    run.head = run.commit("candidate")
     run.record = run.admission_record()
     run.admitted = run.live_record = run.record
     run.args.reviewed_rulespec_ref = run.head
+    return run
+
+
+def test_the_reviewed_replacement_writer_refuses_before_validation(
+    tmp_path, monkeypatch
+):
+    strict = reviewed_module("old").replace(b"module:\n", STRICT)
+    run = reviewed_writer(tmp_path, strict, reviewed_module("new"))
 
     with pytest.raises(ValueError, match="dropped `module.proof_validation.required"):
         run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def test_the_reviewed_replacement_writer_still_keeps_relations(tmp_path, monkeypatch):
+    strict = reviewed_module("old").replace(b"module:\n", STRICT)
+    base = yaml.safe_load(strict)
+    base["rules"].append(RELATION)
+    run = reviewed_writer(tmp_path, yaml.safe_dump(base).encode(), strict)
+
+    with pytest.raises(ValueError, match="dropped existing source_relation") as refused:
+        run.run(monkeypatch)
+    assert DROPPED not in str(refused.value)
     run.assert_untouched()
