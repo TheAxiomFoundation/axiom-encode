@@ -416,6 +416,7 @@ from .harness.validator_pipeline import (
     _safe_load_unique_keys,
     _symlink_audit_memo_scope,
     _table_row_id_keys,
+    _version_bound,
     extract_embedded_source_text,
     extract_typed_numeric_occurrences_from_text,
     find_interval_table_reencoding_candidates,
@@ -74479,7 +74480,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
-            require_version_coverage=True,
+            # A refresh keeps the module and its cases byte for byte.
+            require_version_coverage=(
+                vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is not True
+            ),
             existing_target_oracle_contract=existing_target_oracle_contract,
             capture_companion_actuals_for=(
                 overlay_target if capture_companion_actuals else None
@@ -76626,7 +76630,7 @@ def _earliest_rule_effective_date(rule: dict[str, Any] | None) -> date | None:
         parsed
         for version in versions
         if isinstance(version, dict)
-        for parsed in [_parse_iso_date(version.get("effective_from"))]
+        for parsed in [_parse_iso_date(_version_bound(version, "from"))]
         if parsed is not None
     ]
     return min(dates) if dates else None

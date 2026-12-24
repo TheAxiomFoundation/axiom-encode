@@ -7,7 +7,9 @@ force on the first day of the case's period.
 import ast
 import inspect
 import textwrap
+from datetime import date
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
@@ -16,6 +18,7 @@ import axiom_encode.cli as cli
 from axiom_encode.harness import evals
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.prompts import encoder
+from tests import test_cli
 from tests.test_evals import (
     _canonical_rulespec_content_root,
     _write_test_corpus_provision,
@@ -166,7 +169,7 @@ def test_only_new_output_is_checked(tmp_path, new_output):
     assert any(str(issue).startswith(ISSUE) for issue in issues) is new_output
 
 
-def _version_coverage_arguments(function) -> list[bool]:
+def _version_coverage_arguments(function) -> list[str | None]:
     """The flag of each ValidatorPipeline that a function builds, in order."""
     tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
     calls = [
@@ -177,22 +180,24 @@ def _version_coverage_arguments(function) -> list[bool]:
         and node.func.id == "ValidatorPipeline"
     ]
     return [
-        any(
-            keyword.arg == "require_version_coverage"
-            and isinstance(keyword.value, ast.Constant)
-            and keyword.value.value is True
-            for keyword in call.keywords
+        next(
+            (
+                ast.unparse(keyword.value)
+                for keyword in call.keywords
+                if keyword.arg == "require_version_coverage"
+            ),
+            None,
         )
         for call in sorted(calls, key=lambda call: call.lineno)
     ]
 
 
 def test_generation_and_apply_ask_for_the_check_and_dependents_do_not():
-    assert _version_coverage_arguments(evals._eval_validator_pipeline) == [True]
+    assert _version_coverage_arguments(evals._eval_validator_pipeline) == ["True"]
     # The generated target, then the overlay and base copies of its dependents.
     assert _version_coverage_arguments(
         cli._validate_generated_encoding_candidate_in_policy_overlay_with_release
-    ) == [True, False, False]
+    ) == ["vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is not True", None, None]
 
 
 def test_short_date_names_give_the_same_intervals():
@@ -274,3 +279,41 @@ def test_the_engine_runs_the_version_that_the_check_names(tmp_path, real_engine)
         axiom_rules_path=real_engine.root,
     )
     assert failures == []
+
+
+def test_a_manifest_refresh_does_not_ask_for_the_check(tmp_path):
+    """A refresh may not change the module or its cases, so it can't add one."""
+
+    class Built(Exception):
+        pass
+
+    repo, _rule, _companion, _manifest = test_cli._manifest_refresh_repo(tmp_path)
+    args = test_cli._manifest_refresh_command_args(tmp_path, repo)
+    with pytest.MonkeyPatch.context() as patch:
+        signer = mock.MagicMock()
+        signer.return_value.__enter__.return_value = test_cli.TEST_APPLY_SIGNING_BROKER
+        pipeline = mock.Mock(side_effect=Built)
+        for name, value in {
+            "_recover_apply_transaction": mock.Mock(),
+            "_isolated_apply_manifest_signer": signer,
+            "load_rulespec_local_corpus_release": mock.Mock(),
+            "_manifest_primary_source_verifications": mock.Mock(
+                return_value=([], "rulespec-us/us")
+            ),
+            "resolve_corpus_source_unit": mock.Mock(
+                return_value=test_cli._manifest_refresh_source_unit()
+            ),
+            "_pinned_apply_engine_binding": mock.Mock(return_value=None),
+            "_stamp_generated_source_attestation_for_apply": mock.Mock(),
+            "_generated_result_source_metadata": mock.Mock(return_value={}),
+            "ValidatorPipeline": pipeline,
+        }.items():
+            patch.setattr(cli, name, value)
+        with pytest.raises(Built):
+            cli.cmd_refresh_applied_manifest(args)
+    assert pipeline.call_args.kwargs["require_version_coverage"] is False
+
+
+def test_the_earliest_date_reads_both_date_names():
+    rule = {"versions": [{"from": "2025-01-01"}, {"effective_from": "2026-01-01"}]}
+    assert cli._earliest_rule_effective_date(rule) == date(2025, 1, 1)
