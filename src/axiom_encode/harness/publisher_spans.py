@@ -170,11 +170,8 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
     letter: str | None = None
     roman: tuple[int, str] | None = None
     placed: list[tuple[tuple[str, ...], int, int]] = []
-    # Where the latest label of each level ends, for the unmarked-label check.
-    level_ends = [0, 0, 0]
     for (start, end), stands_alone in zip(marks.labels, alone, strict=True):
         token = text[start:end]
-        before = (number or "", letter or "", _roman_token(roman))
         # The refusal is shown to people and to the reviewer: keep it short.
         shown = f"label `{token[:20]}` at character {start}"
         if not stands_alone:
@@ -203,15 +200,7 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
             return MarkedOutline(
                 refusal=f"{shown} is no number, small letter or small roman numeral"
             )
-        level = len(path) - 1
-        skipped = _skipped_insertion(before[level], token)
-        if skipped and any(
-            line.strip() == skipped
-            for line in re.split(r"[\r\n]", text[level_ends[level] : start])
-        ):
-            return MarkedOutline(refusal=f"{shown} follows an unmarked `{skipped}`")
         placed.append((path, start, end))
-        level_ends[level] = end
     if sum(len(path) == 1 for path, _, _ in placed) < 2:
         return MarkedOutline(refusal="fewer than two numbered labels")
 
@@ -222,6 +211,11 @@ def marked_outline(marks: PublisherSpans) -> MarkedOutline:
         level = len(path) - 1
         parts.append(MarkedPart(path, start, marker_end, ends[level]))
         ends[level:] = [start] * (3 - level)
+    for part in reversed(parts):
+        if unmarked := _unmarked_insertion(text, part):
+            return MarkedOutline(
+                refusal=f"`{unmarked}` below label `{part.path[-1]}` has no mark"
+            )
     return MarkedOutline(parts=tuple(reversed(parts)))
 
 
@@ -276,10 +270,6 @@ def _roman(value: int) -> str:
     return numeral
 
 
-def _roman_token(numeral: tuple[int, str] | None) -> str:
-    return "" if numeral is None else _roman(numeral[0]) + numeral[1]
-
-
 def _next_roman(previous: tuple[int, str] | None, token: str) -> tuple[int, str] | None:
     """The value and inserted letters of a numeral that comes next (iia after ii)."""
 
@@ -295,12 +285,32 @@ def _next_roman(previous: tuple[int, str] | None, token: str) -> tuple[int, str]
     return None
 
 
-def _skipped_insertion(previous: str, token: str) -> str:
-    """The label left out between 2 and 2B: 2A."""
+def _unmarked_insertion(text: str, part: MarkedPart) -> str:
+    """An inserted label, such as 2A after 2, alone on its line without a mark.
 
-    if previous and token[:-1] == previous and token[-1:] in ("b", "B"):
-        return previous + ("a" if token[-1] == "b" else "A")
-    return ""
+    The next plain number or letter can't count here: the items of a formula
+    are letters without a mark, and a table holds numbers.
+    """
+
+    token = part.path[-1]
+    letters = re.search(r"[A-Z]*\Z", token).group()
+    if len(part.path) == 2:
+        letters = token[1:]
+    elif len(part.path) == 3:
+        # Letters after a numeral: `iia` has one, `iii` has none.
+        letters = token[len(re.match(r"[ivxlcdm]*", token).group()) :]
+    first = "A" if len(part.path) == 1 else "a"
+    wanted = {token + first, token + chr(ord(first) + 1)}
+    if letters and letters[-1] not in "zZ":
+        wanted.add(token[:-1] + chr(ord(token[-1]) + 1))
+    return next(
+        (
+            line.strip()
+            for line in re.split(r"[\r\n]", text[part.marker_end : part.end])
+            if line.strip() in wanted
+        ),
+        "",
+    )
 
 
 def parse_publisher_spans(

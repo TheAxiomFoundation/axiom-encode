@@ -240,6 +240,19 @@ def test_the_heading_of_the_next_subsection_covers_nothing_with_it():
     marks = marks_of(body)
     wide = rule("The levy is due.", "Penalties\n3\nThe fine is due.")
     assert asked(analyze(body, [wide], marks)) == ["2"]
+    # Nor does one that reads like law, one of two lines or one below a note.
+    for heading in (
+        "When this section applies",
+        "Exclusion: fines",
+        "Fine for late payment, etc.",
+        "Who can be fined?",
+        "Fines\nLate ones",
+        "Compare: 1969 No 20 s 4\nFines",
+        "Section 8(2): amended, on 1 April 2020, by section 3 of the Kites Act 2020.",
+    ):
+        other = body.replace("Penalties", heading)
+        wide = rule("The levy is due.", f"{heading}\n3\nThe fine is due.")
+        assert asked(analyze(other, [wide], marks_of(other))) == ["2"]
     words = rule("The levy is due.", "on board.\nPenalties\n3\nThe fine")
     assert asked(analyze(body, [words], marks)) == []
     # A last line that is all its label has isn't a heading.
@@ -438,7 +451,19 @@ def test_a_label_on_a_shared_line_refuses_the_whole_row():
 
 def test_an_unmarked_inserted_label_refuses_the_whole_row():
     body = "1\nPay.\n2\nStop.\na\nnow.\n2A\nGo.\n2B\nFly.\n"
-    assert refusal(body, skip=(3,)).endswith("follows an unmarked `2A`")
+    assert refusal(body, skip=(3,)) == "`2A` below label `2` has no mark"
+    for labels, unmarked in (
+        ("1 2 2A 3", "2A"),
+        ("1 2 2A 2B 3", "2B"),
+        ("1 2 2A", "2A"),
+        ("1 a ab b 2", "ab"),
+        ("1 a ab ac b 2", "ac"),
+        ("1 a i ia ii 2", "ia"),
+        ("1 a i ia ib ii 2", "ib"),
+    ):
+        row = "".join(f"{name}\nThe kite flies.\n" for name in labels.split())
+        at = labels.split().index(unmarked)
+        assert refusal(row, skip=(at,)).startswith(f"`{unmarked}` below label")
     assert paths(body.replace("2A\n", ""))[-1] == "2B"
     # The same line elsewhere is no such label.
     assert paths("2A\n" + body.replace("2A\n", ""), skip=(0,))[-1] == "2B"
@@ -530,6 +555,18 @@ def test_a_sentence_above_the_heading_stays():
     before, after = _before_and_after(body, [], marks_of(body))
     assert sentences(before) == ["satz-70", "satz-80"]
     assert sentences(after) == ["satz-70"]
+
+
+def test_a_sentence_in_a_repealed_part_stays_unless_it_is_a_heading():
+    law = "Every pilot under section 80KW pays the levy"
+    for line, end, missing in (
+        (law, "", ["2", "3"]),
+        (law, "4\nFly.\n", ["2", "4", "satz-80"]),
+        (HEADING, "4\nFly.\n", ["2", "4"]),
+    ):
+        body = f"1\nGo.\n2\nStop.\n3\n[Repealed]\n{line}\n{end}"
+        analysis = analyze(body, [rule("Go.")], marks_of(body))
+        assert sorted(asked(analysis)) == missing
 
 
 def test_a_boundary_under_a_false_sentence_is_asked_for_by_itself():

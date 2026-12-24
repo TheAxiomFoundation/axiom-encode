@@ -10745,7 +10745,7 @@ def _analyze_rulespec_payload(
     ] + [
         (marked, branch)
         for branch in marked.branches
-        if not _is_repealed_marked_part(branch)
+        if not _is_repealed_marked_part(branch, source_text)
     ]
     for reading, branch in demanded_branches:
         if reading.covers(branch):
@@ -12099,10 +12099,18 @@ class _StructureReading:
 
 # The publisher's notes may follow it: "Compare: ..." and "Section 8(2): repealed,
 # on ...".
+_PUBLISHER_NOTE = (
+    r"(?:Compare:|[^:\r\n]{1,80}: "
+    r"(?:amended|inserted|repealed|replaced|revoked|substituted), on )"
+)
+_PUBLISHER_NOTE_LINE = re.compile(_PUBLISHER_NOTE)
 _REPEALED_MARKED_PART = re.compile(
     r"\([^()]+\)\s*\[(?:Repealed|Revoked)\]"
-    r"(?:\s*[\r\n]\s*(?:Compare:|[^:\r\n]{1,80}: "
-    r"(?:amended|inserted|repealed|replaced|revoked|substituted), on )[^\r\n]*)*\s*"
+    rf"(?:\s*[\r\n]\s*{_PUBLISHER_NOTE}[^\r\n]*)*\s*"
+)
+# How a line of law ends. "etc." can end a heading.
+_ENDS_A_SENTENCE = re.compile(
+    r"(?:(?<!\betc)[.]|[;:,\u2012-\u2015]|\b(?:and|but|or))[)\]\u2019\u201d]*\s*\Z"
 )
 # The one form of heading above the first label that takes a false sentence away.
 # A list of verbs can't tell a heading from "Every pilot under section 80KW pays".
@@ -12193,33 +12201,44 @@ def _bracketed_part_text(branch: SourceStructureBranch) -> str:
     return f"{branch.label} {branch.text[len(branch.label) - 2 :].lstrip()}"
 
 
-def _is_repealed_marked_part(branch: SourceStructureBranch) -> bool:
+def _is_repealed_marked_part(branch: SourceStructureBranch, source_text: str) -> bool:
     """A part that only says "[Repealed]" has nothing to encode or defer.
 
-    The heading of the next subsection stands in its text and says nothing of it.
+    The heading of the next part stands in its text and says nothing of it.
     """
 
     text = _bracketed_part_text(branch)
-    return any(
-        _REPEALED_MARKED_PART.fullmatch(text[:end]) is not None
-        for end in (len(text), _end_before_next_heading(text, 0, len(text)))
+    if _REPEALED_MARKED_PART.fullmatch(text):
+        return True
+    line = _last_line_start(text)
+    return (
+        branch.end < len(source_text.rstrip())
+        and _NOT_A_HEADING_LINE.search(text, line) is None
+        and _REPEALED_MARKED_PART.fullmatch(text[:line]) is not None
     )
 
 
-def _end_before_next_heading(text: str, start: int, end: int) -> int:
-    """Where ``start:end`` ends without a last line that reads like a heading.
+def _last_line_start(text: str) -> int:
+    return max(text.rfind("\n"), text.rfind("\r")) + 1
 
-    The heading of the next subsection stands above its label, so in the part
-    before it. The only line below a label is never taken for one.
+
+def _own_words_end(unlabelled: str, start: int, end: int) -> int:
+    """Where a subsection's own words end, before headings and notes at its end.
+
+    The headings of the next subsection stand above its label, so in the text
+    before it. A line there counts as one if it has no stop, whatever it says.
+    The first line below a label never does. Labels are NUL here.
     """
 
-    body = text[start:end].rstrip()
-    line = max(body.rfind("\n"), body.rfind("\r")) + 1
-    before = body[:line].rstrip()
-    # NUL ends a label here: the line is then all that its paragraph says.
-    if before.endswith("\0") or _NOT_A_HEADING_LINE.search(body[line:]):
-        return end
-    return start + line
+    while (body := unlabelled[start:end].rstrip()) and "\0" not in body[-1]:
+        line = _last_line_start(body)
+        if body[:line].rstrip().endswith("\0") or (
+            _ENDS_A_SENTENCE.search(body, line)
+            and not _PUBLISHER_NOTE_LINE.match(body, line)
+        ):
+            return start + len(body)
+        end = start + line
+    return start
 
 
 def _is_false_sentence(
@@ -12228,18 +12247,29 @@ def _is_false_sentence(
     """Whether the marks show that a "German sentence" is none.
 
     From the first label on, the parts cover every character of the row, and
-    each part is asked for by itself. Above it, only a sentence goes that
-    starts in the last line, if that is a heading on another section: other
-    words there can state law that no part covers.
+    each part is asked for by itself. Above it, and in a part that isn't asked
+    for since it is repealed, only a sentence goes that starts in the last line,
+    if that is a heading on another section: other words there can state law
+    that nothing else asks for.
     """
 
     if branch.kind != "sentence":
         return False
-    first = marked.branches[0].start
-    if branch.start >= first:
-        return True
-    above = source_text[:first].rstrip()
-    line = max(above.rfind("\n"), above.rfind("\r")) + 1
+    limit = marked.branches[0].start
+    if branch.start >= limit:
+        limit = max(
+            (
+                part.end
+                for part in marked.branches
+                if part.start <= branch.start < part.end
+                and _is_repealed_marked_part(part, source_text)
+            ),
+            default=0,
+        )
+        if not limit:
+            return True
+    above = source_text[:limit].rstrip()
+    line = _last_line_start(above)
     return (
         branch.start >= line
         and _HEADING_ON_ANOTHER_SECTION.match(above, line) is not None
@@ -12260,7 +12290,7 @@ def _marked_parts_of_wider_excerpts(
 
     Each subsection's share of the excerpt counts like an excerpt of its own:
     for the deepest part that holds all of it, if it has a word beside labels
-    and beside the heading of the next subsection.
+    and beside the headings of the next subsection.
     An excerpt that the row prints twice names no place and counts for none.
     """
 
@@ -12295,16 +12325,11 @@ def _marked_parts_of_wider_excerpts(
         start, end = offsets[at], offsets[at + len(wanted) - 1] + 1
         for group in subsections:
             share = max(start, group[0].start), min(end, group[0].end)
+            own_end = min(
+                share[1], _own_words_end(unlabelled, group[0].start, group[0].end)
+            )
             if share[0] >= share[1] or not re.search(
-                r"\w",
-                unlabelled[
-                    share[0] : min(
-                        share[1],
-                        _end_before_next_heading(
-                            unlabelled, group[0].start, group[0].end
-                        ),
-                    )
-                ],
+                r"\w", unlabelled[share[0] : own_end]
             ):
                 continue
             holder = max(
