@@ -300,7 +300,9 @@ def replacement_scope_issue(
     as a regular 100644 blob; its companion ``modified``, ``added`` or
     unchanged (but present at the head); and at most the derived index
     ``INDEX_PATH`` (``added`` or ``modified``), exactly as the new-module lane
-    permits it. Nothing is removed or renamed. No other ``.axiom`` path
+    permits it. With a pin cascade the index may not change: the receipt does
+    not name it, so ``verify_publication`` would refuse it after signing.
+    Nothing is removed or renamed. No other ``.axiom`` path
     (manifests, receipts, registries) changes: the signing run writes those.
     The PR file list, the comparison and the complete tree delta must agree,
     and every changed entry is a regular 100644 blob
@@ -381,6 +383,11 @@ def replacement_scope_issue(
                     f"candidate PR changes {path}, which is neither the replacement "
                     f"of {primary} nor a modified module its pin cascade may refresh"
                 )
+    if cascade and INDEX_PATH in status:
+        return (
+            f"candidate PR changes {INDEX_PATH} together with a pin cascade; a "
+            "cascade receipt does not name the index, so it cannot be published"
+        )
     base_all = {entry["path"]: entry for entry in base_tree["tree"]}
     for path in extra if cascade else ():
         entry = base_all.get(path)
@@ -427,12 +434,20 @@ def replacement_scope_issue(
 
 
 def _is_refreshable_module(path: str) -> bool:
-    """A module unit (not a companion, not a ``.axiom`` path) with a plain path."""
-    from . import reviewed_replacement_pin_cascade as pin_cascade
+    """A module unit (not a companion, not a ``.axiom`` path) with a plain path.
 
+    It stands under a RuleSpec root, as the publication requires of every
+    path it stages, so no signature is made for a pinner that cannot publish.
+    """
+    from . import reviewed_replacement_pin_cascade as pin_cascade
+    from .prepare_signed_backfill import RULESPEC_ATOMIC_ROOTS
+
+    parts = path.split("/")
     return (
         _plain_path(path)
         and pin_cascade.is_module_path(path)
+        and len(parts) > 2
+        and parts[1] in RULESPEC_ATOMIC_ROOTS
         and not any(_fold_segment(part) == ".axiom" for part in path.split("/"))
     )
 
