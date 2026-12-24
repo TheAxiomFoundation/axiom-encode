@@ -1,0 +1,1 @@
+Numeric recall no longer demands the bare page counter that state plan pages print between `Effective Date:` and `Approval Date:`. The counter must advance with the page on at least four other pages of the document. The dates and all other numbers of the line keep their demand.

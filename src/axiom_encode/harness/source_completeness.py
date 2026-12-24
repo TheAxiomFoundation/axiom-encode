@@ -114,6 +114,7 @@ from axiom_encode.harness.numeric_recall_requirement_references import (
     requirement_reference_discharges,
 )
 from axiom_encode.harness.numeric_recall_structural_labels import (
+    RULE_DATE_LABEL_COUNTER,
     RULE_SIBLING_PAGE_HEADER,
     StructuralLabelDischarge,
     digit_joiner_records,
@@ -9840,6 +9841,9 @@ def _proven_running_header_scope(
         for discharge in running_header_discharges(
             unit_source_text, corpus_citation_path=corpus_citation_path
         ):
+            if discharge.rule == RULE_DATE_LABEL_COUNTER:
+                # Only its counter is typography; the line holds dates.
+                continue
             runs = released.setdefault(discharge.matched, [])
             if discharge.rule == RULE_SIBLING_PAGE_HEADER:
                 runs.append(discharge.span)

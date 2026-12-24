@@ -127,6 +127,12 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     dates and other numbers of the item keep their demand. It covers the
     ``N of N`` counter of the last page. The recorded grammar above stays; when both prove a
     different line at the top edge, neither is proven.
+``running-header/date-label-page-counter``
+    The bare page counter between the two footer labels of a state plan page
+    (``Effective Date: March 1, 2020 5 Approval Date: ...``), with the same
+    proof against the other pages (`running_header_witness`). Only the
+    counter is released. The dates and every other number of the line keep
+    their demand, and the line keeps its arithmetic reading.
 ``footnote/table-cell-marker`` and ``footnote/definition-label``
     One narrow layout, the one of the stored flattened tables: the rows of a
     table on one physical line, each a capitalized row key and its amounts, a
@@ -218,6 +224,7 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
 from axiom_encode.harness.running_header_witness import (
     EDGE_BOTTOM,
     EDGE_TOP,
+    KIND_DATE_LABELS,
     running_header_items,
 )
 
@@ -231,6 +238,7 @@ RULE_US_SECTION_LIST = "section-label/us-code"
 RULE_SECTION_LABEL = "section-label/own-document"
 RULE_RUNNING_HEADER = "running-header/document-page-line"
 RULE_SIBLING_PAGE_HEADER = "running-header/sibling-page-counter"
+RULE_DATE_LABEL_COUNTER = "running-header/date-label-page-counter"
 #: Not a discharge: the record of a number read after a digit joiner
 #: (`888-1`), which the tokenizer reads as `1`, never `-1`.
 RULE_DIGIT_JOINER = "digit-joiner/not-a-sign"
@@ -266,6 +274,10 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     ),
     RULE_SIBLING_PAGE_HEADER: (
         "a page edge item that the document's other pages print with the page counter"
+    ),
+    RULE_DATE_LABEL_COUNTER: (
+        "a page counter between the labels Effective Date and Approval Date that "
+        "the document's other pages print"
     ),
     RULE_DIGIT_JOINER: "a number after a dash between digit groups, read unsigned",
     RULE_REQUIREMENT_REFERENCE: (
@@ -1201,7 +1213,8 @@ def running_header_discharges(
     (`running_header_witness`) proves at most one item per page edge and
     discharges only its page counter, the page total, the designator prefix
     and a document-path number after its path word; `matched` is the whole
-    item. A top line that the
+    item. In a line with the labels `Effective Date:` and `Approval Date:` it
+    discharges only the counter between them (`RULE_DATE_LABEL_COUNTER`). A top line that the
     grammar proves and a different top item that the witness proves
     contradict each other: neither is proven. Units outside the US have none,
     as for every structural label rule.
@@ -1214,8 +1227,16 @@ def running_header_discharges(
     )
     by_edge: dict[str, tuple[StructuralLabelDischarge, ...]] = {}
     for item in running_header_items(text, corpus_citation_path=corpus_citation_path):
+        if recorded and item.edge == EDGE_TOP and item.kind == KIND_DATE_LABELS:
+            continue  # the recorded page line keeps its proof
         by_edge[item.edge] = tuple(
-            StructuralLabelDischarge(RULE_SIBLING_PAGE_HEADER, run, item.span)
+            StructuralLabelDischarge(
+                RULE_DATE_LABEL_COUNTER
+                if item.kind == KIND_DATE_LABELS
+                else RULE_SIBLING_PAGE_HEADER,
+                run,
+                item.span,
+            )
             for run in item.released
         )
     if recorded:

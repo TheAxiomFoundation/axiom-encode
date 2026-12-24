@@ -51,7 +51,13 @@ proven; the rest of the line keeps its reading.
 A dated whole-line item (``Effective Date: March 1, 2020 Page 3``, ``Revised
 February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page
 counter: its date can be the start date of the rules on the page, so each of
-its numbers keeps its demand. A head token on such a line is judged alone, and
+its numbers keeps its demand. One form is an exception (`KIND_DATE_LABELS`):
+a bare number that stands between the two footer labels of a state plan page,
+``Effective Date: March 1, 2020 5 Approval Date: ...`` or ``Effective Date: 5
+Approval Date: ...``. The labels take the place of the page word of 2; 1 and 3-5
+hold as they are. Only that number is released, never a year. The dates and
+every other number keep their demand, and the arithmetic reading of the line
+does not change. Such an item yields to another proven item at its edge. A head token on such a line is judged alone, and
 the rest of the line keeps its reading. A numeric date (``5-1-2026``) does not
 block the proof, but none of its runs is released.
 
@@ -92,6 +98,8 @@ MAX_ITEM_CHARS = 240
 
 KIND_LINE = "line"
 KIND_HEAD = "head"
+#: A dated line whose page counter stands between its two date labels.
+KIND_DATE_LABELS = "date-labels"
 EDGE_TOP = "top"
 EDGE_BOTTOM = "bottom"
 
@@ -118,6 +126,15 @@ _DATED = re.compile(
     rf"|\b{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
     rf"|\b[0-9]{{1,2}}[ \t]+{_MONTH}\.?,?[ \t]+[0-9]{{4}}\b"
     r"|\beffective\b",
+    re.IGNORECASE,
+)
+#: A bare number between the labels ``Effective Date:`` (with or without its
+#: whole date) and ``Approval Date:``.
+_BETWEEN_DATE_LABELS = re.compile(
+    r"(?<![^ \t])Effective[ \t]+Date:[ \t]*"
+    rf"(?:(?:{_MONTH}\.?[ \t]+[0-9]{{1,2}},?[ \t]+[0-9]{{4}}"
+    r"|[0-9]{1,2}([-/])[0-9]{1,2}\1(?:[0-9]{4}|[0-9]{2}))[ \t]+)?"
+    r"(?P<counter>[0-9]{1,3})[ \t]+Approval[ \t]+Date:",
     re.IGNORECASE,
 )
 #: Cues that name the slot a page counter: a page word before it, a page
@@ -299,10 +316,12 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
 
     if "$" in text or "%" in text or len(text) > MAX_ITEM_CHARS:
         return []
+    runs = list(_DIGIT_RUN.finditer(text))
     if _DATED.search(text) is not None:
-        return []
+        counter = _date_label_counter(text)
+        runs = [run for run in runs if run.span() == counter]
     shapes = []
-    for run in _DIGIT_RUN.finditer(text):
+    for run in runs:
         shapes.append(
             (
                 text[: run.start()] + _SLOT + text[run.end() :],
@@ -312,6 +331,13 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
             )
         )
     return shapes
+
+
+def _date_label_counter(text: str) -> tuple[int, int] | None:
+    """The one bare number between the two date labels of a line, or None."""
+
+    found = list(_BETWEEN_DATE_LABELS.finditer(text))
+    return found[0].span("counter") if len(found) == 1 else None
 
 
 def numeric_date_spans(text: str) -> tuple[tuple[int, int], ...]:
@@ -463,14 +489,20 @@ def _proven_items(
                 continue
             if token_occurrences(text, item.text) != 1:
                 continue
-            runs = _released_runs(
-                item.text, run_start, run_end, path_numbers, designators
-            )
+            kind = item.kind
+            if _DATED.search(item.text) is not None:
+                # `_shapes` gave this line only the counter between its labels.
+                kind = KIND_DATE_LABELS
+                runs = ((run_start, run_end),)
+            else:
+                runs = _released_runs(
+                    item.text, run_start, run_end, path_numbers, designators
+                )
             if runs is None:
                 continue
             proven[(item.edge, item.span)] = RunningHeaderItem(
                 item.edge,
-                item.kind,
+                kind,
                 item.span,
                 item.text,
                 tuple((item.span[0] + a, item.span[0] + b) for a, b in runs),
@@ -480,11 +512,18 @@ def _proven_items(
     kept = [
         item
         for item in proven.values()
-        if item.kind == KIND_LINE
+        if item.kind != KIND_HEAD
         or not any(
             line.span[0] <= item.span[0] and item.span[1] <= line.span[1]
             for line in lines
         )
+    ]
+    # A counter between date labels never takes the proof of another item away.
+    undated_edges = {item.edge for item in kept if item.kind != KIND_DATE_LABELS}
+    kept = [
+        item
+        for item in kept
+        if item.kind != KIND_DATE_LABELS or item.edge not in undated_edges
     ]
     per_edge: dict[str, int] = {}
     for item in kept:
