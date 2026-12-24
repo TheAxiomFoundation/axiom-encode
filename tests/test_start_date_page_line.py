@@ -463,7 +463,9 @@ def test_a_start_that_is_not_the_effective_date_has_no_basis(tmp_path, start):
     assert checked(tmp_path, page(LINE), rules(start, atom())) == NO_BASIS
 
 
-@pytest.mark.parametrize("default", ["01/01/1974", "01/01/2024", "01/01/0001"])
+@pytest.mark.parametrize(
+    "default", ["01/01/1974", "01/01/1990", "01/01/2024", "01/01/0001"]
+)
 def test_a_default_date_never_has_this_basis(tmp_path, default):
     line = f"last revised 04/13/2026 effective {default}"
     month, day, year = default.split("/")

@@ -588,7 +588,9 @@ hold:
   blocks and of the page) prints a start word with a date: `effective`, `begin`,
   `start`, `commence`, `as of`, `on and after`, or `On or after` with a capital,
   before a full date, a month and day without a year, a year, a month name,
-  a fiscal year or the COLA; `effective` also after the date. Such a text can state another start, so no block of
+  a fiscal year or the COLA; `effective` also after the date. The reader stops at a
+  semicolon, at a period before a capitalized word, and after 80 characters (40 when
+  the date stands first). Such a text can state another start, so no block of
   the page gets a start from the line. A date without a start word (the year of an
   Act, a tax that is due each October) refuses nothing in the other blocks.
 - The effective date is not after `source_as_of`. The rule uses no clock: a later
