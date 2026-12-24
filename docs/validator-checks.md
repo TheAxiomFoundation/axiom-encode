@@ -1388,6 +1388,25 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+## Section labels such as 80KW in New Zealand law
+
+The reader of German sentence numbers ("1Die Regel gilt. 2Die Ausnahme ...") took the 80
+of "section 80KW" for sentence 80, since a capital letter follows. New Zealand numbers
+inserted sections this way. There, a number directly before two or more capitals that end
+the word is a label now
+([`nz_cited_labels.py`](../src/axiom_encode/harness/nz_cited_labels.py)).
+
+`complete-source-unit:structure/branch-unencoded` still asks for the text from the label
+on, up to the next such label, because it can hold a subsection that nothing else asks
+for. The finding calls it "text from `80KW` on". A quote from inside that text meets the
+demand, as before. A quote that runs over the label meets it too, if it holds a whole word
+of what follows the sentence with the label. If nothing follows, it must hold the label.
+So "This section is overridden by section 80KW of the Tax Administration Act 1994." can be
+quoted as it stands. A quote that the law prints twice has no place and doesn't count
+here. The other checks still cut a clause at the label, as before.
+
+Other countries are read as before.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue

@@ -121,6 +121,11 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     running_header_discharges,
     structural_label_discharges,
 )
+from axiom_encode.harness.nz_cited_labels import (
+    LABEL_PREFIX,
+    label_texts_met,
+    name_label_texts,
+)
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -5235,15 +5240,16 @@ def recognize_source_structure(
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
-        return _with_display_paths(
-            _recognize_source_structure(
-                source_text,
-                sentence_markers=sentence_markers,
-                leaf_roman_items=leaf_paragraph_roman_items(
-                    source_text, corpus_citation_path
-                ),
-            )
+        branches = _recognize_source_structure(
+            source_text,
+            sentence_markers=sentence_markers,
+            leaf_roman_items=leaf_paragraph_roman_items(
+                source_text, corpus_citation_path
+            ),
         )
+        if corpus_citation_path.startswith("nz/"):
+            branches = name_label_texts(branches, source_text)
+        return _with_display_paths(branches)
     # The view has the offsets of `source_text`, so each excerpt is taken from
     # the caller's text.
     return _with_display_paths(
@@ -12058,6 +12064,7 @@ def _rule_coverage(
     if not isinstance(rules, list):
         return all_paths, principal_paths, principal_rules, principal_rule_paths
 
+    quotes: list[tuple[str, str]] = []
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -12078,6 +12085,7 @@ def _rule_coverage(
                 != corpus_citation_path.strip("/").lower()
             ):
                 continue
+            quotes.append((name, excerpt))
             excerpt_branch = _most_specific_excerpt_branch(excerpt, branches)
             if excerpt_branch is not None:
                 paths.add(excerpt_branch.path)
@@ -12090,6 +12098,13 @@ def _rule_coverage(
             principal_rule_paths.setdefault(name, set()).update(paths)
             for path in paths:
                 principal_paths.add(path)
+    for path, by in label_texts_met(
+        source_text, branches, [excerpt for _name, excerpt in quotes]
+    ).items():
+        all_paths.add(path)
+        for name in {quotes[number][0] for number in by} & principal_rules.keys():
+            principal_paths.add(path)
+            principal_rule_paths[name].add(path)
     return all_paths, principal_paths, principal_rules, principal_rule_paths
 
 
@@ -20636,6 +20651,12 @@ def _branch_citation(
 ) -> str:
     if not branch.path:
         return f"{corpus_citation_path} [source unit]"
+    if branch.path[-1].startswith(LABEL_PREFIX):
+        # Such a text has no legal name, only a place in its parent.
+        parent = _branch_citation(
+            corpus_citation_path, replace(branch, path=branch.path[:-1])
+        )
+        return f"{parent} [{branch.label}]"
     if corpus_citation_path.startswith("us/guidance/"):
         components = [
             f"{'subsection' if len(branch.path) > 1 else 'paragraph'} {branch.path[0]}",
@@ -57909,7 +57930,7 @@ def _source_branch_direct_text(
                 # paths, even when the sentence text contains the whole list.
                 branch.kind == "sentence"
                 and branch.path
-                and branch.path[-1].startswith("satz-")
+                and branch.path[-1].startswith(("satz-", LABEL_PREFIX))
                 and candidate.kind in {"number", "letter"}
                 and len(candidate.path) >= len(branch.path)
                 and candidate.path[: len(branch.path) - 1] == branch.path[:-1]
