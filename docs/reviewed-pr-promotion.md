@@ -1204,10 +1204,8 @@ writes two keys into the runtime attestation:
 - `reviewed_replacement_admission`: exactly the six members the writer
   reads, `workflow_commit`, `selector` (with `actor` and `run_id`), `record`,
   `generator`, `behavior_change_record` and `replacement_review_binding`.
-  The writer treats the binding member as optional (a local
-  `--require-review` run has none). The hosted lane always requires a review
-  record, so it always writes the binding, and the protected reader requires
-  all six;
+  The hosted lane always requires a review record, so it always writes the
+  binding; the writer and the protected reader require all six;
 - `reviewed_replacement_run`: the whole run admission, for the publication
   recheck.
 
@@ -1226,9 +1224,9 @@ candidate admission (live for the pull request and the two refs, see "Read
 budget"), runs the replacement check and whole-tree validation, re-runs the
 candidate admission again, and signs the receipt.
 
-The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
-`--require-review` and `--require-review-record`; the hosted lane passes only
-`--require-review-record`. With the record, the writer needs a passed pull
+The writer in `cli.py` (#2700 and its follow-ups) requires
+`--require-review-record` and refuses `--require-review`: the review is made
+in the local step, never in the writer. The writer needs a passed pull
 request body record for the exact new bytes at the reviewed head. The binding
 must verify against the base bytes, its own replacement-check report, the
 attested generator and behaviour-change record, and the record's review.
@@ -1270,13 +1268,10 @@ code:
   exactly that one trusted status;
 - the writer refuses unless the description is `replacement-sha256:` and
   `candidate_review_status.replacement_review_digest` of the pull request
-  body record it admitted and the attested binding. A run whose admission
-  carries a binding refuses `--require-review` (a review made in the writer,
-  whose digest no status names); the provisioner always writes the binding.
-  Open: a writer member without the binding (never written by the
-  provisioner, refused by the protected reader) still takes the
-  `--require-review` path, which compares no digest. Retire that path for
-  replacements before the writer switch is turned on.
+  body record it admitted and the attested binding. No other review form
+  exists for a replacement: the writer refuses `--require-review` (a review
+  made in the writer, whose digest no status names) and an admission without
+  the binding.
 - A status list longer than `MAX_STATUS_PAGES` pages reads as incomplete and
   refuses: anyone with write access can block a head that way, but not admit
   it.
@@ -1315,10 +1310,10 @@ and head only; any other object refuses. The verifier runs whole on them,
 with every check, and the record it rebuilds must equal the attested record.
 The root provisioner still reads every object from GitHub.
 
-**Not built.** The hosted job does not pass `--require-review`: that runs the
-model reviewer in the job, which is an API send. The passed review record and
-its binding stand in its place (see "Trusted review status" above). An oracle
-comparison of old, new and reference values is not part of this lane.
+**Not built.** No model reviewer runs in the hosted job; the passed review
+record and its binding stand in its place (see "Trusted review status"
+above). An oracle comparison of old, new and reference values is not part of
+this lane.
 
 **Pin cascade publication (inactive).** A receipt with `pin_cascade` is
 published by one check, `reviewed_replacement_pin_cascade.verify_publication`,

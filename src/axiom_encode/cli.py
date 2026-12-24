@@ -11877,7 +11877,6 @@ def _write_promotion_review_record(
     args,
     reviewed_ref: str,
     review_record: Mapping[str, object],
-    replacement_review: Mapping[str, object] | None = None,
 ) -> None:
     """Write the review record of one promotion attempt to its new file.
 
@@ -11899,11 +11898,6 @@ def _write_promotion_review_record(
         "review_passed": review_requirement_refusal(review_record) is None,
         GENERALIST_REVIEW_FIELD: review_record,
     }
-    if getattr(args, "replace", False) is True:
-        # A replacement attempt: the binding of a passed review, or None.
-        payload[REPLACEMENT_REVIEW_FIELD] = (
-            None if replacement_review is None else dict(replacement_review)
-        )
     with open(record_file, "x", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
@@ -12947,8 +12941,9 @@ def _trusted_reviewed_replacement_admission(
     Only the trusted runtime attestation carries it (key
     ``reviewed_replacement_admission``): the selector with the run id, the
     admission record of ``reviewed_replacement_admission``, the generator
-    evidence, and the behaviour-change record (or ``None``). No argument,
-    file or environment variable of the caller can supply it.
+    evidence, the behaviour-change record (or ``None``) and the
+    replacement-review binding of the locally made review. No argument, file
+    or environment variable of the caller can supply it.
     """
 
     if os.environ.get(_TRUSTED_RUNTIME_ENV) != "1":
@@ -12962,13 +12957,16 @@ def _trusted_reviewed_replacement_admission(
         "record",
         "generator",
         "behavior_change_record",
+        REPLACEMENT_REVIEW_BINDING_MEMBER,
     }
-    # The replacement-review binding of a locally made review is the one
-    # optional member: --require-review-record refuses without it.
-    if not isinstance(live, dict) or set(live) not in (
-        members,
-        members | {REPLACEMENT_REVIEW_BINDING_MEMBER},
-    ):
+    if isinstance(live, dict) and set(live) == members - {
+        REPLACEMENT_REVIEW_BINDING_MEMBER
+    }:
+        raise ValueError(
+            "the trusted reviewed replacement admission carries no "
+            "replacement-review binding"
+        )
+    if not isinstance(live, dict) or set(live) != members:
         raise ValueError("trusted runtime holds no reviewed replacement admission")
     if live["workflow_commit"] != attestation.get("workflow_commit", runtime["commit"]):
         raise ValueError(
@@ -13047,101 +13045,6 @@ def _reviewed_replacement_full_cascade(
 
 
 REPLACEMENT_REVIEW_FIELD = "replacement_review"
-
-
-def _reviewed_replacement_generalist_review(
-    *,
-    args,
-    repo_path: Path,
-    primary: Path,
-    companion: Path,
-    base: str,
-    reviewed_ref: str,
-    old: Mapping[Path, bytes | None],
-    new: Mapping[Path, bytes],
-    report: Mapping[str, object],
-    behavior_record: Mapping[str, object] | None,
-    generator: Mapping[str, object],
-    source_text: str,
-    review_record_target: tuple[Path, int | None] | None,
-    surrounding_context: _surrounding_context.SurroundingContext | None = None,
-) -> dict[str, object]:
-    """Run the replacement-mode review of one unit; return its binding.
-
-    The reviewer reads a staged copy of the candidate pair (the bytes the
-    manifest signs) and, as advisory context, the predecessor pair from the
-    protected base and the ``replacement_check`` report. The v2 record binds
-    the verdict to the candidate bytes; the binding
-    (``axiom-encode/replacement-review-binding/v1``) binds the record to the
-    predecessor, the report, the behaviour-change record, the generator and
-    the exact context. The record file, when asked for, holds both.
-    """
-
-    from . import reviewed_replacement_review as _replacement_review
-
-    old_primary = old.get(primary)
-    if old_primary is None:
-        raise ValueError("reviewed replacement review has no predecessor bytes")
-    try:
-        context = _replacement_review.replacement_review_context(
-            rulespec_path=primary.as_posix(),
-            old_rulespec=old_primary,
-            old_companion=old.get(companion),
-            check_report=report,
-        )
-    except _replacement_review.ReplacementReviewError as exc:
-        raise ValueError(f"reviewed replacement review refused: {exc}") from exc
-    review_record, _review = _promotion_generalist_review(
-        source_text=source_text,
-        cwd=repo_path / primary.parts[0],
-        applied={primary: new[primary], companion: new[companion]},
-        rulespec_relative=primary,
-        advisory_context=context,
-        surrounding_context=surrounding_context,
-    )
-    print(
-        "reviewed replacement generalist review: "
-        + json.dumps(review_record, sort_keys=True)
-    )
-    binding: dict[str, object] | None = None
-    if review_requirement_refusal(review_record) is None:
-        try:
-            binding = _replacement_review.build_binding(
-                rulespec_path=primary.as_posix(),
-                base_commit=base,
-                old_rulespec=old_primary,
-                old_companion=old.get(companion),
-                new_rulespec=new[primary],
-                new_companion=new[companion],
-                check_report=report,
-                behavior_change_record=behavior_record,
-                generator=generator,
-                review_record=review_record,
-            )
-        except _replacement_review.ReplacementReviewError as exc:
-            raise RuntimeError(
-                f"reviewed replacement review does not bind: {exc}. Nothing was signed."
-            ) from exc
-    if review_record_target is not None:
-        _write_promotion_review_record(
-            review_record_target,
-            args=args,
-            reviewed_ref=reviewed_ref,
-            review_record=review_record,
-            replacement_review=binding,
-        )
-    if binding is None:
-        reason = review_record.get("reason")
-        raise RuntimeError(
-            "reviewed replacement promotion requires a passed generalist review "
-            "in replacement mode (--require-review) and has none: status "
-            f"{review_record.get('status')}"
-            + (f" ({reason})" if reason else "")
-            + ". Nothing was signed."
-        )
-    return binding
-
-
 REPLACEMENT_REVIEW_BINDING_MEMBER = "replacement_review_binding"
 
 
@@ -13287,27 +13190,34 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         or replacement_admission.REVIEWED_REPLACEMENT_ENABLED is not True
     ):
         raise ValueError(REVIEWED_REPLACEMENT_SWITCHED_OFF)
-    # Slice 4: a passed generalist review in replacement mode is required,
-    # in exactly one of two forms. With --require-review the writer runs it
-    # (a local run on the subscription). With --require-review-record the
-    # review was made locally before dispatch: the candidate pull request
-    # body holds its record, and the trusted admission carries its
-    # replacement-review binding, which the writer verifies against its own
-    # predecessor bytes, check report, generator and behaviour-change record.
-    # The hosted runner never calls a model.
-    runs_review = _promotion_requires_review(args)
-    reads_record = getattr(args, "require_review_record", None) is not None
-    if runs_review == reads_record:
+    # Slice 4: a passed generalist review in replacement mode is required, in
+    # one form. It was made locally before the dispatch (``review-record
+    # create --replacement-base``): the candidate pull request body holds its
+    # record, and the trusted admission carries its replacement-review
+    # binding, which the writer verifies against its own predecessor bytes,
+    # check report, generator and behaviour-change record. The writer never
+    # makes a review: no trusted review status could name its digest.
+    if (
+        getattr(args, "require_review_record", None) is None
+        or getattr(args, "require_review", False) is not False
+    ):
         raise ValueError(
-            "reviewed replacement promotion requires exactly one of "
-            "--require-review (the writer runs the review in replacement mode) "
-            "and --require-review-record (a locally made review, bound by the "
-            "replacement-review binding of the trusted admission)"
+            "reviewed replacement promotion requires --require-review-record (a "
+            "locally made review, bound by the replacement-review binding of the "
+            "trusted admission) and refuses --require-review: the writer makes "
+            "no review of its own"
+        )
+    if (
+        getattr(args, "review_record_file", None) is not None
+        or getattr(args, "run_attempt", None) is not None
+    ):
+        raise ValueError(
+            "reviewed replacement promotion refuses --review-record-file and "
+            "--run-attempt: the writer makes no review to record"
         )
     repo_path = _resolve_canonical_rulespec_checkout(
         args.repo, label="RuleSpec checkout"
     )
-    review_record_target = _promotion_review_record_target(args, repo_path)
     required_review_records = _promotion_required_review_records(args)
     axiom_rules_path = _resolve_explicit_existing_directory(
         args.axiom_rules_path, label="Axiom rules engine"
@@ -13334,16 +13244,6 @@ def _cmd_promote_reviewed_replacement(args) -> None:
         raise ValueError("reviewed candidate checkout does not match its exact ref")
 
     live, run_admission = _trusted_reviewed_replacement_admission(with_run=True)
-    # A provisioned run carries the replacement-review binding of a review
-    # made before the dispatch, and the trusted review status names that
-    # review's digest. Such a run verifies that review; it never makes a new
-    # one, whose digest no status can name (--require-review).
-    if runs_review and REPLACEMENT_REVIEW_BINDING_MEMBER in live:
-        raise ValueError(
-            "reviewed replacement admission carries a replacement-review "
-            "binding: verify it with --require-review-record; --require-review "
-            "would sign a review that the trusted review status does not name"
-        )
     selector_payload = live["selector"]
     if not isinstance(selector_payload, dict) or str(
         selector_payload.get("run_id")
@@ -13837,46 +13737,26 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         replacement_baseline_root=base_tree / jurisdiction,
                     )
                 )
-                # The generalist review in replacement mode: after
-                # validation, before any signature, on the exact bytes the
-                # manifest signs, with the predecessor and the check report
-                # as context. A review that does not pass, or that does not
-                # bind, stops the run; nothing is signed.
-                if reads_record:
-                    replacement_review = _reviewed_replacement_bound_review(
-                        document=required_review_records,
-                        binding=live.get(REPLACEMENT_REVIEW_BINDING_MEMBER),
-                        citation=selector.citation,
-                        primary=primary,
-                        companion=companion,
-                        base=base,
-                        reviewed_ref=reviewed_ref,
-                        old=old,
-                        new=new,
-                        report=report,
-                        behavior_record=behavior_record,
-                        generator=generator,
-                        review_status=run_admission.get("review_status"),
-                    )
-                else:
-                    replacement_review = _reviewed_replacement_generalist_review(
-                        args=args,
-                        repo_path=repo_path,
-                        primary=primary,
-                        companion=companion,
-                        base=base,
-                        reviewed_ref=reviewed_ref,
-                        old=old,
-                        new=new,
-                        report=report,
-                        behavior_record=behavior_record,
-                        generator=generator,
-                        source_text=normalized_source,
-                        review_record_target=review_record_target,
-                        surrounding_context=_review_surrounding_context(
-                            source_attestation, local_corpus_release
-                        ),
-                    )
+                # The generalist review in replacement mode, made locally and
+                # verified here: after validation, before any signature, bound
+                # to the exact bytes the manifest signs, the predecessor and
+                # the check report. A review that did not pass, or that does
+                # not bind, stops the run; nothing is signed.
+                replacement_review = _reviewed_replacement_bound_review(
+                    document=required_review_records,
+                    binding=live[REPLACEMENT_REVIEW_BINDING_MEMBER],
+                    citation=selector.citation,
+                    primary=primary,
+                    companion=companion,
+                    base=base,
+                    reviewed_ref=reviewed_ref,
+                    old=old,
+                    new=new,
+                    report=report,
+                    behavior_record=behavior_record,
+                    generator=generator,
+                    review_status=run_admission.get("review_status"),
+                )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
                 payload: dict[str, object] = {
                     "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
@@ -37622,16 +37502,16 @@ def _applied_manifest_tool_execution_issues(
 
 
 def _replacement_review_shape_problems(payload: Mapping[str, object]) -> list[str]:
-    """Shape of a signed manifest's replacement review binding, when present.
+    """Shape of a signed replacement manifest's review binding.
 
     Exactly the binding fields with the binding schema. The values are
     checked by the writer against the bytes it signed
     (``reviewed_replacement_review.binding_problems``); a reader here
-    refuses an empty, ``null`` or foreign member.
+    refuses an absent, empty, ``null`` or foreign member.
     """
 
     if REPLACEMENT_REVIEW_FIELD not in payload:
-        return []
+        return [f"holds a replacement receipt without {REPLACEMENT_REVIEW_FIELD}"]
     from . import reviewed_replacement_review as _replacement_review
 
     binding = payload[REPLACEMENT_REVIEW_FIELD]
@@ -37782,9 +37662,8 @@ def _applied_manifest_exact_schema_issues(
         # and the binding of its generalist review in replacement mode
         # (slice 4), which the writer always adds.
         variants = tuple(
-            fields | {_replacement_receipt.BINDING_FIELD} | extra
+            fields | {_replacement_receipt.BINDING_FIELD, REPLACEMENT_REVIEW_FIELD}
             for fields in variants
-            for extra in (frozenset(), frozenset({REPLACEMENT_REVIEW_FIELD}))
         )
         issues.extend(
             ValidationIssue(
