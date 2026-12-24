@@ -29,7 +29,9 @@ from tests.test_start_date_basis import (
 
 CITE = "us/statute/7/9012/j"
 PARENT = "us/statute/7/9012"
-PATH = "us/statutes/7/9012/j.yaml"
+# A module that needs no in-force statement for START.
+PATH = "us/statutes/7/2012/j.yaml"
+UNDECIDED = "us/statutes/7/9012/j.yaml"
 RULE = "household_has_elderly_member"
 START = "2008-10-01"
 TEXT = (
@@ -116,6 +118,75 @@ def test_a_full_record_carries_the_start(monkeypatch):
     assert refused() == []
     # Outer whitespace is not part of the text.
     assert refused(text=f"\n  {TEXT}\n") == []
+
+
+SILENT = "The member gets an annuity."
+IN_FORCE = {"start": START, "statement": "The section printed it on that date."}
+UNSTATED = "no reviewed record states that"
+
+
+def test_the_default_date_of_2008_needs_a_statement(monkeypatch):
+    """Earlier encodes wrote 2008-10-01 by default, also for later rules."""
+    silent = {"text": SILENT, "printed": []}
+
+    def message(**arguments):
+        [(check, text)] = refused(**{"text": SILENT, "path": UNDECIDED, **arguments})
+        assert check == WITHOUT
+        return text
+
+    assert UNSTATED in message()
+    use(monkeypatch, record(**silent, in_force=IN_FORCE))
+    assert refused(text=SILENT, path=UNDECIDED) == []
+    # Another date, rule, text or a pending review states nothing.
+    for change in (
+        {"in_force": {**IN_FORCE, "start": "2008-10-02"}},
+        {"in_force": IN_FORCE, "rule": "another_rule"},
+        {"in_force": IN_FORCE, "source_text_sha256": text_sha256(TEXT)},
+    ):
+        use(monkeypatch, record(**silent, **change))
+        assert UNSTATED in message()
+    # The reading of the printed dates is no statement, and the reverse.
+    use(monkeypatch, record())
+    assert UNSTATED in message(text=TEXT)
+    use(monkeypatch, record(printed=[], in_force=IN_FORCE))
+    assert UNREAD in message(text=TEXT)
+    use(monkeypatch, record(in_force=IN_FORCE))
+    assert refused(path=UNDECIDED) == []
+    # Another date needs no statement.
+    use(monkeypatch)
+    assert refused(text=SILENT, path=UNDECIDED, start="2009-10-01") == []
+
+
+def test_the_owner_decision_names_two_modules():
+    assert sde.IN_FORCE_DECIDED_MODULES == {
+        "us/statutes/7/2012/j.yaml",
+        "us/statutes/7/2017/a.yaml",
+    }
+    for path in sde.IN_FORCE_DECIDED_MODULES:
+        assert refused(text=SILENT, path=path) == []
+        # The decision lifts no printed date.
+        [(_check, message)] = refused(path=path)
+        assert UNREAD in message
+    assert refused(text=SILENT, path="us/statutes/7/2017/b.yaml") != []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {"start": START},
+        {**IN_FORCE, "start": "2008-10"},
+        {**IN_FORCE, "start": "20081001"},
+        {**IN_FORCE, "statement": " "},
+        {**IN_FORCE, "statement": "two\nlines"},
+        {**IN_FORCE, "extra": 1},
+    ],
+)
+def test_a_malformed_statement_is_an_error(bad):
+    good = record(in_force=IN_FORCE)
+    assert len(rdr.parse(json.dumps(good))) == 1
+    with pytest.raises((TypeError, ValueError, AssertionError)):
+        rdr.parse(json.dumps({**good, "in_force": bad}))
 
 
 def test_a_record_names_the_requested_unit_only(monkeypatch):
@@ -403,7 +474,7 @@ def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, 
 
     assert_default(text="The member gets an annuity.")
     assert_default()
-    use(monkeypatch, record())
+    use(monkeypatch, record(in_force=IN_FORCE))
     assert refused(path=path) == []
     assert_default()
 
