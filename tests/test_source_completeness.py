@@ -33,6 +33,7 @@ from axiom_encode.harness.validator_pipeline import (
     numeric_value_is_grounded,
 )
 from axiom_encode.prompts.encoder import ENCODER_PROMPT
+from tests.reviewed_row_fixtures import duty_rows
 from tests.scaling import assert_linear_growth, lowest_work
 
 CORPUS_CITATION_PATH = "de/statute/estg/32a"
@@ -64,6 +65,7 @@ def _analyze(
     artifact_numeric_bindings: tuple[tuple[str, float], ...] | None = None,
     extract_numeric_occurrences=DE_NUMERIC_OCCURRENCE_EXTRACTOR,
     extract_numeric_grounding_occurrences=None,
+    reviewed_duty_rows=None,
 ):
     return analyze_complete_source_unit(
         content,
@@ -76,6 +78,7 @@ def _analyze(
         numeric_value_is_grounded=numeric_value_is_grounded,
         artifact_numeric_values=artifact_numeric_values,
         artifact_numeric_bindings=artifact_numeric_bindings,
+        reviewed_duty_rows=reviewed_duty_rows,
     )
 
 
@@ -14933,6 +14936,7 @@ rules: []
         source,
         corpus_citation_path="us/statute/42/1437c–1",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/statute/42/1437c–1", source, ("a",)),
     )
 
     assert not result.issues
@@ -15010,6 +15014,7 @@ def test_exact_louisiana_rs_branch_can_name_source_bound_runtime_gap():
         source,
         corpus_citation_path="us-la/statute/47:295",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us-la/statute/47:295", source, ("c",)),
     )
 
     assert not _has_issue(result, "(c)", "deferral")
@@ -15039,6 +15044,7 @@ rules: []
         source,
         corpus_citation_path="us-nj/statute/54a:8-6",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us-nj/statute/54a:8-6", source, ("c",)),
     )
 
     assert not result.issues
@@ -15152,6 +15158,7 @@ def test_precise_root_state_deferral_retry_preserves_branch_in_output_path():
         source,
         corpus_citation_path="us-la/statute/47:295",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us-la/statute/47:295", source, ("c",)),
     )
 
     issue = next(
@@ -15981,6 +15988,7 @@ rules: []
         source,
         corpus_citation_path="us/statute/42/1396a/a/10",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/statute/42/1396a/a/10", source, ("a",)),
     )
 
     issue = next(
@@ -16111,6 +16119,9 @@ rules: []
         corpus_citation_path="us/statute/42/1437c-1",
         source_text=source,
         branches=branches,
+        reviewed_duty_rows=duty_rows(
+            "us/statute/42/1437c-1", source, ("a", "2"), branches=branches
+        ),
     )
 
     issue = next(
@@ -16350,12 +16361,12 @@ rules: []
 
 
 @pytest.mark.parametrize(
-    ("terminal_fragment", "accepted"),
+    ("terminal_fragment", "reviewed"),
     [("A", True), ("B", False)],
 )
-def test_subsection_scoped_runtime_gap_requires_exact_terminal_branch(
+def test_subsection_scoped_duty_deferral_requires_a_reviewed_row(
     terminal_fragment: str,
-    accepted: bool,
+    reviewed: bool,
 ):
     content = f"""\
 format: rulespec/v1
@@ -16379,9 +16390,12 @@ rules: []
         source,
         corpus_citation_path="us/statute/42/1396a/a/10",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/statute/42/1396a/a/10", source, ("a",))
+        if reviewed
+        else None,
     )
 
-    if accepted:
+    if reviewed:
         assert not result.issues
     else:
         assert _has_issue(result, "(a)", "deferral", "runtime capability")
@@ -16413,6 +16427,7 @@ rules: []
         source,
         corpus_citation_path="us/statute/42/9999",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/statute/42/9999", source, ("a",)),
     )
 
     assert _has_issue(result, "(a)", "deferral", "runtime capability")
@@ -16441,6 +16456,7 @@ rules: []
         source,
         corpus_citation_path="us/statute/42/9999",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/statute/42/9999", source, ("a",)),
     )
 
     assert _has_issue(result, "(a)", "deferral", "runtime capability")
@@ -21594,23 +21610,24 @@ rules: []
         source,
         corpus_citation_path="us/statute/42/1437c–1",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/statute/42/1437c–1", source, ("a", "2")),
     )
 
     assert not _has_issue(result, "(a)", "deferral")
 
 
 @pytest.mark.parametrize(
-    ("cited_branch", "accepted"),
+    ("row_branch", "accepted"),
     [
-        ("(a)(1)", True),
-        ("(a)", False),
-        ("(a)(2)", False),
+        (("a", "1"), True),
+        (("a",), False),
+        (None, False),
     ],
 )
-def test_source_bound_regulation_runtime_gap_requires_exact_branch(
-    cited_branch: str, accepted: bool
+def test_regulation_duty_deferral_requires_the_row_of_its_exact_branch(
+    row_branch: tuple[str, ...] | None, accepted: bool
 ):
-    content = f"""\
+    content = """\
 format: rulespec/v1
 module:
   source_verification:
@@ -21619,7 +21636,7 @@ module:
     - output: us:regulations/7/273/10/a/1#agency_plan_contents
       reason: >-
         Cannot be computed until the agency policies document and submission
-        event required by us/regulation/7/273/10{cited_branch} are encoded.
+        event required by us/regulation/7/273/10(a)(1) are encoded.
 rules: []
 """
     source = "(a) Agency plans shall contain:\n1. Agency shall submit plan policies."
@@ -21629,6 +21646,9 @@ rules: []
         source,
         corpus_citation_path="us/regulation/7/273/10",
         test_cases=[],
+        reviewed_duty_rows=duty_rows("us/regulation/7/273/10", source, row_branch)
+        if row_branch
+        else None,
     )
 
     assert _has_issue(result, "(a)", "deferral") is not accepted

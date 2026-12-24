@@ -31411,6 +31411,11 @@ def _guard_generated_change_issues(
             "--all found no protected RuleSpec YAML files or changed deletions; "
             "refusing to approve an empty corpus"
         ]
+    reviewed_row_issues = _guard_reviewed_row_issues(
+        repo_path, changed, base_ref=base_ref, roots=roots
+    )
+    if reviewed_row_issues:
+        return reviewed_row_issues
     changed_manifest_paths = [
         path
         for path in changed
@@ -35194,6 +35199,87 @@ def _guard_commit_file_bytes_unchecked(
         raise RuntimeError(f"The tree entry of {relative} at {commit} is malformed")
     # The exact listed blob, not a second lookup of the path.
     return _rulespec_migration_git_bytes(repo_path, "cat-file", "blob", object_id)
+
+
+def _guard_reviewed_row_issues(
+    repo_path: Path,
+    changed: Sequence[str],
+    *,
+    base_ref: str | None,
+    roots: tuple[str, ...],
+) -> list[str]:
+    """Judge changed classification files, and changed modules against the rows.
+
+    The rows are read at the protected base, so a change cannot bring both a
+    module and the decision that admits it. A signed module does not record
+    the rows it was validated against; a row is therefore never deleted, and a
+    module that still defers a branch whose decision was withdrawn is refused
+    here, also when it was signed before the withdrawal.
+    """
+
+    from axiom_encode import reviewed_unit_rows as reviewed
+    from axiom_encode.harness.source_completeness import deferred_output_branches
+
+    folder = f"{reviewed.CLASSIFICATION_ROOT}/"
+    files = sorted({path for path in changed if path.startswith(folder)})
+    modules = sorted(
+        {
+            path
+            for path in changed
+            if _is_protected_rulespec_yaml_path(Path(path), roots=roots)
+            and not path.endswith(".test.yaml")
+            and (repo_path / path).is_file()
+        }
+    )
+    issues: list[str] = []
+    try:
+        for relative in files:
+            target = repo_path / relative
+            if target.is_symlink():
+                issues.append(f"{relative}: a classification file is not a link")
+                continue
+            issues.extend(
+                reviewed.classification_change_issues(
+                    relative,
+                    _guard_commit_file_bytes(repo_path, base_ref, relative)
+                    if base_ref is not None
+                    else None,
+                    target.read_bytes() if target.is_file() else None,
+                )
+            )
+        if base_ref is None:
+            return issues
+        for relative in modules:
+            try:
+                payload = _safe_load_unique_keys((repo_path / relative).read_text())
+                citation = payload["module"]["source_verification"][
+                    "corpus_citation_path"
+                ]
+            except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
+                # Another check reads the module; this one needs a citation.
+                continue
+            if not isinstance(citation, str) or not (
+                branches := deferred_output_branches(payload, citation)
+            ):
+                continue
+            base_files = {
+                path: raw
+                for path in reviewed.classification_paths(citation)
+                if (raw := _guard_commit_file_bytes(repo_path, base_ref, path))
+                is not None
+            }
+            issues.extend(
+                reviewed.module_row_issues(
+                    relative,
+                    citation_path=citation,
+                    deferred_branches=branches,
+                    base_files=base_files,
+                    changed_paths=files,
+                )
+            )
+    except (OSError, RuntimeError) as exc:
+        return [f"Reviewed unit rows cannot be read: {exc}"]
+    return issues
 
 
 def _guard_change_switches_encoder_verifier(

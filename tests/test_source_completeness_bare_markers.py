@@ -12,6 +12,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_inventory_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.reviewed_row_fixtures import duty_rows
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nz_bare_labels"
 CITATION = "nz/statute/act/public/2018/0032/section/71"
@@ -1308,7 +1309,7 @@ def test_shared_definition_excerpt_cannot_waive_an_applicability_condition():
     assert not any("[output honest_period]" in issue for issue in result.issues)
 
 
-def test_exact_bare_branch_accepts_existing_runtime_gap_wording():
+def test_exact_bare_branch_accepts_a_reviewed_duty():
     source = (
         "The secretary shall perform the following actions:—\n"
         "a\nThe secretary shall file an annual administration report;\n"
@@ -1329,7 +1330,11 @@ def test_exact_bare_branch_accepts_existing_runtime_gap_wording():
         }
     }
     covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=CITATION, source_text=source, branches=branches
+        payload,
+        corpus_citation_path=CITATION,
+        source_text=source,
+        branches=branches,
+        reviewed_duty_rows=duty_rows(CITATION, source, ("b",), branches=branches),
     )
     assert covered == {("b",)}
     assert not issues
@@ -1554,7 +1559,11 @@ def test_detached_definition_spelling_cannot_hide_numeric_recall_in_deferral(ter
     assert definition.path == ()
     assert definition.start == paragraph.end
     covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=CITATION, source_text=source, branches=branches
+        payload,
+        corpus_citation_path=CITATION,
+        source_text=source,
+        branches=branches,
+        reviewed_duty_rows=duty_rows(CITATION, source, ("b",), branches=branches),
     )
     assert covered == {("b",)}
     assert not issues
@@ -1586,16 +1595,3 @@ def test_s71_calendar_definition_deferral_keeps_existing_gate_rejection():
     )
     assert not covered
     assert any("[complete-source-unit:deferral]" in issue for issue in issues)
-
-
-@pytest.mark.parametrize("path", [(), ("a",), ("b",), ("c",)])
-def test_s71_calendar_runtime_gap_is_not_authorized_by_structure(path):
-    source = (FIXTURES / "s71.txt").read_text()
-    suffix = "".join(f"({part})" for part in path)
-    assert not sc._reason_names_source_bound_runtime_gap(
-        f"{CITATION}{suffix} cannot be encoded until the runtime has a "
-        "date-arithmetic capability for the winter period and relevant payment date.",
-        source,
-        path=path,
-        corpus_citation_path=CITATION,
-    )

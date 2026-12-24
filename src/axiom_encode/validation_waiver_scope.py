@@ -56,6 +56,7 @@ from axiom_encode.repo_routing import (
     jurisdiction_subdir_names,
     monorepo_checkout_name,
 )
+from axiom_encode.reviewed_unit_rows import CLASSIFICATION_ROOT
 from axiom_encode.scan_memo import ParseOutcome
 from axiom_encode.validation_waiver_existence_trace import (
     AddedPath,
@@ -166,7 +167,9 @@ AUDIT_UNREAD_ROOT_FILES = frozenset(
         "oracle-coverage-pending.yaml",
     }
 )
-AUDIT_UNREAD_TREES = frozenset({"bulk", "tests"})
+# `unit-classification/` holds the reviewed unit rows (JSON). Only the
+# complete-source check reads them, and no waiver audit runs that check.
+AUDIT_UNREAD_TREES = frozenset({"bulk", "tests", CLASSIFICATION_ROOT})
 _YAML_SUFFIXES = frozenset({".yaml", ".yml"})
 
 
