@@ -135,6 +135,7 @@
     "rulespec:proof-requirement-dropped": "proof",
     "rulespec:unread-input": "structure",
     "source-binding/unbound": "source_bound",
+    "tests:derived-version/untested": "tests",
     "tests:relation-record/field-not-input": "tests",
     "tests:scoped-execution/incomplete": "tests",
     "tests:scoped-refusal/context-unbound": "tests",

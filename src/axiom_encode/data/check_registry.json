@@ -2307,6 +2307,18 @@
       "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
+      "category": "tests:derived-version",
+      "cause": "encoder_output",
+      "fix": "Add one companion case for each version named: start its `period` on a day inside the version, and assert the rule in `output` with the value that the source gives for that period.",
+      "gate": "tests",
+      "id": "tests:derived-version/untested",
+      "requires": "In a newly generated module, each version of a derived rule with more than one dated version has a companion case that asserts the rule and whose period starts inside that version.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_untested_derived_version_issues",
+      "title": "A dated version of a derived rule has no companion case",
+      "why": "The engine picks the version by the first day of the case's period. A case on one version says nothing about the others, so a formula that nothing has run could land."
+    },
+    {
       "category": "tests:relation-record",
       "cause": "encoder_output",
       "fix": "Write each member field as `<module>#input.<name>: <value>`, with the input name that the module's formula reads.",

@@ -1138,6 +1138,23 @@ don't have the documented shape: no list, a note without a text, or an amendment
 date that is no date. It names the row and the note. No start date of the unit is
 checked then, and only a repaired corpus row resolves the finding.
 
+## Versions of a derived rule
+
+`tests:derived-version/untested` refuses a derived rule with more than one dated
+version when one of the versions has no companion case. A case counts for a
+version when its `output` asserts the rule and its period starts inside the
+version, because the engine picks the version by the first day of the period. A
+year that starts in version 1 and ends in version 2 tests version 1 only.
+
+The check runs on a new candidate only, that is, where the caller gives the
+source attestation: in an encode and in its apply step. `validate` gives none, so
+modules that are already in a rulespec repository stay as they are. It doesn't
+read parameters, or derived rules with one version.
+
+A version may give its first and last day as `effective_from` and `effective_to`
+or as `from` and `to`. The engine accepts both, and so do this check and
+`temporal-dependency-coverage`.
+
 ## A list lead-in joined to its items
 
 `complete-source-unit:list/lead-in-unjoined`

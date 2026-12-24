@@ -22703,16 +22703,29 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             "version intervals "
             f"({_format_effective_intervals(use.used_intervals)}) "
             "do not cover that entire period. Align "
-            "the derived interval, extend the dependency with "
-            "authoritative coverage, or add a later derived version."
+            "the derived interval or extend the dependency with "
+            "authoritative coverage. Only when the source replaces the whole "
+            "computation from a date that it states, add a later derived "
+            "version, with a companion case whose period starts inside it."
         )
     return issues
+
+
+def _version_day(version: Mapping[str, object], name: str, alias: str) -> object:
+    """A version's first or last day, under either name the engine accepts."""
+
+    value = version.get(name)
+    return version.get(alias) if value in (None, "") else value
 
 
 def _rule_effective_intervals(
     rule: Mapping[str, object],
 ) -> tuple[tuple[int, dict[str, Any], date, date | None], ...]:
-    """Return explicit or next-version-bounded inclusive rule intervals."""
+    """Return explicit or next-version-bounded inclusive rule intervals.
+
+    The engine reads ``from`` and ``to`` as ``effective_from`` and
+    ``effective_to``, so both spellings give the same intervals.
+    """
 
     versions = rule.get("versions")
     if not isinstance(versions, list):
@@ -22722,15 +22735,17 @@ def _rule_effective_intervals(
         if not isinstance(version, dict):
             continue
         try:
-            effective_from = date.fromisoformat(str(version["effective_from"]).strip())
-        except (KeyError, TypeError, ValueError):
+            effective_from = date.fromisoformat(
+                str(_version_day(version, "effective_from", "from")).strip()
+            )
+        except (TypeError, ValueError):
             continue
         dated.append((index, version, effective_from))
     dated.sort(key=lambda item: (item[2], item[0]))
 
     intervals: list[tuple[int, dict[str, Any], date, date | None]] = []
     for position, (index, version, effective_from) in enumerate(dated):
-        raw_effective_to = version.get("effective_to")
+        raw_effective_to = _version_day(version, "effective_to", "to")
         if raw_effective_to not in (None, ""):
             try:
                 effective_to = date.fromisoformat(str(raw_effective_to).strip())
@@ -23955,6 +23970,106 @@ def find_missing_derived_companion_output_issues(
             "value that the source text gives for the case's inputs."
         )
 
+    return issues
+
+
+CHECK_TESTS_DERIVED_VERSION_UNTESTED = declare_check(
+    "tests:derived-version/untested",
+    title="A dated version of a derived rule has no companion case",
+    requires=(
+        "In a newly generated module, each version of a derived rule with more "
+        "than one dated version has a companion case that asserts the rule and "
+        "whose period starts inside that version."
+    ),
+    why=(
+        "The engine picks the version by the first day of the case's period. A "
+        "case on one version says nothing about the others, so a formula that "
+        "nothing has run could land."
+    ),
+    fix=(
+        "Add one companion case for each version named: start its `period` on a "
+        "day inside the version, and assert the rule in `output` with the value "
+        "that the source gives for that period."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_untested_derived_version_issues"
+    ),
+)
+
+
+def find_untested_derived_version_issues(
+    content: str,
+    cases: Sequence[Any],
+    *,
+    coerce_period: Callable[[Any], Mapping[str, Any]],
+) -> list[str]:
+    """Require a companion case inside each version of a multi-version rule.
+
+    The caller runs this on newly generated modules only: modules that were
+    already in a rulespec repository have versions without a case.
+    """
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return []
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return []
+
+    # The first days of the cases that assert a rule. The engine reads the
+    # version in force on that day. A case whose period cannot be read asserts
+    # nothing here, and the test runner refuses it.
+    starts: dict[str, set[date]] = {}
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("output"), dict):
+            continue
+        if "expected_refusal" in case:
+            continue
+        try:
+            start = date.fromisoformat(str(coerce_period(case.get("period"))["start"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        for key, value in case["output"].items():
+            if value is not None and value != []:
+                starts.setdefault(_test_reference_fragment(key), set()).add(start)
+
+    issues: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("kind") != "derived":
+            continue
+        intervals = _rule_effective_intervals(rule)
+        if len(intervals) < 2:
+            continue
+        name = _rulespec_rule_name(rule)
+        for index, _version, first, last in intervals:
+            if any(
+                first <= start and (last is None or start <= last)
+                for start in starts.get(name, ())
+            ):
+                continue
+            days = f"on or after {first.isoformat()}" + (
+                "" if last is None else f" and on or before {last.isoformat()}"
+            )
+            issues.append(
+                ValidationIssue(
+                    f"[tests:derived-version] Derived rule `{name}` has "
+                    f"{len(intervals)} dated versions, and no companion case "
+                    f"asserts it in version {index + 1}. The engine picks the "
+                    "version by the first day of the case's period. Add a case "
+                    f"whose `period` starts {days} and whose `output` asserts "
+                    f"`{name}` with the value that the source gives for that "
+                    "period.",
+                    check=CHECK_TESTS_DERIVED_VERSION_UNTESTED,
+                    subject=IssueSubject(rule=name, field=f"versions[{index}]"),
+                    expected=f"an asserting case that starts {days}",
+                    found="no such case",
+                )
+            )
     return issues
 
 
@@ -42529,6 +42644,14 @@ class ValidatorPipeline:
                     payload,
                     rules_file=rules_file,
                     policy_repo_path=self.policy_repo_path,
+                )
+            )
+        # A supplied source attestation means a new candidate; `validate` of a
+        # module that is already in a repository, or of a dependent, has none.
+        if getattr(self, "source_metadata", None) is not None:
+            issues.extend(
+                find_untested_derived_version_issues(
+                    content, payload, coerce_period=self._coerce_rulespec_period
                 )
             )
         # Static unions include facts on unselected branches. For recognized
