@@ -470,14 +470,18 @@ class StartDateEvidence:
     def revision_dates(self) -> frozenset[date]:
         """The stated revision dates that nothing else states.
 
-        A date that another metadata field, the heading's effective label or an
-        "effective" phrase of the unit text states too keeps the basis that it
-        has without the revision date.
+        A date that another field of :data:`STATED_DATE_FIELDS`, the heading's
+        effective label or an "effective" phrase of the unit text states too
+        keeps the basis that it has without the revision date. An
+        ``expression_date``, of the unit or of a component row, only repeats
+        the revision date.
         """
 
         dates = (self.stated_metadata or MetadataStartDates()).dates
         others: set[date | None] = {
-            value for name, value in dates if name != REVISION_DATE_FIELD
+            value
+            for name, value in dates
+            if name in STATED_DATE_FIELDS and name != REVISION_DATE_FIELD
         }
         others.add(heading_effective_date(self.publisher_heading))
         return frozenset(
@@ -485,7 +489,7 @@ class StartDateEvidence:
             for name, value in dates
             if name == REVISION_DATE_FIELD
             and value not in others
-            and not any(text_prints_date(p, value) for p in self.effective_phrases)
+            and not any(_phrase_states(p, value) for p in self.effective_phrases)
         )
 
     @property
@@ -889,10 +893,13 @@ _MONTH_DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|ST|ND|RD|TH)?"
 _EFFECTIVE_FULL_DATE = re.compile(
     r"\beffective(?: dates?)? ?[:,]?"
     r"(?: (?:is|on|as of|from|with|beginning|starting))? ?"
-    rf"(?:{_MONTH_NAME}\s{_MONTH_DAY},? ?(?:19|20)\d\d"
-    rf"|{_MONTH_DAY} (?:day )?(?:of )?{_MONTH_NAME},? (?:19|20)\d\d"
-    r"|\d{1,2}[/-]\d{1,2}[/-](?:(?:19|20)\d\d|\d\d)"
-    r"|(?:19|20)\d\d-\d\d-\d\d)(?!\d)",
+    rf"(?:(?P<mdy_month>{_MONTH_NAME}) (?P<mdy_day>{_MONTH_DAY}),? ?"
+    r"(?P<mdy_year>(?:19|20)\d\d)"
+    rf"|(?P<dmy_day>{_MONTH_DAY}) (?:day )?(?:of )?(?P<dmy_month>{_MONTH_NAME}),? "
+    r"(?P<dmy_year>(?:19|20)\d\d)"
+    r"|(?P<num_month>\d{1,2})[/-](?P<num_day>\d{1,2})[/-]"
+    r"(?P<num_year>(?:19|20)\d\d|\d\d)"
+    r"|(?P<iso_year>(?:19|20)\d\d)-(?P<iso_month>\d\d)-(?P<iso_day>\d\d))(?!\d)",
     re.IGNORECASE,
 )
 _DAY_WITHOUT_YEAR = re.compile(
@@ -1131,6 +1138,28 @@ def effective_date_phrases(text: str) -> tuple[str, ...]:
 
     text = " ".join(text.split())
     return tuple(dict.fromkeys(m.group(0) for m in _EFFECTIVE_FULL_DATE.finditer(text)))
+
+
+def _phrase_states(phrase: str, value: date) -> bool:
+    """Whether an :func:`effective_date_phrases` phrase states ``value``.
+
+    Reads every form that the phrase pattern reads. A two-digit year matches
+    the year with the same last two digits.
+    """
+
+    match = _EFFECTIVE_FULL_DATE.fullmatch(phrase)
+    if match is None:
+        return False
+    parts = {
+        name.rpartition("_")[2]: text
+        for name, text in match.groupdict().items()
+        if text is not None
+    }
+    month = parts["month"]
+    number = int(month) if month.isdigit() else _MONTH_NUMBERS[month[:3].lower()]
+    day = int(re.match(r"\d+", parts["day"]).group())
+    year = value.year if len(parts["year"]) == 4 else value.year % 100
+    return (number, day, int(parts["year"])) == (value.month, value.day, year)
 
 
 def text_prints_any_date(text: str) -> bool:

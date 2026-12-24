@@ -1370,6 +1370,63 @@ def test_an_expression_date_that_repeats_the_revision_date_is_no_way_around():
     assert _basis(date(2026, 5, 1), other, text) == "metadata"
 
 
+def test_a_composed_unit_does_not_get_a_component_revision_date_back(tmp_path):
+    # The rows of these manuals repeat the revision date as `expression_date`.
+    def composed(name, text):
+        page = _row(
+            PARENT + "/1", body=text, metadata={"manual_revision_date": "2026-07-01"}
+        )
+        rows = [
+            {**_row(PARENT, body=None), "body": None},
+            {**page, "expression_date": "2026-07-01"},
+        ]
+        (tmp_path / name).mkdir()
+        _release, _attestation, body, ev = _candidate(tmp_path / name, rows, PARENT)
+        assert {field for field, _value in ev.stated_metadata.dates} == {
+            "manual_revision_date",
+            sde.COMPONENT_EXPRESSION_DATE_FIELD,
+        }
+        return ev, body
+
+    ev, body = composed("dated", "R. 7/1/2026 Effective October 1, 2025, " + SILENT)
+    assert _basis(REVISED, ev, body) is None
+    assert ev.preferred_metadata_start is None
+    assert ev.refused_revision_dates == (REVISED,)
+    ev, body = composed("silent", "R. 7/1/2026 " + SILENT)
+    assert _basis(REVISED, ev, body) == "revision"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Effective July 1, 2026",
+        "Effective July 1,2026",
+        "effective july 1, 2026",
+        "effective 1 july 2026",
+        "effective 1st day of July, 2026",
+        "EFFECTIVE DATE IS JULY 1, 2026",
+        "Effective 7/1/26",
+        "Effective 07-01-2026",
+        "effective 2026-07-01",
+        "Effective 7/1/2026-6/30/2027",
+    ],
+)
+def test_a_revision_date_printed_as_effective_in_any_read_form_is_kept(phrase):
+    text = f"{phrase}, " + SILENT
+    ev = revision_evidence(text)
+    assert ev.effective_phrases
+    assert ev.revision_dates == frozenset()
+    assert _basis(REVISED, ev, text) in ("printed", "metadata")
+
+
+@pytest.mark.parametrize(
+    "phrase", ["Effective 7/1/16", "Effective 1/7/2026", "Effective June 1, 2026"]
+)
+def test_another_effective_date_is_not_the_revision_date(phrase):
+    ev = revision_evidence(f"{phrase}, " + SILENT)
+    assert ev.refused_revision_dates == (REVISED,)
+
+
 def test_an_effective_date_in_the_text_leaves_other_metadata_dates_alone():
     text = "Effective October 1, 2025, " + SILENT
     for field in ("compiled_through_date", "nmac_current_through", "effective_date"):
