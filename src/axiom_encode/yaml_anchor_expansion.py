@@ -13,14 +13,19 @@ proved to mean the same:
   texts, with equal types and equal key order.
 - PyYAML's own parser and libyaml, which the rules engine's reader (serde_yaml)
   is built on, both give one node tree for the two texts: the same scalar text
-  at each place, unquoted where it was unquoted. So a reader that types unquoted
-  scalars another way (YAML 1.2 reads ``yes`` as a string and ``1e5`` as a
-  number) also reads the same values.
+  at each place, and quoted only where it was quoted. So a reader that types
+  unquoted scalars another way (YAML 1.2 reads ``yes`` as a string and ``1e5``
+  as a number) also reads the same values. One change is allowed: an unquoted
+  text may get quotes where a flow collection or a line break needs them
+  (``one, two``), if YAML 1.1 and YAML 1.2 both read it as a string.
 
-Otherwise the text comes back unchanged, and the checks refuse it as before.
-That holds for a merge key (``<<``), a repeated key, an alias inside its own
-anchor, an explicit tag, a file that does not parse, and a result larger than
-`MAX_EXPANDED_BYTES`.
+This compares parsers. It does not run the rules engine.
+
+Otherwise the text comes back unchanged. That holds for a merge key (``<<``), a
+repeated key, an alias inside its own anchor, an explicit tag, a file that does
+not parse, and a result larger than `MAX_EXPANDED_BYTES`. The checks then refuse
+a module as before. A companion test goes on to the older staging steps, which
+load it and write the loaded data again, with or without anchors.
 """
 
 from __future__ import annotations
@@ -33,7 +38,7 @@ import yaml
 from .generalist_review_record import review_content_sha256
 from .yaml_serialization import Yaml12SafeDumper, is_yaml12_core_non_string
 
-#: The largest written-out file, in UTF-8 bytes. A larger one stays as it is.
+#: The largest text this step writes, in UTF-8 bytes. A larger one is not used.
 MAX_EXPANDED_BYTES = 512 * 1024
 
 _STR_TAG = "tag:yaml.org,2002:str"
@@ -153,6 +158,8 @@ class _Writer:
             or body[0] in " \n"
             or body.endswith("\n")
             or any(char in _BREAKS and char != "\n" for char in body)
+            # A later step trims the end of the file, blanks included.
+            or body[-1] in _BLANKS
         ):
             return None
         lines = ["|" if node.value.endswith("\n") else "|-"]
@@ -215,7 +222,10 @@ def _alias_text(alias: _Alias, writer: _Writer) -> str:
     if alias.place == "key":
         return writer.key(node)
     if alias.place == "flow":
-        return writer.flow(node)
+        # The blanks keep `[*n,100]` from becoming `[1,100]`, as in `_edits`.
+        before = " " if writer.text[alias.start - 1] == "," else ""
+        after = " " if re.compile(r",\S").match(writer.text, alias.end) else ""
+        return before + writer.flow(node) + after
     writer.literals = bool(_LITERAL_MAY_STAND_BEFORE.match(writer.text, alias.end))
     if alias.place == "item":
         return writer.item(node, alias.column)
@@ -254,7 +264,9 @@ def _edits(text: str, aliased: list[yaml.Node]) -> list[tuple[int, int, str]]:
             if end == len(text) or text[end] in _BREAKS:
                 while start > 0 and text[start - 1] in _BLANKS:
                     start -= 1
-            edits.append((start, end, ""))
+            # `[1,&n 100]` must not become `[1,100]`: a later step of staging
+            # reads that comma as a thousands separator.
+            edits.append((start, end, " " if text[start - 1 : start] == "," else ""))
         elif isinstance(token, yaml.AliasToken):
             if len(aliases) == len(aliased) or not open_columns:
                 raise _NotExpandable("an alias without a value")

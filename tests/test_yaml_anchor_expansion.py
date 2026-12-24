@@ -625,3 +625,53 @@ def test_the_engine_compiles_both_texts_to_one_program(real_engine, tmp_path):
         programs.append(output.read_text().replace(str(checkout), "root"))
     assert programs[0] == programs[1]
     assert "standard_5" in programs[1]
+
+
+# --- the steps that run after the write-out ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        "{size: &n 1, amounts: [*n,100]}",
+        "{size: &n 100, amounts: [1,*n]}",
+        "{amounts: [1,&n 100], size: *n}",
+        "{amounts: [1,&n 100,*n,*n,200], size: *n}",
+    ],
+)
+def test_numbers_in_a_flow_list_do_not_become_one_number(tmp_path, values):
+    # A later step takes the comma out of `1,100`, as a thousands separator.
+    tests = f"- name: first\n  period: 2026-10\n  input: {values}\n  output: {{}}\n"
+    _main, staged, _records = _stage(tmp_path, _table_draft(2), tests)
+    assert yaml.safe_load(staged)[0]["input"] == yaml.safe_load(values)
+
+
+def test_blanks_at_the_end_of_a_literal_block_survive_staging(tmp_path):
+    draft = _table_draft(2).replace(
+        "formula: 901  # row 1", "formula: &f |-\n          901  "
+    )
+    draft = draft.replace("formula: 902  # row 2", "formula: *f")
+    main, _tests, _records = _stage(tmp_path, draft)
+    formulas = [r["versions"][0]["formula"] for r in yaml.safe_load(main)["rules"]]
+    assert formulas == ["901  ", "901  "]
+
+
+def test_the_limit_counts_bytes(monkeypatch):
+    text = "a: &q '" + "§" * 100 + "'\nb: *q\n"
+    size = len(_assert_written_out(text).encode())
+    monkeypatch.setattr(expansion, "MAX_EXPANDED_BYTES", size - 1)
+    assert expand_yaml_anchors(text) == text
+
+
+def test_a_difference_that_only_pyyaml_sees_is_not_used(monkeypatch):
+    text = "a: &d x\nb: *d\n"
+    compose = yaml.compose
+
+    def other(stream, Loader=yaml.SafeLoader):
+        node = compose(stream, Loader)
+        if Loader is yaml.SafeLoader and "&" not in stream:
+            node.value[1][1].value = "other"
+        return node
+
+    monkeypatch.setattr(yaml, "compose", other)
+    assert expand_yaml_anchors(text) == text
