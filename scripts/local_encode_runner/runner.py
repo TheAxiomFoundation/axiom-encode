@@ -70,6 +70,9 @@ UNKNOWN = "unknown"
 # Terminal, never counted as a clean candidate.
 DEFERRED = "deferred_module"
 INTERRUPTED = "interrupted"
+# The encoder's pre-encode gate stopped the unit before any model call: its page has more text around the
+# unit than the input may hold. Terminal for the unit, uses no attempt; it waits for a page split.
+CONTEXT_INCOMPLETE = "context_incomplete"
 # A RuleSpec module in the policy repo already cites the unit's exact corpus citation path.
 # Terminal for the unit, no encoder call. A person decides if the main module covers the block.
 CITED = "already_cited_on_main"
@@ -1014,6 +1017,23 @@ def _is_deferred_module_without_rules(candidate) -> bool:
             and re.search(r"(?m)^rules:\s*\n\s*-", text) is None)
 
 
+def context_incomplete_reason(db_row: dict | None) -> str | None:
+    """The gate's reason when the database row proves a `context_incomplete` stop without a model call."""
+    outcome = (db_row or {}).get("outcome")
+    if not isinstance(outcome, dict) or outcome.get("status") != "pre_encode_blocked":
+        return None
+    count = db_row.get("generation_attempt_count")
+    if isinstance(count, bool) or count != 0:   # an absent count is no proof
+        return None
+    gate = outcome.get("pre_encode_gate")
+    findings = gate.get("findings") if isinstance(gate, dict) else None
+    for finding in findings if isinstance(findings, list) else []:
+        if (isinstance(finding, dict) and finding.get("check") == CONTEXT_INCOMPLETE
+                and finding.get("enforce") is True):
+            return str(finding.get("reason") or CONTEXT_INCOMPLETE)
+    return None
+
+
 def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, console_text: str,
              db_row: dict | None, issues: dict | None, attempt_dir: Path, tail: str) -> dict:
     """Design note section 5, first match wins. A clean candidate needs the files that prove it."""
@@ -1038,6 +1058,10 @@ def classify(*, timed_out: bool, interrupted: bool, exit_code: int | None, conso
         return result
     if timed_out:
         result["outcome"] = TIMEOUT
+        return result
+    incomplete = context_incomplete_reason(db_row) if exit_code != 0 else None
+    if incomplete:
+        result.update(outcome=CONTEXT_INCOMPLETE, outcome_detail=incomplete)
         return result
     infra = find_infra(console, db_row, console_text)
     if infra:
@@ -1093,6 +1117,8 @@ def unit_state(rows: list[dict], max_attempts: int, max_infra_retries: int, scop
         state.update(terminal=True, result=CLEAN)
     elif any(r["outcome"] == DEFERRED for r in rows):
         state.update(terminal=True, result=DEFERRED)
+    elif counted and counted[-1]["outcome"] == CONTEXT_INCOMPLETE:
+        state.update(terminal=True, result=CONTEXT_INCOMPLETE)
     elif len(model) >= max_attempts:
         state.update(terminal=True, result=model[-1]["outcome"])
     elif len(infra) > max_infra_retries:
@@ -1764,6 +1790,7 @@ class Runner:
             copy(workspace / "provision-metadata.txt", "source/provision-metadata.txt")
             copy(workspace / "publisher-history-notes.txt", "source/publisher-history-notes.txt")
             copy(workspace / "source.txt", "source/source.txt")
+            copy(workspace / "surrounding-context.txt", "source/surrounding-context.txt")
             break
         return out
 
@@ -2290,7 +2317,7 @@ class Runner:
                     auth = self.auth_check("after infrastructure error")
                     if not auth["ok"]:
                         return self.abort("subscription auth pre-check failed: " + "; ".join(auth["problems"]))
-                else:
+                elif outcome != CONTEXT_INCOMPLETE:   # that stop made no model call: it proves nothing on the login
                     consecutive_infra = 0
                     rate_streak = 0
                 reason = self.sleep(float(cfg["gap_seconds"]))
