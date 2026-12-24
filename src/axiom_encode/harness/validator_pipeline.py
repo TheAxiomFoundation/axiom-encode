@@ -22602,16 +22602,6 @@ def _source_text_looks_like_table(source_text: str) -> bool:
     )
 
 
-def find_versioned_derived_formula_issues(content: str) -> list[str]:
-    """Return versioned-derived issues.
-
-    Versioned derived formulas are supported by the Axiom runtime. This hook is
-    retained so older manifests and callers can keep invoking the same
-    validation surface without special-casing the capability transition.
-    """
-    return []
-
-
 class LocalRuleUse(NamedTuple):
     """One dated version of a derived rule, and a local rule that it uses."""
 
@@ -42822,7 +42812,6 @@ class ValidatorPipeline:
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
-        issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(
             find_existing_target_oracle_contract_issues(
