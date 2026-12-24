@@ -55,6 +55,7 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
@@ -66,6 +67,9 @@ from axiom_encode.corpus_resolver import (
     iter_active_local_corpus_rows,
     parent_citation_paths,
 )
+
+if TYPE_CHECKING:
+    from .context_citations import ContextPage
 
 SURROUNDING_CONTEXT_FILE_NAME = "surrounding-context.txt"
 
@@ -169,6 +173,10 @@ class SurroundingContext:
     unproven: tuple[UnprovenText, ...] = ()
     page_blocks: tuple[PageBlock, ...] = ()
     incomplete: IncompleteContext | None = None
+    #: Pages that were named for the unit (`context_citations.py`). They travel
+    #: with this text to the encoder and to every review; they are in neither
+    #: ``text`` nor ``manifest_payload``.
+    cited_pages: tuple[ContextPage, ...] = ()
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()

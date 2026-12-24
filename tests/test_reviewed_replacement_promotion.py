@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -30,6 +30,7 @@ from axiom_encode import reviewed_replacement_review as replacement_review
 from axiom_encode import reviewed_replacement_run as run_binding
 from axiom_encode import reviewed_replacement_universe as universe
 from axiom_encode.generalist_review_record import review_evidence_digests
+from axiom_encode.harness import context_citations
 from axiom_encode.reviewed_pr_admission import AdmissionError
 from tests.environment_assertions import Names, environment_variable, hides_environment
 from tests.generalist_review_fixtures import whole_review_coverage
@@ -995,12 +996,17 @@ def test_the_review_reads_the_predecessor_and_is_bound(tmp_path, monkeypatch, to
         return reports[-1]
 
     monkeypatch.setattr(replacement_check, "check_replacement", spy)
+    # The page lookup reads the candidate's quotes, never the predecessor's.
+    quoted = Mock(return_value=("a quoted page",))
+    monkeypatch.setattr(context_citations, "quoted_pages", quoted)
     run.run(monkeypatch)
 
     assert len(run.reviews) == 1 and len(reports) == 1
     seen = run.reviews[0]
     assert ancestor_text_of(CITATION) in seen["surrounding_context"].text
+    assert seen["surrounding_context"].cited_pages == ("a quoted page",)
     new_primary = run.blob(run.head, PRIMARY)
+    assert quoted.call_args.args[0] == new_primary
     new_companion = run.blob(run.head, COMPANION)
     old_primary = run.blob(run.base, PRIMARY)
     old_companion = run.blob(run.base, COMPANION)

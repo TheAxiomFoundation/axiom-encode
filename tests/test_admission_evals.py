@@ -7,14 +7,16 @@ import random
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import yaml
 
 from axiom_encode import cli
+from axiom_encode.harness import admission as admission_module
 from axiom_encode.harness import evals
 from axiom_encode.harness.admission import admission_identity, score_admission
+from axiom_encode.harness.context_citations import CONTEXT_PAGES_FILE_NAME
 from axiom_encode.harness.eval_board import (
     EvalBoardError,
     eval_board_to_json,
@@ -919,6 +921,33 @@ def test_admission_frozen_context_preflight_refuses_before_production(
     assert score.refusal_categories == []
     production.assert_not_called()
     assert [path.read_bytes() for path in protected] == original_bytes
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_admission_checks_the_context_pages_of_the_frozen_run(
+    admission_context, monkeypatch, named
+):
+    result, options = admission_context(backend="codex")
+    manifest_path = Path(result.context_manifest_file)
+    manifest = json.loads(manifest_path.read_text())
+    artifact = manifest_path.parent / CONTEXT_PAGES_FILE_NAME
+    artifact.write_text("Frozen context pages\n")
+    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    if named:
+        manifest["context_pages"] = {"sha256": digest}
+        _write_frozen_manifest(result, manifest)
+        compared = Mock(return_value=("a page of the release",))
+        monkeypatch.setattr(admission_module, "recorded_pages", compared)
+    score = _context_score(result, options)
+    if named:
+        compared.assert_called_once_with(
+            manifest["context_pages"], options["local_corpus_release"]
+        )
+        assert score.admitted is True, score.issues
+        assert score.identity["context"]["artifacts"]["context_pages"] == digest
+    else:
+        assert score.failure_kind == "prerequisite", score.issues
+        assert "invalid-context-artifact" in score.prerequisite_categories
 
 
 @pytest.mark.parametrize("backend", ["", "codex"])

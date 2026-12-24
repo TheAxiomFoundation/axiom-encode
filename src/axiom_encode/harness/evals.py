@@ -171,6 +171,7 @@ from axiom_encode.toolchain import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
+from . import context_citations as _context_citations
 from . import import_load_guard as _import_load_guard
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
@@ -2058,8 +2059,13 @@ def run_model_eval(
     axiom_rules_engine_ref: str | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
+    context_citations: Sequence[str] = (),
 ) -> list[EvalResult]:
-    """Run a deterministic comparison over one or more citations."""
+    """Run a deterministic comparison over one or more citations.
+
+    ``context_citations`` names other pages of ``corpus_release`` that the
+    encoder and its reviewer get beside the unit (`context_citations.py`).
+    """
     if producer_review_guidance is not None:
         if (
             len(citations) != 1
@@ -2173,6 +2179,11 @@ def run_model_eval(
                         legacy_replacement=legacy_replacement,
                         replacement_overlay_scope=replacement_overlay_scope,
                         bind_source_verification=bind_source_verification,
+                        **(
+                            {"context_citations": tuple(context_citations)}
+                            if context_citations
+                            else {}
+                        ),
                     )
                 )
 
@@ -7865,6 +7876,14 @@ def prepare_eval_workspace(
         workspace_inputs.append(
             (_surrounding_context.SURROUNDING_CONTEXT_FILE_NAME, "required")
         )
+    context_pages = surrounding_context.cited_pages if surrounding_context else ()
+    if context_pages:
+        (workspace_root / _context_citations.CONTEXT_PAGES_FILE_NAME).write_text(
+            _context_citations.pages_text(context_pages), encoding="utf-8", newline=""
+        )
+        workspace_inputs.append(
+            (_context_citations.CONTEXT_PAGES_FILE_NAME, "required")
+        )
 
     def manifest_text(
         manifest_context: list[EvalContextFile],
@@ -7906,9 +7925,13 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
-        if surrounding_context:
-            manifest_payload["surrounding_context"] = (
-                surrounding_context.manifest_payload()
+        if surrounding_context and (
+            surrounding_payload := surrounding_context.manifest_payload()
+        ):
+            manifest_payload["surrounding_context"] = surrounding_payload
+        if context_pages:
+            manifest_payload[_context_citations.MANIFEST_KEY] = (
+                _context_citations.manifest_payload(context_pages)
             )
         if publisher_history_notes_text:
             manifest_payload["publisher_history_notes_file"] = history_notes_file.name
@@ -10626,8 +10649,13 @@ def evaluate_artifact(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    context_pages: Sequence[_context_citations.ContextPage] = (),
 ) -> EvalArtifactMetrics:
-    """Evaluate an artifact inside one exact named corpus release."""
+    """Evaluate an artifact inside one exact named corpus release.
+
+    ``context_pages`` are the pages that the encoder got beside the unit; the
+    generalist reviewer gets the same ones.
+    """
 
     if oracle not in {"none", "policyengine"}:
         raise ValueError(f"Unsupported eval oracle '{oracle}'")
@@ -10685,6 +10713,7 @@ def evaluate_artifact(
                 if importer_interface_record_path is not None
                 else {}
             ),
+            **({"context_pages": context_pages} if context_pages else {}),
         )
     if digest_issues:
         metrics.ci_pass = False
@@ -11316,6 +11345,7 @@ def _evaluate_artifact_in_scope(
     axiom_compose_path: Path | None = None,
     axiom_rules_engine_ref: str | None = None,
     importer_interface_record_path: Path | None = None,
+    context_pages: Sequence[_context_citations.ContextPage] = (),
 ) -> EvalArtifactMetrics:
     """Evaluate one RuleSpec artifact with deterministic checks plus optional oracles."""
     existing_target_oracle_contract = _eval_existing_target_oracle_contract(
@@ -11442,8 +11472,11 @@ def _evaluate_artifact_in_scope(
             source_text,
             advisory_context=advisory_context,
             surrounding_context=(
-                _surrounding_context.surrounding_context(
-                    source_citation_path, local_corpus_release
+                _context_citations.with_pages(
+                    _surrounding_context.surrounding_context(
+                        source_citation_path, local_corpus_release
+                    ),
+                    context_pages,
                 )
                 if reviewer_runs
                 else None
@@ -11833,10 +11866,13 @@ def generalist_review_source(
     them. ``advisory_context`` is the text of advisory validator findings,
     empty when there are none. ``surrounding_context`` is the text
     around the slice, as the encoder got it; it stands outside the excerpt,
-    so it is no part of the reviewed source.
+    so it is no part of the reviewed source. It also carries the context pages
+    (`context_citations.py`).
     """
 
-    context_after = _surrounding_context.reviewer_guidance(surrounding_context)
+    context_after = _surrounding_context.reviewer_guidance(
+        surrounding_context
+    ) + _context_citations.reviewer_guidance(surrounding_context)
     if re.search(
         r"\bon the first day\b|\bnext benefit week\b|\bon or after the day\b",
         source_text,
@@ -12045,6 +12081,7 @@ def _evaluate_generated_artifact_with_repairs(
     axiom_rules_engine_ref: str | None = None,
     repair_log: list[str] | None = None,
     bind_source: Callable[[], Exception | None] | None = None,
+    context_pages: Sequence[_context_citations.ContextPage] = (),
 ) -> EvalArtifactMetrics | None:
     evaluated_states: set[tuple[bytes | None, bytes | None]] = set()
     for _repair_round in range(_GENERATED_EVAL_REPAIR_LIMIT + 1):
@@ -12082,6 +12119,7 @@ def _evaluate_generated_artifact_with_repairs(
             amendment_documents=amendment_documents,
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
+            **({"context_pages": context_pages} if context_pages else {}),
         )
         if metrics is None:
             return None
@@ -13168,6 +13206,7 @@ def _run_single_eval_once(
     axiom_rules_engine_ref: str | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
+    context_citations: Sequence[str] = (),
 ) -> EvalResult:
     if (
         accept_valid_retry_candidate
@@ -13228,6 +13267,13 @@ def _run_single_eval_once(
         required_deferred_output_contracts=required_deferred_output_contracts,
         required_test_case_contracts=required_test_case_contracts,
     )
+    surrounding_context = _surrounding_context.surrounding_context(
+        _source_metadata_citation_path(source_metadata_payload), corpus_release
+    )
+    # One resolution for the encoder's workspace and for its reviewer.
+    context_pages = _context_citations.given_pages(
+        context_citations, source_unit, surrounding_context, corpus_release
+    )
     workspace = prepare_eval_workspace(
         citation=citation,
         runner=runner,
@@ -13257,8 +13303,8 @@ def _run_single_eval_once(
             axiom_rules_engine_ref=axiom_rules_engine_ref,
         ),
         local_corpus_release=corpus_release,
-        surrounding_context=_surrounding_context.surrounding_context(
-            _source_metadata_citation_path(source_metadata_payload), corpus_release
+        surrounding_context=_context_citations.with_pages(
+            surrounding_context, context_pages
         ),
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
@@ -13583,6 +13629,7 @@ def _run_single_eval_once(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=workspace.amendment_documents,
+            **({"context_pages": context_pages} if context_pages else {}),
             protected_review_excerpts=_workspace_quoted_review_finding_excerpts(
                 workspace
             ),
@@ -15782,6 +15829,11 @@ Preferred principal output:
             "\n- The surrounding context below is also legal evidence, for how this unit"
             "\n  applies only."
         )
+    if workspace.surrounding_context and workspace.surrounding_context.cited_pages:
+        legal_authority_instruction += (
+            "\n- The context pages below are also legal evidence, under the conditions"
+            "\n  that their section states."
+        )
     dated_parameter_instruction = ""
     if amendment_section or (has_injected_context and not history_notes_text):
         # An amendment note names a change and its date, but not the words that
@@ -15981,7 +16033,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
+{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}{_context_citations.encoder_guidance(workspace.surrounding_context)}
 {source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}

@@ -243,6 +243,7 @@ from .generalist_review_record import (
     review_content_issues,
     review_requirement_refusal,
 )
+from .harness import context_citations as _context_citations
 from .harness import import_load_guard as _import_load_guard
 from .harness import surrounding_context as _surrounding_context
 from .harness.amendment_timing import amendment_timing_issues
@@ -4295,6 +4296,18 @@ def main():
         action="append",
         default=[],
         help="Extra file path to copy into the repo-augmented workspace (repeatable)",
+    )
+    encode_parser.add_argument(
+        _context_citations.OPTION,
+        action="append",
+        default=[],
+        metavar="CITATION_PATH",
+        help=(
+            "Canonical corpus citation path of another page that the encoder and "
+            "every reviewer of the candidate get as context, for example "
+            "us-xx/manual/agency/chapter/page/block-1 (repeatable). The text comes "
+            "from the pinned corpus release only; a file path is refused"
+        ),
     )
     encode_parser.add_argument(
         "--required-import-rulespec-path",
@@ -11939,14 +11952,63 @@ def _promotion_batch_review_cwd(
 
 
 def _review_surrounding_context(
-    source_attestation: Mapping[str, object], release: LocalCorpusRelease
+    source_attestation: Mapping[str, object],
+    release: LocalCorpusRelease,
+    *,
+    rulespec: bytes,
+    given: Sequence[_context_citations.ContextPage] = (),
 ) -> _surrounding_context.SurroundingContext:
-    """The text around the attested unit, as the encoder input holds it."""
+    """The text around the attested unit, and the pages that the review needs.
+
+    ``rulespec`` is the candidate under review: a page of the corpus that it
+    quotes is shown, or this raises. ``given`` are the pages that the encode
+    named; a review outside the encode does not know them.
+    """
 
     requested = source_attestation.get("requested_corpus_citation_path")
-    return _surrounding_context.surrounding_context(
-        requested if isinstance(requested, str) else None, release
+    if not isinstance(requested, str):
+        return _surrounding_context.surrounding_context(None, release)
+    context = _surrounding_context.surrounding_context(requested, release)
+    quoted = _context_citations.quoted_pages(
+        rulespec, requested, context, release, given=given
     )
+    return _context_citations.with_pages(context, (*given, *quoted))
+
+
+def _encode_context_pages(
+    args, source_unit, release: LocalCorpusRelease
+) -> tuple[_context_citations.ContextPage, ...]:
+    """The pages of ``--context-citation``, or a refusal before a model call."""
+
+    citations = tuple(getattr(args, "context_citation", None) or ())
+    if not citations:
+        return ()
+    return _context_citations.given_pages(
+        citations,
+        source_unit,
+        _surrounding_context.surrounding_context(source_unit.requested, release),
+        release,
+    )
+
+
+def _require_recorded_context_pages(
+    result, pages: Sequence[_context_citations.ContextPage]
+) -> None:
+    """Compare the encode's own record of its pages with the pinned release.
+
+    The apply manifest binds the context manifest by its digest, so this is the
+    place where the recorded page digests are checked against the corpus. A run
+    without a workspace (a failed generation) has no record and no candidate.
+    """
+
+    manifest_file = str(getattr(result, "context_manifest_file", "") or "")
+    if not pages or not (manifest_file or getattr(result, "output_file", "")):
+        return
+    raw = Path(manifest_file).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != result.context_manifest_sha256:
+        raise RuntimeError("Eval context manifest digest does not match the result")
+    record = json.loads(raw).get(_context_citations.MANIFEST_KEY)
+    _context_citations.require_recorded(record, pages)
 
 
 def _promotion_generalist_review_record(
@@ -12589,7 +12651,9 @@ def cmd_promote_reviewed_candidate(args):
                             applied=unit["before"],
                             rulespec_relative=unit["rulespec_relative"],
                             surrounding_context=_review_surrounding_context(
-                                unit["source_attestation"], local_corpus_release
+                                unit["source_attestation"],
+                                local_corpus_release,
+                                rulespec=unit["before"][unit["rulespec_relative"]],
                             ),
                         )
                         print(
@@ -13868,7 +13932,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         source_text=normalized_source,
                         review_record_target=review_record_target,
                         surrounding_context=_review_surrounding_context(
-                            source_attestation, local_corpus_release
+                            source_attestation,
+                            local_corpus_release,
+                            rulespec=new[primary],
                         ),
                     )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
@@ -16832,7 +16898,7 @@ def _create_review_record(args) -> int:
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
             surrounding_context=_review_surrounding_context(
-                source_unit.source_attestation, corpus_release
+                source_unit.source_attestation, corpus_release, rulespec=rulespec
             ),
         )
         issues = review.issues if isinstance(review.issues, list) else []
@@ -48483,6 +48549,7 @@ def _run_encode_attempt(
             corpus_path,
         )
         source_unit = resolve_corpus_source_unit(args.citation, corpus_release)
+    context_pages = _encode_context_pages(args, source_unit, corpus_release)
     policy_repo_path = _resolve_explicit_policy_repo_for_corpus_source(
         source_unit.citation_path,
         policy_checkout_path,
@@ -48745,9 +48812,13 @@ def _run_encode_attempt(
         # A candidate that is not applied here is promoted later as it stands,
         # so it is bound before validation. --apply keeps its own stamp.
         bind_source_verification=getattr(args, "apply", False) is not True,
+        **(
+            {"context_citations": tuple(args.context_citation)} if context_pages else {}
+        ),
     )
 
     result = results[0]
+    _require_recorded_context_pages(result, context_pages)
     if getattr(args, "preserve_repair_companion", False) is True:
         _validate_preserved_repair_companion(args, initial_retry_candidate)
         # Keep the original hash-checked seed, not validation_retry_candidate,
@@ -51678,16 +51749,24 @@ def _run_encode_attempt(
                         outcome["summary_whitespace_restored"]
                         or _apply_retained_companion_sha256(result) is not None
                     ):
-                        review_state = _review_validated_apply_pair(
-                            result,
-                            output_root=args.output,
-                            supplemental_files=supplemental_files,
-                            source_text=source_unit.body,
-                            cwd=policy_repo_path,
-                            surrounding_context=_review_surrounding_context(
-                                source_unit.source_attestation, corpus_release
-                            ),
-                        )
+                        try:
+                            review_state = _review_validated_apply_pair(
+                                result,
+                                output_root=args.output,
+                                supplemental_files=supplemental_files,
+                                source_text=source_unit.body,
+                                cwd=policy_repo_path,
+                                surrounding_context=_review_surrounding_context(
+                                    source_unit.source_attestation,
+                                    corpus_release,
+                                    rulespec=Path(result.output_file).read_bytes(),
+                                    given=context_pages,
+                                ),
+                            )
+                        except _context_citations.ContextCitationError as exc:
+                            # A required review without a verdict refuses apply.
+                            print(f"  generalist_re_review=refused:{exc}")
+                            review_state = GeneralistReviewState(required=True)
                     (
                         planned_review_pairs,
                         planned_review_files,

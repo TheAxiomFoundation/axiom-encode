@@ -17,6 +17,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import __version__
 from ..corpus_resolver import LocalCorpusRelease, ResolvedCorpusSource
+from .context_citations import (
+    CONTEXT_PAGES_FILE_NAME,
+    MANIFEST_KEY,
+    ContextCitationError,
+    recorded_pages,
+)
 from .surrounding_context import SURROUNDING_CONTEXT_FILE_NAME
 
 COMPLETE_SOURCE_UNIT_CATEGORIES = (
@@ -525,6 +531,29 @@ def _surrounding_context_artifact(root: Path, record: object) -> dict[str, str]:
     return {"surrounding_context": hashlib.sha256(artifact).hexdigest()}
 
 
+def _context_pages_artifact(
+    root: Path, record: object, release: LocalCorpusRelease | None
+) -> dict[str, str]:
+    """Check the frozen context pages against the release text they name."""
+
+    if record is None and not (root / CONTEXT_PAGES_FILE_NAME).exists():
+        return {}
+    try:
+        pages = recorded_pages(record, release)
+        if not pages:
+            raise ContextCitationError("the manifest names no page for the file")
+    except ContextCitationError as exc:
+        raise _FrozenContextError("invalid-context-artifact", str(exc)) from exc
+    assert isinstance(record, dict)
+    artifact = _read_frozen_artifact(
+        root / CONTEXT_PAGES_FILE_NAME,
+        label=MANIFEST_KEY,
+        category="context-artifact",
+        expected_sha256=record["sha256"],
+    )
+    return {MANIFEST_KEY: hashlib.sha256(artifact).hexdigest()}
+
+
 def _generation_failed_without_workspace(result) -> bool:
     """Whether the row itself records a generation that left no workspace.
 
@@ -592,6 +621,7 @@ def _preflight_frozen_context(
     expected_context: Mapping[str, object] | None,
     *,
     allow_missing_manifest: bool = False,
+    local_corpus_release: LocalCorpusRelease | None = None,
 ) -> None:
     """Check harness-owned inputs without consulting candidate provenance."""
 
@@ -756,6 +786,11 @@ def _preflight_frozen_context(
     artifacts.update(
         _surrounding_context_artifact(
             manifest.parent, context.get("surrounding_context")
+        )
+    )
+    artifacts.update(
+        _context_pages_artifact(
+            manifest.parent, context.get(MANIFEST_KEY), local_corpus_release
         )
     )
     for key in ("context_files", "review_findings_files"):
@@ -1061,6 +1096,7 @@ def score_admission(
             identity,
             expected_context,
             allow_missing_manifest=_generation_failed_without_workspace(result),
+            local_corpus_release=local_corpus_release,
         )
         # Signed apply validates against the amendment documents the
         # generation's context manifest shows, and their text.
