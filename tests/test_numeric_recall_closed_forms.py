@@ -530,6 +530,7 @@ def test_the_year_of_a_listed_lower_case_act_leaves_recall(act):
         ("The 5 U.S.C. forms 10 are due.", {5.0}),
         ("The 5 United States Code books are due.", {5.0}),
         ("The 5 state code chapter 85 forms are due.", {5.0}),
+        ("Under 5 United States Code Chapter 85 it applies.", {5.0}),
         ("The 55 U.S.C. chapter 85 forms are due.", {55.0}),
         # A count of sections, not a title.
         ("Any of 3 United States Code sections 1001 and 1010 applies.", {3.0}),
@@ -538,6 +539,8 @@ def test_the_year_of_a_listed_lower_case_act_leaves_recall(act):
         ("Duration: 26  United States Code section 3304.", {26.0}),
         ("The limit is 26\n\nUnited States Code section 3304.", {26.0}),
         ("Row 5 U.S.C.\n\nchapter 85 applies.", {5.0}),
+        ("Limit 26\nUnited States Code section 3304.", {26.0}),
+        ("Under the food stamp\n\nact of 2000 it applies.", {2000.0}),
         ("The fair labor standards act of\n\n1980 for one person.", {1980.0}),
         ("Under the food stamp act of\n\n2000 calories a day.", {2000.0}),
         # A bound number before the citation.
