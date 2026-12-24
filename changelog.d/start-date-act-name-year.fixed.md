@@ -1,0 +1,1 @@
+The year (up to 2019) in an Act's name no longer bars the snapshot start of a new candidate where the text only names the law: something paid, run or required under the Act, a term defined or described in one of its sections, or an action in accordance with one. A unit with a listed word that can date something keeps every Act year a stated date.

@@ -584,7 +584,7 @@ def _gate_first_functions() -> list[tuple[str, object]]:
 GATE_FIRST = _gate_first_functions()
 # The number of gate-first public functions today. A function that drops its
 # gate changes the count; a new gated function adds one (update it then).
-GATE_FIRST_COUNT = 66
+GATE_FIRST_COUNT = 70
 
 
 def test_a_public_function_that_calls_a_gate_calls_it_first():
