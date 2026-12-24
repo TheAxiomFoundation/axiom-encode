@@ -1,3 +1,7 @@
+## 0.2.2524
+
+- Automatic promotion signing: the trusted review status (reader, publisher, ledger) (#2543)
+
 ## 0.2.2523
 
 - Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
