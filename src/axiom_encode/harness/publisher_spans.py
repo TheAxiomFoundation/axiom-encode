@@ -292,8 +292,9 @@ def _next_roman(previous: tuple[int, str] | None, token: str) -> tuple[int, str]
 
 
 def _unmarked_insertion(text: str, part: MarkedPart) -> str:
-    """An inserted label, such as 2A after 2, alone on its line without a mark.
+    """An inserted label, such as 2A below 2, alone on its line without a mark.
 
+    Below a subsection every inserted label of its number counts, in any order.
     The next plain number, letter or numeral can't count here: the items of a
     formula are letters without a mark, and a table holds numbers.
     """
@@ -311,11 +312,8 @@ def _unmarked_insertion(text: str, part: MarkedPart) -> str:
 def _is_insertion_after(part: MarkedPart, token: str) -> bool:
     label = part.path[-1]
     if len(part.path) == 1:
-        return (
-            not token.isdigit()
-            and _MARKED_NUMBER.fullmatch(token) is not None
-            and _number_follows(label, token)
-        )
+        found, current = map(_MARKED_NUMBER.fullmatch, (token, label))
+        return found is not None and found[2] != "" and found[1] == current[1]
     if len(part.path) == 2:
         return (
             len(token) > 1

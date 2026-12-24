@@ -222,6 +222,11 @@ def test_a_share_needs_a_whole_word():
     for quote in ("Pay.\n2\nC", "Pay.\n2\nCarr"):
         assert asked(analyze(body, [rule(quote)], marks)) == ["2"]
     assert asked(analyze(body, [rule("Pay.\n2\nCarry")], marks)) == []
+    # Nor does a fragment count as an excerpt of its own. A short word does.
+    for quote in ("C", "eceip", "y a"):
+        missing = [] if quote == "y a" else ["2"]
+        assert asked(analyze(body, [rule("Pay.", quote)], marks)) == missing
+    assert asked(analyze(body, [rule("Pay.", "a")], marks)) == []
     assert asked(analyze(body, [rule("ay.\n2\nCarry a")], marks)) == ["1"]
 
 
@@ -238,11 +243,36 @@ def test_a_share_needs_a_whole_word():
         ("(2)(a)xyz", ["2"]),
         ("/2_x", ["2"]),
         ("(2)\u0101", ["2"]),
+        ("(2)(a_b)", ["2"]),
+        ("(2)/a", ["2"]),
+        ("(2)\u2013(3)", ["2"]),
+        ("(1);" + NZ + "(2)", []),
+        ("(1), \u00a7 8(2)", []),
+        ("(1), \u00a7 (other)8(2)", ["2"]),
+        ("(1), \u00a7 (o_r) 8(2)", ["2"]),
+        ("0(2)", ["2"]),
     ],
 )
-def test_a_citation_ends_after_its_part(suffix, missing):
+def test_a_citation_counts_whole_or_not_at_all(suffix, missing):
     rules = [rule(FIRST, source=NZ + suffix)]
     assert asked(analyze(LAW, rules, marks_of(LAW))) == missing
+
+
+@pytest.mark.parametrize(
+    "source, missing",
+    [
+        (f"({NZ}(2))", []),
+        (f"See ({NZ}(2)).", []),
+        (f"'{NZ}(2)'", []),
+        (f"{TARGET}/2", []),
+        (f"x/{NZ}(2)", ["2"]),
+        (f"x/{NZ}/2", ["2"]),
+        ("nz/statute/kites/section/(other)8(2)", ["2"]),
+        (f"(a){NZ}(2)", ["2"]),
+    ],
+)
+def test_nothing_stands_before_a_citation(source, missing):
+    assert asked(analyze(LAW, [rule(FIRST, source=source)], marks_of(LAW))) == missing
 
 
 def test_an_excerpt_of_another_unit_covers_nothing():
@@ -260,6 +290,11 @@ def test_the_finding_on_a_parent_quotes_its_own_words():
     assert issue.found == "only descendants covered"
     (issue, _) = found(analyze(body, [rule("Stop.")], marks), STRUCTURE)
     assert "Exact parent" not in issue
+    # Each parent is told of its own paragraphs only.
+    two = body.replace("Stop.", "Stop if—\na\nit rains.")
+    issues = found(analyze(two, [rule("it flies.")], marks_of(two)), STRUCTURE)
+    assert [i.subject.branch for i in issues] == ["1", "2", "2/a"]
+    assert ["Exact parent" in i for i in issues] == [True, False, False]
 
 
 def test_an_excerpt_over_two_subsections_counts_for_the_deepest_holders():
@@ -317,14 +352,21 @@ def test_deferrals():
     marks = marks_of(FILING)
     precise = analyze(FILING, [rule(FIRST)], marks, [deferral(PRECISE)])
     assert asked(precise) == []
-    # Main refuses every deferral of a part that it doesn't read, and #2904 lets
-    # no finding but the false sentences go. So this one stays.
-    assert len(found(precise, IMPRECISE)) == 1
-    assert "Until it is precise" not in found(precise, IMPRECISE)[0]
+    # Main finds this deferral imprecise, since the text alone has no part (2).
+    assert found(precise, IMPRECISE) == []
+    before, _ = _before_and_after(FILING, [rule(FIRST)], marks, [deferral(PRECISE)])
+    assert len(found(before, IMPRECISE)) == 1
     vague = analyze(FILING, [rule(FIRST)], marks, [deferral("Later.")])
     (issue,) = found(vague, IMPRECISE)
     assert "1 source branch that it would cover is neither encoded" in issue
     assert issue.split("\n")[0].endswith("dependency: `2`.")
+    # Two entries for one part are judged each by itself.
+    both = [deferral("Later."), deferral(PRECISE), deferral("Soon.")]
+    entries = found(analyze(FILING, [rule(FIRST)], marks, both), IMPRECISE)
+    assert [i.subject.field for i in entries] == [
+        "module.deferred_outputs[0].reason",
+        "module.deferred_outputs[2].reason",
+    ]
     # The deferral of a part covers what is below it and nothing beside it.
     body = FILING + "a\nand sign it.\n3\nStop.\n"
     analysis = analyze(body, [rule(FIRST)], marks_of(body), [deferral(PRECISE)])
@@ -333,6 +375,43 @@ def test_deferrals():
         FILING, [rule(FIRST)], marks, [deferral(PRECISE.replace("(2)", "(1)"), "1")]
     )
     assert asked(elsewhere) == ["2"]
+
+
+def test_deferrals_of_what_the_outline_does_not_have_read_as_on_main():
+    marks = marks_of(FILING)
+    for path in ("3", "2/a", "2a"):
+        entry = [deferral(PRECISE.replace("(2)", f"({path})"), path)]
+        before, after = _before_and_after(FILING, [rule(FIRST)], marks, entry)
+        assert found(after, IMPRECISE) == found(before, IMPRECISE) != []
+        assert asked(after) == ["2"]
+    root = [{"output": f"{TARGET}#receipt", "reason": PRECISE}]
+    before, after = _before_and_after(FILING, [rule(FIRST)], marks, root)
+    kinds = "complete-source-unit:deferral/"
+    assert [i for i in before.issues if i.check.startswith(kinds)] == [
+        i for i in after.issues if i.check.startswith(kinds)
+    ]
+    # Without an outline nothing changes.
+    broken = FILING + "2\nStop.\n"
+    for marks in (None, marks_of(broken)):
+        before, after = _before_and_after(
+            broken, [rule(FIRST)], marks, [deferral(PRECISE)]
+        )
+        assert found(after, IMPRECISE) == found(before, IMPRECISE) != []
+
+
+def test_deferrals_of_a_paragraph_and_an_inserted_subsection():
+    body = (
+        "1\nThe levy is due.\n2\nIf the kite is red,—\na\n"
+        "the pilot must file a federal return copy.\n"
+        "2A\nThe pilot must file a federal return copy.\n"
+    )
+    entries = [
+        deferral(PRECISE.replace("(2)", "(2)(a)"), "2/a"),
+        deferral(PRECISE.replace("(2)", "(2A)"), "2A"),
+    ]
+    rules = [rule("The levy is due.", "If the kite is red")]
+    analysis = analyze(body, rules, marks_of(body), entries)
+    assert asked(analysis) == [] and found(analysis, IMPRECISE) == []
 
 
 def test_a_wrapper_or_a_repealed_part_has_no_words_to_ask_for():
@@ -366,6 +445,12 @@ def test_a_marked_heading_is_no_law(heading):
     at = law.index(heading)
     marks = marks_of(law, extra=[[at, at + len(heading), "heading"]])
     assert asked(analyze(law, [rule("Pay.", "File.")], marks)) == ["2"]
+    # A parent with nothing but a heading of its own says nothing either.
+    parent = f"1\n{heading}\na\nPay.\nb\nFile.\n2\nStop.\n"
+    marks = marks_of(parent, extra=[[2, 2 + len(heading), "heading"]])
+    quotes = [rule("Pay.", "File.", "Stop.")]
+    assert asked(analyze(parent, quotes, marks)) == []
+    assert asked(analyze(parent, quotes, marks_of(parent))) == ["1"]
     # Nor does the heading cover the part above it.
     note = body.replace("[Repealed]", "Fly.").replace(heading, "Note: fines.")
     at = note.index("Note")
@@ -539,12 +624,21 @@ def test_an_unmarked_inserted_label_refuses_the_whole_row():
         ("1 a i ia ib ii 2", "ib"),
         ("1 2 2B 2BA 2C 3", "2C"),
         ("1 a ab aba ac b 2", "ac"),
+        ("1 2 2B 2D 3", "2D"),
         ("1 a i ia iaa ib ii 2", "ib"),
     ):
         row = "".join(f"{name}\nThe kite flies.\n" for name in labels.split())
         at = labels.split().index(unmarked)
         assert refusal(row, skip=(at,)).startswith(f"`{unmarked}` below label")
     assert paths(body.replace("2A\n", ""))[-1] == "2B"
+    # In any order, and a second time.
+    for labels, at in (("1 2 2B 2A 3", 3), ("1 2 2A 2A 3", 3), ("1 2 2A 2C 2B 3", 3)):
+        row = "".join(f"{name}\nThe kite flies.\n" for name in labels.split())
+        assert refusal(row, skip=(at,)).endswith("has no mark")
+    # A plain number of its own is a table's.
+    assert paths("1\nPay.\n1\n2\nGo.\n2\n", skip=(1, 3)) == ["1", "2"]
+    # The inserted label of another number is none of this one's.
+    assert paths("1\nPay.\n5A\n2\nGo.\n1A\n12A\n", skip=(1, 3, 4)) == ["1", "2"]
     # The same line elsewhere is no such label.
     assert paths("2A\n" + body.replace("2A\n", ""), skip=(0,))[-1] == "2B"
 
@@ -614,6 +708,14 @@ def test_a_false_sentence_stays_where_nothing_else_asks_for_subsection_2():
     broken = body + "2\nStop.\n"
     assert asked(analyze(broken, rules, marks_of(broken))) == ["satz-80"]
     assert asked(analyze(body, rules, marks_of(body))) == ["2"]
+
+
+def test_a_sentence_by_name_stays():
+    body = "1\nSatz 1: Pay.\nSatz 2: Carry a receipt.\n2\nFile under section 80KW.\n"
+    rules = [rule("Pay.", source=f"{NZ}(2)")]
+    before, after = _before_and_after(body, rules, marks_of(body))
+    assert sentences(before) == ["satz-2", "satz-80"]
+    assert sentences(after) == ["satz-2"]
 
 
 @pytest.mark.parametrize(
@@ -702,6 +804,7 @@ LINES = (
     "A pilot aged 18 or over may fly for more than 28 days.",
     "Unless section 12B applies, the levy is rounded up to the nearest dollar.",
     "[Repealed]",
+    *["The pilot must file a federal return copy."] * 3,
     "kite means a thing that flies.",
     "7",
 )
@@ -742,8 +845,10 @@ def made_up_case(seed):
         for index in range(pick.randint(0, 2))
     ]
     deferred = [
-        deferral(pick.choice((PRECISE, "Later.")), pick.choice(("1", "2", "2/a")))
-        for _ in range(pick.choice((0, 0, 1)))
+        deferral(
+            pick.choice((PRECISE, "Later.")), pick.choice(("1", "2", "2", "2", "2/a"))
+        )
+        for _ in range(pick.choice((0, 1)))
     ]
     return body, rules, marks_of(body, skip=skip), deferred
 
@@ -751,11 +856,14 @@ def made_up_case(seed):
 def finding_key(issue):
     """A finding, whether or not it also names parts that wait behind it."""
 
+    if getattr(issue, "check", None) == IMPRECISE:
+        # The outline can change what the message advises.
+        return issue.check, issue.subject.field, issue.subject.branch, issue.found
     text = re.sub(r" Until it is precise, .*?: `[^\n]*`\.(?=\n|$)", "", str(issue))
     return getattr(issue, "check", None), text
 
 
-def test_no_finding_goes_but_false_sentences():
+def test_only_false_sentences_and_refusals_of_precise_deferrals_go():
     seen = Counter()
     for seed in range(400):
         body, rules, marks, deferred = made_up_case(seed)
@@ -767,17 +875,22 @@ def test_no_finding_goes_but_false_sentences():
             if finding_key(issue) in kept:
                 continue
             seen["gone"] += 1
-            assert outline.parts and issue.check == STRUCTURE
-            assert "satz-" in issue.subject.branch
+            assert outline.parts
+            if issue.check == IMPRECISE:
+                seen["deferred"] += 1
+                assert issue.found == PRECISE and issue.subject.branch == "2"
+                assert "2" not in asked(after)
+                continue
+            assert issue.check == STRUCTURE and "satz-" in issue.subject.branch
         new = {finding_key(i) for i in after.issues} - {
             finding_key(i) for i in before.issues
         }
         seen["new"] += len(new)
         seen["outlines"] += bool(outline.parts)
         if not outline.parts:
-            assert {check for check, _ in new} <= {UNREAD}
+            assert {key[0] for key in new} <= {UNREAD}
     assert seen["before"] > 1500 and seen["outlines"] > 60
-    assert seen["gone"] > 20 and seen["new"] > 100
+    assert seen["gone"] > 20 and seen["new"] > 100 and seen["deferred"] > 0
 
 
 # --- time --------------------------------------------------------------------

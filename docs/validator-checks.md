@@ -865,7 +865,8 @@ New Zealand rows print a subsection's number alone on its line. The text alone
 doesn't prove that such a number is a label, but the publisher's marks do. With
 them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
 one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
-`harness/publisher_spans.py` reads the parts. Only this check uses them.
+`harness/publisher_spans.py` reads the parts. Only this check and the one on a
+deferral's reason use them.
 
 **What counts as an outline.** A marked number, with capitals after it for an
 inserted one, is a subsection. Marked small letters below it are its paragraphs,
@@ -880,8 +881,9 @@ The whole row gives no parts if one label
 - lies outside the row's text,
 - fits two levels, such as i after paragraph h,
 - is anything else, such as a capital letter, or
-- has an inserted label below it, such as 2A below 2, that stands alone on its line
-  without a mark.
+- has an inserted label below it that stands alone on its line without a mark: any
+  one of its number below a subsection (2A or 2D below 2), the next one below a
+  paragraph or subparagraph.
 
 A row with fewer than two numbered labels has no parts either: one number can be
 the row's own. If a row has two or more and gives no parts, the advisory check
@@ -895,30 +897,36 @@ brackets it counts for neither. Lines without a stop at the end of a subsection 
 no share of it, since they can be the headings of the next one. A part that only
 says "[Repealed]" or "[Revoked]" isn't asked for, with or without the heading of the
 next part or a note such as "Compare: ..." below it. That heading is one line that
-doesn't read like law, or whatever the publisher marks as a heading. A citation
-that runs on after the part, such as "8(2)xyz", covers nothing.
+doesn't read like law, or whatever the publisher marks as a heading. A parent
+that prints only its label and a marked heading isn't asked for either.
+
+An excerpt has to hold a whole word of the part. A citation counts whole or not at
+all: "8(2)xyz", "8(2)/a", "x/.../8(2)" and the range "8(2)–(3)" cover nothing.
 
 A marked label without any text below it is still asked for, since the row may have
 lost that text. Only a citation covers it.
 
 **What still goes unseen.** As with brackets, a short quote that the row prints in
-two parts counts for the shorter one (if the quote holds a label, for none), and a quote of a heading alone counts for the
-part above it. If the publisher leaves out the mark of a plain number, letter or
+two parts counts for the shorter one (if the quote holds a label, for none), and a
+quote of a heading alone counts for the part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it.
 
-**A deferral still gets a finding.** `complete-source-unit:deferral/reason-imprecise`
-reads the text without the marks. It finds no subsection (2) there and refuses
-every deferral of one, a precise one too. So a file has to encode or cite each
-subsection: neither silence nor a deferral passes.
+**Deferrals.** `complete-source-unit:deferral/reason-imprecise` reads the words of an
+outlined part too. So a deferral of (2) passes if its reason is precise, as in a row
+with brackets, and a vague one keeps its finding. A deferral of a part that the
+outline doesn't have is read as before, and so is every deferral in a row without an
+outline. Every other check still reads the text alone: a formula or a condition in a
+deferred subsection keeps its demands.
 
 **German sentences.** The reader of the text takes "section 80KW" for a German
 sentence 80. With an outline, the check doesn't ask for such a sentence if it
-starts at or after the first label, where the parts cover the same words, or in a
-heading right above the first label. In a repealed part that isn't asked for, only
+starts with a number at or after the first label, where the parts cover the same
+words, or in a heading right above the first label. In a repealed part that isn't asked for, only
 such a heading counts too. That heading has to name another section, as in
 "Relationship with section 80KW of the Tax Administration Act 1994", with no stop,
 colon, semicolon or dash and no such word as "must", "is" or "applies". Any other
-sentence in these two places keeps its demand.
+sentence in these two places keeps its demand, and so does every one that the text
+itself calls "Satz".
 
 ## Publisher marks in New Zealand formula and condition clauses
 
