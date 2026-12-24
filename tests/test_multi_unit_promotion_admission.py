@@ -864,6 +864,7 @@ def test_the_admission_sends_no_credential_by_default():
     assert set(inspect.signature(admission.revalidate_admission).parameters) == {
         "expected",
         "fetch",
+        "harness_gate",  # a module, not a credential
     }
     source = Path(admission.__file__).read_text()
     header_lines = [

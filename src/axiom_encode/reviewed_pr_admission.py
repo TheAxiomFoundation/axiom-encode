@@ -33,7 +33,7 @@ import http.client
 import io
 import json
 import math
-import os
+import pathlib
 import random
 import re
 import sys
@@ -1529,14 +1529,13 @@ def _require_harness_gate(gate: object) -> None:
     """
     if gate is None:
         raise AdmissionError("the automatic promotion gate was not supplied")
-    own = os.path.dirname(os.path.realpath(__file__))
+    own = pathlib.Path(__file__).resolve().with_name("auto_promotion_admission.py")
     path = getattr(gate, "__file__", None)
     if (
         type(gate) is not types.ModuleType
         or sys.modules.get(getattr(gate, "__name__", None)) is not gate
         or type(path) is not str
-        or os.path.dirname(os.path.realpath(path)) != own
-        or os.path.basename(os.path.realpath(path)) != "auto_promotion_admission.py"
+        or pathlib.Path(path).resolve() != own
     ):
         raise AdmissionError(
             "the automatic promotion gate is not the one of this encoder"

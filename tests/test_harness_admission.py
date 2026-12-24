@@ -1607,6 +1607,8 @@ def test_the_gate_side_refuses_as_a_value_not_as_an_error(opened, api) -> None:
         "encoder_head_versioned": CONTEXT.encoder_head_versioned,
         "signing_encoder_version": CONTEXT.signing_encoder_version,
         "prior_dispatches": CONTEXT.prior_dispatches,
+        "corpus_pin_pull_requests": CONTEXT.corpus_pin_pull_requests,
+        "signed_pull_requests": CONTEXT.signed_pull_requests,
     }
     status, reasons = harness_gate.decide(api.__getitem__, **facts)
     assert type(status) is str and status and reasons == ()
