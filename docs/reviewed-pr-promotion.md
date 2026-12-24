@@ -894,11 +894,14 @@ The four named reviewers (RuleSpec, formula, parameter, integration) belong to
 `reviewers` field is a list, so a record with more reviewers is a later schema
 version, not a different shape.
 
-The encode run and `review-record create` can use different models for this
-reviewer: each uses the Claude CLI by default (the Codex CLI when Claude is not
-installed), and the Codex CLI when `AXIOM_ENCODE_REVIEWER_CLI=codex` is set for
-it, so read `backend` and `model` in the record and do not take the encode's
-verdict as the record's.
+The encode run and `review-record create` choose the model of this reviewer in
+the same way, but each from its own environment, so the two can differ. The
+default is the Claude CLI; the Codex CLI is used when Claude is not installed or
+when `AXIOM_ENCODE_REVIEWER_CLI=codex` is set. With the Codex CLI,
+`AXIOM_ENCODE_REVIEWER_CODEX_MODEL` names the model. The local encode runner
+sets both variables for the encode only. So read `reviewers[].backend` and
+`reviewers[].model` in the record, and do not take the encode's verdict as the
+record's.
 
 ### The record
 
