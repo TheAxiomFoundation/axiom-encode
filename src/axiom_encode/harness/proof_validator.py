@@ -769,9 +769,15 @@ def _proof_requirement_issues(module: Any) -> list[str]:
             f"mapping with `required: true` or `required: false`, not "
             f"{_written_value(proof_validation)}."
         ]
-    if "required" not in proof_validation or isinstance(
-        proof_validation["required"], bool
-    ):
+    if not proof_validation:
+        return []
+    if "required" not in proof_validation:
+        # Such as `require: true`, or `{required:true}`, which YAML reads as one key.
+        return [
+            "Proof requirement malformed: `module.proof_validation` has no "
+            "`required` key. Write `required: true` or `required: false`."
+        ]
+    if isinstance(proof_validation["required"], bool):
         return []
     return [
         "Proof requirement malformed: `module.proof_validation.required` must be "
@@ -783,7 +789,12 @@ def _proof_requirement_issues(module: Any) -> list[str]:
 
 def _written_value(value: Any) -> str:
     kind = "null" if value is None else type(value).__name__
-    if value is None or isinstance(value, (dict, list)):
+    # Python refuses to print a very large integer.
+    if (
+        value is None
+        or isinstance(value, (dict, list))
+        or (isinstance(value, int) and value.bit_length() > 64)
+    ):
         return kind
     return f"{kind} {str(value)[:40]!r}"
 

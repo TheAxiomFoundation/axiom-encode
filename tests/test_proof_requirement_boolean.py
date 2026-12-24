@@ -58,6 +58,7 @@ WRITTEN_WRONG = [
     "[true]",
     "{value: true}",
     "2026-01-01",
+    pytest.param("0x" + "f" * 4000, id="huge"),
 ]
 
 
@@ -109,6 +110,15 @@ def test_a_requirement_block_that_is_no_mapping_is_an_error(value):
     result = validate_rulespec_proofs(document(f"  proof_validation: {value}"))
     assert not result.passed
     assert "`module.proof_validation` must be a mapping" in result.issues[0]
+
+
+@pytest.mark.parametrize(
+    "value", ["{required:true}", "{require: true}", "{Required: true}"]
+)
+def test_a_requirement_block_with_a_mistyped_key_is_an_error(value):
+    result = validate_rulespec_proofs(document(f"  proof_validation: {value}"))
+    assert not result.passed
+    assert "has no `required` key" in result.issues[0]
 
 
 @pytest.mark.parametrize("as_json", [False, True])
