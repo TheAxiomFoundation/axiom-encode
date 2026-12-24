@@ -535,8 +535,16 @@ def probe(**extra) -> kit.Probe:
         gh_login=None,
         runtime_attestation=attested(),
         is_ancestor=lambda older, newer: True,
+        on_main_line=lambda commit: True,
     )
     values.update(extra)
+    if "declared_version" not in values:
+        # The build commit declares the attested version unless a test says not.
+        values["declared_version"] = (
+            lambda commit, found=values["runtime_attestation"]: (found or {}).get(
+                "version"
+            )
+        )
     return kit.Probe(**values)
 
 
@@ -717,8 +725,10 @@ def _commit_version(repo: Path, version: str, message: str) -> str:
 def floor_history(tmp_path: Path) -> dict[str, Path | str]:
     """Main with a fix that lands between a bump's base and the bump's merge.
 
-    On main's first-parent line: base, fix, merge, later. The merge's second
-    parent is bump, the bump's own commit on base: the floor version, no fix.
+    On main's first-parent line: base, fix, merge, later, fix2, merge2. The
+    merge's second parent is bump, the bump's own commit on base: the floor
+    version, no fix. The same again above the floor: bump2 (0.2.2532) on
+    later, merged as merge2 after fix2.
     """
 
     repo = tmp_path / "axiom-encode"
@@ -745,26 +755,61 @@ def floor_history(tmp_path: Path) -> dict[str, Path | str]:
     _repo_git(repo, "add", "-A")
     _repo_git(repo, "commit", "-q", "-m", "A later change")
     later = _repo_git(repo, "rev-parse", "HEAD")
-    return {"repo": repo, "base": base, "bump": bump, "merge": merge, "later": later}
+    _repo_git(repo, "checkout", "-q", "-b", "automation/encoder-version-0.2.2532")
+    bump2 = _commit_version(repo, "0.2.2532", "Bump encoder version to 0.2.2532")
+    _repo_git(repo, "checkout", "-q", "main")
+    (repo / "fix2.py").write_text("FIXED = 2\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "Another validator fix")
+    fix2 = _repo_git(repo, "rev-parse", "HEAD")
+    _repo_git(
+        repo,
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "Merge pull request #4 from TheAxiomFoundation/automation/encoder-version-0.2.2532",
+        "automation/encoder-version-0.2.2532",
+    )
+    merge2 = _repo_git(repo, "rev-parse", "HEAD")
+    return {
+        "repo": repo,
+        "base": base,
+        "bump": bump,
+        "merge": merge,
+        "later": later,
+        "bump2": bump2,
+        "fix2": fix2,
+        "merge2": merge2,
+    }
 
 
 def _floor_preflight(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     history: dict[str, Path | str],
-    **attestation,
+    *,
+    commit: str,
+    version: str = "0.2.2531",
+    floor: str = "0.2.2531",
 ) -> tuple[list[str], dict]:
-    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2531")
+    """Preflight of a runtime of ``version`` built from ``commit``, with the
+    floor at the merge of the 0.2.2531 bump and main at 0.2.2532; ancestry,
+    main's first-parent line and declared versions come from the git repo."""
+
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", floor)
     monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR_COMMIT", history["merge"])
     repo = history["repo"]
-    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.2531"))
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
     return kit.preflight(
         cfg,
         probe(
-            checkout_version="0.2.2531",
-            signing_version="0.2.2531",
-            runtime_attestation=attested("0.2.2531", **attestation),
+            checkout_version="0.2.2532",
+            signing_version="0.2.2532",
+            runtime_attestation=attested(version, commit=commit),
             is_ancestor=lambda older, newer: kit.commit_is_ancestor(repo, older, newer),
+            on_main_line=lambda built: kit.on_first_parent_line(repo, built, "main"),
+            declared_version=lambda built: kit.declared_version_at(repo, built),
         ),
     )
 
@@ -781,22 +826,84 @@ def test_preflight_refuses_a_runtime_built_from_the_bump_commit(
     assert report["runtime_version"] == "0.2.2531"
     assert len(problems) == 1, problems
     [problem] = problems
-    assert "does not contain the contributor runtime floor commit" in problem
-    assert floor_history["merge"][:12] in problem
+    assert "is not on origin/main's first-parent line" in problem
     assert "merge commit of main's version bump" in problem
     assert report["runtime_attested_commit"] == floor_history["bump"]
     assert report["runtime_floor_commit"] == floor_history["merge"]
 
 
-@pytest.mark.parametrize("built_from", ["merge", "later"])
-def test_preflight_accepts_a_runtime_built_from_the_merge_or_a_descendant(
+def test_preflight_refuses_a_later_bumps_own_commit_above_the_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # The known-bad runtime above the floor: bump2 declares 0.2.2532 and
+    # contains the floor commit, but lacks fix2, which landed before its merge.
+    assert kit.commit_is_ancestor(
+        floor_history["repo"], floor_history["merge"], floor_history["bump2"]
+    )
+    problems, report = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history["bump2"],
+        version="0.2.2532",
+    )
+    assert len(problems) == 1, problems
+    assert "is not on origin/main's first-parent line" in problems[0]
+    assert report["runtime_attested_commit"] == floor_history["bump2"]
+
+
+def test_preflight_refuses_a_main_commit_that_declares_another_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # fix2 is on main's first-parent line and contains the floor commit, but
+    # its __init__.py declares 0.2.2531, not the attested 0.2.2532.
+    problems, _ = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history["fix2"],
+        version="0.2.2532",
+    )
+    [problem] = problems
+    assert "src/axiom_encode/__init__.py declares '0.2.2531', not 0.2.2532" in problem
+
+
+def test_preflight_refuses_a_main_commit_without_the_floor_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # base is on main's line and declares 0.2.2530, but the floor commit (the
+    # 0.2.2531 merge) is not in it. A floor version below the floor commit's
+    # version is artificial; it isolates the ancestry check.
+    problems, _ = _floor_preflight(
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history["base"],
+        version="0.2.2530",
+        floor="0.2.2530",
+    )
+    [problem] = problems
+    assert "does not contain the contributor runtime floor commit" in problem
+    assert floor_history["merge"][:12] in problem
+
+
+@pytest.mark.parametrize(
+    ("built_from", "version"),
+    [("merge", "0.2.2531"), ("later", "0.2.2531"), ("merge2", "0.2.2532")],
+)
+def test_preflight_accepts_a_runtime_built_from_a_merge_or_a_main_descendant(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     floor_history: dict,
     built_from: str,
+    version: str,
 ) -> None:
     problems, report = _floor_preflight(
-        tmp_path, monkeypatch, floor_history, commit=floor_history[built_from]
+        tmp_path,
+        monkeypatch,
+        floor_history,
+        commit=floor_history[built_from],
+        version=version,
     )
     assert problems == []
     assert report["runtime_attested_commit"] == floor_history[built_from]
@@ -807,6 +914,21 @@ def test_preflight_refuses_a_build_commit_the_checkout_does_not_know(
 ) -> None:
     problems, _ = _floor_preflight(
         tmp_path, monkeypatch, floor_history, commit="c" * 40
+    )
+    [problem] = problems
+    assert "is not on origin/main's first-parent line" in problem
+
+
+def test_preflight_refuses_when_main_or_the_floor_commit_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(on_main_line=lambda commit: None)
+    )
+    [problem] = problems
+    assert "first-parent line cannot be read" in problem
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(is_ancestor=lambda older, newer: None)
     )
     [problem] = problems
     assert "does not know after a fetch of origin main" in problem
@@ -929,6 +1051,9 @@ def test_the_floor_commit_is_the_merge_of_the_floor_bump() -> None:
     first_parent = _repo_git(kit.REPO_ROOT, "rev-list", "--first-parent", "HEAD")
     assert FLOOR_COMMIT in first_parent.split()
     assert kit.commit_is_ancestor(kit.REPO_ROOT, FLOOR_COMMIT, bump) is False
+    assert kit.on_first_parent_line(kit.REPO_ROOT, bump, "HEAD") is False
+    assert kit.on_first_parent_line(kit.REPO_ROOT, FLOOR_COMMIT, "HEAD") is True
+    assert kit.declared_version_at(kit.REPO_ROOT, FLOOR_COMMIT) == FLOOR
     assert kit.commit_is_ancestor(kit.REPO_ROOT, FLOOR_COMMIT, "HEAD") is True
 
 

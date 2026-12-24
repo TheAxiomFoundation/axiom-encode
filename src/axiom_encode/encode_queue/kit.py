@@ -10,7 +10,8 @@ Per batch it
 
 1. checks the preconditions (:func:`preflight`): the installed runtime is
    from ``CONTRIBUTOR_RUNTIME_FLOOR`` up to the signing version, its
-   attestation names a build commit that contains
+   attestation names a build commit on origin/main's first-parent line that
+   declares the runtime's version and contains
    ``CONTRIBUTOR_RUNTIME_FLOOR_COMMIT``, and this
    checkout is the signing version; no API key, provider, R2 or Supabase variable is
    set; the Codex subscription login file exists (it is never read); no other
@@ -109,8 +110,9 @@ CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
 # counted-from commit). The bump's own commit declares the same version but
 # lacks the pull requests that landed between its base and its merge, so the
 # version alone does not identify a good runtime. Preflight reads the
-# runtime's attestation and refuses a build commit that does not contain this
-# one. Raise it together with the floor, to the merge that
+# runtime's attestation and refuses a build commit that is not on origin/main's
+# first-parent line, that does not declare the runtime's version, or that does
+# not contain this one. Raise it together with the floor, to the merge that
 # scripts/contributor_runtime_floor.py names.
 CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
 # Where the provisioner (scripts/provision_verification_supervisor.py) writes
@@ -391,6 +393,12 @@ class Probe:
     # Whether the first commit is an ancestor of (or equal to) the second in
     # this checkout, after the fetch of origin main; None: a commit is unknown.
     is_ancestor: Callable[[str, str], bool | None] = lambda older, newer: None
+    # Whether a commit is on origin/main's first-parent line after the fetch:
+    # a bump's merge or another main commit, never a bump's own commit (a
+    # second parent). None: the line cannot be read.
+    on_main_line: Callable[[str], bool | None] = lambda commit: None
+    # The version that a commit's own src/axiom_encode/__init__.py declares.
+    declared_version: Callable[[str], str | None] = lambda commit: None
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -428,6 +436,10 @@ class Probe:
             is_ancestor=lambda older, newer: commit_is_ancestor(
                 REPO_ROOT, older, newer
             ),
+            on_main_line=lambda commit: on_first_parent_line(
+                REPO_ROOT, commit, "origin/main"
+            ),
+            declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
         )
 
 
@@ -486,11 +498,24 @@ def _git_out(repo: Path, *argv: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _signing_version(repo: Path) -> str | None:
-    _git_out(repo, "fetch", "--quiet", "origin", "main")
-    text = _git_out(repo, "show", "origin/main:src/axiom_encode/__init__.py") or ""
+def on_first_parent_line(repo: Path, commit: str, ref: str) -> bool | None:
+    """Whether ``commit`` is on the first-parent line of ``ref`` in ``repo``."""
+
+    line = _git_out(repo, "rev-list", "--first-parent", ref)
+    return None if line is None else commit in line.split()
+
+
+def declared_version_at(repo: Path, ref: str) -> str | None:
+    """The ``__version__`` of src/axiom_encode/__init__.py at ``ref``."""
+
+    text = _git_out(repo, "show", f"{ref}:src/axiom_encode/__init__.py") or ""
     match = re.search(r'__version__\s*=\s*"(\d+(?:\.\d+)+)"', text)
     return match.group(1) if match else None
+
+
+def _signing_version(repo: Path) -> str | None:
+    _git_out(repo, "fetch", "--quiet", "origin", "main")
+    return declared_version_at(repo, "origin/main")
 
 
 def _rulespec_state(repo: Path) -> dict[str, Any]:
@@ -635,10 +660,13 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
 def _build_commit_problems(
     runtime: str, probe: Probe, report: dict[str, Any]
 ) -> list[str]:
-    """Whether the runtime was built from a commit that holds the floor commit.
+    """Whether the runtime was built from a main commit of its version that
+    holds the floor commit.
 
     The folder version alone does not tell: a version bump's own commit
-    declares the version but lacks what landed before its merge.
+    declares the version but lacks what landed before its merge. That commit
+    is the merge's second parent, so it is never on main's first-parent line;
+    this holds for a version above the floor too.
     """
 
     attestation = probe.runtime_attestation or {
@@ -660,6 +688,25 @@ def _build_commit_problems(
         return [
             f"runtime attestation {path} names build commit {attested!r}, not a "
             f"40-hex commit; {RUNTIME_FIX}"
+        ]
+    on_main = probe.on_main_line(attested)
+    if on_main is None:
+        return [
+            "origin/main's first-parent line cannot be read in this axiom-encode "
+            f"checkout to check the build commit {attested[:12]}: fetch origin main"
+        ]
+    if not on_main:
+        return [
+            f"installed runtime {runtime} was built from {attested[:12]}, which "
+            "is not on origin/main's first-parent line (a version bump's own "
+            f"commit, or a commit outside main); {RUNTIME_FIX}"
+        ]
+    declared = probe.declared_version(attested)
+    if declared != runtime:
+        return [
+            f"installed runtime {runtime} was built from {attested[:12]}, whose "
+            f"src/axiom_encode/__init__.py declares {declared!r}, not {runtime}; "
+            f"{RUNTIME_FIX}"
         ]
     floor_commit = CONTRIBUTOR_RUNTIME_FLOOR_COMMIT
     holds = probe.is_ancestor(floor_commit, attested)
