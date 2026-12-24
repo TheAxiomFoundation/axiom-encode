@@ -1,11 +1,13 @@
 """Required imports must be visible before generation starts."""
 
 import json
+from unittest.mock import patch
 
 import pytest
 
 from axiom_encode.harness import context_budget as cb
 from axiom_encode.harness import evals
+from tests import test_evals
 from tests.test_evals import _canonical_rulespec_content_root
 
 
@@ -40,10 +42,9 @@ def context(tmp_path):
             output_root=tmp_path / "out",
             source_text="A made-up example.",
             axiom_rules_path=root,
-            mode="repo-augmented",
             target_relative_output=folder.relative_to(root) / "1.yaml",
             extra_context_paths=list(optional),
-            **kwargs,
+            **{"mode": "repo-augmented", **kwargs},
         )
 
     return module, prepare
@@ -236,3 +237,73 @@ def test_abridged_target_supplied_as_the_baseline_is_not_listed_again(context):
     )
     assert f"- inspect `{item.workspace_path}`" not in prompt
     assert "`us:statutes/99/1#toy_total` (kind=derived" not in prompt
+
+
+def test_required_import_needs_context(context):
+    module, prepare = context
+    with pytest.raises(ValueError, match="need repo-augmented context"):
+        prepare(required_import_paths=[module(2)], mode="cold")
+
+
+def test_failure_names_the_review_findings_that_took_the_space(context, tmp_path):
+    module, prepare = context
+    findings = tmp_path / "findings.md"
+    findings.write_text("f" * 250000)
+    with pytest.raises(ValueError, match=r"review-findings/\S+ \(250000 chars\)"):
+        prepare(required_import_paths=[module(2)], review_findings_paths=[findings])
+
+
+def test_manifest_flags_fixed_files_over_the_budget_after_required_imports(tmp_path):
+    items = []
+    for name in ("required", "fixed"):
+        path = tmp_path / f"context/{name}.yaml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("rules: []\n#" + "x" * 60000)
+        items.append(
+            evals.EvalContextFile(
+                source_path=str(path),
+                workspace_path=f"context/{name}.yaml",
+                import_path=f"us:statutes/99/{name}",
+                kind="implementation_precedent",
+            )
+        )
+    visible, _, record = evals._enforce_eval_context_budget(
+        workspace_root=tmp_path,
+        withheld_root=tmp_path / "withheld",
+        context_files=items,
+        context_priorities=[
+            (cb.ContextPriority.REQUIRED_IMPORT, None),
+            (cb.ContextPriority.FIXED, None),
+        ],
+        citation="us/statute/99/1",
+        source_text="A made-up example.",
+        required_input_chars=150000,
+    )
+    assert visible == items
+    assert record["fixed_over_budget"] is True
+
+
+class _Stop(Exception):
+    pass
+
+
+def test_model_eval_hands_the_required_imports_to_the_workspace(tmp_path):
+    release, unit = test_evals._write_test_source_unit(
+        tmp_path, "A made-up example.", citation_path="us/statute/99/1"
+    )
+    required = tmp_path / "2.yaml"
+    with (
+        patch.object(evals, "resolve_corpus_source_unit", return_value=unit),
+        patch.object(evals, "prepare_eval_workspace", side_effect=_Stop) as prepare,
+        pytest.raises(_Stop),
+    ):
+        evals.run_model_eval(
+            citations=["us/statute/99/1"],
+            runner_specs=["codex:model-a"],
+            output_root=tmp_path / "out",
+            policy_path=_canonical_rulespec_content_root(tmp_path, "us"),
+            runtime_axiom_rules_path=tmp_path / "engine",
+            corpus_release=release,
+            required_import_paths=(required,),
+        )
+    assert prepare.call_args.kwargs["required_import_paths"] == (required,)
