@@ -35999,7 +35999,6 @@ _OWNER_KINDS = (
 )
 _OWNER_KIND_BY_TOOL = {
     APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL: _OWNER_LEGACY_MIGRATION,
-    APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL: _OWNER_LEGACY_MIGRATION,
     APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL: _OWNER_REVIEWED_PROMOTION,
     APPLIED_ENCODING_REVIEWED_REPAIR_TOOL: _OWNER_REVIEWED_REPAIR,
 }
@@ -36009,7 +36008,8 @@ def _applied_manifest_owner_kind(payload: dict, *, depth: int = 0) -> str | None
     """The owner kind of a verified manifest, or None for a non-generator owner.
 
     A path migration, a legacy replacement and a retired-source-metadata
-    migration have the kind of the manifest that they carry.
+    migration have the kind of the manifest that they carry. So does a retained
+    legacy successor; it is a legacy migration if that manifest has no kind.
     """
 
     if depth >= 32:
@@ -36022,6 +36022,14 @@ def _applied_manifest_owner_kind(payload: dict, *, depth: int = 0) -> str | None
         # it; the protected-content gate reads it through
         # ``_pin_refresh_owner_satisfies_provenance``.
         return None
+    if tool == APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
+        retained = payload.get("retained_successor_manifest")
+        kind = (
+            _applied_manifest_owner_kind(retained, depth=depth + 1)
+            if isinstance(retained, dict)
+            else None
+        )
+        return kind or _OWNER_LEGACY_MIGRATION
     if isinstance(tool, str) and tool in _OWNER_KIND_BY_TOOL:
         return _OWNER_KIND_BY_TOOL[tool]
     if _normalized_manifest_backend(payload) in APPLIED_ENCODING_GENERATED_BACKENDS:

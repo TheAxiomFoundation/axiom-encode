@@ -43,6 +43,8 @@ def nested(payload, depth):
         (REPAIR, "reviewed_repair"),
         (DEPENDENT, "legacy_migration"),
         (SUCCESSOR, "legacy_migration"),
+        ({**SUCCESSOR, "retained_successor_manifest": MODEL}, "model_run"),
+        ({**SUCCESSOR, "retained_successor_manifest": MANUAL}, "legacy_migration"),
         (moved(MODEL), "model_run"),
         (moved(REPAIR), "reviewed_repair"),
         (
