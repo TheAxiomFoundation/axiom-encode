@@ -26,6 +26,7 @@ from tests.environment_assertions import hides_environment
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 VERSION = "0.2.2435"
 FLOOR = kit.CONTRIBUTOR_RUNTIME_FLOOR
+FLOOR_COMMIT = kit.CONTRIBUTOR_RUNTIME_FLOOR_COMMIT
 
 
 @pytest.fixture(autouse=True)
@@ -494,6 +495,21 @@ def make_cfg(tmp_path: Path, **extra) -> kit.KitConfig:
     return kit.KitConfig(**values)
 
 
+# A build commit that the default probe's ancestry check accepts.
+BUILT_FROM = "b" * 40
+
+
+def attested(version: str = VERSION, commit: str | None = BUILT_FROM) -> dict:
+    """What read_runtime_attestation returns for a runtime of ``version``."""
+
+    return {
+        "path": f"/opt/axiom-verification-{version}/python/runtime-attestation.json",
+        "version": version,
+        "commit": commit,
+        "error": None,
+    }
+
+
 def probe(**extra) -> kit.Probe:
     values = dict(
         environ={"HOME": "/h", "PATH": "/usr/bin"},
@@ -517,6 +533,8 @@ def probe(**extra) -> kit.Probe:
             "origin_url": "https://github.com/TheAxiomFoundation/rulespec-us.git",
         },
         gh_login=None,
+        runtime_attestation=attested(),
+        is_ancestor=lambda older, newer: True,
     )
     values.update(extra)
     return kit.Probe(**values)
@@ -608,8 +626,12 @@ def test_preflight_accepts_a_runtime_between_the_floor_and_main(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2440")
-    main = probe(checkout_version="0.2.2450", signing_version="0.2.2450")
     for version in ("0.2.2440", "0.2.2445", "0.2.2450"):
+        main = probe(
+            checkout_version="0.2.2450",
+            signing_version="0.2.2450",
+            runtime_attestation=attested(version),
+        )
         cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
         problems, report = kit.preflight(cfg, main)
         assert problems == [], (version, problems)
@@ -645,7 +667,12 @@ def test_the_floor_compares_versions_as_numbers(
     monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.9999")
     cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.10000"))
     problems, _ = kit.preflight(
-        cfg, probe(checkout_version="0.2.10000", signing_version="0.2.10000")
+        cfg,
+        probe(
+            checkout_version="0.2.10000",
+            signing_version="0.2.10000",
+            runtime_attestation=attested("0.2.10000"),
+        ),
     )
     assert problems == []
 
@@ -656,6 +683,253 @@ def test_the_declared_floor_is_a_released_version_of_main() -> None:
     floor = kit.version_tuple(FLOOR)
     assert kit.version_tuple(kit.MINIMUM_RUNTIME_VERSION) <= floor
     assert floor <= kit.version_tuple(__version__)
+
+
+def _repo_git(repo: Path, *argv: str) -> str:
+    return subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *argv,
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit_version(repo: Path, version: str, message: str) -> str:
+    init = repo / "src" / "axiom_encode" / "__init__.py"
+    init.parent.mkdir(parents=True, exist_ok=True)
+    init.write_text(f'__version__ = "{version}"\n')
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", message)
+    return _repo_git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def floor_history(tmp_path: Path) -> dict[str, Path | str]:
+    """Main with a fix that lands between a bump's base and the bump's merge.
+
+    On main's first-parent line: base, fix, merge, later. The merge's second
+    parent is bump, the bump's own commit on base: the floor version, no fix.
+    """
+
+    repo = tmp_path / "axiom-encode"
+    repo.mkdir()
+    _repo_git(repo, "init", "-q", "-b", "main")
+    base = _commit_version(repo, "0.2.2530", "Bump encoder version to 0.2.2530")
+    _repo_git(repo, "checkout", "-q", "-b", "automation/encoder-version-0.2.2531")
+    bump = _commit_version(repo, "0.2.2531", "Bump encoder version to 0.2.2531")
+    _repo_git(repo, "checkout", "-q", "main")
+    (repo / "fix.py").write_text("FIXED = True\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "A validator fix")
+    _repo_git(
+        repo,
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "Merge pull request #2 from TheAxiomFoundation/automation/encoder-version-0.2.2531",
+        "automation/encoder-version-0.2.2531",
+    )
+    merge = _repo_git(repo, "rev-parse", "HEAD")
+    (repo / "later.py").write_text("LATER = True\n")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "-q", "-m", "A later change")
+    later = _repo_git(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "base": base, "bump": bump, "merge": merge, "later": later}
+
+
+def _floor_preflight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    history: dict[str, Path | str],
+    **attestation,
+) -> tuple[list[str], dict]:
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2531")
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR_COMMIT", history["merge"])
+    repo = history["repo"]
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.2531"))
+    return kit.preflight(
+        cfg,
+        probe(
+            checkout_version="0.2.2531",
+            signing_version="0.2.2531",
+            runtime_attestation=attested("0.2.2531", **attestation),
+            is_ancestor=lambda older, newer: kit.commit_is_ancestor(repo, older, newer),
+        ),
+    )
+
+
+def test_preflight_refuses_a_runtime_built_from_the_bump_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    # The known-bad runtime: the bump's own commit declares the floor version
+    # but lacks the fix that landed before the bump's merge (0.2.2531 built
+    # from 98b2aac instead of its merge 1cbafb9).
+    problems, report = _floor_preflight(
+        tmp_path, monkeypatch, floor_history, commit=floor_history["bump"]
+    )
+    assert report["runtime_version"] == "0.2.2531"
+    assert len(problems) == 1, problems
+    [problem] = problems
+    assert "does not contain the contributor runtime floor commit" in problem
+    assert floor_history["merge"][:12] in problem
+    assert "merge commit of main's version bump" in problem
+    assert report["runtime_attested_commit"] == floor_history["bump"]
+    assert report["runtime_floor_commit"] == floor_history["merge"]
+
+
+@pytest.mark.parametrize("built_from", ["merge", "later"])
+def test_preflight_accepts_a_runtime_built_from_the_merge_or_a_descendant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    floor_history: dict,
+    built_from: str,
+) -> None:
+    problems, report = _floor_preflight(
+        tmp_path, monkeypatch, floor_history, commit=floor_history[built_from]
+    )
+    assert problems == []
+    assert report["runtime_attested_commit"] == floor_history[built_from]
+
+
+def test_preflight_refuses_a_build_commit_the_checkout_does_not_know(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor_history: dict
+) -> None:
+    problems, _ = _floor_preflight(
+        tmp_path, monkeypatch, floor_history, commit="c" * 40
+    )
+    [problem] = problems
+    assert "does not know after a fetch of origin main" in problem
+
+
+@pytest.mark.parametrize(
+    "commit", [None, "", "abc123", "B" * 40, "b" * 39, "b" * 41, "-" + "b" * 39]
+)
+def test_preflight_refuses_a_malformed_build_commit(
+    tmp_path: Path, commit: str | None
+) -> None:
+    calls: list[tuple[str, str]] = []
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path),
+        probe(
+            runtime_attestation=attested(commit=commit),
+            is_ancestor=lambda older, newer: calls.append((older, newer)) or True,
+        ),
+    )
+    [problem] = problems
+    assert "not a 40-hex commit" in problem
+    assert calls == []  # a malformed commit never reaches git
+
+
+def test_preflight_refuses_an_attestation_of_another_version(tmp_path: Path) -> None:
+    problems, _ = kit.preflight(
+        make_cfg(tmp_path), probe(runtime_attestation=attested("0.2.2434"))
+    )
+    [problem] = problems
+    assert f"names version '0.2.2434', not the folder version {VERSION}" in problem
+
+
+def test_preflight_refuses_a_missing_or_unreadable_attestation(
+    tmp_path: Path,
+) -> None:
+    cfg = make_cfg(tmp_path)
+    missing = kit.read_runtime_attestation(cfg.runtime_prefix)
+    problems, report = kit.preflight(cfg, probe(runtime_attestation=missing))
+    assert any("runtime-attestation.json is missing" in p for p in problems)
+    assert report["runtime_attested_commit"] is None
+    problems, _ = kit.preflight(cfg, probe(runtime_attestation=None))
+    assert any("was not read" in p for p in problems)
+    path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
+    path.parent.mkdir(parents=True)
+    for text, message in (
+        ("{not json", "cannot be read"),
+        ("[]", "has no axiom_encode object"),
+        ('{"axiom_encode": "x"}', "has no axiom_encode object"),
+    ):
+        path.write_text(text)
+        attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+        problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
+        assert any(message in p for p in problems), (text, problems)
+
+
+def test_the_attestation_is_read_from_the_provisioners_layout(tmp_path: Path) -> None:
+    # The members that provision_verification_supervisor.py writes.
+    cfg = make_cfg(tmp_path)
+    path = cfg.runtime_prefix / "python" / "runtime-attestation.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "axiom-encode/trusted-runtime-attestation/v1",
+                "provisioned_at": "2026-12-24T00:00:00+00:00",
+                "axiom_encode": {
+                    "origin_repository": "github.com/TheAxiomFoundation/axiom-encode",
+                    "commit": BUILT_FROM,
+                    "version": VERSION,
+                    "package_tree_sha256": "0" * 64,
+                },
+            }
+        )
+    )
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["version"] == VERSION
+    assert attestation["commit"] == BUILT_FROM
+    assert attestation["error"] is None
+    problems, report = kit.preflight(cfg, probe(runtime_attestation=attestation))
+    assert problems == []
+    assert report["runtime_attested_commit"] == BUILT_FROM
+    provisioner = (
+        kit.REPO_ROOT / "scripts" / "provision_verification_supervisor.py"
+    ).read_text()
+    assert '_RUNTIME_ATTESTATION_FILENAME = "runtime-attestation.json"' in provisioner
+    assert 'runtime = destination / "python"' in provisioner
+    assert '"commit": encoder_commit,' in provisioner
+    assert '"version": declared_version,' in provisioner
+
+
+def _checkout_has(commit: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "-C", str(kit.REPO_ROOT), "cat-file", "-e", f"{commit}^{{commit}}"],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def test_the_floor_commit_is_the_merge_of_the_floor_bump() -> None:
+    assert kit.COMMIT_RX.fullmatch(FLOOR_COMMIT)
+    shallow = _repo_git(kit.REPO_ROOT, "rev-parse", "--is-shallow-repository")
+    if shallow == "true" or not _checkout_has(FLOOR_COMMIT):
+        pytest.skip("the floor commit or its parents are not in this checkout")
+
+    def at(ref: str) -> str:
+        return _repo_git(kit.REPO_ROOT, "show", f"{ref}:src/axiom_encode/__init__.py")
+
+    assert f'__version__ = "{FLOOR}"' in at(FLOOR_COMMIT)
+    parents = _repo_git(kit.REPO_ROOT, "rev-list", "--parents", "-n", "1", FLOOR_COMMIT)
+    _, first, bump = parents.split()
+    subject = _repo_git(kit.REPO_ROOT, "log", "-1", "--format=%s", FLOOR_COMMIT)
+    assert subject.startswith("Merge pull request #")
+    assert f"/automation/encoder-version-{FLOOR}-" in subject
+    # The bump App's merge: the bump declares the floor, main before it did not.
+    assert f'__version__ = "{FLOOR}"' in at(bump)
+    assert f'__version__ = "{FLOOR}"' not in at(first)
+    # On main's first-parent line, and the bump's own commit lacks it.
+    first_parent = _repo_git(kit.REPO_ROOT, "rev-list", "--first-parent", "HEAD")
+    assert FLOOR_COMMIT in first_parent.split()
+    assert kit.commit_is_ancestor(kit.REPO_ROOT, FLOOR_COMMIT, bump) is False
+    assert kit.commit_is_ancestor(kit.REPO_ROOT, FLOOR_COMMIT, "HEAD") is True
 
 
 def test_a_claim_records_the_runtime_version_not_the_checkout(
