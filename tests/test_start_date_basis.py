@@ -1197,6 +1197,100 @@ def test_an_unreadable_effective_date_takes_the_basis_from_a_revision_date(
     assert other.preferred_metadata_start == date(2025, 3, 1)
 
 
+# A manual page printed "last revised 02/17/2026 effective 03/01/2026" in its
+# last block. The corpus row of another block recorded the revision as its
+# ``expression_date``, so the check accepted a start 12 days too early.
+PAGE_REVISED = date(2026, 2, 17)
+PAGE_EFFECTIVE = date(2026, 3, 1)
+
+
+def _page_evidence(metadata, *, expression_date=PAGE_REVISED):
+    return evidence(
+        expression_date=expression_date,
+        stated_metadata=metadata_start_dates(metadata, source_as_of=SNAPSHOT),
+    )
+
+
+def test_an_expression_date_is_no_basis_beside_an_effective_date_field():
+    # Without the field the revision date stays a basis.
+    before = _page_evidence({})
+    assert _basis(PAGE_REVISED, before) == "metadata"
+    assert before.preferred_metadata_start == PAGE_REVISED
+
+    ev = _page_evidence({"manual_effective_date": "2026-03-01"})
+    assert _basis(PAGE_REVISED, ev) is None
+    assert _basis(PAGE_EFFECTIVE, ev) == "metadata"
+    assert ev.metadata_dates == frozenset({PAGE_EFFECTIVE})
+    assert ev.preferred_metadata_start == PAGE_EFFECTIVE
+    assert ev.overridden_expression_dates == frozenset({PAGE_REVISED})
+    assert sde.metadata_date_fields(ev) == {PAGE_EFFECTIVE: ["manual_effective_date"]}
+    assert found(module("2026-02-17"), ev) == [(WITHOUT, "2026-02-17")]
+    assert found(module("2026-03-01"), ev) == []
+    (issue,) = date_silent_start_issues(
+        module("2026-02-17"), SILENT, corpus_citation_path=MANUAL, evidence=ev
+    )
+    assert "the corpus `expression_date`, which is no basis" in str(issue)
+    assert "2026-02-17" not in issue.expected
+
+
+def test_a_page_effective_date_bars_the_snapshot_and_a_later_start():
+    for expression_date in (PAGE_REVISED, SNAPSHOT):
+        ev = _page_evidence(
+            {"manual_effective_date": "2026-03-01"}, expression_date=expression_date
+        )
+        floor = sde.evidence_floor(SNAPSHOT)
+        assert _basis(SNAPSHOT, ev) is None
+        assert _basis(floor, ev) is None
+        assert found(module(floor.isoformat()), ev) == [
+            (SNAPSHOT_CHECK, floor.isoformat())
+        ]
+        # A later start needs a date that the block itself prints.
+        later = "2026-05-01"
+        assert found(module(later), ev) == [(WITHOUT, later)]
+        printed = SILENT + " Effective May 1, 2026, the amount is higher."
+        assert found(module(later), ev, text=printed) == []
+
+
+def test_an_expression_date_that_repeats_the_effective_date_stays_a_basis():
+    ev = _page_evidence(
+        {"manual_effective_date": "2026-03-01"}, expression_date=PAGE_EFFECTIVE
+    )
+    assert _basis(PAGE_EFFECTIVE, ev) == "metadata"
+    assert ev.overridden_expression_dates == frozenset()
+    assert sde.metadata_date_fields(ev) == {
+        PAGE_EFFECTIVE: ["manual_effective_date", "expression_date"]
+    }
+
+
+def test_only_an_effective_date_field_takes_the_basis_from_an_expression_date():
+    # A field that states no readable date bars it: the ambiguity is strict.
+    unreadable = _page_evidence({"manual_effective_date": "March 1, 2026"})
+    assert _basis(PAGE_REVISED, unreadable) is None
+    assert unreadable.preferred_metadata_start is None
+    assert unreadable.overridden_expression_dates == frozenset({PAGE_REVISED})
+    # A free-text note can print any date, and a revision date is no
+    # effective date: neither takes the basis away.
+    for metadata in (
+        {"effective_date_note": "Page said last revised 02/17/2026."},
+        {"manual_revision_date": "2026-02-17"},
+    ):
+        assert _basis(PAGE_REVISED, _page_evidence(metadata)) == "metadata"
+
+
+def test_a_component_expression_date_is_no_basis_beside_an_effective_date_field():
+    component = (sde.COMPONENT_EXPRESSION_DATE_FIELD, PAGE_REVISED)
+    alone = evidence(stated_metadata=MetadataStartDates((component,)))
+    assert _basis(PAGE_REVISED, alone) == "metadata"
+    beside = evidence(
+        stated_metadata=MetadataStartDates(
+            (("manual_effective_date", PAGE_EFFECTIVE), component)
+        )
+    )
+    assert _basis(PAGE_REVISED, beside) is None
+    assert _basis(PAGE_EFFECTIVE, beside) == "metadata"
+    assert beside.overridden_expression_dates == frozenset({PAGE_REVISED})
+
+
 def test_a_current_through_date_is_no_basis_beside_an_effective_date():
     metadata = {"effective_date": "2020-07-04", "compiled_through_date": "2026-06-30"}
     ev = evidence(stated_metadata=metadata_start_dates(metadata))

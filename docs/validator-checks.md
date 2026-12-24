@@ -515,7 +515,12 @@ versions), in this order (`start_basis`):
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
   strict `YYYY-MM-DD` value), or it is the corpus `expression_date` and that
-  differs from `source_as_of`. A `CURRENCY_DATE_FIELDS` date is no basis
+  differs from `source_as_of`. The `expression_date` of the unit or of a
+  component row is no basis while an `EFFECTIVE_DATE_FIELDS` field states a
+  date, readable or not, unless that field states the same date: the
+  `expression_date` can be the date a page was last revised, and the
+  effective date says from when the text applies. A note alone does not take
+  the basis away. A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or
   a note in `EFFECTIVE_DATE_NOTE_FIELDS` prints one: the effective date
   dates the text (`start-without-basis` names this case).
