@@ -19,6 +19,7 @@ import functools
 import hashlib
 import heapq
 import itertools
+import keyword
 import math
 import re
 import textwrap
@@ -39138,16 +39139,15 @@ def _formula_execution_matches_source_branch(
             operation_text,
         ):
             return False
-    source_topology = _explicit_source_arithmetic_topology(
-        _without_manual_typography_operators(
+    if not _formula_has_printed_arithmetic_shape(
+        operative_leaf,
+        binding_environment,
+        printed_text=_without_manual_typography_operators(
             authoritative_numeric_recall_text(
                 _without_proven_running_header_line(operation_text)
             )
-        )
-    )
-    if source_topology is not None and source_topology != _formula_arithmetic_topology(
-        operative_leaf,
-        environment=binding_environment,
+        ),
+        source_text=source_text or operation_text,
     ):
         return False
     artifact_operations = _formula_ast_operation_kinds(
@@ -39464,8 +39464,20 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
     result is a nested tuple of immutable scalars that callers only compare.
     """
 
+    largest = _largest_source_arithmetic_expression(text)
+    if largest is None:
+        return None
+    return _formula_arithmetic_topology(largest[3], environment={})
+
+
+@functools.lru_cache(maxsize=4096)
+def _largest_source_arithmetic_expression(
+    text: str,
+) -> tuple[int, int, int, str] | None:
+    """The operation count, start, end and normalized text of that expression."""
+
     tokens = tuple(_SYMBOLIC_ARITHMETIC_TOKEN.finditer(text))
-    candidates: list[tuple[int, int, str]] = []
+    candidates: list[tuple[int, int, int, str]] = []
     for start_index, start_token in enumerate(tokens):
         for end_token in tokens[start_index:]:
             expression_text = _normalized_source_arithmetic_expression(
@@ -39482,17 +39494,17 @@ def _explicit_source_arithmetic_topology(text: str) -> Any | None:
                     candidates.append(
                         (
                             operation_count,
-                            end_token.end() - start_token.start(),
+                            start_token.start(),
+                            end_token.end(),
                             expression_text,
                         )
                     )
     if not candidates:
         return None
-    _operation_count, _length, expression_text = max(
+    return max(
         candidates,
-        key=lambda candidate: (candidate[0], candidate[1]),
+        key=lambda candidate: (candidate[0], candidate[2] - candidate[1]),
     )
-    return _formula_arithmetic_topology(expression_text, environment={})
 
 
 # The mapping is constant, but ``str.maketrans`` was rebuilding it on every
@@ -39550,6 +39562,290 @@ def _is_supported_arithmetic_expression(expression: ast.expr) -> bool:
         )
         for node in ast.walk(expression)
     )
+
+
+# The reader of a printed formula whose names have several words, or that
+# divides with "÷". It takes one line (more lines only inside brackets).
+_PRINTED_FORMULA_TOKEN = re.compile(
+    r"""
+    (?P<break>\n | (?<!\s)[.,;:](?=\s|$) | [—="“”\x00\#])
+    | (?P<space>\s+)
+    | (?P<number>\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\w%‰¢]|[.,]\d)
+    | (?P<sign>\b(?:plus|minus|mal)\b|(?<!\S)[-–](?!\S)|[+*/×÷·•∗∙−])
+    | (?P<bracket>[()])
+    | (?P<word>[A-Za-zÀ-ÖØ-öø-ɏ]+\d*(?:['’][A-Za-z]+)?)(?![\w'’])
+    | (?P<unread>.)
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# Words that end a name. One that states a relation can stand between a
+# sentence and a number or bracket of the formula; the others can't.
+_BEFORE_PRINTED_FORMULA = frozenset(
+    "is are be equals equal to as follows formula using".split()
+)
+_AFTER_PRINTED_FORMULA = frozenset("is are where if when".split())
+_NOT_IN_PRINTED_NAME = (
+    _BEFORE_PRINTED_FORMULA
+    | _AFTER_PRINTED_FORMULA
+    | frozenset(
+        "the of in by for on at with and or that which was were then than times "
+        "less over per cent percent half twice double triple square squared "
+        "cubed root power dozen hundred thousand million billion x "
+        "not no nor but plus minus until unless from".split()
+    )
+)
+_PRINTED_NAME_WORDS = 4
+
+
+def _printed_operand_name(words: Sequence[str]) -> str | None:
+    """Join the words of one printed name ("weekly periods")."""
+
+    text = " ".join(words)
+    lowered = [word.casefold() for word in words]
+    if lowered[:2] == ["number", "of"]:
+        lowered = lowered[2:]
+    if (
+        not 0 < len(lowered) <= _PRINTED_NAME_WORDS
+        or not _NOT_IN_PRINTED_NAME.isdisjoint(lowered)
+        or _UNREAD_OPERATION.search(text)
+        or _formula_operation_kinds(text)
+    ):
+        return None
+    name = re.sub(r"['’]", "", text.replace(" ", "_"))
+    return name if name.isidentifier() and not keyword.iskeyword(name) else None
+
+
+@functools.lru_cache(maxsize=4096)
+def _whole_printed_formula(text: str) -> str | None:
+    """The one formula that a text prints, as an expression with joined names.
+
+    ``None`` when the text prints a sign, or states an operation in words,
+    outside that formula, and when any part of it can't be read for certain.
+    A step that goes unseen here could be left out of a rule.
+    """
+
+    runs: list[list[re.Match[str]]] = [[]]
+    depth = 0
+    for token in _PRINTED_FORMULA_TOKEN.finditer(text):
+        kind = token.lastgroup
+        if kind == "break" and not (token[0] == "\n" and depth > 0):
+            runs.append([])
+            depth = 0
+        elif kind not in {"break", "space"}:
+            runs[-1].append(token)
+            depth += {"(": 1, ")": -1}.get(token[0], 0)
+    formulas = [run for run in runs if any(t.lastgroup == "sign" for t in run)]
+    if len(formulas) != 1:
+        return None
+    tokens = formulas[0]
+    # The label of a paragraph at the start of its line.
+    if (
+        len(tokens) > 3
+        and [token[0] for token in tokens[:3:2]] == ["(", ")"]
+        and re.fullmatch(r"\d+|[a-z]{1,4}", tokens[1][0])
+        and tokens[3].lastgroup != "sign"
+    ):
+        tokens = tokens[3:]
+    if any(token.lastgroup == "unread" for token in tokens):
+        return None
+
+    # Drop the words of the sentence before and after the formula.
+    marks = [index for index, token in enumerate(tokens) if token.lastgroup != "word"]
+    first, last = marks[0], marks[-1]
+    start, end = 0, len(tokens)
+    if tokens[first].lastgroup == "sign":
+        for index in range(first):
+            if tokens[index][0].casefold() in _NOT_IN_PRINTED_NAME:
+                start = index + 1
+        before = [token[0].casefold() for token in tokens[:start]]
+        if before[-1:] == ["the"]:
+            before.pop()
+        if before and before[-1] not in _BEFORE_PRINTED_FORMULA:
+            return None
+    elif first:
+        if (
+            tokens[first - 1][0].casefold() not in _BEFORE_PRINTED_FORMULA
+            or tokens[first - 1].end() == tokens[first].start()
+        ):
+            return None
+        start = first
+    if tokens[last].lastgroup == "sign":
+        for index in range(len(tokens) - 1, last, -1):
+            if tokens[index][0].casefold() in _NOT_IN_PRINTED_NAME:
+                end = index
+        if (
+            end < len(tokens)
+            and tokens[end][0].casefold() not in _AFTER_PRINTED_FORMULA
+        ):
+            return None
+    elif last + 1 < len(tokens):
+        if tokens[last + 1][0].casefold() not in _AFTER_PRINTED_FORMULA:
+            return None
+        end = last + 1
+    tokens = tokens[start:end]
+    if not tokens:
+        return None
+
+    outside = text[: tokens[0].start()] + " " + text[tokens[-1].end() :]
+    if (
+        "÷" in outside
+        or _UNREAD_OPERATION.search(outside)
+        or _formula_operation_kinds(outside)
+    ):
+        return None
+
+    parts: list[str] = []
+    spellings: dict[str, str] = {}
+    signs = 0
+    for is_word, group in itertools.groupby(
+        tokens, key=lambda token: token.lastgroup == "word"
+    ):
+        if is_word:
+            name = _printed_operand_name([token[0] for token in group])
+            # "A" and "a" can be two names; a formula with both isn't read.
+            if name is None or spellings.setdefault(name.casefold(), name) != name:
+                return None
+            parts.append(name)
+            continue
+        for token in group:
+            signs += token.lastgroup == "sign"
+            part = token[0].lstrip("$")
+            if token.lastgroup == "number":
+                part = part.replace(",", "")
+            elif token.lastgroup == "sign":
+                part = _normalized_source_arithmetic_expression(part)
+                part = part.replace("÷", "/")
+            parts.append(part)
+    # A word of the sentence that reached the first or last name would hide that
+    # the formula prints the same name twice.
+    if any(
+        parts[0].casefold().endswith(f"_{name}")
+        or parts[-1].casefold().startswith(f"{name}_")
+        for name in spellings
+    ):
+        return None
+    expression_text = " ".join(parts)
+    with contextlib.suppress(SyntaxError):
+        expression = ast.parse(expression_text, mode="eval").body
+        if (
+            signs >= 2
+            and _is_supported_arithmetic_expression(expression)
+            and signs
+            == sum(isinstance(node, ast.BinOp) for node in ast.walk(expression))
+        ):
+            # What the older reader takes from elsewhere keeps its demand.
+            largest = _largest_source_arithmetic_expression(text)
+            if largest is None or (
+                largest[0] < signs
+                and tokens[0].start() <= largest[1]
+                and largest[2] <= tokens[-1].end()
+            ):
+                return expression_text
+    return None
+
+
+def _stated_printed_values(expression: ast.expr, source_text: str) -> dict[str, float]:
+    """The printed names whose one value the source gives ("amount B is $780").
+
+    The statement must open its clause and end with the number. A name that the
+    source describes in a second way as well has no value here.
+    """
+
+    values: dict[str, float] = {}
+    for name in {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}:
+        words = r"\s+".join(map(re.escape, name.split("_")))
+        statements = re.findall(
+            rf"(?<!\w){words}\s+(?:is|are|was|means|equals|will\s+be|=)(?!\w)"
+            r"(?:\s*\$?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+            r"[^\S\n]*(?:[.;](?!\S)|\s*\Z|\n\s*(?:\n|\([a-z0-9]{1,4}\)\s)))?",
+            source_text,
+            flags=re.IGNORECASE if len(name) > 1 else 0,
+        )
+        opened = re.findall(
+            rf"(?:^|[;:—]|\bwhere\b)\s*(?:\([a-z0-9]{{1,4}}\)\s*)*{words}\s+"
+            r"(?:is|means|equals|=)\s*\$?\d",
+            source_text,
+            flags=re.IGNORECASE | re.MULTILINE if len(name) > 1 else re.MULTILINE,
+        )
+        if (
+            statements
+            and len(opened) == len(statements)
+            and len({number.replace(",", "") for number in statements}) == 1
+            and statements[0]
+        ):
+            values[name] = float(statements[0].replace(",", ""))
+    return values
+
+
+def _pinned_topology_names(topology: Any, names: set[str]) -> Any:
+    """Keep the names that the source and the rule share, so none can be swapped."""
+
+    if not isinstance(topology, tuple):
+        return topology
+    if topology[0] == "variable":
+        name = str(topology[1]).casefold()
+        return ("name", name) if name in names else topology
+    if topology[0] == "binop":
+        operands = tuple(_pinned_topology_names(item, names) for item in topology[2])
+        if topology[1] in {"Add", "Mult"}:
+            operands = tuple(
+                sorted(
+                    operands,
+                    key=lambda item: repr(_topology_without_variable_names(item)),
+                )
+            )
+        return "binop", topology[1], operands
+    return tuple(_pinned_topology_names(item, names) for item in topology)
+
+
+def _formula_has_printed_arithmetic_shape(
+    formula: str,
+    environment: dict[str, Any],
+    *,
+    printed_text: str,
+    source_text: str,
+) -> bool:
+    """Compare a formula with the arithmetic that the source prints.
+
+    A text whose formula only ``_whole_printed_formula`` reads whole must have
+    exactly that shape. In any other text the older reader's piece decides, even
+    when it is a fragment: the other checks compare the kinds of operation and
+    not the steps, so without a shape they would pass an extra "* 2".
+    """
+
+    printed = _whole_printed_formula(printed_text)
+    if printed is None:
+        topology = _explicit_source_arithmetic_topology(printed_text)
+        return topology is None or topology == _formula_arithmetic_topology(
+            formula, environment=environment
+        )
+    with contextlib.suppress(SyntaxError):
+        actual = _formula_arithmetic_topology_node(
+            _unwrap_formula_result_wrapper(
+                ast.parse(formula.strip(), mode="eval").body
+            ),
+            environment,
+        )
+        expression = ast.parse(printed, mode="eval").body
+        stated = _stated_printed_values(expression, source_text)
+        printed_names, used_names = (
+            {n.id.casefold() for n in ast.walk(tree) if isinstance(n, ast.Name)}
+            for tree in (expression, ast.parse(formula.strip(), mode="eval"))
+        )
+        shared = printed_names & used_names
+        # A stated value may be a named constant or an input of the rule.
+        return any(
+            _canonicalize_topology_variables(_pinned_topology_names(actual, shared))
+            == _canonicalize_topology_variables(
+                _pinned_topology_names(
+                    _formula_arithmetic_topology_node(expression, dict(constants)),
+                    shared,
+                )
+            )
+            for size in range(len(stated) + 1)
+            for constants in itertools.combinations(stated.items(), size)
+        )
+    return False
 
 
 def _formula_arithmetic_topology(
