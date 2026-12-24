@@ -1747,7 +1747,7 @@ def _held_line(held: dict[str, Any]) -> str:
 def _attempted_line(attempted: dict[str, Any]) -> str:
     named = "; ".join(
         f"{a['outcome']} at {a['encoder_version'] or 'an unknown version'} "
-        f"from {a['source']}"
+        f"from {model.attempt_sources_text(a)}"
         + (f" on {a['citation']}" if a.get("match") == model.ATTEMPT_MATCH_TREE else "")
         for a in attempted["attempts"]
     )

@@ -601,8 +601,15 @@ _GIT_PROTOCOLS = ("https", "ssh", "file", "git")
 _GIT_NEVER = ("ext", "fd")
 # A remote is a URL of an allowed transport, or the scp-like form of ssh
 # (``user@host:path``).
-_GIT_URL_RE = re.compile(r"(https|ssh|git|file)://[^\s]+")
-_GIT_SCP_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/~-][^\s]*")
+# The user and host never start with ``-``: ssh would read them as options.
+_GIT_URL_RE = re.compile(
+    r"(?:https|ssh|git)://(?:[A-Za-z0-9._~%][A-Za-z0-9._~%-]*@)?"
+    r"[A-Za-z0-9\[][^\s/@]*(?:/[^\s]*)?"
+    r"|file://[^\s]+"
+)
+_GIT_SCP_RE = re.compile(
+    r"[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._/~][^\s]*"
+)
 _GIT_KEEP_ENV = (
     "GIT_SSH",
     "GIT_SSH_COMMAND",

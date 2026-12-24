@@ -67,7 +67,7 @@ def attempts_by_hand(
                 "encoder_version": version,
                 "outcome": outcome,
                 "at": STAMP,
-                "source": "machine-1",
+                "sources": ["machine-1"],
             }
             for citation, outcome in entries
         ],

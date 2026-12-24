@@ -989,7 +989,7 @@ def validate_attempts(document: Any) -> dict[str, Any]:
                 "encoder_version": str,
                 "outcome": str,
                 "at": str,
-                "source": str,
+                "sources": list,
             },
         )
         check_citation(entry["citation"])
@@ -997,8 +997,14 @@ def validate_attempts(document: Any) -> dict[str, Any]:
         if entry["outcome"] not in ATTEMPT_OUTCOMES:
             raise QueueError(f"{item}.outcome is unknown")
         parse_time(entry["at"])
-        if entry["source"] not in document["sources"]:
-            raise QueueError(f"{item}.source is not a listed source")
+        named = entry["sources"]
+        if not named or named != sorted(set(named)):
+            raise QueueError(f"{item}.sources is not a sorted list of sources")
+        for label in named:
+            if label not in document["sources"]:
+                raise QueueError(
+                    f"{item}.sources names {label!r:.80}, not a listed source"
+                )
         key = (entry["citation"], entry["encoder_version"])
         if key in seen:
             raise QueueError(f"{item} repeats a citation and version")
@@ -1042,7 +1048,7 @@ class AttemptIndex:
         for ancestor in citation_ancestors(citation):
             tree += self._by.get(ancestor, [])  # the unit is below the attempt
         tree += self._below.get(citation, [])  # the unit is above the attempt
-        tree.sort(key=lambda e: (e["citation"], e["encoder_version"], e["source"]))
+        tree.sort(key=lambda e: (e["citation"], e["encoder_version"]))
         return found + [{**e, "match": ATTEMPT_MATCH_TREE} for e in tree]
 
     def blocking(
@@ -1080,8 +1086,15 @@ class AttemptIndex:
 
 
 def attempt_summary(entries: list[dict[str, Any]]) -> list[dict[str, str]]:
-    keys = ("citation", "encoder_version", "outcome", "at", "source", "match")
+    keys = ("citation", "encoder_version", "outcome", "at", "sources", "match")
     return [{key: entry[key] for key in keys if key in entry} for entry in entries]
+
+
+def attempt_sources_text(entry: dict[str, Any]) -> str:
+    """The sources of an attempt entry, short: the first and a count."""
+
+    named = entry["sources"]
+    return named[0] + (f" and {len(named) - 1} more" if len(named) > 1 else "")
 
 
 def attempt_by_tree(entries: list[dict[str, Any]]) -> bool:
@@ -1095,7 +1108,7 @@ def attempt_unblock(entries: list[dict[str, Any]]) -> str:
 
     named = "; ".join(
         f"attempted on machine 1 at {e['encoder_version'] or 'an unknown version'} "
-        f"({e['outcome']}, {e['source']}, {e['at']}"
+        f"({e['outcome']}, {attempt_sources_text(e)}, {e['at']}"
         + (
             f", on the overlapping unit {e['citation']}"
             if e.get("match") == ATTEMPT_MATCH_TREE

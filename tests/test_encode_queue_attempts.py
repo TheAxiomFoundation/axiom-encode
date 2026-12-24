@@ -60,9 +60,17 @@ def attempts_by_hand(store, entries: list[dict], *, sources=None) -> None:
         "published_by": "alice",
         "sources": {label: {"kind": "local-runner"} for label in labels},
         "checked": checked,
-        "attempts": entries,
+        "attempts": [stored(e) for e in entries],
     }
     store.commit(snapshot.revision, {"lists/attempts.json": document}, "hand")
+
+
+def stored(row: dict) -> dict:
+    """A publish row as the list stores it: ``sources`` for ``source``."""
+
+    entry = {k: v for k, v in row.items() if k != "source"}
+    entry["sources"] = [row["source"]]
+    return entry
 
 
 def entry(
@@ -149,7 +157,7 @@ def test_publishing_attempts_is_one_commit_and_idempotent(store, clock):
     after = store.snapshot().revision
     assert after != before
     assert store.snapshot().read("packages.json")["attempts"] == "required"
-    assert queue.attempt_list()["attempts"] == [entry(A)]
+    assert queue.attempt_list()["attempts"] == [stored(entry(A))]
     clock.advance(3600)
     again = publish(queue, [entry(A), entry(outside)], person="bob")
     assert again["changed"] is False
@@ -210,14 +218,14 @@ def test_rows_of_one_attempt_are_compacted_to_the_most_blocking(store):
     )
     document = queue.attempt_list()
     found = {
-        (e["citation"], e["encoder_version"]): (e["outcome"], e["at"], e["source"])
+        (e["citation"], e["encoder_version"]): (e["outcome"], e["at"], e["sources"])
         for e in document["attempts"]
     }
     assert found == {
-        (A, V1): ("unknown", late, "run-1"),
-        (B, V1): ("candidate", late, "run-1"),
-        (C, V1): ("refused", late, "run-1"),
-        (C, V2): ("refused", early, "run-1"),
+        (A, V1): ("unknown", late, ["run-1"]),
+        (B, V1): ("candidate", late, ["run-1", "run-2"]),
+        (C, V1): ("refused", late, ["run-1", "run-2"]),
+        (C, V2): ("refused", early, ["run-1"]),
     }
     # Each source records the pairs it named, also those another won.
     assert document["sources"]["run-2"]["named"] == 2
@@ -333,7 +341,9 @@ def test_bad_publish_input_is_refused(store):
     "mutate, message",
     [
         (lambda d: d["attempts"][0].update(outcome="clean"), "outcome is unknown"),
-        (lambda d: d["attempts"][0].update(source="other"), "not a listed source"),
+        (lambda d: d["attempts"][0].update(sources=["other"]), "not a listed source"),
+        (lambda d: d["attempts"][0].update(sources=[]), "not a sorted list"),
+        (lambda d: d["attempts"][0].update(sources=["b", "a"]), "not a sorted list"),
         (lambda d: d["attempts"].append(dict(d["attempts"][0])), "repeats a citation"),
         (lambda d: d["attempts"][0].update(encoder_version="-x"), "encoder version"),
         (lambda d: d["attempts"][0].update(path="/tmp/x"), "unknown fields"),
@@ -971,3 +981,87 @@ def test_the_git_reader_refuses_a_cache_it_did_not_make(tmp_path, clock):
     first = reader(made).snapshot().revision
     assert (made / GIT_CACHE_MARKER).is_file()
     assert reader(made).snapshot().revision == first
+
+
+# ------------------------------------------------------------- confirm review
+
+
+def test_a_publish_that_makes_an_attempt_less_blocking_is_refused(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    two = {"s2": {"kind": "local-runner"}}
+    publish(
+        queue, [entry(A, "candidate", source="s1"), entry(A, "refused", source="s2")]
+    )
+    [first] = queue.attempt_list()["attempts"]
+    assert (first["outcome"], first["sources"]) == ("candidate", ["s1", "s2"])
+    # s1 loses its candidate row: the entry would become refused.
+    with pytest.raises(QueueError, match="less blocking"):
+        publish(
+            queue, [entry(B, "refused", source="s1"), entry(A, "refused", source="s2")]
+        )
+    # Dropping s1 does not excuse it: s2 also names the entry.
+    with pytest.raises(QueueError, match="less blocking"):
+        publish(queue, [entry(A, "refused", source="s2")], drop_sources=["s1"])
+    assert queue.attempt_list()["attempts"] == [first]
+    result = publish(
+        queue, [entry(A, "refused", source="s2")], drop_sources=["s1"], sources=two,
+        allow_shrink=True,
+    )  # fmt: skip
+    assert result["changed"] is True
+    assert queue.attempt_list()["attempts"][0]["outcome"] == "refused"
+
+
+def test_a_dropped_source_does_not_hide_a_loss_by_another_source(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    publish(
+        queue,
+        [
+            entry(A, source="s1"),
+            entry(A, source="s2"),
+            entry(B, source="s1"),
+            entry(C, source="s2"),
+        ],
+    )
+    # s1 is dropped and s2 leaves out A: A is lost by s2, refused.
+    with pytest.raises(QueueError, match=rf"of 1 units still in the queue \({A}\)"):
+        publish(queue, [entry(C, source="s2")], drop_sources=["s1"])
+    # A unit that only the dropped source named goes with the drop (B).
+    result = publish(
+        queue, [entry(A, source="s2"), entry(C, source="s2")], drop_sources=["s1"]
+    )
+    kept = {e["citation"]: e["sources"] for e in queue.attempt_list()["attempts"]}
+    assert kept == {A: ["s2"], C: ["s2"]}
+    assert result["per_source"]["s1"] == {"before": 2, "after": 0}
+
+
+def test_the_export_refuses_a_store_dir_that_is_not_a_store(tmp_path, capsys):
+    typo = tmp_path / "no-such-store"
+    assert base.run_queue(["--store-dir", str(typo), "attempts", "export"]) == 1
+    assert "is not a queue store" in capsys.readouterr().err
+    assert not typo.exists()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert base.run_queue(["--store-dir", str(empty), "attempts", "export"]) == 1
+    assert "is not a queue store" in capsys.readouterr().err
+    assert list(empty.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "ssh://-oProxyCommand=touch%20x/repo.git",
+        "ssh://git@-oProxyCommand=x/repo.git",
+        "ssh://-l@example.invalid/repo.git",
+        "git@-oProxyCommand=x:repo.git",
+        "https://-x.example.invalid/repo.git",
+    ],
+)
+def test_the_git_reader_refuses_a_host_or_user_that_starts_with_a_dash(
+    tmp_path, remote
+):
+    from axiom_encode.encode_queue.store import GitFetchStore
+
+    with pytest.raises(QueueError, match="invalid git remote"):
+        GitFetchStore(remote, cache_dir=tmp_path / "cache")

@@ -754,7 +754,8 @@ def _attempts_text(document: dict[str, Any] | None) -> str:
     for entry in document["attempts"]:
         lines.append(
             f"  {entry['outcome']:<9} {entry['citation']}  "
-            f"{entry['encoder_version'] or '-'}  {entry['at']}  ({entry['source']})"
+            f"{entry['encoder_version'] or '-'}  {entry['at']}  "
+            f"({', '.join(entry['sources'])})"
         )
     return "\n".join(lines)
 
@@ -838,7 +839,14 @@ def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStor
         )
     if args.git_cache is not None:
         raise QueueError("--git-cache needs --git-remote")
-    return ReadOnlyStore(LocalFileStore(Path(args.store_dir)))
+    # A mistyped folder is refused before the store opens it: the local
+    # store makes its folder and lock file on the first read.
+    root = Path(args.store_dir)
+    if not (root / model.PACKAGES_DOC).is_file():
+        raise QueueError(
+            f"--store-dir {root} is not a queue store (no {model.PACKAGES_DOC})"
+        )
+    return ReadOnlyStore(LocalFileStore(root))
 
 
 def _export(args: argparse.Namespace) -> str | dict[str, Any]:

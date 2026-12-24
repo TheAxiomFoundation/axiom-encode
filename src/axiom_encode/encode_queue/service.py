@@ -335,33 +335,41 @@ def _merge_attempts(
 
     The outcome is the most blocking of all rows
     (:data:`model.ATTEMPT_BLOCKING_ORDER`: candidate, unknown, refused,
-    blocked), ``at`` is the latest time of all rows, and ``source`` is the
-    source of the latest row with that outcome (the later row on a tie). So
-    the list never grows with repeated runs of one unit, and a repeat never
-    makes a unit less blocked (fail closed).
+    blocked), ``at`` is the latest time of all rows, and ``sources`` lists
+    every source with a row of the pair (sorted), so a guard judges the
+    entry by all of them. So the list never grows with repeated runs of one
+    unit, and a repeat never makes a unit less blocked (fail closed).
 
     Also returns, per source, the (citation, version) pairs that it named:
     the guards compare these, because one source's row may win the entry
     of another's.
     """
 
-    rank = {o: i for i, o in enumerate(model.ATTEMPT_BLOCKING_ORDER)}
+    rank = _ATTEMPT_RANK
     merged: dict[tuple[str, str], dict] = {}
+    by: dict[tuple[str, str], set[str]] = {}
     named: dict[str, set[tuple[str, str]]] = {}
     for row in rows:
         key = (row["citation"], row["encoder_version"])
         named.setdefault(row["source"], set()).add(key)
+        by.setdefault(key, set()).add(row["source"])
         old = merged.get(key)
-        if old is None:
-            merged[key] = dict(row)
-            continue
-        latest = max(old["at"], row["at"])
-        better = rank[row["outcome"]] < rank[old["outcome"]]
-        same = row["outcome"] == old["outcome"] and row["at"] >= old["at"]
-        if better or same:
-            merged[key] = dict(row)
-        merged[key]["at"] = latest
+        if old is None or rank[row["outcome"]] < rank[old["outcome"]]:
+            outcome = row["outcome"]
+        else:
+            outcome = old["outcome"]
+        merged[key] = {
+            "citation": row["citation"],
+            "encoder_version": row["encoder_version"],
+            "outcome": outcome,
+            "at": row["at"] if old is None else max(old["at"], row["at"]),
+        }
+    for key, entry in merged.items():
+        entry["sources"] = sorted(by[key])
     return merged, named
+
+
+_ATTEMPT_RANK = {o: i for i, o in enumerate(model.ATTEMPT_BLOCKING_ORDER)}
 
 
 def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
@@ -1171,7 +1179,8 @@ class EncodeQueue:
             # written without it).
             before: dict[str, int] = {}
             for entry in (previous or {}).get("attempts", []):
-                before[entry["source"]] = before.get(entry["source"], 0) + 1
+                for label in entry["sources"]:
+                    before[label] = before.get(label, 0) + 1
             for label, source in ((previous or {}).get("sources") or {}).items():
                 if "named" in source:
                     before[label] = source["named"]
@@ -1220,22 +1229,33 @@ class EncodeQueue:
                 label: {"before": before.get(label, 0), "after": after.get(label, 0)}
                 for label in sorted(set(before) | set(after))
             }
-            new_keys = {(e["citation"], e["encoder_version"]) for e in kept}
-            lost_attempts = sorted(
-                {
-                    entry["citation"]
-                    for entry in (previous or {}).get("attempts", [])
-                    if entry["source"] not in drops
-                    and applies(entry["citation"])
-                    and (entry["citation"], entry["encoder_version"]) not in new_keys
-                }
-            )
+            # An entry is judged by all of its sources: dropping one of them
+            # excuses a loss or a downgrade only when every source of the
+            # entry is dropped.
+            new = {(e["citation"], e["encoder_version"]): e for e in kept}
+            lost_set, downgraded_set = set(), set()
+            for entry in (previous or {}).get("attempts", []):
+                key = (entry["citation"], entry["encoder_version"])
+                if set(entry["sources"]) <= drops or not applies(entry["citation"]):
+                    continue
+                if key not in new:
+                    lost_set.add(entry["citation"])
+                elif (
+                    _ATTEMPT_RANK[new[key]["outcome"]] > _ATTEMPT_RANK[entry["outcome"]]
+                ):
+                    downgraded_set.add(entry["citation"])
+            lost_attempts = sorted(lost_set)
+            downgraded = sorted(downgraded_set)
             shrunk = sorted(
                 label
                 for label in sources
                 if before.get(label, 0) and after[label] < 0.8 * before[label]
             )
-            if (lost_attempts or shrunk) and not allow_shrink and not clear:
+            if (
+                (lost_attempts or downgraded or shrunk)
+                and not allow_shrink
+                and not clear
+            ):
                 what = []
                 if lost_attempts:
                     shown = ", ".join(lost_attempts[:5])
@@ -1243,6 +1263,15 @@ class EncodeQueue:
                     what.append(
                         f"it loses the published attempts of {len(lost_attempts)} "
                         f"units still in the queue ({shown}"
+                        + (f", and {more} more" if more > 0 else "")
+                        + ")"
+                    )
+                if downgraded:
+                    shown = ", ".join(downgraded[:5])
+                    more = len(downgraded) - 5
+                    what.append(
+                        f"it makes the attempts of {len(downgraded)} units less "
+                        f"blocking ({shown}"
                         + (f", and {more} more" if more > 0 else "")
                         + ")"
                     )

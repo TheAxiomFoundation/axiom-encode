@@ -525,8 +525,8 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
 - **One entry per unit and version.** All rows of one citation and encoder
   version, from every source, are one entry. It has the most blocking
   outcome of the rows (`candidate`, then `unknown`, `refused`, `blocked`)
-  and the latest time; its `source` is the source of the latest row with
-  that outcome. So repeated runs of a unit do not grow the list, and a
+  and the latest time; `sources` lists every source with a row of that
+  unit and version (sorted). So repeated runs of a unit do not grow the list, and a
   repeat never makes a unit less blocked. Each source records how many
   pairs it named (`named`); the shrink guard compares these counts. The
   list holds at most 200,000 entries (about 14,000 after the first month).
@@ -541,9 +541,12 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
 - **The same guards as the hold list.** One list, replaced as a whole, in
   one commit; no commit when nothing changed. A publish is refused when it
   leaves out a published source (`--drop-source LABEL`), when it loses a
-  published attempt of a unit that is still in the queue or a source
-  shrinks by more than 20 percent (`--allow-shrink`), and when it has no
-  file (`--clear`). A stored list that fails its check, or a missing list
+  published attempt of a unit that is still in the queue, makes one less
+  blocking (for example `candidate` to `refused`), or a source shrinks by
+  more than 20 percent (`--allow-shrink`), and when it has no file
+  (`--clear`). An entry is judged by all of its sources: dropping a source
+  excuses a lost or less blocking entry only when every source of the
+  entry is dropped. A stored list that fails its check, or a missing list
   with the marker, needs `--repair`.
 - **The tree rule.** An attempt applies to its own unit and to every unit
   above or below the attempted citation (the tree rule of the corpus hold
@@ -662,7 +665,8 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   the signing workflow.
   - The remote is an `https`, `ssh`, `git` or `file` URL, or `user@host:path`.
     Every other transport is off; `ext` and `fd` are named off on every git
-    call. A remote that starts with `-` or has `::` is refused.
+    call. A remote that starts with `-` or has `::` is refused, and so is a
+    user or host that starts with `-` (ssh would read it as an option).
   - The branch must pass `git check-ref-format --branch`.
   - No `GIT_*` variable of the caller reaches git, except those of ssh and
     TLS.
@@ -671,7 +675,9 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
     `axiom-queue-export-cache`. A folder that exists must be one that the
     export made; any other folder is refused. Without `--git-cache` the
     export uses a temporary folder and removes it at the end.
-- With `--store-dir` it reads a local store, also read only. `--output FILE`
+- With `--store-dir` it reads a local store, also read only. A folder with
+  no `packages.json` (a mistyped path) is refused before anything is made
+  there. `--output FILE`
   writes the file in one step; without it the TSV goes to stdout.
 - The lease of a `reserved` or `encoding` unit is judged with the clock of
   the machine that exports (the branch has no clock). An expired `encoding`
