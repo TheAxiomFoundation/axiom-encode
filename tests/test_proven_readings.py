@@ -157,6 +157,7 @@ def test_a_module_that_does_not_show_the_class_keeps_the_demand(change):
     assert issue.check == sc.CHECK_NUMERIC_RECALL_VALUE_UNNAMED.id
     assert "value 0.28 has no named scalar" in issue
     assert "For `28-percent rate gain`, show different results" in issue
+    assert "Each amount that no other amount reads, and the amount for the" in issue
 
 
 def test_another_name_keeps_the_demand():
@@ -172,7 +173,7 @@ def test_a_module_that_names_the_rate_passes_as_before():
 NET = SUM[: SUM.index(" (i)")]
 BOTH = SUM[SUM.index("the sum of") : SUM.index(", plus")]
 RESULT = (ADJUSTED[: ADJUSTED.index("\n")], "(B) qualified dividend income")
-WHOLE, ONLY_ITEMS, BOTH_ITEMS = ("", "(b)"), ("(a)", "(b)"), ("(a)(i)", "(a)(ii)")
+WHOLE, BOTH_ITEMS = ("", "(b)"), ("(a)(i)", "(a)(ii)")
 
 
 def apart(change="", result=WHOLE, sum_cites=BOTH_ITEMS):
@@ -201,7 +202,7 @@ def apart(change="", result=WHOLE, sum_cites=BOTH_ITEMS):
             H3,
             "adjusted_net_capital_gain",
             "gain_not_below_zero + qualified_dividends",
-            *RESULT,
+            *(RESULT if "" in result else RESULT[1:]),
             places=result,
         ),
     ]
@@ -222,17 +223,19 @@ def apart(change="", result=WHOLE, sum_cites=BOTH_ITEMS):
     return rules, cases
 
 
-# What the result and the sum cite: a sum that nothing reads can cite the unit too.
-CITES = [
-    (WHOLE, BOTH_ITEMS),
-    (WHOLE, ("", *BOTH_ITEMS)),
-    (ONLY_ITEMS, ("", *BOTH_ITEMS)),
-]
+# What the result and the sum cite. A sum that nothing reads can cite the unit, and
+# the wrong amount cite and quote only an item.
+CITES = [(WHOLE, BOTH_ITEMS), (WHOLE, ("",)), (("(b)",), ("",))]
 
 
 @pytest.mark.parametrize("result,sum_cites", CITES)
 def test_a_rule_for_the_sum_that_the_result_uses(result, sum_cites):
-    assert issues(H3, ADJUSTED, *apart("", result, sum_cites)) == ()
+    found = issues(H3, ADJUSTED, *apart("", result, sum_cites))
+    assert not [i for i in found if "value 0.28 has no named scalar" in i]
+
+
+def test_a_right_module_with_the_sum_in_a_rule_of_its_own_passes():
+    assert issues(H3, ADJUSTED, *apart()) == ()
 
 
 @pytest.mark.parametrize(
