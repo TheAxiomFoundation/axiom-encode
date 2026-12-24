@@ -167,6 +167,7 @@ def test_the_repair_hint_names_no_rule_of_another_subsection():
     assert "base amount" in finding
     assert "`bonus`" not in finding
     assert "already proves another clause has the same numbers" in finding
+    assert "computes this clause too, quote this clause on it as well" in finding
     # A rule that quotes nothing is still offered: a quote is what it lacks.
     del rules[1]["metadata"]
     findings = _unwitnessed(rules, outputs, text=TWO, other_amount=500)

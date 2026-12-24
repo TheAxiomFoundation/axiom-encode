@@ -38091,8 +38091,9 @@ def _unbound_formula_binding_feedback(
         )
     elif diagnostic.shares_numbers:
         detail = (
-            " A rule that already proves another clause has the same numbers. It "
-            "is not the output of this clause, which needs an output of its own."
+            " A rule that already proves another clause has the same numbers. If "
+            "that rule computes this clause too, quote this clause on it as well; "
+            "otherwise this clause needs an output of its own."
         )
     if diagnostic.scan_capped:
         detail += (
