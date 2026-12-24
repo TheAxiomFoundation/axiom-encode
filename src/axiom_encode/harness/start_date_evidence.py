@@ -108,6 +108,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -115,6 +116,10 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness.amendment_start_evidence import (
+    AmendmentStarts,
+    amendment_start_supported,
+)
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -476,8 +481,9 @@ class StartDateEvidence:
     ``problems`` names every date field that is missing, malformed or
     contradictory. A field with a problem is ``None`` and supports nothing.
     ``amendment_context`` is true when the run binds amendment or commencement
-    documents; their dates are evidence this module does not read, so the
-    check leaves such a unit alone. ``publisher_heading`` is the unit's
+    documents. For a new candidate, ``amendment_starts`` then holds what they
+    offer (``amendment_start_evidence``); ``validate`` of an existing module
+    leaves such a unit alone. ``publisher_heading`` is the unit's
     recorded corpus heading when :func:`recorded_publisher_heading` shows it
     to be the unit's own publisher text, else ``None``.
 
@@ -518,6 +524,10 @@ class StartDateEvidence:
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
     effective_phrases: tuple[str, ...] = ()
+    # Not compared: it holds the reader of the bound release.
+    amendment_starts: AmendmentStarts | None = dataclass_field(
+        default=None, compare=False
+    )
 
     @property
     def revision_dates(self) -> frozenset[date]:
@@ -2073,8 +2083,12 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         f"implicit versions) has a code-computed basis: {_BASIS_REQUIRES}. "
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
-        "context only the scaffold is refused, because an authenticated "
-        "commencement date can date the text. A reviewed repair of a signed "
+        "context a start without a basis passes only when it is the "
+        "`commencement_date` of a bound document that targets the unit, or "
+        "when an `effective_period` proof atom of the same version quotes a "
+        "bound document, or another manual page of the same publisher, and "
+        "the quote and that page both state the date after `effective` at "
+        "the start of a statement. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
         "index and label, version and start key, in files where no two rules "
@@ -3283,6 +3297,20 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
         )
     else:
         parts.append("`snapshot`: none, because " + "; ".join(barriers))
+    if evidence.amendment_context:
+        starts = evidence.amendment_starts
+        parts.append(
+            "amendment documents: "
+            + "".join(
+                f"the `commencement_date` `{value}`, or "
+                for value in (starts.commencement_dates if starts else ())
+            )
+            + f"a date that an `{START_DATE_PROOF_KIND}` proof atom of the same "
+            "version (`path: versions[N].effective_from`) quotes from a bound "
+            "amendment document, or from another manual page of the same "
+            "publisher, where the text that states the start opens with "
+            '"Effective" and the date (or prints "is effective" and the date)'
+        )
     return "; ".join(parts)
 
 
@@ -3297,9 +3325,9 @@ def start_basis_issues(
     """Refuse every start of a new candidate that has no basis.
 
     Scope: a corpus citation of any document class. With amendment or
-    commencement context, an authenticated commencement date (not one of the
-    bases) can date the text, so only the scaffold is refused there: it
-    never has a basis. One issue per distinct refused value. A snapshot date
+    commencement context, a start without a basis passes only when the bound
+    documents support it (:func:`amendment_start_supported`); the scaffold
+    never passes. One issue per distinct refused value. A snapshot date
     (``source_as_of`` or the evidence floor) that the snapshot barriers
     refuse is :data:`CHECK_SNAPSHOT_START_WITH_STATED_DATE`; every other
     refused start is :data:`CHECK_START_WITHOUT_BASIS`.
@@ -3316,16 +3344,23 @@ def start_basis_issues(
         if raw_content is not None
         else frozenset()
     )
+    rules = payload.get("rules")
+    rules = rules if isinstance(rules, list) else []
     refused: dict[tuple[bool, str], list[StartBasisRecord]] = {}
     for record in records:
         if record.basis is not None or (record.rule_index, record.field) in carried:
             continue
-        if (
-            evidence.amendment_context
-            and record.effective_from != SCAFFOLD_START.isoformat()
+        if evidence.amendment_context and amendment_start_supported(
+            evidence.amendment_starts,
+            rules[record.rule_index] if record.rule_index < len(rules) else None,
+            field=record.field,
+            start=record.effective_from,
+            unit_paths=evidence.unit_citation_paths,
         ):
             continue
-        snapshot = record.effective_from in snapshot_values
+        snapshot = (
+            record.effective_from in snapshot_values and not evidence.amendment_context
+        )
         refused.setdefault((snapshot, record.effective_from), []).append(record)
     if not refused:
         return []
