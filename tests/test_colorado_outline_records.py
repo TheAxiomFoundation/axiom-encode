@@ -89,7 +89,7 @@ def test_a_section_with_one_subsection_nests_too():
     assert _listed_paths(text) == ["1", "1/a", "1/b", "1/b/i", "1/b/ii"]
 
 
-def test_letters_that_are_also_numerals_stay_letters():
+def test_letters_i_and_upper_i_follow_h():
     lower = "".join(f"({letter}) Let.\n" for letter in "abcdefghij")
     upper = "".join(f"({letter}) Up.\n" for letter in "ABCDEFGHIJ")
     assert _listed_paths(f"(1) One.\n{lower}(I) First.\n{upper}(II) Second.") == [
@@ -99,6 +99,32 @@ def test_letters_that_are_also_numerals_stay_letters():
         *(f"1/j/i/{letter}" for letter in "abcdefghij"),
         "1/j/ii",
     ]
+
+
+def test_a_lower_case_letter_is_never_a_roman_item():
+    # (V) would follow (IV), and (d) would follow nothing once (b), (c) is lost.
+    letters = "".join(f"({letter}) Let.\n" for letter in "abcdefghijklmnopqrstu")
+    text = f"(1) One.\n{letters}(I) x.\n(II) y.\n(III) z.\n(IV) w.\n(v) Let.\n(2) Two."
+    assert _listed_paths(text)[-3:] == ["1/u/iv", "1/v", "2"]
+    text = (
+        "(1) One.\n(a) Let a.\n(I) x.\n(II) y.\n(b), (c) Repealed.\n"
+        "(d) Let d.\n(I) z.\n(2) Two."
+    )
+    assert _listed_paths(text) == "1 1/a 1/a/i 1/a/ii 1/d 1/d/i 2".split()
+
+
+def test_a_text_whose_first_subsection_is_not_seen_reads_as_before():
+    text = (
+        "39-1-999. Credit. (1) The credit is allowed.\n(a) Let a.\n(I) x.\n"
+        "(II) y.\n(b) Let b.\n(2) Two.\n(3) Three."
+    )
+    unlisted = _paths(text)
+    assert _listed_paths(text) == unlisted == ["a", "i", "b", "2", "3"]
+
+
+def test_attached_labels_nest():
+    text = "(1) (a) Let a.\n(b) (I) (A) Up a.\n(B) Up b.\n(II) Second.\n(2) Two."
+    assert _listed_paths(text) == "1 1/a 1/b 1/b/i 1/b/i/a 1/b/i/b 1/b/ii 2".split()
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
@@ -156,6 +182,6 @@ def _outlines(draw):
 
 @settings(max_examples=200, deadline=None, derandomize=True)
 @given(_outlines())
-def test_generated_colorado_outlines_read_back(outline):
+def test_generated_outlines_of_whole_lines_read_back(outline):
     text, paths = outline
     assert _listed_paths(text) == paths

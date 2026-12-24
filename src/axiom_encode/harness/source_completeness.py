@@ -5964,8 +5964,9 @@ def _qualified_parenthesized_legal_outline_markers(
     U.S. legal hierarchy only when sequential root subsections prove that the
     source is an outline; otherwise retain the legacy flat recognizer.
 
-    ``upper_roman_items`` also reads ``(I)``, ``(II)`` as roman items. It is for
-    listed records only, whose outline needs no proof from a second root.
+    ``upper_roman_items`` reads ``(I)``, ``(II)`` as roman items and never a
+    lower-case label. It is for listed records only. Their outline needs no
+    proof from a second root when its first marker is the root ``(1)``.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6107,7 +6108,9 @@ def _qualified_parenthesized_legal_outline_markers(
         and _parenthesized_outline_label_follows(first, second, root_category)
         for first, second in itertools.pairwise(root_labels)
     )
-    return tuple(markers) if has_sequential_roots or upper_roman_items else ()
+    if upper_roman_items and markers and markers[0].path == ("1",):
+        return tuple(markers)
+    return tuple(markers) if has_sequential_roots else ()
 
 
 def _us_code_outline_readings(
@@ -7298,7 +7301,10 @@ def _parenthesized_legal_outline_level(
     upper_roman_items: bool = False,
 ) -> tuple[int, str]:
     categories = _parenthesized_legal_outline_categories(raw_label)
-    if upper_roman_items and _is_roman_outline_label(raw_label):
+    if upper_roman_items and raw_label.islower():
+        # Only upper-case labels are roman items here: (d) is never 500.
+        categories = ("lower-alpha",)
+    elif upper_roman_items and _is_roman_outline_label(raw_label):
         categories = (*categories, "roman")
     candidate_levels = tuple(
         level for level, category in enumerate(outline_levels) if category in categories
