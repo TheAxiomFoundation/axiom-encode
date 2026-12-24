@@ -1,3 +1,8 @@
+## 0.2.2521
+
+- Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
+- Automatic promotion signing: the decision rules as an inert module, with the plan (#2539)
+
 ## 0.2.2520
 
 - Don't ask a formula for numbers that only name or cite something (#2897)
