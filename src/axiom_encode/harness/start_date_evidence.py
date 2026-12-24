@@ -72,7 +72,7 @@ sheet name); those never count.
 *The start basis of a new candidate (#2212, strict option A).* A run that
 validates a new candidate (the encoder's resolver attestation is supplied)
 uses one positive rule for every corpus document class: a start is supported
-only when one of four bases holds, computed by code from
+only when one of five bases holds, computed by code from
 :class:`StartDateEvidence`, never written by the model
 (:func:`start_basis`):
 
@@ -82,6 +82,10 @@ only when one of four bases holds, computed by code from
   effective-label shape;
 * ``metadata``: the corpus row metadata states it (:data:`STATED_DATE_FIELDS`),
   or it is the ``expression_date`` and that differs from ``source_as_of``;
+* ``unchanged_since``: it is the date since which the corpus proves the row's
+  text unchanged (:mod:`axiom_encode.harness.text_unchanged_since`), and
+  nothing else states a date
+  (:meth:`StartDateEvidence.unchanged_since_start`);
 * ``snapshot``: it is ``source_as_of`` or the evidence floor, and the body,
   the heading and the metadata state no date at all
   (:meth:`StartDateEvidence.snapshot_barriers`).
@@ -109,21 +113,27 @@ from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
 )
+from axiom_encode.harness.text_unchanged_since import (
+    FIELD as UNCHANGED_SINCE_FIELD,
+)
+from axiom_encode.harness.text_unchanged_since import read_text_unchanged_since
 
 SCAFFOLD_START = date(1, 1, 1)
 MANUAL_DOCUMENT_CLASS = "manual"
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
-# The four start bases (#2212). Code computes them; the model never writes one.
+# The start bases (#2212). Code computes them; the model never writes one.
 START_BASIS_PRINTED = "printed"
 START_BASIS_HEADING = "heading"
 START_BASIS_METADATA = "metadata"
+START_BASIS_UNCHANGED_SINCE = "unchanged_since"
 START_BASIS_SNAPSHOT = "snapshot"
 START_BASES = (
     START_BASIS_PRINTED,
     START_BASIS_HEADING,
     START_BASIS_METADATA,
+    START_BASIS_UNCHANGED_SINCE,
     START_BASIS_SNAPSHOT,
 )
 
@@ -199,10 +209,15 @@ class MetadataStartDates:
     ``unreadable_fields`` name fields that state something date-like that is
     not one readable date (a timestamp, a note that prints a date): they bar
     the snapshot and support nothing.
+    ``unchanged_since`` is the date since which the corpus proves the text
+    unchanged. A row with that field states something about its date, so the
+    field is always one of ``unreadable_fields`` too: it bars the snapshot,
+    whether it proves a date or not.
     """
 
     dates: tuple[tuple[str, date], ...] = ()
     unreadable_fields: tuple[str, ...] = ()
+    unchanged_since: date | None = None
 
     @property
     def states_a_date(self) -> bool:
@@ -273,7 +288,9 @@ def metadata_start_dates(
     any other field whose value holds an ISO date other than ``source_as_of``
     (the argument, else the metadata's own ``source_as_of``; the keys in
     :data:`MECHANICAL_DATE_FIELDS` are skipped at every depth) are
-    unreadable: they bar the snapshot and support nothing. On a row whose
+    unreadable: they bar the snapshot and support nothing. So does the
+    ``text_unchanged_since`` field when it is present; the date that it proves
+    is ``unchanged_since``. On a row whose
     ``source_url`` is a US Code URL (:func:`is_us_code_source_url`), the
     top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` with a strict ISO date are
     skipped too.
@@ -312,9 +329,15 @@ def metadata_start_dates(
     for name in sorted(str(key) for key in metadata):
         if name in listed or name in capture:
             continue
-        if _states_another_date(metadata.get(name), source_as_of):
+        if name == UNCHANGED_SINCE_FIELD or _states_another_date(
+            metadata.get(name), source_as_of
+        ):
             unreadable.append(name)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(
+        tuple(dates),
+        tuple(unreadable),
+        read_text_unchanged_since(metadata, source_as_of=source_as_of),
+    )
 
 
 @dataclass(frozen=True)
@@ -469,6 +492,31 @@ class StartDateEvidence:
 
     def snapshot_permitted(self, source_text: str) -> bool:
         return not self.snapshot_barriers(source_text)
+
+    def unchanged_since_start(self, source_text: str) -> date | None:
+        """The date since which the corpus proves the text, when it is a basis.
+
+        It takes the place of the snapshot: it is a basis only when the field
+        itself is the one thing that bars the snapshot. A text, a heading or
+        another metadata field that states a date decides about the start, and
+        a text can stand before its rule applies ("beginning October 1").
+        """
+
+        stated = self.stated_metadata
+        if stated is None or stated.unchanged_since is None:
+            return None
+        without = replace(
+            stated,
+            unreadable_fields=tuple(
+                name
+                for name in stated.unreadable_fields
+                if name != UNCHANGED_SINCE_FIELD
+            ),
+            unchanged_since=None,
+        )
+        if not replace(self, stated_metadata=without).snapshot_permitted(source_text):
+            return None
+        return stated.unchanged_since
 
     @property
     def preferred_metadata_start(self) -> date | None:
@@ -1674,7 +1722,10 @@ _BASIS_REQUIRES = (
     "`expression_date` of either that differs from its `source_as_of` "
     "(`metadata`; a revision or current-through date is no basis while an "
     "effective-date field states a date, readable or not, or an "
-    "effective-date note prints one), or is `source_as_of` or the evidence "
+    "effective-date note prints one), is exactly the date since which "
+    "`text_unchanged_since` of the corpus row proves the text unchanged while "
+    "nothing else states a date (`unchanged_since`; a unit composed of "
+    "component rows has none), or is `source_as_of` or the evidence "
     "floor while the unit text, the heading recorded on its row and the "
     "metadata state no date (`snapshot`)"
 )
@@ -2443,7 +2494,9 @@ def _merged_metadata_start_dates(
     is not one ``YYYY-MM-DD`` date, states something about the text's date
     that is not one date of this unit (:data:`COMPONENT_SOURCE_AS_OF_FIELD`
     and :data:`COMPONENT_EXPRESSION_DATE_FIELD` as unreadable fields). Each
-    bars the snapshot.
+    bars the snapshot. A text composed of component rows has no
+    ``unchanged_since``: the row dates do not show a row that was removed
+    between them.
     """
 
     dates: list[tuple[str, date]] = []
@@ -2474,7 +2527,12 @@ def _merged_metadata_start_dates(
             item = (COMPONENT_EXPRESSION_DATE_FIELD, expression)
             if item not in dates:
                 dates.append(item)
-    return MetadataStartDates(tuple(dates), tuple(unreadable))
+    return MetadataStartDates(
+        tuple(dates),
+        tuple(unreadable),
+        # With no component rows, `read` is what the unit's own row states.
+        None if components else read.unchanged_since,
+    )
 
 
 def corpus_unit_metadata(
@@ -2582,8 +2640,10 @@ def start_basis(
     ``heading`` (the witnessed heading states it
     in the effective-label shape), ``metadata`` (a date the corpus row
     metadata states, or the ``expression_date`` when it differs from
-    ``source_as_of``), ``snapshot`` (``source_as_of`` or the evidence floor,
-    only while nothing states a date). The scaffold never has a basis, and a
+    ``source_as_of``), ``unchanged_since`` (exactly the date since which the
+    corpus proves the text unchanged, only while nothing else states a date),
+    ``snapshot`` (``source_as_of`` or the evidence floor, only while nothing
+    states a date). The scaffold never has a basis, and a
     date that equals another module's start gets none from that match.
     """
 
@@ -2600,6 +2660,8 @@ def start_basis(
         return START_BASIS_HEADING
     if start in evidence.metadata_dates:
         return START_BASIS_METADATA
+    if start == evidence.unchanged_since_start(source_text):
+        return START_BASIS_UNCHANGED_SINCE
     if start in evidence.snapshot_dates and evidence.snapshot_permitted(source_text):
         return START_BASIS_SNAPSHOT
     return None
@@ -2703,6 +2765,13 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
                 for value, names in sorted(metadata.items())
             )
         )
+    unchanged_since = evidence.unchanged_since_start(source_text)
+    if unchanged_since is not None:
+        parts.append(
+            f"`{START_BASIS_UNCHANGED_SINCE}`: exactly `{unchanged_since}`, since "
+            "which the corpus proves this text unchanged (in force at least "
+            "since that day; not an effective date)"
+        )
     barriers = evidence.snapshot_barriers(source_text)
     if not barriers:
         parts.append(
@@ -2728,7 +2797,7 @@ def start_basis_issues(
 
     Scope: a corpus citation of any document class. With amendment or
     commencement context, an authenticated commencement date (not one of the
-    four bases) can date the text, so only the scaffold is refused there: it
+    bases) can date the text, so only the scaffold is refused there: it
     never has a basis. One issue per distinct refused value. A snapshot date
     (``source_as_of`` or the evidence floor) that the snapshot barriers
     refuse is :data:`CHECK_SNAPSHOT_START_WITH_STATED_DATE`; every other
