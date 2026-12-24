@@ -1354,21 +1354,25 @@ def _printed_date_starts(text: str, value: date) -> Iterator[int]:
 # space. The label opens its clause, so "no longer effective July 1, 2024" and
 # "Prior Effective Date" give no kind. Nor does a sentence ("the change is
 # effective July 1, 2024" can be an example) or a bare "Revised", "Rev." or
-# "Issued", which can date a form that the text names.
+# "Issued", which can date a form that the text names. The Minnesota Combined
+# Manual prints its stamp behind its title ("COMBINED MANUAL ISSUE DATE").
 _DATE_KIND_LABEL = re.compile(
-    r"(?:^|\n|\d|(?<!\w)[-\u2010\u2011]|[.,:;()\[\]\u2013\u2014\u2022\"\u201c]) ?"
+    r"(?:^|\n|\d|(?<!\w)[-\u2010-\u2014]|[.,:;()\[\]\u2022\"\u201c]"
+    r"|\bmanual(?= issue)) ?"
     r"(?P<label>(?P<effective>(?:effective|eff\.)(?: dates?)? ?[:,]?"
     r"(?: (?:is|on|on (?:and|or) after|as of|in|for|from|with|beginning|starting))?"
     r"(?: the month of)?)"
-    r"|(?:(?:issue|revision) date|last (?:revised|updated)) ?:?(?: (?:is|on|in))?) ?\Z",
+    r"|(?:(?:last )?(?:issue|revision) date|last (?:revised|updated)) ?:?"
+    r"(?: (?:is|on|in))?) ?\Z",
     re.IGNORECASE,
 )
 # What takes the label from the date: another label without a date ("Issue Date:
-# Effective Date: 8/1/2020 9/1/2020": which date is which?) or a negation ("not
-# (yet) effective").
+# Effective Date: 8/1/2020 9/1/2020": which date is which?), a negation ("not
+# (yet) effective") or an end ("repealed, effective").
 _LABEL_NOT_OF_DATE = re.compile(
     r"\b(?:dates?|effective|eff\.?|issued?|revised|revision|rev\.?|updated"
-    r"|not|never|longer)[^\w.;]*(?:\(\w+\)[^\w.;]*)?$",
+    r"|not|never|longer|ends?|ended|ceases?|expired|repealed|rescinded|revoked"
+    r"|terminated|discontinued|deleted|obsolete)[^\w.;]*(?:\(\w+\)[^\w.;]*)?$",
     re.IGNORECASE,
 )
 

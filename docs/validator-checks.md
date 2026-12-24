@@ -645,10 +645,11 @@ The basis says where the date stands. The `kind` says what the date is
 
 A label counts only when it opens its clause. It does not count in a sentence
 (`the change is effective July 1, 2024` can be an example), behind another label
-without a date (`Issue Date: Effective Date: 8/1/2020 9/1/2020`), or at the start
-of an outside proof text, where the cut may have removed `no longer`. A date with
-both labels is `effective`. The label does not show that the date belongs to this
-rule: a labelled date of another document that the page names counts too.
+without a date (`Issue Date: Effective Date: 8/1/2020 9/1/2020`), behind a
+negation or an end (`repealed, effective`), or at the start of an outside proof
+text, where the cut may have removed `no longer`. A date with both labels is
+`effective`. The label does not show that the date belongs to this rule: a
+labelled date of another document that the page names counts too.
 
 Migration and re-sign do not reach this rule. The retired-source-metadata
 migration measures each module with `static_ci_findings`, and the waiver audit
@@ -738,9 +739,10 @@ Known limits of the rule:
   `us-md/manual/dhs/snap/210-income/block-3` (`metadata`; the row's own notes
   name the date a revision date).
 - The issue date on a Minnesota Combined Manual page (`ISSUE DATE 08/2020`) is
-  the date of that version of the section; the rule itself can be older. A
-  reader of 20 sampled pages found no page that states another start for its
-  rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
+  the date of that version of the section (its `kind` is `version`); the rule
+  itself can be older. A reader of 20 sampled pages found no page that states
+  another start for its rules (19 of 20; one is a fragment and unclear), and no
+  page (0 of 20) that
   shows that its rules began on the issue date. 2,781 corpus rows carry the
   stamp.
 - A printed date is accepted without a check of its role. The EncodeBench

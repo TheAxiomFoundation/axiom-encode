@@ -474,7 +474,8 @@ effective | (a) Effective on and after October 1, 2024, the limit is $50.
 effective | Section 5, eff. 10-1-24.
 effective | Page 5 Effective~10/1/2024
 effective | ISSUE DATE 10/2024. Effective Date: 10/2024
-version | ISSUE DATE 10/2024 The household receives the allowance.
+version | COMBINED MANUAL ISSUE DATE 10/2024 The household receives it.
+version | COMBINED MANUAL~~ISSUE DATE 10/2024
 version | Revision Date: October 1, 2024
 version | Last revised 10/1/2024
 unclear | Beginning October 1, 2024, the limit is $50.
@@ -483,6 +484,7 @@ unclear | The change is effective October 1, 2024.
 unclear | This is no longer effective October 1, 2024.
 unclear | This is not (yet) effective October 1, 2024.
 unclear | Prior Effective Date: 10/1/2024
+unclear | [Repealed] Effective October 1, 2024
 unclear | in-~effective 10/1/2024
 unclear | Effective through October 1, 2024
 unclear | Effective 7/1/2024 to 10/1/2024
@@ -500,10 +502,12 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
     assert _kind("2024-10-01", evidence(), text) == ("printed", kind)
 
 
-def test_a_hidden_mark_or_a_long_gap_gives_no_kind():
+def test_a_joined_word_or_a_long_gap_gives_no_kind():
+    long_gap = "Effective:" + " " * 99_999 + "10/1/2024"
     for text in (
         "in\u00adeffective 10/1/2024",
-        "Effective:" + " " * 99_999 + "10/1/24",
+        "non\u2013effective 10/1/2024",
+        long_gap,
     ):
         assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
 
