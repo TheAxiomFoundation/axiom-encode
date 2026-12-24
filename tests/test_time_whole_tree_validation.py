@@ -25,6 +25,7 @@ from scripts import time_whole_tree_validation as trial
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "whole-tree-validation-timing.yml"
 SHA = "a" * 40
+RAN = {"file_error": None, "file_error_stage": None, "cases": {}}
 COMPOSITION = "us/policies/demo.yaml"
 
 
@@ -217,7 +218,7 @@ def _fake_stages(monkeypatch, clock: Clock, tmp_path: Path) -> tuple[Path, Path,
         universe._run_tests_in_workers(checkout, ["b", "c"], workers, composer)
         clock.now += 1
         selection = {"mode": tests, "test_files": 9, "runs": 1, "skipped": 8}
-        report["units"][0]["tests"] = {}
+        report["units"][0]["tests"] = {"base": RAN, "candidate": RAN}
         # Eight more test files, of units that this fake report leaves out.
         report["units"] += [
             {"kind": "module", "status": "identical", "holds_primary": False}
@@ -274,6 +275,10 @@ def test_every_stage_is_timed_through_the_real_validation(monkeypatch, tmp_path)
         "companion_tests_skipped": 8,
         "companion_tests_without_an_owner": 0,
         "companion_tests_refused_without_a_run": 0,
+        "companion_tests_by_file_error_stage": {
+            "base": {"no_file_error": 1},
+            "candidate": {"no_file_error": 1},
+        },
         "unit_statuses": {"identical": 9},
         "units_holding_the_primary": {"module": 1, "program": 0},
         "units_rechecked": 0,
@@ -290,7 +295,7 @@ def test_a_refused_validation_is_recorded_as_a_refusal(tmp_path):
         {
             "units": [
                 {"kind": "module", "status": "changed", "holds_primary": True}
-                | {"tests": {}},
+                | {"tests": {"base": None, "candidate": RAN}},
                 {"kind": "program", "status": "identical", "holds_primary": True},
             ],
             "companion_test_selection": selection,
@@ -306,6 +311,10 @@ def test_a_refused_validation_is_recorded_as_a_refusal(tmp_path):
     assert recorder.data["counts"]["units_holding_the_primary"] == {
         "module": 1,
         "program": 1,
+    }
+    assert recorder.data["counts"]["companion_tests_by_file_error_stage"] == {
+        "base": {},
+        "candidate": {"no_file_error": 1},
     }
 
 
@@ -350,6 +359,55 @@ def test_a_composer_failure_is_not_a_measurement(
 ):
     """The real companion stage refuses every composition without a run when
     one program's modules are unknown; the trial must not call that timed."""
+    served = {"modules": {}, "unknown_programs": unknown}
+    code, data = _trial_run(monkeypatch, tmp_path, served)
+    assert (code, data["result"]) == (status, result)
+    counts = data["counts"]
+    assert counts["companion_test_files"] == 1
+    assert counts["companion_tests_selected"] == counts["companion_tests_skipped"] == 0
+    assert counts["companion_tests_refused_without_a_run"] == not_run
+    assert counts["companion_tests_without_an_owner"] == 1 - not_run
+
+
+@pytest.mark.parametrize(
+    ("failing", "result", "status"),
+    [(1, "refused", 0), (2, "refused-incomplete", 1)],
+)
+def test_tests_that_fail_at_once_are_counted(
+    monkeypatch, tmp_path, failing, result, status
+):
+    """The real companion stage runs the composition once for each of its two
+    programs. A file error is counted, and only a stage in which every selected
+    test ended with one is not a measurement."""
+    owners = ["programs/us/demo/fy-2026.yaml", "programs/us/demo/fy-2027.yaml"]
+    failed = {"file_error": "boom", "file_error_sha256": SHA, "cases": {}}
+    failed["file_error_stage"] = "setup"
+
+    def run_jobs(_checkout, jobs, _workers, _composer):
+        return [
+            dict(failed if owner in owners[:failing] else RAN)
+            for _kind, _tree, _module, owner in jobs
+        ]
+
+    monkeypatch.setattr(universe, "_run_tests_in_workers", run_jobs)
+    served = {"modules": {COMPOSITION: owners}, "unknown_programs": []}
+    code, data = _trial_run(monkeypatch, tmp_path, served)
+    assert (code, data["result"]) == (status, result)
+    counts = data["counts"]
+    assert counts["companion_tests_selected"] == 2
+    assert counts["companion_tests_refused_without_a_run"] == 0
+    expected = {"setup": failing}
+    if failing == 1:
+        expected["no_file_error"] = 1
+    assert counts["companion_tests_by_file_error_stage"] == {
+        "base": expected,
+        "candidate": expected,
+    }
+
+
+def _trial_run(monkeypatch, tmp_path: Path, served: dict) -> tuple[int, dict]:
+    """The exit status and the report of ``main`` with the real companion stage;
+    ``served`` is what the composer established on both trees."""
     checkout = tmp_path / "rulespec-us"
     commit = _rulespec_checkout(checkout)
     identity = {"commit": SHA}
@@ -357,7 +415,6 @@ def test_a_composer_failure_is_not_a_measurement(
     monkeypatch.setattr(universe, "composer_identity", lambda _p, _c: identity)
 
     def validate(tools, base, candidate, *, workers, companion_tests, **_options):
-        served = {"modules": {}, "unknown_programs": unknown}
         unit = {"kind": "module", "status": "identical", "holds_primary": False}
         report = {
             "units": [{**unit, "path": path} for path in (trial.UNIT, COMPOSITION)],
@@ -386,17 +443,10 @@ def test_a_composer_failure_is_not_a_measurement(
         "--output": output,
     }
     arguments = [str(item) for pair in paths.items() for item in pair]
-    assert (
-        trial.main(["run", "--rulespec-commit", commit, "--workers", "2", *arguments])
-        == status
+    code = trial.main(
+        ["run", "--rulespec-commit", commit, "--workers", "2", *arguments]
     )
-    data = json.loads(output.read_text())
-    assert data["result"] == result
-    counts = data["counts"]
-    assert counts["companion_test_files"] == 1
-    assert counts["companion_tests_selected"] == counts["companion_tests_skipped"] == 0
-    assert counts["companion_tests_refused_without_a_run"] == not_run
-    assert counts["companion_tests_without_an_owner"] == 1 - not_run
+    return code, json.loads(output.read_text())
 
 
 @pytest.mark.parametrize("fails", [False, True])

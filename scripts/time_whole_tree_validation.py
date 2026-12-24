@@ -16,9 +16,10 @@ The compile stages cover the whole tree and do not depend on the unit. Two
 other stages do, and for this unit both are at their FLOOR, because no other
 module imports it:
 
-- companion tests: a test runs when a file it can read differs, and every
-  composition runs. Here that is the unit's own test and the compositions. A
-  replaced module with importers adds the test of every module that reaches it;
+- companion tests: a test runs when a file it can read differs, and so does the
+  test of every composition that a program serves. Here that is the unit's own
+  test and those compositions. A replaced module with importers adds the test of
+  every module that reaches it;
 - determinism recheck: it compiles, one at a time, only units whose artifact
   changed. The stand-in should change none, so the stage is near zero. For a
   real candidate the units that hold the replaced module (the report counts
@@ -39,8 +40,15 @@ so a run that is stopped by a time limit keeps every finished stage and the
 progress of the one that ran. Its ``result`` stays ``incomplete`` until the
 validation returns. Exit status: 0 when every stage did its work, whether the
 validation passed or refused (both are measurements); 1 when it stopped early,
-or when it refused companion tests without running them
-(``refused-incomplete``): then the time of the test stage is not a measurement.
+or when it refused companion tests without running them or every selected test
+ended with a file error (``refused-incomplete``): then the time of the test
+stage is not a measurement.
+
+A selected test can also start and fail at once with a file error (at setup, in
+the composer, at load). Some files do so on both trees of a normal run, so this
+alone does not fail the trial. The report counts the selected tests by
+``file_error_stage`` for each tree: a run with many of them is not a full
+measurement of the test stage, even when the job is green.
 """
 
 from __future__ import annotations
@@ -366,6 +374,33 @@ def write_stand_in(candidate_tree: Path, unit: str = UNIT) -> None:
     path.write_bytes(after)
 
 
+def file_error_stages(units: list[dict]) -> tuple[dict, bool]:
+    """How the selected tests ended on each tree, and whether all of them failed.
+
+    A selected test (one per owner of a composition) counts on each tree it ran
+    on, under the stage of its file error or under ``no_file_error``. The second
+    value is true when tests ran and none of them ended without a file error on
+    any tree.
+    """
+    counts = {"base": Counter(), "candidate": Counter()}
+    for unit in units:
+        tests = unit.get("tests", {})
+        if "skipped" in tests:
+            continue
+        # One record, or for a composition one record per owning program.
+        for record in [tests] if "candidate" in tests else tests.values():
+            for tree, count in counts.items():
+                if (outcome := record[tree]) is None:
+                    continue  # A test that newly compiles has no base run.
+                stage = "no_file_error"
+                if outcome["file_error"] is not None:
+                    stage = outcome["file_error_stage"] or "unknown"
+                count[stage] += 1
+    ended = Counter(counts["base"]) + counts["candidate"]
+    all_failed = bool(ended) and not ended["no_file_error"]
+    return {tree: dict(sorted(c.items())) for tree, c in counts.items()}, all_failed
+
+
 def record_report(recorder: Recorder, report: dict) -> None:
     """The counts and the outcome of a finished validation.
 
@@ -379,8 +414,9 @@ def record_report(recorder: Recorder, report: dict) -> None:
     selection = report["companion_test_selection"]
     unowned = len(report["unowned_composition_modules"])
     not_run = selection["test_files"] - sum("tests" in item for item in units) - unowned
+    stages, all_failed = file_error_stages(units)
     result = "passed" if report["passed"] else "refused"
-    if not_run:
+    if not_run or all_failed:
         result = "refused-incomplete"
     recorder.update(
         "counts",
@@ -389,6 +425,7 @@ def record_report(recorder: Recorder, report: dict) -> None:
         companion_tests_skipped=selection["skipped"],
         companion_tests_without_an_owner=unowned,
         companion_tests_refused_without_a_run=not_run,
+        companion_tests_by_file_error_stage=stages,
         unit_statuses=dict(sorted(Counter(item["status"] for item in units).items())),
         units_holding_the_primary={
             kind: sum(item["kind"] == kind and item["holds_primary"] for item in units)
