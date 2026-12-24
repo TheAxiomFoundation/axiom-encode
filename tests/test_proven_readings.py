@@ -172,10 +172,10 @@ def test_a_module_that_names_the_rate_passes_as_before():
 NET = SUM[: SUM.index(" (i)")]
 BOTH = SUM[SUM.index("the sum of") : SUM.index(", plus")]
 RESULT = (ADJUSTED[: ADJUSTED.index("\n")], "(B) qualified dividend income")
-WHOLE, ONLY_ITEMS = ("", "(b)"), ("(a)", "(b)")
+WHOLE, ONLY_ITEMS, BOTH_ITEMS = ("", "(b)"), ("(a)", "(b)"), ("(a)(i)", "(a)(ii)")
 
 
-def apart(change="", result=WHOLE, sum_cites=("(a)(i)", "(a)(ii)")):
+def apart(change="", result=WHOLE, sum_cites=BOTH_ITEMS):
     """1(h)(3) with the sum of the two gains in a rule of its own.
 
     Each rule quotes only its own words, so just that sum quotes the class.
@@ -222,8 +222,12 @@ def apart(change="", result=WHOLE, sum_cites=("(a)(i)", "(a)(ii)")):
     return rules, cases
 
 
-# What the result and the sum cite: a rule that nothing reads can cite the unit too.
-CITES = [(WHOLE, ("(a)(i)", "(a)(ii)")), (WHOLE, ("",)), (ONLY_ITEMS, ("",))]
+# What the result and the sum cite: a sum that nothing reads can cite the unit too.
+CITES = [
+    (WHOLE, BOTH_ITEMS),
+    (WHOLE, ("", *BOTH_ITEMS)),
+    (ONLY_ITEMS, ("", *BOTH_ITEMS)),
+]
 
 
 @pytest.mark.parametrize("result,sum_cites", CITES)
