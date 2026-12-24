@@ -541,7 +541,7 @@ class ExecutionCapture:
                     case_index,
                 )
             return
-        # Initially one Person query, no nested/table/assessment transport.
+        # One query about one entity, no nested/table/assessment transport.
         queries = request.get("queries")
         rows = response.get("results")
         if (
@@ -723,12 +723,17 @@ class SameCaseEvidence:
         trace = response["results"][0]["trace"]
         request = json.loads(matches[0].request_json)
         query = request["queries"][0]
+        # The query has the id of the case's person, tax unit or household. Which of
+        # them it is, the rules declare whose outputs the case asserts.
+        about = {by_id[ref].get("entity") for ref in query["outputs"] if ref in by_id}
+        if len(about) != 1 or None in about:
+            return None
         values = {}
         for ref, node in trace.items():
             declaration = by_id.get(ref)
             if (
                 declaration is None
-                or declaration.get("entity") != "Person"
+                or declaration.get("entity") not in about
                 or declaration.get("period") != "Year"
             ):
                 continue

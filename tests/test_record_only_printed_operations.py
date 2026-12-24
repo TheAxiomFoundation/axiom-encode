@@ -279,3 +279,41 @@ def test_the_cases_of_the_issue_on_the_real_engine(
     found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
     assert len(found) == (not right) and (found or not issues)
     assert right or "The engine's record of a case is not enough here." in found[0]
+
+
+COVERED = "The credit of a covered trust is 5 percent of the income of the trust."
+UNIT = {"entity": "TaxUnit"}
+
+
+# The other module says that a resident trust is covered. The income is 1,000.
+@pytest.mark.parametrize(
+    ("formula", "of_resident", "of_other", "right"),
+    [
+        ("if trust_is_covered: credit_rate * trust_income else: 0", 50, 0, True),
+        ("if trust_is_covered: trust_income + credit_rate else: 0", 1000.05, 0, False),
+        ("if trust_is_covered: trust_income else: 0", 1000, 0, False),
+        ("if trust_is_covered: credit_rate * trust_income + 1 else: 0", 51, 0, False),
+        ("if not trust_is_covered: credit_rate * trust_income else: 0", 0, 50, False),
+    ],
+)
+def test_an_imported_gate_about_a_tax_unit_has_its_value(
+    tmp_path, real_engine, formula, of_resident, of_other, right
+):
+    rate = _rule("credit_rate", "0.05", COVERED, dtype="Rate") | {"kind": "parameter"}
+    rate = {key: rate[key] for key in rate if key not in ("entity", "period", "unit")}
+    other = ("A resident trust is covered.", f"{LAW[:15]}provider", "Judgment")
+    covered = _rule("trust_is_covered", "trust_is_resident", *other) | UNIT
+    del covered["unit"]
+    cases = [
+        {
+            "consumer": {"trust_income": 1000},
+            "provider": {"trust_is_resident": resident},
+            "output": {"credit": credit},
+        }
+        for resident, credit in ((True, of_resident), (False, of_other))
+    ]
+    rules = [rate, _rule("credit", formula, COVERED) | UNIT]
+    issues = engine_findings(tmp_path, real_engine, COVERED, rules, covered, *cases)
+    found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
+    assert len(found) == (not right) and (found or not issues), issues
+    assert right or "The engine's record of a case is not enough here." in found[0]

@@ -248,6 +248,32 @@ def test_foreign_trace_fields_refuse(world, field, value):
     assert got is None or not got[0]
 
 
+@pytest.mark.parametrize(
+    ("imported", "asserted", "known"),
+    [
+        ("TaxUnit", "TaxUnit", True),
+        ("Household", "Household", True),
+        ("Person", "TaxUnit", False),
+        ("TaxUnit", "Person", False),
+        (None, None, False),
+    ],
+)
+def test_an_import_has_a_value_only_for_the_entity_of_the_case(
+    world, imported, asserted, known
+):
+    """The record has the id of the case's entity, and the declarations its kind."""
+    declared = world.artifact["program"]["derived"]
+    declared[0]["entity"], declared[1]["entity"] = imported, asserted
+    got = changed(world).values(world.case, world.content)
+    assert (got is not None and got[0] == {"reported": Decimal(3)}) == known
+    # One query can't ask about two entities.
+    declared.append({**declared[1], "id": ROOT + "#other", "entity": "Family"})
+    world.request["queries"][0]["outputs"].append(ROOT + "#other")
+    record = replace(world.evidence.records[0], request_json=json.dumps(world.request))
+    evidence = replace(changed(world), records=(record,))
+    assert evidence.values(world.case, world.content) is None
+
+
 def test_judgment_cannot_be_currency(world):
     row = world.artifact["program"]["derived"][0]
     row.update(dtype="bool", unit=None, semantics="judgment")
