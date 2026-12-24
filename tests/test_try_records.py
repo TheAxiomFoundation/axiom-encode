@@ -44,6 +44,9 @@ from axiom_encode.harness.encoding_db import (
 )
 from axiom_encode.harness.evals import EvalArtifactMetrics
 from axiom_encode.local_run_sync import plan_sync
+from axiom_encode.repair_candidate_contract import (
+    VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
+)
 from axiom_encode.run_log_export import emit_live_encode_events, export_backfill
 from axiom_encode.supabase_sync import encoding_run_payload
 from axiom_encode.try_records import (
@@ -960,6 +963,104 @@ def test_a_try_that_blocks_its_own_retry_is_kept(tmp_path, capsys):
     )
     assert attempt.try_bytes(1)["companion_test"] == b"# \xfe\n"
     assert untyped_text(attempt.run.iterations[0]) == [MARKER]
+
+
+def _sized(raw: bytes, size: int) -> bytes:
+    """``raw`` as YAML of exactly ``size`` bytes."""
+    return raw + b"#" * (size - len(raw) - 1) + b"\n"
+
+
+LIMIT = VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("escalation", [False, True])
+@pytest.mark.parametrize("role", ["module", "companion_test"])
+def test_an_over_size_rejected_file_keeps_its_verdict(
+    tmp_path, capsys, apply, escalation, role
+):
+    """#2952: one byte over the limit is a refusal with its own findings."""
+    text, tests = module("first"), b"- name: one\n- name: two\n"
+    name = "statutes/26/1/j/2.yaml"
+    expected = {"file": name, "bytes": LIMIT + 1, "limit_bytes": LIMIT}
+    if role == "module":
+        text = _sized(text, LIMIT + 1)
+    else:
+        tests = _sized(tests, LIMIT + 1)
+        expected |= {"file": name.replace(".yaml", ".test.yaml"), "cases": 2}
+    destination = tmp_path / "rejected"
+    args = Harness()._make_args(
+        tmp_path,
+        model=None if escalation else "test-model",
+        apply=apply,
+        sync=False,
+        escalation_enabled=escalation,
+        emit_final_rejected_candidate=destination,
+    )
+
+    attempt = encode(tmp_path, capsys, [Try(text, tests, (MARKER,))], args=args)
+
+    assert attempt.exit_code == 1
+    outcome = attempt.run.outcome
+    assert outcome["final_success"] is False
+    assert outcome["rejected_candidate_oversize"] == [expected]
+    assert outcome["final_rejected_candidate_blocked"]["reason"] == (
+        "UnsafeCorpusPathError"
+    )
+    assert outcome["validation_failure_counts"]
+    assert MARKER in json.dumps(outcome["validation_failures"])
+    assert ("generation_retry_blocked" in outcome) is escalation
+    assert untyped_text(attempt.run.iterations[0]) == [MARKER]
+    assert (
+        f"  rejected_candidate_oversize={expected['file']} "
+        f"bytes={LIMIT + 1} limit={LIMIT}"
+    ) in attempt.log
+    assert not destination.exists()
+
+
+def test_a_rejected_pair_at_the_size_limit_is_still_emitted(tmp_path, capsys):
+    destination = tmp_path / "rejected"
+    args = Harness()._make_args(
+        tmp_path,
+        model="test-model",
+        apply=True,
+        sync=False,
+        escalation_enabled=False,
+        emit_final_rejected_candidate=destination,
+    )
+    tests = _sized(b"[]\n", LIMIT)
+
+    attempt = encode(
+        tmp_path, capsys, [Try(module("first"), tests, (MARKER,))], args=args
+    )
+
+    assert attempt.exit_code == 1
+    assert "rejected_candidate_oversize" not in attempt.run.outcome
+    emitted = destination / "statutes/26/1/j/2.test.yaml"
+    assert emitted.read_bytes() == tests
+
+
+def test_an_over_size_last_try_emits_the_best_earlier_pair(tmp_path, capsys):
+    destination = tmp_path / "rejected"
+    args = Harness()._make_args(
+        tmp_path,
+        model=None,
+        apply=True,
+        sync=False,
+        escalation_enabled=True,
+        emit_final_rejected_candidate=destination,
+    )
+    tries = [
+        Try(module("first"), b"[]\n", (MARKER,)),
+        Try(module("second"), _sized(b"[]\n", LIMIT + 1), (MARKER,)),
+    ]
+
+    attempt = encode(tmp_path, capsys, tries, args=args)
+
+    assert attempt.exit_code == 1
+    assert attempt.run.outcome["rejected_candidate_oversize"][0]["cases"] == 0
+    assert (destination / "statutes/26/1/j/2.yaml").read_bytes() == module("first")
+    assert json.loads((destination / "issues.json").read_text())["attempt_count"] == 2
 
 
 def test_any_error_in_the_keeper_leaves_the_encode_alone(tmp_path, capsys):
