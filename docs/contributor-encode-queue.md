@@ -33,11 +33,19 @@ A version bump on main does not force a new install. Preflight accepts an
 installed runtime from the contributor runtime floor (`runtime_floor`,
 `CONTRIBUTOR_RUNTIME_FLOOR` in `src/axiom_encode/encode_queue/kit.py`) up to
 the signing version, and refuses a runtime outside that range. The floor does
-not move with a version bump. Maintainers raise it only when a merged change
-makes the output of an older runtime invalid or unsafe (for example a
-validator false-positive fix, or a change to the runner's encode command), in
-a follow-up pull request set to the version of the bump that carries the
-change. Both local runners (the parallel runner that the kit starts, and the
+not move with a version bump. It moves up only when a merged change makes the
+output of an older runtime invalid or unsafe (for example a validator
+false-positive fix, or a change to the runner's encode command), to the lowest
+version that carries the change and that the provisioner can install. The
+`Contributor runtime floor` workflow (`scripts/contributor_runtime_floor.py`)
+finds both after each version bump. When the floor is behind, it writes one
+warning on main that names the version and the pull requests, and it
+succeeds, so main does not turn red; a manual run of the workflow fails
+instead. A maintainer then opens the one-line floor pull request. A pull
+request author declares `Contributor floor: raise` (or `none`) in the body
+when the inference from `Validation effect` and the encode input files is
+wrong, for example for a security fix.
+Both local runners (the parallel runner that the kit starts, and the
 serial runner) also refuse to start, before any unit runs, when the installed
 runtime's `encode --help` does not name a flag that the runner passes. When preflight refuses your
 runtime as older than the floor, install the runtime of main. Landing does not
