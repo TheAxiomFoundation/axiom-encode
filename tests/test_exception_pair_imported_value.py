@@ -139,6 +139,26 @@ def test_an_import_that_is_only_a_result_is_named():
     assert f"{NOTE}`imported_tax`." in finding
 
 
+@pytest.mark.parametrize(
+    ("name", "condition"),
+    [
+        ("single", 'filing_status == "single"'),
+        ("max", "max(balance, 0) > 0"),
+    ],
+    ids=["quoted-text", "function-name"],
+)
+def test_text_and_function_names_are_not_imported_values(name, condition):
+    rule = _rule(f"if {condition}: not {TERMS} else: false")
+    finding = _finding([rule], _pair()[:1], exports=[_judgment(name, "fact")])
+    assert NOTE not in finding
+
+
+def test_an_import_that_is_read_and_also_quoted_is_named():
+    rule = _rule(f'if single and filing_status == "single": not {TERMS} else: false')
+    finding = _finding([rule], _pair()[:1], exports=[_judgment("single", "fact")])
+    assert f"{NOTE}`single`." in finding
+
+
 def test_an_import_that_no_rule_reads_is_not_named():
     exports = [_judgment("trust_is_old", "fact"), _judgment(GATE, "fact")]
     finding = _finding([_rule()], _pair(), exports=exports)
@@ -222,3 +242,23 @@ def test_two_versions_that_do_not_parse_as_one_text_are_read_alone():
 def test_odd_imports_add_no_note(imports):
     rules = {"proportion_applies": _rule()}
     assert sc._imported_condition_note(rules, imports, set()) == ""
+
+
+@pytest.mark.parametrize("versions", [None, 7, "x", {"formula": GATE}, [None, 7]])
+def test_odd_versions_add_no_note(versions):
+    rules = {"proportion_applies": {**_rule(), "versions": versions}}
+    imports = [f"{PROVIDER}#{GATE}"]
+    assert sc._imported_condition_note(rules, imports, set()) == ""
+
+
+def test_an_import_read_only_inside_arithmetic_is_left_out():
+    # A known limit: the note covers conditions and plain results.
+    exports = [_judgment("imported_tax", "fact", dtype="Money")]
+    rule = _judgment("tax", f"if {TERMS}: 0 else: imported_tax * 2", dtype="Money")
+    assert NOTE not in _finding([rule], _pair("tax")[:1], exports=exports)
+
+
+def test_a_formula_that_cannot_be_read_names_nothing():
+    rule = _rule('if filing_status == "single": 1 else: "married')
+    imports = [f"{PROVIDER}#single"]
+    assert sc._imported_condition_note({"rule": rule}, imports, set()) == ""

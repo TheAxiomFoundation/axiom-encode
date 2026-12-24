@@ -54560,10 +54560,19 @@ def _imported_condition_note(
         for item in (imports if isinstance(imports, list) else ())
         if isinstance(item, str) and "#" in item
     }
+    texts = [
+        str(version.get("formula"))
+        for rule in principal_rules.values()
+        if isinstance(rule.get("versions"), list)
+        for version in rule["versions"]
+        if isinstance(version, dict)
+    ]
+    # Selector names can hold quoted text and function names. Tokens don't.
     read = {
         name
-        for rule in principal_rules.values()
-        for name in _version_selector_names(rule)
+        for text in texts
+        if _rulespec_formula_tokens(text) is not None
+        for name in _formula_exception_selector_names(text) & _formula_read_names(text)
     }
     names = sorted((read & imported) - own_names)
     if not names:
