@@ -3,6 +3,8 @@
 The words of item (A) are the law's. Item (B) and the modules are made up.
 """
 
+from datetime import date
+
 import pytest
 
 from axiom_encode.harness import proven_readings, reviewed_readings
@@ -174,3 +176,12 @@ def test_the_words_are_read(text, names):
     start, end = reviewed_readings.span(row)
     assert text[start:end] == row["text"]
     assert row["operand_words"][: len(names)] == names
+
+
+def test_the_last_rule_that_quotes_the_words_is_asked():
+    rules, _cases = module()
+    # YAML reads an unquoted date in a table's keys as a date.
+    rules[1]["versions"][0]["values"] = {date(2024, 1, 1): 1}
+    row = proven_readings.rows(H1, LAW)[1]
+    derived = {rule["name"]: rule for rule in rules[1:]}
+    assert proven_readings.groups(row, LAW, derived) == [{"limit"}]
