@@ -222,12 +222,21 @@ def test_a_share_needs_a_whole_word():
     for quote in ("Pay.\n2\nC", "Pay.\n2\nCarr"):
         assert asked(analyze(body, [rule(quote)], marks)) == ["2"]
     assert asked(analyze(body, [rule("Pay.\n2\nCarry")], marks)) == []
+    assert asked(analyze(body, [rule("ay.\n2\nCarry a")], marks)) == ["1"]
     # Nor does a fragment count as an excerpt of its own. A short word does.
     for quote in ("C", "eceip", "y a"):
         missing = [] if quote == "y a" else ["2"]
         assert asked(analyze(body, [rule("Pay.", quote)], marks)) == missing
     assert asked(analyze(body, [rule("Pay.", "a")], marks)) == []
-    assert asked(analyze(body, [rule("ay.\n2\nCarry a")], marks)) == ["1"]
+    # Whole words count beside a fragment.
+    assert asked(analyze(body, [rule("Pay.", "Carry a rec")], marks)) == []
+    # A macron that is a character of its own ends no word.
+    body = "1\nPay.\n2\nMa\u0304ori pilots must file.\n"
+    marks = marks_of(body)
+    for quote in ("Ma", "Ma\u0304", "ori", "\u0304ori"):
+        assert asked(analyze(body, [rule("Pay.", quote)], marks)) == ["2"]
+    assert asked(analyze(body, [rule("Pay.\n2\nMa")], marks)) == ["2"]
+    assert asked(analyze(body, [rule("Pay.", "Ma\u0304ori")], marks)) == []
 
 
 @pytest.mark.parametrize(
@@ -247,7 +256,14 @@ def test_a_share_needs_a_whole_word():
         ("(2)/a", ["2"]),
         ("(2)\u2013(3)", ["2"]),
         ("(1);" + NZ + "(2)", []),
-        ("(1), \u00a7 8(2)", []),
+        # "§ 8(2)" can be of any law.
+        ("(1), \u00a7 8(2)", ["2"]),
+        ("(1); \u00a7 9 Absatz 2 EStG", ["2"]),
+        ("; \u00a7 9 Absatz 2 EStG", ["2"]),
+        (" Absatz 2 EStG", ["2"]),
+        (" Absatz 2", []),
+        (" [Absatz 2]; \u00a7 9 EStG", []),
+        ("(2) [Absatz 2]", []),
         ("(1), \u00a7 (other)8(2)", ["2"]),
         ("(1), \u00a7 (o_r) 8(2)", ["2"]),
         ("0(2)", ["2"]),
@@ -263,6 +279,8 @@ def test_a_citation_counts_whole_or_not_at_all(suffix, missing):
     [
         (f"({NZ}(2))", []),
         (f"See ({NZ}(2)).", []),
+        (f"({NZ}(2)", []),
+        (f"(see {NZ}(2))", []),
         (f"'{NZ}(2)'", []),
         (f"{TARGET}/2", []),
         (f"x/{NZ}(2)", ["2"]),
@@ -273,6 +291,12 @@ def test_a_citation_counts_whole_or_not_at_all(suffix, missing):
 )
 def test_nothing_stands_before_a_citation(source, missing):
     assert asked(analyze(LAW, [rule(FIRST, source=source)], marks_of(LAW))) == missing
+
+
+def test_a_german_qualifier_names_all_its_levels():
+    body = "1\nPay if—\na\nit flies; or\nb\nit falls.\n2\nStop.\n"
+    cited = rule("Pay if", "it falls.", "Stop.", source=f"{NZ} Absatz 1, Nummer a")
+    assert asked(analyze(body, [cited], marks_of(body))) == []
 
 
 def test_an_excerpt_of_another_unit_covers_nothing():
@@ -352,21 +376,10 @@ def test_deferrals():
     marks = marks_of(FILING)
     precise = analyze(FILING, [rule(FIRST)], marks, [deferral(PRECISE)])
     assert asked(precise) == []
-    # Main finds this deferral imprecise, since the text alone has no part (2).
-    assert found(precise, IMPRECISE) == []
-    before, _ = _before_and_after(FILING, [rule(FIRST)], marks, [deferral(PRECISE)])
-    assert len(found(before, IMPRECISE)) == 1
     vague = analyze(FILING, [rule(FIRST)], marks, [deferral("Later.")])
     (issue,) = found(vague, IMPRECISE)
     assert "1 source branch that it would cover is neither encoded" in issue
     assert issue.split("\n")[0].endswith("dependency: `2`.")
-    # Two entries for one part are judged each by itself.
-    both = [deferral("Later."), deferral(PRECISE), deferral("Soon.")]
-    entries = found(analyze(FILING, [rule(FIRST)], marks, both), IMPRECISE)
-    assert [i.subject.field for i in entries] == [
-        "module.deferred_outputs[0].reason",
-        "module.deferred_outputs[2].reason",
-    ]
     # The deferral of a part covers what is below it and nothing beside it.
     body = FILING + "a\nand sign it.\n3\nStop.\n"
     analysis = analyze(body, [rule(FIRST)], marks_of(body), [deferral(PRECISE)])
@@ -375,43 +388,26 @@ def test_deferrals():
         FILING, [rule(FIRST)], marks, [deferral(PRECISE.replace("(2)", "(1)"), "1")]
     )
     assert asked(elsewhere) == ["2"]
+    # The heading of the next subsection is no evidence for this one.
+    heading = "How to file a federal return copy"
+    body = f"1\nPay.\n2\nA pilot must carry it.\n{heading}\n3\nFile.\n"
+    at = body.index(heading)
+    marks = marks_of(body, extra=[[at, at + len(heading), "heading"]])
+    analysis = analyze(body, [rule("Pay.", "File.")], marks, [deferral(PRECISE)])
+    assert "neither encoded nor precisely deferred" in found(analysis, IMPRECISE)[0]
 
 
-def test_deferrals_of_what_the_outline_does_not_have_read_as_on_main():
-    marks = marks_of(FILING)
-    for path in ("3", "2/a", "2a"):
-        entry = [deferral(PRECISE.replace("(2)", f"({path})"), path)]
-        before, after = _before_and_after(FILING, [rule(FIRST)], marks, entry)
-        assert found(after, IMPRECISE) == found(before, IMPRECISE) != []
-        assert asked(after) == ["2"]
-    root = [{"output": f"{TARGET}#receipt", "reason": PRECISE}]
-    before, after = _before_and_after(FILING, [rule(FIRST)], marks, root)
-    kinds = "complete-source-unit:deferral/"
-    assert [i for i in before.issues if i.check.startswith(kinds)] == [
-        i for i in after.issues if i.check.startswith(kinds)
-    ]
-    # Without an outline nothing changes.
-    broken = FILING + "2\nStop.\n"
-    for marks in (None, marks_of(broken)):
-        before, after = _before_and_after(
-            broken, [rule(FIRST)], marks, [deferral(PRECISE)]
-        )
-        assert found(after, IMPRECISE) == found(before, IMPRECISE) != []
-
-
-def test_deferrals_of_a_paragraph_and_an_inserted_subsection():
-    body = (
-        "1\nThe levy is due.\n2\nIf the kite is red,—\na\n"
-        "the pilot must file a federal return copy.\n"
-        "2A\nThe pilot must file a federal return copy.\n"
+@pytest.mark.parametrize("path", ["2", "1", "3", "2/a", "2a"])
+@pytest.mark.parametrize("reason", ["Later.", None])
+def test_the_findings_of_main_on_a_deferral_stay(path, reason):
+    reason = reason or PRECISE.replace("(2)", f"({path})")
+    before, after = _before_and_after(
+        FILING, [rule(FIRST)], marks_of(FILING), [deferral(reason, path)]
     )
-    entries = [
-        deferral(PRECISE.replace("(2)", "(2)(a)"), "2/a"),
-        deferral(PRECISE.replace("(2)", "(2A)"), "2A"),
+    assert len(found(before, IMPRECISE)) == 1
+    assert [*map(finding_key, found(after, IMPRECISE))] == [
+        *map(finding_key, found(before, IMPRECISE))
     ]
-    rules = [rule("The levy is due.", "If the kite is red")]
-    analysis = analyze(body, rules, marks_of(body), entries)
-    assert asked(analysis) == [] and found(analysis, IMPRECISE) == []
 
 
 def test_a_wrapper_or_a_repealed_part_has_no_words_to_ask_for():
@@ -457,6 +453,42 @@ def test_a_marked_heading_is_no_law(heading):
     marks = marks_of(note, extra=[[at, at + 12, "heading"]])
     wide = rule("Pay.", "Note: fines.\n3\nFile.")
     assert asked(analyze(note, [wide], marks)) == ["2"]
+
+
+NOTE = "Section 8(2): repealed, on 2 May 2024, by section 2\nof the Kites Act"
+
+
+@pytest.mark.parametrize(
+    "below, missing",
+    [
+        (f"{NOTE}.", []),
+        (f"{NOTE}.\nPenalties", []),
+        (f"{NOTE}\n2024 (2024 No 5).", []),
+        ("Compare: 1969 No 20 s 4\n1980 No 5 s 2", []),
+        ("Compare: 1969 No 20 s 4\n1980 No 5 s 2\nPenalties", []),
+        # The note never ends, so nothing shows that this is law.
+        (f"{NOTE}\nA pilot must pay", []),
+        (f"{NOTE}.\nA pilot must pay.", ["2"]),
+        ("Compare: 1969 No 20 s 4\nA pilot must pay.", ["2"]),
+    ],
+)
+def test_a_note_of_a_repeal_can_wrap(below, missing):
+    body = f"1\nPay.\n2\n[Repealed]\n{below}\n3\nFile.\n"
+    assert asked(analyze(body, [rule("Pay.", "File.")], marks_of(body))) == missing
+
+
+def test_a_repealed_parent_is_read_without_its_paragraphs():
+    body = "1\nPay.\n2\n[Repealed]\na\n[Repealed]\nb\n[Repealed]\n3\nFile.\n"
+    rules = [rule("Pay.", "File.")]
+    assert asked(analyze(body, rules, marks_of(body))) == []
+    live = body.replace("b\n[Repealed]", "b\nFly.")
+    assert asked(analyze(live, rules, marks_of(live))) == ["2/b"]
+
+
+def test_a_wrapped_note_is_no_share_of_an_excerpt():
+    body = f"1\nPay.\n2\nFly.\n{NOTE.replace('repealed', 'amended')}.\n3\nFile.\n"
+    wide = rule("Pay.", "of the Kites Act.\n3\nFile.")
+    assert asked(analyze(body, [wide], marks_of(body))) == ["2"]
 
 
 # --- the outline -------------------------------------------------------------
@@ -710,6 +742,43 @@ def test_a_false_sentence_stays_where_nothing_else_asks_for_subsection_2():
     assert asked(analyze(body, rules, marks_of(body))) == ["2"]
 
 
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("1Pay.", "2Carry a receipt."),
+        ("1Die Hauptregel gilt.", "2Die Sonderregel gilt."),
+        ("1Pay.", "2EU pilots carry a receipt."),
+    ],
+)
+def test_glued_sentences_stay(first, second):
+    body = f"1\n{first}{second}\n2\nFile under section 80KW.\n"
+    rules = [rule(first, source=f"{NZ}(2)")]
+    before, after = _before_and_after(body, rules, marks_of(body))
+    assert "satz-2" in asked(before)
+    assert "satz-2" in asked(after) and "satz-80" not in asked(after)
+
+
+@pytest.mark.parametrize(
+    "words, stays",
+    [
+        ("See sections 80KA to 80KW.", False),
+        ("See section 5, 6B, and 80KW.", False),
+        ("See s 80KW.", False),
+        ("See Form 80KW.", True),
+        ("Nothing. 80KW pays.", True),
+    ],
+)
+def test_only_the_number_of_a_section_is_a_false_sentence(words, stays):
+    body = f"1\nGo.\n2\n{words}\n"
+    before, after = _before_and_after(body, [], marks_of(body))
+    assert "satz-80" in asked(before)
+    assert ("satz-80" in asked(after)) == stays
+    at = body.index("80KW")
+    marked = marks_of(body, extra=[[at, at + 4, "intref"]])
+    if words.count("80K") == 1:
+        assert sentences(analyze(body, [], marked)) == []
+
+
 def test_a_sentence_by_name_stays():
     body = "1\nSatz 1: Pay.\nSatz 2: Carry a receipt.\n2\nFile under section 80KW.\n"
     rules = [rule("Pay.", source=f"{NZ}(2)")]
@@ -863,7 +932,7 @@ def finding_key(issue):
     return getattr(issue, "check", None), text
 
 
-def test_only_false_sentences_and_refusals_of_precise_deferrals_go():
+def test_only_false_sentences_go():
     seen = Counter()
     for seed in range(400):
         body, rules, marks, deferred = made_up_case(seed)
@@ -876,11 +945,6 @@ def test_only_false_sentences_and_refusals_of_precise_deferrals_go():
                 continue
             seen["gone"] += 1
             assert outline.parts
-            if issue.check == IMPRECISE:
-                seen["deferred"] += 1
-                assert issue.found == PRECISE and issue.subject.branch == "2"
-                assert "2" not in asked(after)
-                continue
             assert issue.check == STRUCTURE and "satz-" in issue.subject.branch
         new = {finding_key(i) for i in after.issues} - {
             finding_key(i) for i in before.issues
@@ -890,7 +954,7 @@ def test_only_false_sentences_and_refusals_of_precise_deferrals_go():
         if not outline.parts:
             assert {key[0] for key in new} <= {UNREAD}
     assert seen["before"] > 1500 and seen["outlines"] > 60
-    assert seen["gone"] > 20 and seen["new"] > 100 and seen["deferred"] > 0
+    assert seen["gone"] > 20 and seen["new"] > 100
 
 
 # --- time --------------------------------------------------------------------

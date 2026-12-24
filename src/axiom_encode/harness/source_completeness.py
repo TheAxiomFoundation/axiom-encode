@@ -10566,9 +10566,6 @@ def _analyze_rulespec_payload(
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
     )
-    imprecise_deferrals, imprecise_deferral_paths = _deferral_findings_of_marked_parts(
-        imprecise_deferrals, imprecise_deferral_paths, marked
-    )
     # Like a source-bound proof excerpt, a precise clause accounts for its
     # structural owner. It does not defer that owner's other obligations.
     all_covered_paths.update(clause.path for clause in deferred_clauses)
@@ -10748,7 +10745,7 @@ def _analyze_rulespec_payload(
     ] + [
         (marked, branch)
         for branch in marked.branches
-        if not _is_repealed_marked_part(branch, marked.law)
+        if branch.path not in marked.repealed
     ]
     for reading, branch in demanded_branches:
         if reading.covers(branch):
@@ -12089,10 +12086,11 @@ class _StructureReading:
     text: str = ""
     encoded_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
     deferred_paths: set[tuple[str, ...]] = dataclass_field(default_factory=set)
-    # The source with the headings that the publisher marks left blank.
-    law: str = ""
-    # What this reading finds wrong with an entry of `module.deferred_outputs`.
-    deferral_issues: dict[str, str] = dataclass_field(default_factory=dict)
+    # The text of each part that is repealed, without the parts below it.
+    repealed: dict[tuple[str, ...], tuple[int, int]] = dataclass_field(
+        default_factory=dict
+    )
+    marks: PublisherSpans | None = None
     # Why a New Zealand row with numbered label marks has no parts here.
     refusal: str = ""
 
@@ -12104,17 +12102,11 @@ class _StructureReading:
         )
 
 
-# The publisher's notes may follow it: "Compare: ..." and "Section 8(2): repealed,
-# on ...".
-_PUBLISHER_NOTE = (
-    r"(?:Compare:|[^:\r\n]{1,80}: "
-    r"(?:amended|inserted|repealed|replaced|revoked|substituted), on )"
+_HISTORY_NOTE = re.compile(
+    r"[^:\r\n]{1,80}: (?:amended|inserted|repealed|replaced|revoked|substituted), on "
 )
-_PUBLISHER_NOTE_LINE = re.compile(_PUBLISHER_NOTE)
-_REPEALED_MARKED_PART = re.compile(
-    r"\([^()]+\)\s*\[(?:Repealed|Revoked)\]"
-    rf"(?:\s*[\r\n]\s*{_PUBLISHER_NOTE}[^\r\n]*)*\s*"
-)
+_COMPARE_NOTE = re.compile(r"Compare: ")
+_COMPARE_NOTE_GOES_ON = re.compile(r"(?:\d{4} )?(?:No|rr?|ss?|cls?) \d")
 # How a line of law ends. "etc." can end a heading.
 _ENDS_A_SENTENCE = re.compile(
     r"(?:(?<!\betc)[.]|[;:,\u2012-\u2015]|\b(?:and|but|or))[)\]\u2019\u201d]*\s*\Z"
@@ -12125,8 +12117,12 @@ _HEADING_ON_ANOTHER_SECTION = re.compile(
     r"(?:Application|Effect|Exclusion|Meaning|Modification|Operation|Relationship) "
     r"(?:from|of|to|with) sections? "
 )
-# "Satz 2" is no number of a section.
-_SENTENCE_BY_NAME = re.compile(r"\s*Satz\b", re.IGNORECASE)
+# What makes 80 in "sections 80KA to 80KW" the number of a section.
+_SECTION_NUMBER = re.compile(r"[0-9]+[A-Z]{2,}(?![^\W_])")
+_SECTION_NUMBERS_BEFORE = re.compile(
+    r"\b(?:[Ss]ections?|[Ss]ubsections?|ss?) \(?"
+    r"(?:[0-9]+[A-Z]*\)?(?:, (?:and |or )?| (?:and|or|to) |[-\u2013])\(?){0,20}\Z"
+)
 # A line with one of these can state law. A heading has none of them.
 _NOT_A_HEADING_LINE = re.compile(
     r"[.;:?!\u2012-\u2015]|[,-]\s*$|"
@@ -12146,8 +12142,7 @@ def _marked_structure(
 ) -> _StructureReading:
     """The subsections that the publisher's labels prove, for the structure check.
 
-    Only that check and the findings on deferrals of these parts read them.
-    ``publisher_spans`` belong to this very text.
+    Only that check reads them. ``publisher_spans`` belong to this very text.
     """
 
     if publisher_spans is None or publisher_spans.numbered_label_count() < 2:
@@ -12185,27 +12180,28 @@ def _marked_structure(
         path
         for rule in payload.get("rules") or ()
         if isinstance(rule, dict)
-        for path in _paths_from_source_reference(
-            _whole_citations(str(rule.get("source") or ""), corpus_citation_path),
-            corpus_citation_path=corpus_citation_path,
-            branches=branches,
+        for path in _cited_marked_paths(
+            str(rule.get("source") or ""), corpus_citation_path
         )
     }
     encoded_paths |= _marked_parts_of_excerpts(
         payload,
         parts=outline.parts,
-        law=unlabelled_law,
+        law=_without_notes(unlabelled_law),
         unlabelled_branches=unlabelled_branches,
         source_text=source_text,
         corpus_citation_path=corpus_citation_path,
     )
-    # The readers of a deferral's reason know a label by its brackets.
-    deferred_paths, deferral_issues = _deferred_coverage(
+    # The readers of a deferral's reason know a label by its brackets. The heading
+    # of the next subsection is no evidence for this one.
+    law = _without_headings(source_text, publisher_spans)
+    deferred_paths, _ = _deferred_coverage(
         payload,
         corpus_citation_path=corpus_citation_path,
         source_text=source_text,
         branches=tuple(
-            replace(branch, text=_bracketed_part_text(branch)) for branch in branches
+            replace(branch, text=_bracketed_part_text(branch, law))
+            for branch in branches
         ),
         authenticated_same_act_aliases=authenticated_same_act_aliases,
         resolved_dependency_outputs=resolved_dependency_outputs,
@@ -12215,45 +12211,9 @@ def _marked_structure(
         unlabelled_law,
         encoded_paths,
         deferred_paths,
-        law=_without_headings(source_text, publisher_spans),
-        deferral_issues={_deferral_record(issue): issue for issue in deferral_issues},
+        repealed=_repealed_parts(branches, unlabelled_law),
+        marks=publisher_spans,
     )
-
-
-def _deferral_record(issue: str) -> str:
-    """The entry that a deferral finding is about: `module.deferred_outputs[0]`."""
-
-    subject = getattr(issue, "subject", None)
-    return ((subject.field if subject else None) or "").partition("]")[0]
-
-
-def _deferral_findings_of_marked_parts(
-    issues: list[str],
-    imprecise_paths: list[tuple[int, tuple[str, ...]]],
-    marked: _StructureReading,
-) -> tuple[list[str], list[tuple[int, tuple[str, ...]]]]:
-    """The deferral findings, read from the outline for the parts that it has.
-
-    The text alone holds no such part, so it finds every reason imprecise. With
-    the part's own words a precise reason passes, and another one keeps its
-    finding. A deferral of anything else keeps the finding of the text.
-    """
-
-    parts = {branch.path for branch in marked.branches}
-    paths = {index: path for index, path in imprecise_paths if path and path in parts}
-    kept: list[str] = []
-    places: dict[int, int] = {}
-    for index, issue in enumerate(issues):
-        if index in paths:
-            replacement = marked.deferral_issues.get(_deferral_record(issue))
-            if replacement is None:
-                continue
-            issue = replacement
-        places[index] = len(kept)
-        kept.append(issue)
-    return kept, [
-        (places[index], path) for index, path in imprecise_paths if index in places
-    ]
 
 
 def _without_headings(text: str, marks: PublisherSpans) -> str:
@@ -12265,65 +12225,78 @@ def _without_headings(text: str, marks: PublisherSpans) -> str:
 
 
 _CITATION_CHUNK = re.compile(r"[^\s,;]+")
-_CITED_PART = r"(?:(?:/[A-Za-z0-9-]+)+|(?:\([A-Za-z0-9-]+\))+)?(?:#\w+)?"
-_CITATION_OF_THE_UNIT_GOES_ON = re.compile(_CITED_PART, re.ASCII)
-_OTHER_CITATION = re.compile(
-    rf"\u00a7*[A-Za-z0-9:.-]*(?:/[A-Za-z0-9:.-]+)*{_CITED_PART}", re.ASCII
+_CITED_PART = re.compile(
+    r"(?P<part>(?:/[A-Za-z0-9-]+)+|(?:\([A-Za-z0-9-]+\))+)?(?:#\w+)?", re.ASCII
 )
 _QUOTATION_MARKS = "\"'`[]\u2018\u2019\u201c\u201d"
+# Main's messages name a part as "[Absatz 2, Nummer a]".
+_GERMAN_QUALIFIER = re.compile(
+    r"\s+\[?(?P<part>Absatz\s+\d+[a-z]*(?:,?\s+(?:Nummer|Buchstabe)\s+[0-9a-z]+)*)"
+    r"\]?\s*(?=$|[;.\r\n])",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
-def _whole_citations(source: str, corpus_citation_path: str) -> str:
-    """``source`` with NUL for each citation that has anything else in it.
+def _cited_marked_paths(source: str, corpus_citation_path: str) -> set[tuple[str, ...]]:
+    """The parts of this unit that a rule's `source:` names.
 
-    The shared reader of `source:` stops at the last part that it knows, so it
-    takes `8(2)xyz`, `8(2)(a_b)` and `x/<unit>(2)` for subsection (2). A chunk
-    between spaces, commas and semicolons counts whole or not at all, and
-    nothing around a bad one is joined.
+    The shared reader stops at the last part that it knows and credits a
+    qualifier anywhere in the text, so it takes `8(2)xyz`, `x/<unit>(2)` and
+    "§ 9 Absatz 2" of another law for subsection (2). Here a citation starts with
+    this unit's name and counts whole or not at all, and a qualifier counts only
+    right behind it, with nothing after.
     """
 
-    units = _authoritative_source_unit_aliases(corpus_citation_path)
-
-    def whole(match: re.Match[str]) -> str:
-        chunk = match.group()
-        core = chunk.rstrip(".:?!").strip(_QUOTATION_MARKS).rstrip(".:?!")
-        opened, closed = core.count("("), core.count(")")
-        if opened > closed and core.startswith("("):
-            core = core[1:]
-        elif closed > opened and core.endswith(")"):
-            core = core[:-1]
-        elif re.fullmatch(r"\([^()]+(?:\([^()]*\))*\)", core) and "/" in core:
-            core = core[1:-1]
-        lowered = core.lower()
-        named = [unit for unit in units if unit.lower() in lowered]
-        if named:
-            good = any(
-                lowered.startswith(unit.lower())
-                and _CITATION_OF_THE_UNIT_GOES_ON.fullmatch(core, len(unit))
-                for unit in named
-            ) or (
-                # Another unit whose name starts like this one, such as 80.
-                not any(
-                    re.search(rf"{re.escape(unit)}(?![a-z0-9])", lowered, re.I)
-                    for unit in named
+    units = [
+        unit.lower()
+        for unit in _authoritative_source_unit_aliases(corpus_citation_path)
+    ]
+    paths: set[tuple[str, ...]] = set()
+    for chunk in _CITATION_CHUNK.finditer(source):
+        core = _unwrapped_citation(chunk.group()).lower()
+        for unit in units:
+            cited = _CITED_PART.fullmatch(core, len(unit))
+            if not core.startswith(unit) or cited is None:
+                continue
+            if cited["part"]:
+                paths.add(tuple(re.findall(r"[a-z0-9-]+", cited["part"])))
+            elif "#" not in core and (
+                qualifier := _GERMAN_QUALIFIER.match(source, chunk.end())
+            ):
+                paths.add(
+                    tuple(
+                        re.findall(
+                            r"(?:absatz|nummer|buchstabe)\s+([0-9a-z]+)",
+                            qualifier["part"].lower(),
+                        )
+                    )
                 )
-                and _OTHER_CITATION.fullmatch(core) is not None
-            )
-        else:
-            good = (
-                not re.search(r"[(/\u00a7]", core)
-                or _OTHER_CITATION.fullmatch(core) is not None
-            )
-        return chunk if good else "\0"
+    return paths
 
-    return _CITATION_CHUNK.sub(whole, source)
+
+def _unwrapped_citation(chunk: str) -> str:
+    core = chunk.rstrip(".:?!").strip(_QUOTATION_MARKS).rstrip(".:?!")
+    opened, closed = core.count("("), core.count(")")
+    if opened > closed and core.startswith("("):
+        return core[1:]
+    if closed > opened and core.endswith(")"):
+        return core[:-1]
+    if core.startswith("(") and core.endswith(")"):
+        return core[1:-1]
+    return core
+
+
+# A macron can be a character of its own ("Ma\u0304ori"), and `\w` leaves it out.
+_WORD = re.compile(
+    r"(?:\w|[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])+"
+)
 
 
 def _holds_a_whole_word(text: str, start: int, end: int) -> bool:
     return any(
-        not (word.start() == start and re.match(r"\w", text[start - 1 : start]))
-        and not (word.end() == end and re.match(r"\w", text[end : end + 1]))
-        for word in re.compile(r"\w+").finditer(text, start, end)
+        not (word.start() == start and _WORD.match(text[start - 1 : start]))
+        and not (word.end() == end and _WORD.match(text[end : end + 1]))
+        for word in _WORD.finditer(text, start, end)
     )
 
 
@@ -12336,29 +12309,67 @@ def _quotes_a_whole_word(quoted: str, text: str) -> bool:
     return False
 
 
-def _bracketed_part_text(branch: SourceStructureBranch) -> str:
-    return f"{branch.label} {branch.text[len(branch.label) - 2 :].lstrip()}"
+def _bracketed_part_text(branch: SourceStructureBranch, law: str) -> str:
+    own = law[branch.start + len(branch.label) - 2 : branch.end].strip()
+    return f"{branch.label} {own}"
 
 
-def _is_repealed_marked_part(branch: SourceStructureBranch, law: str) -> bool:
-    """A part that only says "[Repealed]" has nothing to encode or defer.
+def _without_notes(text: str) -> str:
+    """``text`` with the publisher's notes left blank, at the same positions.
 
-    The heading of the next part stands in its text and says nothing of it.
-    ``law`` has no heading that the publisher marks. Any other one has to be a
-    single line that reads like a heading.
+    "Compare: 1969 No 20 s 4" is one, and "Section 8(2): repealed, on ...". The
+    second kind ends with a stop, so it runs on over lines without one. Labels
+    are NUL here, and no note runs past one.
     """
 
-    text = _bracketed_part_text(
-        replace(branch, text=law[branch.start : branch.end].strip())
-    )
-    if _REPEALED_MARKED_PART.fullmatch(text):
-        return True
-    line = _last_line_start(text)
-    return (
-        branch.end < len(law)
-        and _NOT_A_HEADING_LINE.search(text, line) is None
-        and _REPEALED_MARKED_PART.fullmatch(text[:line]) is not None
-    )
+    lines: list[str] = []
+    history = compare = False
+    for line in text.splitlines(keepends=True):
+        words = line.strip()
+        history = "\0" not in words and (
+            history or _HISTORY_NOTE.match(words) is not None
+        )
+        compare = (
+            _COMPARE_NOTE.match(words) is not None
+            or compare
+            and (not words or _COMPARE_NOTE_GOES_ON.match(words) is not None)
+        )
+        lines.append(re.sub(r"[^\r\n]", " ", line) if history or compare else line)
+        history = history and not words.endswith(".")
+    return "".join(lines)
+
+
+def _repealed_parts(
+    branches: Sequence[SourceStructureBranch], unlabelled_law: str
+) -> dict[tuple[str, ...], tuple[int, int]]:
+    """The parts that only say "[Repealed]", which nobody can encode or defer.
+
+    The parts below a repealed one are read by themselves. One line may follow
+    that reads like the heading of the next part. ``unlabelled_law`` has no
+    heading that the publisher marks.
+    """
+
+    text = _without_notes(unlabelled_law)
+    repealed: dict[tuple[str, ...], tuple[int, int]] = {}
+    for branch, following in zip(branches, (*branches[1:], None), strict=True):
+        end = branch.end if following is None else following.start
+        lines = [
+            line.strip()
+            for line in text[branch.start : end].replace("\0", " ").splitlines()
+            if line.strip()
+        ]
+        if (
+            lines
+            and lines[0] in ("[Repealed]", "[Revoked]")
+            and (
+                len(lines) == 1
+                or len(lines) == 2
+                and following is not None
+                and _NOT_A_HEADING_LINE.search(lines[1]) is None
+            )
+        ):
+            repealed[branch.path] = branch.start, end
+    return repealed
 
 
 def _last_line_start(text: str) -> int:
@@ -12366,7 +12377,7 @@ def _last_line_start(text: str) -> int:
 
 
 def _own_words_end(unlabelled: str, start: int, end: int) -> int:
-    """Where a subsection's own words end, before headings and notes at its end.
+    """Where a subsection's own words end, before the headings at its end.
 
     The headings of the next subsection stand above its label, so in the text
     before it. A line there counts as one if it has no stop, whatever it says.
@@ -12375,37 +12386,56 @@ def _own_words_end(unlabelled: str, start: int, end: int) -> int:
 
     while (body := unlabelled[start:end].rstrip()) and "\0" not in body[-1]:
         line = _last_line_start(body)
-        if body[:line].rstrip().endswith("\0") or (
-            _ENDS_A_SENTENCE.search(body, line)
-            and not _PUBLISHER_NOTE_LINE.match(body, line)
-        ):
+        if body[:line].rstrip().endswith("\0") or _ENDS_A_SENTENCE.search(body, line):
             return start + len(body)
         end = start + line
     return start
 
 
+def _is_section_number(
+    source_text: str, start: int, marks: PublisherSpans | None
+) -> bool:
+    """Whether the number at ``start`` is shown to begin no German sentence.
+
+    Either the publisher marks it, as a label or in a reference, or capitals end
+    it and "section" stands before it. "1Pay.2Carry a receipt." has neither.
+    """
+
+    number = re.compile(r"[0-9]+").match(source_text, start)
+    if number is None:
+        return False
+    if marks is not None and marks.covers(*number.span()):
+        return True
+    return (
+        _SECTION_NUMBER.match(source_text, start) is not None
+        and _SECTION_NUMBERS_BEFORE.search(source_text[max(0, start - 200) : start])
+        is not None
+    )
+
+
 def _is_false_sentence(
     branch: SourceStructureBranch, marked: _StructureReading, source_text: str
 ) -> bool:
-    """Whether the marks show that a "German sentence" is none.
+    """Whether a "German sentence" is shown to be none and leaves no gap.
 
-    From the first label on, the parts cover every character of the row, and
-    each part is asked for by itself. Above it, and in a part that isn't asked
-    for since it is repealed, only a sentence goes that starts in the last line,
-    if that is a heading on another section: other words there can state law
-    that nothing else asks for.
+    Its number has to be a section's. From the first label on, the parts cover
+    every character of the row, and each part is asked for by itself. Above it,
+    and in a part that isn't asked for since it is repealed, only a sentence
+    goes that starts in the last line, if that is a heading on another section:
+    other words there can state law that nothing else asks for.
     """
 
-    if branch.kind != "sentence" or _SENTENCE_BY_NAME.match(source_text, branch.start):
+    if branch.kind != "sentence" or not _is_section_number(
+        source_text, branch.start, marked.marks
+    ):
         return False
     limit = marked.branches[0].start
     if branch.start >= limit:
         limit = max(
             (
-                part.end
-                for part in marked.branches
-                if part.start <= branch.start < part.end
-                and _is_repealed_marked_part(part, marked.law)
+                end
+                for start, end in marked.repealed.values()
+                if start <= branch.start < end
             ),
             default=0,
         )
