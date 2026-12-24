@@ -1570,7 +1570,8 @@ def test_a_finding_on_another_clause_gets_no_hint_on_a_fixed_fact(listed, hint):
 @pytest.mark.parametrize("push", [False, True])
 def test_a_pending_entry_works_in_a_local_run_only(monkeypatch, push):
     """An author can try an entry before its review. A push refuses it."""
-    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    for name in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME"):
+        monkeypatch.delenv(name, raising=False)
     if push:
         monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     text, payload, cases = fixed_unit()
