@@ -270,18 +270,15 @@ def render_start_basis_guidance(
             + (f" with `effective_to: {end.isoformat()}`" if end else "")
             for name, field, value, end in carried_starts
         )
-        keep_end = (
-            ". Write a listed `effective_to` too, unchanged"
-            if any(end for *_, end in carried_starts)
-            else ""
-        )
         bases.append(
             "`carried`: the start that the module this encode replaces already "
             f"writes for a rule of the same name. Only these: {listed}. Keep the "
             "exact rule name, write that date once, at that field, and give the "
             "rule no `effective_period` proof atom that quotes a date. A rule that "
             "is listed with several starts keeps each of them with the content of "
-            "that version: do not give today's content an earlier start" + keep_end
+            "that version: do not give today's content an earlier start. "
+            "Keep the end of each listed version as it is: write a listed "
+            "`effective_to` unchanged, and add none where none is listed"
         )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)

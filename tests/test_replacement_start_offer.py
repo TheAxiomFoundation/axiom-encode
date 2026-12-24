@@ -124,7 +124,7 @@ def test_an_old_end_is_offered_with_its_start():
     assert [end for *_, end in offered] == [date(2012, 9, 30), None]
     text = _guidance(carried_starts=offered)
     assert "`2008-10-01` with `effective_to: 2012-09-30`, `allowance` at" in text
-    assert "Write a listed `effective_to` too, unchanged" in text
+    assert "write a listed `effective_to` unchanged" in text
     ended["rules"][0]["versions"][0]["effective_to"] = "September 2012"
     assert _offered(yaml.safe_dump(ended, sort_keys=False)) == ()
 
@@ -216,7 +216,7 @@ def test_the_text_names_each_offered_start_and_the_preference():
     text = _guidance(
         carried_starts=(("allowance", "versions[0].effective_from", OLD, None),)
     )
-    assert "effective_to" not in text
+    assert "add none where none is listed" in text
     assert "Only these: `allowance` at `versions[0].effective_from`: `2008-10-01`." in (
         text
     )
