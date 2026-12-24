@@ -512,25 +512,30 @@ versions), in this order (`start_basis`):
   start (`printed_date_role`), in the unit text and in an outside text. The
   forms are closed. Directly before the date stands `effective`, `eff.`,
   `operative`, `beginning`, `commencing`, `starting`, `takes effect`, `into
-  force`, `with effect from` or `applies on and after`; or `for` and a period
+  force`, `with effect from` or `this section applies on and after`; or `for` and a period
   and `on or after` (`for months on or after`); or, with its capital at the start
   of the text or of a sentence, `On or after`, `As of` or `From`, also behind an
   exception without an inner comma (`Except as provided in subsection (3), on and
   after`); or a change of an amount (`increased to $1,600 on`). Or the text prints
   the date and also says `beginning after` the day before it. These take the basis
   away: the end of a rule (`repeal`, `expire`, `terminate`, `sunset`, `cease`,
-  `discontinue`, `suspend`, `void`, `no longer`, `shall not apply`) in the clause
+  `discontinue`, `suspend`, `void`, `eliminate`, `abolish`, `inoperative`, `no
+  longer`, `shall not apply`, `not be allowed`) in the clause
   before the date or in the next 120 characters of its sentence; `before`,
   `until`, `end`, `not`, `no` or `unless` after the last comma before the date;
   and `example` in the 400 characters before it. So `lawfully residing in the
   United States on August 22, 1996`, `until January 1, 2005`, `by September 30,
   2006` and `convictions after August 22, 1996` are no start. Known costs, right
   starts that are refused: `sales made on or after`, a change day behind a bare
-  `on`, `shall be in effect on`, `retroactive to`, a period in a heading without a
-  start word, a start that stands in a list item, an administrative history such
+  `on`, `shall be in effect on`, `retroactive to`, a period without a start word
+  (`for the period May 1, 1983, through July 31, 1984`), `from`, `as of` or `on and
+  after` inside a sentence, in a list item or behind a heading, an exception with
+  an inner comma, an amount without a change verb, a rule whose own text ends
+  something (`Effective October 1, 2025, the agency must terminate benefits`), an administrative history such
   as `(7-1-24)` and a register citation. Known limits: a form does not prove which
   rule of the unit it dates; `the State plan effective July 16, 1996` and a period
-  that belongs to a person also pass; `effective` in a history note dates one
+  or an amount that belongs to a person also pass; `On and after January 1, 2027,
+  no credit is allowed` passes, because it can be the start of the new rule; `effective` in a history note dates one
   amendment of the text. A date that is no start still says that the unit is not
   silent, so it bars the snapshot.
 - `heading`: the unit's witnessed publisher heading states it in the

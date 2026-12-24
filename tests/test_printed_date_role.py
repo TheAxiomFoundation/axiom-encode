@@ -88,6 +88,15 @@ def refused(tmp_path, start, text, *, unit=STATUTE):
         ("2027-01-01", "Effective January 1, 2027, this section is repealed."),
         ("2027-01-01", "Beginning January 1, 2027, the paragraph no longer applies."),
         ("2026-06-30", "(b) Repealed. Effective June 30, 2026."),
+        ("2018-07-01", "(b) Repealed by P 100-5. Effective July 1, 2018."),
+        ("2025-01-01", "Repeal: effective January 1, 2025."),
+        ("2027-01-01", "On and after January 1, 2027, a credit shall not be allowed."),
+        (
+            "2006-01-01",
+            "No credit is given for years beginning on or after January 1, 2006.",
+        ),
+        ("1996-08-22", "An alien who applies on or after August 22, 1996, waits."),
+        ("2001-01-01", "(i) on or after January 1, 2001, a child of the member; or"),
         ("2020-01-01", "The credit is no longer allowed, effective January 1, 2020."),
         ("2020-01-01", "The rule is discontinued, effective January 1, 2020."),
         # A period of service, an amount that a person has, an example.

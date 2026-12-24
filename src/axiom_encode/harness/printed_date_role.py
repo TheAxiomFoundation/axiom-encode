@@ -33,7 +33,10 @@ _START_LEAD = re.compile(
     rf"|\b(?:takes?|taking|took)\s+effect{_JOIN}"
     rf"|\b(?:comes?|coming|came|enters?|entering|entered)\s+into\s+force{_JOIN}"
     r"|\bwith\s+effect\s+from"
-    rf"|\bappl(?:y|ies)\s+{_AFTER}"
+    # The rule applies; "an alien who applies on or after" is a person.
+    r"|\b(?:this|the)\s+(?:section|subsection|paragraph|subparagraph|subdivision"
+    r"|part|subpart|chapter|rule|regulation)\s+(?:shall\s+)?"
+    rf"appl(?:y|ies)\s+{_AFTER}"
     # "for months on or after", never "for 3 months on or after"
     r"|\b(?:for|to)\s+(?:(?:all|any|each|the|fiscal|calendar|taxable|tax|benefit)\s+)*"
     rf"{_PERIODS}\s+{_AFTER}"
@@ -67,11 +70,13 @@ _AMOUNT_LEAD = re.compile(
 # before the date ("but before January 1, 2006, and on or after").
 _RULE_END = re.compile(
     r"\b(?:(?:repeal|rescind|rescission|expir|terminat|sunset|ceas|discontinu"
-    r"|suspend|void)\w*|no\s+longer|(?:shall|does|do|will)\s+not\s+apply)\b",
+    r"|suspend|void|eliminat|abolish|inoperative)\w*|no\s+longer|(?:shall|does|do|will)\s+not\s+apply"
+    r"|not\s+be\s+(?:allowed|available|paid))\b",
     re.IGNORECASE,
 )
 _ENDED_BEFORE = re.compile(
-    r"\b(?:repealed|rescinded|expired|terminated)\s*[.)\]]+\s*"
+    r"\b(?:repeal|repealed|rescinded|expired|terminated)\b[^.:]{0,20}"
+    r"(?:\.\d[\d-]*)?[.:)\]]+\s*"
     r"[A-Za-z]+(?:\s+[a-z]+){0,3}\s*:?\s*$",
     re.IGNORECASE,
 )
