@@ -362,6 +362,8 @@ can also have nothing for this unit.
   page's path below. Never quote a page under this unit's own path. The rule still
   needs its own proof excerpt from this unit. Text in square brackets on a line of
   its own is a label, not source text.
+- Do not defer a rule, and do not require an import, only because its value, date
+  or condition is printed on a page and not in `./source.txt`.
 - For these pages, the lines above decide where a later rule of this prompt says
   that another unit gives evidence for a bound or an `else: 0` only. The start-date
   rules of this prompt still decide each `effective_from`: a date that a page

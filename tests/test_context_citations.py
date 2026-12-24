@@ -264,6 +264,10 @@ def test_the_encoder_gets_the_page_text_of_the_release(tmp_path, monkeypatch):
     assert f"--- {OLD} ---\n[heading: Old standard]\n{OLD_TEXT}" in run.prompt
     assert run.prompt.index("=== END SOURCE.TXT ===") < run.prompt.index(OLD_TEXT)
     assert "`corpus_citation_path` set to that" in run.prompt
+    assert (
+        "Do not defer a rule, and do not require an import, only because its value"
+        in (run.prompt)
+    )
 
     manifest = json.loads(run.files["context-manifest.json"])
     record = manifest[cc.MANIFEST_KEY]
