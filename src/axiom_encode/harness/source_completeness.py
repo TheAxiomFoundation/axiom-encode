@@ -286,7 +286,11 @@ class SourceStructureBranch:
     rules_without_stray_numbers: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
-    # The rules that no other rule with a stray number reads.
+    # The names of all rules of the module, and the rules that no other rule with a
+    # stray number reads.
+    module_rules: frozenset[str] = dataclass_field(
+        default=frozenset(), compare=False, repr=False
+    )
     rules_without_stray_readers: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
@@ -10874,6 +10878,7 @@ def _analyze_rulespec_payload(
                 branch,
                 publisher_spans=publisher_spans,
                 rules_without_stray_numbers=rules_without_stray_numbers,
+                module_rules=frozenset(named_rules),
                 rules_without_stray_readers=rules_without_stray_readers,
             )
             for branch in formula_branches
@@ -37492,7 +37497,11 @@ def _nz_shape_rule_text(
         for version in (versions if isinstance(versions, list) else ())
         if isinstance(version, dict)
     }
-    if rules[name].get("rounding") is not None or len(texts) != 1:
+    rounded = any(
+        isinstance(part, dict) and part.get("rounding") is not None
+        for part in (rules[name], *(versions if isinstance(versions, list) else ()))
+    )
+    if rounded or len(texts) != 1:
         return ""
     return _rule_formula_text_for_case(rules[name], case) or ""
 
@@ -37585,10 +37594,13 @@ def _formula_clause_readings(
     if labels:
         reading = _nz_mask_operands(reading, labels)
     if shape:
-        whole = rule_text(rule_name)
-        if whole is not None and formula_states_shape(
-            shape, whole, environment, rule_text
-        ):
+
+        def read(name: str) -> str | None:
+            # A rule whose formula isn't at hand is no input: its text is unreadable.
+            text = rule_text(name)
+            return "" if text is None and name in branch.module_rules else text
+
+        if formula_states_shape(shape, read(rule_name) or "", environment, read):
             # The proof holds the $1 and the quarter, so nothing asks for them here.
             yield _nz_shape_reading(reading), frozenset()
         return

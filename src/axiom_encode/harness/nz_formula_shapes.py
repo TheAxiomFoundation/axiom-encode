@@ -28,11 +28,13 @@ _QUARTER = re.compile(
     rf" schemes up to a maximum amount of {_AMOUNT} ?\.?",
     re.IGNORECASE,
 )
-# After the quarter's subsection the row ends or numbers its next subsection, on a
-# line of its own or before a capital: "50 cents is then taken off" isn't one.
+# After the quarter's subsection the row ends or numbers its next subsection, before
+# a capital or a bracket on this line or the next: "50 cents is then taken off" isn't one.
 _NEXT_SUBSECTION = re.compile(
-    r"\s*(?:\Z|\n[^\S\n]*\(?\d+[A-Z]*\)?[^\S\n]*(?:\n|(?=[A-ZĀĒĪŌŪ])))"
+    r"\s*(?:\Z|\n[^\S\n]*\(?\d+[A-Z]*\)?[^\S\n]*\n?(?=[A-ZĀĒĪŌŪ(]))"
 )
+# Where the walk over all amounts starts.
+_START = Fraction(-(10**15))
 _PARTNER = frozenset({"spouse", "partner"})
 
 
@@ -165,6 +167,8 @@ class _Reader:
         gap, turn = left[0] - right[0], left[1] - right[1]
         if turn and (step := -gap / turn) > 0:
             self.crossings.add(self.at[0] + step)
+        elif turn and step < 0 and self.at[0] == _START:
+            raise _Unread  # It turns before the walk starts.
         decisive = gap or turn
         return (decisive > 0) - (decisive < 0)
 
@@ -306,7 +310,7 @@ def formula_states_shape(
 
     bend = shape.limit if shape.limit is not None else shape.cap / shape.rate
     amounts: set[frozenset[str]] = set()
-    place = Fraction(-(10**15))
+    place = _START
     # A formula that turns more often than this isn't one of the shapes.
     for _step in range(64):
         for slope in (0, 1):

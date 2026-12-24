@@ -8,6 +8,7 @@ import pytest
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.nz_formula_shapes import formula_shape, formula_states_shape
+from tests import test_nz_label_operands as labels
 from tests.test_nz_label_operands import analyse, marks_of
 
 ONE = (
@@ -343,6 +344,7 @@ def test_other_reductions_do_not_match(old, new):
         ("$260.72 .", "$260.72 .\nThe credit is doubled."),
         ("$260.72 .", "$260.72 .\n50 cents is then taken off."),
         ("$260.72 .", "$260.72 .\n4 additional amounts are payable."),
+        ("$260.72 .", "$260.72 .\n8\nmultiplied by the number of children."),
         ("equal to quarter", "equal to three quarters"),
         ("equal to quarter", "equal to three-quarter"),
         ("total member", "total reduced member"),
@@ -376,6 +378,7 @@ def test_a_formula_that_cannot_be_read_is_refused_quickly():
 
     assert proved("max(0, income - 160) * 0.35")
     assert not proved("max(0, income - 1e999) * 0.35")
+    assert not proved("max(0, income - 160) * 0.35 + max(0, 0 - income - 1e17)")
     assert not proved("max(0, income - limit) * 0.35", {"limit": "1/0"})
     assert not proved("max(0, income - 160) * 0.35 / none", {"none": 0})
     # Each rule reads the next one three times, so this would read over 700 texts.
@@ -398,13 +401,14 @@ def test_a_rounding_or_changing_rule_has_no_text_to_prove():
         "once": once,
         "changed": changed,
         "rounded": {**once, "rounding": "half_up"},
+        "rounded_version": {"versions": [{**once["versions"][0], "rounding": "floor"}]},
     }
 
     def text(name):
         return sc._nz_shape_rule_text(rules, name, {"input": {}, "period": "2026"})
 
     assert text("once") == text("same") == "income * 1"
-    assert text("changed") == text("rounded") == ""
+    assert text("changed") == text("rounded") == text("rounded_version") == ""
     assert text("no_rule") is None
 
 
@@ -433,3 +437,18 @@ def test_the_shapes_are_read_in_new_zealand_only(path, readings):
         rule_text={"levy": formula}.get,
     )
     assert len(list(found)) == readings
+
+
+@pytest.mark.parametrize("kind", ["derived", "parameter", "computed"])
+def test_a_rule_of_any_kind_is_no_input(monkeypatch, kind):
+    def helper_rule(name, formula):
+        return dict(helper(name, formula), kind=kind)
+
+    helper = labels.helper_rule
+    monkeypatch.setattr(labels, "helper_rule", helper_rule)
+    cases = [
+        ({"wage": wage}, {"kite_levy": one(2 * wage), "total_income": 2 * wage})
+        for wage in (50, 130)
+    ]
+    helpers = {"total_income": "wage + wage"}
+    assert refused(ONE, "max(0, total_income - 160) * 0.35", cases, None, helpers)

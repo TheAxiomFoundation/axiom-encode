@@ -915,7 +915,9 @@ four ways:
   only an income may be the sum of two, one of them the spouse's or partner's. The
   formula must not round, call another function, or read a further amount or
   condition. A rule that takes the reduction off a rate isn't read, and neither is
-  a sentence with a limit for each kind of benefit. The check doesn't know whether
+  a sentence with a limit for each kind of benefit. A later rule isn't compared
+  with the sentence, so one that adds the reduction to a rate passes, as it does for
+  other clauses. The check doesn't know whether
   the input is the right income, and it doesn't read another subsection that
   changes the quarter.
 - A clause that divides by a number the check can't place or read whole has no
