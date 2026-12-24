@@ -298,7 +298,7 @@ BAD_PLANS = [
     ({"records": lambda: [record(), record()]}, "exactly one plain JSON review"),
     ({"records": [None]}, "exactly one plain JSON review record"),
     ({"records": lambda: [_malformed()]}, "malformed"),
-    ({"records": lambda: [_unjudged()]}, "was not judged"),
+    ({"records": lambda: [_unjudged()]}, "malformed"),
     (
         {"records": lambda: [record(gate_cases.SECOND_CITATION, gate_cases.SECOND)]},
         "no review record",

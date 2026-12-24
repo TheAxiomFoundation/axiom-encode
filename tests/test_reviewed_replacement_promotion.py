@@ -2075,6 +2075,12 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
     run.args.require_review = False
     run.args.require_review_record = read_file
     run.review_binding = binding
+    # What the enrolled publisher's status names for this record and binding.
+    run.review_status = {
+        **run.review_status,
+        "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX
+        + review_status.replacement_review_digest(record, binding),
+    }
     run.run(monkeypatch)
     payload = json.loads((run.repo / CANONICAL).read_text())
     assert payload[cli.REPLACEMENT_REVIEW_FIELD] == binding
