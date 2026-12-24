@@ -561,12 +561,18 @@ on the runner class of the signing job, with no secret, no signature and no
 write. `scripts/time_whole_tree_validation.py` turns the validation on inside
 its own process; every committed switch stays off. Its candidate is the base
 tree with one trailing comment line in the replaced module, so **a run
-measures time, not correctness**. A real candidate with other rules can select
-more companion tests, and has changed units to recheck for determinism (the
-stand-in should have none). The report therefore gives the selected and the
-skipped tests, the units that hold the replaced module and the time per
-compile. It is a JSON artifact that keeps every finished stage if the time
-limit stops the run.
+measures time, not correctness**. No other module imports this unit, so two
+stages are at their floor: only the unit's own companion test and the
+compositions run, and the determinism recheck has no changed unit. A replaced
+module with importers adds the companion test of every module that reaches it,
+and its real changes add rechecks. So **a run inside the job limit does not
+show that the lane fits that limit for a widely imported unit**; the compile
+stages are the part that carries over. The report gives the selected and the
+skipped tests and the units that hold the replaced module, by kind. When tests
+were refused without a run (for example because the composer failed on one
+program), the result is `refused-incomplete` and the job fails: the test stage
+is then not measured. The report is a JSON artifact that keeps every finished
+stage if the time limit stops the run.
 
 ## 9. Attack analysis
 

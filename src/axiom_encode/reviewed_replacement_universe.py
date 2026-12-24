@@ -1,8 +1,10 @@
 """Whole-tree before/after validation of a reviewed replacement.
 
 INACTIVE. ``UNIVERSE_VALIDATION_ENABLED`` is ``False``. While it is not
-exactly ``True`` every public function refuses before it reads anything, and
-nothing in ``src/``, ``scripts/`` or the workflows imports this module.
+exactly ``True`` every public function refuses before it reads anything. The
+replacement writer (``cli.py``), the pin cascade and the timing trial
+``scripts/time_whole_tree_validation.py`` import this module, each inside a
+function; the trial turns the switch on in its own process only.
 
 Design: ``docs/reviewed-replacement-cross-jurisdiction.md``. The lane never
 decides which units a replacement can affect. It compiles every module and

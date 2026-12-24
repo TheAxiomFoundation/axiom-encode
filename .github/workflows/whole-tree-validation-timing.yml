@@ -3,8 +3,11 @@ name: Whole-tree validation timing
 # Measures how long the whole-tree validation of a reviewed replacement takes
 # on the runner class of the signing job, for one fixed unit
 # (us/statutes/42/1397ff/e.yaml of rulespec-us). It measures time, not
-# correctness: the candidate is the base tree with one trailing comment line
-# (docs/reviewed-replacement-cross-jurisdiction.md, "Validation time").
+# correctness: the candidate is the base tree with one trailing comment line.
+# No other module imports the unit, so the companion tests and the determinism
+# recheck are at their floor: a run inside the limit does not show that a widely
+# imported unit fits it (docs/reviewed-replacement-cross-jurisdiction.md,
+# "Validation time").
 #
 # It runs by dispatch only, signs nothing, names no secret and no environment,
 # and writes to no repository. Every repository it reads is public. The lane's
@@ -45,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 axiom-encode/scripts/time_whole_tree_validation.py \
-            check-commit "$RULESPEC_REF"
+            check-commit -- "$RULESPEC_REF"
           mkdir "$RUNNER_TEMP/whole-tree-timing"
           echo "start $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
 

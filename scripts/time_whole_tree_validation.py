@@ -10,16 +10,24 @@ blobs, ``b/`` and ``c/`` at paths of equal length) and calls
 ``reviewed_replacement_universe.validate_replacement`` with the real engines
 and the real composer. The candidate tree is a STAND-IN: the base tree with one
 trailing YAML comment line after the replaced module, which never leaves the
-runner. So a pass here says nothing about any replacement, and the times are
-those of a replacement that changes no rule:
+runner. So a pass here says nothing about any replacement.
 
-- a candidate with other rules can select more companion tests (a test runs
-  when a file it can read differs), so the report gives the selected and the
-  skipped counts;
-- the determinism recheck compiles only units whose artifact changed. The
-  stand-in should change none, so that stage is near zero here. The report
-  gives the number of units that hold the replaced module and the mean compile
-  time per unit, from which its cost for a real candidate can be estimated;
+The compile stages cover the whole tree and do not depend on the unit. Two
+other stages do, and for this unit both are at their FLOOR, because no other
+module imports it:
+
+- companion tests: a test runs when a file it can read differs, and every
+  composition runs. Here that is the unit's own test and the compositions. A
+  replaced module with importers adds the test of every module that reaches it;
+- determinism recheck: it compiles, one at a time, only units whose artifact
+  changed. The stand-in should change none, so the stage is near zero. For a
+  real candidate the units that hold the replaced module (the report counts
+  them by kind) are the ones to recheck. The compile times here are taken with
+  all workers busy, so they overstate a serial recheck.
+
+So a run inside the job limit does not show that the lane fits that limit for
+a widely imported unit. Also:
+
 - the writer also puts a placeholder at the owner manifest's path, which no
   tool reads. The stand-in does not.
 
@@ -29,8 +37,10 @@ process only, as the tests do, and restores it; no constant changes.
 The report is plain JSON, rewritten whole after every stage and every minute,
 so a run that is stopped by a time limit keeps every finished stage and the
 progress of the one that ran. Its ``result`` stays ``incomplete`` until the
-validation returns. Exit status: 0 when every stage ran, whether the validation
-passed or refused (both are measurements); 1 when it stopped early.
+validation returns. Exit status: 0 when every stage did its work, whether the
+validation passed or refused (both are measurements); 1 when it stopped early,
+or when it refused companion tests without running them
+(``refused-incomplete``): then the time of the test stage is not a measurement.
 """
 
 from __future__ import annotations
@@ -60,8 +70,20 @@ COUNTRY_CHECKOUT = "rulespec-us"
 STAND_IN_LINE = b"# Timing stand-in: this line is the only change.\n"
 NOTE = (
     "Measures time, not correctness: the candidate is the base tree with one "
-    "trailing comment line in the replaced module. A real candidate can select "
-    "more companion tests and has units to recheck for determinism."
+    "trailing comment line in the replaced module. No other module imports this "
+    "unit, so the companion tests and the determinism recheck are at their "
+    "floor. This does not show that a widely imported unit fits the job limit."
+)
+WORK_NOTE = (
+    "work.*.*.seconds is summed over parallel workers, so it can exceed the "
+    "wall time of its stage. Times taken with all workers busy overstate a "
+    "serial recheck."
+)
+SETUP_NOTE = (
+    "setup_checkouts: rulespec-us, both engines and axiom-compose with full "
+    "history, the pin reads and the branch checks (not the axiom-encode "
+    "checkout). setup_encoder_install: uv, the Rust toolchain, Python 3.13 and "
+    "3.14, and the locked encoder environment."
 )
 PINS = {
     "validation_engine": "axiom_rules_engine_ref",
@@ -159,6 +181,8 @@ class Recorder:
         self.data: dict = {
             "schema": SCHEMA,
             "note": NOTE,
+            "work_note": WORK_NOTE,
+            "setup_note": SETUP_NOTE,
             "unit": UNIT,
             "result": "incomplete",
             "running": None,
@@ -343,22 +367,39 @@ def write_stand_in(candidate_tree: Path, unit: str = UNIT) -> None:
 
 
 def record_report(recorder: Recorder, report: dict) -> None:
-    """The counts and the outcome of a finished validation."""
+    """The counts and the outcome of a finished validation.
+
+    ``check_companion_tests`` leaves a ``tests`` record on every unit whose
+    test it ran or skipped by selection, and lists a composition that no
+    program serves on either tree (nothing to run). Any other test file was
+    refused without a run, for example every composition when the composer
+    fails on one program: the stage then measured less than its work.
+    """
     units = report["units"]
     selection = report["companion_test_selection"]
+    unowned = len(report["unowned_composition_modules"])
+    not_run = selection["test_files"] - sum("tests" in item for item in units) - unowned
+    result = "passed" if report["passed"] else "refused"
+    if not_run:
+        result = "refused-incomplete"
     recorder.update(
         "counts",
         companion_test_files=selection["test_files"],
         companion_tests_selected=selection["runs"],
         companion_tests_skipped=selection["skipped"],
+        companion_tests_without_an_owner=unowned,
+        companion_tests_refused_without_a_run=not_run,
         unit_statuses=dict(sorted(Counter(item["status"] for item in units).items())),
-        units_holding_the_primary=sum(bool(item["holds_primary"]) for item in units),
+        units_holding_the_primary={
+            kind: sum(item["kind"] == kind and item["holds_primary"] for item in units)
+            for kind in ("module", "program")
+        },
         units_rechecked=sum(
             item["status"] in {"changed", "newly-compiles"} for item in units
         ),
     )
     recorder.update(
-        result="passed" if report["passed"] else "refused",
+        result=result,
         refusal_count=len(report["refusals"]),
         refusals=[str(item)[:300] for item in report["refusals"][:20]],
     )
@@ -460,7 +501,7 @@ def run(args: argparse.Namespace) -> int:
         record_report(recorder, report)
         recorder.end()
     print(json.dumps(recorder.data, indent=2), flush=True)
-    return 0
+    return 1 if recorder.data["result"] == "refused-incomplete" else 0
 
 
 def _parser() -> argparse.ArgumentParser:
