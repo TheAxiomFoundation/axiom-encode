@@ -147,6 +147,7 @@ from axiom_encode.form_numeric_structure import (
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.generalist_review_chunks import (
     MAX_PROMPT_BYTES,
+    REVIEW_INCOMPLETE,
     SINGLE_CALL_SOURCE_CHARS,
     ReviewSource,
     chunked_prompt_sha256,
@@ -251,6 +252,8 @@ from .proof_validator import (
     find_plural_corpus_citation_path_issues,
     find_rulespec_proof_issues,
     interpretation_source_citation_paths,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
     validate_rulespec_proofs,
 )
 from .publisher_history_notes import corpus_publisher_history_notes
@@ -284,6 +287,7 @@ from .source_statement_checks import (
 )
 from .start_date_evidence import (
     StartDateEvidence,
+    candidate_start_date_evidence,
     corpus_publisher_heading,
     is_manual_citation,
     start_date_evidence_from_metadata,
@@ -26100,6 +26104,64 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     for rule in rules:
         if not isinstance(rule, dict):
             continue
+        found = _source_scope_mismatch_issues(
+            [rule], source_text, unit_relation_aggregate_helper_names
+        )
+        if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
+            # Only a second look: another spelling never releases a rule.
+            found = _source_scope_mismatch_issues(
+                [respelled], source_text, unit_relation_aggregate_helper_names
+            )
+        issues.extend(found)
+    return issues
+
+
+#: "An employee on family leave is eligible" is about the employee. The name of
+#: the leave is left out only of the texts that only the second look reads.
+#: Limit: "leave" as a verb looks the same, so "Should the family leave the
+#: state, it remains eligible" gives no finding there, as before the second look.
+_FAMILY_LEAVE_NAME_PATTERN = re.compile(
+    r"\bfamily(?=(?:[\s-]+(?:and|medical|care)){0,2}[\s-]+leave\b)", re.IGNORECASE
+)
+
+
+def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
+    """The rule with each proof text that proof validation reads as an excerpt.
+
+    Proof validation also accepts a text in ``source.quote`` and atoms under
+    ``rules[].proof``. The scope check reads ``source.excerpt`` under
+    ``metadata.proof``.
+    """
+    metadata = rule.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    under_metadata = isinstance(metadata.get("proof"), dict)
+    atoms: list[dict[str, Any]] = []
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        texts = [
+            text
+            if field == "excerpt" and under_metadata
+            else _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
+            for field, text in proof_source_evidence_texts(source)
+        ]
+        if not isinstance(source, dict) or not texts:
+            atoms.append(atom)
+            continue
+        rest = {key: value for key, value in source.items() if key != "quote"}
+        atoms.extend({**atom, "source": {**rest, "excerpt": text}} for text in texts)
+    if not atoms:
+        return rule
+    proof = metadata["proof"] if under_metadata else {}
+    return {**rule, "metadata": {**metadata, "proof": {**proof, "atoms": atoms}}}
+
+
+def _source_scope_mismatch_issues(
+    rules: list[dict[str, Any]],
+    source_text: str,
+    unit_relation_aggregate_helper_names: set[str],
+) -> list[str]:
+    issues: list[str] = []
+    for rule in rules:
         kind = str(rule.get("kind") or "").strip().lower()
         if kind != "derived":
             continue
@@ -39243,8 +39305,17 @@ class ValidatorPipeline:
         importer_interface: ImporterInterface | None = None,
         importer_interface_record: RemovalRecord | None = None,
         importer_interface_record_error: str | None = None,
+        repair_predecessor_rulespec: str | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
+        # The signed predecessor module of a reviewed repair: its byte-equal
+        # starts are carried, not encoded (start_date_evidence). Only
+        # apply-reviewed-repair sets it.
+        if repair_predecessor_rulespec is not None and not isinstance(
+            repair_predecessor_rulespec, str
+        ):
+            raise TypeError("repair_predecessor_rulespec must be text")
+        self.repair_predecessor_rulespec = repair_predecessor_rulespec
         self.execution_overlay_origin = execution_overlay_origin
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
@@ -39860,22 +39931,26 @@ class ValidatorPipeline:
         run. Metadata that is supplied but has no readable dates, and a
         citation the bound release does not resolve, still reach the check as
         evidence with problems, which supports nothing.
+
+        A supplied attestation means a new candidate: the check then applies
+        the start-basis rule (#2212) with the unit's corpus row metadata read
+        from the bound release (``None`` when it cannot be read, which bars
+        the snapshot). ``validate`` of an existing module keeps the earlier
+        rule.
         """
 
         amendment_context = bool(
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            evidence = start_date_evidence_from_metadata(
-                self.source_metadata, amendment_context=amendment_context
-            )
-            attestation = (
-                self.source_metadata.get("source_attestation")
-                if isinstance(self.source_metadata, Mapping)
-                else None
-            )
-            return self._with_publisher_heading(
-                evidence, corpus_citation_path, attestation
+            return dataclass_replace(
+                candidate_start_date_evidence(
+                    corpus_citation_path,
+                    self.source_metadata,
+                    self.local_corpus_release,
+                    amendment_context=amendment_context,
+                ),
+                predecessor_rulespec=self.repair_predecessor_rulespec,
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -45141,7 +45216,9 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. A candidate with no chunk plan gets the one call.
+        call passes. When the calls cannot show the whole candidate, no call
+        is made: the result has no score and its error starts with
+        ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
 
@@ -45228,7 +45305,7 @@ class ValidatorPipeline:
         if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
             rulespec_content, test_content, source_text
         ):
-            chunked = self._run_chunked_generalist_review(
+            return self._run_chunked_generalist_review(
                 rulespec_content=rulespec_content,
                 test_content=test_content,
                 review_source=review_source,
@@ -45237,8 +45314,6 @@ class ValidatorPipeline:
                 review_evidence=review_evidence,
                 start=start,
             )
-            if chunked is not None:
-                return chunked
 
         if prompt_template is not None:
             prompt = f"""{prompt_template}
@@ -45446,6 +45521,25 @@ Output ONLY valid JSON:
                 codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
+    @staticmethod
+    def _incomplete_review_result(reason: str, *, start: float) -> ValidationResult:
+        """The result of a review that could not show the whole candidate.
+
+        ``score`` is None, as for a reviewer that gave no verdict: consumers
+        read it as an unavailable review, never as a yes or a no.
+        """
+
+        error = f"{REVIEW_INCOMPLETE}: {reason}; no reviewer call was made"
+        return ValidationResult(
+            validator_name=GENERALIST_REVIEWER_NAME,
+            passed=False,
+            score=None,
+            issues=[error],
+            duration_ms=int((time.time() - start) * 1000),
+            error=error,
+            details={REVIEW_CALLS_DETAIL: []},
+        )
+
     def _run_chunked_generalist_review(
         self,
         *,
@@ -45456,11 +45550,12 @@ Output ONLY valid JSON:
         oracle_section: str,
         review_evidence: dict[str, Any],
         start: float,
-    ) -> ValidationResult | None:
+    ) -> ValidationResult:
         """Review a candidate that does not fit one call, in ordered chunks.
 
-        None when the candidate has no chunk plan (a cap is exceeded, or a
-        text cannot be split): the caller then makes its one call.
+        No call is made when the candidate has no chunk plan (a cap is
+        exceeded, or a text cannot be split) or when a prompt is above the
+        byte cap: the review is incomplete (:meth:`_incomplete_review_result`).
 
         The calls run in plan order and stop at the first call that does not
         pass. The result passes only when every planned call passed; a call
@@ -45475,7 +45570,11 @@ Output ONLY valid JSON:
             None if review_source is None else review_source.text,
         )
         if plan is None:
-            return None
+            return self._incomplete_review_result(
+                "the module, the companion test or the source excerpt cannot be "
+                "split into the calls of one review",
+                start=start,
+            )
         try:
             prompts = chunked_review_prompts(
                 plan,
@@ -45487,9 +45586,14 @@ Output ONLY valid JSON:
             if any(
                 len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES for prompt in prompts
             ):
-                return None
+                return self._incomplete_review_result(
+                    f"a call would need more than {MAX_PROMPT_BYTES} bytes",
+                    start=start,
+                )
         except UnicodeError:
-            return None
+            return self._incomplete_review_result(
+                "a text of the review is not valid UTF-8 text", start=start
+            )
         prompt_sha256s = tuple(str(_sha256_text(prompt)) for prompt in prompts)
         prompt_sha256 = chunked_prompt_sha256(prompt_sha256s)
 

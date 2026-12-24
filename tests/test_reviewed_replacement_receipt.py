@@ -246,6 +246,12 @@ class Replacement:
             "accepted_composed_compile_failures": [],
             "unowned_composition_modules": [],
             "composition_owners": [],
+            "companion_tests": {
+                "mode": "affected",
+                "runs": 2,
+                "skipped": 1,
+                "skipped_sha256": "b" * 64,
+            },
         }
         value.update(overrides)
         return value
@@ -695,6 +701,28 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
 
 
 @pytest.mark.parametrize(
+    "digest",
+    [
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    ],
+)
+def test_a_placeholder_generator_evidence_is_never_signed_or_read(
+    tmp_path, switch_on, digest
+):
+    case = Replacement(tmp_path, "v1-manual")
+    with pytest.raises(receipt.ReceiptError, match="placeholder digest"):
+        case.binding(generator={"identity": "codex:gpt-5", "evidence_sha256": digest})
+    # A signed manifest that carries one is refused by the reader too.
+    binding = case.binding()
+    binding["generator"]["evidence_sha256"] = digest
+    assert any(
+        "generator evidence is a placeholder digest" in str(issue)
+        for issue in receipt._shape_issues(binding)
+    )
+
+
+@pytest.mark.parametrize(
     "mutate",
     [
         lambda b: b.update(schema="other"),
@@ -744,6 +772,16 @@ def test_validator_identity_must_be_the_signer(tmp_path, switch_on):
         lambda b: b["cross_jurisdiction"].pop("accepted_composed_compile_failures"),
         lambda b: b["cross_jurisdiction"].pop("unowned_composition_modules"),
         lambda b: b["cross_jurisdiction"].pop("composition_owners"),
+        lambda b: b["cross_jurisdiction"].pop("companion_tests"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode="some"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(mode=["all"]),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(
+            mode="all", skipped=1
+        ),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(runs=-1),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(skipped=True),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(skipped_sha256="x"),
+        lambda b: b["cross_jurisdiction"]["companion_tests"].update(extra=1),
         lambda b: b["cross_jurisdiction"].update(
             unowned_composition_modules=["us/b.yaml", "us/a.yaml"]
         ),

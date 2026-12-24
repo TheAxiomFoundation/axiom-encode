@@ -10245,7 +10245,12 @@ def analyze_complete_source_unit(
                     notes=history_notes,
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *as_at_issues))
-            if start_date_evidence is None:
+            if start_date_evidence is None or (
+                # The unit's start comes from the publisher's amendment notes,
+                # which `as_at_start_issues` reads; the prompt tells the
+                # encoder so, and these notes are no start basis (#2212).
+                history_notes is not None and start_date_evidence.basis_rule
+            ):
                 return analysis
             start_issues = date_silent_start_issues(
                 payload,
