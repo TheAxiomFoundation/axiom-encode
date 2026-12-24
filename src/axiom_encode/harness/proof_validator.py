@@ -250,10 +250,16 @@ def validate_rulespec_proofs(
         interpretation_yaml_issues = []
         with contextlib.suppress(yaml.YAMLError, ValueError):
             interpretation_yaml_issues = find_interpretation_yaml_issues(content)
+        written = _written_requirement_issues(content)
+        parse_failure = f"RuleSpec proof YAML parse failed: {exc}"
         return ProofValidationResult(
             passed=False,
-            issues=[*interpretation_yaml_issues, *_written_requirement_issues(content)]
-            or [f"RuleSpec proof YAML parse failed: {exc}"],
+            issues=interpretation_yaml_issues
+            or [
+                *written,
+                # A tag that does not fit is the whole reason when it is this field's.
+                *([] if written and isinstance(exc, KeyError) else [parse_failure]),
+            ],
             atoms_checked=0,
             proof_required=False,
         )

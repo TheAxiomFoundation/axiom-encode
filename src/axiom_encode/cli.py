@@ -23476,7 +23476,10 @@ def _repair_missing_source_proof_atoms(content: str) -> tuple[str, list[str]]:
     if (
         isinstance(module, dict)
         and "proof_validation" in module
-        and module["proof_validation"] != {"required": True}
+        and not (
+            isinstance(module["proof_validation"], dict)
+            and module["proof_validation"].get("required") is True
+        )
     ):
         # Change the block that is there; a second one would be a repeated key.
         return _insert_missing_source_proof_atoms_structured(payload, repairs_by_rule)

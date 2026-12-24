@@ -232,7 +232,16 @@ def test_proof_validate_names_the_file_and_the_field(
         assert f"File: {module}" in out and FIELD in out
 
 
-@pytest.mark.parametrize("block", ["{required: false}", "{}", "{required: 'true'}"])
+@pytest.mark.parametrize(
+    "block",
+    [
+        "{required: false}",
+        "{}",
+        "{required: 'true'}",
+        "{required: 1}",
+        "{required: 1.0}",
+    ],
+)
 def test_the_proof_repair_writes_one_requirement(block):
     content = document(
         "  source_verification:\n    corpus_citation_path: us/statute/99/1\n"
@@ -243,3 +252,11 @@ def test_the_proof_repair_writes_one_requirement(block):
     result = validate_rulespec_proofs(repaired, require_policy_proofs=True)
     assert result.issues == []
     assert validate_rulespec_proofs(repaired).proof_required
+
+
+def test_another_reason_why_the_file_does_not_load_is_kept():
+    content = document(REPEATED["required"]).replace("2026-01-01", "2026-02-31")
+    content = content.replace("'2026-02-31'", "2026-02-31")
+    repeated, parse_failure = find_rulespec_proof_issues(content)
+    assert "is written more than once" in repeated
+    assert "YAML parse failed" in parse_failure
