@@ -67,7 +67,10 @@ such as "(1)"), or that mark is the last paragraph mark before the place. A
 mark that a reference names, such as "subsection (c)", is not the mark of the
 row. Plain words between the mark and the place, a heading or a condition, are
 in the paragraph of the row, and the unit carries them. They end with a clause
-end when the text of the row starts with a small letter or a digit. Where no
+end when the text of the row starts with a small letter or a digit. Not every
+place of another paragraph is seen: "paragraph (1), (2), or (3)", "section 5 (c)"
+and "provided in (c)" are read as marks of the row, only the last part of its path
+is compared, and a text that starts the unit is not asked for its mark. Where no
 unit above it holds its text, the row is judged on its own, by the states
 above, and as a unit it can hold the rows under it. Without ``text`` nothing
 can be shown: each such row is judged on its own.
@@ -264,10 +267,17 @@ def _own_place(lead: str, needle: str, row: str) -> bool:
         return True
     if needle.startswith(own):  # the text of the row starts with its mark
         return not _REFERS.search(lead[-80:])
-    before, mark, words = lead.rpartition(own)
-    if not mark or _REFERS.search(before[-80:]) or words.lstrip().startswith(","):
+    at = lead.rfind(own)
+    while at >= 0 and _REFERS.search(lead[max(0, at - 80) : at]):
+        at = lead.rfind(own, 0, at)
+    start = at + len(own)
+    if at < 0 or lead[start:].lstrip().startswith(","):
         return False
-    return not re.search(_MARK, words)  # else it is the place of another row
+    # a mark that no reference names opens the paragraph of another row
+    return all(
+        _REFERS.search(lead[max(0, mark.start() - 80) : mark.start()])
+        for mark in re.compile(_MARK).finditer(lead, start)
+    )
 
 
 _GOES_ON = re.compile(r",(?: (?:and|or))?$")  # a row that ends inside a list

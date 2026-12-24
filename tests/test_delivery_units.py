@@ -410,6 +410,12 @@ def test_known_bad_a_row_is_covered_only_in_its_own_paragraph():
         (f"(a) Under subsection (c) {rule}", "c", rule),
         (f"(a) Under subsection (c) {rule}", "c", f"(c) {rule}"),
         (f"(a) Under paragraph (1) or (2) {rule}", "2", rule),
+        (f"(a) Under paragraphs (1) and (2) {rule}", "2", rule),
+        (f"(a) Under paragraphs (1) through (3) {rule}", "3", rule),
+        (f"(a) Under paragraphs (1) to (3) {rule}", "3", rule),
+        (f"(a) SUBSECTION (c) {rule}", "c", rule),
+        # another paragraph opens after a reference in the heading
+        (f"(2) Coordination with section 5(a) (b) Aged individuals {rule}", "2", rule),
         (f"(a) Under paragraphs (1), (2), {rule}", "2", rule),
     ]
     for unit, mark, row in owed:
@@ -422,6 +428,11 @@ def test_known_bad_a_row_is_covered_only_in_its_own_paragraph():
         (f"(a) Reports are due. (c) Blind individuals {rule}", "c", rule),
         (f"(a) Reports are due. (c) Until December 31, 2026 {rule}", "c", rule),
         (f"(1) Reports under section 5, and (2) {small}", "2", small),
+        # a reference between the mark of the row and its text is no new place
+        (f"(2) Reports. (3) Coordination with subsection (a)(12) {rule}", "3", rule),
+        (f"(1) Reports. (2) Persons to whom paragraph (1) applies {rule}", "2", rule),
+        (f"(1) Reports. (2) Limit under section 1211(b)(1) or (2) {rule}", "2", rule),
+        (f"(1) Reports. (2) Limit under section 9(b)(2) {rule}", "2", rule),
         # the first place is the place of another row
         (f"(a) Blind individuals {rule} (c) {rule}", "c", rule),
         # the row starts with its mark, or its text starts the unit
@@ -555,6 +566,18 @@ def test_a_short_row_is_covered_only_when_the_unit_text_contains_its_text():
     assert found.short_covered == {"us/statute/1/s/1": "us/statute/1/s"}
     assert found.owed == {"us/statute/1/s", "us/statute/1/s/2"}
     assert found.counts()["short_covered"] == 1
+
+
+def test_a_short_row_waits_until_the_long_rows_have_their_places():
+    long = "(a) The rate is 10 percent. (b) " + _rule(40, "long")
+    text = {
+        "us/statute/1/s": f"Summary. (2) {long}",
+        "us/statute/1/s/2": long,
+        "us/statute/1/s/1/a": "The rate is 10 percent.",
+    }
+    found = encode_units(_texts(text), ["us/statute/1/s"], text=text)
+    assert found.states["us/statute/1/s/2"] == COVERED
+    assert found.states["us/statute/1/s/1/a"] == SHORT_UNIT
 
 
 def test_known_bad_a_short_row_with_a_rule_never_leaves_the_total():
