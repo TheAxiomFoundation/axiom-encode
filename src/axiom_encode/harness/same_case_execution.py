@@ -1163,7 +1163,6 @@ def formula_witnesses(
                 case,
                 branch,
                 source_text=kwargs["source_text"],
-                citation=kwargs["corpus_citation_path"],
                 rules=principal,
             ):
                 if declined is not None:

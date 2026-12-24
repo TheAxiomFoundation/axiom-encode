@@ -66,7 +66,7 @@ def _read(text: str, *, judgment: bool) -> _Formula:
     from . import source_completeness as s
 
     formula, parts = _Formula(), []
-    while not judgment and (branch := s._parse_first_formula_branch_node(text)):
+    while branch := s._parse_first_formula_branch_node(text):
         # An amount under a condition, else 0. Another second result would be an
         # amount of its own.
         around = text[: branch.start] + text[branch.end :]
@@ -82,14 +82,14 @@ def _read(text: str, *, judgment: bool) -> _Formula:
                 (formula.facts if condition else formula.operands).append(name)
             case ast.BoolOp(ast.And(), facts) if condition:
                 parts += [(fact, True) for fact in facts]
-            case ast.Constant(value) if not condition and type(value) in (int, float):
+            case _ if condition:
+                raise _Unread
+            case ast.Constant(value) if type(value) in (int, float):
                 formula.numbers.append(value)
-            case ast.BinOp(left, sign, right) if not condition and type(sign) in _SIGNS:
+            case ast.BinOp(left, sign, right) if type(sign) in _SIGNS:
                 formula.done.append(_SIGNS[type(sign)])
                 parts += [(left, False), (right, False)]
-            case ast.Call(ast.Name("max" | "min" as limit), [left, right], []) if (
-                not condition
-            ):
+            case ast.Call(ast.Name("max" | "min" as limit), [left, right], []):
                 floor = limit == "max" and ast.unparse(left) == "0"
                 formula.done.append("floor" if floor else limit)
                 parts += [(right, False)] if floor else [(left, False), (right, False)]
@@ -104,7 +104,7 @@ def _printed(text: str, start: int, end: int) -> tuple[set[tuple[str, int]], str
 
     rest = _PRINTED.sub("@", text[start:end])
     unread = (s._UNREAD_OPERATION, _NOT, *s._MARKED_CLAUSE_OPERATIONS.values())
-    if s._formula_operation_kinds(rest) or any(w.search(rest) for w in unread):
+    if any(words.search(rest) for words in unread):
         raise _Unread
     found = _PRINTED.finditer(text, start, end)
     return {(str(m.lastgroup), m.start()) for m in found if m["label"] is None}, rest
@@ -121,7 +121,7 @@ def _says(words: str, name: str) -> bool:
     """Whether the words hold every telling word of a name, whatever its ending."""
     printed = {word[:5] for word in re.findall(r"[a-z0-9]+", words.casefold())}
     telling = {*name.casefold().split("_")} - _SMALL_WORDS
-    return bool(telling) and all(word[:5] in printed for word in telling)
+    return all(word[:5] in printed for word in telling)
 
 
 def does_only_what_is_printed(
@@ -130,7 +130,6 @@ def does_only_what_is_printed(
     branch: Any,
     *,
     source_text: str,
-    citation: str,
     rules: Mapping[str, dict[str, Any]],
 ) -> bool:
     """Compare a rule, and every rule that it reads, with the words that they quote."""
@@ -139,7 +138,6 @@ def does_only_what_is_printed(
     formulas: dict[str, _Formula] = {}
     # Each operation done, with the printed ones that it can stand for.
     done: dict[tuple[str, int], set[tuple[str, int]]] = {}
-    printed: set[tuple[str, int]] = set()
 
     def compare(rule: dict[str, Any]) -> _Formula:
         text = s._rule_formula_text_for_case(rule, case)
@@ -148,14 +146,13 @@ def does_only_what_is_printed(
             raise _Unread
         formula = _read(text, judgment=rule.get("dtype") == "Judgment")
         cues, words = set(), ""
-        for path, cited, excerpt in s._rule_source_excerpt_atoms(rule):
+        for path, _citation, excerpt in s._rule_source_excerpt_atoms(rule):
             quote = r"\s+".join(map(re.escape, excerpt.split()))
             place = re.search(quote, source_text, re.IGNORECASE)
             if (
-                formula.done + formula.facts
+                formula.done + formula.facts + formula.numbers
                 and place is not None
                 and s._formula_proof_version_index(path) == version
-                and cited.strip("/").casefold() == citation.strip("/").casefold()
             ):
                 cues |= _printed(source_text, *place.span())[0]
                 words += f" {place[0]}"
@@ -182,12 +179,9 @@ def does_only_what_is_printed(
             if rule_name in rules and rule_name not in formulas:
                 formulas[rule_name] = formula = compare(rules[rule_name])
                 pending += formula.operands + formula.facts
-        parts = [(start, end) for start, end, _text in branch.computation_chapeaux]
-        for start, end in [(branch.start, branch.end), *parts]:
-            cues, rest = _printed(source_text, start, end)
-            printed |= cues
-            if _IF.search(rest) and not any(f.facts for f in formulas.values()):
-                raise _Unread
+        printed, rest = _printed(source_text, branch.start, branch.end)
+        if _IF.search(rest) and not any(f.facts for f in formulas.values()):
+            raise _Unread
     except _Unread:
         return False
     # Every operation done and every one printed has a partner of its own, and no

@@ -17,44 +17,91 @@ from tests.test_cli import _bind_test_corpus_release
 
 LAW = "ca/policy/test/consumer"
 HERE, THERE = "ca:policies/test/consumer", "ca:policies/test/provider"
-LINE_2 = "Line 2: enter reported."
-SUM = "Line 3: Line 2 plus local_amount."
-FLOOR = 'Line 3: Line 2 minus local_amount (if negative, enter "0").'
-RATE = "Line 3: 5 percent of line 2."
-GATED = "The credit of a covered person is 5 percent of line 2."
 AMOUNT = {"entity": "Person", "period": "Year", "dtype": "Money", "unit": "CAD"}
+LINE_2 = "Line 2: enter reported."
+SUM = "Line 2 plus local_amount."
+
+# The words of line 3, a formula, and its result for line 2 = 20 and local_amount = 7.
+# "no": the formula does something else, or the words can't be counted.
+TABLE = """
+Line 2 plus local_amount. | line_2 + local_amount | 27 | yes
+Line 2 plus local_amount. | line_2 + local_amount + 1 | 28 | no
+Line 2 plus local_amount. | line_2 + local_amount + local_amount | 34 | no
+Line 2 plus local_amount. | line_2 + reported | 40 | no
+Line 2 plus local_amount. | line_2 + local_amount + line_2 - local_amount | 40 | no
+Line 2 plus local_amount. | (line_2 + local_amount) * 2 | 54 | no
+Line 2 plus local_amount. | max(0, line_2 + local_amount) | 27 | no
+Line 2 plus local_amount. | if local_amount: line_2 + local_amount else: 0 | 27 | no
+Line 2 plus local_amount. | line_2 + 2 | 22 | no
+Add: reported + local_amount. | reported + local_amount | 27 | yes
+Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount) | 13 | yes
+Line 2 minus local_amount (if negative, enter "0"). | line_2 - local_amount | 13 | no
+Line 2 minus local_amount (if negative, enter "0"). | max(1, line_2 - local_amount) | 13 | no
+Line 2 minus local_amount (if negative, enter "0"). | min(0, line_2 - local_amount) | 0 | no
+Line 2 minus local_amount (if negative, show in brackets). | line_2 - local_amount | 13 | yes
+Line 2 minus local_amount (if negative, enter "0"). | max(0, line_2 - local_amount - 1) | 12 | no
+5 percent of line 2. | line_2 * 0.05 | 1 | yes
+5 percent of line 2. | line_2 + 0.05 | 20.05 | no
+5 percent of line 2. | line_2 * 0.05 * 2 | 2 | no
+5 percent of line 2. | line_2 * 0.05 + local_amount | 8 | no
+Line 2 divided by 4. | line_2 / 4 | 5 | yes
+Line 2 divided by 4. | line_2 / 4 / 4 | 1.25 | no
+The lesser of line 2 and local_amount. | min(line_2, local_amount) | 7 | yes
+The lesser of line 2 and local_amount. | max(line_2, local_amount) | 20 | no
+The lesser of line 2 and local_amount. | line_2 | 20 | no
+The greater of line 2 and local_amount. | max(line_2, local_amount) | 20 | yes
+Add line 2 and local_amount. | line_2 + local_amount | 27 | yes
+The sum of line 2 and local_amount. | line_2 + local_amount | 27 | yes
+Add line 2, a levy and local_amount. | line_2 + local_amount | 27 | no
+Add line 2 and a levy and local_amount. | line_2 + local_amount | 27 | no
+Add lines 2 to 5. | line_2 + local_amount | 27 | no
+Subtract local_amount from line 2. | line_2 - local_amount | 13 | yes
+If the result is negative, enter 0: line 2 − local_amount. | max(0, line_2 - local_amount) | 13 | yes
+The difference between line 2 and local_amount. | line_2 - local_amount | 13 | yes
+Multiply line 2 by local_amount. | line_2 * local_amount | 140 | yes
+Line 2 × local_amount ÷ 4. | line_2 * local_amount / 4 | 35 | yes
+Line 2 plus a levy for each month. | line_2 + local_amount | 27 | no
+Reducing line 2 plus local_amount. | line_2 + local_amount | 27 | no
+Line 2 plus local_amount, but not more. | line_2 + local_amount | 27 | no
+If you ask, line 2 plus local_amount. | line_2 + local_amount | 27 | no
+Line 2. | line_2 | 20 | no
+"""
 
 
-def _rule(name, formula, words, citation=LAW):
+def _rule(name, formula, words, citation=LAW, dtype="Money", version=0):
     source = {"corpus_citation_path": citation, "excerpt": words}
-    atom = {"path": "versions[0].formula", "kind": "formula", "source": source}
+    path = f"versions[{version}].formula"
+    atom = {"path": path, "kind": "formula", "source": source}
     return {
-        **{"name": name, "kind": "derived", **AMOUNT, "source": words},
+        **{"name": name, "kind": "derived", **AMOUNT, "dtype": dtype, "source": words},
         "metadata": {"proof": {"atoms": [atom]}},
         "versions": [{"effective_from": "2031-01-01", "formula": formula}],
     }
 
 
-def _shown(monkeypatch, line, out, result, line_2="reported", value=20, **more):
+def _shown(
+    monkeypatch, line, out, result, *more, first=LINE_2, value=20, law=(), **facts
+):
     """Whether the record of one case shows ``line`` for the rule ``out``.
 
-    Line 2 has ``value``, and ``reported`` is 20. The household gives local_amount 7.
+    ``more`` are the rules that it reads, by default line 2, which has ``value``. The
+    household gives local_amount 7, and ``reported`` is 20.
     """
-    law, facts = more.pop("law", set()), {"reported": 20, **more}
-    rules = {"line_2": _rule("line_2", line_2, LINE_2), "out": _rule("out", out, line)}
-    values, start = {"line_2": value, "out": result}, len(LINE_2) + 1
+    more = more or (_rule("line_2", "reported", first),)
+    rules = {rule["name"]: rule for rule in (*more, _rule("out", out, line))}
+    values = {name: True if name == "is_met" else value for name in rules}
+    values["out"], facts["reported"] = result, 20
     case = {"period": 2031, "input": {"local_amount": 7}, "output": values}
     evidence = execution.SameCaseEvidence((), "", None, "", "", "", b"", ())
     monkeypatch.setattr(type(evidence), "values", lambda *_: (facts, values))
     monkeypatch.setattr(execution, "_numbers_of_the_law", lambda *_: law)
-    clause = sc.SourceStructureBranch(
-        (), "formula-clause", "line", line, start, start + len(line)
-    )
+    text, start = f"{first} {line}", len(first) + 1
+    clause = sc.SourceStructureBranch((), "formula-clause", "", line, start, len(text))
     shown = execution.formula_witnesses(
         evidence,
         clause,
         content="",
-        source_text=f"{LINE_2} {line}",
+        source_text=text,
         corpus_citation_path=LAW,
         principal_rules=rules,
         rule_names={"out"},
@@ -66,97 +113,61 @@ def _shown(monkeypatch, line, out, result, line_2="reported", value=20, **more):
     return bool(shown)
 
 
-# Each formula comes with its result for line 2 = 20 and local_amount = 7.
-@pytest.mark.parametrize(
-    ("line", "right", "wrong"),
-    [
-        (
-            SUM,
-            {"line_2 + local_amount": 27, "local_amount + line_2": 27},
-            {
-                "line_2 + local_amount + 1": 28,
-                "line_2 + local_amount + local_amount": 34,
-                "line_2 + reported": 40,
-                "line_2 + local_amount + line_2 - local_amount": 40,
-                "(line_2 + local_amount) * 2": 54,
-                "max(0, line_2 + local_amount)": 27,
-                "min(line_2, line_2 + local_amount)": 20,
-                "if local_amount: line_2 + local_amount else: 0": 27,
-            },
-        ),
-        (
-            FLOOR,
-            {"max(0, line_2 - local_amount)": 13},
-            {
-                "line_2 - local_amount": 13,
-                "max(1, line_2 - local_amount)": 13,
-                "max(0, line_2 - local_amount - local_amount)": 6,
-            },
-        ),
-        (
-            RATE,
-            {"line_2 * 0.05": 1},
-            {
-                "line_2 + 0.05": 20.05,
-                "line_2 * 0.05 * 2": 2,
-                "line_2 * 0.05 + local_amount": 8,
-            },
-        ),
-        (
-            "Line 3: Line 2 divided by 4.",
-            {"line_2 / 4": 5},
-            {"line_2 / 4 / 4": 1.25, "line_2 / 4 - line_2": -15},
-        ),
-        (
-            "Line 3 is calculated as the lesser of line 2 and local_amount.",
-            {"min(line_2, local_amount)": 7},
-            {"max(line_2, local_amount)": 20, "line_2": 20, "line_2 - 13": 7},
-        ),
-        # The words print an operation that can't be counted, so no formula is shown.
-        (
-            "Line 3: Line 2 plus a levy for each month.",
-            {},
-            {"line_2 + local_amount": 27},
-        ),
-        # The words print a condition that the formula leaves out.
-        ("Line 3: If you ask, line 2 plus 7.", {}, {"line_2 + 7": 27}),
-    ],
-)
-def test_a_record_shows_the_printed_operation_and_no_more(
-    monkeypatch, line, right, wrong
-):
-    for formula, result in {**right, **wrong}.items():
-        assert _shown(monkeypatch, line, formula, result) == (formula in right), formula
+@pytest.mark.parametrize("row", TABLE.strip().splitlines())
+def test_a_record_shows_the_printed_operation_and_no_more(monkeypatch, row):
+    words, formula, result, right = row.split(" | ")
+    shown = _shown(monkeypatch, f"Line 3: {words}", formula, float(result))
+    assert shown == (right == "yes")
 
 
+# Line 3 is the printed sum each time. Only line 2 differs.
 @pytest.mark.parametrize(
-    ("line_2", "value", "right"),
+    ("words", "formula", "value", "right", "change"),
     [
-        ("reported", 20, True),
-        ("reported * 2", 40, False),
-        ("max(0, reported)", 20, False),
+        (LINE_2, "reported", 20, True, {}),
+        (LINE_2, "reported * 2", 40, False, {}),
+        (LINE_2, "max(0, reported)", 20, False, {}),
+        ("Line 2: reported plus 1.", "reported + 1", 21, True, {}),
+        ("Line 2: reported plus 1.", "reported + 1", 21, False, {"version": 1}),
+        (LINE_2, "reported", 20, False, {"rounding": {"mode": "half_up"}}),
     ],
 )
 def test_a_line_that_the_rule_reads_adds_nothing_either(
-    monkeypatch, line_2, value, right
+    monkeypatch, words, formula, value, right, change
 ):
-    out = "line_2 + local_amount"
-    assert _shown(monkeypatch, SUM, out, value + 7, line_2, value) == right
+    line_2 = _rule("line_2", formula, words, version=change.pop("version", 0)) | change
+    clause = (f"Line 3: {SUM}", "line_2 + local_amount", value + 7, line_2)
+    assert _shown(monkeypatch, *clause, first=words, value=value) == right
 
 
 @pytest.mark.parametrize(
-    ("out", "result", "fact", "right"),
+    ("gate", "result", "covered", "right"),
     [
-        ("if person_is_covered: line_2 * 0.05 else: 0", 1, True, True),
-        ("if person_is_covered: line_2 * 0.05 else: line_2", 1, True, False),
-        ("if person_is_covered: line_2 * 0.05 + 1 else: 0", 2, True, False),
-        ("if person_is_foreign: line_2 * 0.05 else: 0", 1, True, False),
-        ("if not person_is_covered: line_2 * 0.05 else: 0", 1, False, False),
+        ("if person_is_covered: {} else: 0", 1, True, True),
+        ("if person_is_covered and person_is_resident: {} else: 0", 1, True, True),
+        ("if person_is_covered or person_is_resident: {} else: 0", 1, True, False),
+        ("if person_is_covered: {} else: line_2", 1, True, False),
+        ("if person_is_covered: {} + 1 else: 0", 2, True, False),
+        ("1 + (if person_is_covered: {} else: 0)", 2, True, False),
+        ("if person_is_foreign: {} else: 0", 1, True, False),
+        ("if not person_is_covered: {} else: 0", 1, False, False),
+        ("match person_is_covered: false => {} true => 0", 1, False, False),
     ],
 )
-def test_a_condition_needs_its_printed_words(monkeypatch, out, result, fact, right):
-    facts = {"person_is_covered": fact, "person_is_foreign": fact}
-    assert _shown(monkeypatch, GATED, out, result, **facts) == right
+def test_a_condition_needs_its_printed_words(monkeypatch, gate, result, covered, right):
+    words = "For a covered resident person, 5 percent of line 2."
+    facts = {"person_is_covered": covered, "person_is_resident": True}
+    clause = (words, gate.format("line_2 * 0.05"), result)
+    assert _shown(monkeypatch, *clause, person_is_foreign=True, **facts) == right
+
+
+@pytest.mark.parametrize("fact", ["person_is_covered", "person_is_foreign"])
+def test_a_rule_that_holds_the_condition_is_read_too(monkeypatch, fact):
+    words = "For a covered person, 5 percent of line 2."
+    line_2 = _rule("line_2", "reported", LINE_2)
+    is_met = _rule("is_met", fact, words, dtype="Judgment")
+    clause = (words, "if is_met: line_2 * 0.05 else: 0", 1, line_2, is_met)
+    assert _shown(monkeypatch, *clause, **{fact: True}) == ("covered" in fact)
 
 
 def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
@@ -167,8 +178,9 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
     assert _shown(monkeypatch, *clause, law={"reported"})
 
 
+# Gross is 5, so line 2 is 5, and local_amount is 7.
 @pytest.mark.parametrize(
-    ("line", "out", "line_2", "provider", "amounts", "right"),
+    ("words", "out", "line_2", "provider", "amounts", "right"),
     [
         (SUM, "line_2 + local_amount", "reported", "gross", (5, 12), True),
         (SUM, "line_2 + local_amount + 1", "reported", "gross", (5, 13), False),
@@ -181,30 +193,21 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
             False,
         ),
         (
-            "Line 3: 5 + local_amount.",
+            "5 + local_amount.",
             "line_2 + local_amount",
             "reported",
             "gross",
             (5, 12),
             False,
         ),
-        (
-            "Line 3: 5 + local_amount.",
-            "line_2 + local_amount",
-            "reported",
-            "5",
-            (5, 12),
-            True,
-        ),
+        ("5 + local_amount.", "line_2 + local_amount", "reported", "5", (5, 12), True),
     ],
 )
 def test_the_cases_of_the_issue_on_the_real_engine(
-    tmp_path, real_engine, line, out, line_2, provider, amounts, right
+    tmp_path, real_engine, words, out, line_2, provider, amounts, right
 ):
-    """Gross is 5, so line 2 is 5, and local_amount is 7."""
-    root, body = tmp_path.resolve(), f"{LINE_2} {line}"
-    checkout = root / "rulespec-ca"
-    module = checkout / "ca/policies/test/consumer.yaml"
+    root, line = tmp_path.resolve(), f"Line 3: {words}"
+    module = root / "rulespec-ca/ca/policies/test/consumer.yaml"
     module.parent.mkdir(parents=True)
 
     def write(path, citation, rules, name, **imports):
@@ -216,9 +219,9 @@ def test_the_cases_of_the_issue_on_the_real_engine(
         }
         path.write_text(yaml.safe_dump(law, sort_keys=False))
 
-    other, words = "ca/policy/test/provider", "Reported: the gross amount, or 5."
-    reported = [_rule("reported", provider, words, other)]
-    write(module.with_name("provider.yaml"), other, reported, "gross")
+    other = ("Reported: the gross amount, or 5.", "ca/policy/test/provider")
+    reported = [_rule("reported", provider, *other)]
+    write(module.with_name("provider.yaml"), other[1], reported, "gross")
     rules = [_rule("line_2", line_2, LINE_2), _rule("out", out, line)]
     write(module, LAW, rules, "local_amount", imports=[f"{THERE}#reported"])
     gross = {f"{THERE}#input.gross": 5} if provider == "gross" else {}
@@ -229,6 +232,7 @@ def test_the_cases_of_the_issue_on_the_real_engine(
         "output": {f"{HERE}#line_2": amounts[0], f"{HERE}#out": amounts[1]},
     }
     module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
+    checkout, body = root / "rulespec-ca", f"{LINE_2} {line}"
     release = _bind_test_corpus_release(
         checkout, root / "corpus", citation_path=LAW, body=body
     )
