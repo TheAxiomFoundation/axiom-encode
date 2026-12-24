@@ -1903,7 +1903,10 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
         stack.enter_context(
             patch(
                 "axiom_encode.cli.resolve_corpus_source_unit",
-                return_value=SimpleNamespace(body="source\n"),
+                return_value=SimpleNamespace(
+                    body="source\n",
+                    source_attestation={"requested_corpus_citation_path": CITATION},
+                ),
             )
         )
         stack.enter_context(
