@@ -1063,6 +1063,52 @@ def test_an_over_size_last_try_emits_the_best_earlier_pair(tmp_path, capsys):
     assert json.loads((destination / "issues.json").read_text())["attempt_count"] == 2
 
 
+@pytest.mark.parametrize("apply", [False, True])
+def test_an_over_size_file_is_named_without_a_requested_bundle(tmp_path, capsys, apply):
+    args = Harness()._make_args(
+        tmp_path,
+        model="test-model",
+        apply=apply,
+        sync=False,
+        escalation_enabled=False,
+    )
+    tests = _sized(b"[]\n", LIMIT + 1)
+
+    attempt = encode(
+        tmp_path, capsys, [Try(module("first"), tests, (MARKER,))], args=args
+    )
+
+    assert attempt.exit_code == 1
+    (record,) = attempt.run.outcome["rejected_candidate_oversize"]
+    assert (record["bytes"], record["cases"]) == (LIMIT + 1, 0)
+    assert "final_rejected_candidate_blocked" not in attempt.run.outcome
+
+
+def test_a_bundle_that_cannot_be_written_keeps_the_verdict(tmp_path, capsys):
+    """More findings than a bundle may hold cost the bundle, not the record."""
+    destination = tmp_path / "rejected"
+    args = Harness()._make_args(
+        tmp_path,
+        model="test-model",
+        apply=True,
+        sync=False,
+        escalation_enabled=False,
+        emit_final_rejected_candidate=destination,
+    )
+    findings = tuple(f"{MARKER} {number}" for number in range(4097))
+
+    attempt = encode(
+        tmp_path, capsys, [Try(module("first"), b"[]\n", findings)], args=args
+    )
+
+    assert attempt.exit_code == 1
+    outcome = attempt.run.outcome
+    assert outcome["final_success"] is False
+    assert outcome["validation_failure_counts"]
+    assert outcome["final_rejected_candidate_blocked"]["reason"] == "ValueError"
+    assert not destination.exists()
+
+
 def test_any_error_in_the_keeper_leaves_the_encode_alone(tmp_path, capsys):
     with (
         patch.object(try_records, "_secure_atomic_eval_write", side_effect=MemoryError),

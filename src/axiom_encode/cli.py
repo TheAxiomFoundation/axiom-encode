@@ -48002,6 +48002,12 @@ def _run_encode_attempts_with_retries(
             execution.result,
             outcome,
         )
+        if final_validator_rejected:
+            _record_oversize_rejected_candidate(
+                execution.result,
+                outcome,
+                output_root=args.output,
+            )
         if emit_destination is not None and final_validator_rejected:
             final_issues = execution.validation_issues or (
                 _encode_outcome_issue(execution.result, outcome),
@@ -48020,11 +48026,6 @@ def _run_encode_attempts_with_retries(
                     "message": "The last rejected candidate could not be captured",
                 }
                 print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
-                _record_oversize_rejected_candidate(
-                    execution.result,
-                    outcome,
-                    output_root=args.output,
-                )
             else:
                 emittable = (
                     *failed_attempts,
@@ -48044,16 +48045,27 @@ def _run_encode_attempts_with_retries(
                     or selected_failure.validation_issues
                     or (selected_failure.error,)
                 )
-                emitted_candidate = _emit_final_rejected_candidate(
-                    execution.result,
-                    output_root=args.output,
-                    destination=emit_destination,
-                    citation=str(args.citation),
-                    validation_issues=selected_issues,
-                    attempt_count=len(failed_attempts) + 1,
-                    candidate_override=selected_failure.candidate,
-                )
-                print(f"  final_rejected_candidate={emitted_candidate}")
+                try:
+                    emitted_candidate = _emit_final_rejected_candidate(
+                        execution.result,
+                        output_root=args.output,
+                        destination=emit_destination,
+                        citation=str(args.citation),
+                        validation_issues=selected_issues,
+                        attempt_count=len(failed_attempts) + 1,
+                        candidate_override=selected_failure.candidate,
+                    )
+                except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+                    outcome.setdefault(
+                        "final_rejected_candidate_blocked",
+                        {
+                            "reason": type(exc).__name__,
+                            "message": "The rejected candidate could not be written",
+                        },
+                    )
+                    print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
+                else:
+                    print(f"  final_rejected_candidate={emitted_candidate}")
         escalated = (
             current_model == config.escalation_model
             and config.escalation_model != config.initial_model
