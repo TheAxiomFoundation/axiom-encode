@@ -19,7 +19,10 @@ from axiom_encode.harness import admission, evals
 from axiom_encode.harness import context_citations as cc
 from axiom_encode.harness import surrounding_context as sc
 from axiom_encode.harness.start_date_evidence import start_basis_issues
-from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from axiom_encode.harness.validator_pipeline import (
+    ValidatorPipeline,
+    _authoritative_corpus_scope,
+)
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
 from tests.release_object_fixtures import bind_test_corpus_release
 from tests.test_cli import _write_active_corpus_row
@@ -142,6 +145,7 @@ def _run(tmp_path, release, monkeypatch, **options):
         prompt=str(prompt),
         result=result,
         evaluated=evaluate.call_args.kwargs,
+        evaluations=evaluate.call_args_list,
     )
 
 
@@ -349,6 +353,100 @@ def test_the_eval_review_reads_the_given_pages(tmp_path, monkeypatch, given):
     assert source.text == UNIT_TEXT
     assert (OLD_TEXT in source.context_after) is given
     assert ("Context pages:" in source.context_after) is given
+
+
+def _artifact(tmp_path, value, *atoms):
+    root = _canonical_rulespec_content_root(tmp_path / "policy", "us-az")
+    rulespec = root / "policies" / "des" / "faa5" / "categorical" / "block-2.yaml"
+    rulespec.parent.mkdir(parents=True)
+    rulespec.write_text(_module(*atoms).replace("'2.00'", f"'{value}'"))
+    return root, rulespec
+
+
+def _ungrounded(issues):
+    return [issue for issue in issues if "Ungrounded generated numeric" in issue]
+
+
+@pytest.mark.parametrize(
+    ("value", "quotes", "given", "grounded"),
+    [
+        ("1.85", [(OLD, OLD_TEXT)], [OLD], True),
+        ("1.85", [(OLD, OLD_TEXT)], [NEW, OLD], True),
+        ("2.00", [], [OLD], True),
+        # No atom quotes the page that states the number.
+        ("1.85", [], [OLD], False),
+        # The atom quotes another given page than the one with the number.
+        ("1.85", [(NEW, NEW_TEXT)], [OLD, NEW], False),
+        # The atom gives the text of the page under the path of another page.
+        ("1.85", [(NEW, OLD_TEXT)], [OLD, NEW], False),
+        # The page states the number and is quoted, but the encode did not get it.
+        ("1.85", [(OLD, OLD_TEXT)], [NEW], False),
+        ("1.85", [(OLD, OLD_TEXT)], [], False),
+        # A number that no text states.
+        ("1.95", [(OLD, OLD_TEXT)], [OLD], False),
+    ],
+)
+def test_a_number_of_a_page_counts_only_with_a_quote_of_that_given_page(
+    tmp_path, value, quotes, given, grounded
+):
+    release = _release(tmp_path)
+    root, rulespec = _artifact(tmp_path, value, (UNIT, UNIT_TEXT), *quotes)
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=release,
+        source_text=UNIT_TEXT,
+        source_citation_path=UNIT,
+        context_page_paths=given,
+    )
+    with _authoritative_corpus_scope(release):
+        issues = pipeline._run_ci(rulespec).issues
+    assert (not _ungrounded(issues)) is grounded
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_the_evaluation_grounds_a_number_of_a_given_page(tmp_path, monkeypatch, given):
+    release = _release(tmp_path)
+    _reviewer(monkeypatch, tmp_path)
+    ok = types.SimpleNamespace(passed=True, issues=[], error=None, details={})
+    monkeypatch.setattr(ValidatorPipeline, "_run_compile_check", lambda *_a, **_k: ok)
+    root, rulespec = _artifact(tmp_path, "1.85", (UNIT, UNIT_TEXT), (OLD, OLD_TEXT))
+    metrics = evals._evaluate_generated_artifact_with_repairs(
+        rulespec_file=rulespec,
+        policy_repo_root=root,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        source_text=UNIT_TEXT,
+        local_corpus_release=release,
+        source_citation_path=UNIT,
+        **({"context_pages": _given(release, OLD)} if given else {}),
+    )
+    assert (not _ungrounded(metrics.ci_issues)) is given
+
+
+def test_the_check_of_a_retained_candidate_gets_the_given_pages(tmp_path, monkeypatch):
+    """Else a retry whose candidate uses a page is refused and encoded again."""
+
+    monkeypatch.setattr(
+        evals,
+        "_rebind_retained_candidate_proof_import_hashes",
+        lambda **_kwargs: ["a rebound hash"],
+    )
+    candidate = evals.ValidationRetryCandidate(
+        rulespec=_module((UNIT, UNIT_TEXT), (OLD, OLD_TEXT)), tests="[]\n"
+    )
+    run = _run(
+        tmp_path,
+        _release(tmp_path),
+        monkeypatch,
+        context_citations=(OLD,),
+        validation_retry_candidate=candidate,
+        accept_valid_retry_candidate=True,
+    )
+    assert [
+        [page.citation_path for page in call.kwargs["context_pages"]]
+        for call in run.evaluations
+    ] == [[OLD]] * 3
 
 
 # -- reviews that hold the candidate only -------------------------------------

@@ -23,13 +23,20 @@ apply manifest binds the context manifest by its digest. After the model call
 the encode compares the record with the text of the release again
 (:func:`require_recorded`).
 
+**When a number from a page counts.** The encode's number check reads the unit
+text. A number that only a page states counts when a proof atom at that number's
+own path gives verified text of a given page (or, without an excerpt, cites it):
+``ValidatorPipeline._given_page_source_texts``. All other numbers are refused as
+not grounded.
+
 What is NOT checked:
 
 - That a rule takes from a page only what the page says, or that the page was
   needed. That is the work of the reviewer.
-- That a value from a page has a proof atom, beyond the existing checks: a
-  number that is neither in the unit nor in a quoted text is refused as not
-  grounded, and a quote must be in the text of the page that it names.
+- That a date or a condition from a page has a proof atom. Only numbers are
+  checked, see above.
+- In an encode that also has amendment documents: that a quoted page was given.
+  There each cited provision of the release can ground a number, as before.
 - In a promotion: which pages the encode got. The context manifest is not part
   of a candidate, so a page that was given and not quoted leaves no trace there.
 - Amendment documents that a candidate quotes. The unit's own resolution finds

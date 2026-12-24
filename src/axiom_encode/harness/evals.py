@@ -10653,8 +10653,9 @@ def evaluate_artifact(
 ) -> EvalArtifactMetrics:
     """Evaluate an artifact inside one exact named corpus release.
 
-    ``context_pages`` are the pages that the encoder got beside the unit; the
-    generalist reviewer gets the same ones.
+    ``context_pages`` are the pages that the encoder got beside the unit. The
+    generalist reviewer gets the same ones, and a number that a proof atom of
+    its rule quotes from one of them is grounded.
     """
 
     if oracle not in {"none", "policyengine"}:
@@ -11044,6 +11045,7 @@ def _eval_validator_pipeline(
     rulespec_dependency_roots: Sequence[Path],
     require_complete_source_unit: bool,
     amendment_documents: Sequence[CorpusAmendmentDocument],
+    context_pages: Sequence[_context_citations.ContextPage],
     existing_target_oracle_contract: ExistingTargetOracleContract | None,
     execution_git_origin: ExecutionGitOrigin | None = None,
     legacy_replacement: LegacyReplacementContract | None = None,
@@ -11096,6 +11098,11 @@ def _eval_validator_pipeline(
         amendment_source_texts={
             document.citation_path: document.body for document in amendment_documents
         },
+        **(
+            {"context_page_paths": [page.citation_path for page in context_pages]}
+            if context_pages
+            else {}
+        ),
         existing_target_oracle_contract=existing_target_oracle_contract,
         **(
             {"importer_interface": importer_interface}
@@ -11392,6 +11399,7 @@ def _evaluate_artifact_in_scope(
             rulespec_dependency_roots=rulespec_dependency_roots,
             require_complete_source_unit=require_complete_source_unit,
             amendment_documents=amendment_documents,
+            context_pages=context_pages,
             existing_target_oracle_contract=existing_target_oracle_contract,
             execution_git_origin=execution_git_origin,
             legacy_replacement=legacy_replacement,
@@ -13406,6 +13414,7 @@ def _run_single_eval_once(
             legacy_replacement=legacy_replacement,
             replacement_overlay_scope=replacement_overlay_scope,
             allow_artifact_repairs=False,
+            **({"context_pages": context_pages} if context_pages else {}),
             **({"bind_source": bind_source} if bind_source is not None else {}),
         )
         mark_encode_phase(PHASE_RETAINED_CANDIDATE_PREFLIGHT)
@@ -13451,6 +13460,7 @@ def _run_single_eval_once(
                 legacy_replacement=legacy_replacement,
                 replacement_overlay_scope=replacement_overlay_scope,
                 allow_artifact_repairs=False,
+                **({"context_pages": context_pages} if context_pages else {}),
                 **({"bind_source": bind_source} if bind_source is not None else {}),
             )
             mark_encode_phase(PHASE_RETAINED_CANDIDATE_PREFLIGHT)
