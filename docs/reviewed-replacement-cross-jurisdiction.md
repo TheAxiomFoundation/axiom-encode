@@ -539,7 +539,8 @@ references unioned with the import closure as the fallback if this cost
 was too high. A rehearsal of a 7 USC 2014(a) replacement on the full tree
 projected about 5 hours (compiles about 49 minutes, composition owner
 lookups about 56 minutes, about 11,000 test jobs about 3 hours), above the
-240-minute job limit, so the lane now uses that fallback (section 4.3,
+240-minute job limit of that time (360 minutes today) and too near the
+new one, so the lane now uses that fallback (section 4.3,
 "Selection") and finds composition owners with one import graph per tree
 (`composition_owner_index`) in place of one resolver walk over every program
 per module. The new index gives the resolver's answer for all 110 composition
