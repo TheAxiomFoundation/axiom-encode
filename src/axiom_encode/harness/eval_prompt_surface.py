@@ -209,6 +209,7 @@ def render_start_basis_guidance(
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
     refused_dates_note: str | None = None,
+    printed_start_words: str | None = None,
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -223,6 +224,8 @@ def render_start_basis_guidance(
     snapshot is a basis, or ``None``. ``refused_dates_note`` names the
     revision dates that are no basis
     (``start_date_evidence.refused_revision_dates_text``), if any.
+    ``printed_start_words`` says which printed dates of a statute or regulation
+    are starts (``printed_date_role.START_WORDS_TEXT``).
     """
 
     bases = [
@@ -235,6 +238,11 @@ def render_start_basis_guidance(
         "year or fiscal year) is not printed. A date quoted by any other "
         "proof atom (another kind, an atom of another rule, or an atom that "
         "cites another unit or no unit) is not support"
+        + (
+            f". In this unit a printed date is a start {printed_start_words}"
+            if printed_start_words
+            else ""
+        )
     ]
     if publisher_heading is not None and heading_start is not None:
         bases.append(

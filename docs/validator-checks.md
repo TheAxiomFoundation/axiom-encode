@@ -507,6 +507,25 @@ versions), in this order (`start_basis`):
   the month of March 2026`, `(03/2026)`). A date derived from a printed one
   (the day after it, also the day after the end of a printed period, or the
   first day of a printed year or fiscal year) is not printed.
+  In a statute or regulation (not the tariff schedule, `us/statute/hts`) the
+  words around the date must also make it a start (`printed_date_role`), in the
+  unit text and in an outside text. The forms are closed: directly before the
+  date stands `effective`, `eff.`, `operative`, `beginning`, `commencing`,
+  `starting`, `takes effect` or `into force`; or a period and `on or after`
+  (`for months on or after`); or `on or after` or `as of` at the start of a
+  sentence or paragraph, also behind an exception; or an amount and `on` (`to
+  $1,600 on`). Or the date is the first of two dates of a period. Or the text
+  prints the date and also says `beginning after` the day before it. An end or
+  a limit takes the basis away: `repeal`, `expire`, `terminate`, `sunset` or
+  `cease` in the clause, or `before`, `until`, `end`, `not`, `no` or `unless`
+  after its last comma. So `lawfully residing in the United States on August 22,
+  1996`, `until January 1, 2005`, `by September 30, 2006` and `convictions after
+  August 22, 1996` are no start. Known costs: `sales made on or after`, a change
+  day behind a bare `on`, an administrative history such as `(7-1-24)` and a
+  register citation are refused too, although some of them are starts. Known
+  limits: a form does not prove which rule of the unit it dates, and
+  `effective` in a history note dates one amendment of the text. A date that is
+  no start still says that the unit is not silent, so it bars the snapshot.
 - `heading`: the unit's witnessed publisher heading states it in the
   effective-label shape (manual units, as in the next section).
 - `metadata`: the unit's corpus row metadata states it in a date field
@@ -766,7 +785,8 @@ Known limits of the rule:
   rules (19 of 20; one is a fragment and unclear), and no page (0 of 20) that
   shows that its rules began on the issue date. 2,781 corpus rows carry the
   stamp.
-- A printed date is accepted without a check of its role. The EncodeBench
+- Outside a statute or regulation, and in the tariff schedule, a printed date is
+  accepted without a check of its role. The EncodeBench
   window has two known wrong passes: the date of an example person
   (`us/manual/ssa/poms/si/00502.108/block-2`), and the end date of a rule used
   as its start (`us/manual/ssa/poms/si/01130.680/block-3`). The class is

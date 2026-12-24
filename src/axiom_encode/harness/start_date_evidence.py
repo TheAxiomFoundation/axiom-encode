@@ -115,6 +115,11 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness.printed_date_role import (
+    START_WORDS_TEXT,
+    needs_start_words,
+    starts_a_rule,
+)
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
@@ -1361,6 +1366,12 @@ def text_prints_date(text: str, value: date) -> bool:
     2026``, ``the end of March 2026``).
     """
 
+    return bool(printed_date_spans(text, value))
+
+
+def printed_date_spans(text: str, value: date) -> list[tuple[int, int]]:
+    """The places where ``text`` prints ``value`` (:func:`text_prints_date`)."""
+
     year, month, day = value.year, value.month, value.day
     name = _month_alternatives(month)
     ordinal = _ORDINAL
@@ -1376,23 +1387,28 @@ def text_prints_date(text: str, value: date) -> bool:
         # is no 21 February 2012.
         rf"(?<![\d/-])0?{day}{ordinal}{_DAY_OF}\s+{name},?\s+{year:04d}(?!\d)",
     ]
-    if any(re.search(pattern, text) for pattern in patterns):
-        return True
-    if day != 1:
-        return False
-    numeric = rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])"
-    named = rf"\b{name},?\s+{year:04d}(?!\d)"
-    if re.search(
-        rf"\b(?:issue|effective|revision)\s+date\s*:?\s*(?:{numeric}|{named})",
-        text,
-        re.IGNORECASE,
-    ):
-        return True
-    return any(
-        _month_level_lead(text, match.start())
-        for pattern in (numeric, named)
-        for match in re.finditer(pattern, text)
-    )
+    spans = {
+        match.span() for pattern in patterns for match in re.finditer(pattern, text)
+    }
+    if day == 1:
+        numeric = rf"(?<![\d/-])0?{month}/{year:04d}(?![\d/-])"
+        named = rf"\b{name},?\s+{year:04d}(?!\d)"
+        spans |= {
+            match.span("month")
+            for match in re.finditer(
+                r"\b(?:issue|effective|revision)\s+date\s*:?\s*"
+                rf"(?P<month>{numeric}|{named})",
+                text,
+                re.IGNORECASE,
+            )
+        }
+        spans |= {
+            match.span()
+            for pattern in (numeric, named)
+            for match in re.finditer(pattern, text)
+            if _month_level_lead(text, match.start())
+        }
+    return sorted(spans)
 
 
 _MONTH_NAMES = (
@@ -2054,7 +2070,8 @@ _BASIS_REQUIRES = (
     "requested corpus path and lies outside the unit text (a text inside "
     "it, or an atom of the stored parent of a slice, adds nothing; a month "
     "or day-first date at the very start of such a text is not read) "
-    "(`printed`), is the start that the unit's witnessed publisher heading "
+    f"(`printed`; in a statute or regulation other than the tariff schedule, "
+    f"{START_WORDS_TEXT}), is the start that the unit's witnessed publisher heading "
     "states (`heading`), is a date that a named date field of the corpus row "
     "metadata of the unit or of a component row of a composed unit states "
     "(`metadata`; an `expression_date` alone does not say what its date is "
@@ -2227,8 +2244,33 @@ def excerpt_prints_date(text: str, value: date) -> bool:
     without it.
     """
 
+    return text_prints_date(_excerpt_text(text), value)
+
+
+def _excerpt_text(text: str) -> str:
     match = _EXCERPT_LEADING_TAIL.match(text)
-    return text_prints_date(text[match.end() :] if match else text, value)
+    return text[match.end() :] if match else text
+
+
+def _printed_start(
+    evidence: StartDateEvidence, start: date, text: str, excerpts: Sequence[str]
+) -> bool:
+    """Whether the unit text or an outside excerpt prints ``start`` as a basis.
+
+    In a statute or regulation the words around the date must make it a start
+    (:mod:`axiom_encode.harness.printed_date_role`).
+    """
+
+    texts = [text, *map(_excerpt_text, excerpts)]
+    if not needs_start_words(evidence.unit_citation_paths):
+        return any(text_prints_date(item, start) for item in texts)
+    eve = start - timedelta(days=1)
+    return any(
+        starts_a_rule(
+            item, printed_date_spans(item, start), printed_date_spans(item, eve)
+        )
+        for item in texts
+    )
 
 
 def _inside(text: str, unit_text: str | None) -> bool:
@@ -3228,8 +3270,8 @@ def start_basis(
     record then tells a revision date from an effective date. After that, in
     order: ``printed`` (the unit text prints the date, or a start-date
     proof text of the same rule from outside the unit body, whose atom cites
-    this unit's requested path, prints it: :func:`start_date_proof_texts`,
-    :func:`excerpt_prints_date`),
+    this unit's requested path, prints it: :func:`start_date_proof_texts`;
+    in a statute or regulation only behind start words, :func:`_printed_start`),
     ``heading`` (the witnessed heading states it
     in the effective-label shape), ``metadata`` (a date that a named field of
     the corpus row metadata states; never the ``expression_date`` alone),
@@ -3245,9 +3287,7 @@ def start_basis(
     if start in evidence.revision_dates:
         # Also when the page prints it: that is the page's revision label.
         return START_BASIS_REVISION if start in evidence.metadata_dates else None
-    if text_prints_date(source_text, start) or any(
-        excerpt_prints_date(text, start) for text in proof_texts
-    ):
+    if _printed_start(evidence, start, source_text, proof_texts):
         return START_BASIS_PRINTED
     if (
         evidence.publisher_heading is not None
@@ -3358,6 +3398,11 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
     parts = [
         "`printed`: a date printed in the unit text or in the evidence text of "
         f"an `{START_DATE_PROOF_KIND}` proof atom of the same rule"
+        + (
+            f" ({START_WORDS_TEXT})"
+            if needs_start_words(evidence.unit_citation_paths)
+            else ""
+        )
     ]
     heading_start = heading_effective_date(evidence.publisher_heading)
     if heading_start is not None:
@@ -3480,7 +3525,13 @@ def start_basis_issues(
                 "effective date: the effective date dates the text"
                 if overridden
                 else f"{where}: {what} with no basis in this unit's evidence. It "
-                "is not printed in the unit text or in an "
+                "is not printed "
+                + (
+                    "as a start "
+                    if needs_start_words(evidence.unit_citation_paths)
+                    else ""
+                )
+                + "in the unit text or in an "
                 f"`{START_DATE_PROOF_KIND}` proof atom of the same rule that "
                 "cites this unit, it "
                 "is not the heading's start, the corpus metadata does not "

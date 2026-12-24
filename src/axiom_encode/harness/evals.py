@@ -244,6 +244,7 @@ from .policyengine_runtime import (
     PolicyEngineRuntimeError,
 )
 from .pricing import estimate_anthropic_refusal_cost_usd, estimate_usage_cost_usd
+from .printed_date_role import START_WORDS_TEXT, needs_start_words
 from .proof_validator import find_interpretation_yaml_issues
 from .publisher_history_notes import (
     HISTORY_METADATA_KEYS,
@@ -15716,6 +15717,11 @@ Preferred principal output:
                         start_date_evidence.refused_revision_dates
                     )
                     if start_date_evidence.refused_revision_dates
+                    else None
+                ),
+                printed_start_words=(
+                    START_WORDS_TEXT
+                    if needs_start_words(start_date_evidence.unit_citation_paths)
                     else None
                 ),
                 preferred_start=(
