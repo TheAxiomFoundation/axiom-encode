@@ -39,7 +39,7 @@ Rules (US units; registered in ``numeric_recall_structural_labels``):
 ``reference/operations-memorandum``
     ``Operations Memorandum <6 digits>``, also the plural with a list.
 ``reference/numbered-guide``
-    ``<Name> Guide (<4 digits>)``: the publication number.
+    ``<NAME> Provider Guide (<4 digits>)``: the publication number.
 ``reference/ordinal-requirement``
     The headings ``First Requirement:`` ... of one complete run that counts from
     the first.
@@ -95,7 +95,7 @@ REFERENCE_NUMBER_RULES = {
     RULE_QUESTION_NUMBER: "the number of a question on a form",
     RULE_APPENDIX_NUMBER: "the number of an appendix",
     RULE_OPERATIONS_MEMO: "the number of an operations memorandum",
-    RULE_NUMBERED_GUIDE: "the publication number of a named guide",
+    RULE_NUMBERED_GUIDE: "the publication number of a provider guide",
     RULE_ORDINAL_REQUIREMENT: "an ordinal of a complete run of requirement headings",
     RULE_NAMED_FORM: "the number of a named form or tax return",
     RULE_NONIMMIGRANT_CLASS: "a nonimmigrant class of 8 U.S.C. 1101(a)(15)",
@@ -105,6 +105,15 @@ REFERENCE_NUMBER_RULES = {
 }
 
 _Span = tuple[int, int]
+
+# Refusals only: words that make the number before them a value, beside the units
+# that `_us_locator_is_bound` reads. The list is not complete.
+_VALUE_AFTER = re.compile(
+    r"\s*[(,]?\s*(?:(?i:per|each|times|monthly|weekly|yearly|annual(?:ly)?|daily|people"
+    r"|children|adults|members|or[ \t]+(?:more|less|fewer|older|younger|over|under|above|below)"
+    r"|and[ \t]+(?:over|under|older|younger|above|below)"
+    r"|an?[ \t]+(?:day|week|month|year|hour))\b|%)"
+)
 
 # A number that stands free: no digit, letter, separator or sign touches it.
 _FREE = r"(?<![\w.,/$¢£¥€₹₩+‐-―−-])"
@@ -177,7 +186,7 @@ _OPERATIONS_MEMO = re.compile(
     rf"(?P<number>{_listed(r'[0-9]{6}(?![0-9])')}){_END}"
 )
 _NUMBERED_GUIDE = re.compile(
-    r"(?<![A-Za-z])[A-Z][A-Za-z]+[ \t]+Guide[ \t]+\((?P<number>[1-9][0-9]{3})\)"
+    r"(?<![A-Za-z])[A-Z][A-Za-z]+[ \t]+Provider[ \t]+Guide[ \t]+\((?P<number>[1-9][0-9]{3})\)"
 )
 _ORDINALS = ("First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh")
 _ORDINAL_REQUIREMENT = re.compile(
@@ -256,7 +265,10 @@ def reference_number_spans(
     )
 
     def free(match: re.Match[str]) -> bool:
-        return not _us_locator_is_bound(text, match.start(), match.end())
+        return not (
+            _us_locator_is_bound(text, match.start(), match.end())
+            or _VALUE_AFTER.match(text, match.end())
+        )
 
     simple = (
         (RULE_FEDERAL_CITATION, (_FEDERAL_CITATION,)),

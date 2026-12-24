@@ -470,7 +470,7 @@ def test_eval_numeric_coverage_skips_the_reference_ordinal(tmp_path, complete):
     "source",
     (
         "The unit pays $50 and then $1. (See Example 1 )",
-        "Example 1: the household pays $50.",
+        "Example 1: the household pays $50 and then $1.",
         "The unit pays $50. See Example 1 and pay it.",
     ),
 )

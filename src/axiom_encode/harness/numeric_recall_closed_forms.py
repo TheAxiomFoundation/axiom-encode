@@ -346,8 +346,12 @@ _VIRGINIA_FORM = re.compile(
 )
 _STATE = (
     r"(?:A[KLRSZ]|C[AOT]|D[CE]|D\.[ \t]?C\.(?=[ \t]+20[0-9]{3})|FL|G[AU]|HI|I[ADLN]|K[SY]|LA|"
-    r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY]"
-    r"|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware"
+    r"M[ADEINOPST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|T[NX]|UT|V[AIT]|W[AIVY])"
+)
+# A state name in full proves less than its code (`in Salem, Oregon 12000 people`),
+# so that the end of the address must stand behind the ZIP code.
+_STATE_NAME = (
+    r"(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware"
     r"|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana"
     r"|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana"
     r"|Nebraska|Nevada|New[ \t]+(?:Hampshire|Jersey|Mexico|York)"
@@ -355,12 +359,17 @@ _STATE = (
     r"|Rhode[ \t]+Island|Tennessee|Texas|Utah|Vermont|(?:West[ \t]+)?Virginia"
     r"|Washington|Wisconsin|Wyoming)"
 )
+_ADDRESS_ENDS = (
+    r"(?=[ \t]*(?:\Z|\r?\n|[.;)](?!\d)|\(?(?:Phone|Telephone|Tel|Fax|TTY)\b))"
+)
 # A word of a place name. Only initials and a short abbreviation end in a full
 # stop (`N.W.`, `St.`); another word before one ends a sentence.
 _NAME = r"(?:(?:[A-Z]\.){1,3}|[A-Z][a-z]{1,2}\.|[A-Z][A-Za-z'’-]*(?![A-Za-z'’.-]))"
 _CITY_STATE_ZIP = (
-    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*{_STATE}[ \t]+"
+    rf"{_NAME}(?:[ \t]+{_NAME}){{0,3}},\s*"
+    rf"(?:{_STATE}|(?P<named>{_STATE_NAME}))[ \t]+"
     r"(?P<zip>[0-9]{5}(?:-[0-9]{4})?)(?![\w-])(?![.,][0-9])"
+    rf"(?(named){_ADDRESS_ENDS})"
 )
 _CITY_ZIP = re.compile(rf"(?<![\w.'’-]){_CITY_STATE_ZIP}")
 _STREET_ADDRESS = re.compile(

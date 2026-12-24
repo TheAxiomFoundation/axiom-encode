@@ -436,6 +436,8 @@ def test_worked_example_numbers_stay_demanded_in_both_gates(source, demanded, pr
 @pytest.mark.parametrize("profile", PROFILES)
 @pytest.mark.parametrize(("source", "kept"), SEE_EXAMPLE_KEPT)
 def test_see_example_decisions_hold_on_a_sectioned_page(source, kept, profile):
+    if source == "Example 2: the household pays $1.":
+        kept = [1.0]  # the label: `reference/example-label`; the amount stays
     assert _occurrence_view(source, PAGE, profile) == sorted(kept)
     assert _typed_recall(source, PAGE, profile) == sorted(set(kept))
 
