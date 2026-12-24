@@ -12971,24 +12971,43 @@ def _deferral_anchor_bases(corpus_citation_path: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((base, module_root)))
 
 
-def deferred_output_branches(
-    payload: object, corpus_citation_path: str
-) -> tuple[tuple[str, ...], ...]:
-    """The source branches that a module's deferred outputs name."""
+def uncovered_deferral_texts(
+    payload: object, *, corpus_citation_path: str, source_text: str
+) -> dict[tuple[str, ...], frozenset[str]]:
+    """The texts of the deferred branches that no ground but a duty row covers.
+
+    A branch that the source does not hold has no text.
+    """
 
     module = payload.get("module") if isinstance(payload, dict) else None
     records = module.get("deferred_outputs") if isinstance(module, dict) else None
-    found: list[tuple[str, ...]] = []
-    for record in records if isinstance(records, list) else ():
+    if not isinstance(records, list):
+        return {}
+    branches = recognize_source_structure(
+        source_text, corpus_citation_path=corpus_citation_path
+    )
+    covered, _issues = _deferred_coverage(
+        payload,
+        corpus_citation_path=corpus_citation_path,
+        source_text=source_text,
+        branches=branches,
+    )
+    found: dict[tuple[str, ...], frozenset[str]] = {}
+    for record in records:
         if not isinstance(record, dict):
             continue
-        target = str(record.get("output") or "").strip().split("#", 1)[0]
+        target = str(record.get("output") or "").strip().split("#", 1)[0].lower()
         for anchor in _deferral_anchor_bases(corpus_citation_path):
-            if target.startswith(f"{anchor}/"):
-                tail = target[len(anchor) + 1 :]
-                found.append(tuple(part.lower() for part in tail.split("/") if part))
-                break
-    return tuple(dict.fromkeys(found))
+            if not target.startswith(f"{anchor.lower()}/"):
+                continue
+            tail = target[len(anchor) + 1 :]
+            path = tuple(part for part in tail.split("/") if part)
+            if path not in covered:
+                found[path] = frozenset(
+                    branch.text for branch in branches if branch.path == path
+                )
+            break
+    return found
 
 
 def _manual_or_form_module_target(corpus_citation_path: str) -> str | None:
@@ -13439,8 +13458,8 @@ def _deferred_coverage(
                     authenticated_same_act_aliases=authenticated_same_act_aliases,
                 )
                 or _reviewed_duty_covers_branch(
-                    candidate_scope_text,
-                    path=candidate_path,
+                    candidate_path,
+                    branches=branches,
                     reviewed_duty_rows=reviewed_duty_rows,
                 )
                 or _reason_covers_source_authenticated_repeal(
@@ -19991,9 +20010,9 @@ def _prose_dependency_is_external(
 
 
 def _reviewed_duty_covers_branch(
-    source_scope_text: str,
-    *,
     path: tuple[str, ...],
+    *,
+    branches: Sequence[SourceStructureBranch],
     reviewed_duty_rows: UnitDutyRows | None,
 ) -> bool:
     """The deferred branch is a reviewed agency or staff duty.
@@ -20003,12 +20022,29 @@ def _reviewed_duty_covers_branch(
     proof and is not read. No word of the source is one either: a sentence
     about a notice or a report can end with a rule. A branch that states a
     computation is refused also with a row.
+
+    A deferral covers every branch with this path and all their descendants,
+    also when a unit uses one label twice. So each text with this path needs
+    its row, and a descendant must stand inside one of these texts.
     """
 
+    if reviewed_duty_rows is None or not path:
+        return False
+    own = [branch for branch in branches if branch.path == path]
     return (
-        reviewed_duty_rows is not None
-        and reviewed_duty_rows.proves(path, source_scope_text)
-        and not source_states_explicit_computation(source_scope_text)
+        bool(own)
+        and all(
+            reviewed_duty_rows.proves(path, branch.text)
+            and not source_states_explicit_computation(branch.text)
+            for branch in own
+        )
+        and all(
+            any(
+                owner.start <= branch.start and branch.end <= owner.end for owner in own
+            )
+            for branch in branches
+            if len(branch.path) > len(path) and branch.path[: len(path)] == path
+        )
     )
 
 

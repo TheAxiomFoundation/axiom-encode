@@ -10,6 +10,7 @@ from axiom_encode.harness.validator_pipeline import (
     extract_typed_numeric_inventory_occurrences_from_text,
     numeric_value_is_grounded,
 )
+from tests.reviewed_row_fixtures import duty_rows
 from tests.test_source_completeness_bare_markers import _analyze, _source_rule
 
 CITATION = "nz/statute/act/public/2018/0032/section/71"
@@ -248,8 +249,13 @@ def test_analyzer_forwards_authenticated_deferral_for_multiple_parent_computatio
         ],
     }
     branches = sc.recognize_source_structure(source)
+    rows = duty_rows(CITATION, source, ("1", "a"), branches=branches)
     covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=CITATION, source_text=source, branches=branches
+        payload,
+        corpus_citation_path=CITATION,
+        source_text=source,
+        branches=branches,
+        reviewed_duty_rows=rows,
     )
     assert covered == {("1", "a")}
     assert not issues
@@ -271,6 +277,7 @@ def test_analyzer_forwards_authenticated_deferral_for_multiple_parent_computatio
                 "output": {"active_payment": 0 if dishonest else 25, "supplement": 10},
             }
         ],
+        rows,
     )
     assert any("formula branch" in issue for issue in result.issues) == dishonest
 

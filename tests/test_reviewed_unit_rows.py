@@ -152,6 +152,47 @@ def test_a_row_does_not_admit_a_stated_computation():
     assert len(issues) == 1
 
 
+REPEATED = (
+    "(a) The State agency must publish the plan and file one copy of the plan.\n\n"
+    "(b) The State agency must keep a record.\n\n"
+    "(a) A household that moves away is not eligible."
+)
+
+
+def test_a_repeated_label_needs_a_row_for_each_text():
+    branches = sc.recognize_source_structure(REPEATED, corpus_citation_path=UNIT)
+    first, second = (b.text for b in branches if b.path == ("a",))
+
+    def covered(*texts):
+        proven = {("a",): frozenset(map(rows.text_sha256, texts))}
+        return _coverage(rows.UnitDutyRows(UNIT, proven), source=REPEATED)[0]
+
+    assert covered(first) == covered(second) == set()
+    assert covered(first, second) == {("a",)}
+
+
+def test_a_descendant_outside_the_proven_text_keeps_the_branch_open():
+    def branch(path, text, start):
+        return sc.SourceStructureBranch(
+            path, "outline", path[-1], text, start, start + len(text)
+        )
+
+    duty = branch(("a",), DUTY_TEXT, 0)
+    inside = branch(("a", "1"), "publish the plan", 27)
+    outside = branch(("a", "2"), "The household is not eligible.", 500)
+    reviewed = rows.UnitDutyRows(
+        UNIT, {("a",): frozenset({rows.text_sha256(DUTY_TEXT)})}
+    )
+
+    def covers(*branches):
+        return sc._reviewed_duty_covers_branch(
+            ("a",), branches=branches, reviewed_duty_rows=reviewed
+        )
+
+    assert covers(duty, inside)
+    assert not covers(duty, inside, outside)
+
+
 def test_a_whole_unit_row_admits_no_deferral(tmp_path):
     whole = _row(branch="", text=SOURCE)
     covered, _issues = _coverage(_load(tmp_path, _file(whole)))
@@ -251,23 +292,61 @@ def test_a_linked_file_is_refused(tmp_path):
 # -- the guard ------------------------------------------------------------------
 
 
+def _tree(files):
+    return rows.RowFiles(files.get)
+
+
+def _changes(before, after, path=PATH):
+    issues = rows.classification_change_issues(
+        path, _tree({path: before}), _tree({path: after})
+    )
+    assert {issue.check for issue in issues} <= {rows.CHECK_CHANGE.id}
+    return issues
+
+
 def test_a_row_can_be_added_and_withdrawn_only():
     base = _file(_row())
     other = _row(branch="c")
     withdrawn = _row(withdrawn="It states a rule.")
 
-    def issues(before, after):
-        return rows.classification_change_issues(PATH, before, after)
+    assert _changes(None, base) == []
+    assert _changes(base, _file(_row(), other)) == []
+    assert _changes(base, _file(withdrawn)) == []
+    assert "was deleted" in _changes(base, _file(other))[0]
+    assert "was edited" in _changes(base, _file(_row(reason="Another.")))[0]
+    assert "stays withdrawn" in _changes(_file(withdrawn), base)[0]
+    assert "was deleted" in _changes(base, None)[0]
+    assert _changes(base, b"{")
+    assert _changes(None, b"", "unit-classification/x.yaml")
+    assert _changes(None, base, PATH.replace("unit", "Unit"))
 
-    assert issues(None, base) == []
-    assert issues(base, _file(_row(), other)) == []
-    assert issues(base, _file(withdrawn)) == []
-    assert "was deleted" in issues(base, _file(other))[0]
-    assert "was edited" in issues(base, _file(_row(reason="Another.")))[0]
-    assert "stays withdrawn" in issues(_file(withdrawn), base)[0]
-    assert "not deleted" in issues(base, None)[0]
-    assert issues(base, b"{") != []
-    assert rows.classification_change_issues("unit-classification/x.yaml", None, b"")
+
+def test_a_base_file_that_cannot_be_read_refuses_the_change():
+    assert "on the base cannot be read" in _changes(b"{", _file())[0]
+
+
+def test_a_new_corpus_version_gets_a_new_row(tmp_path):
+    base = _file(_row())
+    both = _file(_row(), _row(corpus_row_version="next"))
+    assert _changes(base, both) == []
+    assert _load(tmp_path, both, version="next").proves(("a",), DUTY_TEXT)
+    assert _load(tmp_path, both).proves(("a",), DUTY_TEXT)
+
+
+def test_a_withdrawal_is_for_the_text_in_every_version():
+    old = _row(withdrawn="It states a rule.")
+    new = _row(corpus_row_version="next")
+    assert "withdraw it as well" in _changes(_file(_row()), _file(old, new))[0]
+    withdrawn = {**new, "withdrawn": "It states a rule."}
+    assert _changes(_file(_row(), new), _file(old, withdrawn)) == []
+
+
+def test_a_change_cannot_give_a_unit_rows_in_two_files():
+    wide = "unit-classification/us/regulation/7.json"
+    base = {PATH: _file(_row())}
+    head = {**base, wide: _file(_row(branch="c"), document="us/regulation/7")}
+    issues = rows.classification_change_issues(wide, _tree(base), _tree(head))
+    assert len(issues) == 1 and "has rows in" in issues[0]
 
 
 MODULE = "us/regulations/7-cfr/273/90.yaml"
@@ -281,6 +360,7 @@ module:
       reason: us/regulation/7/273/90(a) requires the agency to publish a plan.
 rules: []
 """
+WITHDRAWN = _row(withdrawn="It states a rule.")
 
 
 def _git(root, *arguments):
@@ -294,8 +374,11 @@ def _git(root, *arguments):
     return done.stdout.strip()
 
 
-def _guard(root, base_files, head_files):
-    root.mkdir(exist_ok=True)
+def _guard(root, monkeypatch, base_files, head_files, *, source=SOURCE, base=True):
+    """The issues that the real guard returns for this change."""
+
+    root = root / "rulespec-us"
+    root.mkdir()
     _git(root, "init", "-q")
     for files in (base_files, head_files):
         for relative, raw in files.items():
@@ -305,39 +388,116 @@ def _guard(root, base_files, head_files):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw if isinstance(raw, bytes) else raw.encode())
-        _git(root, "add", "-A")
-        _git(root, "commit", "-q", "--allow-empty", "-m", "x")
-    return cli._guard_reviewed_row_issues(
+        if files is base_files or base:
+            _git(root, "add", "-A")
+            _git(root, "commit", "-q", "--allow-empty", "-m", "x")
+    monkeypatch.setattr(cli, "load_rulespec_toolchain", lambda *_: None)
+    monkeypatch.setattr(cli, "verify_rulespec_validation_waiver_set", lambda *_: "0")
+    monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: None)
+
+    def resolve(_citation, _release):
+        if source is None:
+            raise ValueError("no such unit")
+        return SimpleNamespace(body=source)
+
+    monkeypatch.setattr(cli, "resolve_local_corpus_source", resolve)
+    judged = []
+    real = cli._guard_reviewed_row_issues
+
+    def rows_check(*arguments, **options):
+        judged.append(real(*arguments, **options))
+        return judged[-1]
+
+    monkeypatch.setattr(cli, "_guard_reviewed_row_issues", rows_check)
+    issues = cli._guard_generated_change_issues(
         root,
-        sorted(head_files),
-        base_ref=_git(root, "rev-parse", "HEAD~1"),
-        roots=("regulations", "statutes"),
+        corpus_path=root,
+        base_ref=_git(root, "rev-parse", "HEAD~1") if base else None,
+        changed_files=sorted(head_files),
     )
+    (found,) = judged
+    # A finding ends the guard; without one the later checks run.
+    assert not found or issues == found
+    return found
 
 
-def test_the_guard_admits_a_module_with_its_row_on_the_base(tmp_path):
-    assert _guard(tmp_path, {PATH: _file(_row())}, {MODULE: MODULE_TEXT}) == []
+def test_the_guard_admits_a_module_with_its_row_on_the_base(tmp_path, monkeypatch):
+    base = {PATH: _file(_row())}
+    assert _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT}) == []
 
 
-def test_the_guard_refuses_a_module_with_its_own_row(tmp_path):
-    issues = _guard(tmp_path, {}, {PATH: _file(_row()), MODULE: MODULE_TEXT})
-    assert len(issues) == 1 and "land the classification rows first" in issues[0]
+def test_the_guard_refuses_a_module_with_its_own_row(tmp_path, monkeypatch):
+    head = {PATH: _file(_row()), MODULE: MODULE_TEXT}
+    (issue,) = _guard(tmp_path, monkeypatch, {}, head)
+    assert issue.check == rows.CHECK_MODULE.id
+    assert "land the rows first" in issue
 
 
-def test_the_guard_refuses_a_module_after_the_withdrawal_of_its_row(tmp_path):
-    base = {PATH: _file(_row(withdrawn="It states a rule."))}
-    issues = _guard(tmp_path, base, {MODULE: MODULE_TEXT})
-    assert len(issues) == 1 and "withdrawn: It states a rule." in issues[0]
+def test_the_guard_admits_a_module_with_the_row_of_another_unit(tmp_path, monkeypatch):
+    other = _row(citation_path="us/regulation/7/273/91")
+    head = {PATH: _file(_row(), other), MODULE: MODULE_TEXT}
+    assert _guard(tmp_path, monkeypatch, {PATH: _file(_row())}, head) == []
 
 
-def test_the_guard_refuses_a_deleted_row(tmp_path):
-    issues = _guard(tmp_path, {PATH: _file(_row())}, {PATH: None})
-    assert len(issues) == 1 and "not deleted" in issues[0]
+def test_the_guard_refuses_a_module_after_the_withdrawal(tmp_path, monkeypatch):
+    base = {PATH: _file(WITHDRAWN)}
+    (issue,) = _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT})
+    assert "withdrawn: It states a rule." in issue
 
 
-def test_the_guard_reads_no_row_for_a_module_without_deferrals(tmp_path):
+def test_a_valid_row_of_another_text_does_not_hide_a_withdrawal(tmp_path, monkeypatch):
+    other = _row(branch_sha256="1" * 64)
+    base = {PATH: _file(WITHDRAWN, other)}
+    (issue,) = _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT})
+    assert "withdrawn: It states a rule." in issue
+
+
+def test_a_withdrawal_of_an_old_text_does_not_stop_the_new_text(tmp_path, monkeypatch):
+    old = _row(branch_sha256="1" * 64, withdrawn="It states a rule.")
+    base = {PATH: _file(old, _row())}
+    assert _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT}) == []
+
+
+def test_a_withdrawal_does_not_stop_a_named_dependency(tmp_path, monkeypatch):
+    text = "(a) A household is eligible under section 2014(c) of this title."
+    module = MODULE_TEXT.replace(
+        "us/regulation/7/273/90(a) requires the agency to publish a plan.",
+        "Cannot be computed until 7 U.S.C. 2014(c) is encoded.",
+    ).replace("us:regulations/7-cfr/273/90", "us:statutes/7/2099")
+    unit = "us/statute/7/2099"
+    row = _row(text=text, withdrawn="It states a rule.", citation_path=unit)
+    base = {
+        "unit-classification/us/statute/7.json": _file(row, document="us/statute/7")
+    }
+    head = {"us/statutes/7/2099.yaml": module.replace("us/regulation/7/273/90", unit)}
+    assert _guard(tmp_path, monkeypatch, base, head, source=text) == []
+
+
+def test_an_unreadable_unit_with_a_withdrawal_is_refused(tmp_path, monkeypatch):
+    base = {PATH: _file(WITHDRAWN)}
+    (issue,) = _guard(tmp_path, monkeypatch, base, {MODULE: MODULE_TEXT}, source=None)
+    assert "no such unit" in issue
+
+
+@pytest.mark.parametrize("base", [True, False])
+def test_the_guard_refuses_a_deleted_file(tmp_path, base):
+    # Without a base ref the work tree is compared with its own commit.
+    with pytest.MonkeyPatch.context() as patch:
+        before = {PATH: _file(_row())}
+        (issue,) = _guard(tmp_path, patch, before, {PATH: None}, base=base)
+    assert "was deleted" in issue
+
+
+def test_the_guard_reads_no_row_for_a_module_without_deferrals(tmp_path, monkeypatch):
     plain = MODULE_TEXT.replace("deferred_outputs", "notes")
-    assert _guard(tmp_path, {}, {PATH: _file(_row()), MODULE: plain}) == []
+    head = {PATH: _file(_row()), MODULE: plain}
+    assert _guard(tmp_path, monkeypatch, {}, head) == []
+
+
+def test_a_failed_git_query_is_not_an_absent_row(tmp_path):
+    read = cli._guard_classification_reader(tmp_path, "0" * 40)
+    with pytest.raises(rows.ReviewedRowError, match="Git cannot read"):
+        read(PATH)
 
 
 def test_the_folder_has_its_place_in_the_repository_models():
@@ -359,9 +519,6 @@ def test_the_validator_reads_the_rows_of_its_own_checkout(tmp_path, monkeypatch)
     )
     monkeypatch.setattr(vp, "LocalCorpusRelease", Release)
     monkeypatch.setattr(vp, "resolve_local_corpus_source", lambda *_: source)
-    monkeypatch.setattr(
-        vp, "_rulespec_checkout_root_for_active_path", lambda path: path.parent
-    )
     pipeline = object.__new__(vp.ValidatorPipeline)
     pipeline.policy_repo_path = checkout / "us"
     pipeline.local_corpus_release = Release()

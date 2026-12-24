@@ -45,6 +45,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, NoReturn, Protocol
 
@@ -31412,7 +31413,12 @@ def _guard_generated_change_issues(
             "refusing to approve an empty corpus"
         ]
     reviewed_row_issues = _guard_reviewed_row_issues(
-        repo_path, changed, base_ref=base_ref, roots=roots
+        repo_path,
+        changed,
+        base_ref=base_ref,
+        head_ref=head_ref,
+        roots=roots,
+        local_corpus_release=local_corpus_release,
     )
     if reviewed_row_issues:
         return reviewed_row_issues
@@ -35206,7 +35212,9 @@ def _guard_reviewed_row_issues(
     changed: Sequence[str],
     *,
     base_ref: str | None,
+    head_ref: str,
     roots: tuple[str, ...],
+    local_corpus_release: LocalCorpusRelease,
 ) -> list[str]:
     """Judge changed classification files, and changed modules against the rows.
 
@@ -35218,68 +35226,105 @@ def _guard_reviewed_row_issues(
     """
 
     from axiom_encode import reviewed_unit_rows as reviewed
-    from axiom_encode.harness.source_completeness import deferred_output_branches
 
-    folder = f"{reviewed.CLASSIFICATION_ROOT}/"
-    files = sorted({path for path in changed if path.startswith(folder)})
-    modules = sorted(
-        {
-            path
-            for path in changed
-            if _is_protected_rulespec_yaml_path(Path(path), roots=roots)
-            and not path.endswith(".test.yaml")
-            and (repo_path / path).is_file()
-        }
+    files = sorted({path for path in changed if reviewed.is_classification_path(path)})
+    modules: list[tuple[str, dict[str, Any], str]] = []
+    for relative in sorted(set(changed)):
+        if (
+            not _is_protected_rulespec_yaml_path(Path(relative), roots=roots)
+            or relative.endswith(".test.yaml")
+            or not (repo_path / relative).is_file()
+        ):
+            continue
+        try:
+            payload = _safe_load_unique_keys((repo_path / relative).read_text())
+            module = payload["module"]
+            citation = module["source_verification"]["corpus_citation_path"]
+        except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
+            # Another check reads the module; this one needs a citation.
+            continue
+        if module.get("deferred_outputs") and isinstance(citation, str):
+            modules.append((relative, payload, citation))
+    if not files and not modules:
+        return []
+    head = reviewed.checkout_row_files(repo_path)
+    # Without a base the change is the work tree against its own commit. The
+    # refs are exact commits here; only a checkout without Git has none.
+    commit = base_ref or head_ref
+    base = (
+        reviewed.RowFiles(_guard_classification_reader(repo_path, commit))
+        if re.fullmatch(r"[0-9a-f]{40}", commit)
+        else head
     )
     issues: list[str] = []
-    try:
-        for relative in files:
-            target = repo_path / relative
-            if target.is_symlink():
-                issues.append(f"{relative}: a classification file is not a link")
-                continue
-            issues.extend(
-                reviewed.classification_change_issues(
-                    relative,
-                    _guard_commit_file_bytes(repo_path, base_ref, relative)
-                    if base_ref is not None
-                    else None,
-                    target.read_bytes() if target.is_file() else None,
-                )
+    for relative in files:
+        issues.extend(reviewed.classification_change_issues(relative, base, head))
+    for relative, payload, citation in modules:
+        issues.extend(
+            reviewed.module_row_issues(
+                relative,
+                citation_path=citation,
+                base=base,
+                head=head,
+                duty_texts=partial(
+                    _guard_uncovered_deferral_texts,
+                    payload,
+                    citation,
+                    local_corpus_release,
+                ),
             )
-        if base_ref is None:
-            return issues
-        for relative in modules:
-            try:
-                payload = _safe_load_unique_keys((repo_path / relative).read_text())
-                citation = payload["module"]["source_verification"][
-                    "corpus_citation_path"
-                ]
-            except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
-                # Another check reads the module; this one needs a citation.
-                continue
-            if not isinstance(citation, str) or not (
-                branches := deferred_output_branches(payload, citation)
-            ):
-                continue
-            base_files = {
-                path: raw
-                for path in reviewed.classification_paths(citation)
-                if (raw := _guard_commit_file_bytes(repo_path, base_ref, path))
-                is not None
-            }
-            issues.extend(
-                reviewed.module_row_issues(
-                    relative,
-                    citation_path=citation,
-                    deferred_branches=branches,
-                    base_files=base_files,
-                    changed_paths=files,
-                )
-            )
-    except (OSError, RuntimeError) as exc:
-        return [f"Reviewed unit rows cannot be read: {exc}"]
+        )
     return issues
+
+
+def _guard_uncovered_deferral_texts(
+    payload: dict[str, Any], citation: str, local_corpus_release: LocalCorpusRelease
+) -> dict[tuple[str, ...], frozenset[str]]:
+    from axiom_encode.harness.source_completeness import uncovered_deferral_texts
+
+    source = resolve_local_corpus_source(citation, local_corpus_release)
+    return uncovered_deferral_texts(
+        payload, corpus_citation_path=citation, source_text=source.body
+    )
+
+
+def _guard_classification_reader(
+    repo_path: Path, commit: str
+) -> Callable[[str], bytes | None]:
+    """Read classification files of a commit; its tree is listed once.
+
+    A failed query is a ``ReviewedRowError``, so that no caller reads it as an
+    absent file.
+    """
+
+    from axiom_encode.reviewed_unit_rows import ReviewedRowError, is_classification_path
+
+    blobs: dict[str, str] = {}
+    listed = False
+
+    def git(*arguments: str) -> bytes:
+        try:
+            return _rulespec_migration_git_bytes(repo_path, *arguments)
+        except (OSError, RuntimeError) as exc:
+            raise ReviewedRowError(f"Git cannot read {commit}: {exc}") from exc
+
+    def read(relative: str) -> bytes | None:
+        nonlocal listed
+        if not listed:
+            for record in git("ls-tree", "-r", "-z", "--", commit).split(b"\0"):
+                metadata, _tab, name = record.partition(b"\t")
+                path = name.decode("utf-8", errors="replace")
+                if is_classification_path(path):
+                    mode, _kind, object_id = metadata.decode("ascii").split()
+                    blobs[path] = object_id if mode in {"100644", "100755"} else ""
+            listed = True
+        if relative not in blobs:
+            return None
+        if not blobs[relative]:
+            raise ReviewedRowError(f"{relative} at {commit} is not a regular file")
+        return git("cat-file", "blob", blobs[relative])
+
+    return read
 
 
 def _guard_change_switches_encoder_verifier(

@@ -326,6 +326,7 @@ def test_retained_punctuation_context_cannot_include_a_deferred_sibling():
         corpus_citation_path=CITATION,
         source_text=source,
         branches=branches,
+        reviewed_duty_rows=duty_rows(CITATION, source, ("1", "b"), branches=branches),
     )
     assert covered == {("1", "b")}
     assert not issues
@@ -630,8 +631,13 @@ def test_deferred_middle_child_keeps_separate_active_computation_witnesses(
         rule["kind"] = "parameter"
         payload["rules"].append(rule)
     branches = sc.recognize_source_structure(source)
+    rows = duty_rows(CITATION, source, ("1", "b"), branches=branches)
     covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=CITATION, source_text=source, branches=branches
+        payload,
+        corpus_citation_path=CITATION,
+        source_text=source,
+        branches=branches,
+        reviewed_duty_rows=rows,
     )
     assert covered == {("1", "b")}
     assert not issues
@@ -654,7 +660,7 @@ def test_deferred_middle_child_keeps_separate_active_computation_witnesses(
         }
         for eligible in (True, False)
     ]
-    result = _analyze(source, payload, cases)
+    result = _analyze(source, payload, cases, rows)
     assert any("formula branch" in issue for issue in result.issues) == dishonest
 
 
@@ -848,8 +854,13 @@ def test_deferred_first_child_keeps_active_amount_execution_obligation(dishonest
     amount["kind"] = "parameter"
     payload["rules"].append(amount)
     branches = sc.recognize_source_structure(source)
+    rows = duty_rows(CITATION, source, ("1", "a"), branches=branches)
     covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=CITATION, source_text=source, branches=branches
+        payload,
+        corpus_citation_path=CITATION,
+        source_text=source,
+        branches=branches,
+        reviewed_duty_rows=rows,
     )
     assert covered == {("1", "a")}
     assert not issues
@@ -869,7 +880,7 @@ def test_deferred_first_child_keeps_active_amount_execution_obligation(dishonest
             "output": {"active_payment": 0 if dishonest else 25},
         }
     ]
-    result = _analyze(source, payload, cases)
+    result = _analyze(source, payload, cases, rows)
     assert any("formula branch" in issue for issue in result.issues) == dishonest
 
 
@@ -896,7 +907,7 @@ def test_verbatim_s71_retains_three_definitions_and_three_paragraphs():
     assert "a a main benefit" not in sc._collapse_text(context.text)
 
 
-def _analyze(source, payload, cases):
+def _analyze(source, payload, cases, reviewed_duty_rows=None):
     return sc.analyze_complete_source_unit(
         yaml.safe_dump(payload),
         source,
@@ -906,6 +917,7 @@ def _analyze(source, payload, cases):
             extract_typed_numeric_inventory_occurrences_from_text, profile="en-US"
         ),
         extract_named_scalars=extract_named_scalar_occurrences,
+        reviewed_duty_rows=reviewed_duty_rows,
         numeric_value_is_grounded=numeric_value_is_grounded,
     )
 
@@ -1397,8 +1409,13 @@ def test_inserted_bare_subsection_uses_normalized_gate_branch_paths():
             ]
         }
     }
+    rows = duty_rows(CITATION, source, ("2a", "b"), branches=branches)
     covered, issues = sc._deferred_coverage(
-        payload, corpus_citation_path=CITATION, source_text=source, branches=branches
+        payload,
+        corpus_citation_path=CITATION,
+        source_text=source,
+        branches=branches,
+        reviewed_duty_rows=rows,
     )
     assert covered == {("2a", "b")}
     assert not issues

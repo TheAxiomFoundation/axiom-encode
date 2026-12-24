@@ -18,12 +18,14 @@ direction, so the proof is the row itself:
   sections that cite it and the rest of its part (``evidence.context``).
 
 A row that differs in one character of text, or in the corpus version, proves
-nothing. A malformed reviewed row makes the whole file unreadable: a reader
+nothing. After a new corpus version the same decision needs a new row; the old
+row stays. A malformed reviewed row makes the whole file unreadable: a reader
 never uses the rest of such a file.
 
 A row is never deleted. A decision that was wrong is withdrawn: the row stays
-and ``withdrawn`` states the reason. So a module that was validated against
-the row can still be found (:func:`module_row_issues`).
+and ``withdrawn`` states the reason. The withdrawal is for the text: every row
+of that branch text is withdrawn with it. So a module that was validated
+against the row can still be found (:func:`module_row_issues`).
 """
 
 from __future__ import annotations
@@ -31,11 +33,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
 from axiom_encode.unit_classification import EXCLUDED, SCHEMA
 
 #: Top-level folder of a jurisdiction repository that holds the files.
@@ -72,6 +75,50 @@ _EVIDENCE_FIELDS = frozenset({"packet_sha256", "context", "readers"})
 _READER_FIELDS = frozenset({"model", "date", "verdict", "confidence"})
 
 
+CHECK_CHANGE = declare_check(
+    "reviewed-unit-rows:change",
+    title="Reviewed unit row deleted, edited or malformed",
+    requires=(
+        "A change to `unit-classification/` keeps every reviewed row of the "
+        "base: it adds rows, or it withdraws the rows of a text. Each file can "
+        "be read, and a unit has its rows in one file."
+    ),
+    why=(
+        "A signed module does not name the rows that it was validated against. "
+        "A deleted or edited row would hide that its deferral lost its proof."
+    ),
+    fix=(
+        "Restore the row. To correct a wrong decision set `withdrawn` to the "
+        "reason in every row of that branch text; for a new text or corpus "
+        "version add a new row."
+    ),
+    cause="infra",
+    gate="guard-generated",
+    site="axiom_encode/reviewed_unit_rows.py:classification_change_issues",
+)
+CHECK_MODULE = declare_check(
+    "reviewed-unit-rows:module",
+    title="Module defers a duty that has no landed, valid row",
+    requires=(
+        "A changed module comes after the reviewed rows of its unit, and it "
+        "defers no branch text whose reviewed row was withdrawn."
+    ),
+    why=(
+        "The row is the only proof that a deferred branch states no rule. A "
+        "change that brings the module and its proof together, or a module "
+        "that was signed before the withdrawal, has no reviewed proof."
+    ),
+    fix=(
+        "Land the change of the classification rows first, then the module. For "
+        "a withdrawn row encode the branch, or defer it for an exact missing "
+        "dependency, and sign the module again."
+    ),
+    cause="encoder_output",
+    gate="guard-generated",
+    site="axiom_encode/reviewed_unit_rows.py:module_row_issues",
+)
+
+
 class ReviewedRowError(ValueError):
     """A classification file whose reviewed rows cannot be read."""
 
@@ -89,13 +136,20 @@ class ReviewedRow:
     corpus_row_version: str
     unit_class: str
     withdrawn: str | None
+    label: str = field(repr=False, compare=False, default="")
     raw: Mapping[str, Any] = field(repr=False, compare=False, default_factory=dict)
 
     @property
-    def key(self) -> tuple[str, tuple[str, ...], str]:
-        """One decision for one text of one branch."""
+    def text_key(self) -> tuple[str, tuple[str, ...], str]:
+        """The text that the decision is about."""
 
         return self.citation_path, self.branch, self.branch_sha256
+
+    @property
+    def key(self) -> tuple[str, tuple[str, ...], str, str, str]:
+        """The text in one unit text of one corpus version."""
+
+        return *self.text_key, self.source_sha256, self.corpus_row_version
 
 
 @dataclass(frozen=True)
@@ -202,6 +256,7 @@ def _parse_row(value: object, *, document: str, label: str) -> ReviewedRow:
         _text(row["corpus_row_version"], f"{label}.corpus_row_version"),
         row["class"],
         withdrawn,
+        label,
         row,
     )
 
@@ -238,7 +293,7 @@ def parse_classification_file(raw: bytes, *, document: str) -> tuple[ReviewedRow
     if not isinstance(units, list):
         raise ReviewedRowError("units must be a list")
     rows: list[ReviewedRow] = []
-    seen: set[tuple[str, tuple[str, ...], str]] = set()
+    seen: set[tuple[str, tuple[str, ...], str, str, str]] = set()
     for index, item in enumerate(units):
         label = f"units[{index}]"
         if not isinstance(item, dict):
@@ -250,6 +305,13 @@ def parse_classification_file(raw: bytes, *, document: str) -> tuple[ReviewedRow
             raise ReviewedRowError(f"{label} repeats the row of the same branch text")
         seen.add(row.key)
         rows.append(row)
+    withdrawn = {row.text_key for row in rows if row.withdrawn is not None}
+    for row in rows:
+        if row.withdrawn is None and row.text_key in withdrawn:
+            raise ReviewedRowError(
+                f"{row.label}: this branch text has a withdrawn row, so no "
+                "other row of the same text can hold; withdraw it as well"
+            )
     return tuple(rows)
 
 
@@ -294,36 +356,53 @@ def _read_plain(root: Path, relative: str) -> bytes | None:
         return None
     if not current.is_file():
         raise ReviewedRowError(f"{relative} is not a regular file")
-    return current.read_bytes()
+    try:
+        return current.read_bytes()
+    except OSError as exc:
+        raise ReviewedRowError(f"{relative} cannot be read: {exc}") from exc
 
 
-def unit_rows(
-    files: Mapping[str, bytes], citation_path: str
-) -> tuple[ReviewedRow, ...]:
-    """The rows of one unit from the files that may hold it.
+class RowFiles:
+    """The classification files of one tree, each read and parsed once."""
 
-    Two files with rows of one unit are refused: a unit belongs to one
-    document.
-    """
+    def __init__(self, read: Callable[[str], bytes | None]) -> None:
+        self._read = read
+        self._raw: dict[str, bytes | None] = {}
+        self._rows: dict[str, tuple[ReviewedRow, ...]] = {}
 
-    found: list[tuple[str, tuple[ReviewedRow, ...]]] = []
-    for relative in classification_paths(citation_path):
-        raw = files.get(relative)
-        if raw is None:
-            continue
-        document = classification_document(relative)
-        rows = tuple(
-            row
-            for row in parse_classification_file(raw, document=document or "")
-            if row.citation_path == citation_path
-        )
-        if rows:
-            found.append((relative, rows))
-    if len(found) > 1:
-        raise ReviewedRowError(
-            f"{citation_path} has rows in {[relative for relative, _ in found]}"
-        )
-    return found[0][1] if found else ()
+    def raw(self, relative: str) -> bytes | None:
+        if relative not in self._raw:
+            self._raw[relative] = self._read(relative)
+        return self._raw[relative]
+
+    def rows(self, relative: str) -> tuple[ReviewedRow, ...]:
+        if relative not in self._rows:
+            raw = self.raw(relative)
+            document = classification_document(relative)
+            if document is None:
+                raise ReviewedRowError("not the path of a classification file")
+            self._rows[relative] = (
+                () if raw is None else parse_classification_file(raw, document=document)
+            )
+        return self._rows[relative]
+
+    def unit(self, citation_path: str) -> tuple[ReviewedRow, ...]:
+        """The rows of one unit. Two files with rows of one unit are refused."""
+
+        found: dict[str, tuple[ReviewedRow, ...]] = {}
+        for relative in classification_paths(citation_path):
+            rows = tuple(
+                row for row in self.rows(relative) if row.citation_path == citation_path
+            )
+            if rows:
+                found[relative] = rows
+        if len(found) > 1:
+            raise ReviewedRowError(f"{citation_path} has rows in {sorted(found)}")
+        return next(iter(found.values()), ())
+
+
+def checkout_row_files(checkout_root: Path) -> RowFiles:
+    return RowFiles(lambda relative: _read_plain(checkout_root, relative))
 
 
 def load_unit_duty_rows(
@@ -335,13 +414,8 @@ def load_unit_duty_rows(
 ) -> UnitDutyRows | None:
     """The duty rows of a checkout that bind this text and corpus version."""
 
-    files = {
-        relative: raw
-        for relative in classification_paths(citation_path)
-        if (raw := _read_plain(checkout_root, relative)) is not None
-    }
     branches: dict[tuple[str, ...], set[str]] = {}
-    for row in unit_rows(files, citation_path):
+    for row in checkout_row_files(checkout_root).unit(citation_path):
         if (
             row.withdrawn is None
             and row.unit_class == AGENCY_OR_STAFF_PROCEDURE
@@ -366,82 +440,125 @@ def _decision(row: ReviewedRow) -> str:
     )
 
 
+def is_classification_path(relative: str) -> bool:
+    """Any spelling of the folder: a case-insensitive disk reads them all."""
+
+    return relative.split("/", 1)[0].casefold() == CLASSIFICATION_ROOT
+
+
 def classification_change_issues(
-    relative: str, base: bytes | None, head: bytes | None
-) -> list[str]:
+    relative: str, base: RowFiles, head: RowFiles
+) -> list[ValidationIssue]:
     """A change may add a row or withdraw one; it may not delete or edit one."""
 
-    document = classification_document(relative)
-    if document is None:
-        return [f"{relative}: not the path of a classification file"]
+    def issue(message: str, row: ReviewedRow | None = None) -> ValidationIssue:
+        return ValidationIssue(
+            f"{relative}: {message}",
+            check=CHECK_CHANGE,
+            subject=IssueSubject(
+                module=relative,
+                citation=row.citation_path if row else None,
+                branch="/".join(row.branch) if row else None,
+            ),
+        )
+
     try:
-        before = parse_classification_file(base, document=document) if base else ()
-    except ReviewedRowError:
-        # The base file was already unusable; only the new state is judged.
-        before = ()
-    if head is None:
-        return [f"{relative}: a file with reviewed rows is not deleted"] * bool(before)
-    try:
-        after = {
-            row.key: row for row in parse_classification_file(head, document=document)
-        }
+        before = base.rows(relative)
     except ReviewedRowError as exc:
-        return [f"{relative}: {exc}"]
-    issues = []
+        # Without the base rows nothing shows that the change keeps them.
+        return [issue(f"the file on the base cannot be read: {exc}")]
+    try:
+        after = {row.key: row for row in head.rows(relative)}
+        for citation in sorted({row.citation_path for row in after.values()}):
+            head.unit(citation)
+    except ReviewedRowError as exc:
+        return [issue(str(exc))]
+    found = []
     for row in before:
         now = after.get(row.key)
-        branch = "/".join(row.branch) or "<whole unit>"
+        name = f"{row.citation_path} branch {'/'.join(row.branch) or '<whole unit>'}"
         if now is None:
-            issues.append(
-                f"{relative}: the row of {row.citation_path} branch {branch} was "
-                "deleted; withdraw it instead"
-            )
+            found.append((row, f"the row of {name} was deleted; withdraw it instead"))
         elif _decision(now) != _decision(row):
-            issues.append(
-                f"{relative}: the row of {row.citation_path} branch {branch} was "
-                "edited; withdraw it and add a row for the new text"
+            found.append(
+                (row, f"the row of {name} was edited; only `withdrawn` can change")
             )
         elif row.withdrawn is not None and now.withdrawn != row.withdrawn:
-            issues.append(
-                f"{relative}: the withdrawal of {row.citation_path} branch {branch} "
-                "was changed; a withdrawn decision stays withdrawn"
+            found.append(
+                (
+                    row,
+                    f"the withdrawal of {name} was changed; a withdrawn decision "
+                    "stays withdrawn",
+                )
             )
-    return issues
+    return [issue(message, row) for row, message in found]
 
 
 def module_row_issues(
     module: str,
     *,
     citation_path: str,
-    deferred_branches: Iterable[tuple[str, ...]],
-    base_files: Mapping[str, bytes],
-    changed_paths: Sequence[str],
-) -> list[str]:
+    base: RowFiles,
+    head: RowFiles,
+    duty_texts: Callable[[], Mapping[tuple[str, ...], frozenset[str]]],
+) -> list[ValidationIssue]:
     """Issues of one new or changed module with the rows at the protected base.
 
-    - A change that touches a classification file of the module's document may
-      not bring the module as well: the rows are reviewed before their use.
-    - A deferral of a branch whose only decisions are withdrawn is refused,
-      also when the module was signed before the withdrawal.
+    - The rows of the module's unit may not change with the module: they are
+      reviewed and landed before their use.
+    - A deferral of a branch that has a withdrawn row needs a valid row for the
+      text of the branch in the pinned corpus. This also finds a module that
+      was signed before the withdrawal.
+
+    ``duty_texts`` gives the texts of the deferred branches that no other
+    ground covers. It is called only when the unit has a withdrawn row, and it
+    raises ``ValueError`` when the unit cannot be read.
     """
 
-    paths = classification_paths(citation_path)
-    own = sorted(set(paths) & set(changed_paths))
-    if own:
-        return [
-            f"{module}: the same change edits {own[0]}; land the classification "
-            "rows first, then the module that uses them"
-        ]
+    def issue(message: str, branch: tuple[str, ...] = ()) -> ValidationIssue:
+        return ValidationIssue(
+            f"{module}: {message}",
+            check=CHECK_MODULE,
+            subject=IssueSubject(
+                module=module,
+                citation=citation_path,
+                branch="/".join(branch) or None,
+            ),
+        )
+
     try:
-        rows = unit_rows(base_files, citation_path)
+        rows = base.unit(citation_path)
+        now = head.unit(citation_path)
     except ReviewedRowError as exc:
-        return [f"{module}: {exc}"]
-    states: dict[tuple[str, ...], list[str | None]] = {}
-    for row in rows:
-        states.setdefault(row.branch, []).append(row.withdrawn)
+        return [issue(f"the reviewed unit rows cannot be read: {exc}")]
+    if {(_decision(row), row.withdrawn) for row in rows} != {
+        (_decision(row), row.withdrawn) for row in now
+    }:
+        return [
+            issue(
+                f"the same change edits the reviewed rows of {citation_path}; land "
+                "the rows first, then the module"
+            )
+        ]
+    withdrawn = {row.branch: row.withdrawn for row in rows if row.withdrawn is not None}
+    if not withdrawn:
+        return []
+    try:
+        texts = duty_texts()
+    except ValueError as exc:
+        return [
+            issue(
+                f"a reviewed row of the unit was withdrawn, and the unit text cannot be read: {exc}"
+            )
+        ]
+    valid = {(row.branch, row.branch_sha256) for row in rows if row.withdrawn is None}
     return [
-        f"{module}: the reviewed duty row of branch {'/'.join(branch)} was "
-        f"withdrawn: {states[branch][-1]}"
-        for branch in dict.fromkeys(deferred_branches)
-        if branch in states and None not in states[branch]
+        issue(
+            f"the reviewed duty row of branch {'/'.join(branch)} was withdrawn: "
+            f"{withdrawn[branch]}",
+            branch,
+        )
+        for branch, found in texts.items()
+        if branch in withdrawn
+        and not (found and all((branch, text_sha256(text)) in valid for text in found))
     ]

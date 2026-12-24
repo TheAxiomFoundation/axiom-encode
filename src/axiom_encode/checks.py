@@ -116,6 +116,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.reviewed_replacement_split",
     "axiom_encode.reviewed_replacement_split_content",
     "axiom_encode.reviewed_replacement_split_value",
+    "axiom_encode.reviewed_unit_rows",
     "axiom_encode.source_verification_binding",
     "axiom_encode.validation_waiver_migration",
     "axiom_encode.validation_waiver_hold_restate",

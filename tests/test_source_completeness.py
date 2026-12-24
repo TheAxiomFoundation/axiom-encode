@@ -16073,6 +16073,9 @@ rules: []
         corpus_citation_path="us/statute/42/1234",
         source_text=source,
         branches=branches,
+        reviewed_duty_rows=duty_rows(
+            "us/statute/42/1234", source, ("a", "1"), branches=branches
+        ),
     )
 
     issue = next(

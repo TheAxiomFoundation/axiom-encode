@@ -16,9 +16,7 @@ def duty_rows(citation_path, source_text, *paths, branches=None) -> UnitDutyRows
         )
     rows = {}
     for path in paths:
-        text = sc._deferred_source_scope_text(
-            path, source_text=source_text, branches=branches
-        )
-        assert text, f"the source has no branch {path}"
-        rows[path] = frozenset({text_sha256(text)})
+        texts = [branch.text for branch in branches if branch.path == path]
+        assert texts, f"the source has no branch {path}"
+        rows[path] = frozenset(map(text_sha256, texts))
     return UnitDutyRows(citation_path, rows)
