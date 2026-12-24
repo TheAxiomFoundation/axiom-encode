@@ -47,13 +47,22 @@ def words(groups):
             require(isinstance(word, str) and word.isascii() and word.isalnum())
 
 
+def reviews_itself(row):
+    """Whether the reviewer is the author: ``X`` and ``@x`` are one name."""
+    author, reviewer = (
+        row[field].strip().removeprefix("@").casefold()
+        for field in ("author", "reviewer")
+    )
+    return author == reviewer
+
+
 def check_review(row):
     """The review fields that every reviewed reading has: who, when, evidence."""
     registry._literal(row["review_evidence"], "review_evidence")
     require(row["review_evidence"].strip())
     for field in ("author", "reviewer"):
         registry._one_line(row[field], field)
-    require(row["author"].strip().casefold() != row["reviewer"].strip().casefold())
+    require(not reviews_itself(row))
     path = Path(row["review_evidence"])
     require(
         not path.is_absolute()

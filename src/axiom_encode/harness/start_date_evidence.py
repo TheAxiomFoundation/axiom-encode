@@ -119,6 +119,8 @@ SCAFFOLD_START = date(1, 1, 1)
 # The dates that earlier encodes wrote when they had none. A replacement never
 # carries one of them (:func:`replacement_carry_refusal`).
 DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(2024, 1, 1)})
+# No signed manifest labels one of these dates ``carried``.
+NEVER_CARRIED_STARTS = DEFAULT_STARTS | {SCAFFOLD_START}
 MANUAL_DOCUMENT_CLASS = "manual"
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -964,6 +966,211 @@ def printed_date_spans(text: str) -> tuple[tuple[int, int], ...]:
     return tuple(merged)
 
 
+# --------------------------------------------------------------------------
+# Dates that only the carried start reads
+#
+# :func:`text_prints_any_date` also decides the snapshot basis of a new module,
+# and it misses the forms below. A missed date lets a replacement keep an old
+# start without a review, so :func:`carry_date_spans` reads them too. A reviewed
+# record can lift each place.
+# --------------------------------------------------------------------------
+
+_RANGE_DASH = r"\s?[-/\u2010-\u2015\u2212]\s?"
+_YEAR = r"(?:19|20)\d{2}"
+_TWO_DIGIT_MONTH_DAY = r"(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
+_ORDINAL_WORDS = tuple(
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh "
+    "twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth "
+    "nineteenth twentieth twenty-first twenty-second twenty-third twenty-fourth "
+    "twenty-fifth twenty-sixth twenty-seventh twenty-eighth twenty-ninth "
+    "thirtieth thirty-first".split()
+)
+_ORDINAL_WORD = (
+    "(?i:"
+    + "|".join(
+        word.replace("-", r"[-\s]") for word in sorted(_ORDINAL_WORDS, reverse=True)
+    )
+    + "|last)"
+)
+# The month names of the day forms, and "MAY" in capitals before a day only.
+_NAMED_MONTH = rf"{_MONTH_NAME}(?![A-Za-z])"
+_CARRY_DATE = re.compile(
+    "|".join(
+        (
+            # 1994-95, 2008/2009, 2008-2010
+            rf"(?<![\d.,$/-]){_YEAR}{_RANGE_DASH}(?:{_YEAR}|\d{{2}})(?!\d|[-/]\d)",
+            # 20081001, 10012008
+            rf"(?<![\w.$-])(?:{_YEAR}{_TWO_DIGIT_MONTH_DAY}"
+            rf"|{_TWO_DIGIT_MONTH_DAY}{_YEAR})(?!\w)",
+            # 10.1.08
+            r"(?<![\w.$-])(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01])\.\d{2}"
+            r"(?![\w-]|\.\d)",
+            # Oct. \u201908 (the shared forms read the straight mark only)
+            rf"\b(?:{_MONTH_NAME}|MAY)\s*\u2019\d{{2}}(?!\d)",
+            # MAY 1
+            rf"\bMAY\s+{_MONTH_DAY}(?!\w|[-/.]\d)",
+            # October first, the first day of October, the last day of June
+            rf"\b(?:{_NAMED_MONTH}|MAY)\s+(?i:the\s+)?{_ORDINAL_WORD}\b",
+            rf"\b{_ORDINAL_WORD}\s+(?i:day\s+)?(?i:of\s+)(?:{_NAMED_MONTH}|MAY\b)",
+        )
+    )
+)
+_TIME_WORD = (
+    r"(?:(?i:days?|dates?|weeks?|months?|quarters?|years?|periods?|enactment"
+    rf"|immediately|retroactively)\b|{_NAMED_MONTH})"
+)
+# Words that date a start without a date. "effective date" alone is left out: the
+# corpus uses it for the date of a notice, a claim or an action (1.1 percent of
+# its silent units). "The effective date of this section" is read.
+_START_WORDS = re.compile(
+    "|".join(
+        (
+            r"\bdate\s+of\s+(?:the\s+)?enactment\b",
+            r"\b(?:after|before|on|upon|since|following|of)\s+(?:the\s+)?enactment\b",
+            rf"\b(?:tak(?:es?|ing|en)|took|becom(?:es?|ing)|became)\s+effect(?:ive)?\b"
+            rf"[^.;:]{{0,60}}?\b(?:passage|publication|(?-i:{_TIME_WORD}))",
+            r"\b(?:shall|will)\s+(?:only\s+)?apply\b[^.;:]{0,80}?\b(?:beginning|begins?"
+            r"|commencing|starting|on\s+(?:or|and)\s+after|after|before|as\s+of|until"
+            rf"|effective|prior\s+to)\b[^.;:]{{0,30}}?\b(?-i:{_TIME_WORD})",
+            rf"\beffective\s+(?!dates?\b)[^.;:]{{0,40}}?\b(?-i:{_TIME_WORD})",
+            r"\beffective\s+dates?\s+of\s+(?:this|the)\s+(?:act|amendments?|article"
+            r"|chapter|law|paragraph|part|regulations?|rules?|section|statute"
+            r"|subchapter|subdivision|subparagraph|subsection|subtitle|title)\b",
+            r"\b(?:beginning|commencing|starting)\s+(?:(?:in|on|with|from)\s+)?"
+            rf"(?:the\s+month\s+of\s+)?(?-i:{_NAMED_MONTH})",
+        )
+    ),
+    re.IGNORECASE,
+)
+
+
+def carry_date_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Every place that a silent source must not have, for a carried start.
+
+    The places of :func:`printed_date_spans`, the date forms that it misses
+    (:data:`_CARRY_DATE`; matches that overlap are one place), and the words
+    that date a start (:data:`_START_WORDS`) where no date stands in them.
+    """
+
+    dates = [*printed_date_spans(text)]
+    dates += [match.span() for match in _CARRY_DATE.finditer(text)]
+    places: list[tuple[int, int]] = []
+    for start, end in sorted(dates):
+        if places and start < places[-1][1]:
+            places[-1] = (places[-1][0], max(end, places[-1][1]))
+        else:
+            places.append((start, end))
+    words = [
+        match.span()
+        for match in _START_WORDS.finditer(text)
+        if all(match.end() <= start or end <= match.start() for start, end in places)
+    ]
+    return tuple(sorted(places + words))
+
+
+# The parts of a date as a reviewed record quotes it (:func:`_date_parts`).
+_PART_YEAR = r"(?P<y>(?:19|20)\s?\d{2}|['\u2019]\d{2}|\d{2})(?!\d)"
+_PART_MONTH = r"\b(?P<m>[A-Za-z]{3,9})\b\.?"
+_OF = r"(?:,|\s|\bday\b|\bof\b|\bthe\b|[-/])*"
+_DATE_PARTS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        # Not the "2008-9-30" of 10-1-2008-9-30-2009.
+        r"(?<!\d)(?<!\d[-./])(?P<y>\d{4})(?P<s>[-./])(?P<m>\d{1,2})(?P=s)"
+        r"(?P<d>\d{1,2})(?!\d)",
+        r"(?<!\d)(?P<m>\d{1,2})(?P<s>[-./])(?P<d>\d{1,2})(?P=s)"
+        r"(?P<y>\d{4}|\d{2})(?!\d)",
+        r"(?<!\d)(?P<y>(?:19|20)\d{2})(?P<m>\d{2})(?P<d>\d{2})(?!\d)",
+        r"(?<!\d)(?P<m>\d{2})(?P<d>\d{2})(?P<y>(?:19|20)\d{2})(?!\d)",
+        rf"(?<!\d)(?P<d>\d{{1,2}})(?:st|nd|rd|th)?{_OF}{_PART_MONTH}(?:{_OF}{_PART_YEAR})?",
+        rf"{_PART_MONTH}{_OF}(?P<d>\d{{1,2}})(?!\d)(?:st|nd|rd|th)?(?:{_OF}{_PART_YEAR})?",
+        rf"{_PART_MONTH}{_OF}{_PART_YEAR}",
+        rf"\b(?P<w>{_ORDINAL_WORD}){_OF}{_PART_MONTH}",
+        rf"{_PART_MONTH}{_OF}(?P<w>{_ORDINAL_WORD})\b",
+        _PART_MONTH,
+        # 10/2008; 10/08 is a month with a year, or a month with a day.
+        r"(?<!\d)(?P<m>\d{1,2})[-/](?P<y>\d{4})(?!\d)",
+        r"(?<!\d)(?P<m>\d{1,2})[-/](?P<y>\d{2})(?!\d)",
+        r"(?<!\d)(?P<y>(?:19|20)\d{2})(?!\d)",
+        # The "95" of 1994-95, whose first year is blanked by now, and of FY 95.
+        r"(?:\A|####\s?[-/\u2010-\u2015\u2212]\s?|FY\s?)(?P<y>\d{2})(?!\d)",
+    )
+)
+_FISCAL_YEAR_BEFORE = re.compile(
+    r"\b(?:(?:fiscal|school|program|plan|award|benefit)\s+years?|[FS]?FY)[\s\d,-]*"
+    r"(?:(?:and|or|through|to)[\s\d,-]*)*$",
+    re.IGNORECASE,
+)
+_ACT_NAME_BEFORE = re.compile(r"\b(?:Acts?|Amendments?)\s+of\s+$")
+
+
+def _date_parts(printed: str) -> Iterator[tuple[int | None, int | None, int | None]]:
+    """``(year, month, day)`` of each date in a recorded place.
+
+    A part that the place does not print is ``None``; a year of two digits
+    stays one. Numbers that can be read in two orders give both.
+    """
+
+    for pattern in _DATE_PARTS:
+        for match in reversed(list(pattern.finditer(printed))):
+            parts = match.groupdict()
+            name = parts.get("m")
+            if name is not None and not name.isdigit():
+                if re.fullmatch(rf"(?:{_MONTH_WORD}|may)", name, re.IGNORECASE) is None:
+                    continue
+                month = _MONTH_NUMBERS[name[:3].lower()]
+            else:
+                month = int(name) if name is not None else None
+            word = parts.get("w")
+            if word is not None:
+                word = "-".join(re.split(r"[-\s]+", word.lower()))
+                day = _ORDINAL_WORDS.index(word) + 1 if word in _ORDINAL_WORDS else None
+            else:
+                day = int(parts["d"]) if parts.get("d") else None
+            year = re.sub(r"\D", "", parts.get("y") or "")
+            yield int(year) if year else None, month, day
+            if day and not year:  # "Oct 08" is a day, or a month with a year.
+                yield day, month, None
+            if name is not None and name.isdigit() and (day or len(year) == 2):
+                yield int(year) if day else None, day or int(year), month
+                if not day:
+                    yield None, month, int(year)
+            printed = (
+                printed[: match.start()]
+                + "#" * len(match.group())
+                + printed[match.end() :]
+            )
+
+
+def _agrees_with_start(text: str, place: tuple[int, int], start: date) -> bool:
+    """Whether nothing in the printed date at ``place`` differs from ``start``.
+
+    Each part that is printed counts, and a part that is not printed does not
+    differ: ``October 1`` agrees with every start on an October 1, and
+    ``2008`` with every start in 2008. A fiscal year agrees with a start in
+    the year before too. A bare year in the name of an Act (``Act of 2008``)
+    agrees with nothing.
+    """
+
+    printed, before = text[slice(*place)], text[max(0, place[0] - 80) : place[0]]
+    if re.fullmatch(_YEAR, printed) and (
+        _ACT_NAME_BEFORE.search(before) or re.match(r"\s+Act\b", text[place[1] :])
+    ):
+        return False
+    fiscal = bool(_FISCAL_YEAR_BEFORE.search(before) or re.match(r"[FS]?FY", printed))
+    for year, month, day in _date_parts(printed):
+        if (year, month, day) == (None, None, None):
+            continue
+        years = {start.year, start.year + 1} if fiscal else {start.year}
+        if (
+            (year is None or year in years or year in {item % 100 for item in years})
+            and month in (None, start.month)
+            and day in (None, start.day)
+        ):
+            return True
+    return False
+
+
 def _note_prints_any_date(text: str) -> bool:
     """:func:`text_prints_any_date` for a metadata note: a section number counts."""
 
@@ -1803,7 +2010,9 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         f"implicit versions) has a code-computed basis: {_BASIS_REQUIRES}. "
         "The `0001-01-01` scaffold and a date copied from a context or "
         "imported module have no basis. With amendment or commencement "
-        "context only the scaffold is refused, because an authenticated "
+        "context only the scaffold is refused (in a reviewed replacement also "
+        "a start without a basis that is `1974-01-01` or `2024-01-01`, or that "
+        "a module on the list below already had), because an authenticated "
         "commencement date can date the text. A reviewed repair of a signed "
         "module may keep a start without a basis only at a site where the "
         "signed predecessor writes the same start scalar, at the same rule "
@@ -1814,7 +2023,10 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "manual unit, the date is not `1974-01-01` or `2024-01-01` (which "
         "earlier encodes wrote by default), the module is not on the list of "
         "modules known to have an unsupported start and the signed manifest "
-        "labels the start `carried`. A date that only the unit text prints does not "
+        "labels the start `carried`. For this the reader also sees year ranges, "
+        "dates without separators, days in words and words that date a start "
+        "(`takes effect on the first day of the month`). A date that only the "
+        "unit text prints does not "
         "count when a reviewed date reading of this rule and this exact text "
         "says of every printed date why it is no start of the rule."
     ),
@@ -2268,46 +2480,57 @@ def _named_starts(content: str) -> dict[tuple[str, str], str] | None:
     }
 
 
-def _reviewed_printed_dates(
-    requested: str, source_text: str, rule_name: str
-) -> frozenset[str] | None:
-    """The printed dates that a reviewed record says start nothing, or ``None``.
+def rules_named(content: str, name: str) -> list[Mapping[str, Any]]:
+    """The rules of a module with this name, compared without outer spaces."""
+
+    payload = yaml.safe_load(content)
+    rules = payload.get("rules") if isinstance(payload, Mapping) else None
+    return [
+        rule for rule in _mappings(rules) if str(rule.get("name") or "").strip() == name
+    ]
+
+
+def _dated_proof_text(content: str, rule_name: str) -> bool:
+    """Whether an ``effective_period`` proof text of the rule prints a date.
+
+    Every such text counts, whatever unit it cites: the author of a module
+    chooses the citation, so a dated text must not leave the barrier because
+    it cites the stored parent, a note or nothing.
+    """
+
+    return any(
+        carry_date_spans(text)
+        for rule in rules_named(content, rule_name)
+        for text in start_date_proof_texts(rule)
+    )
+
+
+def _has_reviewed_reading(
+    requested: str,
+    text: str,
+    rule_name: str,
+    places: Sequence[tuple[int, int]],
+) -> bool:
+    """Whether a reviewed record says of every place that it starts nothing.
 
     The record is for this rule and this exact text of the requested unit
-    (:mod:`reviewed_date_readings`). Its dates must be exactly the places
-    that the detector of the barrier finds (:func:`printed_date_spans`).
+    (:mod:`reviewed_date_readings`). Its dates must be exactly the places.
     """
 
-    text = scanned_source_text(source_text)
     record = reviewed_date_readings.lookup(requested, text, rule_name)
-    if record is None:
-        return None
-    recorded = reviewed_date_readings.recorded_dates(record)
-    printed = {(start, text[start:end]) for start, end in printed_date_spans(text)}
-    if recorded != printed:
-        return None
-    return frozenset(found for _start, found in recorded)
+    return record is not None and reviewed_date_readings.recorded_dates(record) == {
+        (start, text[start:end]) for start, end in places
+    }
 
 
-def _is_a_start_of(printed: str, content: str, rule_name: str) -> date | None:
-    """The start of the named rule that a recorded printed date equals.
+def _starts_of(content: str, rule_name: str | None = None) -> set[date]:
+    """The readable starts of a module, or of its rule with this name."""
 
-    A month with a year equals the first of that month, and each side of a
-    range counts.
-    """
-
-    for stated in _stated_starts(_engine_start_payload(content)):
-        if (
-            stated.rule_name == rule_name
-            and isinstance(stated.start, date)
-            and any(
-                # A bare month needs a word in front to be read as a date.
-                text_prints_date(f"effective {part}", stated.start)
-                for part in (printed, *printed.split("-"))
-            )
-        ):
-            return stated.start
-    return None
+    return {
+        stated.start
+        for stated in _stated_starts(_engine_start_payload(content))
+        if isinstance(stated.start, date) and rule_name in (None, stated.rule_name)
+    }
 
 
 def replacement_carry_refusal(
@@ -2318,7 +2541,6 @@ def replacement_carry_refusal(
     rule_name: str,
     field: str,
     start: date | str,
-    proof_texts: Sequence[str] = (),
 ) -> str | None:
     """Why a replacement may not carry this start; ``None`` when it may.
 
@@ -2340,10 +2562,13 @@ def replacement_carry_refusal(
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
     printed date that it is no start of this rule
-    (:func:`_reviewed_printed_dates`). A date in the heading, the metadata,
-    an amendment document or a proof text stays a barrier. A record that calls
-    a start of the rule itself, in either module, no start is wrong, and it
-    lifts nothing.
+    (:func:`_has_reviewed_reading`). A date in the heading, the metadata,
+    an amendment document or a proof text stays a barrier. A record lifts
+    nothing when a printed date agrees with a start of the rule itself, in
+    either module (:func:`_agrees_with_start`).
+
+    The unit text and the proof texts are read with the wide reader
+    (:func:`carry_date_spans`).
     """
 
     replaced = evidence.replaced_module
@@ -2366,18 +2591,27 @@ def replacement_carry_refusal(
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
     barriers = list(evidence.snapshot_barriers(source_text))
-    reviewed: frozenset[str] | None = frozenset()
-    if TEXT_PRINTS_A_DATE in barriers:
-        barriers.remove(TEXT_PRINTS_A_DATE)
-        reviewed = _reviewed_printed_dates(requested, source_text, rule_name)
-        if reviewed is None:
+    text = scanned_source_text(source_text)
+    places = carry_date_spans(text)
+    if places or TEXT_PRINTS_A_DATE in barriers:
+        barriers = [item for item in barriers if item != TEXT_PRINTS_A_DATE]
+        if not _has_reviewed_reading(requested, text, rule_name, places):
             barriers.append(
-                f"{TEXT_PRINTS_A_DATE}, and no reviewed date reading of this "
+                f"{TEXT_PRINTS_A_DATE} or words that date a start ("
+                + ", ".join(f"`{text[a:b]}`" for a, b in places[:3])
+                + "), and no reviewed date reading of this "
                 "rule covers every printed date"
             )
     if evidence.amendment_context:
         barriers.append("the unit has amendment or commencement documents")
-    if any(text_prints_any_date(text) for text in proof_texts):
+    try:
+        dated_proof = any(
+            _dated_proof_text(content, rule_name)
+            for content in (raw_content, replaced.content)
+        )
+    except (ValueError, yaml.YAMLError):
+        return "the replaced or the new module cannot be read"
+    if dated_proof:
         barriers.append(f"an `{START_DATE_PROOF_KIND}` proof text prints a date")
     if barriers:
         return "the source is not silent on dates (" + "; ".join(barriers) + ")"
@@ -2397,15 +2631,43 @@ def replacement_carry_refusal(
             f"the replaced module does not write this date for `{rule_name}` "
             f"at `{field}`"
         )
-    for printed in sorted(reviewed or ()):
-        for content in (replaced.content, raw_content):
-            stated = _is_a_start_of(printed, content, rule_name)
-            if stated is not None:
+    starts = _starts_of(replaced.content, rule_name) | _starts_of(
+        raw_content, rule_name
+    )
+    for place in places:
+        for stated in sorted(starts):
+            if _agrees_with_start(text, place, stated):
                 return (
-                    f"the reviewed date reading says that `{printed}` is no start "
-                    f"of `{rule_name}`, but the rule has the start `{stated}`"
+                    f"the reviewed date reading says that `{text[slice(*place)]}` is "
+                    f"no start of `{rule_name}`, but the rule has the start `{stated}`"
                 )
     return None
+
+
+def unsupported_replacement_starts(
+    records: Sequence[StartBasisRecord], evidence: StartDateEvidence
+) -> list[StartBasisRecord]:
+    """The starts that a replacement never writes, also with amendment documents.
+
+    Such a unit is out of the start-basis rule, because a commencement
+    document can date it. But a start without a basis of its own that is the
+    scaffold or a default date of earlier encodes, or that the replaced module
+    writes and that module is on the list of known unsupported starts, came
+    from the replaced module and not from a document. Empty for a new module
+    and for a repair.
+    """
+
+    replaced = evidence.replaced_module
+    if replaced is None:
+        return []
+    never = {item.isoformat() for item in NEVER_CARRIED_STARTS}
+    if replaced.path in doubtful_start_modules():
+        never |= {item.isoformat() for item in _starts_of(replaced.content)}
+    return [
+        record
+        for record in records
+        if record.basis is None and record.effective_from in never
+    ]
 
 
 def _engine_start_payload(content: str) -> Mapping[str, Any]:
@@ -2975,7 +3237,6 @@ def module_start_bases(
                 rule_name=stated.rule_name,
                 field=stated.field,
                 start=start,
-                proof_texts=proof_texts,
             )
             if carry_refusal is None:
                 basis = START_BASIS_CARRIED
@@ -3053,7 +3314,8 @@ def start_basis_issues(
     Scope: a corpus citation of any document class. With amendment or
     commencement context, an authenticated commencement date (not one of the
     four bases) can date the text, so only the scaffold is refused there: it
-    never has a basis. One issue per distinct refused value. A snapshot date
+    never has a basis. A reviewed replacement is also refused the starts of
+    :func:`unsupported_replacement_starts`. One issue per distinct refused value. A snapshot date
     (``source_as_of`` or the evidence floor) that the snapshot barriers
     refuse is :data:`CHECK_SNAPSHOT_START_WITH_STATED_DATE`; every other
     refused start is :data:`CHECK_START_WITHOUT_BASIS`.
@@ -3070,6 +3332,7 @@ def start_basis_issues(
         if raw_content is not None
         else frozenset()
     )
+    never = unsupported_replacement_starts(records, evidence)
     refused: dict[tuple[bool, str], list[StartBasisRecord]] = {}
     for record in records:
         if record.basis is not None or (record.rule_index, record.field) in carried:
@@ -3077,6 +3340,7 @@ def start_basis_issues(
         if (
             evidence.amendment_context
             and record.effective_from != SCAFFOLD_START.isoformat()
+            and record not in never
         ):
             continue
         snapshot = record.effective_from in snapshot_values

@@ -2156,10 +2156,19 @@ def test_a_dated_proof_text_bars_the_carried_start():
         unit_citation_paths=(REGULATION_UNIT,),
     )
     assert sde.replacement_carry_refusal(ev, **arguments) is None
+    payload = yaml.safe_load(PREDECESSOR)
+    [rule] = [r for r in payload["rules"] if r["name"] == "exemption_applies"]
+    rule["proof"] = {
+        "atoms": [
+            {
+                "kind": "effective_period",
+                "source": {"excerpt": "effective October 1, 2024"},
+            }
+        ]
+    }
+    arguments["raw_content"] = yaml.safe_dump(payload)
     assert "proof text prints a date" in str(
-        sde.replacement_carry_refusal(
-            ev, proof_texts=("effective October 1, 2024",), **arguments
-        )
+        sde.replacement_carry_refusal(ev, **arguments)
     )
 
 
@@ -2289,8 +2298,26 @@ def test_the_reader_admits_a_carried_start_only_beside_a_receipt(
 
     assert (issues() == []) is receipt_on
     assert basis_is_refused() is not receipt_on
+    for start in ("0001-01-01", "1974-01-01", "2024-01-01"):
+        payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried", effective_from=start)]
+        assert issues()
+        assert any("never `carried`" in str(issue) for issue in issues()) is receipt_on
+        payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="printed", effective_from=start)]
+        assert not any("start_basis" in str(issue) for issue in issues())
+    payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried")]
     del payload[receipt.BINDING_FIELD]
     assert basis_is_refused()
+
+
+def test_the_log_line_reads_a_rule_name_with_outer_spaces():
+    old = PREDECESSOR.replace("name: exemption_applies", 'name: " exemption_applies"')
+    entry = dict(GOOD_ENTRY, basis="carried", rule="exemption_applies")
+    entry["field"] = "versions[0].effective_from"
+    for new, changed in ((PREDECESSOR, False), (old.replace("exempt\n", "x\n"), True)):
+        [line] = sbm.carried_start_lines(
+            [entry], rulespec_content=new, replaced_content=old
+        )
+        assert ("formula of the rule changed" in line) is changed
 
 
 def test_verifier_refuses_a_carried_start_on_a_new_module(signed_promotion):

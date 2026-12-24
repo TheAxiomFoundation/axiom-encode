@@ -6,10 +6,12 @@ Every citation, text and record here is made up for these tests.
 import json
 import re
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from axiom_encode import cli
 from axiom_encode import start_basis_manifest as sbm
 from axiom_encode.harness import reviewed_date_readings as rdr
 from axiom_encode.harness import start_date_evidence as sde
@@ -189,6 +191,38 @@ def test_a_pending_review_lifts_nothing(monkeypatch):
         rdr.parse(json.dumps(record(reviewer="pending-owner-review", reviewed_at=None)))
 
 
+@pytest.mark.parametrize("author", ["reviewer-b", "@Reviewer-B", " Reviewer-B"])
+def test_a_reviewer_who_is_the_author_lifts_nothing(monkeypatch, author):
+    # Also when the row did not come through the strict reader.
+    monkeypatch.setattr(rdr, "load", lambda: (record(author=author),))
+    assert_unread()
+
+
+def test_the_reviewer_is_a_code_owner_of_the_file():
+    codeowners = (rdr.readings.ROOT / ".github" / "CODEOWNERS").read_text("utf8")
+
+    def problems(*rows, text=codeowners, required=True):
+        return rdr.owner_review_problems(
+            rows,
+            codeowners_text=text,
+            today=date.today(),
+            review_required=required,
+        )
+
+    # Every committed record.
+    committed = rdr.registry.owner_review_is_required()
+    assert problems(*rdr.load(), required=committed) == []
+    owner = record(reviewer="@MaxGhenis")
+    assert problems(owner) == []
+    assert len(problems(record(), owner)) == 1
+    assert len(problems(record(reviewer="@MaxGhenis", reviewed_at="2999-01-01"))) == 1
+    pending = record(reviewer="pending-owner-review", reviewed_at=None)
+    assert (len(problems(pending)), problems(pending, required=False)) == (1, [])
+    # The line of this file counts, and not the line of the sister registry.
+    ours = "/src/axiom_encode/harness/data/reviewed_date_readings.jsonl"
+    assert len(problems(owner, text=codeowners.replace(ours, "/other"))) == 1
+
+
 def test_an_unreadable_or_malformed_file_lifts_nothing(monkeypatch):
     good = json.dumps(record())
 
@@ -224,7 +258,7 @@ def test_no_record_lifts_another_barrier(monkeypatch, fields):
 def test_no_record_lifts_an_amendment_document_or_a_proof_text(monkeypatch):
     use(monkeypatch, record())
 
-    def refusal(proof_texts=(), **fields):
+    def refusal(**fields):
         return sde.replacement_carry_refusal(
             evidence(
                 unit_citation_paths=(CITE,),
@@ -236,12 +270,85 @@ def test_no_record_lifts_an_amendment_document_or_a_proof_text(monkeypatch):
             rule_name=RULE,
             field="versions[0].effective_from",
             start=date.fromisoformat(START),
-            proof_texts=proof_texts,
         )
 
     assert refusal() is None
     assert "amendment" in refusal(amendment_context=True)
-    assert "proof text" in refusal(proof_texts=("Pub. L. 93-1, July 5, 1994",))
+    dated = proven("Pub. L. 93-1, July 5, 1994")
+    [(basis, message)] = bases(dated, dated, text=TEXT)
+    assert basis is None and "proof text" in message
+
+
+def proven(excerpt, cite=CITE, kind="effective_period", field="excerpt"):
+    """The module whose rule has one start-date proof atom."""
+
+    payload = yaml.safe_load(module())
+    source = {field: excerpt} | ({"corpus_citation_path": cite} if cite else {})
+    atom = {"path": "versions[0].effective_from", "kind": kind, "source": source}
+    payload["rules"][0]["metadata"] = {"proof": {"atoms": [atom]}}
+    return yaml.safe_dump(payload, sort_keys=False)
+
+
+def bases(new, old, *, text="The member gets an annuity."):
+    """``(basis, refusal)`` of each start, as the validator and the writer read."""
+
+    return [
+        (item.basis, item.carry_refusal)
+        for item in sde.module_start_bases(
+            yaml.safe_load(new),
+            text,
+            evidence=evidence(
+                unit_citation_paths=(CITE, PARENT),
+                replaced_module=sde.ReplacedModule(PATH, old),
+            ),
+            raw_content=new,
+        )
+    ]
+
+
+@pytest.mark.parametrize("cite", [CITE, PARENT, CITE + "/note", "us/statute/7/1", None])
+@pytest.mark.parametrize("field", ["excerpt", "quote"])
+def test_a_dated_proof_text_bars_the_carry_whatever_it_cites(cite, field):
+    # The author of a module chooses the citation of its proof atom.
+    dated = proven("This takes effect on October 1, 2009.", cite, field=field)
+    for new, old in ((dated, module()), (module(), dated), (dated, dated)):
+        [(basis, message)] = bases(new, old)
+        assert basis is None
+        assert "proof text prints a date" in message
+    # So does one that dates the start in words.
+    [(basis, _)] = bases(proven("on the date of enactment", cite), module())
+    assert basis is None
+
+
+def test_a_module_whose_proof_texts_cannot_be_read_carries_nothing():
+    # The start reader does not expand a merge key, so only the other reader fails.
+    odd = proven("October 1, 2009") + "note:\n  <<: 1\n"
+    for new, old in ((module(), odd), (odd, module())):
+        assert "cannot be read" in sde.replacement_carry_refusal(
+            evidence(
+                unit_citation_paths=(CITE,),
+                replaced_module=sde.ReplacedModule(PATH, old),
+            ),
+            source_text="The member gets an annuity.",
+            raw_content=new,
+            rule_name=RULE,
+            field="versions[0].effective_from",
+            start=date.fromisoformat(START),
+        )
+
+
+def test_an_undated_or_another_proof_text_does_not_bar_the_carry():
+    # The dated text of the second rule says nothing about the first one.
+    first, second = yaml.safe_load(module()), yaml.safe_load(proven("October 1, 2009"))
+    second["rules"][0]["name"] = "another_rule"
+    first["rules"] += second["rules"]
+    two_rules = yaml.safe_dump(first, sort_keys=False)
+    for new in (
+        proven("The member gets an annuity."),
+        proven("It takes effect on October 1, 2009.", kind="formula"),
+        two_rules,
+    ):
+        assert bases(new, new)[0] == ("carried", None)
 
 
 def test_a_doubtful_module_or_a_scaffold_is_not_carried(monkeypatch):
@@ -273,6 +380,68 @@ def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, 
     assert_default()
 
 
+@pytest.mark.parametrize("start", ["0001-01-01", "1974-01-01", "2024-01-01"])
+def test_a_default_date_is_refused_beside_an_amendment_document(start):
+    # The rule leaves such a unit alone, so no label would show the old start.
+    path = "us/statutes/42/1397jj/c/1.yaml"
+    dated = {"start": f"'{start}'", "text": "A child.", "amendment_context": True}
+    assert [check for check, _ in refused(path=path, **dated)] == [WITHOUT]
+    # As before: a new module, and a date that can come from the document.
+    assert len(refused(replaced=False, **dated)) == (start == "0001-01-01")
+    assert refused(path=path, **dated | {"start": "2009-04-01"}) == []
+    # A default date with a basis of its own stays.
+    if start != "0001-01-01":
+        words = f"A child, effective {start}."
+        assert refused(path=path, **dated | {"text": words}) == []
+
+
+def test_a_listed_module_keeps_no_start_beside_an_amendment_document():
+    listed = "us/statutes/42/1397ff/e.yaml"
+    assert listed in sde.doubtful_start_modules()
+
+    def refusals(new, old=START):
+        return sde.start_basis_issues(
+            yaml.safe_load(module(new)),
+            "A child.",
+            corpus_citation_path=CITE,
+            evidence=evidence(
+                amendment_context=True,
+                unit_citation_paths=(CITE,),
+                replaced_module=sde.ReplacedModule(listed, module(old)),
+            ),
+            raw_content=module(new),
+        )
+
+    assert [issue.found for issue in refusals(START)] == [START]
+    # A new date can come from the document.
+    assert refusals("2009-04-01") == []
+
+
+@pytest.mark.parametrize("start", ["1974-01-01", "2024-01-01", START])
+def test_the_writer_stops_at_a_default_date_beside_an_amendment_document(
+    tmp_path, monkeypatch, start
+):
+    release, attestation, body, _ev = _candidate(
+        tmp_path, [_row(CITE, body="A child.")], CITE
+    )
+    monkeypatch.setattr(
+        cli,
+        "resolve_corpus_source_unit",
+        lambda *_args: SimpleNamespace(amendment_documents=(object(),)),
+    )
+    unit = (release, attestation, CITE, yaml.safe_load(module(start)), body)
+    replaced = sde.ReplacedModule("us/statutes/42/1397jj/c/1.yaml", module(start))
+    assert sbm.FIELD not in _write(monkeypatch, *unit)
+    if start == START:
+        assert sbm.FIELD not in _write(monkeypatch, *unit, replaced)
+        return
+    with pytest.raises(ValueError, match="has no start basis"):
+        _write(monkeypatch, *unit, replaced)
+    # The date stays when the unit text prints it.
+    printed = (*unit[:4], f"A child, effective {start}.")
+    assert sbm.FIELD not in _write(monkeypatch, *printed, replaced)
+
+
 def test_a_manual_unit_carries_nothing(monkeypatch):
     manual = "us-zz/manual/agency/page-9"
     use(monkeypatch, record(citation_path=manual))
@@ -302,9 +471,14 @@ def test_a_later_validate_refuses_a_carried_start_only_in_a_manual_unit():
         assert later(citation) == later(citation, TEXT) == []
 
 
+def places(text):
+    return [(start, text[start:end]) for start, end in sde.carry_date_spans(text)]
+
+
 def _refusal_with_record(monkeypatch, printed, new, old):
     text = f"The pension of the plan ({printed}) ended."
-    use(monkeypatch, record(text, [(text.index(printed), printed)]))
+    assert places(text)
+    use(monkeypatch, record(text, places(text)))
     return sde.replacement_carry_refusal(
         evidence(
             unit_citation_paths=(CITE,),
@@ -326,6 +500,27 @@ def _refusal_with_record(monkeypatch, printed, new, old):
         ("10/1/2008-9/30/2009", START),
         # The start of the second version.
         ("March 5, 2011", "2011-03-05"),
+        # The parts that are printed agree with the start.
+        ("October 1 of each year", START),
+        ("the first day of October", START),
+        ("October first", START),
+        ("effective in October", START),
+        ("fiscal year 2009", START),
+        ("fiscal years 2005 and 2009", START),
+        ("FY 09", START),
+        ("in 2008", START),
+        ("2008-10", START),
+        ("2007-08", START),
+        ("2006-2008", START),
+        ("Oct. '08", START),
+        ("Oct. \u201908", START),
+        ("Oct 08", START),
+        ("Rev. 10/08", START),
+        ("10.1.08", START),
+        ("20081001", START),
+        ("10012008", START),
+        ("10-1-2008-9-30-2009", START),
+        ("October 1, 20 08", START),
     ],
 )
 def test_a_record_that_denies_a_start_of_the_rule_lifts_nothing(
@@ -335,6 +530,32 @@ def test_a_record_that_denies_a_start_of_the_rule_lifts_nothing(
     for new, old in ((two, two), (two, module()), (module(), two)):
         message = _refusal_with_record(monkeypatch, printed, new, old)
         assert f"the rule has the start `{start}`" in message
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        "July 5, 1994",
+        "October 1, 1994",
+        "September 30, 2008",
+        "October 2 of each year",
+        "the last day of June",
+        "June thirtieth",
+        "fiscal year 2010",
+        "in 2009",
+        "1994-95",
+        "9/30/08",
+        "19941001",
+        "on the date of enactment",
+        "take effect 10 days",
+        # The year of a name is no date of the rule.
+        "the Example Act of 2008",
+        "the 2008 Act",
+        "the Example Act Amendments of 2008",
+    ],
+)
+def test_a_record_lifts_a_date_that_differs_from_the_start(monkeypatch, printed):
+    assert _refusal_with_record(monkeypatch, printed, module(), module()) is None
 
 
 def test_a_printed_start_of_another_rule_does_not_matter(monkeypatch):
@@ -382,6 +603,7 @@ def test_the_committed_file_loads():
         {"printed": PRINTED[::-1]},
         {"printed": [PRINTED[0], PRINTED[0]]},
         {"author": "@Reviewer-B"},
+        {"author": "Reviewer-B"},
         {"reviewer": "Model B"},
         {"reviewer": "pending review"},
         {"reviewed_at": None},
@@ -426,16 +648,82 @@ def test_the_places_of_the_printed_dates(text, places):
     assert bool(found) == sde.text_prints_any_date(text)
 
 
-def test_the_known_gaps_of_the_date_reader():
-    """docs/reviewed-readings.md tells the reviewer to read these himself."""
+MISSED = [
+    ("for the 1994-95 school year", ["1994-95"]),
+    ("for 2008/2009", ["2008/2009"]),
+    ("in the years 2008-2010", ["2008-2010"]),
+    ("Rev. 20081001", ["20081001"]),
+    ("on 10.1.08", ["10.1.08"]),
+    ("(Oct. \u201908)", ["Oct. \u201908"]),
+    ("BY MAY 1", ["MAY 1"]),
+    ("on October first", ["October first"]),
+    ("the first day of October", ["first day of October"]),
+    ("by the last day of June", ["last day of June"]),
+    ("the thirty-first of MAY", ["thirty-first of MAY"]),
+    ("after the date of the enactment of this Act", ["date of the enactment"]),
+    ("30 days after enactment", ["after enactment"]),
+    ("It takes effect on the first day", ["takes effect on the first day"]),
+    ("It took effect immediately", ["took effect immediately"]),
+    ("It becomes effective upon passage", ["becomes effective upon passage"]),
+    (
+        "It shall apply to months beginning after the month",
+        ["shall apply to months beginning after the month"],
+    ),
+    ("It is effective for the month", ["effective for the month"]),
+    ("before the effective date of this Section", ["effective date of this Section"]),
+    ("Beginning in October,", ["Beginning in October"]),
+]
 
-    for text, place in (
-        ("(October 1, 2008-2010)", "October 1"),
-        ("effective October 1, 2008-2010", "October 1, 2008"),
+
+@pytest.mark.parametrize(("text", "found"), MISSED)
+def test_the_carry_reads_what_the_date_reader_misses(monkeypatch, text, found):
+    assert not sde.text_prints_any_date(text)
+    assert [place for _start, place in places(text)] == found
+    # It bars the carry, a full record lifts it, and a new module is as before.
+    text += " in 1901"
+    start = {"start": "2015-02-03", "text": text}
+    assert_unread(**start)
+    [year] = sde.printed_date_spans(text)
+    use(monkeypatch, record(text, [(year[0], "1901")]))
+    assert_unread(**start)
+    use(monkeypatch, record(text, places(text)))
+    assert refused(**start) == []
+
+
+def test_a_missed_form_alone_bars_the_carry_and_no_new_module(monkeypatch):
+    for text, _found in MISSED:
+        assert_unread(text=text)
+        assert refused(text=text, replaced=False, start=FLOOR.isoformat()) == []
+
+
+def test_a_date_inside_a_missed_form_is_one_place():
+    for text, found in (
+        ("October 1, 2008-2010", ["October 1", "2008-2010"]),
+        ("October 1, 2008\u20132010", ["October 1, 2008\u20132010"]),
+        # The date, and not the words around it.
+        ("takes effect on October 1, 2009", ["October 1, 2009"]),
     ):
-        assert [text[a:b] for a, b in sde.printed_date_spans(text)] == [place]
-    for text in ("in 1994-95", "in 2008/2009"):
-        assert sde.printed_date_spans(text) == ()
+        assert [place for _start, place in places(text)] == found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The member gets an annuity within 10 days of a notice.",
+        "The household may apply for the first month.",
+        "the effective date of the closure",
+        "The notice shall take effect only if the agency agrees.",
+        "an effective plan to find work",
+        "section 12015-20 of 5.7.1 and P.L. 97-35",
+        "for the last month of the period",
+        "calendar year nineteen hundred ninety-six",
+        "in October",
+    ],
+)
+def test_what_the_carry_reads_as_silent(text):
+    """The last two are known gaps (docs/reviewed-readings.md)."""
+
+    assert places(text) == []
 
 
 def _strings(value):

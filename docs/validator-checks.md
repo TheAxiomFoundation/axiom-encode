@@ -637,6 +637,8 @@ no start (`replacement_carry_refusal`). All of these hold:
   dates by default, so no module carries them, with or without a reading
   record. The cost: a module whose real start is one of these dates needs
   another basis (a printed date, the heading or the metadata).
+  `manifest:start-basis/shape` refuses the label `carried` on these three dates
+  too.
 - The unit is not a manual unit. A later `validate
   --require-complete-source-unit` has no attestation and no replaced module, and
   it refuses a start without support in a manual unit that prints no date
@@ -650,13 +652,30 @@ no start (`replacement_carry_refusal`). All of these hold:
   not complete: a module that is not in it was not shown to have a good start.
 - The source is silent on dates: the snapshot has no barrier, the unit has no
   amendment or commencement documents, and no `effective_period` proof text of
-  the rule prints a date.
+  the rule prints a date, in the new or in the replaced module, whatever unit
+  the text cites.
+
+For the unit text and the proof texts, a wider reader decides here
+(`carry_date_spans`). It also sees year ranges (`1994-95`, `2008/2009`), dates
+without separators (`20081001`), `10.1.08`, `MAY 1`, days in words (`October
+first`, `the first day of October`), `date of enactment`, and `takes effect`,
+`shall apply`, `effective` or `beginning` next to a time (`effective on the first
+day of the month`). The snapshot basis of a new module does not use it. On a
+sample of 1,899 corpus units, 14 of the 1,245 silent units (1.1 percent) are no
+longer silent for a carried start; on a wider sample of 21,728 units, 148 of
+8,211 (1.8 percent).
 
 A date that the unit text prints is lifted as a barrier in one case only: a
 [reviewed date reading](reviewed-readings.md#reviewed-date-readings) of this
 rule and this exact text gives, for every printed date, the reason why it is no
 start of the rule. No record lifts a date in the heading, the corpus metadata,
 an amendment document or a proof text.
+
+A unit with amendment or commencement documents is out of the start-basis rule,
+and its manifest has no label. A replacement of such a unit is still refused a
+start without a basis of its own that is `0001-01-01`, `1974-01-01` or
+`2024-01-01`, or that a listed module already had. A real commencement on one of
+these dates that only the document prints is refused too.
 
 The signed manifest labels the start `carried`, and `manifest:start-basis/shape`
 admits that basis only in a manifest with a reviewed-replacement receipt. The
@@ -712,9 +731,11 @@ Known limits of the rule:
   new content under the same name at the same index keeps the carried start,
   and so does a new unnamed rule at the index of an unnamed predecessor rule
   (owner decision: the same rule is the same index and label).
-- The date reader does not see every date. It finds no date in `1994-95` or
-  `2008/2009`, so a text with only such a form counts as silent, for the
-  snapshot and for a carried start.
+- The date readers do not see every date. For the snapshot basis, `1994-95` and
+  `2008/2009` count as silent. For a carried start, these do: a year in words
+  (`nineteen hundred ninety-six`), a month alone (`each October`), `(10/08)`
+  inside a sentence, `'08` alone, and the words `effective date` when nothing
+  says that it is the date of this law.
 - A basis names the place of a date, not its kind. `printed` and `metadata` say
   where the date was found; they do not say that it is an effective date. A
   version date (the issue or revision date of this version of the section) gets

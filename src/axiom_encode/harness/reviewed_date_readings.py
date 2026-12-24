@@ -3,9 +3,9 @@
 A reviewed replacement may keep the start of the replaced module only while
 the source states no date. A text can print a date that starts nothing, such
 as the year in the name of an Act. The code cannot tell the two apart, so a
-person reads the text. A record holds that reading for one
-rule and one exact text: every date that the text prints, at its offset, with
-the reason why it is no start of the rule.
+person reads the text. A record holds that reading for one rule and one exact
+text: every date that the text prints, at its offset, with the reason why it is
+no start of the rule.
 
 The only reader is ``start_date_evidence.replacement_carry_refusal``. It
 compares the dates of a record with the dates that its own detector finds. A
@@ -15,6 +15,7 @@ record gives no start and no basis, and it lifts no other barrier.
 import json
 from functools import cache
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import reviewed_alternative_lists as registry
 from . import reviewed_readings as readings
@@ -90,6 +91,7 @@ def lookup(citation_path, text, rule):
                 and row["source_text_sha256"] == registry.text_sha256(text)
                 and row["rule"] == rule
                 and row["reviewer"] != registry.PENDING_REVIEWER
+                and not readings.reviews_itself(row)
             ),
             None,
         )
@@ -97,6 +99,20 @@ def lookup(citation_path, text, rule):
         # Fail closed on any load error, a RecursionError from a hostile line
         # included.
         return None
+
+
+def owner_review_problems(rows, **arguments):
+    """What is wrong with the owner reviews: the rule of the sister registry.
+
+    The reviewer must be a code owner of this file. The tests check it: an
+    installed package has no CODEOWNERS.
+    """
+
+    return registry.owner_review_problems(
+        tuple(SimpleNamespace(**row) for row in rows),
+        registry_path="data/reviewed_date_readings.jsonl",
+        **arguments,
+    )
 
 
 def recorded_dates(row):

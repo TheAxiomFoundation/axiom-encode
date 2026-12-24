@@ -33,6 +33,7 @@ from axiom_encode.harness.publisher_history_notes import (
     corpus_publisher_history_notes,
 )
 from axiom_encode.harness.start_date_evidence import (
+    NEVER_CARRIED_STARTS,
     REPLACEMENT_START_BASES,
     START_BASES,
     START_BASIS_CARRIED,
@@ -40,7 +41,9 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     candidate_start_date_evidence,
     module_start_bases,
+    rules_named,
     start_basis_manifest_entries,
+    unsupported_replacement_starts,
 )
 
 FIELD: Final = "start_basis"
@@ -66,7 +69,8 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
         "(`printed`, `heading`, `metadata` or `snapshot`; `carried` only in "
-        "the manifest of a reviewed replacement), one per stated "
+        "the manifest of a reviewed replacement, and never for `0001-01-01`, "
+        "`1974-01-01` or `2024-01-01`), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
@@ -125,17 +129,17 @@ def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
             problems.append(f"{where}.effective_from must be a YYYY-MM-DD date")
         if entry["basis"] not in admitted:
             problems.append(f"{where}.basis must be one of {list(admitted)}")
+        elif entry["basis"] == START_BASIS_CARRIED and start in {
+            item.isoformat() for item in NEVER_CARRIED_STARTS
+        }:
+            problems.append(f"{where}: the start {start} is never `carried`")
     return problems
 
 
 def _formula(content: str, rule_name: str, field: str) -> object:
     """What the engine computes from the version (or the rule) with this start."""
 
-    [rule] = [
-        rule
-        for rule in yaml.safe_load(content)["rules"]
-        if rule.get("name") == rule_name
-    ]
+    [rule] = rules_named(content, rule_name)
     version = re.match(r"versions\[(\d+)\]", field)
     holder = rule["versions"][int(version[1])] if version else rule
     return holder.get("formula"), holder.get("values")
@@ -193,10 +197,13 @@ def promotion_start_basis(
     amendment notes on its row (both out of the rule). Raises
     ``ValueError`` when a start has no basis: such a module is not signed
     with a label. ``replaced_module`` is the module that a reviewed
-    replacement replaces; only then can a start be ``carried``.
+    replacement replaces; only then can a start be ``carried``. A replacement
+    with amendment context also raises for the starts of
+    :func:`~axiom_encode.harness.start_date_evidence.unsupported_replacement_starts`:
+    no label would show them.
     """
 
-    if amendment_context:
+    if amendment_context and replaced_module is None:
         return None
     if (
         corpus_publisher_history_notes(corpus_citation_path, local_corpus_release)
@@ -208,14 +215,21 @@ def promotion_start_basis(
             corpus_citation_path,
             {"source_attestation": dict(source_attestation)},
             local_corpus_release,
+            amendment_context=amendment_context,
         ),
         replaced_module=replaced_module,
     )
     payload = yaml.safe_load(rulespec_content)
     if not isinstance(payload, Mapping):
         raise ValueError("promoted RuleSpec content is not a mapping")
-    return start_basis_manifest_entries(
-        module_start_bases(
-            payload, source_text, evidence=evidence, raw_content=rulespec_content
-        )
+    records = module_start_bases(
+        payload, source_text, evidence=evidence, raw_content=rulespec_content
     )
+    if amendment_context:
+        for record in unsupported_replacement_starts(records, evidence):
+            raise ValueError(
+                f"start `{record.effective_from}` of `{record.rule}` "
+                f"({record.field}) has no start basis"
+            )
+        return None
+    return start_basis_manifest_entries(records)

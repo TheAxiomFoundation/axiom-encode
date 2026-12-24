@@ -86,7 +86,8 @@ findings says what would meet it. A module that meets today's demands passes.
 with one use. A reviewed replacement may keep the start of the replaced module
 only while the source states no date
 ([start basis](validator-checks.md)). A text can print a date that starts
-nothing, such as the year in the name of an Act. A record says so for one rule
+nothing, such as the year in the name of an Act, or words such as `effective for
+the month` that start no rule. A record says so for one rule
 and one exact text, and then the printed dates are no barrier. It gives no start
 and no basis, and it has no effect on a new module.
 
@@ -100,21 +101,27 @@ one JSON object on one line:
 | `source_text_sha256` | The digest of the unit text without outer whitespace. |
 | `rule` | The name of the one rule that the reading is about. |
 | `dates` | Every printed date in source order: `physical_start`, `text` (verbatim) and `reason`, one line that says why this date is no start of the rule. |
-| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above, but `reviewer` is a GitHub login (`@name`): a person answers for the reading. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above, but `reviewer` is the GitHub login (`@name`) of a code owner of the file: a person answers for the reading. The author is another person or a model; `name` and `@Name` are one person. |
 
 The dates of a record must be exactly the places that the script prints. A date
 that the record misses, a second occurrence of the same date included, leaves
 the barrier in place. So does a date in the heading, the corpus metadata, an
 amendment document or a start-date proof text: no record covers those. A
 manual unit, a module on the list of known unsupported starts, and the default
-dates `1974-01-01` and `2024-01-01` carry nothing, with or without a record. A
-record that names a date on which the same rule starts, in the old or the new
-module, contradicts the module and lifts nothing.
+dates `1974-01-01` and `2024-01-01` carry nothing, with or without a record.
 
-**Read the whole text yourself.** The script does not see every date. In
-`October 1, 2008-2010` it finds one place, and never the second year. In
-`1994-95` and `2008/2009` it finds nothing. If such a form can be a start of the
-rule, do not approve the record.
+A record lifts nothing when one of its dates agrees with a start of the same
+rule, in the old or the new module. Only the parts that the text prints count:
+for a start on `2008-10-01`, `October 1 of each year`, `October 2008`, `in 2008`,
+`2008-10` and `fiscal year 2009` all agree. A bare year in the name of an Act
+(`Act of 2008`, `the 2008 Act`) does not count. The code does not read a date in
+words, such as `the first day of the month after enactment`, as a calendar date.
+
+**Read the whole text yourself.** The script does not see every date. It finds
+nothing in a year in words (`nineteen hundred ninety-six`), in a month alone
+(`each October`), in `(10/08)` inside a sentence, in `'08` alone, or in `the
+effective date` when nothing says that it is the date of this law. If such a form
+can be a start of the rule, do not approve the record.
 
 A pending review lifts nothing, also in a local run. A malformed line switches
 off the whole file. Run `uv run pytest tests/test_reviewed_date_readings.py`
