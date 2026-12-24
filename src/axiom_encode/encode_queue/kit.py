@@ -93,7 +93,7 @@ MINIMUM_RUNTIME_VERSION = "0.2.2429"
 # the runner's encode command or to the runtime output it reads, or a security
 # fix. The version is assigned after merge, so raise it in a follow-up pull
 # request, to the version of the bump that carries the change.
-CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2513"
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2523"
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
 VERSION_RX = re.compile(r"\d+(?:\.\d+)+")
 # The names the live runner refuses (values are never read).
