@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from axiom_encode import __version__
+from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.encodebench_local_ab import (
     LOCAL_ATTEMPT_SCHEMA,
     read_local_run,
@@ -49,6 +50,7 @@ from axiom_encode.harness.encodebench_reference import (
     attempt_record,
     generation_context_digest,
     outcome_from_local_records,
+    start_check,
     write_records,
 )
 
@@ -570,9 +572,16 @@ def reference_deviations(kit: Kit, arm: str, reference: Reference) -> list[str]:
 
 
 def reference_outcomes(
-    run: KitRun, reference: Reference, texts: Mapping[str, str]
+    run: KitRun,
+    reference: Reference,
+    texts: Mapping[str, str],
+    release: LocalCorpusRelease | None = None,
 ) -> list[UnitOutcome]:
-    """Outcomes of the reference units in a kit run, in reference order."""
+    """Outcomes of the reference units in a kit run, in reference order.
+
+    ``release`` is the bound corpus release for the start audit.
+    """
+    starts = start_check(reference, release)
     by_unit: dict[str, list[dict[str, Any]]] = {}
     for record in run.records:
         by_unit.setdefault(record["unit"]["citation"], []).append(record)
@@ -588,6 +597,7 @@ def reference_outcomes(
             by_unit[unit["citation"]],
             run.module_paths.get(unit["citation"]),
             texts[unit["citation"]],
+            starts,
         )
         for unit in reference.units
     ]

@@ -1,6 +1,7 @@
 # EncodeBench reference v2 (design)
 
-Status: accepted design (2026-12-24). Nothing here is built or frozen yet.
+Status: accepted design (2026-12-24). Step 2 of "Order of work" is built: schema
+v2, the start audit and the starts file of the core. No v2 panel exists yet.
 Reference v1 ([`encodebench-reference-set.md`](encodebench-reference-set.md))
 stays as it is, byte for byte, and keeps its trend line.
 
@@ -49,12 +50,34 @@ never from the name of a run:
    that fits decides.
 2. A manual that serves several programs is marked "multi-program" there. For
    its units the class table (the queue's record of each unit's class and
-   reason) decides. It gets a `program` field for this; it has none today.
+   reason) decides, through its `program` field (proposed below).
 3. A unit that neither names stands in the group "multi-program manual".
 
 The same rule covers every unit that the queue ran, so the pass rate, the
 strata and the weights agree. The readers' label (see the protocol) checks the
 rule; it never moves a unit between groups.
+
+**Proposal: the `program` field of the class table.** The class table has one row
+per unit and no program today. Two keys are added:
+
+| Key | Value |
+|---|---|
+| `program` | one of `snap`, `ssi`, `tanf`, `medicaid`, `chip`, `ui`, or `several` (the rule of the unit serves more than one of them), or `none` (it serves none of them) |
+| `program_from` | `path` (the prefix table decides), `reader` (two readers name the same program from the text) or `owner` (the queue owner decides a split) |
+
+- **Who fills it:** the queue owner, who owns the class table. The two readers
+  who name the class of a unit name its program in the same read, so it costs no
+  extra read. EncodeBench only reads the field and never writes it.
+- **Which rows need it:** units of a multi-program manual. On other rows the
+  field may stay out. If it is there and differs from the prefix table, the
+  report stops and names the unit.
+- The row holds the digest of the unit text. When the text changes, the program
+  falls with the class.
+- `several` is a value, not a list, because a unit counts in one group only. It
+  stands in the group "multi-program manual", like a unit without the field. The
+  report shows how many units of that group have no field yet.
+- `program` says for whom the text is. It is not the question whether an output
+  of a program needs the unit; that stays with the program checklist.
 
 ### First value (2026-12-24)
 
@@ -96,6 +119,39 @@ and the other was unsure, and 9 of the 20 start on the placeholder
 `0001-01-01`. The code check of #2764 refuses 39 of the 60 and 19 of the 20,
 among them all 15. Until the readers agree on what a placeholder is, the code
 check is the measure.
+
+### First value of the landed modules (2026-12-24)
+
+This is the other population: modules that are on main, whatever encoder and
+reviewer made them. A seeded sample of 240 was read the same way.
+
+| Result | Modules |
+|---|---:|
+| Right | 126 |
+| Fault | 56 |
+| In doubt after a third reader | 7 |
+| Not read to an end: no computed output | 38 |
+| Not read to an end: other (4 of them have no text in the corpus) | 13 |
+
+| Group | Settled | Fault | Weighted rate | 95% interval |
+|---|---:|---:|---:|---|
+| Encoder 0.2.2300 and later | 32 | 5 | 11% | 4% to 28% |
+| Before 0.2.2300 | 30 | 9 | 35% | 18% to 56% |
+| No encoder version recorded | 120 | 42 | 34% | 25% to 43% |
+| All | 182 | 56 | **30%** | 23% to 37% |
+
+- The rate counts the 182 settled modules, weighted to all of main. They carry
+  the information of about 158.
+- **"No computed output" is a class of its own.** Such a module states duties or
+  defers everything, so a formula cannot be wrong. It is not right and not a
+  fault, and it is shown beside the rate.
+- A program file reads 19 of the 56 faulty modules. Their test cases ran in the
+  rules engine, and each module gives the result that the readers named. The
+  other 37 did not run. In 3 more modules the engine gives the named result too,
+  but a third reader with the neighbour pages doubts what the text says, so they
+  are in doubt.
+- There is no split by program yet: the sample has the same limit as the first
+  value above.
 
 ## Blind content read
 
@@ -194,11 +250,9 @@ line.
   not read. A control that passes with staff duties only is correct there.
 - **Landed modules are a population of their own**, shown on their own line
   and never mixed with the headline. Many landed before the present encoder
-  and reviewer. A seeded sample of 240 modules on main is drawn, of which 236
-  can be read; it is not read yet. Its packets are longer, so it costs about
-  four weekly points (about 7.6 million new input tokens, estimated from the
-  packet size). It is repeated once a quarter, not weekly. A sample with a
-  minimum per stratum needs the weighted rate.
+  and reviewer. The first sample of 240 is read (see "First value of the landed
+  modules"). It is repeated once a quarter, not weekly. A sample with a minimum
+  per stratum needs the weighted rate.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
 
 ### Cost and frequency
@@ -245,7 +299,7 @@ file. Separate files keep all of that true.
 |---|---|---:|---|---|
 | `core` | the v1 file, unchanged | 40 | v1, by hand | yes, the trend line |
 | `cells` | four files of 30 | 120 | random inside a cell | yes, per cell |
-| `known_bad` | one file | 27 now | a module of theirs was wrong | no, own line |
+| `known_bad` | one file | 28 now | a module of theirs was wrong | no, own line |
 | `gold` | one file | 7 now | a named example in the text | no, own line |
 
 A citation is in one panel only. A unit that contains, or is part of, a unit of
@@ -366,10 +420,11 @@ finds only what its author thought of.
 **`known_bad`** is never in a rate: a set that was chosen for its failures looks
 worse at first and better later.
 
-- 15 units with a formula fault behind a reviewer yes: the 8 above and the
+- 16 units with a formula fault behind a reviewer yes: the 8 above and the
   open case with two different faults, less the one that is a core unit and
-  stays there, and 7 found before that read. The open case waits for its third
-  reader. The 7 older ones were found under another brief, so two fresh
+  stays there, 7 found before that read, and 1 found after it (a State manual
+  unit that lacks an exception which stands in a neighbour unit). The open case
+  waits for its third reader. The 7 older ones were found under another brief, so two fresh
   readers read them again under protocol 1 before the freeze. One of them (a
   POMS unit on noncitizens) has three different votes today.
 - 12 federal units with a start copied from another module (8) or a placeholder
@@ -390,18 +445,20 @@ not a pass.
 
 ## Schema change
 
-`axiom-encode/encodebench-reference/v2` is used by the three new panels. It adds
+`axiom-encode/encodebench-reference/v2` is used by the three new panels. The
+loader (`load_reference`) reads both forms. v1 takes no v2 key or value. v2 adds
 to v1:
 
 | Key | Content |
 |---|---|
 | `panel` | `cells`, `known_bad` or `gold` |
-| `units[].selection` | `random` (seed and stratum) or `chosen` (reason) |
+| `units[].selection` | `{how: random, seed, stratum}` in `cells`, `{how: chosen, reason}` in the two others |
 | `units[].expect.starts` | see below |
-| `units[].labels` | protocol digest, number of readers, date |
+| `units[].labels` | `protocol_sha256`, `readers` (2 or more), `read_on`; required in `cells` and `gold` |
 
 New values: `source_group` gets `state_statute` and `state_regulation`;
-`program` gets `chip` and `ui`.
+`program` gets `chip` and `ui`. `difficulty` is optional in v2: nobody knows it
+for a random unit.
 
 ```yaml
 expect:
@@ -412,8 +469,13 @@ expect:
     forbidden: ["2008-10-01"]  # never a start of this unit
 ```
 
-`basis: required` is the default for every computed unit, all 40 core units
-included through the starts file. `0001-01-01` is forbidden everywhere.
+`basis: required` is the default for every computed unit, and the only value: no
+unit can switch the rule off. The starts file of the core states it for all 40
+units, controls included. `0001-01-01` is forbidden everywhere.
+
+In the core, `only` stands on the four table units whose v1 entry names each
+effective date. The dates are those of v1. A fifth table page with dates has no
+date in v1, so its `only` waits for two readers.
 
 | Finding | When |
 |---|---|
@@ -426,15 +488,36 @@ included through the starts file. `0001-01-01` is forbidden everywhere.
   start that is carried from a signed predecessor. The audit must do the same.
 - The rule needs the source attestation and the corpus release. The audit
   function gets only the module, the unit and the text today, so its inputs
-  grow. A run that did not keep them is "not measured", not a pass.
+  grow. A run that did not keep them is "not measured", not a pass. The same
+  holds when the kept text, row or release differs from the pinned one. The
+  reason stands in the row.
+- The validator also leaves out a unit whose start comes from the publisher's
+  amendment notes. The audit does the same.
 - After #2764 this finding catches only a step back. `forbidden` and `only` are
   the independent part.
 - The v1 key `effective_from` keeps its meaning: each listed date must appear.
   `only` says that no other date may. A unit can have both.
 - For a revision date (#2984, open): the printed effective date goes into
   `only`, the revision date into `forbidden`.
-- The row names the version of the code that decided the basis (`folded_with`).
-  `correct` stays as it was. `correct_v2` stands beside it.
+- **A printed date is not always a start.** Of 171 starts of stored candidates
+  whose basis is "printed", 45 stand with a start word, 93 without one, and 33
+  are the edition line of the page. The basis rule accepts all of them, so
+  only `only` and `forbidden` can find such a start. Open changes to the rule
+  move this limit.
+- `correct` stays as it was. `correct_v2` stands beside it: `correct`, and no
+  start finding. A gate pass whose starts were not measured has no `correct_v2`,
+  also when a listed date already gave a finding, so that a run with missing
+  inputs does not count its faults only.
+- The row names the package version and the digest of the rule that decided the
+  basis (`starts.basis_code`). Two rows are paired on `correct_v2` only with the
+  same start expectations. `same_basis_code: false` says that the rule itself
+  changed between them; then fold the older run again, which needs no model call.
+
+**Check on stored runs.** The audit gives the numbers that the A/B test found with
+its own script: 27 of 74 gate passes with a baseless start in one arm (18 of them
+on the placeholder) and 0 of 77 in the other. All 151 were measured. The only
+installed runtime with its own v1 run, 0.2.2461, had `correct` 21 of 40 and has
+`correct_v2` 11 of 40.
 
 ## Check cases: a validator check without a model
 
@@ -499,8 +582,8 @@ local-attempt record does not fit it. The second record form is
 The rates are the known-bad cases found, with and without the right reason, and
 the known-good cases refused.
 
-First cases: the 16 modules with a formula fault behind a reviewer yes (9 and
-7, the core unit's stored module included; the case with two different faults
+First cases: the 17 modules with a formula fault behind a reviewer yes (9, 7 and
+1, the core unit's stored module included; the case with two different faults
 only after its third reader) and the 14 modules of the first read with two
 votes for `RIGHT` that the start-date check accepts.
 
@@ -528,7 +611,7 @@ The state report of 2026-12-24 found seven kinds of fault without a case:
 | c. exception turned round | which way the text goes | code case |
 | d. page limits | which limits the page states | two fresh readers |
 | e. reviewer view and pages | right or wrong, and the reason | two fresh readers |
-| f. revision date | the printed effective date | two fresh readers |
+| f. revision date, edition line, or a printed date without a start word | the printed effective date | two fresh readers |
 | g. named example | inputs and the stated result | two fresh readers |
 
 The author of a kit never labels its cases. A split goes to a third reader. A
@@ -567,7 +650,7 @@ for reviewer yes**, is noise.
 
 1. This design.
 2. Schema v2, the starts file for the core, the start findings with their wider
-   audit inputs, the new source groups and `correct_v2`.
+   audit inputs, the new source groups and `correct_v2`. **Built.**
 3. The content read: packet builder, isolated reader folder, verdict file, fold
    into the row and the headline table. The first weekly read can run before
    the new panels are frozen.
