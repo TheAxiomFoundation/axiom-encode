@@ -465,6 +465,9 @@ the rule in its prompt, with dates that code computes from the corpus
 metadata; encodes of other document classes get the earlier prompt text. The
 prompt asks the encoder to prefer a date that the unit text prints, then the
 evidence floor, or the `expression_date` when that date falls after the floor.
+When the unit's recorded publisher heading bars the floor (see below), the
+prompt does not offer it and prefers the `expression_date`, or the scaffold
+without one.
 
 The maintainer has not decided the six design choices that issue #2212 lists:
 
@@ -494,10 +497,51 @@ dates:
 - the corpus `expression_date` or `source_as_of`;
 - the evidence floor, the first day of the first full calendar month that
   starts on or after `source_as_of` (2026-07-17 gives 2026-08-01; 2026-07-01
-  gives 2026-07-01);
+  gives 2026-07-01), except when the unit's recorded publisher heading dates
+  the text (`heading_looks_dated`: a month with a year, a full numeric date,
+  a year or short date right after a temporal label such as `Effective`,
+  `Prior to`, `Revised` or `Fiscal Year`, or a fiscal-year token such as
+  `FFY25`, also a split year such as `20 20`; after a label a month and two
+  digits read as a month and a year; not an outline, section or memo number
+  such as `1900.3.3` or `06-38-04`, a bare year or year range without a
+  temporal label such as `Act of 1990` or `Income Limits 2025`, or a month or
+  day without a year), or states another start in the effective-label shape,
+  and does not state the floor itself: such a heading dates the unit's own
+  text, and the prompt then does not offer the floor (a `source_as_of` or
+  `expression_date` on the first of a month still supports that date as
+  itself);
 - a date that the evidence text of a proof atom of the same rule with
-  `kind: effective_period` prints; or
+  `kind: effective_period` prints;
+- the start date that the unit's recorded publisher heading states in the
+  effective-label shape (see below); or
 - a version start of an export that the module verifiably imports.
+
+The recorded publisher heading is the corpus row's `heading` when a structural
+witness in the bound release shows that it is the unit's own text cut from
+the publisher document (`recorded_publisher_heading`): the heading is not
+empty; the unit's parent row (same version) records the same `source_path`;
+the heading is not the parent's heading or any text field of the unit's or
+the parent's metadata (a title, a sheet name); it does not print the unit's position (its last citation segment, with
+any separator, or its `page_number`); and no sibling records the same heading.
+The check reads it only for the row that the source attestation resolved for
+this citation in this release.
+
+The heading states a start only in the effective-label shape
+(`heading_effective_date`), a positive structure: an optional short subject,
+then a commencement label (`Effective`, `Effective:`, `Effective Date:`,
+`Effective on`), then the heading's only date, which ends the heading (only
+closing punctuation follows). The subject is an optional outline marker
+(`C.`, `2.`), a short noun phrase that names a table, a rate or a policy and
+ends with its noun (`Policy`, `Income Limits`, `Basis-of-Issuance Tables`;
+not `Maximum Effective Date`), and an optional separator. Any
+other word before the label states no start: a limit (`prior to`, `before`),
+an end, a negation, a condition, a revision or transmittal stamp, an
+identifier, or another date or year. The year has four digits, from 1900 to
+2099. A numeric day and month that can be read either way (`10/01/2025`)
+state no start, and a letter or digit outside ASCII refuses the shape. The
+encoder shows a witnessed heading as `heading` in `provision-metadata.txt`
+(when the unit has manifest metadata), and the prompt's start rule names the
+heading and its date only when the heading has this shape.
 
 The check uses the floor as a proposed calendar convention. Its calculation
 establishes no legal commencement, first corpus custody or text continuity,
@@ -522,7 +566,8 @@ one issue for each distinct value it refuses. It does not examine
 
 Each issue names up to five rules that use the value. Its message and its
 `expected` field list the scaffold and, when the check can read them, the
-corpus `expression_date`, `source_as_of` and the evidence floor. They mention
+corpus `expression_date`, `source_as_of` and the evidence floor (not a floor
+that the unit's dated heading bars). They mention
 dates in the unit text or in an `effective_period` proof atom of the same
 rule only as a kind and name no imported start. The check's `fix` text names no import either. The message gives the
 field as `rules[].versions[].effective_from` at every site; the issue's

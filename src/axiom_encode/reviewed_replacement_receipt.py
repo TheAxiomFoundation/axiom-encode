@@ -146,8 +146,11 @@ _WHOLE_TREE_KEYS: Final = frozenset(
         "accepted_composed_compile_failures",
         "unowned_composition_modules",
         "composition_owners",
+        "companion_tests",
     }
 )
+_COMPANION_TESTS_KEYS: Final = frozenset({"mode", "runs", "skipped", "skipped_sha256"})
+_COMPANION_TEST_MODES: Final = frozenset({"all", "affected"})
 _READ_SET_KEYS: Final = frozenset({"sha256", "count"})
 _TOOL_KEYS: Final = {
     "validation_engine": frozenset({"commit", "sha256"}),
@@ -161,6 +164,17 @@ _DEPENDENT_KINDS: Final = frozenset({"module", "program"})
 _DEPENDENT_STATUSES: Final = frozenset({"identical", "changed", "newly-compiles"})
 _IGNORED_KEYS: Final = frozenset({"path", "sha256"})
 _GENERATOR_KEYS: Final = frozenset({"identity", "evidence_sha256"})
+# Generator evidence digests that stand for no evidence (all zeros, the
+# digest of empty input). The evidence is a dispatcher claim the lane cannot
+# verify against an encoder run; a receipt never signs a placeholder.
+# Equal to ``reviewed_replacement_run.PLACEHOLDER_EVIDENCE_SHA256`` (a test
+# keeps them equal); repeated here so this reader imports no run module.
+_PLACEHOLDER_EVIDENCE_SHA256: Final = frozenset(
+    {
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    }
+)
 _VALIDATOR_KEYS: Final = frozenset({"axiom_encode_version", "axiom_encode_commit"})
 
 
@@ -773,6 +787,13 @@ def _shape_issues(binding: object) -> list[str]:
                 "reviewed_replacement generator is invalid", check=CHECK_RECEIPT_SHAPE
             )
         )
+    elif generator["evidence_sha256"] in _PLACEHOLDER_EVIDENCE_SHA256:
+        issues.append(
+            ValidationIssue(
+                "reviewed_replacement generator evidence is a placeholder digest",
+                check=CHECK_RECEIPT_SHAPE,
+            )
+        )
     validator = binding["validator"]
     if (
         not isinstance(validator, dict)
@@ -944,6 +965,27 @@ def _whole_tree_issues(value: object) -> list[str]:
             ValidationIssue(
                 f"{label} accepted_composed_compile_failures is invalid",
                 check=CHECK_RECEIPT_SHAPE,
+            )
+        )
+    # Which companion tests ran (``reviewed_replacement_universe``): the
+    # mode, the counts, and the digest of the skipped tests. ``all`` skips
+    # none.
+    selection = value["companion_tests"]
+    if (
+        not isinstance(selection, dict)
+        or set(selection) != _COMPANION_TESTS_KEYS
+        or not isinstance(selection["mode"], str)
+        or selection["mode"] not in _COMPANION_TEST_MODES
+        or type(selection["runs"]) is not int
+        or selection["runs"] < 0
+        or type(selection["skipped"]) is not int
+        or selection["skipped"] < 0
+        or (selection["mode"] == "all" and selection["skipped"] != 0)
+        or not _is_sha256(selection["skipped_sha256"])
+    ):
+        issues.append(
+            ValidationIssue(
+                f"{label} companion_tests is invalid", check=CHECK_RECEIPT_SHAPE
             )
         )
     # Owner decision 2026-12-05 (D1): unowned composition modules and the
@@ -1481,8 +1523,13 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
 
     Paths are read for the manifest's layout as the existing readers read
     them (a ``<jurisdiction>/.axiom`` manifest lists jurisdiction-relative
-    paths). ``None`` when it cannot be read. The same rule as
-    ``reviewed_replacement_admission.owner_coverage``.
+    paths). An entry of a manifest at the historical-root position names the
+    pair also when it is read under the primary's jurisdiction (a
+    pre-monorepo owner lists ``statutes/7/2014/a.yaml``), as the merge
+    guard's old-layout owner reader may read it. ``None`` when it cannot be
+    read. The same paths as ``reviewed_replacement_admission.owner_coverage``,
+    which admits no manifest it would count here as ignored (it supersedes
+    an exact pre-monorepo owner and refuses an ambiguous one).
     """
     try:
         payload = strict_loads(raw)
@@ -1492,13 +1539,16 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
     if not isinstance(entries, list):
         return None
     layouts = owner_layout_paths(primary)
-    prefix = primary.split("/", 1)[0] + "/" if path == layouts[1] else ""
+    jurisdiction = primary.split("/", 1)[0]
+    prefix = jurisdiction + "/" if path == layouts[1] else ""
     covered = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             return None
         if entry.get("deleted") is not True:
             covered.add(prefix + entry["path"])
+            if path == layouts[2]:
+                covered.add(f"{jurisdiction}/{entry['path']}")
     return bool(covered & {primary, companion_path(primary)})
 
 

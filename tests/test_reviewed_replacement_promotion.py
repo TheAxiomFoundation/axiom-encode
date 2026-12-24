@@ -22,13 +22,20 @@ from unittest.mock import patch
 import pytest
 
 import axiom_encode.cli as cli
+from axiom_encode import candidate_review_status as review_status
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_receipt as receipt
 from axiom_encode import reviewed_replacement_review as replacement_review
+from axiom_encode import reviewed_replacement_run as run_binding
 from axiom_encode import reviewed_replacement_universe as universe
 from axiom_encode.generalist_review_record import review_evidence_digests
+from axiom_encode.reviewed_pr_admission import AdmissionError
 from tests.environment_assertions import Names, environment_variable, hides_environment
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.surrounding_context_fixtures import (
+    ancestor_text_of,
+    stub_surrounding_context,
+)
 from tests.test_cli import AXIOM_ENCODE_TEST_VERSION, TEST_APPLY_SIGNING_BROKER
 
 # Test Git calls use the real binary by absolute path: the trusted wrapper
@@ -78,7 +85,18 @@ OTHER_MODULE = {
     "backend": "manual",
     "applied_files": [{"path": "us-tn/statutes/7/2015/f.yaml"}],
 }
+# A pre-monorepo owner at the historical-root position (shape of
+# .axiom/encoding-manifests/statutes/7/2014/a.json): paths without the
+# jurisdiction, the unit as citation. Admission supersedes it (gap D1).
+PRE_MONOREPO = {
+    "schema_version": "axiom-encode/applied-rulespec/v1",
+    "backend": "codex",
+    "tool": "axiom-encode encode --apply",
+    "citation": CITATION,
+    "applied_files": PAIR_IN_JURISDICTION,
+}
 SITUATIONS = {
+    "pre-monorepo-v1": {HISTORICAL: PRE_MONOREPO},
     "verified-v5": {CANONICAL: V5},
     "v1-manual": {JURISDICTION: V1_MANUAL},
     "v1-generated": {CANONICAL: V1_GENERATED},
@@ -182,6 +200,22 @@ class Writer:
         # The replacement-review binding of a locally made review, carried
         # by the trusted admission (--require-review-record).
         self.review_binding: dict | None = None
+        # The trusted review status the root provisioner admitted (the run
+        # admission member ``review_status``); ``_bound_review`` makes it name
+        # the digest of the record and binding it builds.
+        self.review_status: object = {
+            "creator_id": 424242,
+            "creator_login": "review-machine",
+            "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX + "8" * 64,
+        }
+        # The run admission the root provisioner attests next to the writer
+        # member; ``run_admission`` overrides it, ``revoked`` makes the live
+        # run revalidation refuse, ``events`` orders it against the signature.
+        self.run_admission: dict | None = None
+        self.omit_run_admission = False
+        self.revoked: Exception | None = None
+        self.events: list[str] = []
+        self.revalidated: list[dict] = []
         self.behavior_change_record = None
         self.generator = {"identity": "codex:gpt-5", "evidence_sha256": "3" * 64}
         # The real tools of whole-tree validation (the ``tools`` fixture);
@@ -414,7 +448,15 @@ class Writer:
         return True, [], {}
 
     def _review(
-        self, relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+        self,
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
     ):
         self.reviews.append(
             {
@@ -422,6 +464,7 @@ class Writer:
                 "rulespec": rulespec,
                 "companion": companion,
                 "advisory_context": advisory_context,
+                "surrounding_context": surrounding_context,
             }
         )
         evidence = {
@@ -442,7 +485,15 @@ class Writer:
             details={"review_evidence": evidence},
         )
 
+    def _revalidate_run(self, expected):
+        self.events.append("revalidate")
+        self.revalidated.append(expected)
+        if self.revoked is not None:
+            raise self.revoked
+        return expected
+
     def _sign(self, payload, broker):
+        self.events.append("sign")
         self.signed += 1
         return self._real_sign(payload, broker)
 
@@ -462,25 +513,41 @@ class Writer:
             if self.review_binding is None
             else {cli.REPLACEMENT_REVIEW_BINDING_MEMBER: self.review_binding}
         )
+        selector = {
+            "country": "us",
+            "pr": 42,
+            "head": self.head,
+            "citation": CITATION,
+            "rulespec_path": PRIMARY,
+            "branch": "codex/candidate",
+            "run_id": "12345",
+        }
+        run_admission = (
+            self.run_admission
+            if self.run_admission is not None
+            else {
+                "workflow_commit": "e" * 40,
+                "selector": selector,
+                "record": self.record,
+                "review_status": self.review_status,
+            }
+        )
         runtime.write_text(
             json.dumps(
                 {
                     "reviewed_replacement_admission": {
                         **bound,
                         "workflow_commit": "e" * 40,
-                        "selector": {
-                            "country": "us",
-                            "pr": 42,
-                            "head": self.head,
-                            "citation": CITATION,
-                            "rulespec_path": PRIMARY,
-                            "branch": "codex/candidate",
-                            "run_id": "12345",
-                        },
+                        "selector": selector,
                         "record": self.record,
                         "generator": self.generator,
                         "behavior_change_record": self.behavior_change_record,
-                    }
+                    },
+                    **(
+                        {}
+                        if self.omit_run_admission
+                        else {"reviewed_replacement_run": run_admission}
+                    ),
                 }
             )
         )
@@ -549,6 +616,7 @@ class Writer:
             "_reviewed_replacement_universe_tools": {"side_effect": self._tools},
         }
         with contextlib.ExitStack() as stack:
+            stack.enter_context(stub_surrounding_context())
             for name, kwargs in stubs.items():
                 stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
             stack.enter_context(
@@ -556,6 +624,13 @@ class Writer:
                     admission,
                     "verify_replacement_candidate",
                     side_effect=self._verify_candidate,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    run_binding,
+                    "revalidate_replacement_run",
+                    side_effect=self._revalidate_run,
                 )
             )
             signer = stack.enter_context(
@@ -900,6 +975,7 @@ def test_the_review_reads_the_predecessor_and_is_bound(tmp_path, monkeypatch, to
 
     assert len(run.reviews) == 1 and len(reports) == 1
     seen = run.reviews[0]
+    assert ancestor_text_of(CITATION) in seen["surrounding_context"].text
     new_primary = run.blob(run.head, PRIMARY)
     new_companion = run.blob(run.head, COMPANION)
     old_primary = run.blob(run.base, PRIMARY)
@@ -963,7 +1039,14 @@ def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
     real_review = run._review
 
     def stale(
-        relative_path, rulespec, companion, *, source_text, cwd, advisory_context
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
     ):
         return real_review(
             relative_path,
@@ -974,6 +1057,7 @@ def test_a_review_of_other_bytes_does_not_admit(tmp_path, monkeypatch, tools):
             source_text=source_text,
             cwd=cwd,
             advisory_context=advisory_context,
+            surrounding_context=surrounding_context,
         )
 
     run._review = stale
@@ -1650,7 +1734,20 @@ def _bound_review(run, tmp_path, *, generator=None, rule=None, behavior=None) ->
     run.args.require_review = False
     run.args.require_review_record = read_file
     run.review_binding = binding
-    return {"record": record, "binding": binding, "inputs": inputs}
+    if binding is not None:
+        # What the enrolled publisher's status names for this record and
+        # binding (``publish_candidate_review.py --replacement-binding``).
+        run.review_status = {
+            **run.review_status,
+            "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX
+            + review_status.replacement_review_digest(record, binding),
+        }
+    return {
+        "record": record,
+        "binding": binding,
+        "inputs": inputs,
+        "document": document,
+    }
 
 
 def test_a_locally_made_bound_review_admits_without_a_model_call(
@@ -1681,6 +1778,8 @@ def test_a_locally_made_bound_review_admits_without_a_model_call(
         "other-base",
         "other-predecessor",
         "other-review-record",
+        "status-of-another-digest",
+        "no-status",
     ],
 )
 def test_a_bound_review_that_does_not_match_refuses(
@@ -1719,6 +1818,13 @@ def test_a_bound_review_that_does_not_match_refuses(
             **run.review_binding,
             "generalist_review_sha256": "0" * 64,
         }
+    if defect == "status-of-another-digest":
+        run.review_status = {
+            **run.review_status,
+            "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX + "9" * 64,
+        }
+    if defect == "no-status":
+        run.review_status = None
     if defect == "no-record":
         from axiom_encode import candidate_review_record as crr
 
@@ -1749,6 +1855,100 @@ def test_a_record_of_other_bytes_refuses(tmp_path, monkeypatch, tools):
     run.review_binding = {"schema": replacement_review.BINDING_SCHEMA}
     with pytest.raises(RuntimeError, match="Nothing was signed"):
         run.run(monkeypatch)
+    run.assert_untouched()
+
+
+def _bound_review_call(run, made, status):
+    """The writer's check of a locally made review, called directly (no engine)."""
+    primary, companion = Path(PRIMARY), Path(COMPANION)
+    return cli._reviewed_replacement_bound_review(
+        document=json.loads(json.dumps(made["document"])),
+        binding=made["binding"],
+        citation=CITATION,
+        primary=primary,
+        companion=companion,
+        base=run.base,
+        reviewed_ref=run.head,
+        old={
+            primary: made["inputs"]["old_rulespec"],
+            companion: made["inputs"]["old_companion"],
+        },
+        new={
+            primary: run.blob(run.head, PRIMARY),
+            companion: run.blob(run.head, COMPANION),
+        },
+        report=made["inputs"]["report"],
+        behavior_record=run.behavior_change_record,
+        generator=run.generator,
+        review_status=status,
+    )
+
+
+def test_the_bound_review_admits_the_status_of_this_record_and_binding(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    made = _bound_review(run, tmp_path)
+    assert _bound_review_call(run, made, run.review_status) == made["binding"]
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "none",
+        "malformed",
+        "another-binding",
+        "another-record",
+        "new-module-digest",
+        "another-prefix",
+    ],
+)
+def test_the_bound_review_refuses_a_status_of_anything_else(tmp_path, defect):
+    """The record and the binding verify; only the trusted status is wrong."""
+    run = Writer(tmp_path, "no-owner")
+    made = _bound_review(run, tmp_path)
+    record, binding = made["record"], made["binding"]
+    digest = review_status.replacement_review_digest
+    prefix = review_status.REPLACEMENT_DESCRIPTION_PREFIX
+    status: object = dict(run.review_status)
+    if defect == "none":
+        status = None
+    elif defect == "malformed":
+        status = {"description": run.review_status["description"]}
+    elif defect == "another-binding":
+        status["description"] = prefix + digest(
+            record, {**binding, "context_sha256": "0" * 64}
+        )
+    elif defect == "another-record":
+        status["description"] = prefix + digest({**record, "score": 1}, binding)
+    elif defect == "new-module-digest":
+        # The status a new-module review of the same record would carry.
+        from axiom_encode import auto_promotion_gate as gate
+
+        status["description"] = gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(
+            [record]
+        )
+    elif defect == "another-prefix":
+        status["description"] = gate_prefix = "records-sha256:" + digest(
+            record, binding
+        )
+        assert gate_prefix != run.review_status["description"]
+    with pytest.raises(RuntimeError, match="Nothing was signed"):
+        _bound_review_call(run, made, status)
+
+
+def test_a_provisioned_binding_refuses_a_review_made_in_the_writer(
+    tmp_path, monkeypatch
+):
+    """A run whose admission carries a binding has a trusted status that names
+    that review's digest; a new review in the writer (--require-review) is not
+    the one the status names, so it signs nothing."""
+    run = Writer(tmp_path, "no-owner")
+    made = _bound_review(run, tmp_path)
+    run.args.require_review = True
+    run.args.require_review_record = None
+    assert run.review_binding == made["binding"]
+    with pytest.raises(ValueError, match="verify it with --require-review-record"):
+        run.run(monkeypatch)
+    assert run.reviews == [] and run.verifications == 0
     run.assert_untouched()
 
 
@@ -1820,6 +2020,28 @@ def test_the_local_step_refuses_an_admission_file_with_other_members(tmp_path):
         )
 
 
+def test_the_local_step_refuses_a_placeholder_generator_evidence(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    admission_file = tmp_path / "replacement-admission.json"
+    admission_file.write_text(
+        json.dumps(
+            {
+                "generator": {"identity": "codex:gpt-5", "evidence_sha256": "0" * 64},
+                "behavior_change_record": run.behavior_change_record,
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="placeholder digest"):
+        cli._review_record_replacement_inputs(
+            run.repo,
+            run.base,
+            Path(PRIMARY),
+            run.blob(run.head, PRIMARY),
+            run.blob(run.head, COMPANION),
+            admission_file,
+        )
+
+
 def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tools):
     # End to end: `review-record create --replacement-base` (reviewer scripted)
     # writes the record and the binding; the hosted writer admits exactly them.
@@ -1855,8 +2077,18 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
     contexts: list[str] = []
     real_review = cli._review_staged_rulespec_pair
 
-    def spy(relative_path, rulespec, companion, *, source_text, cwd, advisory_context):
+    def spy(
+        relative_path,
+        rulespec,
+        companion,
+        *,
+        source_text,
+        cwd,
+        advisory_context,
+        surrounding_context,
+    ):
         contexts.append(advisory_context)
+        assert ancestor_text_of(CITATION) in surrounding_context.text
         return real_review(
             relative_path,
             rulespec,
@@ -1864,9 +2096,11 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
             source_text=source_text,
             cwd=cwd,
             advisory_context=advisory_context,
+            surrounding_context=surrounding_context,
         )
 
     with contextlib.ExitStack() as stack:
+        stack.enter_context(stub_surrounding_context())
         stack.enter_context(
             patch(
                 "axiom_encode.cli.load_rulespec_local_corpus_release",
@@ -1876,7 +2110,10 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
         stack.enter_context(
             patch(
                 "axiom_encode.cli.resolve_corpus_source_unit",
-                return_value=SimpleNamespace(body="source\n"),
+                return_value=SimpleNamespace(
+                    body="source\n",
+                    source_attestation={"requested_corpus_citation_path": CITATION},
+                ),
             )
         )
         stack.enter_context(
@@ -1909,6 +2146,12 @@ def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tool
     run.args.require_review = False
     run.args.require_review_record = read_file
     run.review_binding = binding
+    # What the enrolled publisher's status names for this record and binding.
+    run.review_status = {
+        **run.review_status,
+        "description": review_status.REPLACEMENT_DESCRIPTION_PREFIX
+        + review_status.replacement_review_digest(record, binding),
+    }
     run.run(monkeypatch)
     payload = json.loads((run.repo / CANONICAL).read_text())
     assert payload[cli.REPLACEMENT_REVIEW_FIELD] == binding
@@ -1938,3 +2181,90 @@ def test_a_review_binding_without_a_receipt_is_refused(tmp_path, monkeypatch):
     payload[cli.REPLACEMENT_REVIEW_FIELD] = {}
     issues = cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
     assert any(f"unsupported {cli.REPLACEMENT_REVIEW_FIELD}" in i for i in issues)
+
+
+def test_the_run_authorization_is_rechecked_once_before_signing(
+    tmp_path, monkeypatch, tools
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.run(monkeypatch)
+    assert run.signed == 1
+    assert run.events == ["revalidate", "sign"]
+    # The attested run admission, as the provisioner wrote it.
+    attested = json.loads((tmp_path / "runtime-attestation.json").read_text())
+    assert run.revalidated == [attested["reviewed_replacement_run"]]
+
+
+def test_an_authorization_revoked_before_signing_refuses(tmp_path, monkeypatch, tools):
+    # The preflight admitted the run; between it and the signature an
+    # approval was dismissed (or main moved, or the run was cancelled).
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.revoked = AdmissionError("protected run changed after provisioning")
+    with pytest.raises(ValueError, match="run authorization is no longer current"):
+        run.run(monkeypatch)
+    assert run.events == ["revalidate"]
+    run.assert_untouched()
+
+
+def test_a_failed_authorization_read_signs_nothing(tmp_path, monkeypatch, tools):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    run.revoked = OSError("GitHub unreachable")
+    with pytest.raises(OSError, match="GitHub unreachable"):
+        run.run(monkeypatch)
+    assert run.events == ["revalidate"]
+    run.assert_untouched()
+
+
+@pytest.mark.parametrize("defect", ["missing", "other-record", "other-selector"])
+def test_a_missing_or_foreign_run_admission_refuses(
+    tmp_path, monkeypatch, tools, defect
+):
+    run = Writer(tmp_path, "no-owner")
+    run.tools = tools
+    if defect == "missing":
+        run.omit_run_admission = True
+    else:
+        run.run_admission = {
+            "workflow_commit": "e" * 40,
+            "selector": {"run_id": "12345"}
+            if defect == "other-selector"
+            else {
+                "country": "us",
+                "pr": 42,
+                "head": run.head,
+                "citation": CITATION,
+                "rulespec_path": PRIMARY,
+                "branch": "codex/candidate",
+                "run_id": "12345",
+            },
+            "record": {**run.record, "pr": 43}
+            if defect == "other-record"
+            else run.record,
+        }
+    with pytest.raises(ValueError, match="no reviewed replacement run admission"):
+        run.run(monkeypatch)
+    assert run.events == []
+    run.assert_untouched()
+
+
+def test_inventory_and_admission_name_the_same_pre_monorepo_owner(tmp_path):
+    """Gap D1: the inventory tool called the historical-root manifest the
+    predecessor while the admission left it as ``unrelated``. With this one
+    owner both now name it, and the admission supersedes it. (The inventory
+    still needs exactly one manifest at an owner position.)"""
+    from axiom_encode import reviewed_replacement
+
+    run = Writer(tmp_path, "pre-monorepo-v1")
+    (entry,) = reviewed_replacement.inventory(run.repo, run.base, run.head)[
+        "replacements"
+    ]
+    (owner,) = run.record["predecessor"]["owners"]
+    assert entry["predecessor_manifest"] == {
+        "path": owner["path"],
+        "sha256": owner["sha256"],
+    }
+    assert owner["path"] == HISTORICAL and owner["coverage"] == "exact"
+    assert run.record["predecessor"]["ignored_at_position"] == []

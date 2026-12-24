@@ -151,7 +151,10 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
 )
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
 from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
@@ -58762,7 +58765,10 @@ def _constant_rule_environment(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             formula = version["formula"]
             with contextlib.suppress(SyntaxError, ValueError):
-                value = ast.literal_eval(str(formula))
+                # `1 / 2` is the value 0.5 from its own start date, as `0.5` is.
+                value = proper_fraction_value(rule, formula)
+                if value is None:
+                    value = ast.literal_eval(str(formula))
                 if isinstance(value, (str, int, float, bool)) and not isinstance(
                     value,
                     complex,
