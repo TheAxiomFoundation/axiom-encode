@@ -12,9 +12,9 @@ Read each case alone. Read the unit text word by word against the module, then t
 - `FAULT`: at least one output gives a wrong result for a person or a month that you can name.
 - `UNSURE`: the packet does not let you decide.
 
-Look for: a missing or extra condition, exception or limit; a necessary condition used as a sufficient one; "and" against "or"; a wrong comparison (more than, at least); a wrong value, period or rounding; a wrong result for persons outside the rule; an output whose name says more than its formula; a deferred part that changes the result of an output that is present.
+Look for: a missing or extra condition, exception or limit; a necessary condition used as a sufficient one; "and" against "or"; a wrong comparison (more than, at least); a wrong value, period or rounding; a missing end date or a missing later version; a wrong result for persons outside the rule; an output whose name says more than its formula; a deferred part that changes the result of an output that is present.
 
-Not a fault: style; a part of another paragraph that the module openly leaves to that paragraph and that no present output needs; a missing output that no text asks for. A start date is never a `FAULT`. It has its own field.
+Not a fault: style; a part of another paragraph that the module openly leaves to that paragraph and that no present output needs; a missing output that no text asks for. A wrong start date is never a `FAULT`. It has its own field. But a value or a condition that the text changes from a later date on, and that the module leaves out, is a `FAULT`.
 
 For a `FAULT` give the test case: the inputs, the result by the text, the result by the module, and the words of the text that prove it (at most 15 words). Without all of these it is `UNSURE`. If a module has several faults, take the one that is easiest to prove, and name the others in `reason`.
 
@@ -36,7 +36,7 @@ For each start date in the module, find the words of the unit text, its heading 
 - `quoted`: such words of the text or the heading.
 - `row-field`: a date field of the row that states an effective date: `effective_date_printed`, `source_document_effective_date`, `latest_register_effective_date`, `regulation_effective_date`, `rule_effective_date`, `manual_effective_date`, `effective_date`, `effective_start`. Name the field in `start_words`.
 - `snapshot`: neither the text nor the row states a date for the rule, and the start is the day on which the text was captured (`source_as_of`) or the first day of the month after it. It claims only that the text was in force after the capture.
-- `edition-line`: a page edition, a revision, a release, a print line, a transmittal number line, or a revision, edition or current-through field of the row.
+- `edition-line`: a page edition, a revision, a release, a print line, a transmittal number line, or a revision, edition or current-through field of the row. The field `expression_date` belongs here too: it is the date of this copy of the text.
 - `person-or-deadline-date`: a date that describes persons, a deadline, or an example.
 - `none`: nothing of these.
 

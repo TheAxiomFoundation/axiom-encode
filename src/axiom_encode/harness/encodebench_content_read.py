@@ -194,6 +194,9 @@ def parse_verdicts(text: str, cases: int) -> list[dict[str, Any]]:
             verdict = {**verdict, "fault_class": None}
         elif verdict["fault_class"] is None:
             verdict = {**verdict, "fault_class": "other"}
+        words = verdict["start_words"]
+        if words is not None and not isinstance(words, list):
+            verdict = {**verdict, "start_words": [str(words)]}
         verdicts.append(verdict)
     if len(verdicts) != cases:
         raise ContentReadError(f"{len(verdicts)} verdicts for {cases} cases")
@@ -302,7 +305,7 @@ def _run_reader(
         # The command can use a small model beside the reader, never for the answer.
         models = answer.get("modelUsage") or {}
         wrote = max(models, key=lambda m: models[m].get("outputTokens", 0), default="")
-        if not wrote.startswith(model):
+        if not re.fullmatch(re.escape(model) + r"(-\d{8})?(\[\w+\])?", wrote):
             raise ContentReadError(f"{wrote or 'no model'} answered, not {model}")
         verdicts = parse_verdicts(str(answer.get("result")), cases)
     except (
@@ -360,6 +363,11 @@ class CaseState:
     @property
     def start_wrong(self) -> bool:
         return sum(v["start"] == "wrong" for v in self.votes.values()) >= 2
+
+    @property
+    def start_not_shown(self) -> bool:
+        """Two readers do not find that the text starts the rule on its date."""
+        return sum(v["start"] != "right" for v in self.votes.values()) >= 2
 
 
 @dataclass
@@ -571,7 +579,9 @@ def to_do(state: ReadState) -> list[dict[str, Any]]:
         line: dict[str, Any] = {"case": case.case_id, "waits_for": case.waits_for}
         if case.waits_for.startswith("decision"):
             line["faults"] = {
-                reader: {k: case.votes[reader][k] for k in ("output", "error")}
+                reader: {
+                    k: case.votes[reader][k] for k in ("output", "error", "reason")
+                }
                 for reader in case.waits_for.split()[1:]
             }
             if case.entry["stream"] == "control":
@@ -611,6 +621,13 @@ def _count(cases: Sequence[CaseState]) -> dict[str, Any]:
         "unsettled": sum(c.result == UNSETTLED for c in cases),
         "close": sum(c.close for c in cases),
         "start_wrong": sum(c.start_wrong for c in cases),
+        "start_not_shown": sum(c.start_not_shown for c in cases),
+        # Votes for a right start on a basis that shows no start.
+        "start_contradicts": sum(
+            v["start"] == "right" and v["start_basis"] in START_BASES[3:]
+            for c in cases
+            for v in c.votes.values()
+        ),
         # Two readers can name two classes for one error: both stand, joined.
         "fault_classes": dict(
             sorted(
@@ -742,6 +759,7 @@ def case_results(state: ReadState) -> list[dict[str, Any]]:
             "engine": c.engine,
             "close": c.close,
             "start_wrong": c.start_wrong,
+            "start_not_shown": c.start_not_shown,
             "votes": c.votes,
         }
         for c in state.cases.values()
@@ -854,13 +872,13 @@ def report(rows: Sequence[Mapping[str, Any]], reads: int = 4) -> str:
             return (
                 f"| {name} | {passed} | {fault} | {total['fault']} of {total['read']} "
                 f"| {total['fault_run']} | {total['close']} | {total['unsettled']} "
-                f"| {total['start_wrong']} |"
+                f"| {total['start_wrong']} | {total['start_not_shown']} |"
             )
 
         out += [
             "| Program and source | Pass rate of the queue | Fault rate behind a yes "
-            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong |",
-            "|---|---|---|---:|---:|---:|---:|---:|",
+            "| Faults of cases read | Shown in the engine | Close | Unsettled | Start wrong | Start not shown |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|",
             table_row("**All**", everything),
             *(
                 table_row(name.replace("|", ", "), items)

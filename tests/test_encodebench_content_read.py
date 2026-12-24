@@ -335,6 +335,27 @@ def test_the_units_that_the_module_names_come_before_its_neighbours(tmp_path, re
     assert "[us-xx/statute/1-6]" not in near and "[cut here: 8 more units]" in near
 
 
+def test_the_next_block_of_the_same_page_is_near(tmp_path):
+    from tests.test_evals import _write_test_corpus_release
+
+    # The file holds block 1 of every page, then block 2 of every page.
+    rows = [
+        {
+            "citation_path": f"us-xx/manual/m/{page}/block-{block}",
+            "body": f"Page {page}, block {block}.",
+            "source_as_of": "2026-07-17",
+            "expression_date": "2026-07-17",
+        }
+        for block in range(1, 6)
+        for page in range(1, 10)
+    ]
+    release = _write_test_corpus_release(tmp_path / "blocks", rows)
+    case = _case(tmp_path, "us-xx/manual/m/5/block-3")
+    text, _ = packets.render_case(case, packets.CorpusView(release))
+    near = text.split("--- UNITS NEAR IT")[1]
+    assert all(f"[us-xx/manual/m/5/block-{n}]" in near for n in (1, 2, 4, 5))
+
+
 def test_named_units_stay_when_only_a_few_fit(tmp_path, release, monkeypatch):
     monkeypatch.setattr(packets, "CASE_LIMITS", ((None, None, 1, 900, 900, None),))
     case = _case(tmp_path, "us-xx/statute/1-5", "# us-xx/statute/1-44\n")
@@ -485,6 +506,8 @@ def test_a_fault_without_proof_is_unsure():
     assert verdict["fault_class"] is None
     (verdict,) = parse_verdicts(json.dumps(_verdict(1, "FAULT", fault_class=None)), 1)
     assert (verdict["verdict"], verdict["fault_class"]) == ("FAULT", "other")
+    (verdict,) = parse_verdicts(json.dumps(_verdict(1, start_words="effective")), 1)
+    assert verdict["start_words"] == ["effective"]
 
 
 READER = """
@@ -498,6 +521,8 @@ assert "SECRET" not in os.environ and "CLAUDE_CODE_MAX_OUTPUT_TOKENS" in os.envi
 if mode == "writes":
     open("notes.txt", "w").close()
 used = {sys.argv[-1] + "[1m]": {"outputTokens": 9}, "small": {"outputTokens": 1}}
+if mode == "version":
+    used = {sys.argv[-1] + "-6": {"outputTokens": 9}}
 if mode == "other":
     used["small"]["outputTokens"] = 90
 line = {"case": 0, "verdict": "RIGHT", "close": False, "start": "right",
@@ -521,7 +546,8 @@ def test_a_reader_runs_once_in_an_empty_folder(build, monkeypatch):
     command = (sys.executable, "-c", READER)
     monkeypatch.setattr(reads, "_ENVIRONMENT", (*reads._ENVIRONMENT, "MODE"))
     monkeypatch.setenv("SECRET", "of the session")
-    refused = ("turns", "one turn"), ("writes", "notes.txt"), ("other", "small")
+    refused = [("turns", "one turn"), ("writes", "notes.txt")]
+    refused += [("other", "small answered"), ("version", "claude-x-6 answered")]
     for number, (mode, why) in enumerate(refused, 1):
         monkeypatch.setenv("MODE", mode)
         counts = run_readers(folder, model="claude-x", only=["p01-A"], command=command)
@@ -700,7 +726,6 @@ def test_a_whole_read(build, tmp_path):
     one, two, three, four, five = (ids[f"us-xx/statute/1-{n}"] for n in range(1, 6))
     controls = sorted(i for i in key["cases"] if i.startswith("k"))
     votes = {
-        (one, "A"): F,
         (one, "B"): F,
         (two, "A"): F,
         (two, "B"): {"close": True},
@@ -711,6 +736,8 @@ def test_a_whole_read(build, tmp_path):
         (four, "A"): {"start": "wrong", "close": True},
         (four, "B"): {"start": "wrong", "program": "ssi"},
         (five, "A"): {"start": "wrong"},
+        (five, "B"): {"start": "unsure", "start_basis": "edition-line"},
+        (one, "A"): {"verdict": F, "start_basis": "none"},
         (controls[0], "A"): F,
         (controls[0], "B"): F,
         (controls[1], "A"): F,
@@ -727,6 +754,7 @@ def test_a_whole_read(build, tmp_path):
     _add(folder, "decisions.jsonl", _same(controls[1], "A"))
     lines = {line["case"]: line for line in to_do(read_state(folder))}
     assert lines[one]["faults"]["A"]["error"] == "some error"
+    assert "reason" in lines[one]["faults"]["A"]
     _add(folder, "decisions.jsonl", _same(one, "AB"), _same(three, "AB"))
     _add(folder, "engine.jsonl", _engine(one, 1, "shown"))
     _add(folder, "engine.jsonl", _engine(three, 1, "not_shown"))
@@ -748,6 +776,8 @@ def test_a_whole_read(build, tmp_path):
         # Case 2 is a fault; the close vote stood on the losing side.
         "close": 1,
         "start_wrong": 1,
+        "start_not_shown": 2,
+        "start_contradicts": 1,
     }
     assert {k: block[k] for k in wanted} == wanted
     assert block["weighted_rate"]["rate"] == 0.5
@@ -756,11 +786,11 @@ def test_a_whole_read(build, tmp_path):
         "missing_condition/outside_rule": 1,
     }
     # Verdicts: 4 of 5 the same; A has 3 faults, B has 2: chance 12 of 25.
-    # Starts: 4 of 5 the same; A has 2 wrong, B has 1: chance 14 of 25.
+    # Starts: 4 of 5 the same; A has 2 wrong, B 1 wrong and 1 unsure: 11 of 25.
     assert block["agreement"] == {
         "cases": 5,
         "verdict": {"same": 0.8, "kappa": 0.6154},
-        "start": {"same": 0.8, "kappa": 0.5455},
+        "start": {"same": 0.8, "kappa": 0.6429},
     }
     assert row["controls"] == {
         "attention": {"shown": 2, "found": 1},

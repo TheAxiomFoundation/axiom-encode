@@ -175,6 +175,8 @@ the `reference_run_id`. The block of each stream holds:
 | `unsettled` | not in the rate, always shown |
 | `close` | right or fault, and a reader whose vote decided calls it a close reading; it changes no verdict and no rate |
 | `start_wrong` | two votes for a wrong start date |
+| `start_not_shown` | two votes that the packet does not show the start: wrong or unsure |
+| `start_contradicts` | votes for a right start on a basis that shows none |
 | `fault_classes` | the class of each fault that its readers name, such as a missing condition or an output name that is too wide; two names for one error stand joined |
 | `agreement` | how often readers A and B gave the same first answer, with Cohen's kappa, for the verdict and for the start |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
@@ -193,7 +195,8 @@ persons outside the rule; an output whose name says more than its formula.
 
 1. **Packet.** For each case: a case number, the unit text, the rows below it
    that belong to it, the candidate module, and the neighbour text (parents,
-   three rows before and after, rows that the module names). At most 20 cases,
+   the three units before and after it of the same parent, the three rows before
+   and after it in the file, rows that the module names). At most 20 cases,
    in random order.
 2. **Not in the packet:** the reviewer's verdict or score, the validator's
    findings, the run, the encoder version, module digests and other reads. The

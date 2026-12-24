@@ -370,18 +370,33 @@ class CorpusView:
         ]
 
     def around(self, citation: str) -> list[ActiveCorpusBodyRow]:
-        """Three rows before and three after in the same file."""
+        """Units near it: three before and three after, in the same file.
+
+        First of the units of the same parent, then of all rows. Some files hold
+        the first block of every page, then the second one of every page, so the
+        rows beside a block can be blocks of other pages.
+        """
         rows = self._bucket(citation)
         index = self._place[citation][1]
         file = rows[index].row.provision_file
-        before = rows[max(0, index - 3) : index]
-        after = (
+        parent = citation.rpartition("/")[0]
+
+        def is_sibling(row: ActiveCorpusBodyRow) -> bool:
+            return row.row.citation_path.rpartition("/")[0] == parent
+
+        before = [r for r in rows[:index] if r.row.provision_file == file]
+        after = [
             r
             for r in rows[index + 1 :]
-            if not r.row.citation_path.startswith(citation + "/")
-        )
-        near = [*before, *(r for _, r in zip(range(3), after))]
-        return [r for r in near if r.row.provision_file == file]
+            if r.row.provision_file == file
+            and not r.row.citation_path.startswith(citation + "/")
+        ]
+        return [
+            *list(filter(is_sibling, before))[-3:],
+            *list(filter(is_sibling, after))[:3],
+            *before[-3:],
+            *after[:3],
+        ]
 
 
 def _clip(text: str, limit: int | None) -> str:
