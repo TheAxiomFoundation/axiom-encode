@@ -159,10 +159,11 @@ one read the splits and 7 cases with two fault votes.
   value above.
 
 **Second read of 47 of the 240 (same day): 36% (95% interval 29% to 43%), 68 of
-186.** The packets of the first read took the neighbours of a unit in file order.
-In some files these are blocks of other pages. So 47 of the 240 modules were read
+186; corrected below to 35%.** The packets of the first read took the neighbours of a
+unit in file order. In some files these are blocks of other pages. So 47 of the 240 modules were read
 without the text beside them. They were read again, with 5 stored candidates, on
-corrected packets, by two new readers under protocol 1 (a third one for splits).
+corrected packets, by two new readers under protocol 1 (a third one for splits
+and for two different errors).
 Ten modules of the 240 whose first packet was right were read with them, to see what
 the new brief and readers change alone. They are a seeded draw; two of them were drawn
 again before the read, because the tool cannot open `us-ca/regulation`.
@@ -187,6 +188,10 @@ again before the read, because the tool cannot open `us-ca/regulation`.
 - The modules with right neighbours were not read again, except for the base. So
   36% mixes two setups. A read of the whole sample under protocol 1 would give
   one number.
+- **Correction, later the same day: 35% (28% to 43%), 67 of 186.** Two third readers of
+  the first read were not new: they were resumed. New readers read their 13 cases again,
+  12 kept their result, and one fault became right. The tables above show the state
+  before this. With it the first read has 59 faults, 31% (24% to 38%).
 
 ## Blind content read
 
