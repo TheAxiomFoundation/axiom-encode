@@ -1,0 +1,241 @@
+"""An amount that stands after a citation is asked for, not read as its next number.
+
+The sentences of #2945 and #2386 are quoted from the issues. The others are
+made up. Every sentence is read by both gates of the number check.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+
+import pytest
+
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness import validator_pipeline as vp
+from tests.scaling import assert_linear_growth, lowest_work
+from tests.test_numeric_recall_closed_forms import _demanded, _module, _parameter
+
+MANUAL = "us-zz/manual/agency/snap/570-reporting-changes/block-1"
+REGULATION = "us/regulation/7/273/9"
+GERMAN = "de/statute/estg/66"
+
+
+def _naming(*amounts: float) -> str:
+    """A module with one named scalar for each amount."""
+
+    return _module(*({**_parameter(str(a)), "name": f"amount_{a}"} for a in amounts))
+
+
+# Before, neither gate asked for any of these numbers.
+FROM_THE_ISSUES = [
+    # #2945
+    ("Under chapter 51 and 100 hours of work are needed.", [100]),
+    ("Under 7 U.S.C. chapter 51 and 100 hours of work are needed.", [100]),
+    ("Pursuant to 5 U.S.C. chapter 85, 5 dollars are paid.", [5]),
+    # #2386
+    ("Under § 273.2, 30 days after the application date the agency acts.", [30]),
+    (
+        "Under 7 CFR § 273.2, 30 days after the application date the agency acts.",
+        [30],
+    ),
+    ("See 7 CFR § 273.9, 7 persons.", [7]),
+    ("See 7 CFR § 273.9-7 days.", [7]),
+]
+
+
+@pytest.mark.parametrize("citation", [MANUAL, REGULATION])
+@pytest.mark.parametrize(("source", "amounts"), FROM_THE_ISSUES)
+def test_the_amounts_of_the_issues_are_asked_for(source, amounts, citation):
+    assert _demanded(source, citation) == set(amounts)
+    # A module that names the amount is complete, and the source grounds it.
+    assert _demanded(source, citation, _naming(*amounts)) == set()
+    assert set(amounts) <= vp.extract_numbers_from_text(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # #2945: two chapters and no amount.
+        "See chapters 51 and 100 for this.",
+        # #2386: these two sevens are no citation's fault. A number after `#`
+        # and a number that opens a list item read the same without one.
+        "7 CFR § 273.9 #7",
+        "The size is #7",
+        "7 CFR § 273.9\n7. Persons",
+        "Income\n7. Persons",
+    ],
+)
+def test_the_other_numbers_of_the_issues_are_not_asked_for(source):
+    assert _demanded(source, MANUAL) == set()
+
+
+@pytest.mark.parametrize(
+    ("source", "amounts"),
+    [
+        # Every form of the citation.
+        ("Under 7 CFR 273.2, 30 days after the notice.", [30]),
+        ("Under 42 U.S.C. 1396a and 1396b, 30 days after the notice.", [30]),
+        ("Under part 273, 30 days after the notice.", [30]),
+        ("Under subsection 12 and 100 dollars are paid.", [100]),
+        ("Under Schedule 2 and 5 or more members.", [5]),
+        ("Under § 433.116, 75 percent FFP is available.", [0.75]),
+        ("Under section 273.2, 30 calendar days after the notice.", [30]),
+        ("Under section 5-10 days are allowed.", [10]),
+        ("Under 7 CFR § 273.2 30 days after the notice.", [30]),
+        ("7 CFR § 273.10\n24 months applies.", [24]),
+        # Every form of the amount.
+        ("Under chapter 51 and 1,000 dollars are paid.", [1000]),
+        ("Under chapter 51 and 2.5 hours are needed.", [2.5]),
+        ("Under chapter 51 and 100-hour weeks.", [100]),
+        ("Under chapter 51 and up to 100 hours of work.", [100]),
+        ("Under chapter 51 and five dollars are paid.", [5]),
+        ("Under chapter 51, ten (10) days after the notice.", [10]),
+        ("Under chapter 51 and 3 dependents are allowed.", [3]),
+        ("Under chapter 51, 30\ndays after the notice.", [30]),
+        # A shared unit.
+        ("Under chapter 51 and 100 to 120 hours of work are needed.", [100, 120]),
+        ("Under chapter 51, 30, 60, and 90 days are allowed.", [30, 60, 90]),
+        ("Under chapter 51 and 30, 60, and 90 days are allowed.", [30, 60, 90]),
+        # The numbers that a plural needs belong to the citation.
+        ("Under chapters 51 and 52, 100 hours of work are needed.", [100]),
+        ("Under sections 3 and 4, 30 or 60 days after the notice.", [30, 60]),
+        ("Under sections 1 to 6 and 20% of earnings.", [0.2]),
+        ("Under sections 1, 2 and 5 and 20% of earnings.", [0.2]),
+        ("Under sections 651, 661, and 60 percent of income.", [0.6]),
+    ],
+)
+def test_an_amount_after_a_citation_is_asked_for(source, amounts):
+    assert _demanded(source, REGULATION) == set(amounts)
+    assert _demanded(source, REGULATION, _naming(*amounts)) == set()
+
+
+@pytest.mark.parametrize(
+    ("source", "amounts"),
+    [
+        ("Nach § 66 und 20 Prozent des Einkommens.", [20]),
+        ("Nach § 10, 30 Tage nach dem Antrag.", [30]),
+        ("Nach §§ 8, 9 und 100 € im Monat.", [100]),
+        ("Nach Absatz 2 und 50 Euro im Monat.", [50]),
+        ("Nach §§ 8, 9 und 10 gilt dies.", []),
+        ("Nach §§ 10 bis 12 umgerechnet auf den Monat.", []),
+        ("§§ 5, 13 und 14 Kinder erhalten.", []),
+    ],
+)
+def test_german_citations_end_at_an_amount(source, amounts):
+    assert _demanded(source, GERMAN) == set(amounts)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Under parts 271, 272, and 273 of title 7.",
+        "Under chapters 51, 52 and 53 the hours count.",
+        "See 42 U.S.C. 1396a, 1396b and 1397 for this.",
+        "Under 26 CFR 1.32-2 and 1.32-3 the credit is allowed.",
+        # People as the subject of the sentence, a heading after the citation,
+        # and a unit word later in the sentence.
+        "Under parts 271 and 273 households must report.",
+        "See 7 CFR 273.1, 273.4 Persons who reside in the State.",
+        "See 7 CFR §§ 273.1, 273.4\nDays of absence.",
+        "Under schedules 3 and 4 the days are counted.",
+    ],
+)
+def test_a_citation_list_keeps_its_own_numbers(source):
+    assert _demanded(source, REGULATION) == set()
+
+
+# The patterns as they were, verbatim.
+_SECTION = r"\d+[A-Za-z]*(?:[.-]\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*"
+_SEQUENCE = (
+    rf"{vp._SOURCE_REFERENCE_TARGET_PATTERN}"
+    r"(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
+    rf"{vp._SOURCE_REFERENCE_TARGET_PATTERN})*"
+)
+REPLACED = [
+    (
+        sc._GERMAN_LEGAL_CITATION,
+        r"§{1,2}\s*\d+(?:\.\d+)*[a-z]?"
+        r"(?:\s*,\s*\d+(?:\.\d+)*[a-z]?)*"
+        r"(?:\s*(?:und|bis|[-–—])\s*\d+(?:\.\d+)*[a-z]?)*",
+    ),
+    (
+        sc._ENGLISH_LEGAL_CITATION,
+        r"\b(?:articles?|sections?|secs?\.?|regulations?|paragraphs?)\s+"
+        rf"{sc._ENGLISH_LEGAL_CITATION_NUMBER}"
+        r"(?:\s*(?:through|to|[-–—]|and|,)\s*"
+        rf"{sc._ENGLISH_LEGAL_CITATION_NUMBER})*",
+    ),
+    (
+        vp._STRUCTURAL_SOURCE_CODE_CITATION_PATTERN,
+        r"\b\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|"
+        r"C\.?\s*C\.?\s*R\.?|CCR)\s+"
+        rf"(?:(?:s(?:ec(?:tion)?)?\.?|§{{1,2}})\s*)?{_SECTION}"
+        rf"(?:\s*(?:,|and|or)\s*{_SECTION})*"
+        r"""(?=$|[\s,.;:)\]}\'"”’–—])""",
+    ),
+    (
+        vp._SOURCE_REFERENCE_PATTERNS[0],
+        r"\b(?:section|sections|paragraph|paragraphs|regulation|regulations|part|"
+        r"parts|chapter|chapters|schedule|schedules|article|articles|subparagraph|"
+        r"subparagraphs|sub-paragraph|sub-paragraphs|subsection|subsections)\s+"
+        rf"{_SEQUENCE}(?:\s+to\s+{_SEQUENCE})?",
+    ),
+]
+
+
+def _covered(pattern: re.Pattern[str], text: str) -> set[int]:
+    return {
+        index
+        for match in pattern.finditer(text)
+        for index in range(*match.span())
+        if text[index].isdigit()
+    }
+
+
+@pytest.mark.parametrize(
+    ("pattern", "replaced"), REPLACED, ids=["german", "english", "code", "reference"]
+)
+def test_only_an_amount_leaves_a_citation(pattern, replaced):
+    """Without a unit every number reads as before; before a unit it is free."""
+
+    before = re.compile(replaced, re.IGNORECASE)
+    rng = random.Random(2945)
+    names = ["§", "§§", "section", "Sections", "chapter", "parts", "7 CFR", "7 USC §"]
+    numbers = ["5", "12", "273.9", "1.32-2", "45a", "3(b)", "1,000", "(c)"]
+    joins = [", ", " and ", " or ", ", and ", " to ", "-", " und ", " bis ", ",\n"]
+    ends = ["", ".", " of this title", " apply", " shall", "; and"]
+    freed = 0
+    for _ in range(4000):
+        text = f"{rng.choice(names)} {rng.choice(numbers)}"
+        for _further in range(rng.randint(0, 3)):
+            text += rng.choice(joins) + rng.choice(numbers)
+        plain = text + rng.choice(joins) + rng.choice(numbers) + rng.choice(ends)
+        assert _covered(pattern, plain) == _covered(before, plain), plain
+        start = len(text) + len(joined := rng.choice(joins))
+        number = rng.choice(["5", "12", "2.5", "1,000"])
+        unit = rng.choice([" days", " percent", "%", " Euro", "-hour", "\nweeks"])
+        amount = text + joined + number + unit + " are paid"
+        place = set(range(start, start + len(number)))
+        assert not _covered(pattern, amount) & place, amount
+        freed += bool(_covered(before, amount) & place)
+    assert freed > 50
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        lambda run: "sections 1" + ", 2" * run,
+        lambda run: "§ 1" + ",1" * run,
+        lambda run: "chapter 5" + " and 6" * run,
+        lambda run: "7 CFR 1" + "-1" * run,
+        lambda run: "chapter 5, 6" + " " * run + "x",
+    ],
+)
+def test_the_patterns_stay_linear(text):
+    def work(pattern, size):
+        source = text(size)
+        return lowest_work(lambda: pattern.sub("", source), lambda left: left)
+
+    for pattern, _replaced in REPLACED:
+        assert_linear_growth(work(pattern, 500), work(pattern, 8_000), input_ratio=16)

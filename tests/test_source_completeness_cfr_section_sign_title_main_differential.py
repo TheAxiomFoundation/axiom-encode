@@ -5,7 +5,8 @@ with the rule patched off in the same tree. This module compares them with
 what `main` itself returned: the occurrence view and the typed recall issues
 were recorded on `main` at commit 29ab0f3f6 (encoder 0.2.2404), legacy
 numeric profile, for each text below. Against that record, no gate may gain a
-value, and a gate may lose only the title numbers of CFR section-sign
+value, except the amount after a citation that both gates ask for since #2386
+(`ASKED_SINCE`), and a gate may lose only the title numbers of CFR section-sign
 citations.
 
 All source text here is synthetic.
@@ -713,6 +714,23 @@ RECORDED_ON_MAIN = (
     ),
 )
 
+# The amount that directly follows the citation: on main typed recall, or both
+# gates, read it as part of the citation.
+ASKED_SINCE = {
+    "The period may not exceed 12\n7 CFR § 273.10\n24 months applies.": 24,
+    "Limited to 3\n7 CFR § 273.24\n36 month period": 36,
+    "Household size 8\n7 CFR § 273.10\n1,751 dollars per month": 1751,
+    "7 CFR § 273.10\n24 months applies.": 24,
+    "Standard deduction $20\n7 CFR § 273.9\n6 or more members": 6,
+    "7 CFR § 273.24\n(a) 80 hours\n(b) 3 months": 80,
+    "Household size 8  7 C.F.R. § 273.1 30 days": 30,
+    "7 CFR § 273.9 and 7 CFR § 273.10\n10 days": 10,
+    "Under 7 CFR § 273.2, 30 days after the application date the agency acts.": 30,
+    "Under § 273.2, 30 days after the application date the agency acts.": 30,
+    "See 7 CFR § 273.9, 7 persons.": 7,
+    "See 7 CFR § 273.9-7 days.": 7,
+}
+
 
 def _occurrence_view(source: str) -> Counter:
     return Counter(
@@ -766,6 +784,10 @@ def test_gates_differ_from_main_by_title_numbers_only(
     occurrence = _occurrence_view(source)
     typed = _typed_recall(source)
 
+    if (since := ASKED_SINCE.get(source)) is not None:
+        assert since in occurrence and since in typed
+        main_occurrence = [*{*main_occurrence, since}]
+        main_typed = [*main_typed, since]
     assert not occurrence - Counter(main_occurrence)
     assert typed <= set(main_typed)
     assert Counter(main_occurrence) - occurrence <= titles

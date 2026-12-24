@@ -164,6 +164,11 @@ from axiom_encode.generalist_review_record import (
     review_evidence_digests,
 )
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
+from axiom_encode.harness.citation_amounts import (
+    JOINED_AMOUNT,
+    MEASURED_AMOUNT,
+    further_numbers,
+)
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
     filter_coverage_demands,
@@ -2591,7 +2596,8 @@ _STRUCTURAL_SOURCE_CITATION_PATTERN = re.compile(
 )
 _STRUCTURAL_SOURCE_CITATION_PREFIX_PATTERN = re.compile(
     r"^\s*\d+\s+(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|CCR)\s+"
-    r"\d+[A-Za-z0-9./-]*(?:\([^)]+\))*\s*",
+    rf"(?:(?={MEASURED_AMOUNT})|\d+(?:(?!-{JOINED_AMOUNT})[A-Za-z0-9./-])*"
+    r"(?:\([^)]+\))*\s*)",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_PREFIX_PATTERN = re.compile(
@@ -2685,13 +2691,23 @@ _STRUCTURAL_SOURCE_PAGE_COUNTER_PATTERN = re.compile(
     r"\bpage[ \t]+\d+[ \t]+of[ \t]+\d+[ \t]*(?=\r?$)",
     re.IGNORECASE | re.MULTILINE,
 )
+# A section with its hyphenated tail (`1.32-2`), not a dash before an amount
+# (`273.9-7 days`).
+_STRUCTURAL_SOURCE_CODE_SECTION = (
+    rf"\d+[A-Za-z]*(?:(?:\.|-(?!{JOINED_AMOUNT}))\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*"
+)
+# An amount can stand directly after the marker: numeric recall deletes the
+# section of `7 CFR § 273.2 30 days`, which leaves `7 CFR 30 days`.
 _STRUCTURAL_SOURCE_CODE_CITATION_PATTERN = re.compile(
     r"\b\d+\s+"
-    r"(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|C\.?\s*C\.?\s*R\.?|CCR)\s+"
+    r"(?:U\.?\s*S\.?\s*C\.?|USC|C\.?\s*F\.?\s*R\.?|CFR|C\.?\s*C\.?\s*R\.?|CCR)"
+    rf"(?:(?=\s+{MEASURED_AMOUNT})|\s+"
     r"(?:(?:s(?:ec(?:tion)?)?\.?|§{1,2})\s*)?"
-    r"\d+[A-Za-z]*(?:[.-]\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*"
-    r"(?:\s*(?:,|and|or)\s*\d+[A-Za-z]*(?:[.-]\d+[A-Za-z]*)*(?:\([A-Za-z0-9]+\))*)*"
-    r"""(?=$|[\s,.;:)\]}\'"”’–—])""",
+    + _STRUCTURAL_SOURCE_CODE_SECTION
+    + further_numbers(
+        _STRUCTURAL_SOURCE_CODE_SECTION, conjunction=r"\s*and\s*", others=r"\s*or\s*"
+    )
+    + rf"""(?=$|[\s,.;:)\]}}\'"”’–—]|-{JOINED_AMOUNT}))""",
     re.IGNORECASE,
 )
 _STRUCTURAL_SOURCE_LEGAL_EDITION_PATTERN = re.compile(
@@ -2743,11 +2759,11 @@ _STRUCTURAL_SOURCE_DOTTED_SECTION_REFERENCE_PATTERN = re.compile(
     r"§{1,2}[ \t]*\d+(?:\.\d+){2,}(?![\d.])"
 )
 _STRUCTURAL_SOURCE_SECTION_PATTERN = re.compile(
-    r"(?:\b(?:section|sec\.?)|§{1,2})\s+\d+(?:[.-]\d+)*"
+    rf"(?:\b(?:section|sec\.?)|§{{1,2}})\s+\d+(?:(?:\.|-(?!{JOINED_AMOUNT}))\d+)*"
     r"(?:"
     r"(?:\([A-Za-z0-9]+\))+"
     r"(?:-(?:\([A-Za-z0-9]+\))+)*)?"
-    r"(?=$|[\s,.;:])",
+    rf"(?=$|[\s,.;:]|-{JOINED_AMOUNT})",
     re.IGNORECASE,
 )
 _SYNTHETIC_MODELING_INSTRUCTION_PATTERN = re.compile(
@@ -2764,19 +2780,33 @@ _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?!\s*(?:percent|per\s*cent(?:um)?))|"
     r"[ivxlcdm]+\b|[A-Z]{1,4}\b|[a-z]\b)"
 )
-_SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
-_SOURCE_REFERENCE_SEQUENCE_PATTERN = (
-    rf"{_SOURCE_REFERENCE_TARGET_PATTERN}"
-    rf"(?:\s*{_SOURCE_REFERENCE_SEPARATOR_PATTERN}{_SOURCE_REFERENCE_TARGET_PATTERN})*"
-)
+
+
+def _source_reference_sequence(plural: bool | None = None) -> str:
+    return _SOURCE_REFERENCE_TARGET_PATTERN + further_numbers(
+        _SOURCE_REFERENCE_TARGET_PATTERN,
+        conjunction=r"\s*(?:,\s*)?and\s+",
+        others=r"\s*(?:,\s*)?or\s+",
+        comma=r"\s*,\s*(?!(?:and|or)\s)",
+        plural=plural,
+    )
+
+
+def _source_reference_range(plural: bool | None = None) -> str:
+    sequence = _source_reference_sequence(plural)
+    return rf"{sequence}(?:\s+to\s+(?!{JOINED_AMOUNT}){sequence})?"
+
+
+_SOURCE_REFERENCE_SEQUENCE_PATTERN = _source_reference_sequence()
 _SOURCE_REFERENCE_PATTERNS = (
     re.compile(
-        r"\b(?:section|sections|paragraph|paragraphs|regulation|regulations|part|parts|chapter|chapters|schedule|schedules|article|articles|subparagraph|subparagraphs|sub-paragraph|sub-paragraphs|subsection|subsections)\s+"
-        rf"{_SOURCE_REFERENCE_SEQUENCE_PATTERN}(?:\s+to\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN})?",
+        r"\b(?:section|paragraph|regulation|part|chapter|schedule|article|"
+        r"subparagraph|sub-paragraph|subsection)"
+        rf"(?:s\s+{_source_reference_range(True)}|\s+{_source_reference_range(False)})",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"\b(?:column|columns)\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN}(?:\s+to\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN})?",
+        rf"\b(?:column|columns)\s+{_source_reference_range()}",
         re.IGNORECASE,
     ),
     re.compile(
