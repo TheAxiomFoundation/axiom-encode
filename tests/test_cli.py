@@ -48256,7 +48256,7 @@ class TestGuardGenerated:
             [{"path": moved, "sha256": _sha256_file(tmp_path / moved)}]
         )
         (manifests / "alias.json").write_text(json.dumps(payload) + "\n")
-        (manifests / "bad.json").write_text("not json")
+        (manifests / "bad.json").write_text("{}\n")
         for path in manifests.iterdir():
             path.chmod(0o644)
         _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
@@ -48277,7 +48277,8 @@ class TestGuardGenerated:
 
         before = guard()
         assert before == [
-            ".axiom/encoding-manifests/us/policies/bad.json is not valid JSON",
+            ".axiom/encoding-manifests/us/policies/bad.json is not an "
+            "encoder apply manifest",
             "us/policies/plain.yaml is missing a matching "
             ".axiom/encoding-manifests manifest",
         ]
