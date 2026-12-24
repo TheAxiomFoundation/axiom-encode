@@ -1306,12 +1306,16 @@ on, also for a signed receipt. The receipt alone says what may change:
 
 Any other added, changed or deleted path refuses, and so does a named path
 that is missing or changed in another way, a mode change or a symlink. Each
-pinner must replay from its base bytes through its recorded hash rewrites, and
-its owner manifest must state the census and the rewrites of the receipt. The
-derived index `.axiom/index/provisions_to_rules.json` is not in the receipt by
-path, so a cascade candidate that changes it refuses here although the
-admission lets it through. The check verifies no signature; the guard does,
-before staging and again before packaging. The packaged evidence of a cascade
+module must have a canonical RuleSpec path. Each pinner must replay from its
+base bytes through its recorded hash rewrites, and its owner manifest must
+state the census and the rewrites of the receipt. Each rewrite must move a pin
+of the primary or of another listed pinner from the hash of that file's old
+bytes to the hash of its new bytes; every reader of a receipt, the guard
+included, checks this. A pin that was already stale on the base is recorded
+and stays as it is. The derived index
+`.axiom/index/provisions_to_rules.json` is not in the receipt by path, so a
+cascade candidate that changes it refuses at admission, and here too. The
+check verifies no signature; the guard does, before staging and again before packaging. The packaged evidence of a cascade
 lists each pin refresh and each deleted owner, and the manifest inventory has
 one item per pin refresh, without the citation of the unit.
 

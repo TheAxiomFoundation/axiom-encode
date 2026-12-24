@@ -51,6 +51,8 @@ OTHER_OWNER = receipt.owner_layout_paths(IMPORTED)[0]
 TOOLCHAIN = ".axiom/workflow-toolchain.toml"
 INDEX = admission.INDEX_PATH
 ENGINE = "1" * 40
+STALE_NAME = "snap_homeless_shelter_deduction"
+STALE_HASH = "sha256:" + "7" * 64
 
 # {pinner: (its rule, the module it pins, the name it imports, its owners at
 # the base as {layout index: backend})}, each after the module it pins.
@@ -78,14 +80,20 @@ def lane_on(monkeypatch):
         monkeypatch.setattr(*switch, True)
 
 
-def owner(module: str, backend: str) -> bytes:
+def owner(module: str, backend: str, layout: int = 0) -> bytes:
+    """A v1 owner; an older layout lists the module without its jurisdiction."""
     return receipt_case.owner_bytes(
         {
             "schema_version": "axiom-encode/applied-rulespec/v1",
             "backend": backend,
-            "applied_files": [{"path": module}],
+            "applied_files": [{"path": module.split("/", 1)[1] if layout else module}],
         }
     )
+
+
+def edited(item: pc.Pinner, after: bytes, **changes) -> pc.Pinner:
+    """A pinner whose signed new digest is the one of ``after``."""
+    return dataclasses.replace(item, after=after, after_sha256=sha(after), **changes)
 
 
 def canonical(module: str) -> str:
@@ -104,11 +112,29 @@ class Landing(receipt_case.Replacement):
     candidate commit holds the new primary, companion and the refreshed
     pinners; the working tree holds the signed owner manifests, with each
     other superseded owner deleted. ``extra`` changes candidate files after
-    the cascade is derived (None deletes), and ``edit`` appends bytes to a
-    refreshed pinner and signs them, as a faulty writer would.
+    the cascade is derived (None deletes). The other options make a writer
+    that signs a fault consistently: ``edit`` changes a derived pinner,
+    ``kept`` records an owner as another module's and leaves it, ``classes``
+    records another owner class, ``unrelated`` gives the candidate no parent,
+    ``executable`` is a file that the candidate makes executable. ``stale``
+    adds to each pinner a pin of the primary that is stale on the base.
     """
 
-    def __init__(self, tmp_path, pinners, *, extra=None, edit=None):
+    def __init__(
+        self,
+        tmp_path,
+        pinners,
+        *,
+        extra=None,
+        edit=None,
+        kept=(),
+        classes=None,
+        unrelated=False,
+        executable=None,
+        stale=False,
+    ):
+        self.kept = frozenset(kept)
+        self.classes = classes or {}
         self.repo = tmp_path / "rulespec-us"
         self.repo.mkdir()
         git(self.repo, "init", "-b", "main")
@@ -127,21 +153,16 @@ class Landing(receipt_case.Replacement):
         }
         self.owners = {
             CANONICAL: owner(PRIMARY, "openai"),
-            JURISDICTION: owner(PRIMARY, "manual"),
+            JURISDICTION: owner(PRIMARY, "manual", 1),
         }
         self.pinner_owners = {}
         for path, (rule, target, name, layouts) in pinners.items():
-            files[path] = pc_case.module(
-                [
-                    (
-                        rule,
-                        [(f"{reference(target)}#{name}", pc_case.pin(files[target]))],
-                    )
-                ],
-                imports=[reference(target)],
-            )
+            pins = [(f"{reference(target)}#{name}", pc_case.pin(files[target]))]
+            if stale:
+                pins.append((f"{reference(PRIMARY)}#{STALE_NAME}", STALE_HASH))
+            files[path] = pc_case.module([(rule, pins)], imports=[reference(target)])
             self.pinner_owners[path] = {
-                receipt.owner_layout_paths(path)[index]: owner(path, backend)
+                receipt.owner_layout_paths(path)[index]: owner(path, backend, index)
                 for index, backend in layouts.items()
             }
         files.update(self.owners)
@@ -160,13 +181,7 @@ class Landing(receipt_case.Replacement):
             self.cascade = dataclasses.replace(
                 self.cascade,
                 pinners=tuple(
-                    dataclasses.replace(
-                        item,
-                        after=item.after + edit[item.path],
-                        after_sha256=sha(item.after + edit[item.path]),
-                    )
-                    if item.path in edit
-                    else item
+                    edit[item.path](item) if item.path in edit else item
                     for item in self.cascade.pinners
                 ),
             )
@@ -177,17 +192,15 @@ class Landing(receipt_case.Replacement):
                 (self.repo / path).unlink()
             else:
                 self.write(path, raw)
+        if executable is not None:
+            (self.repo / executable).chmod(0o755)
         self.candidate = self.commit("candidate")
+        if unrelated:
+            tree = git(self.repo, "rev-parse", "HEAD^{tree}")
+            self.candidate = git(self.repo, "commit-tree", tree, "-m", "no parent")
+            git(self.repo, "update-ref", "HEAD", self.candidate)
 
-        self.receipt = self.sign(
-            {
-                "citation": hosted.CITATION,
-                "reviewed_rulespec_ref": self.candidate,
-                receipt.BINDING_FIELD: self.binding(),
-            },
-            tool=receipt.TOOL,
-            files={path: sha(raw) for path, raw in self.new.items()},
-        )
+        self.receipt = self.sign_receipt(self.binding())
         self.refreshes = {path: self.refresh(path) for path in pinners}
         self.install()
 
@@ -198,7 +211,14 @@ class Landing(receipt_case.Replacement):
         paths = set(self.owners) | {CANONICAL}
         for path, owners in self.pinner_owners.items():
             paths |= {canonical(path), *owners}
-        return frozenset(paths)
+        return frozenset(paths) - self.kept
+
+    def _ignored(self, owners: dict) -> list[dict]:
+        return [
+            {"path": path, "sha256": sha(raw)}
+            for path, raw in owners.items()
+            if path in self.kept
+        ]
 
     def _owner_entry(self, path: str) -> dict:
         companion = self.files.get(receipt.companion_path(path))
@@ -212,11 +232,12 @@ class Landing(receipt_case.Replacement):
                     "sha256": sha(raw),
                     "layout": receipt.LAYOUTS[layouts.index(item)],
                     "evidence": receipt.evidence_label(raw),
-                    "owner_class": pc.owner_class(raw),
+                    "owner_class": self.classes.get(item, pc.owner_class(raw)),
                 }
                 for item, raw in self.pinner_owners[path].items()
+                if item not in self.kept
             ],
-            ignored_at_position=[],
+            ignored_at_position=self._ignored(self.pinner_owners[path]),
         )
 
     def binding(self, **overrides) -> dict:
@@ -268,7 +289,9 @@ class Landing(receipt_case.Replacement):
                     "evidence": receipt.evidence_label(raw),
                 }
                 for path, raw in self.owners.items()
+                if path not in self.kept
             ],
+            ignored_at_position=self._ignored(self.owners),
             admission_record_sha256="1" * 64,
             replacement_check_report_sha256="2" * 64,
             declared_changes_sha256=None,
@@ -281,6 +304,17 @@ class Landing(receipt_case.Replacement):
         )
         values.update(overrides)
         return receipt.build_binding(**values)
+
+    def sign_receipt(self, binding: dict) -> dict:
+        return self.sign(
+            {
+                "citation": hosted.CITATION,
+                "reviewed_rulespec_ref": self.candidate,
+                receipt.BINDING_FIELD: binding,
+            },
+            tool=receipt.TOOL,
+            files={path: sha(raw) for path, raw in self.new.items()},
+        )
 
     def sign(self, fields, *, tool, files, broker=TEST_APPLY_SIGNING_BROKER) -> dict:
         payload = {
@@ -307,7 +341,7 @@ class Landing(receipt_case.Replacement):
         return payload
 
     def refresh(
-        self, path: str, *, broker=TEST_APPLY_SIGNING_BROKER, evidence=None
+        self, path: str, *, broker=TEST_APPLY_SIGNING_BROKER, evidence=None, pr=42
     ) -> dict:
         """The signed pin-refresh manifest of one pinner."""
         entry = self._owner_entry(path)
@@ -319,7 +353,7 @@ class Landing(receipt_case.Replacement):
             files[receipt.companion_path(path)] = entry["companion_sha256"]
         binding = pc.build_pin_refresh_binding(
             repository="TheAxiomFoundation/rulespec-us",
-            pr=42,
+            pr=pr,
             base_commit=self.base,
             candidate_commit=self.candidate,
             replacement_path=PRIMARY,
@@ -342,9 +376,10 @@ class Landing(receipt_case.Replacement):
 
     def install(self) -> None:
         self.put(CANONICAL, self.receipt)
-        (self.repo / JURISDICTION).unlink()
+        for path in {JURISDICTION} - self.kept:
+            (self.repo / path).unlink()
         for path, owners in self.pinner_owners.items():
-            for item in owners.keys() - {canonical(path)}:
+            for item in owners.keys() - {canonical(path)} - self.kept:
                 (self.repo / item).unlink()
             self.put(canonical(path), self.refreshes[path])
 
@@ -359,6 +394,12 @@ class Landing(receipt_case.Replacement):
         return helper.verify_cascade_publication(
             self.repo, PurePosixPath(CANONICAL), **arguments
         )
+
+    def issues(self) -> list[str]:
+        """Every issue that the publication check itself finds."""
+        with pytest.raises(pc.PinCascadeError) as refusal:
+            self.verify()
+        return [str(issue) for issue in refusal.value.issues]
 
     def staged(self) -> dict[str, str]:
         listing = git(self.repo, "diff", "--cached", "--name-status", "--no-renames")
@@ -542,8 +583,8 @@ def test_a_checkout_that_differs_from_the_receipt_refuses(tmp_path, lane_on, def
         ({IMPORTED: b"format: rulespec/v1\nrules: []\n"}, f"{IMPORTED} changed"),
         ({"us/statutes/7/2016/a.yaml": b"rules: []\n"}, "2016/a.yaml added"),
         ({IMPORTED: None}, f"{IMPORTED} deleted"),
-        # The admission lets a candidate carry the derived index, but the
-        # receipt does not name it, so a cascade does not publish it.
+        # The receipt does not name the derived index; the admission refuses
+        # it for a cascade too.
         ({INDEX: b'{"a": 1}\n'}, f"{INDEX} changed"),
     ],
     ids=["changed-module", "added-module", "deleted-module", "derived-index"],
@@ -565,14 +606,233 @@ def test_a_candidate_without_a_named_pinner_refuses(tmp_path, lane_on):
 def test_a_pinner_changed_outside_its_hash_span_refuses(tmp_path, lane_on):
     """The candidate, both digests and the receipt agree on the edited bytes:
     only the replay of the recorded rewrites from the base bytes sees them."""
-    landing = Landing(tmp_path, ONE, edit={CO: b"# not a hash\n"})
-    with pytest.raises(pc.PinCascadeError) as refusal:
-        landing.verify()
-    assert [str(issue) for issue in refusal.value.issues] == [
+    landing = Landing(
+        tmp_path,
+        ONE,
+        edit={CO: lambda item: edited(item, item.after + b"# not a hash\n")},
+    )
+    assert landing.issues() == [
         f"{canonical(CO)} {CO} base bytes and rewrites do not replay to the "
         "signed digest"
     ]
     landing.refused("do not replay")
+
+
+def _rewrite(landing) -> dict:
+    """The one rewrite of the one pinner, in the receipt to be signed."""
+    record = landing.receipt[receipt.BINDING_FIELD]["pin_cascade"]
+    return record["pinners"][0]["rewrites"][0]
+
+
+REWRITE_DEFECTS = {
+    "another new hash": (
+        {"new_hash": "sha256:" + "9" * 64},
+        f"new hash is not the hash of the new bytes of {PRIMARY}",
+    ),
+    "a pin that was stale on the base": (
+        {"old_hash": STALE_HASH},
+        f"old hash is not the hash of the old bytes of {PRIMARY}",
+    ),
+    "a pin of a module that does not change": (
+        {"target": f"{reference(IMPORTED)}#snap_j", "target_path": IMPORTED},
+        f"rewrites a pin of {IMPORTED}, which the replacement does not change",
+    ),
+}
+
+
+@pytest.mark.parametrize("defect", sorted(REWRITE_DEFECTS))
+def test_a_rewrite_that_is_not_of_a_changed_module_refuses(tmp_path, lane_on, defect):
+    change, message = REWRITE_DEFECTS[defect]
+    landing = Landing(tmp_path, ONE)
+    rewrite = _rewrite(landing)
+    rewrite.update(change)
+    landing.put(CANONICAL, landing.sign_receipt(landing.receipt[receipt.BINDING_FIELD]))
+    expected = (
+        f"{CANONICAL} reviewed_replacement pinner {CO} line {rewrite['line']} {message}"
+    )
+    assert landing.issues() == [expected]
+    # The guard reads the receipt through the same function, in every mode.
+    assert expected in cli._guard_reviewed_replacement_issues(
+        landing.repo,
+        changed=[],
+        base_ref=None,
+        head_ref="HEAD",
+        base_tree_cache={},
+        roots=ROOTS,
+    )
+
+
+def test_a_consistently_signed_wrong_new_hash_refuses(tmp_path, lane_on, monkeypatch):
+    """The candidate bytes, both digests, the replay and the pin refresh all
+    agree on the wrong hash: only the comparison with the pinned file sees it."""
+    wrong = "sha256:" + "9" * 64
+
+    def edit(item: pc.Pinner) -> pc.Pinner:
+        (rewrite,) = item.rewrites
+        return edited(
+            item,
+            item.after.replace(rewrite.new_hash.encode(), wrong.encode()),
+            rewrites=(dataclasses.replace(rewrite, new_hash=wrong),),
+        )
+
+    with monkeypatch.context() as writer:
+        # A writer without the comparison: it refuses to sign this too.
+        writer.setattr(pc, "rewrite_target_issues", lambda *_a, **_k: [])
+        landing = Landing(tmp_path, ONE, edit={CO: edit})
+        assert landing.verify().installed == one_installed()
+    (issue,) = landing.issues()
+    assert issue.endswith(f"new hash is not the hash of the new bytes of {PRIMARY}")
+    with pytest.raises(receipt.ReceiptError, match="new hash is not the hash"):
+        landing.binding()
+
+
+def test_a_pin_that_stays_stale_is_not_a_rewrite(tmp_path, lane_on):
+    landing = Landing(tmp_path, ONE, stale=True)
+    record = landing.receipt[receipt.BINDING_FIELD]["pin_cascade"]
+    assert [
+        (item["importer_path"], item["target_path"], item["declared_hash"])
+        for item in record["preexisting_stale"]
+    ] == [(CO, PRIMARY, STALE_HASH)]
+    assert len(record["pinners"][0]["rewrites"]) == 1
+    assert STALE_HASH.encode() in landing.read(CO)
+    assert landing.verify().installed == one_installed()
+
+
+# --- Known bad: only one of the reused checks sees it --------------------------------
+#
+# Each receipt below names exactly the changes of the checkout and passes every
+# other check, so the one issue is the one of the named check.
+
+
+def test_a_base_that_is_not_an_ancestor_refuses(tmp_path, lane_on):
+    """``base_issues``: the candidate has the right tree but not the base."""
+    landing = Landing(tmp_path, ONE, unrelated=True)
+    assert landing.issues() == [
+        f"{CANONICAL} reviewed_replacement base is stale: the recorded base is "
+        "not an ancestor of this change's base"
+    ]
+
+
+def test_a_receipt_with_another_predecessor_refuses(tmp_path, lane_on):
+    """``base_issues``: the old companion digest is not the one at the base."""
+    landing = Landing(tmp_path, ONE)
+    landing.put(
+        CANONICAL,
+        landing.sign_receipt(landing.binding(old_companion_sha256="e" * 64)),
+    )
+    assert landing.issues() == [
+        f"{CANONICAL} reviewed_replacement predecessor companion digest differs "
+        f"from the bytes of {COMPANION} at the base"
+    ]
+
+
+def test_a_second_owner_of_the_primary_refuses(tmp_path, lane_on):
+    """``persistent_issues``: the receipt calls it another module's manifest."""
+    landing = Landing(tmp_path, ONE, kept={JURISDICTION})
+    assert landing.issues() == [
+        f"{CANONICAL} reviewed_replacement manifest {JURISDICTION} at an owner "
+        "position now names this module or cannot be read"
+    ]
+
+
+def test_a_receipt_for_another_validated_tree_refuses(tmp_path, lane_on):
+    """``installation_issues``: validation read another candidate tree."""
+    landing = Landing(tmp_path, ONE)
+    whole = landing.whole_tree(
+        candidate_read_set={**landing.read_set(landing.candidate), "sha256": "e" * 64}
+    )
+    landing.put(
+        CANONICAL, landing.sign_receipt(landing.binding(cross_jurisdiction=whole))
+    )
+    assert landing.issues() == [
+        f"{CANONICAL} reviewed_replacement head differs from the validated "
+        "candidate tree outside the install paths"
+    ]
+
+
+def test_a_relabelled_pinner_owner_refuses_while_f5_is_off(
+    tmp_path, lane_on, monkeypatch
+):
+    """``pin_refresh_base_issues``: the receipt and the refresh both call the
+    manual owner generated, which would pass the owner decision."""
+    path = receipt.owner_layout_paths(CO)[1]
+    landing = Landing(tmp_path, ONE, classes={path: pc.OWNER_GENERATED})
+    monkeypatch.setattr(*F5, False)
+    assert landing.issues() == [
+        f"{canonical(CO)} pin refresh records owner class generated for {path}, "
+        "whose base bytes are not-generated"
+    ]
+
+
+def test_a_second_owner_of_a_pinner_refuses(tmp_path, lane_on):
+    """``pin_refresh_persistent_issues``: the kept manifest names the pinner."""
+    kept = receipt.owner_layout_paths(US)[1]
+    pinners = {US: (*THREE[US][:3], {0: "openai", 1: "manual"})}
+    landing = Landing(tmp_path, pinners, kept={kept})
+    assert landing.issues() == [
+        f"{canonical(US)} pin refresh leaves owner {kept} of {US} in the head"
+    ]
+
+
+def test_a_refresh_of_another_pull_request_refuses(tmp_path, lane_on):
+    """``pin_refresh_receipt_issues``: signed, and right but for the PR."""
+    landing = Landing(tmp_path, ONE)
+    landing.put(canonical(CO), landing.refresh(CO, pr=43))
+    assert landing.issues() == [
+        f"{canonical(CO)} pin refresh is not listed, with the same digests and "
+        f"rewrites, in the replacement receipt at {CANONICAL}"
+    ]
+
+
+def test_a_pinner_outside_the_rulespec_roots_refuses(tmp_path, lane_on):
+    """The path rule that every ordinary promotion has."""
+    path = "us/notes/7/pinner.yaml"
+    landing = Landing(tmp_path, {path: ONE[CO]})
+    landing.refused(f"cascade path {path} is not a canonical RuleSpec YAML path")
+
+
+# --- Known bad: a change that is not one of a regular file ----------------------------
+
+
+def test_a_mode_change_of_an_unnamed_file_refuses(tmp_path, lane_on):
+    landing = Landing(tmp_path, ONE)
+    (landing.repo / IMPORTED).chmod(0o755)
+    landing.refused(
+        f"cascade publication changes {IMPORTED} as something else than a file"
+    )
+
+
+def test_a_mode_change_in_the_candidate_refuses(tmp_path, lane_on):
+    landing = Landing(tmp_path, ONE, executable=IMPORTED)
+    landing.refused(
+        f"cascade candidate changes {IMPORTED} as something else than a file"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "status"),
+    [
+        ("100644", "100755", "M"),
+        ("100755", "100644", "M"),
+        ("100644", "120000", "T"),
+        ("000000", "120000", "A"),
+        ("000000", "100755", "A"),
+        ("000000", "160000", "A"),
+        ("100755", "000000", "D"),
+        ("120000", "000000", "D"),
+        ("000000", "000000", "U"),
+    ],
+)
+def test_the_change_set_holds_regular_files_only(old, new, status):
+    def raw(*change: str) -> bytes:
+        before, after, how = change
+        return f":{before} {after} {'a' * 40} {'b' * 40} {how}\0a/b.json\0".encode()
+
+    assert helper._regular_change_set(raw("100644", "100644", "M"), label="x") == {
+        "a/b.json": "M"
+    }
+    with pytest.raises(ValueError, match="x changes a/b.json as something else"):
+        helper._regular_change_set(raw(old, new, status), label="x")
 
 
 # --- Known bad: the receipt or a refresh is for something else ----------------------
@@ -647,7 +907,7 @@ def _another_broker() -> SigningBrokerFixture:
     [
         ("unsigned", "is missing an encoder apply manifest signature"),
         ("another-identity", "uses an unknown encoder apply manifest signing key"),
-        ("changed-after-signing", "signature"),
+        ("changed-after-signing", "has an invalid encoder apply manifest signature"),
     ],
 )
 def test_the_guard_refuses_a_refresh_manifest_it_did_not_see_signed(
@@ -678,7 +938,7 @@ def test_the_guard_refuses_a_refresh_manifest_it_did_not_see_signed(
         )
     )
     assert loaded is None
-    assert len(issues) == 1 and message in issues[0], issues
+    assert issues == [f"{path} {message}"]
 
 
 # --- The switches ------------------------------------------------------------------

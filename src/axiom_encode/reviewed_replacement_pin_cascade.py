@@ -453,7 +453,12 @@ def _sha256(raw: bytes) -> str:
 
 def pin_hash(raw: bytes) -> str:
     """The proof-import hash of a file's exact bytes."""
-    return "sha256:" + _sha256(raw)
+    return _digest_pin(_sha256(raw))
+
+
+def _digest_pin(digest: str) -> str:
+    """The proof-import hash of the file whose sha256 is ``digest``."""
+    return "sha256:" + digest
 
 
 # --- Paths and targets --------------------------------------------------------
@@ -2600,6 +2605,57 @@ def cascade_record_issues(record: object, label: str) -> list[str]:
                 f"{label} pin_cascade neutral does not cover exactly the pinners"
             )
         )
+    return issues
+
+
+def rewrite_target_issues(
+    record: Mapping, label: str, *, primary: str, old_sha256: str, new_sha256: str
+) -> list[str]:
+    """Each recorded rewrite moves a pin from its target's old to its new bytes.
+
+    The target is the primary or another listed pinner, the old hash is that
+    file's digest before the replacement and the new hash its digest after
+    it, all from the receipt itself. The replay proves only that the pinner's
+    bytes hold the recorded hashes; this proves that those hashes are the
+    ones of the files they pin. A pin that was already stale on the base is
+    not a rewrite (``preexisting_stale``), so it is not compared.
+    ``record`` passed ``cascade_record_issues``; no tree is read, so every
+    reader of a receipt runs it (``reviewed_replacement_receipt``).
+    """
+    digests = {primary: (old_sha256, new_sha256)}
+    digests.update(
+        {
+            item["path"]: (item["before_sha256"], item["after_sha256"])
+            for item in record["pinners"]
+        }
+    )
+    issues = []
+    for pinner in record["pinners"]:
+        for item in pinner["rewrites"]:
+            where = f"{label} pinner {pinner['path']} line {item['line']}"
+            target = item["target_path"]
+            if target not in digests:
+                issues.append(
+                    _cascade_issue(
+                        f"{where} rewrites a pin of {target}, which the "
+                        "replacement does not change",
+                        module=pinner["path"],
+                    )
+                )
+                continue
+            before, after = digests[target]
+            for key, digest, word in (
+                ("old_hash", before, "old"),
+                ("new_hash", after, "new"),
+            ):
+                if item[key] != _digest_pin(digest):
+                    issues.append(
+                        _cascade_issue(
+                            f"{where} {word} hash is not the hash of the {word} "
+                            f"bytes of {target}",
+                            module=pinner["path"],
+                        )
+                    )
     return issues
 
 

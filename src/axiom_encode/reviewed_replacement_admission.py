@@ -300,7 +300,9 @@ def replacement_scope_issue(
     as a regular 100644 blob; its companion ``modified``, ``added`` or
     unchanged (but present at the head); and at most the derived index
     ``INDEX_PATH`` (``added`` or ``modified``), exactly as the new-module lane
-    permits it. Nothing is removed or renamed. No other ``.axiom`` path
+    permits it. With a pin cascade the index may not change: the receipt does
+    not name it, so ``verify_publication`` would refuse it after signing.
+    Nothing is removed or renamed. No other ``.axiom`` path
     (manifests, receipts, registries) changes: the signing run writes those.
     The PR file list, the comparison and the complete tree delta must agree,
     and every changed entry is a regular 100644 blob
@@ -381,6 +383,11 @@ def replacement_scope_issue(
                     f"candidate PR changes {path}, which is neither the replacement "
                     f"of {primary} nor a modified module its pin cascade may refresh"
                 )
+    if cascade and INDEX_PATH in status:
+        return (
+            f"candidate PR changes {INDEX_PATH} together with a pin cascade; a "
+            "cascade receipt does not name the index, so it cannot be published"
+        )
     base_all = {entry["path"]: entry for entry in base_tree["tree"]}
     for path in extra if cascade else ():
         entry = base_all.get(path)

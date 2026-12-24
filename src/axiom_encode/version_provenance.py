@@ -81,6 +81,8 @@ SIGNING_LANE_FILES = frozenset(
         "src/axiom_encode/version_provenance.py",
         "src/axiom_encode/reviewed_pr_admission.py",
         "src/axiom_encode/prepare_signed_backfill.py",
+        # Holds the part of the module above that decides a cascade publication.
+        "src/axiom_encode/reviewed_replacement_pin_cascade.py",
         "src/axiom_encode/signing_broker.py",
         "src/axiom_encode/_trusted_signing_bootstrap.py",
     }

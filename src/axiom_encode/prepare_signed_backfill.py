@@ -4873,7 +4873,7 @@ def verify_cascade_publication(
         )
 
     try:
-        return verify_publication(
+        publication = verify_publication(
             manifest_path.as_posix(),
             rulespec_path=rulespec_path,
             candidate_commit=candidate_commit,
@@ -4886,6 +4886,10 @@ def verify_cascade_publication(
         )
     except subprocess.CalledProcessError as exc:
         raise ValueError("cannot read the cascade publication from Git") from exc
+    # The path rule of every ordinary promotion, for each module of the set.
+    for path in sorted(publication.candidate):
+        _validate_rulespec_path(repo, PurePosixPath(path), label=f"cascade path {path}")
+    return publication
 
 
 def _authorized_cascade_paths(
