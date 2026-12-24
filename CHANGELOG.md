@@ -1,3 +1,27 @@
+## 0.2.2519
+
+- Accept GitHub's stateless token format in the admission reads (#2901)
+
+## 0.2.2518
+
+- Ask for no pair of cases on the lines that only name a tax form (#2885)
+
+## 0.2.2517
+
+- Release closed citation, form code, address and list-label numbers from numeric recall (#2887)
+
+## 0.2.2516
+
+- Accept a contributor runtime between a declared floor and main's version (#2872)
+
+## 0.2.2515
+
+- Keep sibling-section references and chart labels of the Georgia SNAP manual out of numeric recall (#2384)
+
+## 0.2.2514
+
+- Split a long module section between its recorded readings for review (#2870)
+
 ## 0.2.2513
 
 - Read New Zealand formula clauses without the publisher's marked numbers (#2856)

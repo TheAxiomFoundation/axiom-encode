@@ -306,6 +306,61 @@ def test_a_passed_record_whose_calls_do_not_fit_is_refused(tmp_path, change):
     assert admit(record) != []
 
 
+# --- A module that is cut at its recorded readings ----------------------------------------
+
+
+def reading(index: int) -> bytes:
+    lines = "".join(f"        Line {line} of the question.\n" for line in range(50))
+    return f"    - id: reading_{index}\n      question: |-\n{lines}".encode()
+
+
+READINGS = [reading(index) for index in range(20)]
+MODULE_WITH_READINGS = RULE.replace(
+    b"rules: []\n", b"  interpretations:\n" + b"".join(READINGS) + b"rules: []\n"
+)
+
+
+def test_a_record_of_a_module_cut_at_its_readings_admits_those_bytes_only(tmp_path):
+    record = make_record(
+        tmp_path, rule=MODULE_WITH_READINGS, output=reply(), source_text=source_for(1)
+    )
+
+    coverage = record["generalist_review"]["coverage"]
+    ends = [chunk["end"] for chunk in coverage["rulespec"]["chunks"]]
+    assert len(ends) > 1 and ends[-1] == len(MODULE_WITH_READINGS)
+    assert all(
+        MODULE_WITH_READINGS[end:].startswith(b"    - id: reading_")
+        for end in ends[:-1]
+    )
+    assert record["status"] == "passed"
+    assert admit(record, rulespec_sha256=sha(MODULE_WITH_READINGS)) == []
+    for other in (
+        MODULE_WITH_READINGS.replace(READINGS[7], b""),
+        MODULE_WITH_READINGS.replace(b"reading_7", b"reading_x"),
+    ):
+        assert admit(record, rulespec_sha256=sha(other)) != []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r, module: module["chunks"].pop(),
+        lambda r, module: module["chunks"].pop(0),
+        lambda r, module: module["chunks"][1].update(start=module["size"] - 1),
+        lambda r, module: module.update(size=module["size"] + 1),
+        lambda r, module: r["calls"].pop(),
+        lambda r, module: r["calls"][1].update(prompt_sha256="0" * 64),
+    ],
+)
+def test_a_record_that_saw_less_of_the_readings_is_refused(tmp_path, change):
+    record = make_record(
+        tmp_path, rule=MODULE_WITH_READINGS, output=reply(), source_text=source_for(1)
+    )
+    change(record, record["generalist_review"]["coverage"]["rulespec"])
+
+    assert admit(record, rulespec_sha256=sha(MODULE_WITH_READINGS)) != []
+
+
 # --- review-record create always leaves a record -------------------------------------------
 
 
