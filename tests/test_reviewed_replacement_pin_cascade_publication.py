@@ -245,10 +245,10 @@ class Landing(receipt_case.Replacement):
             ignored_at_position=self._ignored(self.pinner_owners[path]),
         )
 
-    def binding(self, **overrides) -> dict:
+    def _cascade_record(self) -> dict:
         digest = "a" * 64
         importers = sorted({item.importer_path for item in self.guarded})
-        record = pc.cascade_record(
+        return pc.cascade_record(
             self.cascade,
             self.guarded,
             owners=[self._owner_entry(path) for path in self.pinner_owners],
@@ -275,6 +275,8 @@ class Landing(receipt_case.Replacement):
                 ],
             },
         )
+
+    def binding(self, **overrides) -> dict:
         layouts = receipt.owner_layout_paths(PRIMARY)
         values = dict(
             repository="TheAxiomFoundation/rulespec-us",
@@ -305,7 +307,7 @@ class Landing(receipt_case.Replacement):
             generator={"identity": "codex:gpt-5", "evidence_sha256": "3" * 64},
             axiom_encode_version="0.2.9999",
             axiom_encode_commit="b" * 40,
-            pin_cascade=record,
+            pin_cascade=self._cascade_record(),
         )
         values.update(overrides)
         return receipt.build_binding(**values)
