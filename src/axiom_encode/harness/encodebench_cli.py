@@ -58,6 +58,7 @@ from axiom_encode.harness.encodebench_local_ab import (
 )
 from axiom_encode.harness.encodebench_reference import (
     RESULTS_FILE_KEY,
+    Reference,
     append_ledger,
     build_run,
     check_manifest,
@@ -81,6 +82,12 @@ from axiom_encode.harness.encodebench_report import (
     slice_rates,
     stage_fail_rates,
     stage_shares,
+)
+from axiom_encode.harness.encodebench_starts import (
+    NO_RELEASE,
+    BoundRelease,
+    StartsError,
+    bind_release,
 )
 from axiom_encode.harness.encodebench_tags import UnitTags, compute_tags
 from axiom_encode.harness.eval_board import EvalBoardError
@@ -340,6 +347,39 @@ def cmd_kit_records(args: argparse.Namespace) -> int:
     return 0
 
 
+def _starts_file(args: argparse.Namespace) -> Path | None:
+    """``--starts``, else ``<reference>.starts.yaml`` beside ``<reference>.expect.yaml``."""
+    if args.starts:
+        return args.starts
+    name = args.reference.name
+    beside = args.reference.with_name(name.replace(".expect.yaml", ".starts.yaml"))
+    return beside if beside.name != name and beside.is_file() else None
+
+
+def _start_release(
+    args: argparse.Namespace, reference: Reference, corpus: Path, kept: Any
+) -> BoundRelease:
+    """The pinned release for the start audit, or the reason why there is none.
+
+    ``--trust-roots`` asks for the audit, so a release that does not fit then
+    refuses. With ``kept``, the key file that the run or kit used, it makes the
+    starts "not measured", and the rest of the row stands.
+    """
+    if reference.starts is None:
+        return NO_RELEASE
+    pins = reference.pins["corpus"]
+    if args.trust_roots:
+        return bind_release(corpus, pins, args.trust_roots)
+    if kept is None:
+        return NO_RELEASE
+    try:
+        return bind_release(corpus, pins, Path(kept).expanduser())
+    except StartsError as exc:
+        # The detail can hold a local path, so it stays out of the row.
+        print(f"encodebench: starts not measured: {exc}", file=sys.stderr)
+        return "the corpus release or its key file is gone or does not fit"
+
+
 def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str, Any]:
     """The reference row of one run of one arm of a kit."""
     if not (args.arm and args.run):
@@ -352,7 +392,13 @@ def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str
     run = build_kit_run(
         kit, args.arm, args.run, texts, runner_name=reference.pins["runner"]["name"]
     )
-    outcomes = reference_outcomes(run, reference, texts)
+    release = _start_release(
+        args,
+        reference,
+        Path(kit.config["corpus"]).expanduser(),
+        kit.config.get("trust_roots"),
+    )
+    outcomes = reference_outcomes(run, reference, texts, release)
     version, commit = kit.encoder(args.arm)
     wanted = set(reference.citations)
     starts = [
@@ -392,7 +438,7 @@ def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str
 
 
 def cmd_reference(args: argparse.Namespace) -> int:
-    reference = load_reference(args.reference)
+    reference = load_reference(args.reference, _starts_file(args))
     manifest_sha = check_manifest(reference, args.suite_manifest)
     if sum(map(bool, (args.run_dir, args.queue_results, args.kit))) != 1:
         raise ValueError("give exactly one of --run-dir, --queue-results and --kit")
@@ -408,7 +454,16 @@ def cmd_reference(args: argparse.Namespace) -> int:
         texts = load_corpus_texts(
             args.corpus / "data" / "corpus" / "provisions", reference.citations
         )
-        run = build_run(args.run_dir, reference, args.suite_manifest, texts)
+        runtime = json.loads(
+            (args.run_dir / "freeze.json").read_text(encoding="utf-8")
+        ).get("runtime")
+        release = _start_release(
+            args,
+            reference,
+            args.corpus,
+            Path(runtime) / "signing-trust-roots.json" if runtime else None,
+        )
+        run = build_run(args.run_dir, reference, args.suite_manifest, texts, release)
         write_records(args.records_out or args.run_dir / "records.jsonl", run.records)
         state = run.freeze["state"]
         starts = [
@@ -516,6 +571,19 @@ def cmd_reference(args: argparse.Namespace) -> int:
             "resume the run first, or pass --allow-partial (the ledger keeps one "
             "row per run id)"
         )
+    if (
+        row["origin"] in ("run", "kit")
+        and row["starts"]
+        and row["starts"]["not_measured"]
+        and args.ledger
+        and not args.dry_run
+        and not args.allow_partial
+    ):
+        raise ValueError(
+            f"the starts are not measured: {row['starts']['not_measured']}; give "
+            "--trust-roots, or pass --allow-partial (the ledger keeps one row per "
+            "run id)"
+        )
     ledger_rows = read_ledger(args.ledger) if args.ledger else []
     previous = previous_row(ledger_rows, row, run_id=args.compare_to)
     if previous is not None:
@@ -554,6 +622,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
     summary["version"] = row["encoder"]["version"]
     summary["commit"] = row["encoder"]["commit"]
     summary["controls_refused_correctly"] = row["controls"]["refused_correctly"]
+    summary["starts"] = row["starts"]
     summary["comparison"] = row["comparison"]
     print(json.dumps(summary, sort_keys=True))
     return 0
@@ -685,6 +754,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("benchmarks/encodebench_reference_v1.yaml"),
     )
+    ref.add_argument(
+        "--starts",
+        type=Path,
+        help="start expectations of a v1 reference file "
+        "(default: <reference>.starts.yaml beside <reference>.expect.yaml)",
+    )
+    ref.add_argument(
+        "--trust-roots",
+        type=Path,
+        help="signing-trust-roots.json that checks the corpus release for the "
+        "start audit (default: the one of the run's runtime or of the kit)",
+    )
     ref.add_argument("--run-dir", type=Path, help="run folder of run_reference.py")
     ref.add_argument("--kit", type=Path, help="A/B kit that ran the reference units")
     ref.add_argument("--arm", help="(--kit) the arm")
@@ -738,7 +819,7 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument(
         "--allow-partial",
         action="store_true",
-        help="append a run or kit row with unmeasured units to the ledger",
+        help="append a run or kit row with unmeasured units or starts to the ledger",
     )
     ref.set_defaults(func=cmd_reference)
     return parser

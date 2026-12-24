@@ -205,6 +205,18 @@
       "why": "A deferral is a recorded gap in the encoding. A gap that is vague, or rooted at the wrong place, cannot be audited or closed later, and it can hide law that the module should encode."
     },
     {
+      "category": "complete-source-unit:deferral",
+      "cause": "encoder_output",
+      "fix": "List each omitted output in `module.deferred_outputs` with the exact missing dependency, or remove `module.status` and encode the whole unit.",
+      "gate": "ci",
+      "id": "complete-source-unit:deferral/status-with-rules",
+      "requires": "A module with rules and status deferred or entity_not_supported must have a nonempty list of deferred outputs.",
+      "severity": "important",
+      "site": "axiom_encode/harness/source_completeness.py:_deferred_coverage",
+      "title": "Deferred module has rules but lists no missing outputs",
+      "why": "Dropping the list hides gaps and bypasses validation of their reasons."
+    },
+    {
       "category": "complete-source-unit:effective-date",
       "cause": "source_corpus",
       "fix": "Repair the row in the corpus and pin a release that holds it. No change to the encoding resolves this finding.",
