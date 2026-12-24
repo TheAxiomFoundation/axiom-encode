@@ -10750,9 +10750,6 @@ def _analyze_rulespec_payload(
     for reading, branch in demanded_branches:
         if reading.covers(branch):
             continue
-        if reading is marked and branch.path in structure_reported_paths:
-            # The reading of the text already asks for this part.
-            continue
         descendants = tuple(
             candidate
             for candidate in reading.branches

@@ -84,7 +84,18 @@ def deferral(reason, path="2"):
     return {"output": f"{TARGET}/{path}#receipt", "reason": reason}
 
 
-def analyze(body, rules=(), marks=None, deferred=(), citation=NZ):
+# With a case, the checks of the companion tests run too.
+CASES = (
+    {
+        "name": "A kite flies",
+        "period": "2021",
+        "input": {"full_levy": 40},
+        "output": {"kite_levy": 40, "rule_0": 40},
+    },
+)
+
+
+def analyze(body, rules=(), marks=None, deferred=(), citation=NZ, cases=CASES):
     content = yaml.safe_dump(
         {
             "format": "rulespec/v1",
@@ -98,7 +109,7 @@ def analyze(body, rules=(), marks=None, deferred=(), citation=NZ):
         body,
         corpus_citation_path=citation,
         publisher_spans=marks,
-        test_cases=[],
+        test_cases=list(cases),
         extract_numeric_occurrences=(
             vp.extract_typed_numeric_inventory_occurrences_from_text
         ),
@@ -213,16 +224,21 @@ def test_an_excerpt_over_two_subsections_counts_for_the_deepest_holders():
         "1/a",
         "2/a",
     ]
-    # A text that the row prints twice names no place.
-    twice = "1\nStop.\n2\nGo.\n3\nStop.\n4\nGo.\n"
-    assert asked(analyze(twice, [rule("Stop.\n2\nGo.")], marks_of(twice))) == ["3", "4"]
-    again = "1\na\nGo.\nb\nStop.\n2\na\nGo.\nb\nStop.\n"
-    assert asked(analyze(again, [rule("a\nGo.\nb\nStop.")], marks_of(again))) == [
-        "1/a",
-        "1/b",
-        "2/a",
-        "2/b",
+    # A quote that the row prints twice names no place.
+    twice = "".join(f"{n}\nPay if—\na\nit flies; or\nb\nit falls.\n" for n in "12")
+    quote = "a\nit flies; or\nb\nit falls."
+    every = ["1", "1/a", "1/b", "2", "2/a", "2/b"]
+    assert asked(analyze(twice, [rule(quote)], marks_of(twice))) == every
+    once = twice.replace("falls", "drops", 1)
+    assert asked(analyze(once, [rule(quote)], marks_of(once))) == [
+        path for path in every if path != "2"
     ]
+
+
+def test_a_quote_without_the_label_between_its_words_is_not_verbatim():
+    body = "1\nPay if—\na\nit flies; or\nb\nit falls.\n2\nStop.\n"
+    quotes = rule("it flies; or it falls.")
+    assert asked(analyze(body, [quotes], marks_of(body))) == ["1", "1/a", "1/b", "2"]
 
 
 def test_deferrals():
@@ -491,6 +507,28 @@ def test_a_boundary_under_a_false_sentence_is_asked_for_by_itself():
     before, after = _before_and_after(body, [rule("The levy is due.")], marks_of(body))
     gone = set(map(str, before.issues)) - set(map(str, after.issues))
     assert all("Satz 80 " in message for message in gone)
+
+
+def test_the_reading_of_the_text_keeps_its_own_demands():
+    # Brackets in the text have the numbers of marked subsections.
+    body = (
+        "1\nPay.\n2\nStop.\n3\nThe list is:\n(1) red kites:\n"
+        "(2) A pilot pays the levy if the pilot is at least 18 years old.\n"
+    )
+    marks = marks_of(body)
+    before, after = _before_and_after(body, [rule("Pay.")], marks)
+    assert {"1", "2"} <= set(asked(before))
+    assert set(map(str, before.issues)) <= set(map(str, after.issues))
+    # A parameter covers the (2) of the text. Its demand of a case at 18 stays,
+    # although the marked subsection (2) is missing.
+    age = {
+        **rule("the pilot is at least 18 years old", name="age"),
+        "kind": "parameter",
+    }
+    before, after = _before_and_after(body, [rule("Pay."), age], marks)
+    assert "2" not in asked(before) and "2" in asked(after)
+    boundary = "complete-source-unit:tests/boundary-unexercised"
+    assert found(before, boundary) == found(after, boundary) != []
 
 
 # --- before and after on made-up rows ----------------------------------------
