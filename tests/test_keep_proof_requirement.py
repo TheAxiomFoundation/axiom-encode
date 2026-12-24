@@ -165,9 +165,28 @@ def test_a_replacement_without_rules_keeps_its_own_refusal(run_encode_apply):
     attempt.apply.assert_not_called()
 
 
-def test_a_generated_file_that_does_not_parse_keeps_its_own_error():
-    assert proof_requirement_preservation_issues(rulespec(REQUIRED), "module: [") == []
-    assert with_proof_requirement("module: [") == "module: ["
+@pytest.mark.parametrize("generated", ["module: [", "", "- a", "only prose"])
+def test_a_generated_file_that_is_no_module_keeps_its_own_error(generated):
+    assert proof_requirement_preservation_issues(rulespec(REQUIRED), generated) == []
+    assert with_proof_requirement(generated) == generated
+
+
+@pytest.mark.parametrize("generated", ["", "- a", "only prose"])
+def test_encode_still_reports_the_defect_of_such_a_file(run_encode_apply, generated):
+    ci = SimpleNamespace(
+        validator_name="ci", issues=["no module"], error="no module", passed=False
+    )
+    attempt = encode(
+        run_encode_apply,
+        rulespec(REQUIRED),
+        generated,
+        validate=lambda *_a, **_k: SimpleNamespace(
+            all_passed=False, results={"ci": ci}
+        ),
+    )
+
+    assert attempt.exit_code == 1
+    assert "no module" in attempt.run.outcome["apply_error"]
 
 
 @pytest.mark.parametrize("proof", [ABSENT, REQUIRED])

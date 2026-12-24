@@ -82,14 +82,15 @@ def proof_requirement_preservation_issues(
     Without `module.proof_validation.required: true` the test-input check and the
     proof checks of the module's own repository pass over the module.
     """
-    if _requires_proof_validation(existing_content) is not True:
+    generated = _loaded_mapping(generated_content)
+    # A generated file that is no mapping is refused where it is validated. One
+    # without rules has nothing to prove: apply refuses it for that, and adding
+    # the requirement would not help.
+    if generated is None or not generated.get("rules"):
         return []
-    # A generated file that does not parse is refused where it is validated.
-    if _requires_proof_validation(generated_content) is not False:
-        return []
-    # A module without rules has nothing to prove. Apply refuses it for that, and
-    # adding the requirement would not help.
-    if not yaml.safe_load(generated_content).get("rules"):
+    if _requires_proof_validation(generated) or not _requires_proof_validation(
+        _loaded_mapping(existing_content)
+    ):
         return []
     return [
         ValidationIssue(
@@ -121,13 +122,16 @@ def with_proof_requirement(content: str) -> str:
     return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
 
 
-def _requires_proof_validation(content: str) -> bool | None:
-    """Whether the module requires proofs, or None when the YAML does not parse."""
+def _loaded_mapping(content: str) -> dict[str, Any] | None:
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, ValueError, RecursionError):
         return None
-    module = payload.get("module") if isinstance(payload, dict) else None
+    return payload if isinstance(payload, dict) else None
+
+
+def _requires_proof_validation(payload: dict[str, Any] | None) -> bool:
+    module = payload.get("module") if payload is not None else None
     proof = module.get("proof_validation") if isinstance(module, dict) else None
     return isinstance(proof, dict) and proof.get("required") is True
 
