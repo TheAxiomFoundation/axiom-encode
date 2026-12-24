@@ -28,7 +28,10 @@ from dataclasses import dataclass
 from typing import Final, Mapping, Sequence
 
 from axiom_encode import candidate_review_record
-from axiom_encode.rulespec_citation_paths import RULESPEC_ATOMIC_ROOTS
+from axiom_encode.rulespec_citation_paths import (
+    RULESPEC_ATOMIC_ROOTS,
+    citation_rulespec_path,
+)
 
 # The one switch. Read at call time; no environment variable, CLI flag,
 # dispatch input or repository setting turns it.
@@ -151,6 +154,13 @@ class Facts:
     # Signing runs already started for ``head_sha`` by the automatic lane.
     # A signing run that decides again counts the other runs, never itself.
     prior_dispatches: object
+    # Sign at landing time: a manifest binds the corpus release, so a new pin
+    # makes every signature that has not landed stale. Numbers of the open
+    # pull requests that are not a draft and change a corpus pin file, and of
+    # all open pull requests, drafts included, that change an encoding
+    # manifest (the signing lane opens its pull requests as drafts).
+    corpus_pin_pull_requests: object
+    signed_pull_requests: object
 
 
 @dataclass(frozen=True)
@@ -204,6 +214,23 @@ def _count(value: object) -> int | None:
     return value
 
 
+def _pull_request_numbers(value: object) -> tuple[int, ...] | None:
+    """Pull request numbers, or ``None``; ``bool`` is not a number."""
+
+    numbers = _sequence(value)
+    if numbers is None or not all(type(item) is int and item > 0 for item in numbers):
+        return None
+    return numbers
+
+
+def _named(numbers: Sequence[int]) -> str:
+    """At most five pull requests by number, and how many more there are."""
+
+    shown = ", ".join(f"#{number}" for number in numbers[:5])
+    more = len(numbers) - 5
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
 def _companion_of(module_path: str) -> str:
     return module_path[: -len(_MODULE_SUFFIX)] + _COMPANION_SUFFIX
 
@@ -236,6 +263,20 @@ def _is_citation(citation: object, country: str) -> bool:
         and not any(part in ("", ".", "..") for part in citation.split("/"))
         and (citation.startswith(country + "/") or citation.startswith(country + "-"))
     )
+
+
+def _is_path_of_citation(module_path: str, citation: str) -> bool:
+    """Whether the module lies at the one RuleSpec path of its citation.
+
+    The path rule that ``review-record create`` and the signing helpers use.
+    Without it a review of one source unit could admit a module at the path
+    of another one.
+    """
+
+    try:
+        return citation_rulespec_path(citation).as_posix() == module_path
+    except Exception:  # noqa: BLE001 - a citation without a path refuses
+        return False
 
 
 def _plain_record(record: object) -> dict | None:
@@ -388,6 +429,8 @@ def _unit_reasons(
         if not _is_citation(citation, country):
             reasons.append(f"{name}: the citation was not read")
             continue
+        if not _is_path_of_citation(name, str(citation)):
+            reasons.append(f"{name}: the module is not at the path of its citation")
         if not (_is_sha256(unit.module_sha256) and _is_sha256(unit.companion_sha256)):
             reasons.append(f"{name}: the file digests were not read")
             continue
@@ -525,6 +568,16 @@ def _repository_state_reasons(facts: Facts) -> list[str]:
         reasons.append("earlier automatic signing runs of this head were not read")
     elif prior != 0:
         reasons.append("an automatic signing run was already started for this head")
+    pins = _pull_request_numbers(facts.corpus_pin_pull_requests)
+    if pins is None:
+        reasons.append("the open changes of the corpus pin were not read")
+    elif pins:
+        reasons.append(f"a ready pull request changes the corpus pin: {_named(pins)}")
+    signed = _pull_request_numbers(facts.signed_pull_requests)
+    if signed is None:
+        reasons.append("the signed units that have not landed were not read")
+    elif signed:
+        reasons.append(f"another signed unit has not landed: {_named(signed)}")
     return reasons
 
 

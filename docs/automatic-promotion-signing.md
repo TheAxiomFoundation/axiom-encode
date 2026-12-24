@@ -268,7 +268,8 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   also changes the index file is refused, which is stricter than the
   owner-dispatch admission); the citation has the form that the signing
   selector takes, starts with the repository's country and is the citation
-  of no other unit, also by letter case; every module has an executable rule; a well-formed `passed`
+  of no other unit, also by letter case; the module path is the one path of
+  its citation (`citation_rulespec_path`); every module has an executable rule; a well-formed `passed`
   record, judged and digested as one plain JSON copy, for the unit's citation, path and exact digests, checked by the
   record reader of #2362, from an encoder version between the floor and the
   signing version; exactly one trusted `success` status whose description is
@@ -276,8 +277,26 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   outstanding changes-requested review; the encoder `main` head is covered
   by a version bump; the RuleSpec merge queue is empty; no earlier automatic
   run for this head (a signing run that decides again counts the other runs,
-  not itself). A fact that is missing, of another type or not
+  not itself); no ready pull request changes the corpus pin, and no other
+  signed unit waits to land (next point). A fact that is missing, of another type or not
   completely read refuses.
+- **Sign at landing time.** A manifest binds the corpus release, so a new pin
+  makes every signature that has not landed stale. The lane signs a unit only
+  when that unit can land next (`auto_promotion_facts.read_landing_state`,
+  every open pull request of the RuleSpec repository with its files):
+  - It refuses while an open pull request that is not a draft changes
+    `.axiom/toolchain.toml` or `.axiom/workflow-toolchain.toml`. A queued pull
+    request is not a draft, so it counts. Any change of these files counts:
+    the first one also holds the digest of the waiver set.
+  - It refuses while any open pull request, draft or not and into any branch,
+    changes a file under `.axiom/encoding-manifests/`. Drafts count, because
+    the signing lane opens its pull requests as drafts. So an abandoned signed
+    pull request stops the lane until somebody closes it, and a unit is signed
+    again only after its stale signed pull request is closed. The refusal
+    names at most five of them.
+  - Both are read once, at admission. A pin change that becomes ready later
+    makes that signature stale: merge `main` into the candidate, publish the
+    stored review for the new head (same bytes, no new review), sign again.
 - **Validation** stays where it is: in the signing run, on the signing encoder
   version, before the signature.
 
@@ -503,6 +522,16 @@ review-fix cycle.
      queue branch only for an entry that it builds. An entry that lands
      moves `main`, which every revalidation reads. An authenticated read of
      the queue entries replaces the proxy when one exists.
+   - `read_landing_state` asks the GraphQL API, which needs a token, so the
+     caller supplies a `query` for it, as it supplies `fetch`. On 2026-12-23 it
+     took 40 requests for the open pull requests of `rulespec-us`: one for
+     each 100 pull requests and one for each further 100 files of one. The
+     root provisioner has no token. It must take the two facts from the step
+     that read them, which is weaker than a fact that it reads itself. A wrong
+     value there costs a signature that is stale at landing; it admits no
+     other bytes.
+   - `reads_after_preflight` counts the reads of an owner run. A harness run
+     makes more, so the wiring must reserve its own number.
 5. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist
@@ -526,6 +555,9 @@ request does them.
    changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the
    signing key and a token that can open the lane pull request.
+   Close the signed pull requests that will not land. On 2026-12-23 there
+   were 75 open pull requests in `rulespec-us` that change a manifest, and
+   each one keeps the lane closed.
 7. Canaries on the hosted runner, switch still off for everything else:
    first a candidate with a forged status (must be refused before the
    supervisor is provisioned), then a candidate with a failed review, then one

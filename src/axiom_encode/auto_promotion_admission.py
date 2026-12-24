@@ -68,6 +68,8 @@ def decide(
     encoder_head_versioned: object,
     signing_encoder_version: object,
     prior_dispatches: object,
+    corpus_pin_pull_requests: object,
+    signed_pull_requests: object,
 ) -> tuple[str | None, tuple[str, ...]]:
     """The gate's decision on facts read now.
 
@@ -84,6 +86,8 @@ def decide(
         encoder_head_versioned=encoder_head_versioned,
         signing_encoder_version=signing_encoder_version,
         prior_dispatches=prior_dispatches,
+        corpus_pin_pull_requests=corpus_pin_pull_requests,
+        signed_pull_requests=signed_pull_requests,
     )
     decision = auto_promotion_gate.decide(facts)
     if decision.dispatch is not True:

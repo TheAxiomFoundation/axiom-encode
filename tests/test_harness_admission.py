@@ -59,6 +59,8 @@ CONTEXT = admission.HarnessContext(
     encoder_head_versioned=True,
     signing_encoder_version=VERSION,
     prior_dispatches=0,
+    corpus_pin_pull_requests=(),
+    signed_pull_requests=(),
 )
 
 
@@ -510,6 +512,10 @@ def test_a_module_without_an_executable_rule_refuses(opened, api, tmp_path) -> N
         (replace(CONTEXT, prior_dispatches=1), "already started for this head"),
         (replace(CONTEXT, prior_dispatches=None), "were not read"),
         (replace(CONTEXT, prior_dispatches=False), "were not read"),
+        (replace(CONTEXT, corpus_pin_pull_requests=(7,)), "corpus pin: #7"),
+        (replace(CONTEXT, corpus_pin_pull_requests=None), "corpus pin were not read"),
+        (replace(CONTEXT, signed_pull_requests=(8,)), "has not landed: #8"),
+        (replace(CONTEXT, signed_pull_requests=None), "not landed were not read"),
     ],
 )
 def test_the_context_facts_must_be_read(opened, api, context, reason) -> None:
@@ -681,6 +687,8 @@ def read(api: dict, **changes: object) -> gate.Facts:
         "encoder_head_versioned": True,
         "signing_encoder_version": VERSION,
         "prior_dispatches": 0,
+        "corpus_pin_pull_requests": (),
+        "signed_pull_requests": (),
     } | changes
     return facts_reader.read_facts(api.__getitem__, **arguments)
 
@@ -834,6 +842,137 @@ def test_two_records_for_one_unit_are_no_record(opened, api, record) -> None:
 
 
 # --- The environment of a signing run -------------------------------------------
+
+# --- What a new signature waits for --------------------------------------------
+
+PIN = ".axiom/toolchain.toml"
+MANIFEST = ".axiom/encoding-manifests/us/statutes/7/2024/e.json"
+
+
+def _files(*paths: object, total: object = None, cursor: object = None) -> dict:
+    return {
+        "totalCount": len(paths) if total is None else total,
+        "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+        "nodes": [{"path": path} for path in paths],
+    }
+
+
+def _open(number: object, *paths: str, draft: object = False, **more: object) -> dict:
+    return {"number": number, "isDraft": draft, "files": _files(*paths, **more)}
+
+
+def _page(*pulls: dict, total: object = None, cursor: object = None) -> dict:
+    return {
+        "data": {
+            "repository": {
+                "pullRequests": {
+                    "totalCount": len(pulls) if total is None else total,
+                    "pageInfo": {
+                        "hasNextPage": cursor is not None,
+                        "endCursor": cursor,
+                    },
+                    "nodes": list(pulls),
+                }
+            }
+        }
+    }
+
+
+def _landing(*answers: object) -> tuple[facts_reader.LandingState, list[dict]]:
+    left = list(answers)
+    asked: list[dict] = []
+
+    def query(text: str, variables: dict) -> object:
+        assert text.startswith("query(")
+        asked.append(variables)
+        return left.pop(0)
+
+    state = facts_reader.read_landing_state(query, "TheAxiomFoundation/rulespec-us")
+    assert left == []
+    return state, asked
+
+
+def test_an_open_list_without_a_pin_or_a_manifest_holds_nothing_back() -> None:
+    state, asked = _landing(_page(_open(1, "us/statutes/7/2024/e.yaml"), _open(2)))
+    assert state == facts_reader.LandingState((), ())
+    assert asked == [
+        {"owner": "TheAxiomFoundation", "name": "rulespec-us", "after": None}
+    ]
+
+
+def test_a_ready_pin_change_and_every_signed_unit_are_named() -> None:
+    state, _asked = _landing(
+        _page(
+            _open(1, PIN),
+            _open(2, PIN, draft=True),
+            _open(3, ".axiom/workflow-toolchain.toml"),
+            _open(4, "us/statutes/7/2024/e.yaml", MANIFEST, draft=True),
+            _open(5, MANIFEST),
+            _open(6, "docs/.axiom/toolchain.toml", "x/.axiom/encoding-manifests/a"),
+        )
+    )
+    assert state == facts_reader.LandingState((1, 3), (4, 5))
+
+
+def test_every_page_of_pull_requests_and_of_files_is_read() -> None:
+    long = _open(7, *(f"us/{n}.yaml" for n in range(100)), total=101, cursor="f1")
+    state, asked = _landing(
+        _page(long, total=2, cursor="p1"),
+        _page(_open(8, PIN), total=2),
+        {
+            "data": {
+                "repository": {"pullRequest": {"files": _files(MANIFEST, total=101)}}
+            }
+        },
+    )
+    assert state == facts_reader.LandingState((8,), (7,))
+    assert asked[1]["after"] == "p1"
+    assert (asked[2]["number"], asked[2]["after"]) == (7, "f1")
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (None,),
+        ({"errors": [{"message": "x"}], **_page(_open(1))},),
+        ({"data": {"repository": None}},),
+        (_page(_open(1), total=2),),
+        (_page(_open(1), _open(1)),),
+        (_page(_open(True)),),
+        (_page(_open(0)),),
+        (_page(_open(1, draft=None)),),
+        (_page(_open(1, PIN, total=2)),),
+        (_page({"number": 1, "isDraft": False, "files": None}),),
+        (_page(_open(1, None)),),  # type: ignore[arg-type]
+        (_page(_open(1), total=2, cursor=""),),
+        (_page(_open(1), total=2, cursor="p1"), None),
+        (_page(_open(1, "a", total=2, cursor="f1")), {"data": None}),
+    ],
+)
+def test_an_incomplete_list_is_unread_and_the_gate_refuses(
+    opened, api, answers: tuple
+) -> None:
+    state, _asked = _landing(*answers)
+    assert state == facts_reader.LandingState(None, None)
+    decision = gate.decide(
+        read(
+            api,
+            corpus_pin_pull_requests=state.corpus_pin_pull_requests,
+            signed_pull_requests=state.signed_pull_requests,
+        )
+    )
+    assert decision.dispatch is False
+    assert len(decision.reasons) == 2
+
+
+def test_a_query_that_fails_is_unread() -> None:
+    def query(_text: str, _variables: dict) -> object:
+        raise ValueError("GitHub answered 502")
+
+    assert facts_reader.read_landing_state(
+        query, "TheAxiomFoundation/rulespec-us"
+    ) == facts_reader.LandingState(None, None)
+
 
 HARNESS_RUN = {
     "actor": "github-actions[bot]",

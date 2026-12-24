@@ -132,6 +132,8 @@ def facts(**changes: object) -> gate.Facts:
         signing_encoder_version=VERSION,
         merge_queue_entries=0,
         prior_dispatches=0,
+        corpus_pin_pull_requests=(),
+        signed_pull_requests=(),
     )
     return dataclasses.replace(base, **changes)
 
@@ -359,6 +361,17 @@ BAD_FACTS = [
     ({"merge_queue_entries": -1}, "merge queue was not read"),
     ({"prior_dispatches": 1}, "already started for this head"),
     ({"prior_dispatches": None}, "earlier automatic signing runs"),
+    # Sign at landing time.
+    ({"corpus_pin_pull_requests": (7,)}, "changes the corpus pin: #7"),
+    ({"corpus_pin_pull_requests": None}, "changes of the corpus pin were not read"),
+    ({"corpus_pin_pull_requests": 0}, "changes of the corpus pin were not read"),
+    ({"corpus_pin_pull_requests": (True,)}, "corpus pin were not read"),
+    ({"corpus_pin_pull_requests": (0,)}, "corpus pin were not read"),
+    ({"signed_pull_requests": (8, 9)}, "signed unit has not landed: #8, #9"),
+    ({"signed_pull_requests": range(1, 8)}, "signed units that have not landed were"),
+    ({"signed_pull_requests": tuple(range(1, 8))}, "#5 and 2 more"),
+    ({"signed_pull_requests": None}, "signed units that have not landed were not"),
+    ({"signed_pull_requests": ("8",)}, "signed units that have not landed were not"),
     ({"signing_encoder_version": None}, "signing encoder version was not read"),
     ({"signing_encoder_version": "0.2"}, "signing encoder version was not read"),
     ({"signing_encoder_version": VERSION + "x"}, "signing encoder version was not"),
@@ -388,6 +401,14 @@ BAD_UNITS = [
     ({"rule_count": True}, "rule count was not read"),
     ({"citation": None}, "citation was not read"),
     ({"citation": "us-ks/statute/79-32-999"}, "the record is for citation"),
+    # Record, status and files agree; only the path is of another citation.
+    (
+        {
+            "citation": "us/statute/7/2015",
+            "record": lambda: record("us/statute/7/2015", MODULE),
+        },
+        "the module is not at the path of its citation",
+    ),
     ({"module_sha256": None}, "file digests were not read"),
     ({"module_sha256": "9" * 64}, "the module changed after the review"),
     ({"companion_sha256": "2" * 63}, "file digests were not read"),
@@ -722,15 +743,15 @@ def test_the_digest_orders_records_by_module_path(opened: None) -> None:
     """Not by record content: here the two orders are opposite."""
 
     def make(citation: str, name: str) -> gate.Unit:
-        path = f"us-ks/statutes/{name}.yaml"
+        path = f"us-ks/policies/{name}.yaml"
         return unit(
             citation=citation,
             module_path=path,
-            companion_path=f"us-ks/statutes/{name}.test.yaml",
+            companion_path=f"us-ks/policies/{name}.test.yaml",
             record=record(citation, path),
         )
 
-    low, high = make("us-ks/statute/zz", "aa"), make("us-ks/statute/aa", "zz")
+    low, high = make("us-ks/policy/aa", "aa"), make("us-ks/form/zz", "zz")
     texts = [records.crr.canonical_json(item.record) for item in (low, high)]
     assert texts[0] > texts[1]
     expected = gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(
@@ -955,7 +976,13 @@ def test_two_units_of_one_citation_refuse(opened: None, citation: str) -> None:
             statuses=(status(description=description(*units)),),
         )
     )
-    assert decision == gate.Decision(False, ("two units name the same citation",))
+    assert decision == gate.Decision(
+        False,
+        (
+            "two units name the same citation",
+            f"{SECOND}: the module is not at the path of its citation",
+        ),
+    )
 
 
 def test_one_bad_unit_of_two_refuses_all(opened: None) -> None:

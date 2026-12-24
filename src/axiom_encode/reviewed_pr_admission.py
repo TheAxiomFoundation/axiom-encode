@@ -1472,6 +1472,10 @@ class HarnessContext:
     signing_encoder_version: object = None
     # Signing runs already started for this head by the automatic lane.
     prior_dispatches: object = None
+    # Numbers of the pull requests that change the corpus pin, and of those
+    # that hold a signed unit (``auto_promotion_facts.read_landing_state``).
+    corpus_pin_pull_requests: object = None
+    signed_pull_requests: object = None
 
 
 def _harness_decision(
@@ -1499,6 +1503,8 @@ def _harness_decision(
         encoder_head_versioned=context.encoder_head_versioned,
         signing_encoder_version=context.signing_encoder_version,
         prior_dispatches=context.prior_dispatches,
+        corpus_pin_pull_requests=context.corpus_pin_pull_requests,
+        signed_pull_requests=context.signed_pull_requests,
     )
     if type(answer) is not tuple or len(answer) != 2:
         raise AdmissionError("automatic promotion refused: no decision")

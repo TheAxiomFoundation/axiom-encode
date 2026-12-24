@@ -13,9 +13,11 @@ Rules of the reader:
   pull request whose live head is another commit gives no head at all.
 - It reads through the ``fetch`` it is given (the anonymous reader of the
   admission in a signing run). It holds no token and writes nothing.
-- Three facts are not GitHub reads of the candidate and are passed in:
+- Five facts are not GitHub reads of the candidate and are passed in:
   whether the encoder main head is covered by a version bump, the version of
-  the signing encoder, and the number of earlier automatic runs for the head.
+  the signing encoder, the number of earlier automatic runs for the head, and
+  the two facts of ``read_landing_state``. That reader asks the GraphQL API,
+  which needs a token, so the caller supplies a second callable for it.
 
 See ``docs/automatic-promotion-signing.md``. Nothing here is active: the gate
 is switched off and enrols no publisher.
@@ -28,6 +30,7 @@ import hashlib
 import re
 import urllib.parse
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 import yaml
@@ -47,7 +50,34 @@ _SHA1 = re.compile(r"[0-9a-f]{40}")
 _MODULE_SUFFIX: Final = ".yaml"
 _COMPANION_SUFFIX: Final = ".test.yaml"
 
+# The files of a RuleSpec repository that pin the corpus. A change of any
+# value in them counts, also of one that is not the corpus: the first file
+# holds the digest of the waiver set too.
+CORPUS_PIN_PATHS: Final = frozenset(
+    {".axiom/toolchain.toml", ".axiom/workflow-toolchain.toml"}
+)
+MANIFEST_PREFIX: Final = ".axiom/encoding-manifests/"
+# GitHub lists at most 3,000 files of one pull request.
+MAX_FILE_PAGES: Final = 30
+
 Fetch = Callable[[str], object]
+# One GraphQL request: the query and its variables, giving the decoded answer.
+Query = Callable[[str, dict[str, object]], object]
+
+_FILES: Final = "totalCount pageInfo{hasNextPage endCursor} nodes{path}"
+OPEN_PULL_REQUESTS_QUERY: Final = (
+    "query($owner:String!,$name:String!,$after:String)"
+    "{repository(owner:$owner,name:$name)"
+    "{pullRequests(states:OPEN,first:100,after:$after,"
+    "orderBy:{field:CREATED_AT,direction:ASC})"
+    "{totalCount pageInfo{hasNextPage endCursor}"
+    " nodes{number isDraft files(first:100){" + _FILES + "}}}}}"
+)
+PULL_REQUEST_FILES_QUERY: Final = (
+    "query($owner:String!,$name:String!,$number:Int!,$after:String)"
+    "{repository(owner:$owner,name:$name){pullRequest(number:$number)"
+    "{files(first:100,after:$after){" + _FILES + "}}}}"
+)
 
 
 def _read(fetch: Fetch, path: str) -> object:
@@ -240,6 +270,116 @@ def _merge_queue_entries(fetch: Fetch, repository: str) -> int | None:
     return len(refs)
 
 
+@dataclass(frozen=True)
+class LandingState:
+    """Open pull requests that a new signature must wait for, by number.
+
+    ``None`` when the list was not completely read; the gate then refuses.
+    """
+
+    # Not a draft (a queued pull request is not a draft) and changes a file
+    # of ``CORPUS_PIN_PATHS``.
+    corpus_pin_pull_requests: tuple[int, ...] | None
+    # Changes an encoding manifest. Drafts count: the signing lane opens its
+    # pull requests as drafts.
+    signed_pull_requests: tuple[int, ...] | None
+
+
+def _connection(
+    read_page: Callable[[str | None], object], max_pages: int
+) -> list[dict] | None:
+    """Every node of one GraphQL connection, or ``None``.
+
+    ``None`` also when the nodes are not as many as GitHub counts: an entry
+    that opens or closes between two pages moves the pages.
+    """
+
+    nodes: list[dict] = []
+    after: object = None
+    for _ in range(max_pages):
+        page = read_page(after)  # type: ignore[arg-type]
+        entries = _field(page, "nodes")
+        total = _field(page, "totalCount")
+        more = _field(page, "pageInfo", "hasNextPage")
+        if (
+            type(entries) is not list
+            or not all(type(entry) is dict for entry in entries)
+            or type(total) is not int
+            or type(more) is not bool
+        ):
+            return None
+        nodes.extend(entries)
+        if not more:
+            return nodes if len(nodes) == total else None
+        after = _field(page, "pageInfo", "endCursor")
+        if type(after) is not str or not after:
+            return None
+    return None
+
+
+def read_landing_state(query: Query, repository: str) -> LandingState:
+    """Which open pull requests hold a new signature back.
+
+    A manifest binds the corpus release. So one signed unit lands before the
+    next one is signed, and nothing is signed while a change of the pin is
+    ready to land. This reads every open pull request, into any branch, with
+    its changed files.
+    """
+
+    unread = LandingState(None, None)
+    owner, _, name = repository.partition("/")
+
+    def ask(text: str, *path: str, **variables: object) -> object:
+        try:
+            answer = query(text, {"owner": owner, "name": name, **variables})
+        except Exception:  # noqa: BLE001 - a read that fails is an unread fact
+            return None
+        if type(answer) is not dict or answer.get("errors"):
+            return None
+        return _field(answer, "data", "repository", *path)
+
+    pulls = _connection(
+        lambda after: ask(OPEN_PULL_REQUESTS_QUERY, "pullRequests", after=after),
+        MAX_PAGES,
+    )
+    if pulls is None:
+        return unread
+    pins: list[int] = []
+    signed: list[int] = []
+    seen: set[int] = set()
+    for pull in pulls:
+        number = pull.get("number")
+        draft = pull.get("isDraft")
+        if type(number) is not int or number <= 0 or type(draft) is not bool:
+            return unread
+        if number in seen:
+            return unread
+        seen.add(number)
+
+        def files_page(
+            after: str | None, first: object = pull.get("files"), of: int = number
+        ) -> object:
+            if after is None:
+                return first
+            return ask(
+                PULL_REQUEST_FILES_QUERY,
+                "pullRequest",
+                "files",
+                number=of,
+                after=after,
+            )
+
+        files = _connection(files_page, MAX_FILE_PAGES)
+        if files is None or not all(type(item.get("path")) is str for item in files):
+            return unread
+        paths = [str(item["path"]) for item in files]
+        if not draft and not CORPUS_PIN_PATHS.isdisjoint(paths):
+            pins.append(number)
+        if any(path.startswith(MANIFEST_PREFIX) for path in paths):
+            signed.append(number)
+    return LandingState(tuple(pins), tuple(signed))
+
+
 def read_facts(
     fetch: Fetch,
     *,
@@ -250,11 +390,13 @@ def read_facts(
     encoder_head_versioned: object,
     signing_encoder_version: object,
     prior_dispatches: object,
+    corpus_pin_pull_requests: object,
+    signed_pull_requests: object,
 ) -> gate.Facts:
     """Read every fact of one candidate at ``head``.
 
     ``units`` names the candidate's units as (citation, module path) pairs,
-    as the dispatch names them. The three last arguments are passed through
+    as the dispatch names them. The five last arguments are passed through
     to the gate unchanged.
     """
 
@@ -332,4 +474,6 @@ def read_facts(
         signing_encoder_version=signing_encoder_version,
         merge_queue_entries=_merge_queue_entries(fetch, repository),
         prior_dispatches=prior_dispatches,
+        corpus_pin_pull_requests=corpus_pin_pull_requests,
+        signed_pull_requests=signed_pull_requests,
     )
