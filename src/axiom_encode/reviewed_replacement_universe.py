@@ -1,9 +1,11 @@
 """Whole-tree before/after validation of a reviewed replacement.
 
-``UNIVERSE_VALIDATION_ENABLED`` is ``True``. Only the replacement lane calls
-this module, and that lane is off (``REVIEWED_REPLACEMENT_ENABLED``). While the
-switch is not exactly ``True`` every public function refuses before it reads
-anything.
+``UNIVERSE_VALIDATION_ENABLED`` is ``True``. While it is not exactly ``True``
+every public function refuses before it reads anything. The replacement writer
+(``cli.py``), the pin cascade and the timing trial
+``scripts/time_whole_tree_validation.py`` import this module, each inside a
+function. The writer and the pin cascade belong to the replacement lane, and
+that lane is off (``REVIEWED_REPLACEMENT_ENABLED``).
 
 Design: ``docs/reviewed-replacement-cross-jurisdiction.md``. The lane never
 decides which units a replacement can affect. It compiles every module and
