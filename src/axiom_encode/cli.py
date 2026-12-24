@@ -195,8 +195,10 @@ from .encode_apply_checks import (
     apply_landing_path_refusal,
     apply_plan_capture_issue,
     apply_test_rewrite_refusals,
+    proof_requirement_preservation_issues,
     review_finding_noop,
     unread_input_issue,
+    with_proof_requirement,
 )
 from .encode_timing import (
     PHASE_APPLY_REPAIR,
@@ -13532,9 +13534,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             "the canonical owner position holds a manifest of another module"
         )
     superseded = {path: raw for path, raw in census.items() if path not in ignored}
-    preservation = _source_relation_preservation_issues(
-        old[primary].decode("utf-8"), new[primary].decode("utf-8")
-    )
+    replaced_and_new = (old[primary].decode("utf-8"), new[primary].decode("utf-8"))
+    preservation = [
+        *_source_relation_preservation_issues(*replaced_and_new),
+        *proof_requirement_preservation_issues(*replaced_and_new),
+    ]
     if preservation:
         raise ValueError("; ".join(preservation))
     canonical_manifest = repo_path / layouts[0]
@@ -74639,6 +74643,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         / relative_output
     )
     existing_target_oracle_contract = None
+    # Refused after validation, so that a retry also gets the validators' findings.
+    # A dropped source_relation returns before it: that retry gets the two
+    # refusals, and the validators' findings only on the next try.
+    dropped_requirement_issues: list[str] = []
     if (
         replacement_overlay_scope
         and legacy_replacement is None
@@ -74664,6 +74672,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 target=target,
             )
         )
+        dropped_requirement_issues = [
+            retype(issue, f"{relative_output}: {issue}")
+            for issue in proof_requirement_preservation_issues(
+                existing_content, generated_content
+            )
+        ]
         preservation_issues = _source_relation_preservation_issues(
             existing_content,
             generated_content,
@@ -74671,7 +74685,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         if preservation_issues:
             return (
                 False,
-                [f"{relative_output}: {issue}" for issue in preservation_issues],
+                [
+                    *(f"{relative_output}: {issue}" for issue in preservation_issues),
+                    *dropped_requirement_issues,
+                ],
                 {},
             )
 
@@ -74785,6 +74802,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     {},
                 )
             old_content = legacy_replacement.deleted_files[0].raw.decode("utf-8")
+            dropped_requirement_issues = dropped_requirement_issues or [
+                retype(issue, f"{relative_output}: {issue}")
+                for issue in proof_requirement_preservation_issues(
+                    old_content, generated_content
+                )
+            ]
             preservation_issues = _source_relation_preservation_issues(
                 old_content,
                 output_file.read_text(),
@@ -74792,7 +74815,13 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if preservation_issues:
                 return (
                     False,
-                    [f"{relative_output}: {issue}" for issue in preservation_issues],
+                    [
+                        *(
+                            f"{relative_output}: {issue}"
+                            for issue in preservation_issues
+                        ),
+                        *dropped_requirement_issues,
+                    ],
                     {},
                 )
             try:
@@ -74804,6 +74833,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 return False, [str(exc)], {}
         overlay_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(output_file, overlay_target)
+        if dropped_requirement_issues:
+            # The candidate is refused below. Its other findings are those of the
+            # module with the requirement, which turns more checks on.
+            overlay_target.write_text(with_proof_requirement(generated_content))
         overlay_test = _rulespec_test_path(overlay_target)
         generated_companion = output_test.exists()
         if generated_companion:
@@ -74987,6 +75020,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if validation_observer is not None and not record_apply_snapshot:
                 validation_observer(validations)
             if all(validation.all_passed for _, validation in validations):
+                if dropped_requirement_issues:
+                    break
                 exact_relative_paths = {
                     Path(*item.path.parts[1:])
                     for dependent in (
@@ -75466,7 +75501,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             validations = validate_overlay()
         if validation_observer is not None:
             validation_observer(validations)
-        issues: list[str] = []
+        issues: list[str] = [*dropped_requirement_issues]
         for validated_file, validation in validations:
             if getattr(validation, "all_passed", False):
                 continue
