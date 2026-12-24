@@ -1084,3 +1084,30 @@ def test_the_receipt_engine_commit_must_equal_the_tools_commit(
 
     issues = _tamper_receipt(run, gate_only)
     assert any("names another validation engine" in i for i in issues), issues
+
+
+def test_a_pre_monorepo_owner_of_a_pinner_refuses(tmp_path, monkeypatch):
+    """Gap D1: a pinner's owner at the historical-root position that names it
+    only without the jurisdiction. No citation of a pinner is admitted, so
+    the admission can neither supersede it nor leave it."""
+    module_globals = globals()
+    monkeypatch.setitem(module_globals, "P_JURISDICTION", _P_HISTORICAL)
+    with pytest.raises(admission.AdmissionError) as caught:
+        cascade_writer(
+            tmp_path,
+            None,
+            monkeypatch,
+            engine_pin="",
+            # Even with the replacement's own citation: it is not the pinner's.
+            pinner_owner=(
+                json.dumps(
+                    json.loads(V1_GENERATED_PINNER) | {"citation": promotion.CITATION},
+                    sort_keys=True,
+                )
+                + "\n"
+            ).encode(),
+        )
+    assert str(caught.value).startswith(
+        f"pinner {PINNER}: owner manifest {_P_HISTORICAL} names this module only "
+        "through paths without the jurisdiction"
+    )
