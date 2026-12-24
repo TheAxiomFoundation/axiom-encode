@@ -134,7 +134,7 @@ def _dated(*versions: tuple[str, str]) -> dict:
     }
 
 
-def _environment(rule: dict) -> dict:
+def _dated_values(rule: dict) -> dict:
     """The named values that the companion-test checks read."""
 
     content = _module(rule)
@@ -145,8 +145,8 @@ def _environment(rule: dict) -> dict:
 
 
 def test_a_fraction_holds_from_its_own_start_as_its_decimal_does():
-    fraction = _environment(_dated(("2020-01-01", "1 / 2")))
-    assert fraction == _environment(_dated(("2020-01-01", "0.5")))
+    fraction = _dated_values(_dated(("2020-01-01", "1 / 2")))
+    assert fraction == _dated_values(_dated(("2020-01-01", "0.5")))
     assert fraction["half_share"].versions == (("2020-01-01", "", 0.5),)
     for day, value in (("2019-12-31", None), ("2020-01-01", 0.5)):
         found = sc._formula_environment_for_case(fraction, {"period": day})
@@ -154,8 +154,8 @@ def test_a_fraction_holds_from_its_own_start_as_its_decimal_does():
 
 
 def test_two_dated_fractions_keep_both_values():
-    fractions = _environment(_dated(("2020-01-01", "1 / 2"), ("2022-01-01", "3 / 4")))
-    assert fractions == _environment(
+    fractions = _dated_values(_dated(("2020-01-01", "1 / 2"), ("2022-01-01", "3 / 4")))
+    assert fractions == _dated_values(
         _dated(("2020-01-01", "0.5"), ("2022-01-01", "0.75"))
     )
     for day, value in (("2021-06-01", 0.5), ("2022-06-01", 0.75)):
@@ -165,7 +165,7 @@ def test_two_dated_fractions_keep_both_values():
 
 def test_a_derived_fraction_is_no_dated_constant():
     rule = _dated(("2020-01-01", "1 / 2")) | {"kind": "derived"}
-    assert "half_share" not in _environment(rule)
+    assert "half_share" not in _dated_values(rule)
 
 
 # -- the English article --------------------------------------------------------
