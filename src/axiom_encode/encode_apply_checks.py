@@ -13,6 +13,7 @@ from .harness.validator_pipeline import (
     RuleSpecCompanionActuals,
     _safe_load_unique_keys,
 )
+from .yaml_serialization import safe_dump_yaml
 
 _REVIEW_FIX = (
     "Make the change requested by the finding or record the genuinely blocked "
@@ -97,6 +98,23 @@ def proof_requirement_preservation_issues(
             expected="true",
         )
     ]
+
+
+def with_proof_requirement(content: str) -> str:
+    """The module with the strict-proof requirement set, when it can be loaded."""
+    try:
+        payload = _safe_load_unique_keys(content)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return content
+    module = payload.get("module") if isinstance(payload, dict) else None
+    if not isinstance(module, dict):
+        return content
+    proof = module.get("proof_validation")
+    module["proof_validation"] = {
+        **(proof if isinstance(proof, dict) else {}),
+        "required": True,
+    }
+    return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
 
 
 def _requires_proof_validation(content: str) -> bool | None:

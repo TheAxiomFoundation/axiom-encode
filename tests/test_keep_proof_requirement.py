@@ -12,6 +12,10 @@ import pytest
 import yaml
 
 from axiom_encode import cli
+from axiom_encode.encode_apply_checks import (
+    proof_requirement_preservation_issues,
+    with_proof_requirement,
+)
 from tests.test_encode_review_finding_apply import (
     BASE_CASES,
     BASE_RULESPEC,
@@ -68,6 +72,35 @@ def test_encode_refuses_a_replacement_without_the_requirement(run_encode_apply, 
     assert attempt.target.read_text() == base
 
 
+def test_the_refusal_also_reports_every_other_defect(run_encode_apply):
+    # A refusal before validation hid these. The attempt then looked like the
+    # one with the fewest defects, and the retries started from it.
+    seen = []
+
+    def validate(path, **_kwargs):
+        seen.append(yaml.safe_load(path.read_text())["module"]["proof_validation"])
+        issues = ["first defect", "second defect"]
+        ci = SimpleNamespace(
+            validator_name="ci", issues=issues, error=issues[0], passed=False
+        )
+        return SimpleNamespace(all_passed=False, results={"ci": ci})
+
+    attempt = encode(
+        run_encode_apply,
+        rulespec(REQUIRED),
+        rulespec(formula="14"),
+        retry=True,
+        validate=validate,
+    )
+
+    assert attempt.exit_code == 1
+    # The other findings are those of the module with the requirement.
+    assert seen and all(proof == REQUIRED for proof in seen)
+    feedback = attempt.generate.call_args_list[1].kwargs["validation_retry_feedback"]
+    for expected in (DROPPED, "first defect", "second defect"):
+        assert any(expected in issue for issue in feedback)
+
+
 def test_the_next_attempt_is_told_what_is_missing(run_encode_apply):
     attempt = encode(
         run_encode_apply, rulespec(REQUIRED), rulespec(formula="14"), retry=True
@@ -117,10 +150,8 @@ def test_a_new_module_without_the_requirement_is_unchanged(run_encode_apply):
 
 
 def test_a_generated_file_that_does_not_parse_keeps_its_own_error():
-    assert (
-        cli._replaced_module_preservation_issues(rulespec(REQUIRED), "module: [\n")
-        == []
-    )
+    assert proof_requirement_preservation_issues(rulespec(REQUIRED), "module: [") == []
+    assert with_proof_requirement("module: [") == "module: ["
 
 
 @pytest.mark.parametrize("proof", [ABSENT, REQUIRED])
@@ -166,7 +197,7 @@ def test_legacy_replacement_reads_the_deleted_module(staged, monkeypatch, proof)
         )
     )
     if proof is ABSENT:
-        assert not ok and not reached
+        assert not ok and reached
         assert len(issues) == 1 and DROPPED in issues[0]
         assert issues[0].check == "rulespec:proof-requirement-dropped"
     else:
