@@ -14445,6 +14445,12 @@ _COMPLETENESS_ENCODE_FIRST_FIXES = {
         "branch; defer the branch only on a deferral ground listed in the "
         "Completeness repair guidance above."
     ),
+    "complete-source-unit:deferral/status-with-rules": (
+        "Encode the whole unit and remove `module.status`. Only for a deferral "
+        "ground listed in the Completeness repair guidance above, list each "
+        "omitted output in `module.deferred_outputs` with the exact missing "
+        "dependency."
+    ),
     "complete-source-unit:deferral/reason-imprecise": (
         "Encode the branch and remove the rejected deferral with "
         "`repair_remove: true`, as the Completeness repair guidance above "
@@ -14494,6 +14500,10 @@ _MANUAL_OR_FORM_UNIT_ENCODE_FIRST_FIXES = {
         "fraction on each side of the rounding point, asserting the unrounded "
         "intermediate and the rounded output. Declare missing inputs as local "
         f"inputs. {_MANUAL_OR_FORM_UNIT_NO_CREDIT}"
+    ),
+    "complete-source-unit:deferral/status-with-rules": (
+        "Encode the whole unit and remove `module.status`. "
+        f"{_MANUAL_OR_FORM_UNIT_NO_CREDIT}"
     ),
     "complete-source-unit:deferral/reason-imprecise": (
         _MANUAL_OR_FORM_UNIT_REMOVE_DEFERRAL
@@ -19460,10 +19470,6 @@ def find_admin_agency_aggregate_entity_issues(
     if not isinstance(payload, dict):
         return []
     module = payload.get("module")
-    if isinstance(module, dict):
-        status = str(module.get("status") or "").strip().lower()
-        if status in {"deferred", "entity_not_supported"}:
-            return []
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
@@ -20875,6 +20881,7 @@ def _run_codex_prompt_eval(
     usage_payload: dict | None = None
     unexpected_accesses: list[str] = []
     error = None
+    stream_error = None
     runtime_initialization_error = None
 
     for line in (stdout_text + stderr_text).splitlines():
@@ -20913,8 +20920,12 @@ def _run_codex_prompt_eval(
                     unexpected_accesses.append(command)
         elif payload.get("type") == "turn.completed":
             usage_payload = payload.get("usage") or {}
+            # Codex reports a dropped connection as an error even when it
+            # reconnects. The turn completed, so that error did not end it.
+            stream_error = None
         elif payload.get("type") == "error":
-            error = payload.get("message") or "Codex eval error"
+            stream_error = payload.get("message") or "Codex eval error"
+    error = error or stream_error
 
     tokens = None
     if usage_payload is not None:

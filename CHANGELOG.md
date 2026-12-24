@@ -1,3 +1,26 @@
+## 0.2.2533
+
+- Refuse a rule that makes a source exception a requirement (#3003)
+- Refuse an unknown referee effort before an EncodeBench verifier run starts (#2997)
+- Design EncodeBench reference v2 (#2995)
+- Check the contributor runtime floor after each version bump (#2992)
+- Record a revision-date start as revision, and refuse it beside a printed effective date (#2984)
+- EncodeBench: one shared record step for A/B kits, ledger keyed on commit and run (#2990)
+- Read contributor candidate branches into review-intake unit records (#2991)
+- Install uv in at most three tries in every workflow job (#2989)
+
+## 0.2.2532
+
+- Report module issues beside manifest issues in guard-generated --all (#2922)
+- Refuse a replacement that drops the strict-proof requirement (#2919)
+- Raise the contributor runtime floor to 0.2.2529 (after #2761 and #2763) (#2987)
+- Show the generalist reviewer the whole candidate, or make no call (#2977)
+- Split the manifest census by owner kind (#2923)
+- Read proof atoms in the source scope check as proof validation does (#2918)
+- Do not read the year of an Act that only names a law as a date (#2938)
+- Do not read corpus capture notes and section numbers as dates of the text (#2937)
+- Numeric recall: title of a U.S. Code chapter citation, lower-case act year (#2943)
+
 ## 0.2.2531
 
 - Make the local runner's changed-file oracle check fail when nothing matches (#2889)
