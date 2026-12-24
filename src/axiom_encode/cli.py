@@ -13716,7 +13716,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                 local_corpus_release = load_rulespec_local_corpus_release(
                     repo_path, corpus_path
                 )
-                source_attestation, validation_execution, _source_text = (
+                source_attestation, validation_execution, normalized_source = (
                     _validate_reviewed_candidate_unit(
                         repo_path=repo_path,
                         citation=selector.citation,
