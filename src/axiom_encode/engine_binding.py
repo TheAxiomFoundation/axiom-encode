@@ -217,8 +217,8 @@ class NamedEngineRefAction(argparse.Action):
         options["help"] = (
             "Full 40-hex commit of the engine checkout. The checkout must be at "
             "this commit and its binary must have a receipt for it; nothing is "
-            "built. The verdict stays the one without this option: no check "
-            "accepts the engine's record of a test case here"
+            "built. With the same binary the verdict stays the one without this "
+            "option: no check accepts the engine's record of a test case here"
         )
         super().__init__(option_strings, dest, **options)
 

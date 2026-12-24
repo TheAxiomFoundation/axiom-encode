@@ -14245,8 +14245,8 @@ def _validate_reviewed_candidate_unit(
 
     ``axiom_rules_engine_ref`` names the engine commit. The engine must already
     carry a receipt for it: a promotion never builds one. No check accepts the
-    engine's record of a test case as evidence, so the verdict is the one
-    without a named commit. Each pass says so on standard error.
+    engine's record of a test case as evidence, so with the same binary the
+    verdict is the one without a named commit. Each pass says so on standard error.
     """
 
     refusal = zero_rule_admission_refusal(before[rulespec_relative])

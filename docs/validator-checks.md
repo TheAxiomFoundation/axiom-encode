@@ -1072,15 +1072,16 @@ A record exists only when the engine commit is named with
 
 | Command | The engine | Its record |
 | --- | --- | --- |
-| `encode`, `validate` | bound to the commit; may be built | the checks read it |
+| `encode` and `validate`, with `--require-complete-source-unit` | bound to the commit; may be built | the checks read it |
 | `admission-score`, `promote-reviewed-candidate` | bound to the commit; never built | no check reads it |
 
 The last two do not accept the record, because the formula check asks whether the
 printed operation occurs, not whether something was added. With a record, a formula
 such as `line_2 + line_1 + 1` would pass for "Line 2 plus line 1", where without
 one it is refused. So with the option these commands give the same verdict on a
-module as without it, and a right module that needs a record stays refused
-(#2974).
+module as without it, if both use the same engine binary; without the option, that
+is the first binary found, whatever its commit. A right module that needs a record
+stays refused (#2974).
 
 `admission-score` and `promote-reviewed-candidate` accept the option once, and only
 the engine that it names:
@@ -1090,8 +1091,9 @@ the engine that it names:
 - the binary has a receipt that names that commit and matches its bytes.
 
 Otherwise no check of the module runs. `admission-score` ends with status 2 and
-the category `unresolvable-ref`; a promotion stops with an error. Neither passes
-a candidate when the engine is another one after the validation than before it.
+the category `unresolvable-ref`, or with status 1 if the candidate is not even a
+regular file; a promotion stops with an error. Neither passes a candidate when the
+engine is another one after the validation than before it.
 
 When such a validation has judged the module, the command prints one line on
 standard error: that no record was used, and why. The reason is either that a check

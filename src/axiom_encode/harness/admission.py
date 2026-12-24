@@ -947,7 +947,8 @@ def score_admission(
     be at that commit and its binary must carry a receipt for it; the scorer
     never builds one. Anything else is the ``unresolvable-ref`` prerequisite
     failure. Unlike in ``encode``, no check accepts the engine's record of a
-    test case as evidence, so the verdict is the one without a named commit.
+    test case as evidence, so with the same binary the verdict is the one
+    without a named commit.
     """
 
     if str(getattr(result, "backend", "") or "").strip().lower() == "claude-api":
