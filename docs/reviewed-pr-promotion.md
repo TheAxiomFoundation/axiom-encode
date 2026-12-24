@@ -14,11 +14,29 @@ can promote one new primary and companion from a same-repository RuleSpec PR
 based on current RuleSpec main. The optional derived reverse index is the only
 other permitted changed file. Existing-module replacements, stacked PR bases,
 forks, workflow changes, manifests, imports, queues and repair inputs are refused.
-Scope is derived from complete recursive base/head leaf-tree differences (path,
-type, mode and object ID), not just the mutable PR-files response. Both PR files
-and immutable comparison files must agree exactly with that delta; truncated or
-contradictory evidence fails closed. Later live revalidation checks mutable
-authorization against the provisioned receipt, not repeated immutable queries.
+Admission compares every changed leaf by path, type, mode and object ID.
+Both the PR file list and the immutable comparison file list must agree
+exactly with that difference. Later live revalidation checks mutable
+authorization against the provisioned receipt.
+
+Admission first requests the complete recursive base tree, then the head
+tree. GitHub can cut a listing at 100,000 entries or 7 MB. The size report
+warns at 90,000 entries or 6,000,000 bytes. If either listing is cut,
+admission discards the partial answer and compares both sides by folder.
+A cut base listing skips the request for the full head.
+
+The comparison supplies both root tree IDs. Admission reads each root one
+level deep and skips folders whose name and ID match. It reads changed,
+added and removed folders recursively. If GitHub cuts one of those answers,
+admission discards it and repeats the comparison one level deeper. Each
+listing used in this walk must name the requested ID and reproduce it from
+the Git entries, including each nested tree in a recursive listing. A cut
+one-level listing or an unverifiable result stops admission.
+
+The walk proves the difference only. A path absent from its output can
+exist in an unchanged folder. Damage inside such a folder goes unseen
+because the candidate left it unchanged. As before, the new-module lane
+does not detect the addition or removal of an empty folder.
 
 ## Candidate requirements: the source pin
 
@@ -329,11 +347,13 @@ signing key, and none after a signed commit exists.
   spent: such a run reads more than `35 + 4k` times. A change that landed
   during the wait (a moved head or main, a closed pull request, a veto, an
   ended run) is refused by the same rules as without a wait.
-- The preflight also waits before the budget is used up. When its admission
-  passed but its last read left fewer requests than the rest of the job takes
-  (`11 + 2k` of the provisioner and 12 of three revalidations: `23 + 2k`;
-  `24 + 2k` when the run reads its review records), it waits for the stated
-  reset, as the one wait of the job, and takes its admission again. The
+- The preflight also waits if its admission passes but the last read leaves
+  fewer requests than the rest of the job needs. The usual reserve is
+  `23 + 2k` for the provisioner and three revalidations, or `24 + 2k` when
+  the job also reads review records, even with the token. For each tree read beyond
+  two in this pass, preflight reserves one more because the root provisioner
+  repeats the walk. A zero reserve stays zero. After a wait for the stated
+  reset, preflight starts again with a fresh count of tree reads. The
   budget numbers decide only whether to wait; the admission is decided by
   reads taken after the wait. The remaining count describes one runner
   address at one moment, and other users of that address spend it too: the
@@ -409,9 +429,12 @@ The preflight's answers then state the token's budget, not the anonymous one
 that the rest of the job reads from. So a preflight with a token takes one
 more read, anonymous, of the run object after its admission passed; that
 answer decides nothing, and only its budget headers decide whether the
-preflight waits for the reset before the rest of the job. Anonymous reads of
-a run with the token: 1 + (11 + 2k) + 12 = `24 + 2k` (26 for one unit, 36 for
-six), against `34 + 4k` (or `35 + 4k` with review records) without it.
+preflight waits for the reset before the rest of the job. With two complete tree
+listings, a run with the token uses `1 + (11 + 2k) + 12 = 24 + 2k` anonymous
+reads (26 for one unit, 36 for six). Without the token it uses `34 + 4k`,
+or `35 + 4k` with review records. If an admission takes `t` tree reads,
+add `t - 2` for the provisioner and, without the token, another `t - 2`
+for preflight.
 
 ## Dispatch
 
@@ -663,18 +686,20 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### Limits
 
-- `MAX_PROMOTION_UNITS` is 6. The bound is the anonymous GitHub API budget of
-  one signing run without the job's token in the preflight: 60 requests an
-  hour for one address, and the signing runtime holds no token. With the
-  token a run reads `24 + 2k` times anonymously ("Which reads send a
-  credential"); the limit stays 6. One admission of `k` units reads `11 + 2k` times; a
-  revalidation reads 4 times. One run admits twice (preflight and root
-  provisioner) and revalidates three times:
-  `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`, so `k <= 6` (58 reads). A
-  single-unit run costs 38. Ten units need 74 reads: that needs fewer or
-  authenticated reads first, in a reviewed change. A run that requires
-  review records ("Review record") reads once more: `35 + 4k`, 59 for 6
-  units.
+- `MAX_PROMOTION_UNITS` is 6. GitHub allows 60 anonymous requests an hour
+  per address. With complete listings and no job token, two admissions and
+  three revalidations cost `2 x (11 + 2k) + 3 x 4 = 34 + 4k <= 60`,
+  so `k <= 6` (58 reads). Review records add one more. **Without the job's
+  token there is no room for six units once a listing is cut.**
+- Each admission allows at most 26 tree reads, including discarded answers.
+  With the token in preflight, six units cost 34 other anonymous reads,
+  leaving exactly 26 for the provisioner's tree reads. For one changed
+  top-level folder present on both sides, a cut base listing costs five
+  tree reads if both folder listings fit (one cut listing, two roots and
+  two folders). If only the head listing is cut, the cost is six. Each
+  additional changed top-level folder present on both sides costs two more
+  if its listings fit. Further cuts can exhaust the allowance and stop
+  admission.
 - The budget is per address and per hour. A second dispatch from the same
   address in the same hour can exhaust it; each process of the run then waits
   once for the stated reset (at most 65 minutes) and reads its decision again,
@@ -1020,6 +1045,8 @@ on in one place and off in the other.
 
 The read costs one API request for the run, not one for each unit; with the
 job's token it is not an anonymous request.
+These counts assume two complete tree listings per admission. For extra
+tree reads see "Which reads send a credential".
 With the key, and without the job's token in the preflight and this read, a
 run of `k` units reads `35 + 4k` times anonymously: 39 for one unit, 59 for
 six, against GitHub's limit of 60 an hour for one address. With the token it
