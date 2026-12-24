@@ -5,7 +5,7 @@ import re
 from datetime import date
 from decimal import Decimal
 from functools import cache
-from itertools import combinations, pairwise
+from itertools import combinations
 from pathlib import Path
 
 import yaml
@@ -47,49 +47,6 @@ def words(groups):
         require(isinstance(group, list) and len(group) >= 2)
         for word in group:
             require(isinstance(word, str) and word.isascii() and word.isalnum())
-
-
-# "net income is the net income, calculated using the formula in section KE 3(2)": the
-# one form of item that an entry can say another section works out, whole.
-_ITEM = re.compile(
-    r"(?P<item>[a-z]+(?:[ -][a-z]+){0,7}) (?:is|means) the (?:amount|(?P=item)),? "
-    r"(?:calculated|computed) (?:using the formula in|under) "
-    r"section (?P<section>(?:[A-Z]{1,3} ?)?\d+[A-Z]{0,3})"
-    r"(?P<parts>(?:\([0-9A-Za-z]{1,5}\))*)"
-)
-# More words that make another amount of an item, or point to one.
-_MORE = re.compile(
-    r"\b(?:times|nil|zero|x \d|(?:determined|worked out) (?:under|using))\b"
-)
-
-
-def item_of(row):
-    return _ITEM.fullmatch(" ".join(row["text"].split()))
-
-
-def path_words(text):
-    return re.findall(r"[a-z0-9]+", text.lower())
-
-
-def names_an_item_of_another_section(row):
-    """Whether the words are such an item, and the path is the section that they cite.
-
-    That is another section of the same law, with the subsection that the words print.
-    """
-    found = item_of(row)
-    if found is None:
-        return False
-    item = set(re.split("[ -]", found["item"]))
-    own, cited = map(path_words, (row["citation_path"], row["worked_out_in"]))
-    number, parts = map(path_words, (found["section"], found["parts"]))
-    law = len(cited) - len(number + parts)
-    return (
-        any(set(group) == item for group in row["operand_words"])
-        and law > 0
-        and cited[law:] == number + parts
-        and cited[:law] == own[:law]
-        and own[law : law + len(number)] != number
-    )
 
 
 def parse(raw):
@@ -563,6 +520,49 @@ def evaluate(
     return tuple(accepted), clauses
 
 
+# "net income is the net income, calculated using the formula in section KE 3(2)": the
+# one form of item that an entry can say another section works out, whole.
+_ITEM = re.compile(
+    r"(?P<item>[a-z]+(?:[ -][a-z]+){0,7}) (?:is|means) the (?:amount|(?P=item)),? "
+    r"(?:calculated|computed) (?:using the formula in|under) "
+    r"section (?P<section>(?:[A-Z]{1,3} ?)?\d+[A-Z]{0,3})"
+    r"(?P<parts>(?:\([0-9A-Za-z]{1,5}\))*)"
+)
+# More words that make another amount of an item, or point to one.
+_MORE = re.compile(
+    r"\b(?:times|nil|zero|x \d|(?:determined|worked out) (?:under|using))\b"
+)
+
+
+def item_of(row):
+    return _ITEM.fullmatch(" ".join(row["text"].split()))
+
+
+def path_words(text):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def names_an_item_of_another_section(row):
+    """Whether the words are such an item, and the path is the section that they cite.
+
+    That is another section of the same law, with the subsection that the words print.
+    """
+    found = item_of(row)
+    if found is None:
+        return False
+    item = set(re.split("[ -]", found["item"]))
+    own, cited = map(path_words, (row["citation_path"], row["worked_out_in"]))
+    number, parts = map(path_words, (found["section"], found["parts"]))
+    law = len(cited) - len(number + parts)
+    return (
+        any(set(group) == item for group in row["operand_words"])
+        and law > 0
+        and cited[law:] == number + parts
+        and cited[:law] == own[:law]
+        and own[law : law + len(number)] != number
+    )
+
+
 def only_lists(clause, clauses, row, text):
     """Whether a formula clause is a list that states nothing to work out but this item.
 
@@ -607,7 +607,7 @@ def takes_the_item(owners, rules, cases, operands, env):
         results = [
             replay(name, rules, case, env, {operand: v}) for v in (100, 200, 300)
         ]
-        return all(moves(*two) for two in pairwise(results))
+        return all(moves(*two) for two in zip(results, results[1:]))
 
     used = set()
     for name in owners:
