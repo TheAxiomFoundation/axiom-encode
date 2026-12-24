@@ -5237,15 +5237,21 @@ def recognize_source_structure(
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
         leaf_items = leaf_paragraph_roman_items(source_text, corpus_citation_path)
+        outline = None
+        if leaf_items and us_code_unit_chain(corpus_citation_path):
+            # The address places every line label of the unit's list, so labels
+            # inside the items open no outline of their own. Parts that stand
+            # before the list are not its items: then the outline stays.
+            outline = _qualified_parenthesized_legal_outline_markers(source_text)
+            if any(marker.start < leaf_items[0].line_start for marker in outline):
+                leaf_items = ()
+            else:
+                outline = ()
         return _with_display_paths(
             _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
-                # A U.S. Code unit's address places every line label of its
-                # list, so labels inside the items open no outline of their own.
-                qualified_markers=()
-                if leaf_items and us_code_unit_chain(corpus_citation_path)
-                else None,
+                qualified_markers=outline,
                 leaf_roman_items=leaf_items,
             )
         )

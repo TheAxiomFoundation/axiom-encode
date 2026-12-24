@@ -32,7 +32,9 @@ from a regulation:
 
 - The body need not hold the unit's own marker, because the stored text of a
   Code unit leaves it out. It may open with it.
-- Labels of the next level belong to the item before them, down to (AA).
+- Labels of the next level belong to the item before them, down to (AA). A
+  separate unlabelled line between that item and its first label may belong to
+  the unit instead, as in a second list after flush text, so it proves nothing.
 - Every label that leads a line must take its place: the first or the next of
   exactly one level, at the indent of its list, in a list of two or more. One
   that does not (skipped, repeated, attached as ``(ii)(I)``, bracketed) proves
@@ -346,6 +348,10 @@ def _read_run(
             depth, ordinal = places[0]
             if depth < len(active) and (whole or depth == 0):
                 placed = marker.group("indent") == active[depth][0].group("indent")
+            if whole and depth and depth == len(active):
+                # The list opens on the line after its item's own.
+                lead = marker.string[active[-1][0].end() : marker.start()]
+                placed = "\n" not in lead.strip()
             if depth:
                 placed = placed and _width(marker) >= _width(active[depth - 1][0])
         if not placed:

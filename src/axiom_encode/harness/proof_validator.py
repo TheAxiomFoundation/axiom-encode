@@ -3027,9 +3027,12 @@ def _leaf_run_of_excerpt(
         start=record_start,
         end=record_end,
     )
+    evidence_end = evidence_matches[0].end()
+    if evidence_end > record_end:
+        return None
     for index, item in enumerate(items):
         if item.marker_start == evidence_start:
-            return items, index, evidence_matches[0].end()
+            return items, index, evidence_end
     return None
 
 
@@ -3088,7 +3091,8 @@ def _us_code_unit_excerpt_is_in_scope(
     ``(z)(1)(E)(ii)``. The rule's ``source`` must be one citation of the unit's
     section (`rule_source_us_code_chains`) that names the unit or an ancestor,
     the item, or a level under the item. The excerpt must end inside the cited
-    item. A citation below the item covers its lead text only.
+    item. A citation of a listed item below it covers its lead text only: a
+    child that the run does not hold may stand inside that text.
     """
 
     unit_chain = us_code_unit_chain(corpus_citation_path)
@@ -3105,6 +3109,7 @@ def _us_code_unit_excerpt_is_in_scope(
     items, index, evidence_end = located
     unit = tuple(level.lower() for level in unit_chain)
     owner = (*unit, *items[index].path)
+    listed = {(*unit, *item.path) for item in items}
     reached = [
         (*unit, *later.path)
         for later in items[index + 1 :]
@@ -3112,7 +3117,7 @@ def _us_code_unit_excerpt_is_in_scope(
     ]
     return any(
         all(path[: len(cited)] == cited for path in (owner, *reached))
-        or (cited[: len(owner)] == owner and not reached)
+        or (cited[: len(owner)] == owner and cited in listed and not reached)
         for cited in chains
     )
 

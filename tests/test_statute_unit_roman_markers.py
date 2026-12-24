@@ -13,7 +13,10 @@ import json
 import pytest
 
 from axiom_encode.harness.leaf_paragraph_roman import leaf_paragraph_roman_items
-from axiom_encode.harness.proof_validator import validate_rulespec_proofs
+from axiom_encode.harness.proof_validator import (
+    _leaf_run_of_excerpt,
+    validate_rulespec_proofs,
+)
 from axiom_encode.harness.source_completeness import (
     _branch_reason_citation_form,
     analyze_complete_source_unit,
@@ -287,6 +290,34 @@ def test_the_proof_check_still_refuses_a_quote_of_another_part(source, label):
     assert _scope_refused(UNIT_E_I, _body(labels), source, f"({label}) {condition}")
 
 
+@pytest.mark.parametrize("cited", ["(i)(I)", "(i)(II)"])
+@pytest.mark.parametrize(
+    "item",
+    ["(i) a student who— (I) is under 24; or (II) is a veteran; or", "(i) a student;"],
+)
+def test_a_citation_of_a_child_the_list_does_not_hold_admits_nothing(cited, item):
+    text = f"A borrower qualifies if—\n\n{item}\n\n(ii) a parent."
+    for excerpt in (item, item.partition(" or (II)")[0]):
+        assert _scope_refused(UNIT_E, text, f"20 U.S.C. 9999(z)(1)(E){cited}", excerpt)
+
+
+@pytest.mark.parametrize(
+    ("unit", "text"),
+    [
+        (UNIT_E, "If—\n(i) a one;\n(ii) b two."),
+        ("us/regulation/7/273/4/c/3", "(3) If—\n(i) a one;\n(ii) b two."),
+    ],
+)
+def test_a_quote_that_runs_into_another_record_has_no_item(unit, text):
+    located = functools.partial(
+        _leaf_run_of_excerpt,
+        source_text=f"{text}\n\x1e\nUnrelated text.",
+        corpus_citation_path=unit,
+    )
+    assert located(evidence_text="(ii) b two.") is not None
+    assert located(evidence_text="(ii) b two. Unrelated text.") is None
+
+
 def test_the_proof_check_bounds_a_quote_to_the_cited_item():
     text = _list("I", "aa", "bb", "II")
     lead = "(I) condition I holds;"
@@ -416,6 +447,12 @@ def test_any_other_address_keeps_the_flat_reading(unit):
         # Children that do not start with the first, or stand alone.
         (_list("i", "II", "III", "ii"), UNIT_E),
         (_list("i", "I", "ii"), UNIT_E),
+        # A second list after flush text is not the last clause's.
+        (
+            _list("i", "ii")
+            + "\n\nThe fee is waived if the person—\n\n(I) one; or\n\n(II) two.",
+            UNIT_E,
+        ),
         # Another indent.
         ("If—\n(i) one;\n  (ii) two;\n(iii) three.", UNIT_E),
         ("If—\n  (i) one:\n(I) a;\n(II) b;\n  (ii) two.", UNIT_E),
@@ -446,6 +483,15 @@ def test_an_own_label_that_reads_like_an_item_keeps_the_flat_reading():
     # The flat path of the unit's own (i) would be that of its item (I).
     text = f"(i) {_list('I', 'II')}"
     assert leaf_paragraph_roman_items(text, UNIT_E_I) == ()
+
+
+def test_numbered_parts_before_the_list_keep_the_earlier_reading():
+    text = (
+        "The allotment follows. (1) Income counts. (2) Assets do not. (3) Fees do "
+        "not. A household qualifies if it is—\n\n(i) a student; or\n\n(ii) a parent."
+    )
+    assert _paths(text, UNIT_E) == ["1", "2", "3", "3/i", "3/ii"]
+    assert _paths(text, UNIT_E) == _paths(text, "us/statute/20/9999")
 
 
 def test_labels_inside_the_items_do_not_hide_the_list():
