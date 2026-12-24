@@ -1,0 +1,1 @@
+When the exception-pair check refuses a rule only because its formula reads a yes-or-no value from another module, the finding now names that value and says how to state the exception so that the pair of cases counts. What is refused does not change.

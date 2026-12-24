@@ -33743,6 +33743,28 @@ def _companion_test_issues(
                     f"{row_output_feedback}"
                     + "".join(
                         list_feedback.get(b, "") for b in missing_exception_branches
+                    )
+                    + _hidden_pair_import_feedback(
+                        [
+                            branch
+                            for branch in missing_exception_branches
+                            if any(
+                                (branch.start, branch.end) == (own.start, own.end)
+                                for own in ordinary_exception_branches
+                            )
+                        ],
+                        imported_exports=floor_imported_exports,
+                        principal_rules=principal_rules,
+                        asserted_by_rule=asserted_by_rule,
+                        toggled_exception_selectors=toggled_exception_selectors,
+                        formula_environment=formula_environment,
+                        calendar_date_declarations=calendar_date_declarations,
+                        source_text=source_text,
+                        input_declarations=input_declarations,
+                        parameter_rules=parameter_rules,
+                        corpus_citation_path=corpus_citation_path,
+                        principal_rule_paths=principal_rule_paths,
+                        extract_numeric_occurrences=extract_numeric_occurrences,
                     ),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
@@ -54535,6 +54557,115 @@ def _boolean_selector_pair_witnesses(
                             replace(witness, one_version=switched[selector_name][1])
                         )
     return toggled
+
+
+_HIDDEN_PAIR_IMPORT_LIMIT = 3
+
+
+def _imported_yes_or_no_names(exports: Sequence[ResolvedImportedExport]) -> set[str]:
+    names: set[str] = set()
+    for export in exports:
+        try:
+            payload = yaml.safe_load(export.content)
+        except yaml.YAMLError:
+            continue
+        rules = payload.get("rules") if isinstance(payload, dict) else None
+        if isinstance(rules, list) and any(
+            isinstance(rule, dict)
+            and rule.get("name") == export.export_name
+            and rule.get("dtype") in {"Judgment", "Boolean"}
+            for rule in rules
+        ):
+            names.add(export.export_name)
+    return names
+
+
+def _hidden_pair_import_feedback(
+    missing: Sequence[SourceStructureBranch],
+    *,
+    imported_exports: Sequence[ResolvedImportedExport],
+    principal_rules: dict[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    toggled_exception_selectors: set[_ExceptionWitness],
+    formula_environment: dict[str, Any],
+    calendar_date_declarations: Mapping[str, bool] | None,
+    **branch_options: Any,
+) -> str:
+    """Name the imported values that alone keep a pair of cases from counting.
+
+    The check has no value for another module's output. Each rule is run again
+    with an assumed yes or no for the imports it reads, the same in every case.
+    If a pair then shows a missing condition, the import hid it. The result only
+    words the finding: an assumed value never counts as evidence.
+    """
+
+    imported = _imported_yes_or_no_names(imported_exports)
+
+    def shown(
+        branch: SourceStructureBranch,
+        witnesses: set[_ExceptionWitness],
+        environment: dict[str, Any],
+    ) -> bool:
+        return any(
+            branch.required_principal_output in (None, witness.rule_name)
+            for witness in _exception_witnesses_for_branch(
+                branch,
+                principal_rules=principal_rules,
+                asserted_by_rule=asserted_by_rule,
+                toggled_exception_selectors=witnesses,
+                formula_environment=environment,
+                **branch_options,
+            )
+        )
+
+    def hiding(rule_name: str, branches: Sequence[SourceStructureBranch]) -> list[str]:
+        names = sorted(
+            _rule_transitive_read_names(rule_name, principal_rules) & imported
+        )
+        if len(names) > _HIDDEN_PAIR_IMPORT_LIMIT:
+            return []
+        # Fewest first, so that an import which hides nothing isn't named.
+        for size in range(1, len(names) + 1):
+            for subset in itertools.combinations(names, size):
+                for values in itertools.product((True, False), repeat=size):
+                    environment = {**formula_environment, **dict(zip(subset, values))}
+                    witnesses = _toggled_formula_boolean_selectors(
+                        principal_rules,
+                        asserted_by_rule={rule_name: asserted_by_rule[rule_name]},
+                        formula_environment=environment,
+                        calendar_date_declarations=calendar_date_declarations,
+                        allow_judgment_bridges=False,
+                    )
+                    if any(shown(b, witnesses, environment) for b in branches):
+                        return list(subset)
+        return []
+
+    if not imported:
+        return ""
+    # A condition that has a pair already is missing for another reason.
+    branches = [
+        branch
+        for branch in missing
+        if not shown(branch, toggled_exception_selectors, formula_environment)
+    ]
+    hidden = {
+        name: names
+        for name in sorted(principal_rules.keys() & asserted_by_rule.keys())
+        if branches and (names := hiding(name, branches))
+    }
+    if not hidden:
+        return ""
+    reads = "; ".join(
+        f"`{rule_name}` reads the imported value "
+        + " and ".join(f"`{name}`" for name in names)
+        for rule_name, names in hidden.items()
+    )
+    return (
+        f" {reads}. This check has no value for an import, so it can't take a pair of "
+        "cases that this module already holds, and more cases of that kind won't "
+        "help. State the exception in a rule of its own that doesn't read the "
+        "import, and assert that rule in both cases."
+    )
 
 
 def _calendar_age_witness_matches_source(text: str, witness: _ExceptionWitness) -> bool:
