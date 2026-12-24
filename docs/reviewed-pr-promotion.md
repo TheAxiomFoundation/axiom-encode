@@ -947,26 +947,52 @@ uv run axiom-encode encode <citation> ... --write-candidate-review-record record
 
 The run then writes the same two files as `create` (the record, and
 `<file>.raw.txt` with the raw reviewer output), with the same builder, and
-prints one line: `candidate_review_record=written:<file>` or
-`candidate_review_record=not_written:<reason>`. Commit the module and its
-companion test unchanged and go on with step 2. The option adds no model call
-and changes no prompt, and it never changes the result of the encode.
+prints one line:
 
-- A record is written only for a clean candidate whose review passed, and only
-  when the check of the signing run admits it for the exact bytes on disk. A
-  repair or a retry makes a new review; the record is the last one's, for the
-  last bytes, and `run.attempt` counts the reviews of that run.
+```text
+candidate_review_record=written status=<status> advisory_findings=<N> file=<file>
+candidate_review_record=not_written status=<status> advisory_findings=<N> reason=<reason>
+```
+
+**Only `written status=passed` admits a candidate.** Then commit the module
+and its companion test unchanged and go on with step 2. A record with the
+status `failed` (or `partial`) is at the same path. It admits nothing, and no
+candidate goes into a train with it: it exists so that the verdict stays known.
+The option adds no model call, changes no prompt, and never changes the result
+of the encode.
+
+- A `passed` record is written only for a clean candidate, and only when the
+  check of the signing run admits it for the exact bytes on disk. A `failed`
+  record is also written for a candidate that is not clean. A review that came
+  to no verdict (`status=unavailable`), or no review (`status=none`), leaves
+  no file.
+- **A second review of the same bytes.** Nothing searches a directory for
+  records. The publisher counts a review only when its file is given to it:
+  hand each written record, also a `failed` one, to
+  `scripts/publish_candidate_review.py --record <file>` with the ledger of the
+  review machine, before any other review of the same bytes. The review is
+  then in the ledger, also when nobody is enrolled and nothing is published,
+  and a later record for the same bytes is refused. `create` itself does not
+  read the ledger: a runner that has a `failed` record must not call it for
+  the same bytes.
+- A repair or a retry makes a new review; the record is the last one's, for
+  the last bytes, and `run.attempt` counts the reviews of that run.
 - `reviewed.commit` is null, because the candidate is in no commit yet. The
-  two file digests bind the review.
+  two file digests bind the review. `encoder.commit` is the commit at the
+  start of the run.
 - The reviewer inside `encode` also reads the advisory validator findings of
-  the run, when there are any; `create` has none to show. The prompt digest is
-  that of the prompt really sent, so it can differ from the one of `create`
-  for the same bytes. The signing run does not compare it.
-- A finding that holds a machine-local path, an e-mail address or the login
-  name leaves no record. The raw output is not searched: keep it local.
+  the run; `create` has none to show. `advisory_findings` in the output line
+  says how many there were. The v1 record has no field for them, only the
+  digest of the prompt really sent; a v2 schema should add one. The signing
+  run compares neither. It takes the record in the pull request body, and
+  refuses the unit when the body holds two.
+- A finding that holds a machine-local path or an e-mail address leaves no
+  record; so does the login name in a path or before an `@`. The raw output is
+  not searched: keep it local.
 - The file must not exist, its directory must, and it must be outside the
-  RuleSpec checkout. The option is refused with `--apply` and with
-  `--skip-reviewers`. A replacement still needs `create --replacement-base`.
+  RuleSpec checkout. This is checked before the first model call. The option
+  is refused with `--apply`, with `--skip-reviewers` and for a replacement,
+  which still needs `create --replacement-base`.
 
 `render` writes one block per record. The block starts and ends with a marker
 line, holds a readable part (status, hashes, reviewer, every finding with its

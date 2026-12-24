@@ -4396,10 +4396,12 @@ def main():
         metavar="FILE",
         help=(
             "Without --apply: write the generalist review that this run made "
-            "of a clean candidate as an axiom-encode/candidate-review-record/v1 "
-            "file, as review-record create does, and the raw reviewer output to "
-            "FILE.raw.txt. No reviewer call is added. A candidate that is not "
-            "clean or did not pass its review gets no file. FILE must not exist"
+            "of its final candidate as an "
+            "axiom-encode/candidate-review-record/v1 file, as review-record "
+            "create does, and the raw reviewer output to FILE.raw.txt. No "
+            "reviewer call is added. The output line gives the status: only a "
+            "passed record admits a candidate; a failed review is recorded too. "
+            "FILE must not exist"
         ),
     )
     encode_parser.add_argument(

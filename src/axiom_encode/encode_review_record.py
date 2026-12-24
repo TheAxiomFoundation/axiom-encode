@@ -1,16 +1,21 @@
 """The candidate review record that a plain ``encode`` run leaves (#2319).
 
 ``encode --write-candidate-review-record FILE`` keeps the generalist review
-that the encode itself made of a clean candidate, in the form of
+that the encode itself made of its final candidate, in the form of
 ``review-record create`` (``candidate_review_record``). A second reviewer call
 for the same bytes is then not needed.
 
 Nothing here calls a model or builds a prompt. The input is the result object
 of the reviewer call that already ran: its verdict, its findings, its raw
 output, its calls, and the digests of the files it read. The record is made by
-``build_candidate_review_record`` and is kept only when
-``require_passed_unit_records``, the check of the signing side, admits it for
-the bytes that the run left on disk.
+``build_candidate_review_record``:
+
+* a ``passed`` record only for a clean candidate, and only when
+  ``require_passed_unit_records``, the check of the signing side, admits it
+  for the bytes that the run left on disk;
+* a ``failed`` or ``partial`` record too: it admits nothing, but a verdict
+  that was given must stay known;
+* no record when the review came to no verdict.
 
 ``reviewed.commit`` is null: at review time the candidate is in no commit. The
 two file hashes bind the review (docs/reviewed-pr-promotion.md, "Review
@@ -29,6 +34,7 @@ from typing import Any, Iterable, Sequence
 
 from axiom_encode import __version__
 from axiom_encode.candidate_review_record import (
+    STATUS_PASSED,
     ReviewRecordError,
     build_candidate_review_record,
     canonical_json,
@@ -40,8 +46,12 @@ from axiom_encode.corpus_resolver import (
     read_bounded_regular_file,
     require_canonical_corpus_citation_path,
 )
+from axiom_encode.generalist_review_record import STATUS_FAILED, STATUS_PARTIAL
 
 OPTION = "--write-candidate-review-record"
+
+# A review with one of these came to a verdict on the bytes it names.
+_VERDICT_STATUSES = frozenset({STATUS_PASSED, STATUS_PARTIAL, STATUS_FAILED})
 
 # A path below a directory that belongs to one machine or one person.
 _LOCAL_PATH = re.compile(r"(?<![\w.])/(?:Users|Volumes|home|root|private|tmp|var)/\S")
@@ -143,11 +153,12 @@ def encode_review_record_text(
     attempt: int,
     local_paths: Iterable[Path] = (),
 ) -> str:
-    """The record file of one reviewed clean candidate, or a refusal.
+    """The record file of one reviewed candidate, or a refusal.
 
     ``rulespec`` and ``companion`` are the bytes that the run left on disk,
     ``review`` is the reviewer's result and ``generalist_review`` its v2
-    record. Raises ``ReviewRecordError`` when no passing record can be made.
+    record. Raises ``ReviewRecordError`` when no truthful record can be made,
+    or when the signing side would refuse a passed one.
     """
 
     record = build_candidate_review_record(
@@ -172,12 +183,14 @@ def encode_review_record_text(
     )
     text = canonical_json(record) + "\n"
     digests = [hashlib.sha256(raw).hexdigest() for raw in (rulespec, companion)]
-    # The check of the signing side, on the file as it will be read back.
-    require_passed_unit_records(
-        [load_record_file_text(text)],
-        [(citation, rulespec_path, *digests)],
-        encoder_version=encoder_version,
-    )
+    as_read = load_record_file_text(text)
+    if record["status"] == STATUS_PASSED:
+        # The check of the signing side, on the file as it will be read back.
+        require_passed_unit_records(
+            [as_read],
+            [(citation, rulespec_path, *digests)],
+            encoder_version=encoder_version,
+        )
     # The v2 record binds by content digest, so it also admits other bytes with
     # the same loaded value. This record states the bytes "as reviewed": they
     # must be exactly the bytes that the reviewer call read.
@@ -251,33 +264,54 @@ def write_encode_review_record(
     """Write the review record of the final candidate, or say why there is none.
 
     ``earlier_results`` are the results of the earlier tries of this run. Prints
-    one line in each case. It never raises and never changes the result of the
-    encode.
+    one line in each case, with the status of the review: only a ``passed``
+    record admits a candidate. It never raises and never changes the result of
+    the encode.
     """
 
     from axiom_encode.harness.evals import (
+        GENERALIST_REVIEW_ADVISORY_ATTR,
         GENERALIST_REVIEW_COUNT_ATTR,
         GENERALIST_REVIEW_RESULT_ATTR,
     )
 
+    status = "none"
+    advisory = 0
     try:
-        if (
-            outcome.get("final_success") is not True
-            or outcome.get("status") != "standalone_validated"
-        ):
-            raise ReviewRecordError(
-                f"the candidate is not clean ({outcome.get('status')})"
-            )
+        clean = (
+            outcome.get("final_success") is True
+            and outcome.get("status") == "standalone_validated"
+        )
+        not_clean = f"the candidate is not clean ({outcome.get('status')})"
         review = getattr(result.metrics, GENERALIST_REVIEW_RESULT_ATTR, None)
         if review is None:
-            raise ReviewRecordError("no reviewer ran on the final candidate")
-        # Which review of the unit in this run, counted from 1.
-        attempt = sum(
-            getattr(getattr(item, "metrics", None), GENERALIST_REVIEW_COUNT_ATTR, 0)
-            for item in (*earlier_results, result)
-        )
-        text = _final_candidate_record_text(
-            args, result, review, run_id=run_id, attempt=attempt
+            raise ReviewRecordError(
+                "no reviewer ran on the final candidate"
+                + ("" if clean else f"; {not_clean}")
+            )
+        advisory = getattr(result.metrics, GENERALIST_REVIEW_ADVISORY_ATTR, 0)
+        unit = _final_candidate(args, result, review)
+        generalist_review = unit["generalist_review"]
+        status = str(generalist_review["status"])
+        if status not in _VERDICT_STATUSES:
+            raise ReviewRecordError(
+                "the review gave no verdict for the bytes on disk "
+                f"({generalist_review.get('reason')})"
+            )
+        if not clean and status != STATUS_FAILED:
+            raise ReviewRecordError(not_clean)
+        text = encode_review_record_text(
+            **unit,
+            review=review,
+            encoder_version=__version__,
+            encoder_commit=getattr(args, "review_record_encoder_commit", None),
+            run_id=f"local:{run_id}",
+            # Which review of the unit in this run, counted from 1.
+            attempt=sum(
+                getattr(getattr(item, "metrics", None), GENERALIST_REVIEW_COUNT_ATTR, 0)
+                for item in (*earlier_results, result)
+            ),
+            local_paths=_run_directories(args),
         )
         write_record_files(
             target, text, review.raw_output, checkout=Path(args.policy_repo_path)
@@ -288,15 +322,34 @@ def write_encode_review_record(
             if isinstance(exc, ReviewRecordError)
             else f"{type(exc).__name__}: {exc}"
         )
-        print("  candidate_review_record=not_written:" + " ".join(reason.split()))
+        written, end = "not_written", "reason=" + " ".join(reason.split())
     else:
-        print(f"  candidate_review_record=written:{target}")
+        written, end = "written", f"file={target}"
+    print(
+        f"  candidate_review_record={written} status={status} "
+        f"advisory_findings={advisory} {end}"
+    )
 
 
-def _final_candidate_record_text(
-    args: Any, result: Any, review: Any, *, run_id: str, attempt: int
-) -> str:
-    """The record of the encode's own review, for the bytes now on disk."""
+def _run_directories(args: Any) -> list[Path]:
+    """The directories of this run, as given and resolved."""
+
+    return [
+        path
+        for value in (
+            Path.home(),
+            args.output,
+            args.policy_repo_path,
+            args.corpus_path,
+            args.axiom_rules_path,
+        )
+        for path in (Path(value), Path(value).resolve())
+        if path.is_absolute()
+    ]
+
+
+def _final_candidate(args: Any, result: Any, review: Any) -> dict[str, Any]:
+    """The unit on disk now, and the encode's own review of it."""
 
     # Lazy: ``cli`` imports this module.
     from axiom_encode import cli
@@ -321,28 +374,10 @@ def _final_candidate_record_text(
     if refusal is not None:
         # As in review-record create: a module with zero rules never lands.
         raise ReviewRecordError(refusal)
-    roots = (
-        Path.home(),
-        args.output,
-        args.policy_repo_path,
-        args.corpus_path,
-        args.axiom_rules_path,
-    )
-    return encode_review_record_text(
-        citation=citation,
-        rulespec_path=relative.as_posix(),
-        rulespec=rulespec,
-        companion=companion,
-        review=review,
-        generalist_review=cli._reviewed_unit_record(review, files, relative),
-        encoder_version=__version__,
-        encoder_commit=getattr(args, "review_record_encoder_commit", None),
-        run_id=f"local:{run_id}",
-        attempt=attempt,
-        local_paths=[
-            path
-            for value in roots
-            for path in (Path(value), Path(value).resolve())
-            if path.is_absolute()
-        ],
-    )
+    return {
+        "citation": citation,
+        "rulespec_path": relative.as_posix(),
+        "rulespec": rulespec,
+        "companion": companion,
+        "generalist_review": cli._reviewed_unit_record(review, files, relative),
+    }

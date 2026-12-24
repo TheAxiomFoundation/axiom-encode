@@ -21,12 +21,15 @@ from unittest.mock import patch
 
 import pytest
 
+from axiom_encode import auto_promotion_gate as gate
 from axiom_encode import candidate_review_record as crr
+from axiom_encode import candidate_review_status as crs
 from axiom_encode import cli
 from axiom_encode import encode_review_record as err
 from axiom_encode.checks import ValidationIssue
 from axiom_encode.harness.evals import EvalPromptResponse
 from axiom_encode.harness.validator_pipeline import ValidationResult
+from tests import test_candidate_review_status as status_cases
 from tests.test_candidate_review_record import CLEAN, FAIL, PASS, scripted
 from tests.test_check_enforcement import GATES
 from tests.test_cli import (
@@ -150,8 +153,8 @@ def said(capsys) -> str:
     return line[len(LINE) :]
 
 
-def _written(encode: Encode) -> str:
-    return f"written:{encode.file}"
+def _written(encode: Encode, status: str = "passed", advisory: int = 0) -> str:
+    return f"written status={status} advisory_findings={advisory} file={encode.file}"
 
 
 def sha(raw: bytes) -> str:
@@ -357,26 +360,31 @@ def test_the_prompt_is_the_one_of_review_record_create(tmp_path):
 # --- No record ------------------------------------------------------------------
 
 
-def _not_written(capsys, encode: Encode, reason: str) -> None:
+def _not_written(capsys, encode: Encode, reason: str, status: str = "none") -> None:
     line = said(capsys)
-    assert line.startswith("not_written:") and reason in line
+    head, found = line.split(" reason=", 1)
+    assert head == f"not_written status={status} advisory_findings=0"
+    assert reason in found
     assert not encode.file.exists() and not encode.raw.exists()
 
 
 @pytest.mark.parametrize(
     "review,reason",
     [
-        (FAIL, "the review status is failed"),
-        ("not JSON", "the review status is unavailable"),
-        ((("no login", 1),), "the review status is unavailable"),
+        ("not JSON", "reviewer_error"),
+        ((("no login", 1),), "reviewer_error"),
+        # A score without the reviewer's own ``passed`` is no verdict.
+        ('{"score": 9.0, "blocking_issues": []}', "unreadable_review_result"),
     ],
-    ids=["blocking", "unreadable", "refused"],
+    ids=["not-json", "refused", "no-explicit-pass"],
 )
-def test_a_review_that_did_not_pass_leaves_no_record(tmp_path, capsys, review, reason):
+def test_a_review_without_a_verdict_leaves_no_record(tmp_path, capsys, review, reason):
     encode = Encode(tmp_path)
     # The review does not decide the encode, and the option changes nothing.
     assert encode.run(list(review) if isinstance(review, tuple) else review) == 0
-    _not_written(capsys, encode, reason)
+    _not_written(
+        capsys, encode, f"no verdict for the bytes on disk ({reason}", "unavailable"
+    )
 
 
 def test_a_candidate_that_failed_a_gate_leaves_no_record(tmp_path, capsys):
@@ -397,7 +405,9 @@ def test_a_candidate_refused_after_its_review_leaves_no_record(tmp_path, capsys)
     )
     assert encode.run(extra=[late]) == 1
     assert len(encode.prompts) == 1
-    _not_written(capsys, encode, "the candidate is not clean (standalone_failed)")
+    _not_written(
+        capsys, encode, "the candidate is not clean (standalone_failed)", "passed"
+    )
 
 
 @pytest.mark.parametrize("name", ["module", "companion"])
@@ -411,18 +421,21 @@ def test_a_candidate_refused_after_its_review_leaves_no_record(tmp_path, capsys)
     ],
     ids=["value", "comment"],
 )
-def test_bytes_changed_after_the_review_leave_no_record(tmp_path, capsys, name, edit):
+@pytest.mark.parametrize("review", [PASS, FAIL], ids=["passed", "failed"])
+def test_bytes_changed_after_the_review_leave_no_record(
+    tmp_path, capsys, name, edit, review
+):
     encode = Encode(tmp_path)
 
     def change(run):
         path = getattr(run, name)
         path.write_text(edit(path.read_text()))
 
-    assert encode.run(after=change) == 0
+    assert encode.run(review, after=change) == 0
     line = said(capsys)
-    assert line.startswith("not_written:")
+    assert line.startswith("not_written ")
     assert "reviewed_content_not_applied" in line or "changed after the review" in line
-    assert not encode.file.exists()
+    assert not encode.file.exists() and not encode.raw.exists()
 
 
 def test_a_repair_after_the_review_gets_the_record_of_the_second_review(
@@ -561,7 +574,7 @@ def test_the_replay_of_a_clean_encode_writes_the_record(tmp_path, capsys):
 def test_an_outcome_that_is_not_clean_leaves_no_record(tmp_path, capsys, outcome):
     encode = Encode(tmp_path)
     _replay(encode, capsys, outcome=outcome)
-    _not_written(capsys, encode, "the candidate is not clean")
+    _not_written(capsys, encode, "the candidate is not clean", "passed")
 
 
 def test_a_candidate_at_another_path_leaves_no_record(tmp_path, capsys):
@@ -603,7 +616,7 @@ def test_a_finding_with_a_local_detail_leaves_no_record(
 ):
     encode = Encode(tmp_path)
     assert encode.run(_finding(finding.format(login=getpass.getuser()))) == 0
-    _not_written(capsys, encode, f"findings hold {reason}")
+    _not_written(capsys, encode, f"findings hold {reason}", "passed")
 
 
 @pytest.mark.parametrize(
@@ -621,7 +634,7 @@ def test_the_directories_of_the_run_are_local_wherever_they_are(tmp_path, capsys
         patch.object(err.Path, "home", return_value=home),
     ]
     assert encode.run(_finding(f"See {path}/f.yaml."), extra=extra) == 0
-    _not_written(capsys, encode, "findings hold a machine-local path")
+    _not_written(capsys, encode, "findings hold a machine-local path", "passed")
 
 
 @pytest.mark.parametrize("login", ["max", "will", "admin", "axiom", "root"])
@@ -638,6 +651,100 @@ def test_ordinary_words_are_no_local_detail(tmp_path, capsys, login):
     assert said(capsys) == _written(encode)
 
 
+# --- A review that did not pass ---------------------------------------------------
+
+
+@pytest.mark.parametrize("clean", [True, False], ids=["clean", "not-clean"])
+def test_a_failed_review_is_recorded_and_admits_nothing(tmp_path, capsys, clean):
+    encode = Encode(tmp_path)
+    late = patch(
+        "axiom_encode.harness.evals.find_admin_agency_aggregate_entity_issues",
+        return_value=[] if clean else ["late refusal"],
+    )
+    assert encode.run(FAIL, extra=[late]) == (0 if clean else 1)
+    assert said(capsys) == _written(encode, "failed")
+    assert encode.raw.read_text() == FAIL
+    record = crr.load_record_file_text(encode.file.read_text())
+    assert record["status"] == "failed" and crr.record_issues(record) == []
+    digests = [sha(path.read_bytes()) for path in (encode.module, encode.companion)]
+    assert record["reviewed"] == dict(
+        zip(("rulespec_sha256", "companion_sha256", "commit"), (*digests, None))
+    )
+    with pytest.raises(crr.ReviewRecordError, match="status is failed, not passed"):
+        crr.require_passed_unit_records(
+            [record],
+            [(CITATION, MODULE_PATH, *digests)],
+            encoder_version=cli.__version__,
+        )
+
+
+def test_a_record_that_the_signing_side_refuses_is_not_written(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    refusal = crr.ReviewRecordError("the signing side refuses")
+    refuses = patch.object(err, "require_passed_unit_records", side_effect=refusal)
+    assert encode.run(extra=[refuses]) == 0
+    _not_written(capsys, encode, "the signing side refuses", "passed")
+
+
+def test_a_second_review_of_bytes_that_failed_is_not_published(tmp_path, monkeypatch):
+    """The publisher counts the failed record that the encode wrote, and then
+    refuses a passed one for the same bytes."""
+
+    failed, second = Encode(tmp_path / "a"), Encode(tmp_path / "b")
+    assert failed.run(FAIL) == 0 and second.run(PASS) == 0
+    assert failed.module.read_bytes() == second.module.read_bytes()
+    promotion = signing_side(tmp_path / "p", second)
+
+    def publish(encode, **changes):
+        shown = [crr.load_record_file_text(encode.file.read_text())]
+        body = crr.render_blocks(shown)
+        api = status_cases.scripted_api(promotion.ref, body=body)
+        return status_cases.script.publish(
+            repository=status_cases.REPOSITORY,
+            pull_request=3556,
+            head=promotion.ref,
+            repo=promotion.repo,
+            record_files=[encode.file],
+            ledger_path=tmp_path / "ledger.json",
+            api=api,
+            **changes,
+        )
+
+    # Nobody is enrolled: nothing is published, and the review still counts.
+    with pytest.raises(crs.PublishRefused, match="not an enrolled"):
+        publish(failed, new_ledger=True)
+    ledger = json.loads((tmp_path / "ledger.json").read_text())
+    assert [entry["status"] for entry in ledger["entries"]] == ["failed"]
+    trusted = {status_cases.PUBLISHER_ID: status_cases.PUBLISHER}
+    monkeypatch.setattr(gate, "TRUSTED_REVIEW_PUBLISHERS", trusted)
+    with pytest.raises(crs.PublishRefused, match="these bytes were already reviewed"):
+        publish(second)
+    assert publish(failed)["state"] == "failure"
+
+
+def test_the_signing_side_takes_no_side_between_two_records(tmp_path):
+    """Two records of one unit refuse it, whatever each of them says."""
+
+    encode = Encode(tmp_path)
+    assert encode.run() == 0
+    record = json.loads(encode.file.read_text())
+    digests = [sha(path.read_bytes()) for path in (encode.module, encode.companion)]
+    unit = (CITATION, MODULE_PATH, *digests)
+    crr.require_passed_unit_records([record], [unit], encoder_version=cli.__version__)
+    for other in (record, {**record, "created_at": "2026-01-01T00:00:00Z"}):
+        with pytest.raises(crr.ReviewRecordError, match="exactly one is required"):
+            crr.require_passed_unit_records(
+                [record, other], [unit], encoder_version=cli.__version__
+            )
+
+
+def test_the_line_counts_the_advisory_findings_of_the_review(tmp_path, capsys):
+    encode = Encode(tmp_path)
+    assert encode.run(ci=[_advisory()]) == 0
+    assert said(capsys) == _written(encode, advisory=1)
+    assert "complete-source-unit" in encode.prompts[0]
+
+
 # --- A write that fails ---------------------------------------------------------
 
 
@@ -645,7 +752,7 @@ def test_a_write_failure_is_visible_and_changes_nothing(tmp_path, capsys):
     encode = Encode(tmp_path)
     full = patch.object(err, "write_record_files", side_effect=OSError("disk full"))
     assert encode.run(extra=[full]) == 0
-    _not_written(capsys, encode, "OSError: disk full")
+    _not_written(capsys, encode, "OSError: disk full", "passed")
 
 
 @pytest.mark.parametrize("name", ["record.json", "record.json.raw.txt"])
@@ -653,7 +760,7 @@ def test_a_file_made_during_the_run_is_kept(tmp_path, capsys, name):
     encode = Encode(tmp_path)
     file = tmp_path / name
     assert encode.run(after=lambda _run: file.write_text("earlier")) == 0
-    assert said(capsys) == f"not_written:the file already exists: {name}"
+    assert f"reason=the file already exists: {name}" in said(capsys)
     assert file.read_text() == "earlier"
     assert encode.file.exists() is (name == "record.json")
 

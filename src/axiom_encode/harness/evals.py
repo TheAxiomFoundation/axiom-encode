@@ -11817,14 +11817,17 @@ def _evaluate_artifact_in_scope(
         setattr(metrics, GENERALIST_REVIEW_EVIDENCE_ATTR, dict(review_evidence))
     if reviewer_runs:
         setattr(metrics, GENERALIST_REVIEW_RESULT_ATTR, generalist_review_result)
+        setattr(metrics, GENERALIST_REVIEW_ADVISORY_ATTR, len(ci_advisory_records))
     return metrics
 
 
 GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
-# In-process only, like the evidence: the result of the reviewer that ran, and
-# how many reviews this try made (a repair can make the try review again).
+# In-process only, like the evidence: the result of the reviewer that ran, how
+# many advisory validator findings its context was made from, and how many
+# reviews this try made (a repair can make the try review again).
 # ``encode --write-candidate-review-record`` reads them; nothing else does.
 GENERALIST_REVIEW_RESULT_ATTR = "_axiom_generalist_review_result"
+GENERALIST_REVIEW_ADVISORY_ATTR = "_axiom_generalist_review_advisory_findings"
 GENERALIST_REVIEW_COUNT_ATTR = "_axiom_generalist_review_count"
 
 
