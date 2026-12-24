@@ -543,14 +543,19 @@ def test_the_workflow_only_measures():
         assert name not in text, name
     for step in job["steps"]:
         assert "${{" not in step.get("run", ""), step["name"]
-        assert "continue-on-error" not in step, step["name"]
         if "actions/checkout@" in step.get("uses", ""):
             assert step["with"]["persist-credentials"] is False, step["name"]
+    # Only the first two uv tries may fail; test_workflow_toolchain_pins.py
+    # fixes their form, and the third try has no ``continue-on-error``.
+    assert [step["name"] for step in job["steps"] if "continue-on-error" in step] == [
+        "Install uv, first try",
+        "Install uv, second try",
+    ]
 
 
 def test_every_action_is_pinned_by_a_full_sha():
     used = [step["uses"] for step in _steps() if "uses" in step]
-    assert len(used) == 8
+    assert len(used) == 10
     for uses in used:
         assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", uses), uses
 
