@@ -52,16 +52,17 @@ _START_LEAD = re.compile(
     re.IGNORECASE,
 )
 # "For tax years that begin after December 31, 2011" starts on 1 January 2012.
-# An event that the rule itself is about: "for sales made on or after". Each
-# word stands here because two readers named it on a statute page. A person's
+# An event that the rule itself is about: "sales occurring on or after". Each
+# word stands here because two readers named it on a statute page and two other
+# readers found it right on new pages. "Made", "issued" and a sentence that opens
+# with "On" are out: there a day also selects old bonds or one filing. A person's
 # past is not one ("an alien who entered on or after"), see _PERSON. "Tax years
 # ending on or after December 31, 1987" is not one: a yearly rule that starts on
 # that day misses the tax year 1987. The day
 # after an event day is no form: "any vehicle placed in service after December
 # 31, 2023" stands in an exclusion of 26 USC 30D, beside "before January 1, 2024".
 _EVENT_LEAD = re.compile(
-    r"\b(?:made|purchased|issued|begun|occurring|earned|owed|took\s+place"
-    r"|placed\s+in\s+service|medical\s+assistance"
+    r"\b(?:purchased|occurring|medical\s+assistance"
     r"|(?:returns?|claims?|applications?)\b[^.,;:\u2014]{0,25}\bfiled)"
     rf"\s+{_AFTER}(?:\s?\u2014\s*(?:\([0-9A-Za-z]{{1,5}}\)\s*)*)?\s*$",
     re.IGNORECASE,
@@ -72,15 +73,6 @@ _DAY_BEFORE_LEAD = re.compile(
     re.IGNORECASE,
 )
 _PERSON = re.compile(r"\b(?:who|whom|whose)\b", re.IGNORECASE)
-# "On December 1, 2021, the support amount will be": the sentence opens with the
-# day, and the next words say what then happens.
-_ON_LEAD = re.compile(
-    r"(?:(?:^|\.\)?\s)\s*(?:\([0-9A-Za-z.]{1,5}\)\s*)*(?-i:On)"
-    r"|(?:^|\.\)?\s)\s*(?:\([0-9A-Za-z.]{1,5}\)\s*)*(?-i:Notwithstanding)\b"
-    r"(?:[^,.;:\u2014]|\.(?=\d))*,\s*on)\s*$",
-    re.IGNORECASE,
-)
-_THEN = re.compile(r"^\s?,\s[^:]*\b(?:shall|will)\b", re.IGNORECASE)
 # "on October 1, 2025, and on each October 1 thereafter"
 _YEARLY_LEAD = re.compile(r"\b(?:on|as\s+of)\s*$", re.IGNORECASE)
 _YEARLY = re.compile(
@@ -195,7 +187,6 @@ def _is_start(text: str, start: int, end: int, *leads: re.Pattern[str]) -> bool:
         or leads == _LEADS
         and (
             (_EVENT_LEAD.search(before) and not _PERSON.search(clause))
-            or (_ON_LEAD.search(before) and _THEN.search(follows))
             or (_YEARLY_LEAD.search(before) and _YEARLY.search(follows))
         )
     ):

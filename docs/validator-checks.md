@@ -517,11 +517,8 @@ versions), in this order (`start_basis`):
   of the text or of a sentence, `On or after`, `As of` or `From`, also behind an
   exception without an inner comma (`Except as provided in subsection (3), on and
   after`); or a change of an amount (`increased to $1,600 on`); or an event that
-  the rule is about and `on or after` (`made`, `purchased`, `issued`, `begun`,
-  `occurring`, `earned`, `owed`, `took place`, `placed in service`, `medical
-  assistance`, a `return`, `claim` or `application` that is `filed`), when the clause has no `who`, `whom` or `whose`;
-  or `On` that opens a sentence (also behind `Notwithstanding ...,`) with `shall`
-  or `will` in the next words; or `on` with `and on each October 1 thereafter`
+  the rule is about and `on or after` (`purchased`, `occurring`, `medical
+  assistance`, a `return`, `claim` or `application` that is `filed`), when the clause has no `who`, `whom` or `whose`; or `on` with `and on each October 1 thereafter`
   behind the date. Or the text prints
   the date and also says `beginning after` the day before it. A version that
   follows an earlier version of the same rule may also start on the day that ends
@@ -537,7 +534,9 @@ versions), in this order (`start_basis`):
   the` fiscal year is none. So `lawfully residing in the
   United States on August 22, 1996`, `until January 1, 2005`, `by September 30,
   2006` and `convictions after August 22, 1996` are no start. Known costs, right
-  starts that are refused: an event in other words (`leases signed on or after`),
+  starts that are refused: an event in other words (`sales made on or after`, `bonds issued
+  on or after`: fresh readers found days there that start nothing), a day that
+  opens a sentence (`On June 30, 2011, the treasurer shall deduct`),
   `tax years ending on or after December 31, 1987` (a yearly rule that starts on that
   day misses the tax year 1987), the day after an event day (`placed in service after
   December 31, 2021`), a change day behind a bare `on` inside a sentence, `shall be in effect on`, `retroactive to`, a period without a start word

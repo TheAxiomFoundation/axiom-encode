@@ -121,7 +121,39 @@ def refused(tmp_path, start, text, *, unit=STATUTE):
             "No credit is given for sales made on or after January 1, 2001.",
         ),
         ("2001-01-01", "a facility occupied on or after January 1, 2001"),
-        # "On" inside a sentence, without what then happens, or with an end.
+        # Forms that also select old bonds or one filing day: right starts are lost.
+        (
+            "2020-01-01",
+            "(A) For sales made on or after January 1, 2020, but before "
+            "January 1, 2026, the amount is 4 percent.",
+        ),
+        (
+            "2004-01-01",
+            "(4) For refunds issued on or after January 1, 2004, 3 percent.",
+        ),
+        (
+            "2022-08-16",
+            "rebates for energy retrofits begun on or after August 16, 2022",
+        ),
+        (
+            "2021-12-01",
+            "The amount is $5.25. (iv) On December 1, 2021, the support "
+            "amount will be zero.",
+        ),
+        (
+            "2011-06-30",
+            "(4) Notwithstanding subsection (1) of this section, on June 30, "
+            "2011, the treasurer shall deduct $200.",
+        ),
+        (
+            "1980-05-01",
+            "obligations of the State which are issued on or after May 1, 1980",
+        ),
+        (
+            "2025-08-25",
+            "(I) On August 25, 2025, if filing an abstract, the assessor shall "
+            "also file a report.",
+        ),
         ("1994-03-25", "(iii) On March 25, 1994, the State agency requires reports."),
         ("2021-12-01", "the amount that he owed on December 1, 2021, will be paid."),
         ("2021-12-01", "On December 1, 2021, the credit will expire."),
@@ -180,26 +212,13 @@ def test_a_date_that_starts_nothing_is_no_basis(tmp_path, start, text):
             "begin after December 31, 2011, 6%.",
         ),
         (
-            "2020-01-01",
-            "(A) For sales made on or after January 1, 2020, but before "
-            "January 1, 2026, the amount is 4 percent.",
-        ),
-        (
             "2023-01-01",
             "(I) All sales of diapers purchased on and after January 1, 2023.",
-        ),
-        (
-            "2004-01-01",
-            "(4) For refunds issued on or after January 1, 2004, 3 percent.",
         ),
         (
             "2025-01-01",
             "(b) For returns that must be filed on or after January 1, 2025, "
             "the director may set a period.",
-        ),
-        (
-            "2022-08-16",
-            "rebates for energy retrofits begun on or after August 16, 2022",
         ),
         (
             "2018-01-01",
@@ -209,16 +228,6 @@ def test_a_date_that_starts_nothing_is_no_basis(tmp_path, start, text):
             "1989-07-01",
             "eligibility for medical assistance on or after\u2014 (I) July 1, "
             "1989, is 75 percent",
-        ),
-        (
-            "2021-12-01",
-            "The amount is $5.25. (iv) On December 1, 2021, the support "
-            "amount will be zero.",
-        ),
-        (
-            "2011-06-30",
-            "(4) Notwithstanding subsection (1) of this section, on June 30, "
-            "2011, the treasurer shall deduct $200.",
         ),
         (
             "2025-10-01",
