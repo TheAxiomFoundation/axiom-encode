@@ -163,9 +163,12 @@ claimed review, context, predecessor and generator fit these exact bytes), not
 that a model produced the review. This is the same limit as the new-module
 review record (docs/reviewed-pr-promotion.md, "Review record"). It closes with
 the enrolled-publisher commit status (`axiom/candidate-review` on the exact
-head, creator enrolled; planned, not on main): the
-status should name the record digest and the binding digest. Until then the
-authority is who can dispatch the signing workflow and approve the admission.
+head, creator enrolled): its description is `replacement-sha256:` and the
+digest of the record and the binding
+(`candidate_review_status.replacement_review_digest`), and the replacement
+run refuses without exactly one such status (docs/reviewed-pr-promotion.md,
+"Trusted review status"). Nobody is enrolled yet; until a publisher is, every
+replacement run refuses.
 
 ## 5. Not covered
 

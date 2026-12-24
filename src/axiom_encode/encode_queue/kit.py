@@ -116,6 +116,7 @@ CHILD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 CLEAN = "clean_candidate"
 REFUSED = "refused"
 DEFERRED = "deferred_module"
+NON_COMPUTATIONAL = "non_computational"
 CITED = "already_cited_on_main"
 CONTEXT_INCOMPLETE = "context_incomplete"
 # A limit is "rate_limited" in the runner also when it came after model turns
@@ -655,6 +656,13 @@ def queue_operation(
             "category": "deferred_module",
             **base,
         }
+    if result == NON_COMPUTATIONAL:
+        return {
+            "op": "report",
+            "state": model.REFUSED,
+            "category": NON_COMPUTATIONAL,
+            **base,
+        }
     if result == CITED:
         return {
             "op": "report",
@@ -754,6 +762,33 @@ def stop_reasons(summary: dict[str, Any], claimed: int) -> tuple[list[str], bool
                 "more runs will not help; report it (docs/contributor-encode-queue.md)"
             )
     return reasons, hard
+
+
+def unknown_results(
+    operations: list[dict[str, Any]], attempts: dict[str, list[dict[str, Any]]]
+) -> list[str]:
+    """A stop message for each unit reported as an ``unknown`` result.
+
+    The runner records ``unknown`` when it does not recognise how an encode
+    ended (for example an encode status it does not know). The unit is
+    reported blocked, as every started attempt is, but the run stops: a
+    result the kit cannot read must reach a person before another batch
+    spends more attempts the same way.
+    """
+
+    messages = []
+    for op in operations:
+        if op.get("op") != "report" or op.get("category") != "unknown":
+            continue
+        rows = attempts.get(op["citation"]) or [{}]
+        last = rows[-1]
+        messages.append(
+            f"{op['citation']} ended as unknown (encode status "
+            f"{last.get('status')!r}: {last.get('outcome_detail')}); the runner "
+            "does not recognise this result: report it "
+            "(docs/contributor-encode-queue.md) before you run again"
+        )
+    return messages
 
 
 # --------------------------------------------------------------- runner
@@ -1310,6 +1345,11 @@ class Kit:
             ops.append(op)
         answers = self.queue.apply(ops) if ops else []
         stop, hard = ([], False) if dry_run else stop_reasons(summary, len(leases))
+        if not dry_run:
+            unknown = unknown_results(ops, attempts)
+            if unknown:
+                hard = True
+                stop.extend(unknown)
         if code not in (0, None) and not dry_run and not by_citation:
             hard = True
             stop.append(
