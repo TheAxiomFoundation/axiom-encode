@@ -349,10 +349,14 @@ whole-tree validation, which needs no resolver. The resolver functions
 (`resolved_program_scopes`, `dependent_closure`, `export_readers`,
 `co_scope_names`, `unsupported_program_dependencies`) are removed.
 
-**Not covered yet.** The generalist review (`--require-review` refuses);
-composition files (design below); the workflow slice, which must also turn
-on the program-engine provisioning (no replacement can be admitted without
-the program engine). Cost: whole-tree validation compiles every module and
+**Generalist review.** Made in the local step before the dispatch
+(`review-record create --replacement-base`), never by the writer: the writer
+requires `--require-review-record` and refuses `--require-review`. See
+[reviewed-replacement-review-record.md](reviewed-replacement-review-record.md).
+
+**Not covered yet.** Composition files (design below); the workflow slice,
+which must also turn on the program-engine provisioning (no replacement can
+be admitted without the program engine). Cost: whole-tree validation compiles every module and
 program twice (about 17 minutes on 12 workers for rulespec-us).
 
 **Composition files (#1723), design only.** Select by path, not citation:
