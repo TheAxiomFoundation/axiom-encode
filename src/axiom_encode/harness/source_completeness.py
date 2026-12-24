@@ -10841,7 +10841,7 @@ def _analyze_rulespec_payload(
             ValidationIssue(
                 "[complete-source-unit:structure] The publisher marks numbered "
                 f"labels in {corpus_citation_path}, but they don't form one "
-                f"outline: {marked.refusal}. So this check doesn't ask for each "
+                f"outline: {marked.refusal}. So this check may not ask for each "
                 "numbered subsection. Compare the module with every one of them.",
                 check=CHECK_STRUCTURE_MARKED_LABELS_UNREAD,
                 subject=IssueSubject(citation=corpus_citation_path),

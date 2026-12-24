@@ -895,8 +895,11 @@ no share of it, since they can be the headings of the next one. A part that only
 says "[Repealed]" or "[Revoked]" isn't asked for, with or without the heading of the
 next part or a note such as "Compare: ..." below it.
 
+A marked label without any text below it is still asked for, since the row may have
+lost that text. Only a citation covers it.
+
 **What still goes unseen.** As with brackets, a short quote that the row prints in
-two parts counts for the shorter one, and a quote of a heading alone counts for the
+two parts counts for the shorter one (if the quote holds a label, for none), and a quote of a heading alone counts for the
 part above it. If the publisher leaves out the mark of a plain number, letter or
 numeral that ends its list, the text of that label belongs to the part before it.
 
