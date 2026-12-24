@@ -16,51 +16,33 @@ from . import source_completeness as sc
 _NUMBER = re.compile(r"(?<![\w.])\d[\d_]*(?:\.\d+)?(?![\w.])")
 
 
-def _formula_versions(rule: Mapping[str, Any]) -> list[tuple[int, dict[str, Any]]]:
+def _starts(rule: dict[str, Any], branch_text: str | None) -> list[str]:
+    """The days on which the rule's versions begin.
+
+    With ``branch_text``, only versions whose formula proof quotes that clause,
+    or quotes nothing.
+    """
+
+    clause = sc._collapse_text(branch_text or "")
+    quotes: dict[int | None, list[str]] = {}
+    for path, _citation, excerpt in sc._rule_source_excerpt_atoms(rule):
+        index = sc._formula_proof_version_index(path)
+        quotes.setdefault(index, []).append(sc._collapse_text(excerpt))
     versions = rule.get("versions")
     return [
-        (index, version)
+        start
         for index, version in enumerate(versions if isinstance(versions, list) else ())
-        if isinstance(version, dict) and version.get("formula") is not None
+        if isinstance(version, dict)
+        and version.get("formula") is not None
+        and sc._is_iso_calendar_date(
+            start := str(version.get("effective_from") or "").strip()
+        )
+        and (
+            branch_text is None
+            or index not in quotes
+            or any(quote in clause or clause in quote for quote in quotes[index])
+        )
     ]
-
-
-def _rests_on(rule: dict[str, Any], index: int, branch_text: str) -> bool:
-    """Whether a version's formula proof quotes the clause, or quotes nothing."""
-
-    clause = sc._collapse_text(branch_text)
-    excerpts = [
-        sc._collapse_text(excerpt)
-        for path, _citation, excerpt in sc._rule_source_excerpt_atoms(rule)
-        if sc._formula_proof_version_index(path) == index
-    ]
-    return not excerpts or any(
-        excerpt and (excerpt in clause or clause in excerpt) for excerpt in excerpts
-    )
-
-
-def _last_start(
-    names: Sequence[str],
-    rules: Mapping[str, dict[str, Any]],
-    branch_text: str,
-    *,
-    witness_rule: str,
-) -> str:
-    """The last day on which a version that the pair depends on begins."""
-
-    return max(
-        (
-            start
-            for name in names
-            for index, version in _formula_versions(rules[name])
-            if sc._is_iso_calendar_date(
-                start := str(version.get("effective_from") or "").strip()
-            )
-            # A helper's proof can quote its own words; its versions all count.
-            and (name != witness_rule or _rests_on(rules[name], index, branch_text))
-        ),
-        default="",
-    )
 
 
 def drop_ended_pairs(
@@ -112,16 +94,16 @@ def _ended_since(
             & principal_rules.keys()
         )
     )
-    if all(len(_formula_versions(principal_rules[name])) < 2 for name in names):
-        return None
     by_id = {id(case): case for case in asserted_cases}
     pair = [by_id.get(identity) for identity in witness.case_pair_identity]
     if len(pair) != 2 or None in pair:
         return None
     day = sc._normalized_case_period(pair[0])
-    last = _last_start(
-        names, principal_rules, branch_text, witness_rule=witness.rule_name
-    )
+    # A helper's proof can quote its own words, so all its versions count.
+    last = max(_starts(principal_rules[witness.rule_name], branch_text), default="")
+    for name in names:
+        if name != witness.rule_name:
+            last = max(last, *_starts(principal_rules[name], None), "")
     if not sc._is_iso_calendar_date(day) or day >= last:
         return None
 
@@ -137,17 +119,17 @@ def _ended_since(
     ]
     if texts[0] == texts[1]:
         return None
-    if (
-        witness.numeric_transition is not None
-        or witness.calendar_attainment_age is not None
-        or witness.maximum_transitions
-        or witness.relational_transitions
+    if any(
+        (
+            witness.numeric_transition is not None,
+            witness.calendar_attainment_age is not None,
+            witness.maximum_transitions,
+            witness.relational_transitions,
+        )
     ):
         # A new limit or a later day can move the pair to one side of the line.
-        without_numbers = [
-            [_NUMBER.sub("#", text) for text in version] for version in texts
-        ]
-        return None if without_numbers[0] == without_numbers[1] else last
+        old, new = ([_NUMBER.sub("#", text) for text in version] for version in texts)
+        return None if old == new else last
     before = _effect(witness.rule_name, pair, principal_rules, formula_environment)
     after = _effect(witness.rule_name, later, principal_rules, formula_environment)
     return None if after is not None and before in (None, after) else last
