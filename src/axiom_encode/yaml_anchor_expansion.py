@@ -23,9 +23,8 @@ This compares parsers. It does not run the rules engine.
 
 Otherwise the text comes back unchanged. That holds for a merge key (``<<``), a
 repeated key, an alias inside its own anchor, an explicit tag, a file that does
-not parse, and a result larger than `MAX_EXPANDED_BYTES`. The checks then refuse
-a module as before. A companion test goes on to the older staging steps, which
-load it and write the loaded data again, with or without anchors.
+not parse, and a result larger than `MAX_EXPANDED_BYTES`. The later staging steps
+and checks treat such a text as they did before.
 """
 
 from __future__ import annotations

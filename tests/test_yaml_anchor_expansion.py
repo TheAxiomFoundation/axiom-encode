@@ -642,8 +642,9 @@ def test_the_engine_compiles_both_texts_to_one_program(real_engine, tmp_path):
 def test_numbers_in_a_flow_list_do_not_become_one_number(tmp_path, values):
     # A later step takes the comma out of `1,100`, as a thousands separator.
     tests = f"- name: first\n  period: 2026-10\n  input: {values}\n  output: {{}}\n"
-    _main, staged, _records = _stage(tmp_path, _table_draft(2), tests)
+    _main, staged, records = _stage(tmp_path, _table_draft(2), tests)
     assert yaml.safe_load(staged)[0]["input"] == yaml.safe_load(values)
+    assert [r["file"] for r in records] == ["example.yaml", "example.test.yaml"]
 
 
 @pytest.mark.parametrize("use", ["{r0: *n }", "{r0: [*n ]}"])
@@ -659,6 +660,68 @@ def test_an_amount_with_a_comma_becomes_the_same_number_in_each_place(tmp_path, 
     assert case["input"]["size"] == 1234.5
     assert case["output"]["r0"] in (1234.5, [1234.5])
     assert [r["file"] for r in records] == ["example.yaml"]
+
+
+_TWO_CASES = {
+    "list used twice": "      pair: &p [1,100]\n      pairs: *p\n",
+    "amount with a comma": "      price: &p 1,234.50\n      prices: [*p]\n",
+    "digit at the end of the name only": "",
+}
+
+
+@pytest.mark.parametrize("single_amount", [False, True])
+@pytest.mark.parametrize("rest", list(_TWO_CASES.values()), ids=list(_TWO_CASES))
+def test_a_test_file_that_the_comma_step_breaks_keeps_its_anchors(
+    tmp_path, monkeypatch, rest, single_amount
+):
+    # The step makes `*n1100`, an unknown alias, of `*n1,100`. Then nothing can
+    # be compared, and the file is staged as it was before anchors were written
+    # out: it does not load and has no digest.
+    monkeypatch.setattr(
+        evals, "_is_single_amount_table_slice", lambda _text: single_amount
+    )
+    tests = (
+        "- name: first\n  period: 2026-10\n  input:\n      count: &n1 1\n"
+        f"      amounts: [*n1,100]\n{rest}  output: {{}}\n"
+    )
+    assert expand_yaml_anchors(tests) != tests
+    _main, staged, records = _stage(tmp_path, _table_draft(2), tests)
+    assert staged == evals._normalize_comma_numeric_literals(tests).strip() + "\n"
+    assert "[*n1100]" in staged
+    assert review_content_sha256(staged.encode(), rulespec=False) is None
+    assert [r["file"] for r in records] == ["example.yaml"]
+
+
+@pytest.mark.parametrize("single_amount", [False, True])
+@pytest.mark.parametrize(
+    ("rest", "expected"),
+    [
+        # The older step joins the two numbers of each list, on main too.
+        (_TWO_CASES["list used twice"], {"pair": [1100], "pairs": [1100]}),
+        (_TWO_CASES["amount with a comma"], {"price": 1234.5, "prices": [1234.5]}),
+    ],
+)
+def test_one_value_stays_one_value_in_a_test_file(
+    tmp_path, monkeypatch, rest, expected, single_amount
+):
+    monkeypatch.setattr(
+        evals, "_is_single_amount_table_slice", lambda _text: single_amount
+    )
+    tests = f"- name: first\n  period: 2026-10\n  input:\n{rest}  output: {{}}\n"
+    _main, staged, _records = _stage(tmp_path, _table_draft(2), tests)
+    assert _typed(yaml.safe_load(staged)[0]["input"]) == _typed(expected)
+
+
+def test_a_test_file_is_written_out_once(tmp_path, monkeypatch):
+    calls = []
+
+    def counted(text):
+        calls.append(text)
+        return expand_yaml_anchors(text)
+
+    monkeypatch.setattr(evals, "expand_yaml_anchors", counted)
+    _stage(tmp_path, _table_draft(2))
+    assert len(calls) == 2  # the module and the test file
 
 
 @pytest.mark.parametrize("value", ["&n Text\u00a0", "&n |-\n      Text\u00a0"])

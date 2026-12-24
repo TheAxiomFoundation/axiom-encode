@@ -22276,13 +22276,18 @@ def _normalize_main_eval_content_steps(
     return normalized
 
 
-def _expand_generated_yaml_anchors(content: str, *, target: Path) -> str:
+def _expand_generated_yaml_anchors(
+    content: str, *, target: Path, companion: bool = False
+) -> str:
     """Write out the anchors of a file the model just wrote, and record it.
 
-    Runs before the first check, digest or repair reads the file. A file whose
-    anchors cannot be written out safely stays as it is and is refused later.
+    Runs before the first check, digest or repair reads the file. A file that
+    is not written out goes on unchanged, and the later steps treat it as they
+    treat any other file.
     """
     expanded = expand_yaml_anchors(content)
+    if companion and not _comma_step_reads_the_same(content, expanded):
+        return content
     _record_pipeline_repair(
         "yaml_anchor_expansion",
         phase="staging",
@@ -22297,21 +22302,19 @@ def _comma_step_reads_the_same(content: str, expanded: str) -> bool:
     """Whether the thousands-separator step gives both test texts equal data.
 
     That step works on the text: it makes a number of an unquoted ``1,234.50``
-    but not of the quoted copy that a flow collection needs. Such a file keeps
-    its anchors, which the later staging steps load as they did before. When the
-    step breaks the anchored text (``[*n1,100]``), the written-out one is used.
+    but not of the quoted copy that a flow collection needs. Where the two
+    texts would differ, or one of them no longer loads after the step
+    (``[*n1,100]``), the file keeps its anchors.
     """
     if content == expanded:
         return True
     try:
-        before = yaml.safe_load(_normalize_comma_numeric_literals(content))
-    except (yaml.YAMLError, ValueError, RecursionError):
-        return True
-    try:
-        after = yaml.safe_load(_normalize_comma_numeric_literals(expanded))
+        return same_data(
+            yaml.safe_load(_normalize_comma_numeric_literals(content)),
+            yaml.safe_load(_normalize_comma_numeric_literals(expanded)),
+        )
     except (yaml.YAMLError, ValueError, RecursionError):
         return False
-    return same_data(before, after)
 
 
 def _rulespec_rule_names(content: str) -> set[str]:
@@ -23307,8 +23310,7 @@ def _stage_companion_test_content(
             repair, phase="staging", target=test_path, before=before, after=content
         )
 
-    if _comma_step_reads_the_same(content, expand_yaml_anchors(content)):
-        content = _expand_generated_yaml_anchors(content, target=test_path)
+    content = _expand_generated_yaml_anchors(content, target=test_path, companion=True)
     if single_amount_table_slice:
         run(
             "single_amount_test_slice",
