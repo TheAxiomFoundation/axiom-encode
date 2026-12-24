@@ -33753,7 +33753,7 @@ def _companion_test_issues(
                         # The module's own names, and constants with a known value.
                         {
                             *(local_rules or {}),
-                            *(input_declarations or {}),
+                            *declared_input_names,
                             *formula_environment,
                         },
                     ),
@@ -54560,20 +54560,19 @@ def _imported_condition_note(
         for item in (imports if isinstance(imports, list) else ())
         if isinstance(item, str) and "#" in item
     }
-    texts = [
-        str(version.get("formula"))
-        for rule in principal_rules.values()
-        if isinstance(rule.get("versions"), list)
-        for version in rule["versions"]
-        if isinstance(version, dict)
-    ]
-    # Selector names can hold quoted text and function names. Tokens don't.
-    read = {
-        name
-        for text in texts
-        if _rulespec_formula_tokens(text) is not None
-        for name in _formula_exception_selector_names(text) & _formula_read_names(text)
-    }
+    read: set[str] = set()
+    for rule in principal_rules.values():
+        versions = rule.get("versions")
+        for version in versions if isinstance(versions, list) else ():
+            text = str(version.get("formula")) if isinstance(version, dict) else ""
+            # Selector names can hold quoted text and function names, so blank the
+            # one and drop the other. A formula without tokens can't be read.
+            for kind, _, start, end in _rulespec_formula_tokens(text) or ():
+                if kind == "STRING":
+                    text = f"{text[:start]}{'0' * (end - start)}{text[end:]}"
+            if _rulespec_formula_tokens(text) is not None:
+                selectors = _formula_exception_selector_names(text)
+                read |= selectors & _formula_read_names(text)
     names = sorted((read & imported) - own_names)
     if not names:
         return ""

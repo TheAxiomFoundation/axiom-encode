@@ -262,3 +262,16 @@ def test_a_formula_that_cannot_be_read_names_nothing():
     rule = _rule('if filing_status == "single": 1 else: "married')
     imports = [f"{PROVIDER}#single"]
     assert sc._imported_condition_note({"rule": rule}, imports, set()) == ""
+
+
+@pytest.mark.parametrize("result", ["rate * 2", "max(rate, 2)"])
+def test_quoted_text_does_not_stand_in_for_a_condition(result):
+    rule = _judgment(
+        "tax", f'if status == "rate" and not {TERMS}: 1 else: {result}', dtype="Money"
+    )
+    exports = [_judgment("rate", "fact", dtype="Rate")]
+    assert NOTE not in _finding([rule], _pair("tax")[:1], exports=exports)
+
+
+def test_a_declared_input_with_spaces_around_its_name_is_not_called_imported():
+    assert NOTE not in _finding([_rule()], _pair()[:1], local=(f" {GATE} ",))
