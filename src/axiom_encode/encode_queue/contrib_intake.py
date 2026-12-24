@@ -512,8 +512,7 @@ def _inspect(
 
     files = change_set(git, base, head)
     if any(item["filename"] == INDEX_PATH for item in files):
-        # Stricter than the promotion lane on purpose: publish never changes
-        # the derived index.
+        # The promotion lane refuses the derived index too; this names it.
         raise Refused(f"the branch changes {INDEX_PATH}; publish never does")
     primaries = sorted(
         item["filename"]
