@@ -223,22 +223,29 @@ def test_a_citation_that_is_not_exact_still_refuses(tmp_path, citation):
         "in sections 2024(b) and 2025 of this title",
     ],
 )
-def test_a_list_of_sections_is_not_exact(citation):
-    """The reader only: the check reads "section 2024", never "sections 2024",
-    so a source with no other citation has no finding, with or without this
-    reader. Beside an exact citation, the list must still refuse."""
+def test_a_list_of_sections_is_not_exact(tmp_path, citation):
+    """For a name such as ``section_2024_item_value`` the check itself does not
+    read "sections 2024", with or without this reader. Other name forms do."""
     alone = f"A conviction {citation} disqualifies the person."
     beside = f"{alone} So does a conviction under section 2024(b)."
     assert _exact_paragraph_citations_of_section("2024", alone) is None
     assert _exact_paragraph_citations_of_section("2024", beside) is None
+    assert _issues(
+        tmp_path,
+        alone,
+        "statutes/7/2024/e.yaml",
+        name="item_value_under_section_2024",
+    )
 
 
 @pytest.mark.parametrize(
-    "between", ["to", "-", "\N{EN DASH}", "\N{MINUS SIGN}"], ids=ascii
+    "between",
+    ["to", "to section", "-", "\N{EN DASH}", "\N{MINUS SIGN}"],
+    ids=ascii,
 )
 def test_a_section_range_around_the_section_still_refuses(tmp_path, between):
     """``section 2020 to 2030`` holds section 2024 without naming it."""
-    space = " " if between == "to" else ""
+    space = " " if between.startswith("to") else ""
     source = (
         "A conviction under section 2024(b) disqualifies, and so does one under "
         f"section 2020{space}{between}{space}2030."

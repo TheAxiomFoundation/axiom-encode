@@ -36531,7 +36531,8 @@ def _exact_paragraph_citations_of_section(
 
     - another mention of the section number;
     - another section, paragraph or clause word, except the singular
-      "section <other number>" and "this section", "this paragraph" and so on;
+      "section <other number>" (not in front of a dash or of "to <number>",
+      which is a range) and "this section", "this paragraph" and so on;
     - a match of ``_UNREAD_CITATION_SCOPE``;
     - a parenthesised single token anywhere behind a citation (it can be one
       more list item).
@@ -36575,7 +36576,8 @@ def _exact_paragraph_citations_of_section(
         or re.search(r"\(\s*[^()\s]+\s*\)", behind)
         or re.search(
             r"(?<!\bthis )\b(?!section [0-9][0-9A-Za-z]*(?![0-9A-Za-z]"
-            r"| ?[-\N{HYPHEN}-\N{HORIZONTAL BAR}\N{MINUS SIGN}]| to [0-9]))"
+            r"| ?[-\N{HYPHEN}-\N{HORIZONTAL BAR}\N{MINUS SIGN}]"
+            r"| to (?:section )?[0-9]))"
             rf"{_PARAGRAPH_WORD}(?![A-Za-z])",
             others,
             flags=re.IGNORECASE,
