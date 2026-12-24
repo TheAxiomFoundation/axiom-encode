@@ -33,11 +33,19 @@ A version bump on main does not force a new install. Preflight accepts an
 installed runtime from the contributor runtime floor (`runtime_floor`,
 `CONTRIBUTOR_RUNTIME_FLOOR` in `src/axiom_encode/encode_queue/kit.py`) up to
 the signing version, and refuses a runtime outside that range. The floor does
-not move with a version bump. Maintainers raise it only when a merged change
-makes the output of an older runtime invalid or unsafe (for example a
-validator false-positive fix, or a change to the runner's encode command), in
-a follow-up pull request set to the version of the bump that carries the
-change. Both local runners (the parallel runner that the kit starts, and the
+not move with a version bump. It moves up only when a merged change makes the
+output of an older runtime invalid or unsafe (for example a validator
+false-positive fix, or a change to the runner's encode command), to the lowest
+version that carries the change and that the provisioner can install. The
+`Contributor runtime floor` workflow (`scripts/contributor_runtime_floor.py`)
+finds both after each version bump. When the floor is behind, it writes one
+warning on main that names the version and the pull requests, and it
+succeeds, so main does not turn red; a manual run of the workflow fails
+instead. A maintainer then opens the one-line floor pull request. A pull
+request author declares `Contributor floor: raise` (or `none`) in the body
+when the inference from `Validation effect` and the encode input files is
+wrong, for example for a security fix.
+Both local runners (the parallel runner that the kit starts, and the
 serial runner) also refuse to start, before any unit runs, when the installed
 runtime's `encode --help` does not name a flag that the runner passes. When preflight refuses your
 runtime as older than the floor, install the runtime of main. Landing does not
@@ -167,6 +175,87 @@ on the newest main with only the module and test (origin must be
 `TheAxiomFoundation/rulespec-us`), the review record for the PR body (one
 reviewer call), and the push and draft-PR commands (`--push` runs them). For
 an existing candidate branch: `contributor record --branch B --citation C --out F`.
+
+## What happens after publish
+
+The queue owner reads the published branches with
+`scripts/contrib_branch_intake.py` (code:
+`src/axiom_encode/encode_queue/contrib_intake.py`). It reads with git only
+(no GitHub API call) and never writes to a branch or to `rulespec-us`:
+
+```text
+gh pr list --repo TheAxiomFoundation/rulespec-us --state open \
+  --search head:contrib/ --json headRefName,isCrossRepository,body \
+  --limit 200 > bodies.json        # one call; or give --review-record files
+uv run python scripts/contrib_branch_intake.py --rulespec <rulespec-us checkout> \
+  --out <intake inbox> --seen <intake state folder> --pr-bodies bodies.json \
+  --corpus-ref <ref> --corpus <ref>=<path> --login <login> --program <program>
+```
+
+- `--corpus REF=PATH` must give the same path as the intake's own config
+  entry for that ref.
+- `--program` sets `program` for every unit of the run: run once per package
+  (with `--login`). Without it, `program` is a program name that is a whole
+  word of the citation, else `other`.
+- The script fetches `main` and `contrib/*` (into `refs/axiom-contrib-intake/`)
+  and prints one line per branch: `accepted`, `harvested` (the same bytes are
+  already in `--out` or a `--seen` folder; nothing is written) or `refused`
+  with the reason.
+- A git, YAML or encoding error in one branch refuses that branch only. Exit 0:
+  no branch refused; 1: a branch refused; 2: the run stopped (failed fetch,
+  wrong origin, bad arguments, or a failed write to `--out`).
+
+A branch is refused unless all of these hold:
+
+1. Its commits beyond `origin/main` are one line of non-merge commits on a
+   base that is an ancestor of `origin/main`.
+2. Its change set is exactly one added module and its added companion (the
+   admission scope rule of the promotion lane). Any change to
+   `.axiom/index/provisions_to_rules.json` is refused: this is stricter than
+   the lane on purpose, because `publish` never changes the index.
+3. Both files are regular files (mode `100644`): no symlink, gitlink or
+   executable. Neither is on `origin/main`.
+4. The module has `source_verification.corpus_citation_path` and
+   `source_sha256` and at least one rule.
+5. Exactly one passed review record binds these exact bytes. The record's
+   citation is the module's own `corpus_citation_path`, the module is at that
+   citation's RuleSpec path, and the branch name is the one `publish` gives it.
+6. The corpus ref is known: from a `--bundle` that lists the unit as clean,
+   else `--corpus-ref`.
+
+The contributor's review record is not signed. Here it is only a prefilter
+that binds the bytes, not review evidence: the owner's own reviewers still
+review every unit. The script writes no review record to `--out`, so the
+intake never imports the contributor's record as an earlier review.
+`intake.json` keeps only its digest and status (`prefilter_review_status`).
+
+Per accepted branch the script writes:
+
+- `<out>/<key>/unit.json`: the intake's unit fields, key
+  `<short>.<module sha256[:12]>`. `base` is the `origin/main` commit of the
+  run, so the review builds on the current main, as promotion admission
+  requires. `source` is `null`: the reviewer resolves the source text from
+  `corpus` at `corpus_ref`. `unit.json` is written last.
+- The module and companion bytes at `<generated>.yaml` and
+  `<generated>.test.yaml`.
+- `<out>/<key>/intake.json`: branch, login, head, the branch's own base
+  (`branch_base`), main, `source_sha256`, and the review record digest and
+  status.
+
+The local intake does not read `--out` by itself. The owner must change it:
+
+1. Fetch `main` in the intake's own rulespec-us clone before each import, so
+   that it has each unit's `base`.
+2. In the harvest, read `<inbox>/*/unit.json`. Skip a unit whose key is
+   already in the intake state.
+3. Check the SHA-256 of `<generated>.yaml` and `<generated>.test.yaml`
+   against `primary_sha256` and `companion_sha256`.
+4. Skip a unit whose `path` or `companion` is in the tree of `base`, and a
+   module with no rules.
+5. Import earlier records of the same bytes as for the intake's own units,
+   then write `unit.json` into the intake state, last.
+6. Decide what happens when one citation comes both from an own run and from
+   a contributor branch: the keys differ, so both units would exist.
 
 ## Report a refusal that looks wrong
 
