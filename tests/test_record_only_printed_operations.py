@@ -193,6 +193,67 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
     assert _shown(monkeypatch, *clause, law={"reported"})
 
 
+def engine_findings(root, engine, body, rules, imported, given, asserted):
+    """The findings of the pipeline for a made-up module, with the engine named.
+
+    ``imported`` is the rule of the other module that it reads, ``given`` the facts of
+    each module, and ``asserted`` the outputs of the one case.
+    """
+    checkout = root.resolve() / "rulespec-ca"
+    module = checkout / "ca/policies/test/consumer.yaml"
+    module.parent.mkdir(parents=True)
+    use = [f"{THERE}#{imported['name']}"]
+    entity = {"entity": imported["entity"], "period": "Year"}
+    for name, own, imports in (("provider", [imported], []), ("consumer", rules, use)):
+        citation = f"ca/policy/test/{name}"
+        inputs = [
+            {"name": fact, **entity, "dtype": "Boolean"}
+            if isinstance(value, bool)
+            else {"name": fact, **AMOUNT, **entity}
+            for fact, value in given[name].items()
+        ]
+        law = {
+            "format": "rulespec/v1",
+            "module": {"source_verification": {"corpus_citation_path": citation}},
+            **{"units": [CAD], "imports": imports, "inputs": inputs, "rules": own},
+        }
+        module.with_name(f"{name}.yaml").write_text(yaml.safe_dump(law))
+    case = {
+        "name": "case",
+        "period": {
+            "period_kind": "tax_year",
+            "start": "2031-01-01",
+            "end": "2031-12-31",
+        },
+        "input": {
+            f"ca:policies/test/{name}#input.{fact}": value
+            for name, facts in given.items()
+            for fact, value in facts.items()
+        },
+        "output": {f"{HERE}#{name}": value for name, value in asserted.items()},
+    }
+    module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
+    release = _bind_test_corpus_release(
+        checkout, root / "corpus", citation_path=LAW, body=body
+    )
+    author = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    for command in (["init", "-q"], ["add", "."], [*author, "commit", "-qm", "law"]):
+        subprocess.run(["git", *command], cwd=checkout, check=True)
+    pipeline = vp.ValidatorPipeline(
+        checkout / "ca",
+        engine.root,
+        local_corpus_release=release,
+        enable_oracles=False,
+        require_complete_source_unit=True,
+        source_text=body,
+        source_citation_path=LAW,
+        axiom_rules_engine_ref=binding_receipt(engine)["engine_commit"],
+    )
+    corpus = vp._authoritative_corpus_scope(release)
+    with corpus, vp._authoritative_rulespec_dependency_scope(()):
+        return pipeline._run_rulespec_ci(module).issues
+
+
 # Gross is 5, so line 2 is 5, and local_amount is 7.
 @pytest.mark.parametrize(
     ("words", "out", "line_2", "provider", "amounts", "right"),
@@ -207,54 +268,21 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
 def test_the_cases_of_the_issue_on_the_real_engine(
     tmp_path, real_engine, words, out, line_2, provider, amounts, right
 ):
-    root, body = tmp_path.resolve(), f"{LINE_2} Line 3: {words}"
-    checkout = root / "rulespec-ca"
-    module = checkout / "ca/policies/test/consumer.yaml"
-    module.parent.mkdir(parents=True)
-    other = "Reported: the gross amount, or 5.", "ca/policy/test/provider"
-    rules = [_rule("line_2", line_2, LINE_2), _rule("out", out, f"Line 3: {words}")]
-    for name, citation, amount, imports, own in (
-        ("provider", other[1], "gross", [], [_rule("reported", provider, *other)]),
-        ("consumer", LAW, "local_amount", [f"{THERE}#reported"], rules),
-    ):
-        law = {
-            "format": "rulespec/v1",
-            "module": {"source_verification": {"corpus_citation_path": citation}},
-            "units": [CAD],
-            **{
-                "imports": imports,
-                "inputs": [{"name": amount, **AMOUNT}],
-                "rules": own,
-            },
-        }
-        module.with_name(f"{name}.yaml").write_text(yaml.safe_dump(law))
-    gross = {f"{THERE}#input.gross": 5} if provider == "gross" else {}
-    period = {"period_kind": "tax_year", "start": "2031-01-01", "end": "2031-12-31"}
-    case = {
-        **{"name": "case", "period": period},
-        "input": {f"{HERE}#input.local_amount": 7, **gross},
-        "output": {f"{HERE}#line_2": amounts[0], f"{HERE}#out": amounts[1]},
-    }
-    module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
-    release = _bind_test_corpus_release(
-        checkout, root / "corpus", citation_path=LAW, body=body
+    line = f"Line 3: {words}"
+    issues = engine_findings(
+        tmp_path,
+        real_engine,
+        f"{LINE_2} {line}",
+        [_rule("line_2", line_2, LINE_2), _rule("out", out, line)],
+        _rule(
+            "reported", provider, "The gross amount, or 5.", "ca/policy/test/provider"
+        ),
+        {
+            "consumer": {"local_amount": 7},
+            "provider": {"gross": 5} if provider == "gross" else {},
+        },
+        dict(zip(("line_2", "out"), amounts, strict=True)),
     )
-    author = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
-    for command in (["init", "-q"], ["add", "."], [*author, "commit", "-qm", "law"]):
-        subprocess.run(["git", *command], cwd=checkout, check=True)
-    pipeline = vp.ValidatorPipeline(
-        checkout / "ca",
-        real_engine.root,
-        local_corpus_release=release,
-        enable_oracles=False,
-        require_complete_source_unit=True,
-        source_text=body,
-        source_citation_path=LAW,
-        axiom_rules_engine_ref=binding_receipt(real_engine)["engine_commit"],
-    )
-    corpus = vp._authoritative_corpus_scope(release)
-    with corpus, vp._authoritative_rulespec_dependency_scope(()):
-        issues = pipeline._run_rulespec_ci(module).issues
     found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
     assert len(found) == (not right) and (found or not issues)
     assert right or "The engine's record of a case is not enough here." in found[0]
