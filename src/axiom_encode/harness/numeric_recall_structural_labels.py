@@ -129,7 +129,8 @@ Rules (``STRUCTURAL_LABEL_RULES``):
     different line at the top edge, neither is proven.
 ``running-header/date-label-page-counter``
     The bare page counter between the two footer labels of a state plan page
-    (``Effective Date: March 1, 2020 5 Approval Date: ...``), with the same
+    (``Effective Date: March 1, 2020 5 Approval Date: ...``). The whole line
+    must be that footer as the stored CHIP plan pages print it, with the same
     proof against the other pages (`running_header_witness`). Only the
     counter is released. The dates and every other number of the line keep
     their demand, and the line keeps its arithmetic reading.

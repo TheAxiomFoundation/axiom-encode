@@ -52,10 +52,12 @@ A dated whole-line item (``Effective Date: March 1, 2020 Page 3``, ``Revised
 February 13, 2026``, ``Rev. Mar 2020``) proves nothing even with a page
 counter: its date can be the start date of the rules on the page, so each of
 its numbers keeps its demand. One form is an exception (`KIND_DATE_LABELS`):
-a bare number that stands between the two footer labels of a state plan page,
-``Effective Date: March 1, 2020 5 Approval Date: ...`` or ``Effective Date: 5
-Approval Date: ...``. The labels take the place of the page word of 2; 1 and 3-5
-hold as they are. Only that number is released, never a year. The dates and
+the bare page counter of a CMS state plan footer, ``Effective Date: March 1,
+2020 5 Approval Date: ...`` or ``Effective Date: 5 Approval Date: ...``. The
+whole line must be that footer as the stored plan pages print it
+(`_PLAN_FOOTER`): nothing before the first label, each label once, and every
+date a day that exists. The labels take the place of the page word of 2; 1 and
+3-5 hold as they are. Only the counter is released, never a year. The dates and
 every other number keep their demand, and the arithmetic reading of the line
 does not change. Such an item yields to another proven item at its edge. A head token on such a line is judged alone, and
 the rest of the line keeps its reading. A numeric date (``5-1-2026``) does not
@@ -79,6 +81,7 @@ release.
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import contextvars
 import functools
@@ -128,15 +131,32 @@ _DATED = re.compile(
     r"|\beffective\b",
     re.IGNORECASE,
 )
-#: A bare number between the labels ``Effective Date:`` (with or without its
-#: whole date) and ``Approval Date:``. The year has four digits: after a shorter
-#: one the number can be the rest of a split year (``3/1/20 20``).
-_BETWEEN_DATE_LABELS = re.compile(
-    r"(?<![^ \t])Effective[ \t]+Date:[ \t]*"
-    rf"(?:(?:{_MONTH}\.?[ \t]+[0-9]{{1,2}},?[ \t]+[0-9]{{4}}"
-    r"|[0-9]{1,2}([-/])[0-9]{1,2}\1[0-9]{4})[ \t]+)?"
-    r"(?P<counter>[0-9]{1,3})[ \t]+Approval[ \t]+Date:",
-    re.IGNORECASE,
+#: A whole calendar date in a plan footer: a month name (as in `_DATED`), a
+#: day with or without its ordinal suffix and a year, or month, day and year in
+#: digits. The year has four digits: after a shorter one a number can be the
+#: rest of a split year (``3/1/20 20``). `_is_calendar_date` checks the day.
+_FOOTER_DATE = (
+    rf"(?:{_MONTH}\.?[ \t]+[0-9]{{1,2}}(?:st|nd|rd|th)?,?[ \t]+[0-9]{{4}}"
+    r"|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}|[0-9]{1,2}-[0-9]{1,2}-[0-9]{4})"
+)
+#: What the stored state plan pages print after the approval date.
+_FOOTER_TITLES = (
+    "Oklahoma Title XXI Revised",
+    "Model Application Template for the State Children's Health Insurance Program",
+    "State Plan for the Idaho State Children's Health Insurance Program",
+)
+#: The whole footer line of a CMS state plan page with a bare page counter, as
+#: the stored CHIP plan pages print it: ``Effective Date:``, the date or
+#: nothing, the counter, ``Approval Date:``, then a date, a blank to fill in or
+#: nothing, and at most one of the titles above. Each label stands once, and
+#: nothing stands before the first one.
+_PLAN_FOOTER = re.compile(
+    rf"Effective Date:(?:[ \t]+(?P<effective>{_FOOTER_DATE}))?"
+    r"[ \t]+(?P<counter>[0-9]{1,3})[ \t]+"
+    rf"Approval Date:(?:[ \t]+(?P<approval>{_FOOTER_DATE})|[ \t]*_{{2,}})?"
+    r"(?:[ \t]+(?:"
+    + "|".join(re.escape(t).replace("'", "['\u2019]") for t in _FOOTER_TITLES)
+    + r"))?"
 )
 #: Cues that name the slot a page counter: a page word before it, a page
 #: total after it, or a designator prefix from the document's path before it.
@@ -151,6 +171,7 @@ _NUMERIC_DATE = re.compile(
     r"(?<![0-9])[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{2,4}(?![0-9])"
     r"|(?<![0-9])[0-9]{1,2}/[0-9]{2,4}(?![0-9])"
 )
+_MONTH_STARTS = tuple("jan feb mar apr may jun jul aug sep oct nov dec".split())
 _PATH_WORD_NUMBER = re.compile(r"(?P<word>[A-Za-z]+)[-_]?(?P<number>[0-9]+)")
 
 
@@ -335,10 +356,27 @@ def _shapes(text: str) -> list[tuple[str, int, int, int]]:
 
 
 def _date_label_counter(text: str) -> tuple[int, int] | None:
-    """The one bare number between the two date labels of a line, or None."""
+    """The page counter of a line that is a whole state plan footer, or None."""
 
-    found = list(_BETWEEN_DATE_LABELS.finditer(text))
-    return found[0].span("counter") if len(found) == 1 else None
+    footer = _PLAN_FOOTER.fullmatch(text)
+    if footer is None or not all(
+        date is None or _is_calendar_date(date)
+        for date in footer.group("effective", "approval")
+    ):
+        return None
+    return footer.span("counter")
+
+
+def _is_calendar_date(text: str) -> bool:
+    """Whether a text of the form `_FOOTER_DATE` names a day that exists."""
+
+    numbers = [int(number) for number in _DIGIT_RUN.findall(text)]
+    if len(numbers) == 3:
+        month, day, year = numbers
+    else:
+        day, year = numbers
+        month = _MONTH_STARTS.index(text[:3].lower()) + 1
+    return 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]
 
 
 def numeric_date_spans(text: str) -> tuple[tuple[int, int], ...]:

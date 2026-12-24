@@ -1,8 +1,9 @@
 """The page counter between ``Effective Date:`` and ``Approval Date:`` (#2786).
 
 State plan pages print a bare page counter between two footer labels. The
-sibling-page witness releases that counter and nothing else of the line. All
-source text here is synthetic; the shapes are modeled on state plan pages.
+sibling-page witness releases that counter and nothing else of the line, and
+only where the whole line is such a footer. All page text here is synthetic; the
+footer forms and the three titles are those of the stored CHIP plan pages.
 """
 
 import pytest
@@ -48,7 +49,15 @@ def released(source, citation, pages):
         LINE,
         "Effective Date: {n} Approval Date:",
         "Effective Date: 3/1/2020 {n} Approval Date: 6/30/2020",
-        "SPA # ZZ-20-0001 Effective Date: Mar. 1, 2020 {n} Approval Date: 6-30-20",
+        "Effective Date: 3-1-2020 {n} Approval Date: ____________",
+        "Effective Date: Mar. 1, 2020 {n} Approval Date:____",
+        "Effective Date: March 1st, 2020 {n} Approval Date: June 2nd, 2020",
+        "Effective Date: February 29, 2020 {n} Approval Date:",
+        "Effective Date: {n} Approval Date: Oklahoma Title XXI Revised",
+        "Effective Date: March 1, 2020 {n} Approval Date: Model Application "
+        "Template for the State Children's Health Insurance Program",
+        "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020 State Plan "
+        "for the Idaho State Children\u2019s Health Insurance Program",
     ],
 )
 @pytest.mark.parametrize("offset", [0, -2, 40])
@@ -71,18 +80,47 @@ def test_only_the_counter_loses_its_demand():
 KEPT = {
     "one-label": "Effective Date: March 1, 2020 {n}",
     "other-label-only": "{n} Approval Date: June 30, 2020",
-    "counter-before-both": "{n} ZZ-20-0001 Approval Date: x Effective Date: y",
-    "words-between": "Effective Date: March 1, 2020 limit {n} Approval Date: x",
-    "counter-is-the-day": "Effective Date: March {n}, 2020 Approval Date: x",
-    "counter-ends-a-date": "Effective Date: March 1, {n} Approval Date: x",
-    "counter-in-a-numeric-date": "Effective Date: 3/{n}/2020 Approval Date: x",
-    "money": "Effective Date: {n} Approval Date: fee $25",
-    "percent": "Effective Date: {n} Approval Date: at 50%",
-    "decimal": "Effective Date: 1.{n} Approval Date: x",
-    "labels-twice": (
-        "Effective Date: {n} Approval Date: x Effective Date: 7 Approval Date: y"
+    "counter-before-both": (
+        "{n} ZZ-20-0001 Approval Date: June 30, 2020 Effective Date: March 1, 2020"
     ),
-    "part-of-a-word": "Non-Effective Date: {n} Approval Date: x",
+    "words-between": "Effective Date: March 1, 2020 limit {n} Approval Date:",
+    "counter-is-the-day": "Effective Date: March {n}, 2020 Approval Date:",
+    "counter-ends-a-date": "Effective Date: March 1, {n} Approval Date:",
+    "counter-in-a-numeric-date": "Effective Date: 3/{n}/2020 Approval Date:",
+    "day-of-month-before": "Day of month - Effective Date: {n} Approval Date: 30",
+    "day-of-month-blank-after": "Day of month - Effective Date: {n} Approval Date:",
+    "year-before": "Year (YY) Effective Date: {n} Approval Date: 18",
+    "number-alone-after": "Effective Date: {n} Approval Date: 30",
+    "plan-number-before": "SPA # ZZ-20-0001 Effective Date: {n} Approval Date:",
+    "word-joined-before": "Non-Effective Date: {n} Approval Date:",
+    "text-after": "Effective Date: {n} Approval Date: the limit is 30 days",
+    "money": "Effective Date: {n} Approval Date: fee $25",
+    "decimal": "Effective Date: 1.{n} Approval Date:",
+    "pair-twice": (
+        "Effective Date: {n} Approval Date: Effective Date: 7 Approval Date:"
+    ),
+    "first-label-twice": (
+        "Effective Date: {n} Approval Date: June 30, 2020 Effective Date: May 1, 2020"
+    ),
+    "second-label-twice": (
+        "Effective Date: March 1, 2020 {n} Approval Date: June 30, 2020 "
+        "Approval Date: July 1, 2020"
+    ),
+    "other-case": "EFFECTIVE DATE: {n} APPROVAL DATE:",
+    "no-first-colon": "Effective Date {n} Approval Date:",
+    "no-second-colon": "Effective Date: {n} Approval Date",
+    "joined-to-the-second-label": "Effective Date: {n}Approval Date:",
+    "impossible-date": "Effective Date: 2/30/2020 {n} Approval Date:",
+    "impossible-month": "Effective Date: 13/1/2020 {n} Approval Date:",
+    "impossible-named-date": "Effective Date: February 30, 2020 {n} Approval Date:",
+    "no-leap-day": "Effective Date: February 29, 2021 {n} Approval Date:",
+    "impossible-approval-date": "Effective Date: {n} Approval Date: June 31, 2020",
+    "advancing-approval-day": (
+        "Effective Date: March 1, 2020 5 Approval Date: June {n}, 2020"
+    ),
+    "two-advancing-numbers": (
+        "Effective Date: March 1, 2020 {n} Approval Date: June {n}, 2020"
+    ),
     "page-word-beside-a-date": "Effective Date: March 1, 2020 Page {n}",
 }
 
@@ -101,7 +139,7 @@ def test_another_position_keeps_every_demand(line):
 def test_a_number_after_an_incomplete_date_keeps_its_demand(date):
     """``March 1, 20 20`` can be a year that the text extraction split."""
 
-    line = f"Effective Date: {date} {{n}} Approval Date: x"
+    line = f"Effective Date: {date} {{n}} Approval Date:"
     pages = siblings(line, offset=14)
     assert released(page(line, 20), _page(DOC, 6), pages) == []
 
@@ -145,19 +183,35 @@ def test_another_item_at_the_edge_keeps_its_proof():
 
 
 def test_two_such_lines_at_one_edge_prove_neither():
-    line = f"AA {LINE}\nZZ {LINE}"
+    line = f"{LINE}\nEffective Date: {{n}} Approval Date:"
     assert released(page(line, 6), _page(DOC, 6), siblings(line)) == []
 
 
 def test_the_line_keeps_its_arithmetic_reading():
     """The dates of the line are not typography for the formula checks."""
 
-    line = "Effective Date: 3/1/2020 {n} Approval Date: 10/24"
+    line = "Effective Date: 3/1/2020 {n} Approval Date: 10/24/2020"
     source, citation = page(line, 6), _page(DOC, 6)
     with witness.document_pages_scope(_provider(siblings(line))):
         assert released(source, citation, siblings(line)) == [(RULE, "6")]
         with sc._proven_running_header_scope(citation, source):
             assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
+
+
+def test_the_counter_alone_at_the_top_edge_is_released():
+    pages = {m: f"{LINE.format(n=m)}\n\n{BODY}\nBody {m}." for m in range(1, 10)}
+    source = f"{LINE.format(n=6)}\n\n{BODY}"
+    assert released(source, _page(DOC, 6), pages) == [(RULE, "6")]
+
+
+def test_a_recorded_page_line_stands_with_a_counter_at_the_bottom():
+    header = "10/24 VOLUME V, PART II, PAGE 12"
+    citation = "us-va/manual/dss/snap/full-manual/page-40"
+    source = f"{header}\n\n{page(LINE, 40)}"
+    assert released(source, citation, siblings(LINE, range(35, 46))) == [
+        (labels.RULE_RUNNING_HEADER, header),
+        (RULE, "40"),
+    ]
 
 
 def test_a_recorded_page_line_keeps_its_proof_beside_such_a_line():
