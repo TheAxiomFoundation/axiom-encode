@@ -529,9 +529,11 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
     # A branch on top of one that moves the pin has the moved pin too. The pin
     # of ``main`` is the one read here, whatever a pull request from a branch
     # of that name (a fork, a merge of ``main`` into a pin branch) changes.
+    moved.discard("main")
     for _ in branches:
-        moved.discard("main")
-        moved.update(branch for branch, base in branches if base in moved)
+        moved.update(
+            branch for branch, base in branches if base in moved and branch != "main"
+        )
     signed.update(number for number, branch, _expression in held if branch in moved)
     manifests = [
         (number, expression)
