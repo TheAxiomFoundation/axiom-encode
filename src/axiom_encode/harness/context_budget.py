@@ -66,10 +66,13 @@ CONTEXT_INTERFACE_KIND = "implementation_interface"
 class ContextPriority(IntEnum):
     """Priority classes for context files; a lower value is kept first."""
 
-    # The existing target (replacement baseline) and the items the harness
+    REQUIRED_IMPORT = -2
+    # The existing target (when there are no required imports) and items the harness
     # resolves from the source text itself: definition stubs, canonical
     # concepts and amendment acts. These are always kept in full.
-    FIXED = 0
+    FIXED = -1
+    # Keep the replacement baseline in full if space remains after required imports.
+    TARGET = 0
     # Modules for provisions the unit's text cites: cited CFR sections,
     # own-section paragraphs, same-section subsections, cited sections,
     # child fragments of an aggregate target, explicit caller context.
@@ -131,16 +134,16 @@ def plan_context_budget(
 ) -> list[ContextBudgetDecision]:
     """Decide which candidate context files the workspace keeps, and how.
 
-    Files are taken in priority order: FIXED (the existing target and the
-    harness-resolved items) > CITED > DIRECT_IMPORT > PRECEDENT > OTHER >
+    Files are taken in priority order: REQUIRED_IMPORT > FIXED > TARGET
+    > CITED > DIRECT_IMPORT > PRECEDENT > OTHER >
     TEST. Within a class the original workspace order holds; tests are taken
     in the priority order of their modules. Each file is kept in full when
     it fits the remaining total characters and file count.
 
     - FIXED files are always kept in full, also over the budget.
-    - A module larger than ``max_full_module_chars`` is never kept in full.
-    - A CITED or DIRECT_IMPORT module that is too large for the cap or for the
-      remaining budget is kept in interface form (``interface_chars(index)``
+    - TARGET can exceed the module cap, but must fit the remaining budget.
+    - REQUIRED_IMPORT, TARGET, CITED and DIRECT_IMPORT modules that do not
+      fit in full use interface form (``interface_chars(index)``
       gives its size; None means no interface can be rendered) when the
       interface fits; otherwise it is dropped.
     - A PRECEDENT or OTHER module that does not fit is dropped.
@@ -194,7 +197,8 @@ def plan_context_budget(
 
         reason = (
             "module_exceeds_full_text_cap"
-            if entry.chars > max_full_module_chars
+            if entry.priority != ContextPriority.TARGET
+            and entry.chars > max_full_module_chars
             else fits(entry.chars)
         )
         if reason is None:

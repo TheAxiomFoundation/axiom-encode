@@ -48370,7 +48370,6 @@ def _run_encode_attempt(
     extra_context_paths = [Path(path) for path in args.allow_context]
     if replacement_target is not None:
         extra_context_paths.extend(replacement_target.context_paths)
-    extra_context_paths.extend(required_import_paths)
     validation_retry_feedback, validation_retry_candidate = (
         _encode_validation_retry_context(
             prior_attempts,
@@ -48453,6 +48452,7 @@ def _run_encode_attempt(
             else ()
         ),
         required_import_targets=required_import_targets,
+        required_import_paths=required_import_paths,
         legacy_replacement=(
             replacement_target.legacy_replacement
             if replacement_target is not None

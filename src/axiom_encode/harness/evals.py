@@ -2020,6 +2020,7 @@ def run_model_eval(
     axiom_rules_engine_ref: str | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
+    required_import_paths: Sequence[Path] = (),
 ) -> list[EvalResult]:
     """Run a deterministic comparison over one or more citations."""
     if producer_review_guidance is not None:
@@ -2105,6 +2106,7 @@ def run_model_eval(
                         corpus_release=corpus_release,
                         mode=mode,
                         extra_context_paths=extra_context_paths or [],
+                        required_import_paths=required_import_paths,
                         include_tests=include_tests,
                         skip_reviewers=skip_reviewers,
                         reviewers_require_deterministic_pass=(
@@ -7395,6 +7397,7 @@ def prepare_eval_workspace(
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
+    required_import_paths: Sequence[Path] = (),
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
 
@@ -7633,6 +7636,9 @@ def prepare_eval_workspace(
     sibling_module_rule_names: tuple[SiblingModuleRuleNames, ...] = ()
     program_slots: tuple[tuple[str, Any], ...] = ()
     excluded_imports: dict[str, tuple[str, list[str]]] = {}
+    required_paths = {path.resolve() for path in required_import_paths}
+    if required_paths and mode != "repo-augmented":
+        raise ValueError("required imports need repo-augmented context")
     if mode == "repo-augmented":
         sibling_module_rule_names = _same_directory_sibling_rule_names(
             target_rel, context_corpus_root
@@ -7657,7 +7663,7 @@ def prepare_eval_workspace(
         ]
         selected.extend(cited_paths)
         explicit_context_paths: set[Path] = set()
-        for extra_path in extra_context_paths or []:
+        for extra_path in [*required_import_paths, *(extra_context_paths or [])]:
             path = Path(extra_path)
             if path.is_symlink():
                 validate_explicit_context_file(path, context_corpus_root)
@@ -7725,6 +7731,11 @@ def prepare_eval_workspace(
                 ),
             )
 
+        if required_paths:
+            missing = required_paths.difference(path for path, _ in expanded_context)
+            if missing:
+                raise ValueError(f"Unavailable required import: {min(missing)}")
+
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
                 source_path, context_corpus_root
@@ -7778,6 +7789,21 @@ def prepare_eval_workspace(
         )
         workspace_inputs.append((IMPORTER_INTERFACE_FILE_NAME, "required"))
 
+    # Promote every occurrence before the budget groups duplicate workspace
+    # paths. A canonical concept may also be an explicitly required module.
+    if required_paths:
+        for index, item in enumerate(context_files):
+            if Path(item.source_path) in required_paths:
+                context_priorities[index] = (ContextPriority.REQUIRED_IMPORT, None)
+            elif item.kind == "existing_target":
+                context_priorities[index] = (ContextPriority.TARGET, None)
+
+    def context_payload(item: EvalContextFile) -> dict[str, object]:
+        payload = _eval_context_file_manifest_payload(item)
+        if required_paths and Path(item.source_path) in required_paths:
+            payload["required_import"] = True
+        return payload
+
     def manifest_text(
         manifest_context: list[EvalContextFile],
         manifest_budget_record: dict[str, object] | None,
@@ -7798,9 +7824,7 @@ def prepare_eval_workspace(
                 if provision_metadata_file is not None
                 else None
             ),
-            "context_files": [
-                _eval_context_file_manifest_payload(item) for item in manifest_context
-            ],
+            "context_files": [context_payload(item) for item in manifest_context],
             "review_findings_files": review_findings_evidence,
         }
         if producer_review_guidance is not None:
@@ -7835,6 +7859,13 @@ def prepare_eval_workspace(
             manifest_payload["context_budget"] = manifest_budget_record
         return json.dumps(manifest_payload, indent=2, sort_keys=True)
 
+    required_inputs = [
+        (path, chars)
+        for path, chars, role in _eval_workspace_input_accounting(
+            workspace_root, workspace_inputs
+        )
+        if role == "required"
+    ]
     withheld_context_root = workspace_root.parent / "withheld-context"
     context_files, withheld_context_files, context_budget_record = (
         _enforce_eval_context_budget(
@@ -7846,20 +7877,17 @@ def prepare_eval_workspace(
             source_text=source_text,
             # Review findings and producer guidance are required inputs: the
             # model must read them, so they take their share first.
-            required_input_chars=sum(
-                chars
-                for _path, chars, role in _eval_workspace_input_accounting(
-                    workspace_root, workspace_inputs
-                )
-                if role == "required"
-            ),
-            required_input_files=sum(
-                1 for _path, role in workspace_inputs if role == "required"
-            ),
+            required_input_chars=sum(chars for _, chars in required_inputs),
+            required_input_files=len(required_inputs),
+            required_inputs=required_inputs,
             manifest_size=lambda visible, record: len(manifest_text(visible, record)),
         )
     )
 
+    if required_paths:
+        context_files.sort(
+            key=lambda item: Path(item.source_path) not in required_paths
+        )
     manifest_file = workspace_root / "context-manifest.json"
     manifest_file.write_text(manifest_text(context_files, context_budget_record))
     workspace_inputs.append(("context-manifest.json", "manifest"))
@@ -8832,6 +8860,7 @@ def _enforce_eval_context_budget(
     source_text: str,
     required_input_chars: int = 0,
     required_input_files: int = 0,
+    required_inputs: Sequence[tuple[str, int]] = (),
     manifest_size: (
         Callable[[list[EvalContextFile], dict[str, object] | None], int] | None
     ) = None,
@@ -8853,7 +8882,7 @@ def _enforce_eval_context_budget(
     proposed it, including transitive imports and companion tests, counts
     against ``MAX_EVAL_CONTEXT_TOTAL_CHARS`` characters and
     ``MAX_EVAL_CONTEXT_FILES`` files. ``plan_context_budget`` decides, in the
-    priority order existing target (and harness-resolved items) > modules
+    priority order required imports > harness-resolved items > existing target > modules
     the text cites > their direct imports > same-directory precedents >
     everything else > companion tests, which files stay in full, which cited
     or directly imported modules are given in interface form, and which are
@@ -9062,15 +9091,16 @@ def _enforce_eval_context_budget(
             reserved_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
             or reserved_files > MAX_EVAL_CONTEXT_FILES
         )
-        # FIXED files are always kept; when they (with the required inputs)
-        # go over the budget, the manifest says so though nothing is withheld.
+        # FIXED files are unconditional, even if earlier required imports
+        # have already used the available space.
+        mandatory_sizes = [
+            decision.interface_chars or entry.chars
+            for entry, decision in zip(entries, decisions, strict=True)
+            if entry.priority <= ContextPriority.FIXED and decision.action != "dropped"
+        ]
         fixed_over_budget = (
-            reserved_chars
-            + sum(e.chars for e in entries if e.priority == ContextPriority.FIXED)
-            > MAX_EVAL_CONTEXT_TOTAL_CHARS
-            or reserved_files
-            + sum(1 for e in entries if e.priority == ContextPriority.FIXED)
-            > MAX_EVAL_CONTEXT_FILES
+            reserved_chars + sum(mandatory_sizes) > MAX_EVAL_CONTEXT_TOTAL_CHARS
+            or reserved_files + len(mandatory_sizes) > MAX_EVAL_CONTEXT_FILES
         )
         if (
             all(decision.action == "full" for decision in decisions)
@@ -9182,6 +9212,27 @@ def _enforce_eval_context_budget(
                 decisions, visible, withheld, record_payload = outcome(manifest_chars)
     if record_payload is None:
         return context_files, [], None
+
+    # Only the final plan accounts for the manifest and any interface records.
+    consumers = list(required_inputs)
+    if manifest_size:
+        consumers.append(("context-manifest.json", manifest_chars))
+    for index, entry in enumerate(entries):
+        if entry.priority != ContextPriority.REQUIRED_IMPORT:
+            continue
+        item = context_files[entry_items[index]]
+        decision = decisions[index]
+        if decision.action == "dropped":
+            largest = sorted(consumers, key=lambda pair: pair[1], reverse=True)[:5]
+            details = ", ".join(f"{path} ({chars} chars)" for path, chars in largest)
+            raise ValueError(
+                f"Cannot fit required import {item.workspace_path} ({entry.chars} chars) "
+                f"in context budget of {MAX_EVAL_CONTEXT_TOTAL_CHARS} chars, "
+                f"{MAX_EVAL_CONTEXT_FILES} files (full module cap "
+                f"{MAX_EVAL_CONTEXT_FULL_MODULE_CHARS} chars): {decision.reason}. "
+                f"Largest inputs: {details or 'none'}"
+            )
+        consumers.append((item.workspace_path, decision.interface_chars or entry.chars))
 
     moved_parents: set[Path] = set()
     for index, item in enumerate(context_files):
@@ -13025,6 +13076,7 @@ def _run_single_eval_once(
     axiom_rules_engine_ref: str | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     bind_source_verification: bool = False,
+    required_import_paths: Sequence[Path] = (),
 ) -> EvalResult:
     if (
         accept_valid_retry_candidate
@@ -13095,6 +13147,7 @@ def _run_single_eval_once(
         source_metadata_payload=source_metadata_payload,
         provision_metadata=source_unit.provision_metadata,
         amendment_documents=source_unit.amendment_documents,
+        required_import_paths=required_import_paths,
         extra_context_paths=extra_context_paths,
         review_findings_paths=review_findings_paths,
         **(
