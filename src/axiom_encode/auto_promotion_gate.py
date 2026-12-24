@@ -572,12 +572,18 @@ def _repository_state_reasons(facts: Facts) -> list[str]:
     if pins is None:
         reasons.append("the open changes of the corpus pin were not read")
     elif pins:
-        reasons.append(f"a ready pull request changes the corpus pin: {_named(pins)}")
+        reasons.append(
+            "a ready pull request changes the corpus pin, or has too many files "
+            f"to tell: {_named(pins)}"
+        )
     signed = _pull_request_numbers(facts.signed_pull_requests)
     if signed is None:
         reasons.append("the signed units that have not landed were not read")
     elif signed:
-        reasons.append(f"another signed unit has not landed: {_named(signed)}")
+        reasons.append(
+            "another signed unit has not landed, or a pull request has too many "
+            f"files to tell: {_named(signed)}"
+        )
     return reasons
 
 

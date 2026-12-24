@@ -57,7 +57,8 @@ CORPUS_PIN_PATHS: Final = frozenset(
     {".axiom/toolchain.toml", ".axiom/workflow-toolchain.toml"}
 )
 MANIFEST_PREFIX: Final = ".axiom/encoding-manifests/"
-# GitHub lists at most 3,000 files of one pull request.
+# GitHub lists at most 3,000 files of one pull request, and its count of the
+# list stops there too. ``changedFiles`` is the full count.
 MAX_FILE_PAGES: Final = 30
 
 Fetch = Callable[[str], object]
@@ -71,7 +72,7 @@ OPEN_PULL_REQUESTS_QUERY: Final = (
     "{pullRequests(states:OPEN,first:100,after:$after,"
     "orderBy:{field:CREATED_AT,direction:ASC})"
     "{totalCount pageInfo{hasNextPage endCursor}"
-    " nodes{number isDraft files(first:100){" + _FILES + "}}}}}"
+    " nodes{number isDraft changedFiles files(first:100){" + _FILES + "}}}}}"
 )
 PULL_REQUEST_FILES_QUERY: Final = (
     "query($owner:String!,$name:String!,$number:Int!,$after:String)"
@@ -274,7 +275,10 @@ def _merge_queue_entries(fetch: Fetch, repository: str) -> int | None:
 class LandingState:
     """Open pull requests that a new signature must wait for, by number.
 
-    ``None`` when the list was not completely read; the gate then refuses.
+    ``None`` when the list was not completely read; the gate then refuses. A
+    pull request with more files than GitHub lists is in each tuple that it
+    could belong to: nobody can tell from the list, and a number in the
+    refusal tells which pull request to close.
     """
 
     # Not a draft (a queued pull request is not a draft) and changes a file
@@ -320,10 +324,15 @@ def _connection(
 def read_landing_state(query: Query, repository: str) -> LandingState:
     """Which open pull requests hold a new signature back.
 
-    A manifest binds the corpus release. So one signed unit lands before the
-    next one is signed, and nothing is signed while a change of the pin is
-    ready to land. This reads every open pull request, into any branch, with
-    its changed files.
+    A manifest binds the corpus release, so a signed unit should land before
+    the next one is signed, and nothing should be signed while a change of
+    the pin is ready to land. This reads every open pull request, into any
+    branch, with its changed files.
+
+    Not seen: a signing run that has not opened its pull request yet (the
+    caller looks at the unfinished runs), and the old path of a renamed file
+    (the list holds the new one; a pin file that moves away breaks the
+    required checks of its own pull request).
     """
 
     unread = LandingState(None, None)
@@ -350,11 +359,21 @@ def read_landing_state(query: Query, repository: str) -> LandingState:
     for pull in pulls:
         number = pull.get("number")
         draft = pull.get("isDraft")
-        if type(number) is not int or number <= 0 or type(draft) is not bool:
-            return unread
-        if number in seen:
+        changed = pull.get("changedFiles")
+        if (
+            type(number) is not int
+            or number <= 0
+            or number in seen
+            or type(draft) is not bool
+            or type(changed) is not int
+        ):
             return unread
         seen.add(number)
+        if changed != _field(pull, "files", "totalCount"):
+            if not draft:
+                pins.append(number)
+            signed.append(number)
+            continue
 
         def files_page(
             after: str | None, first: object = pull.get("files"), of: int = number

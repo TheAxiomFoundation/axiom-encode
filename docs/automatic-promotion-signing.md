@@ -294,6 +294,13 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
     pull request stops the lane until somebody closes it, and a unit is signed
     again only after its stale signed pull request is closed. The refusal
     names at most five of them.
+  - GitHub lists at most 3,000 files of a pull request. One with more counts
+    as both, because its list cannot show what it changes.
+  - A signing run that has not opened its pull request yet is not in this
+    list. The dispatcher starts nothing while such a run is unfinished; a run
+    that another account starts at the same time is not seen. The wiring must
+    give the automatic runs one concurrency group: the group of the workflow
+    falls back to the run id, so two runs can sign at the same time today.
   - Both are read once, at admission. A pin change that becomes ready later
     makes that signature stale: merge `main` into the candidate, publish the
     stored review for the new head (same bytes, no new review), sign again.
@@ -309,7 +316,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
 | Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module (same path in any letter case, or same citation). Every review is counted before the publisher reads the candidate, so a refusal does not leave a shown review uncounted. A review is counted only when the machine runs the publisher for it. |
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
-| A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
+| A pull request from a fork | Head and base repository must both be the RuleSpec repository. An open fork pull request that touches a manifest, or a ready one that touches a pin file, also stops the lane until it is closed (denial only; the refusal names it). |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
 | A manual dispatch with chosen inputs | An account's own dispatch needs the `owner_dispatch` basis; the `harness` basis requires the bot as actor. The bot is not an identity: any workflow with `GITHUB_TOKEN` and `actions: write`, also on a branch of a write account, dispatches as the bot. So the run trusts no input: the inputs name a candidate, every fact is read live and the same gate decides. A forged early dispatch counts as an earlier automatic run of the head and blocks it (denial only; a new head clears it). |
 | A re-run of a run from before the change | The new environment is named by no earlier workflow revision. A re-run is attempt 2 and is refused. |
@@ -340,8 +347,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   pass reads one list of pull requests and about six requests for each
   candidate that it inspects; it inspects at most five and dispatches at most
   one. It runs every 30 minutes.
-- Only one candidate can be signed for one `main` head, because the admission
-  requires the current head. A landing moves `main`; every other candidate
+- Only one signed candidate can land for one `main` head, because the admission
+  requires the current head ("Sign at landing time" says what keeps a second
+  signature from being made). A landing moves `main`; every other candidate
   then needs a merge of `main` and its status again (published from the
   ledger, with no new review). Batches of up to five units and #2360 are the
   two ways to raise the rate.
@@ -524,7 +532,7 @@ review-fix cycle.
      the queue entries replaces the proxy when one exists.
    - `read_landing_state` asks the GraphQL API, which needs a token, so the
      caller supplies a `query` for it, as it supplies `fetch`. On 2026-12-23 it
-     took 40 requests for the open pull requests of `rulespec-us`: one for
+     took 11 requests for the open pull requests of `rulespec-us`: one for
      each 100 pull requests and one for each further 100 files of one. The
      root provisioner has no token. It must take the two facts from the step
      that read them, which is weaker than a fact that it reads itself. A wrong

@@ -512,9 +512,9 @@ def test_a_module_without_an_executable_rule_refuses(opened, api, tmp_path) -> N
         (replace(CONTEXT, prior_dispatches=1), "already started for this head"),
         (replace(CONTEXT, prior_dispatches=None), "were not read"),
         (replace(CONTEXT, prior_dispatches=False), "were not read"),
-        (replace(CONTEXT, corpus_pin_pull_requests=(7,)), "corpus pin: #7"),
+        (replace(CONTEXT, corpus_pin_pull_requests=(7,)), "to tell: #7"),
         (replace(CONTEXT, corpus_pin_pull_requests=None), "corpus pin were not read"),
-        (replace(CONTEXT, signed_pull_requests=(8,)), "has not landed: #8"),
+        (replace(CONTEXT, signed_pull_requests=(8,)), "to tell: #8"),
         (replace(CONTEXT, signed_pull_requests=None), "not landed were not read"),
     ],
 )
@@ -658,6 +658,27 @@ def test_revalidation_refuses_other_evidence(opened, api, evidence) -> None:
     with pytest.raises(admission.AdmissionError):
         admission.revalidate_admission(
             payload, fetch=api.__getitem__, harness_gate=harness_gate
+        )
+
+
+def test_the_preflight_token_branch_passes_the_harness_through(
+    opened, api, monkeypatch
+) -> None:
+    world = owner_lane._HeaderWorld(api, monkeypatch)
+    payload = admission.verify_reviewed_pr(
+        selector(),
+        read_token=owner_lane.TOKEN,
+        harness_context=CONTEXT,
+        harness_gate=harness_gate,
+    )
+    assert payload == admit(api)
+    assert world.headers() == {f"Bearer {owner_lane.TOKEN}"}
+    with pytest.raises(admission.AdmissionError, match="to tell: #8"):
+        admission.verify_reviewed_pr(
+            selector(),
+            read_token=owner_lane.TOKEN,
+            harness_context=replace(CONTEXT, signed_pull_requests=(8,)),
+            harness_gate=harness_gate,
         )
 
 
@@ -841,8 +862,6 @@ def test_two_records_for_one_unit_are_no_record(opened, api, record) -> None:
     assert read(api).units[0].record is None
 
 
-# --- The environment of a signing run -------------------------------------------
-
 # --- What a new signature waits for --------------------------------------------
 
 PIN = ".axiom/toolchain.toml"
@@ -857,8 +876,20 @@ def _files(*paths: object, total: object = None, cursor: object = None) -> dict:
     }
 
 
-def _open(number: object, *paths: str, draft: object = False, **more: object) -> dict:
-    return {"number": number, "isDraft": draft, "files": _files(*paths, **more)}
+def _open(
+    number: object,
+    *paths: str,
+    draft: object = False,
+    changed: object = "as listed",
+    **more: object,
+) -> dict:
+    files = _files(*paths, **more)
+    return {
+        "number": number,
+        "isDraft": draft,
+        "changedFiles": files["totalCount"] if changed == "as listed" else changed,
+        "files": files,
+    }
 
 
 def _page(*pulls: dict, total: object = None, cursor: object = None) -> dict:
@@ -943,6 +974,8 @@ def test_every_page_of_pull_requests_and_of_files_is_read() -> None:
         (_page(_open(1, draft=None)),),
         (_page(_open(1, PIN, total=2)),),
         (_page({"number": 1, "isDraft": False, "files": None}),),
+        (_page(_open(1, changed=None)),),
+        (_page(_open(1, changed=False)),),
         (_page(_open(1, None)),),  # type: ignore[arg-type]
         (_page(_open(1), total=2, cursor=""),),
         (_page(_open(1), total=2, cursor="p1"), None),
@@ -965,6 +998,30 @@ def test_an_incomplete_list_is_unread_and_the_gate_refuses(
     assert len(decision.reasons) == 2
 
 
+def test_a_file_list_that_github_cuts_short_counts_as_both() -> None:
+    """GitHub lists 3,000 files and counts 3,000; the pull request has more."""
+    state, asked = _landing(
+        _page(
+            _open(1, "us/a.yaml", total=3000, changed=4702, cursor="f1"),
+            _open(2, "us/a.yaml", total=3000, changed=4702, cursor="f1", draft=True),
+        )
+    )
+    assert state == facts_reader.LandingState((1,), (1, 2))
+    assert len(asked) == 1
+
+
+def test_a_list_past_the_page_bound_is_unread() -> None:
+    pulls = facts_reader.MAX_PAGES + 1
+    endless = [_page(_open(n), total=pulls, cursor=f"p{n}") for n in range(1, pulls)]
+    assert _landing(*endless)[0] == facts_reader.LandingState(None, None)
+
+    pages = facts_reader.MAX_FILE_PAGES + 1
+    more = [_files("us/a.yaml", total=pages, cursor="f") for _ in range(pages - 2)]
+    answers = [{"data": {"repository": {"pullRequest": {"files": f}}}} for f in more]
+    first = _page(_open(1, "us/a.yaml", total=pages, cursor="f"))
+    assert _landing(first, *answers)[0] == facts_reader.LandingState(None, None)
+
+
 def test_a_query_that_fails_is_unread() -> None:
     def query(_text: str, _variables: dict) -> object:
         raise ValueError("GitHub answered 502")
@@ -973,6 +1030,8 @@ def test_a_query_that_fails_is_unread() -> None:
         query, "TheAxiomFoundation/rulespec-us"
     ) == facts_reader.LandingState(None, None)
 
+
+# --- The environment of a signing run -------------------------------------------
 
 HARNESS_RUN = {
     "actor": "github-actions[bot]",
