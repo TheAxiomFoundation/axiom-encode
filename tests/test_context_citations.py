@@ -490,11 +490,55 @@ def test_a_later_review_that_cannot_show_a_quoted_page_is_refused(tmp_path, path
 def test_a_quoted_amendment_document_is_not_added(tmp_path, monkeypatch):
     release = _release(tmp_path)
     unit = types.SimpleNamespace(
-        amendment_documents=[types.SimpleNamespace(citation_path=OLD)]
+        body=UNIT_TEXT, amendment_documents=[types.SimpleNamespace(citation_path=OLD)]
     )
     monkeypatch.setattr(evals, "resolve_corpus_source_unit", lambda *_: unit)
     context = _review_context(release, (OLD, OLD_TEXT), (NEW, NEW_TEXT))
     assert [page.citation_path for page in context.cited_pages] == [NEW]
+
+
+def test_a_page_that_contains_an_amendment_document_is_shown(tmp_path, monkeypatch):
+    release = _release(tmp_path)
+    unit = evals.resolve_corpus_source_unit(UNIT, release)
+    document = types.SimpleNamespace(citation_path=f"{SECTION}/a")
+    unit = evals.replace(unit, amendment_documents=(document,))
+    monkeypatch.setattr(evals, "resolve_corpus_source_unit", lambda *_: unit)
+    quotes = (SECTION, "The second case is 20 dollars."), (f"{SECTION}/a/1", "x")
+    context = _review_context(release, quotes[0])
+    assert [page.citation_path for page in context.cited_pages] == [SECTION]
+    # A part of the document is the document.
+    assert _review_context(release, quotes[1]).cited_pages == ()
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "given", "shown"),
+    [
+        ("The first case is 10 dollars.", (), True),
+        ("The second case is 20 dollars.", (), False),
+        ("The second case is 20 dollars.", (f"{SECTION}/b",), True),
+        # A citation without a quote.
+        ("", (), False),
+    ],
+)
+def test_a_quote_of_the_text_that_contains_the_unit_must_be_shown(
+    tmp_path, excerpt, given, shown
+):
+    release, unit = _release(tmp_path), f"{SECTION}/a"
+    pages = _given(release, *given, unit=unit)
+
+    def review():
+        return cli._review_surrounding_context(
+            {"requested_corpus_citation_path": unit},
+            release,
+            rulespec=_module((SECTION, excerpt)).encode(),
+            given=pages,
+        )
+
+    if shown:
+        assert review().cited_pages == pages
+        return
+    with pytest.raises(cc.ContextCitationError, match="does not get the text"):
+        review()
 
 
 class _QuotedPages:

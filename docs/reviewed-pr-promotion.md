@@ -945,7 +945,8 @@ its proof atoms and interpretation texts quote. The reviewer gets each quoted pa
 that is outside the unit and not already shown, from the pinned release. When a
 quoted page is not in the release or does not fit (40,000 characters with the text
 around the unit), no reviewer is called: `create` writes an `error` record and a
-promotion stops.
+promotion stops. The same holds when the candidate cites a path that contains the
+unit and the cited text is not in what the reviewer gets.
 
 What a promotion checks about such a page: the page is in the pinned release, and
 each quote stands in its text (the proof check). What it cannot check: which pages

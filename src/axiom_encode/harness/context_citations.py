@@ -15,7 +15,8 @@ candidate. A review inside the encode knows the citations. A later review
 candidate only, so :func:`quoted_pages` reads from the candidate which other
 units its proof atoms and interpretation texts quote, and shows those. A page
 that a review needs and cannot show raises :class:`ContextCitationError`; it is
-never left out in silence.
+never left out in silence. The same holds for a quote under a path that contains
+the unit, when the quote is in no text that the reviewer gets.
 
 **What the encode records.** ``context-manifest.json`` names each page with its
 corpus row and the digest of its text (:func:`manifest_payload`), and the signed
@@ -62,7 +63,11 @@ from axiom_encode.corpus_resolver import (
     resolve_local_corpus_source,
 )
 
-from .proof_validator import proof_source_citation_paths
+from .proof_validator import (
+    proof_source_citation_paths,
+    proof_source_quotes,
+    source_contains_proof_evidence,
+)
 from .surrounding_context import PAGE_BLOCK_TEXT_LIMIT, SurroundingContext
 
 if TYPE_CHECKING:
@@ -211,30 +216,66 @@ def quoted_pages(
     """The pages that a candidate quotes and that its review does not yet get.
 
     A quoted path counts when it does not overlap the unit ``requested``, is in
-    no block around it and in no ``given`` page, and is no amendment document of
-    the unit.
+    no block around it and in no ``given`` page, and in no amendment document of
+    the unit. A quote under a path that contains the unit is no page: it must
+    stand in the text that the reviewer gets, or this refuses.
     """
 
     text = rulespec if isinstance(rulespec, str) else rulespec.decode("utf-8")
     known = [*_shown_blocks(context), *(page.citation_path for page in given)]
+    paths = proof_source_citation_paths(text)
     outside = [
         path
-        for path in proof_source_citation_paths(text)
+        for path in paths
         if not overlaps(path, requested)
         and not any(_inside(path, shown) for shown in known)
     ]
-    if not outside:
+    containers = [
+        path for path in paths if path != requested and _inside(requested, path)
+    ]
+    if not outside and not containers:
         return ()
     from .evals import resolve_corpus_source_unit
 
-    documents = resolve_corpus_source_unit(requested, release).amendment_documents
+    unit = resolve_corpus_source_unit(requested, release)
+    documents = [document.citation_path for document in unit.amendment_documents]
     pages = tuple(
         _resolve(path, release)
         for path in outside
-        if not any(overlaps(path, item.citation_path) for item in documents)
+        if not any(_inside(path, document) for document in documents)
     )
     _require_room((*given, *pages), context)
+    shown = [unit.body, *_context_texts(context)]
+    shown += [page.body for page in (*given, *pages)]
+    _require_shown_quotes(text, containers, shown)
     return pages
+
+
+def _context_texts(context: SurroundingContext) -> list[str]:
+    """Each text around the unit, as the corpus has it."""
+
+    pieces = [piece for item in context.ancestors for piece in item.pieces]
+    return pieces + [block.body for block in context.page_blocks]
+
+
+def _require_shown_quotes(
+    rulespec: str, paths: Sequence[str], shown: Sequence[str]
+) -> None:
+    """Refuse a quote under one of ``paths`` that no ``shown`` text has.
+
+    A citation of such a path without a quote is refused too: nobody can see
+    which part of that text it means.
+    """
+
+    for path, quote in proof_source_quotes(rulespec):
+        if path in paths and not any(
+            source_contains_proof_evidence(source_text=text, evidence_text=quote)
+            for text in shown
+        ):
+            raise ContextCitationError(
+                f"the candidate cites {path}, which contains this unit, and the "
+                f"review does not get the text that it relies on: {quote[:80]!r}"
+            )
 
 
 def with_pages(
