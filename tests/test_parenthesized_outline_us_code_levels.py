@@ -160,6 +160,20 @@ def _assert_unlisted_reading(text: str, citation: str) -> None:
         assert _reading(text, citation) == reading
 
 
+@pytest.fixture(autouse=True)
+def _without_the_strict_reader(monkeypatch):
+    """Compare the listed reading with the general reader's alone.
+
+    ``strict_statute_outline`` also reads some of these texts, listed or not.
+    tests/test_strict_statute_outline.py covers it, on the regression inputs
+    below among others.
+    """
+
+    monkeypatch.setattr(
+        completeness_module, "strict_statute_outline", lambda *_args: ()
+    )
+
+
 # --- the listed record ------------------------------------------------------
 
 

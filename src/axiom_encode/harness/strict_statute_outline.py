@@ -1,0 +1,225 @@
+"""Read a statute outline that has upper-roman items, when only one reading fits.
+
+``(I)`` is the letter after ``(H)`` and the first upper-case roman numeral. The
+general outline reader takes it as a letter. This reader takes it as a roman
+numeral, and only for a text in which every marker leaves no choice. It returns
+nothing for any other text, and the caller then keeps its earlier reading.
+
+A text is read only when all of this holds:
+
+* The citation path is under a jurisdiction whose order of levels is known.
+* Every line that opens with a label opens with parenthesized labels only.
+* The first label of every list is the first of its kind, every later label is
+  the next one, and every list sits one level below the label before it.
+* Exactly one assignment of labels to levels satisfies that.
+* At least one list of upper-case roman numerals has a second item.
+* No list opens after an unlabelled line, which may close the level above it.
+* No labelled line can be the rest of a wrapped cross-reference.
+* No label inside a line can be an item of the outline.
+* No label stands inside double quotes.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import NamedTuple
+
+_US_CODE_LEVELS = (
+    "lower-alpha",
+    "numeric",
+    "upper-alpha",
+    "roman",
+    "upper-roman",
+    "item",
+    "subitem",
+)
+_COLORADO_LEVELS = ("numeric", "lower-alpha", "upper-roman", "upper-alpha")
+# The levels at which a stored body may start, by citation path prefix. A body
+# holds a section, or one subsection of it without its own label.
+_LEVELS_BY_PREFIX = (
+    ("us/statute/", _US_CODE_LEVELS, (0, 1)),
+    ("us-co/statute/", _COLORADO_LEVELS, (0,)),
+)
+
+_LINE_MARKER = re.compile(
+    r"[ \t]*(?P<marker>\([A-Za-z0-9]+\)(?:[ \t]*\([A-Za-z0-9]+\))*)"
+)
+_LABEL = re.compile(r"\(([A-Za-z0-9]+)\)")
+# A line that opens with some other label, such as "a)", "1.", "(1.5)", "(A-1)".
+_OTHER_LINE_LABEL = re.compile(
+    r"\s*(?:[(\[][^\s()]{1,12}[)\]]|[A-Za-z0-9]{1,5}[.)](?:\s|$)|[-*•–§])"
+)
+_CLOSED_LINE = re.compile(r"(?:[.!?]|[;:,—–-](?:[ \t]*(?:and|or))?)[ \t]*$")
+_CONTINUES_REFERENCE = re.compile(r"[ \t]*(?:[,;.)]|(?:of|or|and|through)\b)")
+# A label inside a line is a reference when a citation noun, a section number or
+# another label of the same reference stands right before it.
+_REFERENCE_BEFORE = re.compile(
+    r"(?:\b(?:sub)?(?:section|paragraph|clause|item|title|part|chapter|division)s?"
+    r"\s+|\b\d[\w.-]*|\([A-Za-z0-9]+\))$",
+    flags=re.IGNORECASE,
+)
+_ROMAN = re.compile(r"(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
+_REFERENCE_WINDOW = 32
+_MAX_READINGS = 64
+
+
+class StrictOutlineLabel(NamedTuple):
+    marker_start: int
+    path: tuple[str, ...]
+    label: str
+    category: str
+
+
+def _ordinal(label: str, category: str) -> int | None:
+    """The place of ``label`` in a list of ``category``, from 1, or ``None``."""
+
+    if category == "numeric":
+        return int(label) if re.fullmatch(r"[1-9][0-9]{0,3}", label) else None
+    if category in {"lower-alpha", "upper-alpha"}:
+        right_case = label.islower() if category == "lower-alpha" else label.isupper()
+        return ord(label.lower()) - 96 if len(label) == 1 and right_case else None
+    if category in {"item", "subitem"}:
+        right_case = label.islower() if category == "item" else label.isupper()
+        if len(label) != 2 or label[0] != label[1] or not right_case:
+            return None
+        return ord(label[0].lower()) - 96
+    if not (label.islower() if category == "roman" else label.isupper()):
+        return None
+    lowered = label.lower()
+    if _ROMAN.fullmatch(lowered) is None:
+        return None
+    values = [{"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}[c] for c in lowered]
+    return sum(
+        -value if any(later > value for later in values[index + 1 :]) else value
+        for index, value in enumerate(values)
+    )
+
+
+def _next_states(
+    state: tuple[tuple[int, int], ...],
+    label: str,
+    levels: tuple[str, ...],
+    root_levels: tuple[int, ...],
+) -> list[tuple[tuple[int, int], ...]]:
+    """Each way ``label`` can follow ``state``, the open (level, ordinal) pairs."""
+
+    if not state:
+        return [
+            ((level, 1),)
+            for level in root_levels
+            if _ordinal(label, levels[level]) == 1
+        ]
+    states = [
+        (*state[:depth], (level, ordinal + 1))
+        for depth, (level, ordinal) in enumerate(state)
+        if _ordinal(label, levels[level]) == ordinal + 1
+    ]
+    child = state[-1][0] + 1
+    if child < len(levels) and _ordinal(label, levels[child]) == 1:
+        states.append((*state, (child, 1)))
+    return states
+
+
+def _line_is_closed(line: str) -> bool:
+    """Whether a labelled line can follow ``line``, or continues its sentence."""
+
+    marker = _LINE_MARKER.match(line)
+    return (marker is not None and marker.end() == len(line)) or (
+        _CLOSED_LINE.search(line) is not None
+    )
+
+
+def strict_statute_outline(
+    source_text: str, corpus_citation_path: str
+) -> tuple[StrictOutlineLabel, ...]:
+    """Return the labels of the one outline ``source_text`` can have, or nothing."""
+
+    scheme = next(
+        (
+            (levels, roots)
+            for prefix, levels, roots in _LEVELS_BY_PREFIX
+            if corpus_citation_path.startswith(prefix)
+        ),
+        None,
+    )
+    if scheme is None or "(II)" not in source_text or "\r" in source_text:
+        return ()
+    levels, root_levels = scheme
+
+    # Each reading: the states after each label so far.
+    readings: list[tuple[tuple[tuple[int, int], ...], ...]] = [()]
+    labels: list[tuple[int, str]] = []
+    previous_line = ""
+    loose_line = False  # an unlabelled line stands after the last labelled one
+    quote_depth = 0
+    straight_quote_open = False
+    offset = 0
+    # Only a line feed starts a line for the general reader's markers.
+    for line in source_text.split("\n"):
+        line_start, offset = offset, offset + len(line) + 1
+        if not line.strip():
+            continue
+        match = _LINE_MARKER.match(line)
+        body_start = 0
+        if match is None:
+            if _OTHER_LINE_LABEL.match(line):
+                return ()
+            loose_line = True
+        else:
+            body_start = match.end()
+            after = line[body_start:]
+            if (
+                quote_depth
+                or straight_quote_open
+                or (previous_line and not _line_is_closed(previous_line))
+                or (after and not after[0].isspace())
+                or _CONTINUES_REFERENCE.match(after)
+            ):
+                return ()
+            for label in _LABEL.findall(match["marker"]):
+                extended = []
+                for reading in readings:
+                    state = reading[-1] if reading else ()
+                    for following in _next_states(state, label, levels, root_levels):
+                        if loose_line and len(following) > len(state) > 0:
+                            return ()
+                        extended.append((*reading, following))
+                if not extended or len(extended) > _MAX_READINGS:
+                    return ()
+                readings = extended
+                labels.append((line_start + match.start("marker"), label))
+                loose_line = False
+        for inline in _LABEL.finditer(line, body_start):
+            window_start = max(body_start, inline.start() - _REFERENCE_WINDOW)
+            if _REFERENCE_BEFORE.search(line, window_start, inline.start()):
+                continue
+            if any(
+                _next_states(
+                    reading[-1] if reading else (), inline[1], levels, root_levels
+                )
+                for reading in readings
+            ):
+                return ()
+        for quote in re.findall(r'["“”]', line):
+            if quote == '"':
+                straight_quote_open = not straight_quote_open
+            else:
+                quote_depth = max(0, quote_depth + (1 if quote == "“" else -1))
+        previous_line = line.rstrip()
+
+    if len(readings) != 1:
+        return ()
+    if not any(
+        levels[state[-1][0]] == "upper-roman" and state[-1][1] == 2
+        for state in readings[0]
+    ):
+        return ()
+
+    outline: list[StrictOutlineLabel] = []
+    path: tuple[str, ...] = ()
+    for (start, label), state in zip(labels, readings[0], strict=True):
+        path = (*path[: len(state) - 1], label.lower())
+        outline.append(
+            StrictOutlineLabel(start, path, f"({label})", levels[state[-1][0]])
+        )
+    return tuple(outline)

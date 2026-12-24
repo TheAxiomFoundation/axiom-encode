@@ -1,0 +1,233 @@
+"""Statute outlines whose upper-case roman items have only one reading (#2874).
+
+All statute text here is made up, except the signed 42 U.S.C. 1396a(xx) body and
+the 19 U.S.C. 1401a(h)(4) row, which tests/test_parenthesized_outline_us_code_levels.py
+already holds.
+"""
+
+from __future__ import annotations
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from axiom_encode.harness import source_completeness
+from axiom_encode.harness.source_completeness import recognize_source_structure
+from axiom_encode.harness.strict_statute_outline import strict_statute_outline
+
+from . import test_parenthesized_outline_us_code_levels as us_code_levels
+
+USC = "us/statute/26/36B/g"
+COLORADO = "us-co/statute/39/39-22-104"
+
+ISSUE_USC = "(1) One.\n(A) Up a.\n(i) clause one.\n(I) sub one.\n(II) sub two.\n(ii) clause two."
+ISSUE_USC_PATHS = ["1", "1/a", "1/a/i", "1/a/i/i", "1/a/i/ii", "1/a/ii"]
+
+
+def _paths(text: str, citation: str = USC) -> list[str]:
+    return [
+        "/".join(branch.path)
+        for branch in recognize_source_structure(text, corpus_citation_path=citation)
+    ]
+
+
+def _strict_paths(text: str, citation: str = USC) -> list[str]:
+    return ["/".join(label.path) for label in strict_statute_outline(text, citation)]
+
+
+def _general_paths(text: str, citation: str) -> list[str]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(source_completeness, "strict_statute_outline", lambda *_: ())
+        return _paths(text, citation)
+
+
+def test_us_code_subclauses_nest_under_their_clause():
+    assert _paths(ISSUE_USC) == ISSUE_USC_PATHS
+
+
+def test_a_leading_subsection_line_keeps_every_level():
+    assert _paths("(a) Lead.\n" + ISSUE_USC) == [
+        "a",
+        *(f"a/{path}" for path in ISSUE_USC_PATHS),
+    ]
+
+
+def test_colorado_roman_items_after_letters_stay_beside_the_first_ones():
+    text = (
+        "(1) One.\n(a) Let a.\n(I) First.\n(II) Second.\n(A) Up a.\n(B) Up b.\n"
+        "(III) Third.\n(IV) Fourth.\n(b) Let b.\n(2) Two."
+    )
+    assert _paths(text, COLORADO) == [
+        "1",
+        "1/a",
+        "1/a/i",
+        "1/a/ii",
+        "1/a/ii/a",
+        "1/a/ii/b",
+        "1/a/iii",
+        "1/a/iv",
+        "1/b",
+        "2",
+    ]
+
+
+def test_branch_spans_hold_their_children():
+    branches = {
+        "/".join(branch.path): branch
+        for branch in recognize_source_structure(ISSUE_USC, corpus_citation_path=USC)
+    }
+    assert branches["1/a/i"].text.endswith("(II) sub two.")
+    assert branches["1/a/i/ii"].text == "(II) sub two."
+    assert branches["1/a/ii"].text == "(ii) clause two."
+
+
+def test_the_signed_1396a_xx_body_reads_as_its_official_paths():
+    assert (
+        _strict_paths(us_code_levels._signed_body(), "us/statute/42/1396a/xx")
+        == us_code_levels._olrc_paths()
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "round 4 bare-letter list under (aa)",
+        "round 4 wrapped citation after a colon",
+        "19 USC 1401a(h)(4)",
+        "12 USC 1463(e)(3)(B)",
+        "(aa) after (z)",
+        "Colorado (ee)(I)",
+    ],
+)
+def test_the_regression_inputs_of_2366_keep_their_reading(name):
+    text, citation = us_code_levels._READ_DIFFERENTLY_IF_LISTED[name]
+    assert _strict_paths(text, citation) == []
+    assert _paths(text, citation) == _general_paths(text, citation)
+
+
+@pytest.mark.parametrize("name", sorted(us_code_levels._READ_THE_SAME_IF_LISTED))
+def test_the_ambiguous_inputs_of_2366_keep_their_reading(name):
+    text, citation = us_code_levels._READ_THE_SAME_IF_LISTED[name]
+    assert _strict_paths(text, citation) == []
+
+
+def _clause(*lines: str) -> str:
+    return "(1) One.\n(A) Up a.\n" + "\n".join(lines) + "\n(B) Up b.\n(2) Two."
+
+
+SUBCLAUSES = ("(I) sub one;", "(II) sub two.")
+
+REFUSED = {
+    "unlabelled line before the list": _clause(
+        "(i) clause one.", "(ii) clause two.", "Such term excludes—", *SUBCLAUSES
+    ),
+    "clause (ii) inside a line": _clause(
+        "(i) clause one; and (ii) clause two that includes—", *SUBCLAUSES
+    ),
+    "subclause (III) after a number": _clause(
+        "(i) clause one—", "(I) sub one;", "(II) at most 30 (III) sub three."
+    ),
+    "bare letter list": _clause("(i) clause one—", *SUBCLAUSES, "a) other list."),
+    "decimal label": _clause("(i) clause one—", *SUBCLAUSES, "(1.5) inserted."),
+    "marker glued to a word": _clause(
+        "(i) clause one—", *SUBCLAUSES, "(ii)clause two."
+    ),
+    "wrapped reference": _clause(
+        "(i) clause one applies under subclause", "(I) sub one;", "(II) sub two."
+    ),
+    "reference after a colon": _clause(
+        "(i) see the following:", "(I) of section 5.", "(II) of section 6."
+    ),
+    "double quotes": _clause(
+        "(i) the notice states “the “terms” are:",
+        "(I) sub one;",
+        "(II) sub two” in print.",
+    ),
+    "straight quotes": _clause('(i) the notice states "the terms are:', *SUBCLAUSES),
+    "skipped level": "(1) One.\n(A) Up a—\n(I) sub one;\n(II) sub two.\n(2) Two.",
+    "skipped label": _clause("(i) clause one—", *SUBCLAUSES, "(IV) sub four."),
+    "list that starts late": _clause("(i) clause one—", "(II) two;", "(III) three."),
+    "carriage returns": ISSUE_USC.replace("\n", "\r\n"),
+    "line separators": ISSUE_USC.replace("\n", "\u2028"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REFUSED))
+def test_a_text_with_a_doubtful_marker_is_not_read(name):
+    text = REFUSED[name]
+    assert _strict_paths(text) == []
+    assert _paths(text) == _general_paths(text, USC)
+
+
+def test_two_possible_readings_are_not_read():
+    # After (H)(i)(I)(II), the next (I) could only be the letter after (H). But a
+    # lone (I) after (H)(i) could be that letter or a subclause, and here both
+    # fit up to the end of the text.
+    letters = "".join(f"({letter}) Duty.\n" for letter in "ABCDEFG")
+    text = (
+        "(1) One.\n(A) Up a.\n(i) x.\n(I) s.\n(II) t.\n(2) Two.\n"
+        + letters
+        + "(H) Duty.\n(i) Clause.\n(I) Which?"
+    )
+    assert _strict_paths(text) == []
+    assert _strict_paths(text.replace("(I) Which?", "(I) Sub.\n(II) Sub.")) != []
+
+
+@pytest.mark.parametrize(
+    "citation",
+    ["", "us/regulation/42/435/558", "us-wy/statute/39/39-15-101", "nz/statute/x"],
+)
+def test_other_citation_paths_are_not_read(citation):
+    assert _strict_paths(ISSUE_USC, citation) == []
+
+
+def test_an_outline_without_a_second_subclause_is_not_read():
+    text = _clause("(i) as in section 36(b)(1)(A)(i)(II)—", "(I) only one.")
+    assert _strict_paths(text) == []
+
+
+def test_a_reference_inside_a_line_does_not_stop_the_reading():
+    text = _clause(
+        "(i) as section 36(b)(1)(A)(i)(I) and clause (ii) require—", *SUBCLAUSES
+    )
+    assert "1/a/i/ii" in _strict_paths(text)
+
+
+USC_LEVELS = (
+    "abc",
+    "123",
+    "ABC",
+    ("i", "ii", "iii"),
+    ("I", "II", "III"),
+    ("aa", "bb", "cc"),
+    ("AA", "BB", "CC"),
+)
+
+
+@st.composite
+def _outlines(draw):
+    first = draw(st.sampled_from((0, 1)))
+    lines: list[str] = []
+    paths: list[str] = []
+
+    def render(level: int, parent: tuple[str, ...]) -> None:
+        for index in range(draw(st.integers(1, 3))):
+            label = USC_LEVELS[level][index]
+            path = (*parent, label.lower())
+            paths.append("/".join(path))
+            lines.append(f"({label}) Duty.")
+            if level + 1 < len(USC_LEVELS) and len(lines) < 60 and draw(st.booleans()):
+                render(level + 1, path)
+
+    render(first, ())
+    return "\n".join(lines), paths
+
+
+@settings(max_examples=300, deadline=None, derandomize=True)
+@given(_outlines())
+def test_generated_outlines_read_back_or_are_not_read(outline):
+    text, paths = outline
+    read = _strict_paths(text)
+    assert read in ([], paths)
+    if "(II)" in text:
+        assert read == paths

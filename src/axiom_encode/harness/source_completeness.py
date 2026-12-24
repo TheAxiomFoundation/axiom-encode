@@ -151,6 +151,7 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
 )
+from axiom_encode.harness.strict_statute_outline import strict_statute_outline
 from axiom_encode.numeric_equality import rulespec_numeric_values_equal
 from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
@@ -5232,6 +5233,9 @@ def recognize_source_structure(
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
+        strict = _strict_statute_source_structure(source_text, corpus_citation_path)
+        if strict:
+            return _with_display_paths(strict)
         return _with_display_paths(
             _recognize_source_structure(
                 source_text,
@@ -5249,6 +5253,39 @@ def recognize_source_structure(
             view, sentence_markers=sentence_markers
         )
     )
+
+
+def _strict_statute_source_structure(
+    source_text: str, corpus_citation_path: str
+) -> tuple[SourceStructureBranch, ...]:
+    """Read an outline with upper-roman items that has only one possible reading.
+
+    Returns nothing when :func:`strict_statute_outline` refuses the text, or when
+    another kind of branch claims a path of the outline.
+    """
+
+    outline = strict_statute_outline(source_text, corpus_citation_path)
+    if not outline:
+        return ()
+    branches = _recognize_source_structure(
+        source_text,
+        sentence_markers=False,
+        qualified_markers=tuple(
+            _OutlineMarker(
+                label.marker_start,
+                label.path,
+                (
+                    "paragraph"
+                    if label.category == "numeric" or len(label.path) == 1
+                    else "letter"
+                ),
+                label.label,
+            )
+            for label in outline
+        ),
+    )
+    paths = {branch.path for branch in branches}
+    return branches if len(paths) == len(branches) else ()
 
 
 def _recognize_source_structure(
