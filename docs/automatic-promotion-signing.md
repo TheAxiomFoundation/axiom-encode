@@ -297,7 +297,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 
 ### Rate and cost
 
-- Since #2392 the preflight and the record reader of a signing run use the job
+- Since #2675 the preflight and the record reader of a signing run use the job
   token, and `24 + 2k` anonymous reads remain, of 60 requests an hour for one
   address (`docs/reviewed-pr-promotion.md`). Without the token it is
   `35 + 4k`. The status read adds one page in the normal case; the reader
