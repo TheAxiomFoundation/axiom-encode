@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,12 +48,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--store-dir",
-        default=os.environ.get(ENV_DIR),
+        default=None,
         help=f"Local directory backend (or ${ENV_DIR}).",
     )
     parser.add_argument(
         "--repo",
-        default=os.environ.get(ENV_REPO),
+        default=None,
         help=f"GitHub backend: OWNER/NAME of the repository (or ${ENV_REPO}).",
     )
     parser.add_argument("--branch", default="encoding-queue-state")
@@ -352,8 +353,9 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument(
         "--git-cache",
         type=Path,
-        help="A folder for the bare repository that the fetch updates "
-        "(default: a new temporary folder).",
+        help="A folder for the bare repository that the fetch updates. A new "
+        "folder is made and marked; an existing folder must be one that this "
+        "command made. Default: a temporary folder, removed at the end.",
     )
     export.add_argument("--output", type=Path, help="Write the TSV here, not stdout.")
     return parser
@@ -678,7 +680,7 @@ def _result_files(args: argparse.Namespace) -> tuple[dict, list[dict[str, str]],
     read: dict[str, dict[str, int]] = {}
     # Where each label came from: the folder (or file) of a default label,
     # or None for a label given with LABEL=. Two folders with one default
-    # label (run-r2409 of two trials) are two runs, never one source.
+    # label (run-r1 of two trials) are two runs, never one source.
     origins: dict[str, Path | None] = {}
     for value in args.results:
         label, separator, name = value.partition("=")
@@ -760,8 +762,9 @@ def _attempts_text(document: dict[str, Any] | None) -> str:
 EXPORT_SCHEMA = "axiom-encode/central-queue/attempts-export/v1"
 # The export is a signing hold file: a tab-separated header with a `unit`
 # column, `#` comment lines first. Machine 1's filter reads it by column name,
-# one unit per row (no tree match), like its other hold files; `# rows: N`
-# lets it refuse a cut file.
+# one unit per row, like its other hold files. `read_hold_file` checks
+# `# rows: N` only for the corpus format, not for this one, so machine 1's
+# filter must check `# rows: N` itself to refuse a cut file.
 EXPORT_HEADER = ("unit", "class", "reason", "date")
 
 
@@ -805,7 +808,13 @@ def export_tsv(export: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _export_store(args: argparse.Namespace) -> QueueStore:
+def _export_store(args: argparse.Namespace, temporary: Path | None) -> QueueStore:
+    """The read-only store of the export: only what its command line names.
+
+    ``$AXIOM_ENCODE_QUEUE_DIR`` and ``$AXIOM_ENCODE_QUEUE_REPO`` are never
+    read here (:func:`_backend_defaults`).
+    """
+
     if args.repo:
         raise QueueError(
             "attempts export reads with git fetch, never the GitHub API: give "
@@ -816,16 +825,32 @@ def _export_store(args: argparse.Namespace) -> QueueStore:
             raise QueueError("give --git-remote or --store-dir, not both")
         cache = args.git_cache
         if cache is None:
-            cache = Path(tempfile.mkdtemp(prefix="axiom-queue-export-"))
+            # A new folder inside the temporary one: the reader makes and
+            # marks it, and refuses a folder that it did not make.
+            cache = temporary / "git"
         return GitFetchStore(
             args.git_remote, branch=args.branch, prefix=args.prefix, cache_dir=cache
         )
-    return ReadOnlyStore(_store(args))
+    if not args.store_dir:
+        raise QueueError(
+            "attempts export reads only the backend on its command line: give "
+            f"--git-remote or --store-dir (${ENV_DIR} and ${ENV_REPO} are not read)"
+        )
+    if args.git_cache is not None:
+        raise QueueError("--git-cache needs --git-remote")
+    return ReadOnlyStore(LocalFileStore(Path(args.store_dir)))
 
 
 def _export(args: argparse.Namespace) -> str | dict[str, Any]:
-    queue = EncodeQueue(_export_store(args))
-    export = queue.central_attempts()
+    temporary = None
+    if args.git_remote and args.git_cache is None:
+        temporary = Path(tempfile.mkdtemp(prefix="axiom-queue-export-"))
+    try:
+        queue = EncodeQueue(_export_store(args, temporary))
+        export = queue.central_attempts()
+    finally:
+        if temporary is not None:
+            shutil.rmtree(temporary, ignore_errors=True)
     text = export_tsv(export)
     if args.output is None:
         return text.rstrip("\n")
@@ -1376,8 +1401,32 @@ def _run(args: argparse.Namespace) -> Any:
     raise QueueError(f"unknown queue command {command!r}")
 
 
+def _is_export(args: argparse.Namespace) -> bool:
+    return (
+        args.queue_command == "attempts"
+        and getattr(args, "attempts_command", None) == "export"
+    )
+
+
+def _backend_defaults(args: argparse.Namespace) -> None:
+    """Fill --store-dir and --repo from the environment, except for the export.
+
+    The export reads only the backend named on its command line: a default
+    from the environment could point it at the GitHub API (``--repo``) or at
+    another store than the one the owner meant.
+    """
+
+    if _is_export(args):
+        return
+    if args.store_dir is None:
+        args.store_dir = os.environ.get(ENV_DIR) or None
+    if args.repo is None:
+        args.repo = os.environ.get(ENV_REPO) or None
+
+
 def run_queue(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    _backend_defaults(args)
     try:
         result = _run(args)
     except (QueueError, GitHubApiError, GitHubUnknownResult) as error:

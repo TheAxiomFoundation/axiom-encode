@@ -149,11 +149,22 @@ ATTEMPT_OUTCOMES = (
 # Outcomes that block a unit for every encoder version, also without
 # ``one_attempt``: the unit is encoded, or may be.
 ATTEMPT_EVERY_VERSION = (ATTEMPT_CANDIDATE, ATTEMPT_UNKNOWN)
+# The list keeps one attempt per (citation, encoder version): the most
+# blocking outcome of all rows, first here.
+ATTEMPT_BLOCKING_ORDER = (
+    ATTEMPT_CANDIDATE,
+    ATTEMPT_UNKNOWN,
+    ATTEMPT_REFUSED,
+    ATTEMPT_BLOCKED,
+)
 # The kind of an attempt source. One kind today: the results of the owner's
 # local runner.
 ATTEMPT_KIND_LOCAL = "local-runner"
 ATTEMPT_KINDS = (ATTEMPT_KIND_LOCAL,)
-MAX_ATTEMPT_ENTRIES = 20000
+# One entry per (citation, encoder version). About 14,000 after the first
+# month of machine 1; a publish over the cap is refused, which would leave
+# new attempts unpublished, so the cap has a wide margin.
+MAX_ATTEMPT_ENTRIES = 200_000
 _SOURCE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -956,16 +967,18 @@ def validate_attempts(document: Any) -> dict[str, Any]:
     check_person(document["published_by"])
     for label, source in document["sources"].items():
         check_hold_source(label)
-        _keys(source, f"{where}.sources.{label}", {"kind": str})
+        _keys(source, f"{where}.sources.{label}", {"kind": str}, {"named": int})
         if source["kind"] not in ATTEMPT_KINDS:
             raise QueueError(f"{where}.sources.{label}.kind is unknown")
+        if source.get("named", 0) < 0:
+            raise QueueError(f"{where}.sources.{label}.named is negative")
     for package, digest in document["checked"].items():
         check_package_id(package)
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise QueueError(f"{where}.checked.{package} is not a SHA-256")
     if len(document["attempts"]) > MAX_ATTEMPT_ENTRIES:
         raise QueueError(f"{where} has more than {MAX_ATTEMPT_ENTRIES} attempts")
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str]] = set()
     for index, entry in enumerate(document["attempts"]):
         item = f"{where}.attempts[{index}]"
         _keys(
@@ -986,9 +999,9 @@ def validate_attempts(document: Any) -> dict[str, Any]:
         parse_time(entry["at"])
         if entry["source"] not in document["sources"]:
             raise QueueError(f"{item}.source is not a listed source")
-        key = (entry["citation"], entry["encoder_version"], entry["source"])
+        key = (entry["citation"], entry["encoder_version"])
         if key in seen:
-            raise QueueError(f"{item} repeats a citation and version of its source")
+            raise QueueError(f"{item} repeats a citation and version")
         seen.add(key)
     return document
 

@@ -522,11 +522,19 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   blocked (fail closed). When the owner knows that such an attempt never
   reached the model, the owner frees the unit as below ("Free a unit").
   A record with no encoder version is published with an empty version.
-  Rows of one unit, version and source are one attempt: a `candidate`
-  wins, else the latest row.
+- **One entry per unit and version.** All rows of one citation and encoder
+  version, from every source, are one entry. It has the most blocking
+  outcome of the rows (`candidate`, then `unknown`, `refused`, `blocked`)
+  and the latest time; its `source` is the source of the latest row with
+  that outcome. So repeated runs of a unit do not grow the list, and a
+  repeat never makes a unit less blocked. Each source records how many
+  pairs it named (`named`); the shrink guard compares these counts. The
+  list holds at most 200,000 entries (about 14,000 after the first month).
+  A publish over the cap is refused, which would leave new attempts
+  unpublished, so watch the count in `status`.
 - **Source.** Each file has a label: the text before `=`, or else the name
   of the run folder (the folder of `results.jsonl`). A default label that
-  comes from two different folders (for example `run-r2409` of two trials)
+  comes from two different folders (for example `run-r1` of two trials)
   is refused, and so is a default label that is also given with `=`: give
   each file its own `LABEL=`. Files given the same `LABEL=` are one source,
   on purpose. The label is all the list says about a file.
@@ -640,15 +648,31 @@ us-az/manual/des/a	central-refused	refused in the central queue, package snap-us
   `central-attempted`). `reason` names the package, the attempts, the
   versions, the category and a candidate pull request. `date` is the time of
   the ledger entry.
-- A row names one unit (exact match, no tree match).
+- A row names one unit. The file has no tree rows, so machine 1's filter
+  applies the tree rule itself (see below).
+- **`# rows: N`.** `read_hold_file` checks `# rows: N` only for the corpus
+  format, not for this one. So machine 1's filter must check the count
+  itself to refuse a cut file.
+- **Only the backend on its command line.** The export reads
+  `--git-remote` or `--store-dir`. It never takes `$AXIOM_ENCODE_QUEUE_DIR`
+  or `$AXIOM_ENCODE_QUEUE_REPO`, and `--repo` is refused.
 - **Read only, with git.** `--git-remote URL` fetches the state branch with
-  `git fetch` (depth 1, no tags) into a bare repository in `--git-cache` (or
-  a new temporary folder), and reads the documents from that commit. No
-  GitHub API call is made, so the export does not use the API budget of the
-  signing workflow. `--repo` is refused. Only the `https`, `ssh`, `git` and
-  `file` transports are allowed. With `--store-dir` it reads a local store,
-  also read only. `--output FILE` writes the file in one step; without it the
-  TSV goes to stdout.
+  `git fetch` (depth 1, no tags) and reads the documents from that commit.
+  No GitHub API call is made, so the export does not use the API budget of
+  the signing workflow.
+  - The remote is an `https`, `ssh`, `git` or `file` URL, or `user@host:path`.
+    Every other transport is off; `ext` and `fd` are named off on every git
+    call. A remote that starts with `-` or has `::` is refused.
+  - The branch must pass `git check-ref-format --branch`.
+  - No `GIT_*` variable of the caller reaches git, except those of ssh and
+    TLS.
+  - `--git-cache DIR` is the bare repository that the fetch updates. A
+    folder that does not exist is made, as a bare repository with the file
+    `axiom-queue-export-cache`. A folder that exists must be one that the
+    export made; any other folder is refused. Without `--git-cache` the
+    export uses a temporary folder and removes it at the end.
+- With `--store-dir` it reads a local store, also read only. `--output FILE`
+  writes the file in one step; without it the TSV goes to stdout.
 - The lease of a `reserved` or `encoding` unit is judged with the clock of
   the machine that exports (the branch has no clock). An expired `encoding`
   lease is a row (`central-attempted`); an expired `reserved` lease is not.
@@ -662,7 +686,8 @@ Nothing in machine 1's chain reads the export yet. To wire it:
    replaced in one step.
 2. Add a rule to machine 1's worklist filter that reads the export like its
    list of machine-2 claims: read the `unit` column by name, skip `#` lines,
-   check that the number of rows is `# rows: N`, and leave out each unit that
+   check that the number of rows is `# rows: N` (the reader of the queue does
+   not check it for this format), and leave out each unit that
    the file names. Apply the tree rule here too (also leave out the units
    above and below a named unit), as the queue does for machine 1's
    attempts. Record each skip with the class as its rule (for example

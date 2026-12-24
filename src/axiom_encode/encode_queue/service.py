@@ -328,27 +328,40 @@ def _queue_members(work: _Work) -> tuple[list[str], set[str], dict[str, str]]:
     return packages, members, checked
 
 
-def _merge_attempts(rows: list[dict[str, str]]) -> dict[tuple[str, str, str], dict]:
-    """One attempt per (citation, encoder version, source).
+def _merge_attempts(
+    rows: list[dict[str, str]],
+) -> tuple[dict[tuple[str, str], dict], dict[str, set[tuple[str, str]]]]:
+    """One attempt per (citation, encoder version), over every source.
 
-    A ``candidate`` row wins (the unit is encoded); else the latest row by
-    time, the later row in the given order on a tie. So a limit that machine 1
-    repeated to a verdict shows the verdict, and an attempt cut after a
-    verdict shows ``unknown`` (fail closed).
+    The outcome is the most blocking of all rows
+    (:data:`model.ATTEMPT_BLOCKING_ORDER`: candidate, unknown, refused,
+    blocked), ``at`` is the latest time of all rows, and ``source`` is the
+    source of the latest row with that outcome (the later row on a tie). So
+    the list never grows with repeated runs of one unit, and a repeat never
+    makes a unit less blocked (fail closed).
+
+    Also returns, per source, the (citation, version) pairs that it named:
+    the guards compare these, because one source's row may win the entry
+    of another's.
     """
 
-    merged: dict[tuple[str, str, str], dict] = {}
+    rank = {o: i for i, o in enumerate(model.ATTEMPT_BLOCKING_ORDER)}
+    merged: dict[tuple[str, str], dict] = {}
+    named: dict[str, set[tuple[str, str]]] = {}
     for row in rows:
-        key = (row["citation"], row["encoder_version"], row["source"])
+        key = (row["citation"], row["encoder_version"])
+        named.setdefault(row["source"], set()).add(key)
         old = merged.get(key)
         if old is None:
-            merged[key] = row
+            merged[key] = dict(row)
             continue
-        if old["outcome"] == model.ATTEMPT_CANDIDATE:
-            continue
-        if row["outcome"] == model.ATTEMPT_CANDIDATE or row["at"] >= old["at"]:
-            merged[key] = row
-    return merged
+        latest = max(old["at"], row["at"])
+        better = rank[row["outcome"]] < rank[old["outcome"]]
+        same = row["outcome"] == old["outcome"] and row["at"] >= old["at"]
+        if better or same:
+            merged[key] = dict(row)
+        merged[key]["at"] = latest
+    return merged, named
 
 
 def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
@@ -1067,8 +1080,9 @@ class EncodeQueue:
 
         ``sources`` maps a source label to its ``kind``; ``rows`` are
         ``{"citation", "encoder_version", "outcome", "at", "source"}``, one
-        per attempt that machine 1 recorded. Rows of one source for the same
-        citation and version are one attempt (:func:`_merge_attempts`). As
+        per attempt that machine 1 recorded. All rows of one citation and
+        version are one entry, with the most blocking outcome
+        (:func:`_merge_attempts`); each source records how many it named. As
         with the hold list, the list keeps only the attempts that apply to
         units of the queue (a member of a package, or a unit with a ledger
         entry) and records the digest of the members per package
@@ -1139,7 +1153,7 @@ class EncodeQueue:
                     "source": row["source"],
                 }
             )
-        merged = _merge_attempts(checked_rows)
+        merged, named = _merge_attempts(checked_rows)
 
         def decide(work: _Work) -> _Decision:
             now = work.now
@@ -1152,9 +1166,15 @@ class EncodeQueue:
                     "with repair"
                 )
             previous = None if lost else work.readable_list(model.ATTEMPTS_LIST)
+            # Per source: the (citation, version) pairs of queue units it
+            # named at its last publish (``named``; an entry count for a list
+            # written without it).
             before: dict[str, int] = {}
             for entry in (previous or {}).get("attempts", []):
                 before[entry["source"]] = before.get(entry["source"], 0) + 1
+            for label, source in ((previous or {}).get("sources") or {}).items():
+                if "named" in source:
+                    before[label] = source["named"]
             if previous is not None and not clear:
                 missing = sorted(set(previous["sources"]) - set(sources) - drops)
                 if missing:
@@ -1182,37 +1202,32 @@ class EncodeQueue:
                     or any(a in members for a in model.citation_ancestors(citation))
                 )
 
+            kept = [dict(merged[k]) for k in sorted(merged) if applies(k[0])]
             outside: dict[str, int] = dict.fromkeys(sources, 0)
-            kept: list[dict[str, Any]] = []
-            for key in sorted(merged):
-                entry = merged[key]
-                if applies(entry["citation"]):
-                    kept.append(dict(entry))
-                else:
-                    outside[entry["source"]] += 1
+            after: dict[str, int] = dict.fromkeys(sources, 0)
+            for label, keys in named.items():
+                for citation, _version in keys:
+                    if applies(citation):
+                        after[label] += 1
+                    else:
+                        outside[label] += 1
             if len(kept) > model.MAX_ATTEMPT_ENTRIES:
                 raise QueueError(
                     f"{len(kept)} attempts are of units of the queue; at most "
                     f"{model.MAX_ATTEMPT_ENTRIES}"
                 )
-            after: dict[str, int] = dict.fromkeys(sources, 0)
-            for entry in kept:
-                after[entry["source"]] += 1
             per_source = {
                 label: {"before": before.get(label, 0), "after": after.get(label, 0)}
                 for label in sorted(set(before) | set(after))
             }
-            new_keys = {
-                (e["citation"], e["encoder_version"], e["source"]) for e in kept
-            }
+            new_keys = {(e["citation"], e["encoder_version"]) for e in kept}
             lost_attempts = sorted(
                 {
                     entry["citation"]
                     for entry in (previous or {}).get("attempts", [])
                     if entry["source"] not in drops
                     and applies(entry["citation"])
-                    and (entry["citation"], entry["encoder_version"], entry["source"])
-                    not in new_keys
+                    and (entry["citation"], entry["encoder_version"]) not in new_keys
                 }
             )
             shrunk = sorted(
@@ -1248,7 +1263,9 @@ class EncodeQueue:
                 "schema": model.ATTEMPTS_SCHEMA,
                 "published_at": model.format_time(now),
                 "published_by": person,
-                "sources": {k: dict(v) for k, v in sorted(sources.items())},
+                "sources": {
+                    k: {**v, "named": after[k]} for k, v in sorted(sources.items())
+                },
                 "checked": checked,
                 "attempts": kept,
             }

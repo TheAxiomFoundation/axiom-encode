@@ -188,26 +188,63 @@ def test_a_published_attempt_keeps_the_unit_from_a_claim_and_a_preview(store):
     assert [x["citation"] for x in answer["attempted"]] == [B]
 
 
-def test_rows_of_one_attempt_are_merged(store):
+def test_rows_of_one_attempt_are_compacted_to_the_most_blocking(store):
     queue = make_queue(store)
     seed(queue, {"snap-us-az": [A, B, C]})
     early, late = "2026-11-25T10:00:00Z", "2026-11-25T11:00:00Z"
+    sources = {"run-2": {"kind": "local-runner"}}
     publish(
         queue,
         [
-            # A limit repeated to a verdict shows the verdict.
+            # The most blocking outcome wins; the time is the latest.
             entry(A, "unknown", at=early),
             entry(A, "refused", at=late),
-            # A candidate wins over a later cut attempt.
             entry(B, "candidate", at=early),
-            entry(B, "unknown", at=late),
-            # An attempt cut after a verdict shows unknown (fail closed).
-            entry(C, "refused", at=early),
-            entry(C, "unknown", at=late),
+            entry(B, "unknown", at=late, source="run-2"),
+            entry(C, "blocked", at=early, source="run-2"),
+            entry(C, "refused", at=late),
+            # Another version is its own entry.
+            entry(C, "refused", version=V2, at=early),
         ],
+        sources=sources,
     )
-    outcomes = {e["citation"]: e["outcome"] for e in queue.attempt_list()["attempts"]}
-    assert outcomes == {A: "refused", B: "candidate", C: "unknown"}
+    document = queue.attempt_list()
+    found = {
+        (e["citation"], e["encoder_version"]): (e["outcome"], e["at"], e["source"])
+        for e in document["attempts"]
+    }
+    assert found == {
+        (A, V1): ("unknown", late, "run-1"),
+        (B, V1): ("candidate", late, "run-1"),
+        (C, V1): ("refused", late, "run-1"),
+        (C, V2): ("refused", early, "run-1"),
+    }
+    # Each source records the pairs it named, also those another won.
+    assert document["sources"]["run-2"]["named"] == 2
+    assert document["sources"]["run-1"]["named"] == 4
+
+
+def test_input_over_the_cap_that_compacts_under_it_is_accepted(
+    store, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(model, "MAX_ATTEMPT_ENTRIES", 3)
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    runs = [f"run-{n}" for n in range(1, 5)]
+    rows = [entry(c, "refused", source=r) for r in runs for c in (A, B, C)]
+    sources = {r: {"kind": "local-runner"} for r in runs}
+    result = queue.publish_attempts(sources, rows, person="alice")
+    assert len(rows) == 12 and result["attempts"] == 3
+    assert len(queue.attempt_list()["attempts"]) == 3
+    # Four pairs after compaction are over the cap: refused.
+    with pytest.raises(QueueError, match="at most 3"):
+        queue.publish_attempts(
+            sources, [*rows, entry(A, "refused", version=V2, source="run-1")],
+            person="alice",
+        )  # fmt: skip
+    assert model.MAX_ATTEMPT_ENTRIES == 3
+    monkeypatch.undo()
+    assert model.MAX_ATTEMPT_ENTRIES == 200_000
 
 
 def test_the_list_keeps_attempts_of_members_and_ledger_units_only(store):
@@ -517,7 +554,7 @@ def test_the_cli_publishes_runner_results(tmp_path, capsys):
         (e["citation"], e["outcome"], e["encoder_version"])
         for e in document["attempts"]
     } == {
-        (A, "refused", V1),
+        (A, "unknown", V1),  # rate_limited, then refused: the most blocking
         (B, "blocked", ""),
         (C, "candidate", V1),
     }
@@ -819,3 +856,118 @@ def test_a_default_label_from_two_folders_is_refused(tmp_path, capsys):
         "--results", f"run-r1={one}", f"run-r1={two}", *who,
     )  # fmt: skip
     assert code == 0 and result["attempts"] == 2
+
+
+# ------------------------------------------------------------- export hardening
+
+
+def test_the_export_reads_no_backend_from_the_environment(
+    tmp_path, capsys, clock, monkeypatch: pytest.MonkeyPatch
+):
+    store_dir = tmp_path / "q"
+    central_states(make_queue(base.LocalFileStore(store_dir, clock=clock)), clock)
+    monkeypatch.setenv("AXIOM_ENCODE_QUEUE_DIR", str(store_dir))
+    monkeypatch.setenv("AXIOM_ENCODE_QUEUE_REPO", "example/repo")
+    # Other commands still take the defaults (here both: one backend only).
+    assert base.run_queue(["status"]) == 1
+    assert "choose one backend" in capsys.readouterr().err
+    # The export takes neither: it needs a backend on its command line.
+    assert base.run_queue(["attempts", "export"]) == 1
+    err = capsys.readouterr().err
+    assert "AXIOM_ENCODE_QUEUE_DIR" in err and "AXIOM_ENCODE_QUEUE_REPO" in err
+    assert base.run_queue(["--store-dir", str(store_dir), "attempts", "export"]) == 0
+    assert "# rows: " in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_the_export_with_git_ignores_the_environment_and_removes_its_cache(
+    tmp_path, capsys, clock, monkeypatch: pytest.MonkeyPatch
+):
+    from axiom_encode.encode_queue import cli
+
+    store_dir = tmp_path / "q"
+    central_states(make_queue(base.LocalFileStore(store_dir, clock=clock)), clock)
+    repo = state_branch(tmp_path, store_dir)
+    monkeypatch.setenv("AXIOM_ENCODE_QUEUE_REPO", "example/repo")
+    monkeypatch.setenv("AXIOM_ENCODE_QUEUE_DIR", str(tmp_path / "elsewhere"))
+    # A caller's GIT_DIR does not redirect the reader.
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-a-repo"))
+    made: list[Path] = []
+
+    def mkdtemp(prefix: str) -> str:
+        made.append(tmp_path / f"{prefix}1")
+        made[-1].mkdir()
+        return str(made[-1])
+
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", mkdtemp)
+    argv = [
+        "--branch", "central-queue-state", "attempts", "export",
+        "--git-remote", repo.as_uri(),
+    ]  # fmt: skip
+    assert base.run_queue(argv) == 0
+    assert "# revision: " in capsys.readouterr().out
+    assert made and not made[0].exists()
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "-uhoh",
+        "--upload-pack=touch x",
+        "ext::sh -c touch% x",
+        "fd::3",
+        "ftp://example.invalid/repo.git",
+        "http://example.invalid/repo.git",
+        "example.invalid/repo.git",
+        "",
+    ],
+)
+def test_the_git_reader_refuses_a_remote_it_does_not_allow(tmp_path, remote):
+    from axiom_encode.encode_queue.store import GitFetchStore
+
+    with pytest.raises(QueueError, match="invalid git remote"):
+        GitFetchStore(remote, cache_dir=tmp_path / "cache")
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize(
+    "branch", ["-x", "a..b", "a b", "a~1", "refs/heads/../x", "x.lock", "@{-1}", ""]
+)
+def test_the_git_reader_refuses_a_bad_branch(tmp_path, branch):
+    from axiom_encode.encode_queue.store import GitFetchStore
+
+    with pytest.raises(QueueError, match="invalid branch"):
+        GitFetchStore(
+            "https://example.invalid/repo.git", branch, cache_dir=tmp_path / "c"
+        )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_the_git_reader_refuses_a_cache_it_did_not_make(tmp_path, clock):
+    from axiom_encode.encode_queue.store import GIT_CACHE_MARKER, GitFetchStore
+
+    store_dir = tmp_path / "q"
+    central_states(make_queue(base.LocalFileStore(store_dir, clock=clock)), clock)
+    repo = state_branch(tmp_path, store_dir)
+
+    def reader(cache: Path) -> GitFetchStore:
+        return GitFetchStore(repo.as_uri(), "central-queue-state", cache_dir=cache)
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    plain = tmp_path / "plain"
+    git(tmp_path, "init", "--quiet", str(plain))
+    (plain / GIT_CACHE_MARKER).write_text("x")  # a marker on a work tree
+    bare = tmp_path / "bare"
+    git(tmp_path, "init", "--quiet", "--bare", str(bare))  # bare, no marker
+    for cache in (empty, plain, bare, repo):
+        with pytest.raises(QueueError, match="is not a cache of this command"):
+            reader(cache).snapshot()
+    assert list(empty.iterdir()) == []
+    assert git(repo, "for-each-ref", "refs/axiom-queue") == ""
+    # A cache that the reader made is reused.
+    made = tmp_path / "made"
+    first = reader(made).snapshot().revision
+    assert (made / GIT_CACHE_MARKER).is_file()
+    assert reader(made).snapshot().revision == first

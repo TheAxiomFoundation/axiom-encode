@@ -25,6 +25,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -593,9 +594,24 @@ class _GitSnapshot:
         return _load(self._store._blob_text(self._blobs[path]), path)
 
 
-# Transports a fetch may use. ``ext::`` and the other helpers that run a
-# command are never allowed.
+# Transports a fetch may use. Every other one is off (``protocol.allow=never``),
+# and ``ext`` and ``fd``, which run a command or use a file descriptor, are
+# named off as well.
 _GIT_PROTOCOLS = ("https", "ssh", "file", "git")
+_GIT_NEVER = ("ext", "fd")
+# A remote is a URL of an allowed transport, or the scp-like form of ssh
+# (``user@host:path``).
+_GIT_URL_RE = re.compile(r"(https|ssh|git|file)://[^\s]+")
+_GIT_SCP_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/~-][^\s]*")
+_GIT_KEEP_ENV = (
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+)
+# The file that marks a cache as a bare repository made by this reader.
+GIT_CACHE_MARKER = "axiom-queue-export-cache"
 
 
 class GitFetchStore:
@@ -608,6 +624,11 @@ class GitFetchStore:
     none). The revision is the commit; the time is the clock of this
     machine, which only the state of a live lease depends on. ``commit`` is
     refused.
+
+    ``cache_dir`` is created when it does not exist, as a bare repository
+    with the file :data:`GIT_CACHE_MARKER`. A folder that exists and is not
+    such a repository is refused, so the reader never fetches into another
+    repository or folder.
     """
 
     def __init__(
@@ -620,28 +641,60 @@ class GitFetchStore:
         clock: Callable[[], datetime] = utc_now,
         timeout: int = 300,
     ):
-        if not remote or remote.startswith("-") or "::" in remote:
-            raise QueueError("invalid git remote")
-        if not branch or branch.startswith("-") or ".." in branch:
+        if (
+            not isinstance(remote, str)
+            or remote.startswith("-")
+            or "::" in remote
+            or not (_GIT_URL_RE.fullmatch(remote) or _GIT_SCP_RE.fullmatch(remote))
+        ):
+            raise QueueError(
+                "invalid git remote: give an https, ssh, git or file URL, or "
+                "user@host:path"
+            )
+        self._root = Path(cache_dir)
+        self._timeout = timeout
+        if (
+            not isinstance(branch, str)
+            or not branch
+            or branch.startswith("-")
+            or self._check_branch(branch) != branch
+        ):
             raise QueueError("invalid branch")
         self._remote = remote
         self._branch = branch
         self._ref = f"refs/axiom-queue/{branch}"
         self._prefix = prefix.strip("/")
-        self._root = Path(cache_dir)
         self._clock = clock
-        self._timeout = timeout
 
-    def _git(self, *argv: str) -> str:
-        return self._run(*argv).decode("utf-8", "replace")
+    def _check_branch(self, branch: str) -> str | None:
+        """``git check-ref-format --branch``: the branch name, or ``None``."""
 
-    def _run(self, *argv: str) -> bytes:
-        allow = [f"protocol.{name}.allow=always" for name in _GIT_PROTOCOLS]
+        try:
+            return self._git("check-ref-format", "--branch", branch, here=False).strip()
+        except QueueError:
+            return None
+
+    def _git(self, *argv: str, here: bool = True) -> str:
+        return self._run(*argv, here=here).decode("utf-8", "replace")
+
+    def _run(self, *argv: str, here: bool = True) -> bytes:
         command = ["git", "-c", "protocol.allow=never"]
-        for item in allow:
-            command += ["-c", item]
-        command += ["-C", str(self._root), *argv]
-        environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        for name in _GIT_PROTOCOLS:
+            command += ["-c", f"protocol.{name}.allow=always"]
+        for name in _GIT_NEVER:
+            command += ["-c", f"protocol.{name}.allow=never"]
+        if here:
+            command += ["-C", str(self._root)]
+        command += list(argv)
+        # No GIT_* variable of the caller reaches git (GIT_DIR or a config
+        # variable could point the fetch at another repository or turn a
+        # transport back on), except those of ssh and TLS.
+        environment = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("GIT_") or k in _GIT_KEEP_ENV
+        }
+        environment["GIT_TERMINAL_PROMPT"] = "0"
         try:
             result = subprocess.run(  # noqa: S603 - fixed argv, no shell
                 command,
@@ -649,6 +702,7 @@ class GitFetchStore:
                 check=False,
                 timeout=self._timeout,
                 env=environment,
+                cwd=None if here else tempfile.gettempdir(),
             )
         except FileNotFoundError as error:
             raise QueueError("the git fetch reader needs git") from error
@@ -668,10 +722,31 @@ class GitFetchStore:
         except UnicodeDecodeError:
             raise QueueError(f"queue blob {sha} is not UTF-8 text") from None
 
-    def snapshot(self) -> Snapshot:
-        self._root.mkdir(parents=True, exist_ok=True)
-        if not (self._root / "HEAD").is_file():
+    def _open_cache(self) -> None:
+        """Create the cache, or check that it is a cache of this reader."""
+
+        if not self._root.exists():
+            self._root.mkdir(parents=True)
             self._git("init", "--bare", "--quiet")
+            (self._root / GIT_CACHE_MARKER).write_text(
+                "A bare repository of axiom-encode queue attempts export.\n"
+            )
+            return
+        marked = (self._root / GIT_CACHE_MARKER).is_file()
+        bare = marked and (
+            self._git("rev-parse", "--is-bare-repository").strip() == "true"
+            and Path(self._git("rev-parse", "--absolute-git-dir").strip()).resolve()
+            == self._root.resolve()
+        )
+        if not bare:
+            raise QueueError(
+                f"git cache {self._root} exists and is not a cache of this "
+                f"command (a bare repository with {GIT_CACHE_MARKER}); give a "
+                "new folder"
+            )
+
+    def snapshot(self) -> Snapshot:
+        self._open_cache()
         self._git(
             "fetch", "--quiet", "--no-tags", "--depth=1", "--end-of-options",
             self._remote, f"+refs/heads/{self._branch}:{self._ref}",
