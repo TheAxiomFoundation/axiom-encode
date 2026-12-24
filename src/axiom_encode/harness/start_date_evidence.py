@@ -177,18 +177,18 @@ US_CODE_SOURCE_HOST = "uscode.house.gov"
 US_CODE_CAPTURE_DATE_FIELDS = ("created_date",)
 _ANY_ISO_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 # Top-level notes that the corpus ingest writes about how it found or fetched
-# the document ("program-bundle-gaps-2026-10-06 wave 6 ..."). A real ISO date
-# in them is the date of that work. Every other date form still bars the
-# snapshot, because it can come from the document's title ("FY 2027 SNAP
-# allotments"), and so does the whole note when it has a word that can date
-# the document (:data:`_DATES_THE_DOCUMENT`, a list that only narrows).
+# the document ("program-bundle-gaps-2026-10-06 wave 6 ..."). An ISO date is the
+# date of that work only directly after one of the leads that the ingest writes
+# (:data:`_CAPTURE_DATE`). Any other date or year in the note bars the snapshot:
+# it can come from the document ("FY 2027 SNAP allotments").
 CAPTURE_NOTE_FIELDS = ("discovered_via", "access_note")
-_DATES_THE_DOCUMENT = re.compile(
-    r"effective|\beff\b|in[\s_-]+force|in[\s_-]+effect|operative|commenc|enact|"
-    r"amend|revis|\brev\b|issued|\bissue[\s_-]+date|published|publication[\s_-]+date|"
-    r"adopted|dated|edition|supersed|expir|valid|appli(?:es|cable)|transmittal",
-    re.IGNORECASE,
+_CAPTURE_DATE = re.compile(
+    r"(?:\bbundle[ -]gaps[ -]|\bgap list |\bneeds-closure-|\bconfirmed by agent "
+    r"|\bread |\bstaleness triage |\bmanual-review |\bdocs/ingest-runs/"
+    r"|\bagent-queue batch \d{1,3} \()"
+    r"(?P<date>\d{4}-\d{2}-\d{2})(?!\d)"
 )
+_ANY_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 # The section number of a statute or regulation row, when a metadata field
 # repeats the end of the row's own citation path ("12-6-1110" on
 # ``us-sc/statute/12-6-1110``): numbers joined by hyphens, with at most three
@@ -265,16 +265,35 @@ def _states_another_date(value: object, source_as_of: date | None) -> bool:
 def _is_capture_note(value: object) -> bool:
     """Whether a capture note states only the dates of the capture work.
 
-    Each real ISO date is one. The rest of the note must print no date in any
-    form and have no word that can date the document.
+    Each real ISO date directly after a lead of :data:`_CAPTURE_DATE` is one.
+    The rest of the note must print no date and no year in any form.
     """
 
-    if not isinstance(value, str) or _DATES_THE_DOCUMENT.search(value):
+    if not isinstance(value, str):
         return False
-    rest = _ANY_ISO_DATE.sub(
-        lambda found: found[0] if _strict_iso_date(found[0]) is None else " ", value
+    rest = _CAPTURE_DATE.sub(
+        lambda found: found[0] if _strict_iso_date(found["date"]) is None else " ",
+        value,
     )
-    return not _states_another_date(rest, None)
+    return not (
+        _ANY_YEAR.search(rest)
+        or _ANY_ISO_DATE.search(rest)
+        or _note_prints_any_date(rest)
+    )
+
+
+def _names_a_year(values: Iterable[object], source_as_of: date | None) -> bool:
+    """Whether a text that names the document prints a year.
+
+    ``source_as_of`` itself is taken out first: a path often holds it.
+    """
+
+    snapshot = "" if source_as_of is None else source_as_of.isoformat()
+    return any(
+        isinstance(value, str)
+        and _ANY_YEAR.search(value.replace(snapshot, " ") if snapshot else value)
+        for value in values
+    )
 
 
 def _is_own_section_number(value: object, citation_path: str | None) -> bool:
@@ -322,6 +341,7 @@ def metadata_start_dates(
     source_as_of: date | None = None,
     source_url: str | None = None,
     citation_path: str | None = None,
+    row_heading: str | None = None,
 ) -> MetadataStartDates:
     """Read the stated dates of a corpus row's metadata (see the field lists).
 
@@ -335,7 +355,10 @@ def metadata_start_dates(
     top-level :data:`US_CODE_CAPTURE_DATE_FIELDS` with a strict ISO date are
     skipped too. So are a top-level capture note
     (:data:`CAPTURE_NOTE_FIELDS`) that states only when the corpus found or
-    fetched the document (:func:`_is_capture_note`), and a field that repeats
+    fetched the document (:func:`_is_capture_note`), unless the heading, the
+    ``title``, the ``source_url`` or the ``citation_path`` of the row prints a
+    year ("2024 Premium Chart": no other reader sees a bare year there), and a
+    field that repeats
     the section number at the end of the row's ``citation_path``
     (:func:`_is_own_section_number`).
     """
@@ -370,11 +393,14 @@ def metadata_start_dates(
         )
     if source_as_of is None:
         source_as_of = _strict_iso_date(metadata.get("source_as_of"))
+    named_year = _names_a_year(
+        (row_heading, metadata.get("title"), source_url, citation_path), source_as_of
+    )
     for name in sorted(str(key) for key in metadata):
         if name in listed or name in capture:
             continue
         value = metadata.get(name)
-        if name in CAPTURE_NOTE_FIELDS and _is_capture_note(value):
+        if name in CAPTURE_NOTE_FIELDS and not named_year and _is_capture_note(value):
             continue
         if _is_own_section_number(value, citation_path):
             continue
@@ -2525,6 +2551,7 @@ def _merged_metadata_start_dates(
             source_as_of=source_as_of,
             source_url=record.source_url,
             citation_path=record.row.citation_path,
+            row_heading=record.heading,
         )
         dates.extend(item for item in read.dates if item not in dates)
         for name in read.unreadable_fields:

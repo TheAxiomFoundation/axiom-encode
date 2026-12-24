@@ -2906,12 +2906,20 @@ def test_a_section_number_in_a_metadata_note_dates_the_text():
     [
         "program-bundle-gaps-2026-10-06 wave 6 health; bundle address fetched from "
         "the official publisher",
+        "wave6 program-bundle gaps 2026-10-06 (group federal)",
         "gap list 2026-10-06 (wave 6, group benefits, row 201)",
+        "manual-review:queue; needs-closure-2026-09-11 X-1",
         "manual-review:agent-queue batch 3; index confirmed by agent 2026-09-10",
+        "manual-review:medicaid-agent-queue batch 8 (2026-09-15 wave-5 closure)",
+        "manual-review 2026-09-24",
+        "forms list (read 2026-09-14)",
+        "source-staleness triage 2026-12-09",
         "browser client; see docs/ingest-runs/2026-09-14-tax-statutes.md",
     ],
 )
 def test_a_capture_note_keeps_the_snapshot(tmp_path, field, note):
+    # Without the rule the note alone bars.
+    assert sde._states_another_date(note, SNAPSHOT)
     rows = [_row(MANUAL, metadata={field: note})]
     _release, _att, body, ev = _candidate(tmp_path, rows, MANUAL)
     assert ev.stated_metadata == MetadataStartDates()
@@ -2921,18 +2929,24 @@ def test_a_capture_note_keeps_the_snapshot(tmp_path, field, note):
 @pytest.mark.parametrize(
     "metadata",
     [
-        # The note can hold a date of the document: another date form ...
+        # Another date or year in the note.
         {"discovered_via": "manual-review 2026-09-24; FY 2027 allotments"},
         {"discovered_via": "gap list 2026-10-06; rates of October 2025"},
         {"discovered_via": "gap list 2026-10-06; memo of 10/1/2025"},
+        {"discovered_via": "gap list 2026-10-06; 2025 allotment table"},
+        {"discovered_via": "gap list 2026-10-06; TY2026 table"},
+        {"discovered_via": "gap list 2026-10-06; the 2025-26 school year"},
         {"access_note": "see docs/ingest-runs/2026-09-14-standards-fy2026.md"},
         {"discovered_via": "gap list 2026-13-45"},
-        # ... or a word that dates it.
+        {"discovered_via": "a letter dated November 13, 2026"},
+        # An ISO date without a lead of the ingest.
+        {"discovered_via": "2025-10-01"},
         {"discovered_via": "gap list 2026-10-06; standards effective 2025-10-01"},
-        {"discovered_via": "2025-10-01 is the effective date of the table"},
+        {"discovered_via": "gap list 2026-10-06; current through 2025-10-01"},
+        {"discovered_via": "gap list 2026-10-06; the table as of 2025-10-01"},
+        {"discovered_via": "publisher file snap-standards-2025-10-01.pdf"},
         {"access_note": "publisher index; revised 2025-10-01"},
-        {"access_note": "in force 2025-10-01; fetched with a browser client"},
-        # Only a top-level note under these two names is a capture note.
+        # Only a top-level string under these two names is a capture note.
         {"source": {"discovered_via": "gap list 2026-10-06"}},
         {"discovered_via": ["gap list 2026-10-06"]},
         {"found_via": "gap list 2026-10-06"},
@@ -2942,6 +2956,8 @@ def test_a_capture_note_keeps_the_snapshot(tmp_path, field, note):
         {"title": "Chapter 101 (October 2017 file)"},
         # A capture note does not hide the date of another field.
         {"discovered_via": "gap list 2026-10-06", "note": "Revised 2025-09-01"},
+        # The title prints a year that no other reader sees.
+        {"discovered_via": "gap list 2026-10-06", "title": "Comparison chart (2025)"},
     ],
 )
 def test_a_note_that_can_date_the_document_still_bars(tmp_path, metadata):
@@ -2951,6 +2967,36 @@ def test_a_note_that_can_date_the_document_still_bars(tmp_path, metadata):
     assert found(module("2026-08-01"), ev, text=body) == [
         (SNAPSHOT_CHECK, "2026-08-01")
     ]
+
+
+@pytest.mark.parametrize(
+    ("path", "heading", "url"),
+    [
+        (MANUAL, "2024 Premium Chart", None),
+        (MANUAL, None, "https://example.test/uploads/2024/chart.pdf"),
+        ("us-ia/guidance/hhs/income-guidelines/2026/page-2", None, None),
+    ],
+)
+def test_a_capture_note_bars_beside_a_year_that_names_the_document(
+    tmp_path, path, heading, url
+):
+    row = _row(
+        path, heading=heading, metadata={"discovered_via": "gap list 2026-10-06"}
+    )
+    if url is not None:
+        row["source_url"] = url
+    _release, _att, _body, ev = _candidate(tmp_path, [row], path)
+    assert ev.stated_metadata.unreadable_fields == ("discovered_via",)
+
+
+def test_the_snapshot_date_in_a_path_is_no_year_of_the_document():
+    note = {"discovered_via": "gap list 2026-10-06"}
+    for url, fields in (
+        (f"https://example.test/{SNAPSHOT.isoformat()}/chart.pdf", ()),
+        ("https://example.test/2026-07-16/chart.pdf", ("discovered_via",)),
+    ):
+        read = metadata_start_dates(note, source_as_of=SNAPSHOT, source_url=url)
+        assert read.unreadable_fields == fields
 
 
 @pytest.mark.parametrize(
