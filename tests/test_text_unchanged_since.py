@@ -357,6 +357,160 @@ def test_text_above_that_is_not_proven_decides(tmp_path):
     assert ev.unchanged_since_start(body) is None
 
 
+NOTE_1 = "[1] For guidance, see the DOJ Interim Guidance published November 17, 1997 (62 FR 61344)."
+NOTE_2 = (
+    "[2] For guidance, see Exhibit B to Attachment 5 of the DOJ Interim Guidance "
+    "published at 62 FR 61344 on November 17, 1997."
+)
+
+
+def _with_notes(
+    tmp_path,
+    *notes,
+    unit_text=SILENT,
+    other="A citizen [1] or a spouse [2].",
+    lead_in="",
+    behind="",
+    heading=None,
+):
+    """The unit (d) in a section that ends with ``notes`` behind its paragraphs."""
+
+    blocks = (lead_in, f"(c) {other}", f"(d) {unit_text}", *notes, behind)
+    rows = [
+        _row(SECTION, body="\n\n".join(filter(None, blocks))),
+        _row(SECTION + "/c", body=f"(c) {other}"),
+        _row(UNIT, body=f"(d) {unit_text}", heading=heading, metadata={FIELD: proof()}),
+    ]
+    _release, _attestation, text, ev = _candidate(tmp_path, rows, UNIT)
+    return ev.unchanged_since_start(text)
+
+
+def test_guidance_footnotes_of_other_paragraphs_do_not_decide(tmp_path):
+    assert _with_notes(tmp_path / "a", NOTE_1, NOTE_2) == date(2017, 1, 1)
+    # Paragraph markers, longer numbers and decimals cite no footnote.
+    text = SILENT + " See paragraph (c)(1), 12 or 3.1 times 100."
+    for name, given in {
+        "b": dict(unit_text=text),
+        "c": dict(lead_in="The following rules apply."),
+    }.items():
+        assert _with_notes(tmp_path / name, NOTE_1, NOTE_2, **given) == date(2017, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "mark",
+    ["[1]", "1", "2", "[ 1 ]", "[1,2]", "[1-2]", "[fn1]", "1/", "\u00b9", "\uff11"]
+    + ["<sup>1</sup>", "eligible.1", "(1 )", "(see footnote one)", "Footnote a"],
+)
+def test_a_unit_that_can_cite_a_footnote_is_not_free_of_it(tmp_path, mark):
+    # eCFR prints the same reference as "[1]" and, one paragraph on, as "1".
+    cited = f"{SILENT} {mark}"
+    assert _with_notes(tmp_path, NOTE_1, NOTE_2, unit_text=cited) is None
+
+
+def test_a_footnote_number_in_the_heading_of_the_unit_decides(tmp_path):
+    assert _with_notes(tmp_path, NOTE_1, NOTE_2, heading="Deductions [1]") is None
+
+
+def test_a_slice_under_footnotes_is_refused_and_not_an_error(tmp_path):
+    body = "\n\n".join(("(c) As cited [1].", f"(d) (1) {SILENT}", NOTE_1))
+    rows = [
+        _row(SECTION, body=body),
+        _row(SECTION + "/c", body="(c) As cited [1]."),
+        _row(UNIT, body=f"(d) (1) {SILENT}", metadata={FIELD: proof()}),
+    ]
+    release = _candidate(tmp_path, rows, UNIT)[0]
+    assert sde._text_above_is_dateless(UNIT + "/1", release) is False
+
+
+def test_guidance_footnotes_are_the_last_text_of_the_section_only():
+    count = sde._guidance_footnote_count
+    notes = f"{NOTE_1}\n\n{NOTE_2}"
+    text = "(c) A citizen [1] or a spouse [2]."
+    assert count(notes, f"{text}\n\n{notes}\n") == 2
+    assert count(notes, f"{text}\n\n{notes}\n\n(d) More.") == 0
+    # The same words twice: the piece can stand in the middle.
+    assert count(notes, f"{text}\n\n{notes}\n\n(d) More.\n\n{notes}") == 0
+
+
+def test_footnotes_below_the_section_row_are_text(tmp_path):
+    path = UNIT + "/1"
+    plain = f"(d) The following apply:\n\n(1) {SILENT}\n\n(2) As cited [1].\n\n{NOTE_1}"
+    assert sde._guidance_footnote_count(NOTE_1, plain) == 1
+    rows = [
+        _row(SECTION, body=plain),
+        _row(UNIT, body=plain),
+        _row(path, body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        _row(UNIT + "/2", body="(2) As cited [1]."),
+    ]
+    _release, _attestation, text, ev = _candidate(tmp_path, rows, path)
+    assert ev.unchanged_since_start(text) is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    {
+        "the unit prints the number": dict(unit_text=SILENT + " [1]"),
+        "a dated last paragraph": dict(
+            behind="This section applies from October 1, 2026."
+        ),
+        "a dated last sentence": dict(
+            notes=(NOTE_1, NOTE_2 + " This section applies from October 1, 2026.")
+        ),
+        "a start in a footnote": dict(
+            notes=(NOTE_1, "[2] Paragraph (d) takes effect on October 1, 2026.")
+        ),
+        "a start without a date in the title": dict(
+            notes=(
+                "[1] For guidance, see paragraph (d) which takes effect on the day "
+                "it is published November 17, 1997 (62 FR 61344).",
+                NOTE_2,
+            )
+        ),
+        "a start in the title": dict(
+            notes=(
+                NOTE_1,
+                NOTE_2.replace("Exhibit B", "the rule effective October 2026"),
+            )
+        ),
+        "a second date": dict(
+            notes=(NOTE_1, NOTE_2.replace("1997.", "1997, effective May 1, 2026."))
+        ),
+        "a date without its citation": dict(
+            notes=("[1] For guidance, see the memo published May 1, 2026.", NOTE_2)
+        ),
+        "a gap in the numbers": dict(notes=(NOTE_1, NOTE_2.replace("[2]", "[3]"))),
+        "a number twice": dict(notes=(NOTE_1, NOTE_1)),
+        "not from one": dict(notes=(NOTE_2,)),
+        "a number that no paragraph prints": dict(other="A citizen [1] only."),
+        "a dated block between": dict(
+            notes=(NOTE_1, "In force from October 1, 2026.", NOTE_2)
+        ),
+    }.items(),
+    ids=lambda case: case[0],
+)
+def test_other_text_at_the_end_of_a_section_decides(tmp_path, case):
+    given = dict(case[1])
+    notes = given.pop("notes", (NOTE_1, NOTE_2))
+    assert _with_notes(tmp_path, *notes, **given) is None
+
+
+def test_a_footnote_number_in_the_text_above_the_unit_decides(tmp_path):
+    def start(name, lead_in):
+        path = UNIT + "/1"
+        paragraph = f"(d) {lead_in}\n\n(1) {SILENT}"
+        rows = [
+            _row(SECTION, body="\n\n".join(("(c) As cited [1].", paragraph, NOTE_1))),
+            _row(SECTION + "/c", body="(c) As cited [1]."),
+            _row(UNIT, body=paragraph),
+            _row(path, body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        ]
+        _release, _attestation, text, ev = _candidate(tmp_path / name, rows, path)
+        return ev.unchanged_since_start(text)
+
+    assert start("plain", "The following apply:") == date(2017, 1, 1)
+    assert start("cited", "The following [1] apply:") is None
+
+
 def _deep(tmp_path, *others):
     """The unit (d)(3) with the rows ``others`` above it."""
 
