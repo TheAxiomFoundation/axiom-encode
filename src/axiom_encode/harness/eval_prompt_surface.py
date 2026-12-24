@@ -209,6 +209,7 @@ def render_start_basis_guidance(
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
     refused_dates_note: str | None = None,
+    unchanged_since: date | None = None,
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -223,6 +224,9 @@ def render_start_basis_guidance(
     snapshot is a basis, or ``None``. ``refused_dates_note`` names the
     revision dates that are no basis
     (``start_date_evidence.refused_revision_dates_text``), if any.
+    ``unchanged_since`` is the date since which the corpus proves the text
+    unchanged, when it is a basis of this unit
+    (``StartDateEvidence.unchanged_since_start``); it takes the snapshot's place.
     """
 
     bases = [
@@ -263,10 +267,25 @@ def render_start_basis_guidance(
             "`source_as_of` itself, only because the unit text, its heading and "
             "its metadata state no date"
         )
+    if unchanged_since is not None:
+        bases.append(
+            f"`unchanged_since`: exactly `{unchanged_since.isoformat()}`, the first "
+            "day since which the corpus proves that the publisher printed this "
+            "text without a change. No earlier and no later day has this basis"
+        )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)
     )
-    if snapshot_barriers:
+    last_basis = "snapshot floor"
+    if unchanged_since is not None:
+        last_basis = "`unchanged_since` date"
+        snapshot_note = (
+            "\n  The snapshot (`source_as_of` or the evidence floor) is not a "
+            "basis for this unit: the `unchanged_since` date takes its place. That "
+            "date says since when the text stood at least, not when it took "
+            "effect: do not call it an effective date or a commencement date."
+        )
+    elif snapshot_barriers:
         snapshot_note = (
             "\n  The snapshot (`source_as_of` or the evidence floor) is not a "
             "basis for this unit, because " + "; ".join(snapshot_barriers) + "."
@@ -288,7 +307,7 @@ def render_start_basis_guidance(
             "start-date evidence."
         )
     return f"""
-- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the snapshot floor when nothing else states a date. The bases for this unit are:
+- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the {last_basis} when nothing else states a date. The bases for this unit are:
 {numbered}{snapshot_note}
   {preference}
 - Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.

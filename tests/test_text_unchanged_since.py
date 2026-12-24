@@ -680,22 +680,55 @@ def test_the_field_takes_no_start_without_giving_one(
     )
 
 
-def test_the_prompt_does_not_offer_the_proved_date(tmp_path):
-    """What the model reads does not change until a measured run says so."""
+def _start_rule(tmp_path, field, *, lead_in="The following rules apply:"):
+    """The prompt without the row metadata, which is shown as it is stored."""
 
     from tests.test_evals import _write_test_corpus_release
 
-    rows = [above(SILENT), _row(UNIT, metadata={FIELD: proof("2019-04-16")})]
+    rows = [
+        _row(SECTION, body=f"{lead_in}\n(d) {SILENT}"),
+        _row(
+            UNIT, body=f"(d) {SILENT}", metadata={} if field is None else {FIELD: field}
+        ),
+    ]
+    tmp_path.mkdir(exist_ok=True)
     release = _write_test_corpus_release(tmp_path, rows)
     resolved, workspace, prompt = _sliced_workspace(tmp_path, release, UNIT)
-    evidence = workspace.start_date_evidence
-    assert evidence == _validator_evidence(release, resolved)
-    assert evidence.unchanged_since_start(resolved.body) == date(2019, 4, 16)
-    # The row metadata is shown as it is stored; the start rule names no date.
-    before, metadata = prompt.split("=== BEGIN Provision metadata", 1)
-    _metadata, after = metadata.split("=== END Provision metadata", 1)
-    assert "unchanged_since" not in before + after
-    assert "2019-04-16" not in before + after
+    assert workspace.start_date_evidence == _validator_evidence(release, resolved)
+    marker = "=== BEGIN Provision metadata"
+    if marker not in prompt:
+        return prompt, resolved.body
+    before, metadata = prompt.split(marker, 1)
+    return before + metadata.split("=== END Provision metadata", 1)[1], resolved.body
+
+
+def test_the_prompt_offers_the_proved_date_in_the_place_of_the_snapshot(tmp_path):
+    prompt, _body = _start_rule(tmp_path / "a", proof("2019-04-16"))
+    assert "`unchanged_since`: exactly `2019-04-16`" in prompt
+    assert "Without a printed or heading date, use `2019-04-16`." in prompt
+    assert "or the `unchanged_since` date when nothing else states a date" in prompt
+    assert "`snapshot`: the evidence floor" not in prompt
+    assert "states a date;" not in prompt
+    assert (
+        "stop with an explicit unresolved-context blocker that names the missing"
+        not in prompt
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "lead_in"),
+    [
+        (None, "The following rules apply:"),
+        (proof("2019-04-16"), "Beginning October 1, 2025, these apply:"),
+        (proof("2019-04-16", note="x"), "The following rules apply:"),
+        ("2019-04-16", "The following rules apply:"),
+    ],
+    ids=["no-field", "dated-above", "other-form", "bare-date"],
+)
+def test_the_prompt_names_no_proved_date_that_is_no_basis(tmp_path, field, lead_in):
+    prompt, _body = _start_rule(tmp_path / "a", field, lead_in=lead_in)
+    assert "unchanged_since" not in prompt
+    assert "2019-04-16" not in prompt
 
 
 def test_the_check_texts_that_reach_the_model_do_not_name_the_new_basis():
