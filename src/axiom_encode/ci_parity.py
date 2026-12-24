@@ -2570,7 +2570,7 @@ def _classifier_gate(
 
     Deliberately stricter than the two pins that use this gate. Their own step
     looks for ``<repo>/<path>``, but the report names files relative to the
-    checkout, so nothing matches and the step always passes. This applies the
+    checkout, so it can miss changed files. This applies the
     corrected rule of TheAxiomFoundation/.github#115.
     """
 
@@ -2595,7 +2595,7 @@ def _classifier_gate(
     if not isinstance(report_root, str) or not report_root:
         return 1, "Changed oracle coverage report states no root.\n"
     try:
-        prefix = repo.resolve().relative_to(Path(report_root).resolve())
+        prefix = repo.resolve().relative_to((repo / report_root).resolve())
     except ValueError:
         return 1, (
             f"Changed oracle coverage report root {report_root} does not "
@@ -2606,36 +2606,44 @@ def _classifier_gate(
         for path in selection.rulespec_files
     }
     failures = []
-    items = [item for item in payload.get("items", []) if item.get("file") in changed]
-    reported = {item["file"] for item in items}
+    items_by_file = {file: [] for file in changed}
+    for item in payload.get("items", []):
+        file = item.get("file")
+        if isinstance(file, str) and file:
+            key = PurePosixPath(file).as_posix()
+            if key in items_by_file:
+                items_by_file[key].append(item)
     for file, path in changed.items():
-        if file in reported:
-            continue
         module = path.relative_to(repo).as_posix()
         try:
             outputs = _executable_output_count(path)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             failures.append(f"{module}: cannot read changed RuleSpec file: {exc}")
             continue
-        if outputs:
+        if outputs and not items_by_file[file]:
             failures.append(
                 f"{module}: defines {outputs} executable output(s) but matched no "
                 f"oracle coverage item (report root {report_root})"
             )
-    for item in items:
-        if item.get("status") == "unmapped":
-            failures.append(f"{item.get('legal_id')}: unmapped")
-        elif item.get("status") == "comparable" and not item.get("tested"):
-            failures.append(
-                f"{item.get('legal_id')}: comparable but not covered by companion tests"
-            )
+        for item in items_by_file[file]:
+            if item.get("status") == "unmapped":
+                failures.append(f"{item.get('legal_id')}: unmapped")
+            elif item.get("status") == "comparable" and not item.get("tested"):
+                message = f"{item.get('legal_id')}: comparable but not covered by companion tests"
+                if path.suffix == ".yml" and path.with_suffix(".test.yml").is_file():
+                    message += (
+                        f" ({module}: the coverage reader looks for .test.yaml only"
+                        ". Please rename both files to .yaml)"
+                    )
+                failures.append(message)
+    count = sum(map(len, items_by_file.values()))
     if failures:
         return 1, "Changed PolicyEngine oracle coverage is incomplete.\n" + "\n".join(
             f"- {failure}" for failure in failures
         )
     return (
         0,
-        f"Changed PolicyEngine oracle coverage passed for {len(items)} output(s).\n",
+        f"Changed PolicyEngine oracle coverage passed for {count} output(s).\n",
     )
 
 
