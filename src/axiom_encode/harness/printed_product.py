@@ -171,14 +171,12 @@ def row_count_advice(
     return (
         f" The rules for this clause count related rows ({', '.join(counts)})."
         " Only an engine at a named commit can show such a number, in a file without "
-        "imports. The number is a rule of its own, exactly `count_where(<relation>, "
-        "<rule>)`. The rule for the amount is in every version exactly the printed "
-        "product: each factor once, joined by `*` and `/`, the numbers with the "
-        "printed digits, and no brackets, conditions or `rounding`. The names of the "
-        "rule and of its factors have the printed words, and no other factor reads "
-        "related rows. Each version of the rule, and of every rule that it reads, has "
-        "a case of its own that asserts the amount. A case of the same period has a "
-        "row that isn't counted. A clause that says more than one product stays refused."
+        "imports. It is a rule of its own, exactly `count_where(<relation>, <rule>)`. "
+        "The rule for the amount is in every version exactly the printed product: each "
+        "factor once, joined by `*` and `/`, with the printed words in the names and "
+        "the printed digits, and nothing else. Each version of it, and of every rule "
+        "that it reads, needs a case that asserts the amount, and a case of the same "
+        "period needs a row that isn't counted. Other clauses stay refused."
     )
 
 

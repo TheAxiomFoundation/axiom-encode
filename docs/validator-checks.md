@@ -1279,19 +1279,11 @@ record of the same case. All of this must hold:
   rule. Each rule that the amount reads has its formulas in `versions`, without `values`.
 - With the recorded number, the formula gives the amount that the engine gave.
 
-The rest is as in any other file. No other check reads the number.
-
-What stays refused, even if it is right:
-
-- `len(<relation>)`. It counts all rows, and a file that drops the law's test for a
-  row would look the same.
-- A count inside a longer formula, and a product of two counts.
-- A clause with signs in words ("multiplied by"), brackets in the product, a
-  condition, a limit, a rounding, a second amount or an explanation ("where A is
-  ..."), or with a comma, a unit, a percent sign or a currency sign at a number.
-- A result or factor whose words can start an operation, such as "from", "by" or
-  "less", as in "income from employment". A result that is only called "the amount".
-- A file in which a test case has `tables`, or that uses YAML anchors.
+No other check reads the number. A right file can stay refused, for example with
+`len(<relation>)` (it counts all rows, as a file would that drops the law's test for a
+row), a product of two counts, signs in words ("multiplied by"), brackets, a limit, a
+comma, percent or currency sign at a number, words such as "from" or "less" in a
+factor, `tables` in a test case, or YAML anchors.
 
 What the check can't judge: whether the row rule is the test that the law gives,
 whether the rule is the amount that the clause names, and whether a factor with a

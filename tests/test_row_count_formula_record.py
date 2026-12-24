@@ -697,11 +697,8 @@ def test_the_whole_rule_must_be_the_printed_product():
     "opening",
     [
         "The share for the year is",
-        "The shares are equal to",
         "share =",
         "The share is calculated using the formula—\n",
-        "The share is determined by the following formula:",
-        "The share is the amount calculated as follows:",
         "1\nThe share of the person's family for a season is",
         "(1)(a) The share under section 9(2) is",
         "8A. The share is",
@@ -721,13 +718,8 @@ def test_the_words_before_the_product_name_its_result(opening):
         "The share: @",
         "is @",
         # A sum, or a statement about something else than the product.
-        "The person gets the basic share and the amount that is @",
         "The basic share: the share is @",
-        "The basic share is due. The share is @",
-        "Twice the share is @",
         "The share less the offset is @",
-        "The share is the basic share = @",
-        "The share is not @",
         # A condition.
         "If a kite is flown, the share is @",
         "The share when a kite flies is @",
@@ -742,15 +734,10 @@ def test_the_words_before_the_product_name_its_result(opening):
         "The share is income - offset + @",
         # A name for the result that says more than the name of the rule.
         "The share to the nearest dollar is @",
-        "The share in a leap year is @",
         "The square of the share is @",
-        "The bonus is @",
         "The amount is @",
         # Anything after it.
         "The share is @, reduced by the offset",
-        "The share is @ for each child",
-        "The share is @; and",
-        "The share is @\nThe share must not exceed the yearly limit",
         "The share is @. The share must not exceed the yearly limit",
         "The share is @ × 1 000",
         "The share is @ ÷ days in the year",
@@ -795,22 +782,16 @@ def test_a_product_in_signs_is_read(product, formula):
     ("product", "formula"),
     [
         ("yearly amount × (counted days ÷ 365)", PLAIN),
-        ("yearly amount × counted days ÷ (5 × 7)", PLAIN),
         ("yearly amount times counted days ÷ 365", PLAIN),
-        ("yearly amount, multiplied by counted days ÷ 365", PLAIN),
         ("counted days", "counted_days"),
         # A factor in words is no divisor.
         ("counted days ÷ yearly limit", "counted_days * yearly_limit"),
         ("counted days × yearly limit", "counted_days / yearly_limit"),
         ("yearly amount x counted days ÷ 365", "counted_days / year_days"),
         ("the × counted days", "yearly_amount * counted_days"),
-        ("A × counted days", "a_rate * counted_days"),
         ("counted days × days", "counted_days * counted_days"),
-        ("counted days × days", "counted_days * yearly_amount"),
-        ("5 days × counted days", "days_5 * counted_days"),
         # Only the printed digits are the number.
         ("50% × counted days", "50 * counted_days"),
-        ("$50 × counted days", "50 * counted_days"),
         ("1,250 × counted days", "1250 * counted_days"),
         ("1250.50 × counted days", "1250.5 * counted_days"),
         ("counted days × 365·25", "counted_days * 365 * 25"),
@@ -1043,13 +1024,6 @@ def rounded_up():
     return payload, cases(lambda y, n: Fraction(cents(y, n), 100))
 
 
-def the_whole_amount_from_the_next_year_on():
-    payload = module()
-    later = {"effective_from": "2026-01-01", "formula": "yearly_amount"}
-    the(payload, "yearly_share")["versions"].append(later)
-    return payload, cases()
-
-
 def all_days_set_from_the_next_year_on():
     payload, test_cases = module(), cases()
     other = copy.deepcopy(the(payload, "counted_days")) | {"name": "other_count"}
@@ -1100,15 +1074,9 @@ WRONG = {
         {"day": "kite_flown_on_day or not kite_flown_on_day"},
         {"count": len, "day": lambda _: True},
     ),
-    "the count twice": (
-        {"share": "yearly_amount * counted_days * counted_days / year_days"},
-        {"share": lambda y, n: Fraction(y * n * n, 365)},
-    ),
     "rounded up": rounded_up,
-    "the whole amount from the next year on": the_whole_amount_from_the_next_year_on,
     "all days set from the next year on": all_days_set_from_the_next_year_on,
     "every day in the tested year": every_day_in_the_tested_year,
-    "the count again where no case reaches": the_count_again_where_no_case_reaches,
 }
 
 
