@@ -600,25 +600,33 @@ def only_lists(clause, clauses, row, text):
 def takes_the_item(owners, rules, cases, operands, env):
     """Whether the rules for a printed formula use the item as an amount from outside.
 
-    Two steps of the item move the result twice, in each case: from 100, and from the
-    case's own amount. A limit or a comparison moves it once at most. The result can also
-    be nothing at every step from the case's amount, as with too high an income, or from
-    both. Each version needs a case that moves from 100. A rule that doesn't move is a helper that such
-    a rule reads.
+    In a case with a result, a step of the item up and a step down each move it. In each
+    case the steps 100, 200 and 300 move the result twice, or give nothing at all. A
+    limit or a comparison moves it once at most. Each version needs a case that moves. A
+    rule that doesn't move is a helper: such a rule reads it, and no other rule does.
     """
     from . import source_completeness as sc
 
-    def steps(name, case, operand):
-        own = sc._case_input_formula_environment(case).get(operand, 100)
-        for tries in (
-            (100, 200, 300),
-            (own, own * 0.99, own * 0.98) if own else (0, 1, 2),
-        ):
-            a, b, c = (replay(name, rules, case, env, {operand: v}) for v in tries)
-            if None in (a, b, c):
-                yield None
-            else:
-                yield moves(a, b) and moves(b, c) or (None if a or b or c else False)
+    def twice(tries):
+        return moves(*tries[:2]) and moves(*tries[1:])
+
+    def uses(name, case, operand):
+        """True for a case that moves, False for one that gives nothing, else None."""
+        own = sc._case_input_formula_environment(case).get(operand, 200)
+        step = max(abs(own) / 100, 1)
+        near = (own - step, own, own + step) if own else (1, 0, 2)
+        low, close = (
+            [replay(name, rules, case, env, {operand: v}) for v in tries]
+            for tries in ((100, 200, 300), near)
+        )
+        if None in low + close or not (twice(close) or not close[1]):
+            return None
+        return True if twice(low) else None if any(low) else False
+
+    def read_by(name):
+        formulas = (str(v.get("formula")) for v in rules[name]["versions"])
+        text = " ".join(map(sc._mask_formula_comments, formulas))
+        return set(re.findall(r"[^\W\d]\w*", text)) & rules.keys()
 
     used = set()
     for name in owners:
@@ -627,22 +635,21 @@ def takes_the_item(owners, rules, cases, operands, env):
             version = sc._selected_rule_formula_version_index(rules[name], case)
             if version is None:
                 continue
-            found = [tuple(steps(name, case, operand)) for operand in operands]
-            if any(None not in pair and pair[0] for pair in found):
+            found = {uses(name, case, operand) for operand in operands}
+            if True in found:
                 shown.add(version)
-            elif any(pair != (False, False) for pair in found):
+            elif found != {False}:
                 break
         else:
             if shown >= set(range(len(rules[name]["versions"]))):
                 used.add(name)
     read, todo = set(used), list(used)
     while todo:
-        for version in rules[todo.pop()]["versions"]:
-            formula = sc._mask_formula_comments(str(version.get("formula")))
-            found = set(re.findall(r"[^\W\d]\w*", formula)) & rules.keys() - read
-            read |= found
-            todo += found
-    return bool(owners) and owners <= read
+        found = read_by(todo.pop()) - read
+        read |= found
+        todo += found
+    others = [read_by(name) for name in rules.keys() - read]
+    return bool(owners) and owners <= read - set().union(*others) | used
 
 
 def without_items(text, cite, payload, cases, rules, clauses, env, failures):

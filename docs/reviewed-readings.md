@@ -98,16 +98,16 @@ The entry drops one demand: the case that the list asks for
   "unless", as far as the check can read them. It doesn't read "the prizes for a person
   with a partner" as a condition. An item that is a formula clause itself keeps its own
   demand, and so does the printed formula.
-* Each clause that prints the item's name, alone between two signs, has a rule that takes
-  the item from an input, or from an import of the cited section or a part of it. The
-  name holds one group of `operand_words`, and not the longer name of another item. The
-  input is one that the module declares. In each case, two steps of the item move the
-  rule's result twice: the values 100, 200 and 300, and the case's own amount, 1 percent
-  less and 2 percent less. The result can be nothing at all three instead, as it is with
-  an income above the limit, but each version needs a case that moves from 100. A case
-  that the check can't work out counts against the rule. Each other rule for that clause
-  is one that such a rule reads. So a rule that quotes the printed formula can't leave the
-  item out, not even in one of its cases, or only compare it.
+* Each clause that prints the item's name, alone between two signs, has a rule that
+  takes the item from an input that the module declares, or from an import of the cited
+  section or a part of it. The name holds one group of `operand_words`, and not the
+  longer name of another item. In each case where the rule gives a result, the item a
+  little higher and a little lower than the case's amount both change it. In each case,
+  the values 100, 200 and 300 for the item change it twice, or all give nothing. Each
+  version needs a case that they change. A case that the check can't work out counts
+  against the rule. Each other rule for that clause is a helper that such a rule reads,
+  and that no other rule reads. So a rule that quotes the printed formula stays refused
+  if it leaves the item out of a result, or only compares the item.
 
 The demand that stays for the printed formula is a weak one: it takes many wrong formulas,
 with or without such a list. So this doesn't examine:
@@ -117,6 +117,9 @@ with or without such a list. So this doesn't examine:
   amount of each case, if its cases assert the same wrong result. So does a credit that
   ignores the formula, or that takes a rule without the item for some people, if that
   rule doesn't quote the formula;
+* a result of nothing in a case that should have one, since an income above the limit
+  looks the same;
+* a limit above 300 on an imported item, since no case says what the import gives;
 * a name that says more, such as `prior_year_net_income` or `net_income_limit`;
 * a wrong branch that no case reaches, at its own amount or at these values, such as one
   for an amount below zero;
@@ -124,10 +127,11 @@ with or without such a list. So this doesn't examine:
 
 State these under `reviewer_must_verify`. No other check on the source text sees them.
 
-A right module stays refused if its formula doesn't move at these values, such as one
-that gives nothing above an income of 250, or one with a rate for an item and a floor at
-zero. One case with less than 300 of room is enough for that. It stays refused too if it
-reads another imported rule. So does one that imports from the whole section where the
-words cite a subsection: use an input there. The name has small letters only, and the
-citation is a section number with its subsections in brackets, so "tier 1 income" or
-"section 273.9(d)" can't have an entry.
+A right module stays refused if its formula doesn't change at the values 100, 200 and
+300, such as one that gives nothing above an income of 250, or one with a rate for an
+item and a floor at zero. One case with less than 300 of room is enough for that, and so
+is one case that leaves out an input that the formula reads. It stays refused too if it
+reads another imported rule, or imports from the whole section where the words cite a
+subsection: use an input there. The name has small letters only, and the citation is a
+section number with its subsections in brackets, so "tier 1 income" or "section
+273.9(d)" can't have an entry.
