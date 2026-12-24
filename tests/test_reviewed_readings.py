@@ -1144,6 +1144,8 @@ def later_amount(payload, cases):
         # The assertion disagrees with the module.
         (lambda p, c: [case["output"].update(award=1) for case in c], False),
         (lambda p, c: c[1]["output"].update(award=1), False),
+        # A row is not the amount.
+        (lambda p, c: c[1]["output"].update(award=[4150]), False),
     ],
 )
 def test_a_fixed_fact_needs_its_law_and_its_amount(monkeypatch, change, passes):
