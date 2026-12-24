@@ -13427,7 +13427,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             "the canonical owner position holds a manifest of another module"
         )
     superseded = {path: raw for path, raw in census.items() if path not in ignored}
-    preservation = _source_relation_preservation_issues(
+    preservation = _replaced_module_preservation_issues(
         old[primary].decode("utf-8"), new[primary].decode("utf-8")
     )
     if preservation:
@@ -73879,6 +73879,49 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _replaced_module_preservation_issues(
+    existing_content: str,
+    generated_content: str,
+) -> list[str]:
+    """Return issues for what generated content drops from the module it replaces."""
+    return [
+        *_source_relation_preservation_issues(existing_content, generated_content),
+        *_proof_requirement_preservation_issues(existing_content, generated_content),
+    ]
+
+
+def _proof_requirement_preservation_issues(
+    existing_content: str,
+    generated_content: str,
+) -> list[str]:
+    """Return an issue when generated content drops the strict-proof requirement.
+
+    Without `module.proof_validation.required: true` the test-input check and the
+    proof checks of the module's own repository pass over the module.
+    """
+    if _requires_proof_validation(existing_content) is not True:
+        return []
+    # A generated file that does not parse is refused where it is validated.
+    if _requires_proof_validation(generated_content) is not False:
+        return []
+    return [
+        "Generated RuleSpec dropped `module.proof_validation.required: true`, which "
+        "the module that it replaces has. Regenerate with the requirement under "
+        "`module`; without it the module's proof and test-input checks are off."
+    ]
+
+
+def _requires_proof_validation(content: str) -> bool | None:
+    """Whether the module requires proofs, or None when the YAML does not parse."""
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return None
+    module = payload.get("module") if isinstance(payload, dict) else None
+    proof = module.get("proof_validation") if isinstance(module, dict) else None
+    return isinstance(proof, dict) and proof.get("required") is True
+
+
 def _source_relation_preservation_issues(
     existing_content: str,
     generated_content: str,
@@ -74343,7 +74386,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 target=target,
             )
         )
-        preservation_issues = _source_relation_preservation_issues(
+        preservation_issues = _replaced_module_preservation_issues(
             existing_content,
             generated_content,
         )
@@ -74464,7 +74507,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     {},
                 )
             old_content = legacy_replacement.deleted_files[0].raw.decode("utf-8")
-            preservation_issues = _source_relation_preservation_issues(
+            preservation_issues = _replaced_module_preservation_issues(
                 old_content,
                 output_file.read_text(),
             )

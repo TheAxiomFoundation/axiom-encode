@@ -1,0 +1,1 @@
+Refuse a generated module that drops `module.proof_validation.required: true` when the module it replaces has it. Apply accepted such a module, and its test-input check and its repository's proof checks no longer ran.
