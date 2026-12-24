@@ -136,7 +136,7 @@ def carried_start_lines(entries: object) -> list[str]:
     return [
         f"carried start: `{entry['rule']}` {entry['field']} = "
         f"{entry['effective_from']} is kept from the replaced module; the "
-        "source states no date"
+        "source states no start of the rule"
         for entry in entries
         if isinstance(entry, dict) and entry.get("basis") == START_BASIS_CARRIED
     ]

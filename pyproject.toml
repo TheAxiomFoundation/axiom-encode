@@ -117,6 +117,7 @@ artifacts = [
     "src/axiom_encode/harness/data/coverage_exemptions.jsonl",
     "src/axiom_encode/harness/data/reviewed_alternative_lists.jsonl",
     "src/axiom_encode/harness/data/reviewed_readings.jsonl",
+    "src/axiom_encode/harness/data/reviewed_date_readings.jsonl",
     "src/axiom_encode/harness/data/reviewed_existence_rows.jsonl",
 ]
 

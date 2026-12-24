@@ -79,3 +79,36 @@ Check the exact source and proof, add positive and negative tests and run
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
+
+## Reviewed date readings
+
+`src/axiom_encode/harness/data/reviewed_date_readings.jsonl` is a separate file
+with one use. A reviewed replacement may keep the start of the replaced module
+only while the source states no date
+([start basis](validator-checks.md)). A text can print a date that starts
+nothing, such as the year in the name of an Act. A record says so for one rule
+and one exact text, and then the printed dates are no barrier. It gives no start
+and no basis, and it has no effect on a new module.
+
+Run `uv run python scripts/reviewed_date_reading_digest.py SOURCE.txt`. It prints
+the digest and each printed date with its offset, as the check finds them. Add
+one JSON object on one line:
+
+| Field | Meaning |
+|---|---|
+| `citation_path` | The corpus citation path of the unit, as requested or as resolved to its stored row. |
+| `source_text_sha256` | The digest of the unit text without outer whitespace. |
+| `rule` | The name of the one rule that the reading is about. |
+| `dates` | Every printed date in source order: `physical_start`, `text` (verbatim) and `reason`, one line that says why this date is no start of the rule. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above. |
+
+The dates of a record must be exactly the places that the script prints. A date
+that the record misses, a second occurrence of the same date included, leaves
+the barrier in place. So does a date in the heading, the corpus metadata, an
+amendment document or a start-date proof text: no record covers those. A
+module on the list of doubtful starts carries nothing, with or without a record.
+
+A pending review lifts nothing, also in a local run. A malformed line switches
+off the whole file. Run `uv run pytest tests/test_reviewed_date_readings.py`
+before you accept a review. The check does not examine the reasons: the reviewer
+must read the source and confirm each of them.

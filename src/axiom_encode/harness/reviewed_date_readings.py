@@ -1,0 +1,97 @@
+"""Reviewed readings of the dates that a unit text prints.
+
+A reviewed replacement may keep the start of the replaced module only while
+the source states no date. A text can print a date that starts nothing, such
+as the year in the name of an Act. The code cannot tell the two apart, so a
+person or a second model reads the text. A record holds that reading for one
+rule and one exact text: every date that the text prints, at its offset, with
+the reason why it is no start of the rule.
+
+The only reader is ``start_date_evidence.replacement_carry_refusal``. It
+compares the dates of a record with the dates that its own detector finds. A
+record gives no start and no basis, and it lifts no other barrier.
+"""
+
+import json
+from functools import cache
+from pathlib import Path
+
+from . import reviewed_alternative_lists as registry
+from . import reviewed_readings as readings
+
+FIELDS = set(
+    "citation_path source_text_sha256 rule dates author reviewer reviewed_at review_evidence".split()
+)
+DATE_FIELDS = {"physical_start", "text", "reason"}
+
+
+def parse(raw):
+    """The records of the file. One malformed or repeated record is an error."""
+
+    records = {}
+    for line in raw.splitlines():
+        if not line:
+            continue
+        row = json.loads(
+            line, object_pairs_hook=registry._object_without_duplicate_keys
+        )
+        readings.require(isinstance(row, dict) and set(row) == FIELDS)
+        for field in ("citation_path", "rule"):
+            registry._literal(row[field], field)
+            readings.require(row[field].strip() == row[field])
+        registry._digest(row["source_text_sha256"], "digest")
+        readings.require(isinstance(row["dates"], list) and row["dates"])
+        end = 0
+        for item in row["dates"]:
+            readings.require(isinstance(item, dict) and set(item) == DATE_FIELDS)
+            start, text = item["physical_start"], item["text"]
+            readings.require(isinstance(text, str) and text.strip() == text != "")
+            # In source order, and no date inside another one.
+            readings.require(type(start) is int and start >= end)
+            end = start + len(text)
+            registry._one_line(item["reason"], "reason")
+        readings.check_review(row)
+        key = (row["citation_path"], row["source_text_sha256"], row["rule"])
+        readings.require(key not in records)
+        records[key] = row
+    return tuple(records.values())
+
+
+@cache
+def load():
+    """Load the packaged file, strictly. Tests and CI call this."""
+
+    return parse(
+        Path(__file__)
+        .with_name("data")
+        .joinpath("reviewed_date_readings.jsonl")
+        .read_text("utf8")
+    )
+
+
+def lookup(citation_paths, text, rule):
+    """The reviewed records of this rule and this exact text.
+
+    ``citation_paths`` are the unit's requested and resolved corpus paths. A
+    pending review is no review. A file that cannot be read has no records.
+    """
+
+    try:
+        return tuple(
+            row
+            for row in load()
+            if row["citation_path"] in citation_paths
+            and row["source_text_sha256"] == registry.text_sha256(text)
+            and row["rule"] == rule
+            and "pending" not in row["reviewer"].casefold()
+        )
+    except Exception:
+        # Fail closed on any load error, a RecursionError from a hostile line
+        # included.
+        return ()
+
+
+def recorded_dates(row):
+    """``(offset, text)`` of every date that a record covers."""
+
+    return {(item["physical_start"], item["text"]) for item in row["dates"]}

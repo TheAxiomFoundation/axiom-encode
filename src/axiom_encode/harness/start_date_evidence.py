@@ -108,10 +108,12 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness import reviewed_date_readings
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
     rule_proof_atoms,
 )
+from axiom_encode.harness.reviewed_alternative_lists import scanned_source_text
 
 SCAFFOLD_START = date(1, 1, 1)
 MANUAL_DOCUMENT_CLASS = "manual"
@@ -135,6 +137,10 @@ START_BASES = (
 # module and only a replacement's signed manifest may name it.
 START_BASIS_CARRIED = "carried"
 REPLACEMENT_START_BASES = (*START_BASES, START_BASIS_CARRIED)
+
+# The snapshot barrier of a unit text that prints a date: the one barrier that
+# a reviewed date reading can lift for a carried start.
+TEXT_PRINTS_A_DATE = "the unit text prints a date"
 
 # Row metadata fields whose value is the date a publisher states for the text
 # itself. ``EFFECTIVE_DATE_FIELDS`` state an effective date;
@@ -468,7 +474,7 @@ class StartDateEvidence:
                 + ")"
             )
         if text_prints_any_date(source_text):
-            barriers.append("the unit text prints a date")
+            barriers.append(TEXT_PRINTS_A_DATE)
         if any(
             heading is not None
             and (
@@ -893,6 +899,66 @@ def text_prints_any_date(text: str) -> bool:
         or metadata_text_prints_date(text)
         or bool(_DAY_WITHOUT_YEAR.search(text))
     )
+
+
+def _date_matches(text: str) -> Iterator[tuple[int, int]]:
+    """Each match of the patterns of :func:`text_prints_any_date`, unsorted."""
+
+    without_sections = _without_section_numbers(text)
+    for pattern, read in (
+        (_ANY_DATE, without_sections),
+        (_MAY_DATE, without_sections),
+        (_METADATA_DATE, text),
+        (_MAY_DATE, text),
+        (_DAY_WITHOUT_YEAR, text),
+    ):
+        for match in pattern.finditer(read):
+            found = match.group()
+            yield (
+                match.end() - len(found.lstrip()),
+                match.start() + len(found.rstrip()),
+            )
+    if _LABEL_ANYWHERE.search(text):
+        # The heading reader folds the whitespace; ``offsets`` leads back.
+        offsets: list[int] = []
+        for word in re.finditer(r"\S+", text):
+            offsets.extend(range(word.start(), word.end() + 1))
+        for start, end in _heading_date_spans(_folded_heading(text)):
+            yield offsets[start], offsets[end - 1] + 1
+
+
+def printed_date_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Every place where :func:`text_prints_any_date` sees a date, in order.
+
+    The detector decides when the list is complete: the found places are
+    blanked and the text is read again, until the detector sees no date in
+    the rest. Matches that overlap are one place, and so are a day of a month
+    and the year behind it (``October 1, 2008``).
+    """
+
+    places: list[tuple[int, int]] = []
+    rest = text
+    while text_prints_any_date(rest):
+        found = list(_date_matches(rest))
+        if not found:
+            raise ValueError("a printed date has no place in the text")
+        places += found
+        for start, end in found:
+            rest = rest[:start] + "#" * (end - start) + rest[end:]
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(places):
+        if merged and (
+            start < merged[-1][1]
+            or (
+                _DAY_WITHOUT_YEAR.fullmatch(text[slice(*merged[-1])])
+                and re.fullmatch(r",?[^\S\n]*\n?[^\S\n]*", text[merged[-1][1] : start])
+                and re.fullmatch(r"(?:19|20)\d{2}", text[start:end])
+            )
+        ):
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
 
 
 def _note_prints_any_date(text: str) -> bool:
@@ -1378,11 +1444,22 @@ def heading_looks_dated(heading: str | None) -> bool:
     year are not.
     """
 
-    if not isinstance(heading, str):
-        return False
-    text = " ".join(heading.translate(_HEADING_DASHES).split())
-    if _HEADING_DATED_WORDS.search(text):
-        return True
+    return isinstance(heading, str) and any(
+        True for _span in _heading_date_spans(_folded_heading(heading))
+    )
+
+
+def _folded_heading(heading: str) -> str:
+    """The heading with plain dashes and quotes and single spaces."""
+
+    return " ".join(heading.translate(_HEADING_DASHES).split())
+
+
+def _heading_date_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Each place that dates a folded heading (:func:`heading_looks_dated`)."""
+
+    for match in _HEADING_DATED_WORDS.finditer(text):
+        yield match.span()
     for match in _NUMBER_RUN.finditer(text):
         start = match.start()
         before = _LABEL_BEFORE.search(text[max(0, start - _LABEL_WINDOW) : start])
@@ -1391,10 +1468,10 @@ def heading_looks_dated(heading: str | None) -> bool:
             label = "fiscal" if before.group("fiscal") else "time"
             # An apostrophe year after a label: "Revised '24".
             if text[start - 1] == "'" and len(match.group()) == 2:
-                return True
+                yield match.span()
+                continue
         if _run_dated(match.group(), label):
-            return True
-    return False
+            yield match.span()
 
 
 # --------------------------------------------------------------------------
@@ -1732,7 +1809,9 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "start of the one rule with the same name, at the same version and "
         "start key, only while the source states no date, the module is not "
         "on the list of doubtful starts and the signed manifest labels the "
-        "start `carried`."
+        "start `carried`. A date that only the unit text prints does not "
+        "count when a reviewed date reading of this rule and this exact text "
+        "says of every printed date why it is no start of the rule."
     ),
     why=(
         "A start with no basis in the unit's own evidence is a scaffold, a "
@@ -2182,6 +2261,28 @@ def _named_starts(content: str) -> dict[tuple[str, str], str] | None:
     }
 
 
+def _printed_dates_are_read(
+    evidence: StartDateEvidence, source_text: str, rule_name: str
+) -> bool:
+    """Whether one reviewed record covers every date that the text prints.
+
+    The record is for this rule and this exact text
+    (:mod:`reviewed_date_readings`). Its dates must be exactly the places
+    that the detector of the barrier finds (:func:`printed_date_spans`).
+    """
+
+    text = scanned_source_text(source_text)
+    records = reviewed_date_readings.lookup(
+        evidence.unit_citation_paths, text, rule_name
+    )
+    if not records:
+        return False
+    printed = {(start, text[start:end]) for start, end in printed_date_spans(text)}
+    return any(
+        reviewed_date_readings.recorded_dates(record) == printed for record in records
+    )
+
+
 def replacement_carry_refusal(
     evidence: StartDateEvidence,
     *,
@@ -2204,6 +2305,12 @@ def replacement_carry_refusal(
     start key. A changed name, a moved date and a repeated name carry nothing.
     Neither does a module on the list of doubtful starts
     (:func:`doubtful_start_modules`): its replacement needs a basis.
+
+    One barrier of (2) can be lifted, by a second decision of the same day:
+    a date that the unit text prints, when a reviewed record says of every
+    printed date that it is no start of this rule
+    (:func:`_printed_dates_are_read`). A date in the heading, the metadata,
+    an amendment document or a proof text stays a barrier.
     """
 
     replaced = evidence.replaced_module
@@ -2216,6 +2323,13 @@ def replacement_carry_refusal(
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
     barriers = list(evidence.snapshot_barriers(source_text))
+    if TEXT_PRINTS_A_DATE in barriers:
+        barriers.remove(TEXT_PRINTS_A_DATE)
+        if not _printed_dates_are_read(evidence, source_text, rule_name):
+            barriers.append(
+                f"{TEXT_PRINTS_A_DATE}, and no reviewed date reading of this "
+                "rule covers every printed date"
+            )
     if evidence.amendment_context:
         barriers.append("the unit has amendment or commencement documents")
     if any(text_prints_any_date(text) for text in proof_texts):

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import re
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1598,7 +1600,15 @@ def test_manifest_shape_admits_each_start_field(field):
 # --------------------------------------------------------------------------
 
 
-def _write(monkeypatch, release, attestation, citation, payload_module, source):
+def _write(
+    monkeypatch,
+    release,
+    attestation,
+    citation,
+    payload_module,
+    source,
+    replaced_module=None,
+):
     from axiom_encode import cli
 
     monkeypatch.setattr(sbm, "START_BASIS_WRITER_ENABLED", True)
@@ -1610,6 +1620,7 @@ def _write(monkeypatch, release, attestation, citation, payload_module, source):
         normalized_source=source,
         source_attestation=attestation,
         local_corpus_release=release,
+        replaced_module=replaced_module,
     )
     return payload
 
@@ -1681,7 +1692,8 @@ def test_verifier_admits_the_signed_output_of_the_writer(
 # --------------------------------------------------------------------------
 # Repair and replacement lanes (owner decision 2026-12-21): a reviewed repair
 # carries a start byte-equal to its signed predecessor's start of the same
-# rule and version; a reviewed replacement is a new encode and stays strict.
+# rule and version; a reviewed replacement is a new encode (its one exception,
+# the carried start of the replaced module, has its own section below).
 # --------------------------------------------------------------------------
 
 # The shape of 7 CFR 273.7 on main: two starts the unit's evidence does not
@@ -2113,20 +2125,19 @@ def test_a_rule_without_a_name_carries_nothing():
     ],
 )
 def test_a_source_that_states_a_date_bars_the_carried_start(fields):
-    source = fields.pop("source", SILENT)
-    refusals = {
-        sde.replacement_carry_refusal(
-            evidence(
-                replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR), **fields
-            ),
-            source_text=source,
-            raw_content=PREDECESSOR,
-            rule_name="exemption_applies",
-            field="versions[0].effective_from",
-            start=date(2025, 10, 1),
-        )
-    }
-    assert all("not silent on dates" in str(reason) for reason in refusals)
+    fields = {"source": SILENT, **fields}
+    source = fields.pop("source")
+    refusal = sde.replacement_carry_refusal(
+        evidence(
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR), **fields
+        ),
+        source_text=source,
+        raw_content=PREDECESSOR,
+        rule_name="exemption_applies",
+        field="versions[0].effective_from",
+        start=date(2025, 10, 1),
+    )
+    assert "not silent on dates" in str(refusal)
 
 
 def test_a_dated_proof_text_bars_the_carried_start():
@@ -2144,6 +2155,24 @@ def test_a_dated_proof_text_bars_the_carried_start():
             ev, proof_texts=("effective October 1, 2024",), **arguments
         )
     )
+
+
+def test_the_carry_needs_a_replaced_module_and_the_start_in_the_new_one():
+    def refusal(raw_content, replaced):
+        return sde.replacement_carry_refusal(
+            evidence(replaced_module=replaced),
+            source_text=SILENT,
+            raw_content=raw_content,
+            rule_name="exemption_applies",
+            field="versions[0].effective_from",
+            start=date(2025, 10, 1),
+        )
+
+    replaced = sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
+    assert refusal(PREDECESSOR, replaced) is None
+    assert "no replaced module" in refusal(PREDECESSOR, None)
+    moved = PREDECESSOR.replace("2025-10-01", "2025-10-02")
+    assert "does not write this start" in refusal(moved, replaced)
 
 
 def test_the_scaffold_is_never_carried():
@@ -2165,9 +2194,7 @@ def test_a_known_doubtful_start_is_never_carried():
 
 def test_the_list_of_doubtful_starts_is_sound():
     payload = json.loads(
-        (
-            Path(sde.__file__).parents[1] / "data" / "doubtful_starts.json"
-        ).read_text()
+        (Path(sde.__file__).parents[1] / "data" / "doubtful_starts.json").read_text()
     )
     assert set(payload) == {"schema", "modules"}
     assert list(payload["modules"]) == sorted(payload["modules"])
@@ -2243,17 +2270,25 @@ def test_verifier_refuses_a_carried_start_on_a_new_module(signed_promotion):
     assert any("start_basis[0].basis" in str(issue) for issue in issues)
 
 
-def test_the_writer_signs_and_logs_a_carried_start(tmp_path, monkeypatch, capsys):
-    release, attestation = _bound_release(tmp_path)
-    text = PREDECESSOR
-    replaced = sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
-    entries = _written_start_basis(
-        monkeypatch, release, attestation, text, replaced_module=replaced
+def test_the_writer_signs_and_logs_a_carried_start(tmp_path, monkeypatch):
+    import io
+
+    release, attestation, body, _ev = _candidate(
+        tmp_path, [_row(REGULATION_UNIT)], REGULATION_UNIT
     )
-    assert {entry["basis"] for entry in entries} == {"carried"}
-    assert capsys.readouterr().err.count("carried start: ") == len(entries) == 3
-    with pytest.raises(ValueError, match="no start basis"):
-        _written_start_basis(monkeypatch, release, attestation, text)
+    unit = (release, attestation, REGULATION_UNIT, yaml.safe_load(PREDECESSOR), body)
+    log = io.StringIO()
+    monkeypatch.setattr("sys.stderr", log)
+    entries = _write(
+        monkeypatch, *unit, sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
+    )[sbm.FIELD]
+    assert [entry["basis"] for entry in entries] == ["carried"] * 3
+    assert log.getvalue().count("carried start: ") == 3
+    assert sbm.shape_problems(entries, replacement=True) == []
+    # The writer of a new module gets no replaced module.
+    with pytest.raises(ValueError, match="has no start basis"):
+        _write(monkeypatch, *unit)
+
 
 # --------------------------------------------------------------------------
 # Automatic repairs copy the source start (no scaffold fallback)

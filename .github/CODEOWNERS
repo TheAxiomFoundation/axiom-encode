@@ -135,3 +135,10 @@
 /src/axiom_encode/harness/data/reviewed_alternative_lists.jsonl @PavelMakarchuk @MaxGhenis
 /src/axiom_encode/harness/reviewed_alternative_lists.py @PavelMakarchuk @MaxGhenis
 /tests/test_reviewed_alternative_lists.py @PavelMakarchuk @MaxGhenis
+# The start that a reviewed replacement carries: the list of doubtful starts,
+# and the reviewed readings of printed dates, each of which lifts one barrier
+# for one rule and one exact text (docs/reviewed-readings.md).
+/src/axiom_encode/data/doubtful_starts.json @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/harness/data/reviewed_date_readings.jsonl @PavelMakarchuk @MaxGhenis
+/src/axiom_encode/harness/reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
+/tests/test_reviewed_date_readings.py @PavelMakarchuk @MaxGhenis
