@@ -1481,8 +1481,13 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
 
     Paths are read for the manifest's layout as the existing readers read
     them (a ``<jurisdiction>/.axiom`` manifest lists jurisdiction-relative
-    paths). ``None`` when it cannot be read. The same rule as
-    ``reviewed_replacement_admission.owner_coverage``.
+    paths). An entry of a manifest at the historical-root position names the
+    pair also when it is read under the primary's jurisdiction (a
+    pre-monorepo owner lists ``statutes/7/2014/a.yaml``), as the merge
+    guard's old-layout owner reader may read it. ``None`` when it cannot be
+    read. The same paths as ``reviewed_replacement_admission.owner_coverage``,
+    which admits no manifest it would count here as ignored (it supersedes
+    an exact pre-monorepo owner and refuses an ambiguous one).
     """
     try:
         payload = strict_loads(raw)
@@ -1492,13 +1497,16 @@ def covers_pair(raw: bytes, *, path: str, primary: str) -> bool | None:
     if not isinstance(entries, list):
         return None
     layouts = owner_layout_paths(primary)
-    prefix = primary.split("/", 1)[0] + "/" if path == layouts[1] else ""
+    jurisdiction = primary.split("/", 1)[0]
+    prefix = jurisdiction + "/" if path == layouts[1] else ""
     covered = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             return None
         if entry.get("deleted") is not True:
             covered.add(prefix + entry["path"])
+            if path == layouts[2]:
+                covered.add(f"{jurisdiction}/{entry['path']}")
     return bool(covered & {primary, companion_path(primary)})
 
 

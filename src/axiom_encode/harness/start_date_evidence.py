@@ -14,7 +14,11 @@ The *evidence floor* is the first day of the first full calendar month that
 starts on or after ``source_as_of``. It is a proposed calendar convention, not
 a claimed legal commencement date: the calculation only rounds a date. It
 establishes no legal commencement, first corpus custody or text continuity,
-and the other supported dates can lie before it.
+and the other supported dates can lie before it. A unit whose recorded
+publisher heading prints a month with a year, a full numeric date, or a year
+after a temporal label (:func:`heading_looks_dated`), or states a start that
+is not the floor (:func:`heading_effective_date`), dates its own text: for it
+the floor is no support.
 
 The check is the narrow form of that rule, to keep false refusals low. It
 looks only at a unit that is all of: a corpus ``manual`` document, date-silent
@@ -110,11 +114,36 @@ class StartDateEvidence:
         return None if self.source_as_of is None else evidence_floor(self.source_as_of)
 
     @property
+    def floor_barred_by_heading(self) -> bool:
+        """Whether the unit's own recorded heading rules out the evidence floor.
+
+        A witnessed publisher heading that prints a month with a year, a full
+        numeric date, or a year or short date right after a temporal label,
+        readable as one start or not (:func:`heading_looks_dated`), dates
+        this unit's text itself, and so does a start that the heading states
+        in the effective-label shape (:func:`heading_effective_date`): the
+        calendar floor, which only rounds the snapshot date, then supports no
+        start. A heading that states the floor itself does not bar it.
+        """
+
+        heading = self.publisher_heading
+        if heading is None or self.evidence_floor is None:
+            return False
+        stated = heading_effective_date(heading)
+        dated = stated is not None or heading_looks_dated(heading)
+        return dated and stated != self.evidence_floor
+
+    @property
     def supported_corpus_dates(self) -> frozenset[date]:
-        """The scaffold and every date the corpus metadata itself supports."""
+        """The scaffold and every date the corpus metadata itself supports.
+
+        The evidence floor counts unless the unit's own recorded heading bars
+        it (:attr:`floor_barred_by_heading`).
+        """
 
         dates = {SCAFFOLD_START, self.expression_date, self.source_as_of}
-        dates.add(self.evidence_floor)
+        if not self.floor_barred_by_heading:
+            dates.add(self.evidence_floor)
         return frozenset(item for item in dates if item is not None)
 
     @property
@@ -123,11 +152,12 @@ class StartDateEvidence:
 
         The evidence floor, or the ``expression_date`` when that is later: the
         corpus then says that the text is not in force before it. Without a
-        snapshot, the ``expression_date``; without either, the scaffold.
+        snapshot, or when the unit's recorded heading bars the floor, the
+        ``expression_date``; without it, the scaffold.
         """
 
         floor = self.evidence_floor
-        if floor is None:
+        if floor is None or self.floor_barred_by_heading:
             return self.expression_date or SCAFFOLD_START
         if self.expression_date is not None and self.expression_date > floor:
             return self.expression_date
@@ -450,6 +480,208 @@ def heading_effective_date(heading: str | None) -> date | None:
     return value
 
 
+# What makes a heading dated (:func:`heading_looks_dated`). A positive
+# structure, never a list of exceptions. The heading is read as words and
+# whole number runs (digits joined by "/", "-" or "."; every dash is a "-").
+# It is dated when it prints:
+#   (a) a month with a year: a month name with a four-digit or split year
+#       ("October 1, 2024", "December 1988", "Oct-2024", "October 1, 20 20"),
+#       an apostrophe year ("Oct '25") or two digits that cannot be a day
+#       ("Dec/96"); or a run of exactly a month and a
+#       year, the year four digits after "/" or "-" ("10/2024", "10-2025"),
+#       or after "/" two digits that cannot be a day ("12/96");
+#   (b) a full numeric date as one run, its month and day in range: with
+#       slashes ("4/1/80", "10/01/2025"), with dashes or periods and a
+#       four-digit year ("10-01-2025", "10.1.2024"), year first with a
+#       two-digit month and day ("2024-10-01"), or two such dates joined by
+#       "-" or "/" ("10/1/2025-9/30/2026");
+#   (c) right after a temporal label ("Effective", "Prior to", "Revised",
+#       "Fiscal Year", "FFY"): a year or a year range ("Effective 2024",
+#       "FFY 2024-25"); a month and two digits, read as a month and a year
+#       ("Revised 10-24", "Rev. Oct-25"); a month, day and two-digit year
+#       ("Effective 10-01-24"); a month and a four-digit year with a period
+#       ("Effective 10.2025"). The label may be followed by ":", "-", "(" or
+#       an apostrophe ("Revised (2024)", "Effective: '24"). A fiscal-year
+#       label also takes a two-digit year or range ("FFY25", "FY 24-25").
+# Any other run is an outline, section or memo number, not a date ("1900.3.3",
+# "1900-3-3", "06-38-04", "17-01-02", "7.2010"); a year without a temporal
+# label names something else ("Act of 1990", "Income Limits 2025"); a month or
+# a day without a year ("October Rates", "9/11") dates nothing.
+_HEADING_MONTH_STEM = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_HEADING_MONTH_WORD = rf"\b{_HEADING_MONTH_STEM}"
+_HEADING_MONTH = rf"{_HEADING_MONTH_WORD}\b\.?"
+_TEMPORAL_LABEL = (
+    r"(?:\b(?:effective(?:\s+dates?)?|eff\b\.?|prior\s+to|before|after|through|"
+    r"thru|until|till|as\s+of|since|from|beginning|starting|ending|ended|"
+    r"expires?|revised|revision|rev\b\.?|updated|amended|issued|dated)"
+    r"|(?P<fiscal>\b(?:(?:federal|state)\s+)?fiscal\s+years?|\bcalendar\s+years?"
+    r"|\bprogram\s+years?|(?<![A-Za-z])(?:[FSC]?FY|CY)))"
+    # The label's own abbreviation may follow it: "Fiscal Year (FFY) 2025".
+    r"(?:\s*[(\[][A-Za-z]{1,5}[)\]])?"
+    r"\s*[:\-]?\s*[(\[]?\s*(?:(?:on|in)\s+)?'?"
+)
+_LABEL_BEFORE = re.compile(rf"{_TEMPORAL_LABEL}$", re.IGNORECASE | re.ASCII)
+_SPLIT_YEAR = r"(?:19|20)\s?\d{2}(?!\d)"
+_HEADING_DATED_WORDS = re.compile(
+    "|".join(
+        (
+            # (a) a month name with a four-digit, split or apostrophe year
+            rf"{_HEADING_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?"
+            rf"(?:\s?-\s?\d{{1,2}}(?:st|nd|rd|th)?)?(?:,\s*|\s+)(?:of\s+)?"
+            rf"{_SPLIT_YEAR}",
+            rf"{_HEADING_MONTH}(?:,\s*|\s*)(?:of\s+)?{_SPLIT_YEAR}",
+            rf"{_HEADING_MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?,?\s*'\d{{2}}(?!\d)",
+            rf"{_HEADING_MONTH}\s?[/\-]\s?(?:19|20)\d{{2}}(?!\d)",
+            # (a) a month name with two digits that cannot be a day ("Dec/96",
+            # "December 96") or a four-digit year joined to it ("Oct2024"),
+            # and a day, month name and year ("1-Oct-24", "01Oct2024")
+            rf"{_HEADING_MONTH}\s?[/\-]\s?(?:3[2-9]|[4-9]\d)(?!\d)",
+            r"\b(?:january|february|march|april|june|july|august|september|"
+            r"october|november|december)\s(?:3[2-9]|[4-9]\d)(?!\d)",
+            rf"{_HEADING_MONTH_WORD}(?:19|20)\d{{2}}(?!\d)",
+            rf"(?<!\d)\d{{1,2}}(?P<dmy>-?)(?<![A-Za-z]){_HEADING_MONTH_STEM}\.?(?P=dmy)"
+            r"(?:(?:19|20)\d{2}|\d{2})(?!\d)",
+            # (c) after a label: a month name and two digits, a split year
+            rf"{_TEMPORAL_LABEL}(?:{_HEADING_MONTH}\s?[/\-]\s?\d{{2}}(?!\d)"
+            r"|(?:19|20)\s\d{2}(?!\d))",
+        )
+    ),
+    re.IGNORECASE | re.ASCII,
+)
+_NUMBER_RUN = re.compile(r"\d+(?:[./\-]\d+)*", re.ASCII)
+# The longest temporal label with its separators is shorter than this.
+_LABEL_WINDOW = 64
+_HEADING_DASHES = str.maketrans(
+    {
+        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
+        **dict.fromkeys("\u2018\u2019\u02bc", "'"),
+    }
+)
+
+
+def _is_year(part: str) -> bool:
+    return len(part) == 4 and part[:2] in ("19", "20")
+
+
+def _is_month(part: str) -> bool:
+    return len(part) <= 2 and 1 <= int(part) <= 12
+
+
+def _is_day(part: str) -> bool:
+    return len(part) <= 2 and 1 <= int(part) <= 31
+
+
+def _run_is_date(parts: list[str], seps: list[str], label: str | None) -> bool:
+    """Whether one whole number run is a date; ``label`` is "fiscal", "time" or None."""
+
+    if len(parts) == 1:
+        (only,) = parts
+        return (label is not None and _is_year(only)) or (
+            label == "fiscal" and len(only) == 2
+        )
+    if len(parts) == 2:
+        first, second = parts
+        if label == "fiscal" and len(first) == 2 and len(second) in (2, 4):
+            # A fiscal-year range: "FY 24-25", "SFY 24/25".
+            return seps[0] != "."
+        if seps[0] == ".":
+            # A dotted pair is a section number unless a label dates a month
+            # and a four-digit year ("Effective 10.2025").
+            return label is not None and _is_month(first) and _is_year(second)
+        if _is_month(first) and _is_year(second):
+            return True
+        if seps[0] == "/" and _is_month(first) and len(second) == 2:
+            return label is not None or int(second) >= 32
+        if label is not None and _is_month(first) and len(second) == 2:
+            return True
+        return (
+            label is not None
+            and _is_year(first)
+            and (len(second) == 2 or _is_year(second))
+        )
+    if len(parts) != 3 or seps[0] != seps[1]:
+        return False
+    first, second, third = parts
+    if _is_year(first):
+        return (
+            seps[0] != "."
+            and len(second) == 2
+            and len(third) == 2
+            and _is_month(second)
+            and _is_day(third)
+        )
+    if not (_is_day(first) and _is_day(second)):
+        return False
+    if not (_is_month(first) or _is_month(second)):
+        return False
+    if seps[0] == "/":
+        return len(third) == 2 or _is_year(third)
+    return _is_year(third) or (label is not None and len(third) == 2)
+
+
+def _run_dated(run: str, label: str | None) -> bool:
+    parts = re.split(r"[./\-]", run)
+    seps = re.findall(r"[./\-]", run)
+    if _run_is_date(parts, seps, label):
+        return True
+    # A run that joins a date to more numbers by "-" or "/"
+    # ("10/1-9/30/2026", "10/1/2025-9/30/2026", "TN 3-10/2024") prints that
+    # date: a full three-part date or a month and a four-digit year on one
+    # side, or a date on both sides.
+    for index, sep in enumerate(seps):
+        if sep == ".":
+            continue
+        left = (parts[: index + 1], seps[:index])
+        right = (parts[index + 1 :], seps[index + 1 :])
+        dates = [
+            len(side[0]) > 1 and _run_is_date(*side, label) for side in (left, right)
+        ]
+        # A full three-part date, or a month and a four-digit year
+        # ("TN 3-10/2024", "RTN 425/06-2013"), prints a date on its own.
+        full = [
+            dated
+            and (len(side[0]) == 3 or (_is_month(side[0][0]) and _is_year(side[0][1])))
+            for side, dated in zip((left, right), dates)
+        ]
+        if any(full) or all(dates):
+            return True
+    return False
+
+
+def heading_looks_dated(heading: str | None) -> bool:
+    """Whether a heading dates the unit's text, readable as one start or not.
+
+    True when the heading prints a month with a year, a full numeric date,
+    or a year or short date right after a temporal label (see the rule
+    above), also when it does not parse as one date (a split year such as
+    ``October 1, 20 20``, a limit such as ``prior to April 3, 1982``). An
+    outline, section or memo number (``1900.3.3``, ``06-38-04``), a year
+    without a temporal label (``Act of 1990``), and a month or day without a
+    year are not.
+    """
+
+    if not isinstance(heading, str):
+        return False
+    text = " ".join(heading.translate(_HEADING_DASHES).split())
+    if _HEADING_DATED_WORDS.search(text):
+        return True
+    for match in _NUMBER_RUN.finditer(text):
+        start = match.start()
+        before = _LABEL_BEFORE.search(text[max(0, start - _LABEL_WINDOW) : start])
+        label = None
+        if before is not None:
+            label = "fiscal" if before.group("fiscal") else "time"
+            # An apostrophe year after a label: "Revised '24".
+            if text[start - 1] == "'" and len(match.group()) == 2:
+                return True
+        if _run_dated(match.group(), label):
+            return True
+    return False
+
+
 # --------------------------------------------------------------------------
 # The recorded publisher heading
 # --------------------------------------------------------------------------
@@ -676,7 +908,11 @@ CHECK_START_UNSUPPORTED = declare_check(
         "(including its `from` alias and rule-level implicit versions) "
         "is the `0001-01-01` scaffold, the corpus `expression_date` or "
         "`source_as_of`, the evidence floor (the first day of the first full "
-        "calendar month on or after `source_as_of`), a date printed in the "
+        "calendar month on or after `source_as_of`; not when the unit's "
+        "recorded publisher heading dates the text (a month with a year, a "
+        "full date, a year after a temporal label, or another stated start) "
+        "and does not state the floor itself), "
+        "a date printed in the "
         "evidence text of an `effective_period` proof atom of the same rule, "
         "or the start date that the unit's recorded publisher heading "
         "states as a commencement label followed by its only date (for "
@@ -697,7 +933,8 @@ CHECK_START_UNSUPPORTED = declare_check(
         "the unit's recorded publisher heading states (`Effective: <date>`, "
         "shown in `./provision-metadata.txt`, when the check names it as "
         "support), the "
-        "corpus `expression_date` or `source_as_of`, the evidence floor, or "
+        "corpus `expression_date` or `source_as_of`, the evidence floor "
+        "(unless the check says the unit's dated heading bars it), or "
         "the `0001-01-01` scaffold. A date quoted by any other proof atom is "
         "not support. Do not copy the start date of a neighbouring "
         "module. The evidence floor is a proposed calendar convention, not a "
@@ -994,12 +1231,13 @@ def _permitted_dates_text(evidence: StartDateEvidence) -> str:
         parts.append(f"the corpus `expression_date` `{evidence.expression_date}`")
     if evidence.source_as_of is not None:
         parts.append(f"the corpus `source_as_of` `{evidence.source_as_of}`")
-        parts.append(
-            f"the evidence floor `{evidence.evidence_floor}` (first day of the "
-            "first full calendar month on or after `source_as_of`; a "
-            "proposed calendar convention, not a claimed legal commencement "
-            "date)"
-        )
+        if not evidence.floor_barred_by_heading:
+            parts.append(
+                f"the evidence floor `{evidence.evidence_floor}` (first day of "
+                "the first full calendar month on or after `source_as_of`; a "
+                "proposed calendar convention, not a claimed legal "
+                "commencement date)"
+            )
     parts.append(f"the `{SCAFFOLD_START.isoformat()}` scaffold")
     return "; ".join(parts)
 
@@ -1076,7 +1314,23 @@ def date_silent_start_issues(
         # A rule without a name is named by its position (`rules[2]`).
         named = ", ".join(f"`{site.rule_label}`" for site in sites[:5])
         more = f" and {len(sites) - 5} more" if len(sites) > 5 else ""
-        if evidence.source_as_of is not None:
+        if evidence.floor_barred_by_heading and start == str(evidence.evidence_floor):
+            reason = (
+                "the unit's recorded publisher heading "
+                f"`{evidence.publisher_heading}` dates the unit's text (a "
+                "month with a year, a full date, a year after a temporal "
+                "label, or another stated start), so the evidence floor "
+                f"`{evidence.evidence_floor}` is "
+                "not support; it is not "
+                f"the corpus `source_as_of` `{evidence.source_as_of}` or the "
+                f"corpus `expression_date`, and {no_proof}"
+            )
+        elif evidence.floor_barred_by_heading:
+            reason = (
+                f"it is not the corpus `source_as_of` `{evidence.source_as_of}` "
+                f"or the corpus `expression_date`, and {no_proof}"
+            )
+        elif evidence.source_as_of is not None:
             reason = (
                 "it is not the evidence floor "
                 f"`{evidence.evidence_floor}`, the corpus `source_as_of` "
