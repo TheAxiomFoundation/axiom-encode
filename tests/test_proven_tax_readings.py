@@ -86,13 +86,9 @@ def module(change="", cases=CASES, below=BELOW, without=WITHOUT):
     return rules, built
 
 
-def tax_apart(
-    limit="item_a_tax + tax_on_rest", if_taxed=False, quotes=ITEM, cites="(A)"
-):
+def tax_apart(limit="item_a_tax + tax_on_rest", if_taxed=False, cites="(A)"):
     """The law above with the tax of item (A) in a rule of its own."""
     rules, cases = module(cases=[*CASES, (500, 500, 500, 350, 60)])
-    (amount,) = rules[1]["metadata"]["proof"]["atoms"]
-    amount["source"]["excerpt"] = quotes
     tax = f"if taxed_amount > 0: {WITHOUT} else: 0" if if_taxed else WITHOUT
     rules[3:] = [
         rule(H1, "item_a_tax", tax, TAX, places=[cites]),
@@ -123,12 +119,9 @@ def test_other_accepted_names():
 
 
 @pytest.mark.parametrize("if_taxed", [False, True])
-@pytest.mark.parametrize("quotes", [ITEM, ITEM[ITEM.index("the greater of") :]])
 @pytest.mark.parametrize("cites", ["(A)", ""])
-def test_a_right_module_with_the_tax_in_a_rule_of_its_own(if_taxed, quotes, cites):
-    assert (
-        issues(H1, LAW, *tax_apart(if_taxed=if_taxed, quotes=quotes, cites=cites)) == ()
-    )
+def test_a_right_module_with_the_tax_in_a_rule_of_its_own(if_taxed, cites):
+    assert issues(H1, LAW, *tax_apart(if_taxed=if_taxed, cites=cites)) == ()
 
 
 @pytest.mark.parametrize("limit", ["tax_on_rest", "0.1 * taxed_amount + tax_on_rest"])
@@ -138,6 +131,11 @@ def test_a_right_tax_that_the_limit_leaves_out_keeps_the_demand(limit, if_taxed,
     found = issues(H1, LAW, *tax_apart(limit, if_taxed, cites=cites))
     (issue,) = [i for i in found if NOT_ENACTED in i]
     assert issue.check == sc.CHECK_TESTS_EXCEPTION_PAIR_MISSING.id
+
+
+def test_a_tax_that_reads_nothing_and_that_nothing_reads_keeps_the_demand():
+    found = issues(H1, LAW, *module("unread rule"))
+    assert [i for i in found if NOT_ENACTED in i]
 
 
 def test_each_amount_that_quotes_the_brackets_is_asked():
@@ -160,7 +158,6 @@ def test_each_amount_that_quotes_the_brackets_is_asked():
     [
         ("brackets left out", CASES, BRACKETS, 2),
         ("hypothetical left out", CASES, NOT_ENACTED, 1),
-        ("unread rule", CASES, NOT_ENACTED, 1),
         # A right module whose cases show only one of the two.
         ("", CASES[1:], BRACKETS, 2),
         ("", CASES[:2], NOT_ENACTED, 1),

@@ -75,17 +75,27 @@ def _quoting(row, text, rules):
     }
 
 
-def _results(rules):
-    """The amounts that no other amount reads. What a rule cites isn't asked."""
+def _results(rules, paths):
+    """The amounts that no other amount reads, and the same for the whole unit.
+
+    An amount for the unit stays a result when a rule for one item reads it. What
+    the other results cite isn't asked.
+    """
     from . import source_completeness as sc
 
     amounts = {name for name, rule in rules.items() if _is_amount(rule)}
-    return amounts.difference(
-        *(sc._rule_transitive_read_names(name, rules) - {name} for name in amounts)
+    unit = {name for name in amounts if () in paths.get(name, ())}
+    return set().union(
+        *(
+            group.difference(
+                *(sc._rule_transitive_read_names(n, rules) - {n} for n in group)
+            )
+            for group in (amounts, unit)
+        )
     )
 
 
-def groups(row, text, rules):
+def groups(row, text, rules, paths):
     """Sets of rules, each with a result of the module or None.
 
     In each set, one rule must show the pair of cases. The result must read that
@@ -93,7 +103,7 @@ def groups(row, text, rules):
     module without a result has no sets, and today's demand stays.
     """
     names = _quoting(row, text, rules)
-    sets = [(names, result) for result in sorted(_results(rules))]
+    sets = [(names, result) for result in sorted(_results(rules, paths))]
     if sets and row["reading"] == "names_a_class" and not row["defines"]:
         # The definition has one result, and the amount that is taxed is named in
         # the same sentence as the tax. Elsewhere each amount must use the class.

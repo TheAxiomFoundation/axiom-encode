@@ -513,7 +513,7 @@ def evaluate(
             owners = {n for n in paths if () in paths[n]}
         groups = [(owners, None)]
         if "reviewer" not in row:
-            groups = proven_readings.groups(row, text, rules)
+            groups = proven_readings.groups(row, text, rules, paths)
             owners = set().union(*(group for group, _result in groups))
         inputs = {
             i["name"]
@@ -580,8 +580,8 @@ def explain(issues, failures):
         )
         if "reviewer" not in row:
             hint += (
-                " Each amount that no other amount reads must read such a rule in"
-                " both cases and change too."
+                " Each amount that no other amount reads, and the amount for the whole"
+                " unit, must read such a rule in both cases and change too."
             )
         checks = (
             (
