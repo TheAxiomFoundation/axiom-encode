@@ -1390,9 +1390,13 @@ subsection, still count as conditions.
 
 **A pair of cases in an ended version** counts only while the last version of its rule
 that quotes the clause gives the two cases the same kind of effect
-(`harness/pair_version.py`), with helpers and parameters, and a new limit at its old
-amount. Not covered: a version between, a clause that names the year of the change,
-and a new limit out of reach.
+(`harness/pair_version.py`), with helpers and parameters. A limit is read at its old
+amount, also behind a helper, since the old cases lie beside it. Still accepted are a
+version between that drops the exception, a new limit out of reach, a last version that
+quotes another sentence, and any drop where the clause names a year from the pair to the
+change, or the year before it, even as part of a citation such as "Public Law 117-169,
+2022". A right last version that quotes both the old sentence and the one that repeals
+it is refused.
 
 ## The heading of a tax form
 

@@ -1,7 +1,13 @@
 """A pair from an ended version counts only while the last one keeps its effect (#2840)."""
 
+import hashlib
+import json
+from datetime import date
+from types import SimpleNamespace
+
 import pytest
 
+from axiom_encode.harness import pair_version
 from tests.pair_cases import pair_finding
 
 LAW = (
@@ -116,3 +122,173 @@ def test_a_new_limit_keeps_the_pair_at_the_old_limit(second, refused):
         for income, amount in ((1000, 50), (1001, 0))
     ]
     assert bool(pair_finding(LIMIT, rules, cases)) is refused
+
+
+INCOME = "A household is eligible unless its gross income exceeds the income limit."
+OVER = "gross_income_exceeds_limit"
+YEARS = [("2026-01-01", "1300", INCOME), ("2027-01-01", "1500", INCOME)]
+
+
+@pytest.mark.parametrize(
+    ("helper", "last"),
+    [
+        ("gross_income > income_limit", None),
+        ("gross_income > base * 1.3", None),
+        ("gross_income > 1.3 * base", None),
+        ("gross_income > worked_out_limit", None),
+        ("gross_income > 1300", "gross_income > 1500"),
+    ],
+)
+@pytest.mark.parametrize("money", [False, True])
+def test_next_years_limit_leaves_the_pair_of_this_year(helper, last, money):
+    """The pair switches a yes-or-no helper, which reads the limit."""
+
+    result = f"if {OVER}: 0 else: 50" if money else f"not {OVER}"
+    versions = [("2026-01-01", helper, INCOME)]
+    versions += [("2027-01-01", last, INCOME)] if last else []
+    rules = {
+        "income_limit": YEARS,
+        "base": [("2026-01-01", "1000", INCOME), ("2027-01-01", "1100", INCOME)],
+        "worked_out_limit": "base * 1.3",
+        OVER: versions,
+        "eligible": [("2026-01-01", result, INCOME)],
+    }
+    cases = [
+        ("2026", {"gross_income": n}, {OVER: n > 1300, "worked_out_limit": 1300, "eligible": v})
+        for n, v in (((1300, 50), (1301, 0)) if money else ((1300, True), (1301, False)))
+    ]  # fmt: skip
+    assert pair_finding(INCOME, rules, cases) is None
+    # The exception dropped next year.
+    rules["eligible"].append(("2027-01-01", "50" if money else "true", INCOME))
+    assert pair_finding(INCOME, rules, cases)
+
+
+@pytest.mark.parametrize(("second", "refused"), [(60, False), (0, True)])
+def test_a_helper_beside_an_import_keeps_its_asserted_value(second, refused):
+    provider = json.dumps(
+        {
+            "format": "rulespec/v1",
+            "inputs": [{"name": "issued"}],
+            "rules": [
+                {
+                    "name": "card",
+                    "kind": "derived",
+                    "dtype": "Judgment",
+                    "versions": [{"formula": "issued"}],
+                }
+            ],
+        }
+    )
+    digest = "sha256:" + hashlib.sha256(provider.encode()).hexdigest()
+    imported = {"target": "us:statutes/7/9998#card", "output": "card", "hash": digest}
+    result = f"if holds_card and not {CONFINED}: {{}} else: 0"
+    rules = {
+        "holds_card": "card",
+        "supplement": _versions(result.format(50), result.format(second)),
+    }
+    cases = [
+        (day, {"us:statutes/7/9998#input.issued": True, **facts}, {**out, "holds_card": True})
+        for day, facts, out in _pair("2021", "supplement", (50, 0))
+    ]  # fmt: skip
+    finding = pair_finding(
+        LAW,
+        rules,
+        cases,
+        imports={"holds_card": [imported]},
+        context={"us:statutes/7/9998": provider},
+    )
+    assert bool(finding) is refused
+
+
+def test_the_finding_names_a_fact_that_the_cases_do_not_state():
+    second = f"if {CONFINED}: false else: is_resident and holds_permit"
+    finding = pair_finding(LAW, {"entitled": _versions(RIGHT, second)}, _pair("2021"))
+    assert "`entitled` reads `holds_permit`, which the cases don't state" in finding
+
+
+def test_the_last_period_of_a_clause():
+    atoms = [
+        {
+            "path": f"versions[{index}].formula",
+            "source": {"corpus_citation_path": "us/x", "excerpt": quote},
+        }
+        for index, quote in enumerate((CHANGE, f"Heading. {LAW}", LAW))
+    ]
+    starts = ("2026-01-01", "2024-01-01", "2020-01-01")
+    rule = {
+        "metadata": {"proof": {"atoms": atoms}},
+        "versions": [{"effective_from": start, "formula": "x"} for start in starts],
+    }
+    # Listed out of order; the last one quotes another sentence.
+    assert pair_version._last_period(rule, LAW) == ("2024-01-01", "2026-01-01")
+    rule["versions"][1]["effective_to"] = "2025-06-30"
+    assert pair_version._last_period(rule, LAW) == ("2024-01-01", "2025-06-30")
+
+
+@pytest.mark.parametrize(
+    ("second", "day", "law", "kept"),
+    [
+        ("age >= 65", "2021", "", True),
+        ("age >= 67", "2021", "", True),
+        ("true", "2021", "", False),
+        ("true", "2026", "", True),
+        ("true", "2025", "Through 2025, ", True),
+        # The same birth date has another age then, so only the same words count.
+        ("not age < 65", "2021", "", False),
+    ],
+)
+def test_a_pair_on_a_birthday(second, day, law, kept):
+    witness = SimpleNamespace(rule_name="old", calendar_attainment_age=65)
+    rules = {"old": {"versions": [{"effective_from": s, "formula": f} for s, f in (("2020-01-01", "age >= 65"), (SECOND, second))]}}  # fmt: skip
+    pair = [{"period": day, "input": {"age": age}} for age in (64, 65)]
+    ended = pair_version._ended_since(witness, pair, law, rules, {})
+    assert (ended is None) is kept
+
+
+def test_a_result_that_can_not_be_worked_out_needs_the_same_words():
+    witness = SimpleNamespace(rule_name="old", calendar_attainment_age=None)
+    pair = [{"period": "2021", "input": {"barred": value}} for value in (False, True)]
+    for second, kept in (("open_value and not barred", True), ("open_value", False)):
+        formulas = (("2020-01-01", "open_value and not barred"), (SECOND, second))
+        versions = [{"effective_from": s, "formula": f} for s, f in formulas]
+        rules = {"old": {"versions": versions}}
+        assert (pair_version._ended_since(witness, pair, "", rules, {}) is None) is kept
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("income > cap", "income > 1200"), ("cap < income", "1200 < income"), ("income > 1000", "cap < income")],
+)  # fmt: skip
+def test_a_limit_may_move_into_or_out_of_a_parameter(first, second):
+    versions = [f"if {condition}: 0 else: 50" for condition in (first, second)]
+    rules = {
+        "cap": _versions("1000", "1200", LIMIT),
+        "supplement": _versions(*versions, LIMIT),
+    }
+    cases = [
+        ("2021", {"income": income}, {"supplement": amount})
+        for income, amount in ((1000, 50), (1001, 0))
+    ]
+    assert pair_finding(LIMIT, rules, cases) is None
+
+
+@pytest.mark.parametrize(("age", "kept"), [(65, True), (None, False)])
+def test_both_cases_can_have_the_birthday_before_the_last_version(
+    monkeypatch, age, kept
+):
+    """Read on the later day, the old birth dates would no longer differ."""
+
+    effects = iter(("none", "rises"))
+    monkeypatch.setattr(pair_version, "_effect", lambda *_: next(effects))
+    witness = SimpleNamespace(rule_name="old", calendar_attainment_age=age)
+    formula = "period_start >= day_of_birthday"
+    versions = [
+        {"effective_from": s, "formula": formula} for s in ("2020-01-01", SECOND)
+    ]
+    pair = [
+        {"period": "2021-01-01", "input": {"day_of_birthday": date(year, 6, 1)}}
+        for year in (2021, 2020)
+    ]
+    rules = {"old": {"name": "old", "versions": versions}}
+    ended = pair_version._ended_since(witness, pair, "", rules, {})
+    assert ended == (None if kept else (SECOND, []))
