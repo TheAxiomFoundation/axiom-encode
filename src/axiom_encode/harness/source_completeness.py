@@ -41842,6 +41842,7 @@ def _evaluate_formula_selector(
     return _evaluate_rulespec_formula(selector, environment=environment)
 
 
+@functools.lru_cache(maxsize=1024)
 def _rule_text_has_branching_formula(formula_text: str) -> bool:
     masked_text = _mask_formula_strings_and_comments(formula_text)
     tokens = _rulespec_formula_tokens(masked_text)
@@ -41903,6 +41904,7 @@ def _formula_leaf_has_executable_syntax(text: str) -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=1024)
 def _parse_formula_leaf_syntax(text: str) -> bool:
     """Parse a reduced leaf with the pinned RuleSpec expression grammar."""
 
@@ -42823,6 +42825,7 @@ def _same_formula_value(left: Any, right: Any) -> bool:
     return type(left) is type(right) and left == right
 
 
+@functools.lru_cache(maxsize=1024)
 def _mask_formula_strings(text: str) -> str:
     """Blank quoted content while preserving offsets and newlines."""
 
@@ -42858,6 +42861,7 @@ def _mask_formula_strings(text: str) -> str:
     return "".join(masked)
 
 
+@functools.lru_cache(maxsize=1024)
 def _mask_formula_strings_and_comments(text: str) -> str:
     """Blank quoted content and comments while preserving source offsets."""
 

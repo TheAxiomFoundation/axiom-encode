@@ -1,5 +1,6 @@
 """Source-owned ellipsis: existing document witnesses, no monetary veto."""
 
+import functools
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -27,12 +28,21 @@ BRANCH = s.SourceStructureBranch(
 )
 
 
-def context(payload=PAYLOAD, cases=CASES):
-    rules = {r["name"]: r for r in payload["rules"] if r["kind"] == "derived"}
+def rules_of(payload):
+    return {r["name"]: r for r in payload["rules"] if r["kind"] == "derived"}
+
+
+@functools.cache
+def context():
+    """The unchanged candidate's rules, cases, constants and witnesses.
+
+    Shared by every test: a test changes only its own copy of ``PAYLOAD``.
+    """
+    rules = rules_of(PAYLOAD)
     asserted = {
-        n: [c for c in cases if n in s._test_case_output_names(c)] for n in rules
+        n: [c for c in CASES if n in s._test_case_output_names(c)] for n in rules
     }
-    env = s._constant_rule_environment(payload)
+    env = s._constant_rule_environment(PAYLOAD)
     witnesses = s._toggled_formula_boolean_selectors(
         rules, asserted_by_rule=asserted, formula_environment=env
     )
@@ -51,9 +61,9 @@ def relevant(payload=PAYLOAD, branch=BRANCH, w=None, body=BODY, citation=CITATIO
     return s._document_request_selector_is_relevant(
         branch,
         w or witness(),
-        principal_rules=context(payload)[0],
+        principal_rules=rules_of(payload),
         input_declarations={v["name"]: v for v in payload["inputs"]},
-        formula_environment=context(payload)[2],
+        formula_environment=s._constant_rule_environment(payload),
         parameter_rules={
             r["name"]: r for r in payload["rules"] if r["kind"] == "parameter"
         },
