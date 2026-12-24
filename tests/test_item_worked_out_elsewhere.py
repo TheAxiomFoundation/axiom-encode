@@ -455,7 +455,7 @@ def test_each_version_of_the_rule_uses_the_item(findings, monkeypatch):
         # One for each way that the check reads an operation.
         ", less $500",
         ", plus the gifts",
-        ", rounded up to the nearest dollar",
+        ", rounded up to a dollar",
         ", after deducting gifts",
         ", times two",
         ", or $500 if greater",
@@ -482,6 +482,13 @@ def test_words_after_the_item_keep_the_demand(findings, tail):
         " it is the value of the prizes",
         "gifts is zero",
         "gifts is the gifts, worked out under section KE 4",
+        "gifts is the amount given by the formula in section KE 4",
+        "gifts is the value of the kites where the person has a partner",
+        "gifts is the value of the kites, to the nearest dollar",
+        "gifts is the value of the kites, ignoring cents",
+        "gifts is the average value of the kites",
+        # A number on a line of its own is no new subsection inside a sentence.
+        "gifts is the value of—\n1\nthe kites unless the person has a partner",
     ],
 )
 def test_another_item_keeps_the_demand_of_the_list(findings, after):
@@ -548,6 +555,7 @@ def test_conditions_of_the_next_subsection_are_not_the_list(findings):
         dict(worked_out_in=KE3.replace("0042", "0043")),
         dict(worked_out_in=""),
         dict(worked_out_in="ke-3"),
+        dict(worked_out_in=KE3.replace("ke-3", "KE 3")),
         dict(worked_out_in=[KE3]),
         dict(operand_words=[["kite", "income"]]),
         dict(operand_words=[["gifts", "gifts"]]),
@@ -585,6 +593,92 @@ def test_an_entry_binds_one_text_and_a_module_makes_none(findings, monkeypatch):
     assert LIST_CLAUSE in named(check(yaml.safe_dump(payload), cases, marks))
 
 
+PARTNERS = [g | {"has_partner": n % 2 == 0} for n, g in enumerate(GIVEN)]
+
+
+@pytest.mark.parametrize(
+    "helper,rest",
+    [
+        (
+            "if has_partner: prescribed_amount - gifts else: "
+            "prescribed_amount - net_kite_income - gifts",
+            "used",
+        ),
+        (
+            "if has_partner: 0 else: net_kite_income",
+            "prescribed_amount - used - gifts",
+        ),
+        (
+            "if weekly_periods < weekly_limit: net_kite_income else: 0",
+            "prescribed_amount - used - gifts",
+        ),
+    ],
+)
+def test_a_rule_uses_the_item_in_every_case_that_gives_an_amount(
+    findings, helper, rest
+):
+    """A second review: the rule left the item out for some people, in its own cases."""
+    rules = {
+        "used": (helper, []),
+        "formula_amount": (amount(rest), quotes_of(TEXT)),
+        "kite_credit": CREDIT,
+    }
+    constants = {"weekly_limit": 20} if "limit" in helper else {}
+    found = findings(rules, given=PARTNERS, constants=constants)
+    assert LIST_CLAUSE in named(found)
+
+
+def test_a_rule_that_gives_some_people_nothing_uses_the_item(findings):
+    formula = (
+        "if person_qualifies: "
+        + amount()[len("if net_kite_income < prescribed_amount: ") :]
+    )
+    assert LIST_CLAUSE not in named(
+        findings(formula=formula, given=GIVEN[:2] + GIVEN[3:])
+    )
+
+
+def test_a_rule_that_takes_only_the_higher_part_of_the_item_stays_refused(findings):
+    formula = amount("prescribed_amount - max(net_kite_income - free, 0) - gifts")
+    found = findings(formula=formula, constants={"free": 200})
+    assert LIST_CLAUSE in named(found)
+
+
+def test_a_longer_item_does_not_stand_in_for_this_one(findings, dropped):
+    partner = "net kite income of partner"
+    text = section(
+        formula=FORMULA.replace("gifts", partner),
+        after=f"{partner} is the income of the partner",
+    )
+    given = [g | {"net_kite_income_of_partner": 500} for g in GIVEN]
+    left = "prescribed_amount - net_kite_income_of_partner"
+    for rest in (left, left + " - net_kite_income"):
+        findings(
+            text=text, given=given, formula=amount(rest, "net_kite_income_of_partner")
+        )
+    # The formula prints only a longer name.
+    for longer in ("foreign net kite income", "net kite income abroad"):
+        findings(text=section(formula=FORMULA.replace("net kite income", longer)))
+    assert dropped == [False, True, False, False]
+
+
+@pytest.mark.parametrize("more", [{}, {"input": None}])
+def test_a_case_without_inputs_shows_nothing(findings, more):
+    findings()
+    module, cases, marks = build({"formula_amount": amount(), "kite_credit": CREDIT})
+    cases.append(dict(name="extra", period=cases[0]["period"], output={}) | more)
+    assert LIST_CLAUSE not in named(check(module, cases, marks))
+
+
+def test_a_section_number_can_end_in_a_small_letter():
+    row = entry() | dict(
+        citation_path="us/statute/42/21",
+        worked_out_in="us/statute/42/1396a/a/10",
+        text="net kite income is the amount, computed under section 1396a(a)(10)",
+    )
+    assert rr.parse(json.dumps(row))
+
+
 # Wrong modules of the review that the entry lets through. No check of a case can tell:
 # each case asserts what its rule gives. The reviewer of a module has to see them.
 @pytest.mark.parametrize(
@@ -606,6 +700,19 @@ def test_known_gap_an_error_in_another_item(findings, helper, first):
     assert build(rules, given)[1][0]["output"][f"{ACT}ke-1#kite_credit"] == first
     assert named(findings(rules, given=given, row=None)) == {LIST_CLAUSE}
     assert named(findings(rules, given=given)) == set()
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "prescribed_amount - net_kite_income - net_kite_income - gifts",
+        "prescribed_amount - ceil(net_kite_income) - gifts",
+        "prescribed_amount - net_kite_income",
+    ],
+    ids=["the item twice", "the item rounded", "another item left out"],
+)
+def test_known_gap_an_error_in_the_formula(findings, rest):
+    assert named(findings(formula=amount(rest))) == set()
 
 
 @pytest.mark.parametrize(

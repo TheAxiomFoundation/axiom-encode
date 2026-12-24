@@ -101,7 +101,7 @@ def parse(raw):
             )
         words(row["operand_words"])
         if extra == "worked_out_in":
-            require(registry._literal(row[extra], extra).strip())
+            require(re.fullmatch(r"[\w./-]+", registry._literal(row[extra], extra)))
             require(names_an_item_of_another_section(row))
         if extra == "pair":
             pair = row[extra]
@@ -525,12 +525,13 @@ def evaluate(
 _ITEM = re.compile(
     r"(?P<item>[a-z]+(?:[ -][a-z]+){0,7}) (?:is|means) the (?:amount|(?P=item)),? "
     r"(?:calculated|computed) (?:using the formula in|under) "
-    r"section (?P<section>(?:[A-Z]{1,3} ?)?\d+[A-Z]{0,3})"
+    r"section (?P<section>(?:[A-Z]{1,3} ?)?\d+[A-Za-z]{0,3})"
     r"(?P<parts>(?:\([0-9A-Za-z]{1,5}\))*)"
 )
 # More words that make another amount of an item, or point to one.
 _MORE = re.compile(
-    r"\b(?:times|nil|zero|x \d|(?:determined|worked out) (?:under|using))\b"
+    r"\b(?:times|nil|zero|x \d|where|average|nearest|ignoring|formula in (?:sub)?section|"
+    r"(?:determined|worked out) (?:under|using))\b"
 )
 
 
@@ -578,7 +579,9 @@ def only_lists(clause, clauses, row, text):
         r"\s*(?:[,;:]|\.(?!\d)|\Z)", text[end:]
     ):
         return False
-    subsection = re.compile(r"^[ \t]*(?:\d{1,3}[A-Z]{0,2}[ \t]*$|\(\d)", re.M)
+    subsection = re.compile(
+        r"\.\s*\n(?:[^\n]*\n)?[ \t]*(?:\d{1,3}[A-Z]{0,2}[ \t]*$|\(\d)", re.M
+    )
     label = subsection.search(text, end)
     stops = [c.start for c in clauses if c.start >= clause.end]
     last = min([label.start() if label else len(text), *stops])
@@ -598,26 +601,27 @@ def takes_the_item(owners, rules, cases, operands, env):
     """Whether the rules for a printed formula use the item as an amount from outside.
 
     In a case for each version, a higher item moves the result, and a still higher one
-    moves it again. A limit or a comparison moves it once at most. A rule that doesn't
-    move is a helper that such a rule reads.
+    moves it again. A limit or a comparison moves it once at most. Any other case gives
+    nothing, whatever the item. A rule that doesn't move is a helper that such a rule
+    reads.
     """
     from . import source_completeness as sc
 
-    def uses(name, case, operand):
-        results = [
-            replay(name, rules, case, env, {operand: v}) for v in (100, 200, 300)
-        ]
-        return all(moves(*two) for two in zip(results, results[1:]))
-
     used = set()
     for name in owners:
-        shown = {
-            sc._selected_rule_formula_version_index(rules[name], case)
-            for case in cases
-            if any(uses(name, case, operand) for operand in operands)
-        }
-        if shown >= set(range(len(rules[name]["versions"]))):
-            used.add(name)
+        shown = set()
+        for case in cases:
+            tries = [
+                [replay(name, rules, case, env, {operand: v}) for v in (100, 200, 300)]
+                for operand in operands
+            ]
+            if any(moves(a, b) and moves(b, c) for a, b, c in tries):
+                shown.add(sc._selected_rule_formula_version_index(rules[name], case))
+            elif any(map(any, tries)):
+                break
+        else:
+            if shown >= set(range(len(rules[name]["versions"]))):
+                used.add(name)
     read, todo = set(used), list(used)
     while todo:
         for version in rules[todo.pop()]["versions"]:
@@ -636,7 +640,13 @@ def without_items(text, cite, payload, cases, rules, clauses, env, failures):
     """
     from . import source_completeness as sc
 
+    # Each item that the list explains, with a name of its own.
+    named = re.findall(r"(?:^|[\n:;)\u2014])\s*([a-z][a-z -]*?) (?:is|means) ", text)
     for row in lookup(cite, text, items=True):
+        item = item_of(row)["item"]
+        longer = [
+            re.split("[ -]", n) for n in named if f" {item} " in f" {n} " != f" {item} "
+        ]
         lists = [c for c in clauses if list(local(c, text, [span(row)]))]
         try:
             targets = [str(i).split("#", 1) for i in payload.get("imports") or []]
@@ -647,14 +657,15 @@ def without_items(text, cite, payload, cases, rules, clauses, env, failures):
                 for name in {i["name"] for i in payload.get("inputs") or []}
                 | {*imports}
                 if fits(name, row["operand_words"])
+                and not fits(name, longer)
                 and (name not in imports or f"{imports[name]}/".startswith(places))
             }
             printed = [
                 owners
                 for c, owners in clauses.items()
-                if c not in lists and item_of(row)["item"] in " ".join(c.text.split())
+                if re.search(rf"(?<![a-z] ){item}(?! [a-z])", " ".join(c.text.split()))
             ]
-            listed = [c for c in cases or [] if isinstance(c, dict)]
+            listed = [c for c in cases or [] if isinstance(c.get("input"), dict)]
             if (
                 printed
                 and all(only_lists(c, clauses, row, text) for c in lists)

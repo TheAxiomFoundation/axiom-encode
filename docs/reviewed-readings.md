@@ -93,25 +93,35 @@ section of the same law, and not the one being encoded.
 The entry drops one demand: the case that the list asks for
 (`tests/formula-branch-unwitnessed`). It does so only when both of these hold.
 
-* The rest of the list states no operation, no second reference to a formula (even one
-  with an entry of its own) and no condition such as "unless". An item that is a formula clause itself keeps its own
+* The rest of the list, up to the next subsection, states no operation, no second
+  reference to a formula (even one with an entry of its own) and no condition such as
+  "unless", as far as the check can read them. It doesn't read "the prizes for a person
+  with a partner" as a condition. An item that is a formula clause itself keeps its own
   demand, and so does the printed formula.
-* Each clause that prints the item's name has a rule that takes the item from an input,
-  or from an import of the cited section or a part of it. The name holds one group of
-  `operand_words`. In a case for each version, the values 100, 200 and 300 for the item
-  give three results that differ in turn. Each other rule for that clause is one that
-  such a rule reads. So a module that leaves the item out stays refused, and so does one
-  that only compares it or limits it to less than 200.
+* Each clause that prints the item's name, alone between two signs, has a rule that takes
+  the item from an input, or from an import of the cited section or a part of it. The
+  name holds one group of `operand_words`, and not the longer name of another item. In a
+  case for each version, the values 100, 200 and 300 for the item give three results that
+  differ in turn. In any other case the result is nothing at all three. Each other rule
+  for that clause is one that such a rule reads. So a module that leaves the item out, or
+  leaves it out in one of its cases, stays refused, and so does one that only compares it
+  or limits it to less than 200.
 
-It doesn't examine:
+The demand that stays for the printed formula is a weak one: it takes many wrong formulas,
+with or without such a list. So this doesn't examine:
 
-* the other items. A module that doubles, drops or rounds one of them in a rule of its
-  own passes, if its cases assert the same wrong result;
+* the arithmetic. A module that doubles, drops, caps or rounds another item passes, and so
+  does one that takes this item twice, rounds it, or caps it above 300, if its cases
+  assert the same wrong result. A credit that ignores the formula passes too;
 * a name that says more, such as `prior_year_net_income` or `net_income_limit`;
-* a wrong branch that these values don't reach, such as one for an amount below zero;
+* a wrong branch that no case reaches at these values, such as one for an amount below
+  zero;
 * what the imported rule gives, or whether an input is the amount of the cited section.
 
 State these under `reviewer_must_verify`. No other check on the source text sees them.
+
 A right module stays refused if its formula doesn't move at these values, such as one
-that gives nothing above an income of 250, or if it reads another imported
-rule.
+that gives nothing above an income of 250, or if it reads another imported rule. So does
+one that imports from the whole section where the words cite a subsection: use an input
+there. The name has small letters only, and the citation is a section number with its
+subsections in brackets, so "tier 1 income" or "section 273.9(d)" can't have an entry.
