@@ -6,7 +6,7 @@ shows "if the trust is a covered trust", though the same formula reads
 ``covered_trust``, which no case switches. Words can't tell whether a name means
 the same as the condition. But when another yes-or-no fact of the same formula
 says every one of its words there, and more of them, and gives the same exception
-by itself, the module names the fact that the condition turns on, and the pair has
+by itself, the module names the fact that the condition turns on, and some pair has
 to switch that one. A fact that the exception only mentions ("unless the surviving
 spouse remarries") doesn't give it.
 """
@@ -127,11 +127,12 @@ def better_named_fact(
 def drop_poorly_named_pairs(
     witnesses: set[Any],
     branch: Any,
-    *,
-    principal_rules: dict[str, dict[str, Any]],
     asserted_by_rule: Mapping[str, Sequence[dict[str, Any]]],
+    *,
+    switched: set[str],
+    principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
-    notes: dict[Any, str],
+    notes: dict[Any, str] | None,
 ) -> set[Any]:
     """Leave out the pairs that a better named fact should show, with a note."""
 
@@ -145,12 +146,13 @@ def drop_poorly_named_pairs(
             asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
             formula_environment=formula_environment,
         )
-        if fact is None:
+        # A pair of its own shows the named fact. Another exception may mention it.
+        if fact is None or fact in switched:
             kept.add(witness)
-        else:
+        elif notes is not None:
             notes[branch] = (
                 f" A pair switches `{witness.selector_name}`, but this condition's "
-                f"words name `{fact}`, which `{witness.rule_name}` reads and that "
-                "pair leaves alone. Switch that fact in a pair of its own."
+                f"words name `{fact}`, which `{witness.rule_name}` reads and no "
+                "pair switches. Switch that fact in a pair of its own."
             )
     return kept

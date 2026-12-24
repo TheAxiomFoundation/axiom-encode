@@ -114,3 +114,18 @@ def test_the_named_fact_may_be_a_rule_of_its_own():
         for value in (False, True)
     ]  # fmt: skip
     assert pair_finding(TRUST, rules, cases)
+
+
+@pytest.mark.parametrize(
+    "second",
+    ["a trust other than a covered trust", "a trust managed by a covered trust"],
+)
+def test_a_later_exception_may_mention_the_fact_of_an_earlier_one(second):
+    law = f"{TRUST} No credit shall be allowed if {second} is bankrupt."
+    rules = {"credit": BOTH.format("trust_is_insolvent")}
+    cases = [
+        ("2021", {"trust_income": 1000, "covered_trust": c, "trust_is_insolvent": i}, {"credit": 0 if c or i else 50})
+        for c, i in ((False, False), (True, False), (False, True))
+    ]  # fmt: skip
+    assert pair_finding(law, rules, cases) is None
+    assert pair_finding(law, rules, cases[::2])

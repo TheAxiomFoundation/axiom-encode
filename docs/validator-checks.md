@@ -1378,8 +1378,8 @@ subsection, still count as conditions.
 counts for a condition when one of its words occurs there. For
 `complete-source-unit:tests/exception-pair-missing` that isn't enough when the same
 formula reads another yes-or-no fact whose every word stands in the condition, more
-words than the switched fact has there, and which by itself gives the same exception
-(`harness/pair_named_fact.py`). A wrong fact that shares a word still passes where the
+words than the switched fact has there, which by itself gives the same exception and
+which no pair switches (`harness/pair_named_fact.py`). A wrong fact that shares a word still passes where the
 formula reads no such other fact.
 
 ## The heading of a tax form
