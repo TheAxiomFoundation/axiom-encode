@@ -1303,8 +1303,9 @@ class EncodeQueue:
         One row per unit whose state is not plain ``ready``: claimed
         (``reserved``), ``encoding``, a candidate (also from an open pull
         request) or a later landing step, ``refused``, ``blocked``, or
-        ``ready`` with an earlier attempt or refused version. With the
-        encoder versions that the ledger names. Read only.
+        ``ready`` with an earlier attempt, a refused version or an expired
+        ``encoding`` lease (``attempted``). With the encoder versions that
+        the ledger names. Read only.
         """
 
         work = _Work(self._store.snapshot())
@@ -1328,8 +1329,15 @@ class EncodeQueue:
                     open_pr=open_prs.get(citation),
                     one_attempt=one_attempt,
                 )
+                # A lease that expired after its encode started may have
+                # reached the model: an attempt, also with no report.
                 attempted = bool(
-                    entry and (entry["attempts"] or entry.get("refused_versions"))
+                    entry
+                    and (
+                        entry["attempts"]
+                        or entry.get("refused_versions")
+                        or entry["state"] == model.ENCODING
+                    )
                 )
                 if state == model.READY and not attempted:
                     continue
