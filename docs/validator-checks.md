@@ -654,7 +654,7 @@ One start of a replacement may have the basis `carried` (owner decision
 no start (`replacement_carry_refusal`). All of these hold:
 
 - The lane is the reviewed-replacement promotion, and the start has none of
-  the four bases. A new module has no replaced module and carries nothing.
+  the other bases. A new module has no replaced module and carries nothing.
 - Both modules write the date once, for the one rule with the same name, at
   the same version and the same start key. A changed name, a moved date, a
   rule without a name and a file with a repeated name carry nothing.
