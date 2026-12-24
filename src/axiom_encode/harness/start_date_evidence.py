@@ -881,6 +881,115 @@ _US_CODE_NUMBER_YEAR = re.compile(
 )
 
 
+# The year in the name of an Act that only names a law ("payments under Title I
+# of the Domestic Volunteer Service Act of 1973"), in three forms only. The
+# name stands as the law that something is paid or required under, that defines
+# or describes something, or that something accords with:
+# - a noun of :data:`_UNDER_AN_ACT`, "under", an optional locator ("section
+#   6(d)(2) of the") and the name;
+# - "defined in" or "described in", a locator and the name;
+# - "in accordance with", a locator and the name.
+# The name is capitalized words in one sentence, "Act of" and a year up to 2019:
+# a rule of this decade often starts with the Act that it names. A full stop
+# inside the name follows a single initial only ("Carl D. Perkins"), and a word
+# that opens a sentence ("The", "Under") is no name word. A text with a listed
+# word that can date something (:data:`_CAN_DATE`, anywhere in the unit) keeps
+# every Act year; that list only narrows. Any other year of an Act or of a
+# public law stays a stated date (7 U.S.C. 2016(f)(3): "Effective on the date
+# of enactment of the ... Act of 2008").
+_UNDER_AN_ACT = (
+    r"(?:[Pp]rograms?|[Pp]ayments?|[Bb]enefits?|[Aa]llowances?|[Aa]ssistance"
+    r"|[Rr]equirements?)"
+)
+_ACT_LOCATOR = (
+    rf"(?:[Ss]ection|[Tt]itle){_SPACE}(?:\d{{1,4}}|[IVX]{{1,6}})"
+    rf"(?:\([A-Za-z0-9]{{1,5}}\))*(?:{_SPACE}\([^()\d]{{1,60}}\))?{_SPACE}of{_SPACE}"
+)
+_ACT_NAME_WORD = (
+    r"(?!(?:The|This|That|These|Those|Such|An?|It|If|When|Where|Under|By|In|On|At"
+    r"|For|From|With|As|No|All|Any|Each|Every|Act)\b)"
+    r"(?:[A-Z]\.|[A-Z][\w'\u2019-]*,?)"
+)
+_ACT_NAME = (
+    rf"(?:the{_SPACE})?{_ACT_NAME_WORD}{_SPACE}"
+    rf"(?:(?:and|of|for|{_ACT_NAME_WORD}){_SPACE}){{0,12}}?"
+    rf"Act{_SPACE}of{_SPACE}(?P<year>19\d{{2}}|20[01]\d)"
+    r"(?!\d)"
+)
+_ACT_NAME_YEAR = re.compile(
+    rf"\b(?:{_UNDER_AN_ACT}{_SPACE}under{_SPACE}(?:the{_SPACE})?(?:{_ACT_LOCATOR})?"
+    rf"|(?:(?:defined|described){_SPACE}in|[Ii]n{_SPACE}accordance{_SPACE}with)"
+    rf"{_SPACE}{_ACT_LOCATOR})"
+    rf"{_ACT_NAME}"
+)
+_CAN_DATE_WORDS = (
+    # A stem with every ending, so that no form of the word is missed.
+    r"effect\w*",
+    "eff",
+    r"re-?enact\w*",
+    r"enact\w*",
+    r"pass(?:age|ed|es|ing)",
+    r"becom\w*",
+    "became",
+    r"adopt\w*",
+    r"sign(?:ed|ing|ature)",
+    "since",
+    "after",
+    r"afterwards?",
+    "thereafter",
+    "hereafter",
+    "before",
+    "prior",
+    r"previous(?:ly)?",
+    "earlier",
+    "later",
+    "until",
+    "till",
+    "through",
+    "thru",
+    "upon",
+    r"as\s+of",
+    r"time\s+of",
+    r"wake\s+of",
+    r"first\s+time",
+    r"first\s+appl\w*",
+    r"beg[aiu]n\w*",
+    r"commenc\w*",
+    r"start\w*",
+    r"end(?:s|ed|ing)?",
+    r"ceas\w*",
+    r"no\s+longer",
+    r"expir\w*",
+    r"sunset\w*",
+    r"terminat\w*",
+    r"date[sd]?",
+    r"in\s+force",
+    "operative",
+    r"retroactive(?:ly)?",
+    r"amend\w*",
+    r"repeal\w*",
+    r"revis\w*",
+    r"replac\w*",
+    r"chang\w*",
+    r"rais\w*",
+    r"increas\w*",
+    r"decreas\w*",
+    r"added",
+    "new",
+    "now",
+    r"(?:fiscal|calendar|tax|taxable|plan|program)\s+years?",
+)
+_CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
+
+
+def _act_name_years(text: str) -> Iterator[tuple[int, int]]:
+    """The years in a form of :data:`_ACT_NAME_YEAR`; none in a text that can date."""
+
+    if _CAN_DATE.search(text) is None:
+        for found in _ACT_NAME_YEAR.finditer(text):
+            yield found.span("year")
+
+
 def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
     """The year-shaped section numbers of each closed list of sections.
 
@@ -928,13 +1037,14 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
                 yield start + member.start("number"), start + member.end("number")
 
 
-def _without_section_numbers(text: str) -> str:
-    """``text`` with each year that is a section number blanked."""
+def _without_name_and_section_years(text: str) -> str:
+    """``text`` with each year blanked that is a section number or only names an Act."""
 
     spans = {
         *(match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)),
         *(match.span("year") for match in _US_CODE_NUMBER_YEAR.finditer(text)),
         *_listed_section_years(text),
+        *_act_name_years(text),
     }
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
@@ -951,12 +1061,12 @@ def text_prints_any_date(text: str) -> bool:
     the snapshot. So does a day of a month without a year (``(October 1)``,
     ``1 October``). The year of an Act's name or of a public law citation is a
     year like any other, but a year behind a hyphen (``P.L.260-2013``) is not
-    read; nor is a section number in a form of
-    :func:`_without_section_numbers`.
+    read; nor is a section number, or the year of an Act that only names a law,
+    in a form of :func:`_without_name_and_section_years`.
     """
 
     return (
-        _legacy_text_prints_any_date(_without_section_numbers(text))
+        _legacy_text_prints_any_date(_without_name_and_section_years(text))
         or metadata_text_prints_date(text)
         or bool(_DAY_WITHOUT_YEAR.search(text))
     )

@@ -656,10 +656,19 @@ Known limits of the rule:
   public law citation is a stated year: it bars the snapshot of the unit text.
   In one text the Act only names a program, in another its enactment is the
   start ("effective on the date of enactment of the ... Act of 2008", 7 U.S.C.
-  2016(f)(3)), and the code cannot tell them apart. A date-silent unit that
-  names such an Act therefore has no basis from the snapshot. Two stored pages
-  are such dead ends: `us-in/manual/dfr/snap-tanf-program-policy-manual/page-240`
-  and `page-271`.
+  2016(f)(3)). Three forms show that the Act only names a law, and there its year
+  is no date (`_ACT_NAME_YEAR`): programs, payments, benefits, allowances,
+  assistance or requirements `under` the named Act or a section or title of it;
+  `defined in` or `described in` a section of it; and `in accordance with` a
+  section of it. The year must be 2019 or earlier, because a rule of this decade
+  often starts with the Act that it names. A listed word anywhere in the unit
+  that can date something (`effective`, `enacted`, `amended`, `after`, `now`; the
+  list `_CAN_DATE_WORDS` holds stems and only narrows) keeps every Act year a
+  stated year. A date-silent unit with another form of an Act year has no basis
+  from the snapshot; two stored pages are such dead ends
+  (`us-in/manual/dfr/snap-tanf-program-policy-manual/page-240` and `page-271`).
+  Limit: a dating phrase with no listed word beside an accepted form is not seen
+  (`approved`, `implemented`).
 - A year behind a hyphen (`As added by P.L.260-2013`, the Indiana form) is not
   read, so a statute with no other date is date-silent and gets the snapshot.
 - The unit text also reads these as dates, so they bar the snapshot: an

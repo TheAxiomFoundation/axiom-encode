@@ -2672,9 +2672,7 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
 @pytest.mark.parametrize(
     "text",
     [
-        # Also where the year only names the Act: no form tells the two apart.
-        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
-        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
+        # Also where the year only names a law, outside the accepted forms.
         "Benefits under Public Law 93-647 (1974) are excluded.",
         "Benefits under Pub. L. 93-647 (1974) are excluded.",
         # The Act dates the provision.
@@ -2709,6 +2707,121 @@ def test_7_usc_2016_f_3_an_act_that_sets_the_date_bars_the_snapshot():
 )
 def test_an_act_or_public_law_year_bars_the_snapshot(text):
     _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Something is paid, run or required under the Act.
+        "Benefits under section 3 of the Railroad Retirement Act of 1974 are excluded.",
+        "Assistance under the Food and Nutrition Act of 2008 is excluded.",
+        "(ii) A program under section 236 of the Trade Act of 1974 (19 U.S.C. 2296);",
+        "Training allowances under Workforce Investment Act of 1998 are income.",
+        "Payments under Title I (VISTA, University Year for Action, etc.) of the "
+        "Domestic Volunteer Service Act of 1973 are excluded.",
+        "The person is exempt from work requirements under section 6(d)(2) of the "
+        "Food and Nutrition Act of 2008.",
+        # The Act defines or describes something.
+        "A course (as defined in section 3 of the Carl D. Perkins Career and "
+        "Technical Education Act of 2006) counts.",
+        "A worker described in section 246(a)(3)(B) of the Trade Act of 1974 counts.",
+        "Payments under the Agricultural Act of 2014 are excluded.",
+        # Something accords with a section of the Act.
+        "The agency must act in accordance with section 6(i) of the Food and "
+        "Nutrition Act of 2008.",
+    ],
+)
+def test_a_year_that_only_names_an_act_is_no_stated_date(text):
+    assert sde._legacy_text_prints_any_date(text)
+    ev = evidence()
+    assert ev.snapshot_barriers(text) == ()
+    assert found(module("2026-08-01"), ev, text=text) == []
+
+
+_NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The text has a date of its own.
+        "Amended October 1, 2025. " + _NAMES_AN_ACT,
+        "(10/01/2025) " + _NAMES_AN_ACT,
+        _NAMES_AN_ACT + " The 2025 limit is $50.",
+        _NAMES_AN_ACT + " (October 1)",
+        # A word anywhere in the unit can make the Act date the text.
+        _NAMES_AN_ACT + "\n\nThis paragraph takes effect with that Act.",
+        "Effective Date\n\n" + _NAMES_AN_ACT,
+        "Upon enactment, payments under the Agricultural Act of 2014 are excluded.",
+        "These rules first apply to payments under the Agricultural Act of 2014.",
+        "The section was reenacted in accordance with section 5 of the Agricultural "
+        "Act of 2014.",
+        "Since payments under the Agricultural Act of 2014 the limit is $50.",
+        "This applies for the first time to payments under the Agricultural Act of "
+        "2014.",
+        "The limit, as amended in accordance with section 5 of the Agricultural Act "
+        "of 2014, is $50.",
+        "The limit begins in accordance with section 5 of the Agricultural Act of 2014.",
+        "The limit is now set in accordance with section 5 of the Agricultural Act of "
+        "2014.",
+        # A second Act stands outside the forms.
+        _NAMES_AN_ACT + " The Agricultural Act of 2014 sets the limit.",
+        # The name does not run over a sentence end or a line without one.
+        "The person receives benefits under SNAP. The Agricultural Act of 2014 sets "
+        "the limit.",
+        "The person receives benefits under SNAP. Agricultural Act of 2014 rules set "
+        "the limit.",
+        "Assistance under TANF\nThe Personal Responsibility and Work Opportunity "
+        "Reconciliation Act of 1996 created this program.",
+        "Do not count payments under SSI. Under Title I of the Trade Act of 1974 a "
+        "limit applies.",
+        # A recent Act can be the start of the rule.
+        "Persons aged 55 to 64 must meet the work requirements under the One Big "
+        "Beautiful Bill Act of 2025.",
+        "The age limit is 54 in accordance with section 311 of the Fiscal "
+        "Responsibility Act of 2023.",
+        "Benefits under the Families First Act of 2020 are excluded.",
+        # No name, no locator where the form needs one, or a range of years.
+        "Benefits under the Act of 2008 are excluded.",
+        "Benefits under an act of 2008 are excluded.",
+        "The limit accords with, and is in accordance with the Agricultural Act of "
+        "2014.",
+        "A course as defined in the Higher Education Act of 1965 counts.",
+        "Benefits under the Budget Act of 2014\u20132015 are excluded.",
+        "Subprograms under the\u00a0\u00a0Act of 2008 are excluded.",
+        "Benefits under the\n\nFood and Nutrition Act of 2008 are excluded.",
+        # Another relation to the Act.
+        "Benefits set by the Food and Nutrition Act of 2008 are excluded.",
+        "The exclusion under the Food and Nutrition Act of 2008 applies.",
+    ],
+)
+def test_an_act_name_beside_anything_that_can_date_still_bars(text):
+    _bars_the_snapshot(text)
+
+
+@pytest.mark.parametrize(
+    "word",
+    """
+    effect|effects|effective|effectively|eff|enact|enacted|enactment|re-enacted|passage
+    enacting|enacts|reenacted|passed|passes|passing|became|become|becomes|becoming|adopt|adopted|adopts|adoption|adopting
+    signed|signing|signature|since|after|afterward|afterwards|thereafter|hereafter|before|prior
+    previous|previously|earlier|later|until|till|through|thru|upon|as of|time of|wake of
+    first time|first apply|first applies|first applied|first applicable|begin|begins|beginning|began|begun|commence
+    commences|commenced|commencing|commencement|start|starts|started|starting|end|ends
+    ended|ending|cease|ceases|ceased|no longer|expire|expires|expired|expiration|expiring|sunset
+    sunsets|sunsetting|terminate|terminates|terminated|termination|date|dates|dated|in force
+    operative|retroactive|retroactively|amend|amends|amended|amending|amendment
+    amendments|repeal|repealed|repeals|revise|revised|revises|revision|revisions|replace|replaced
+    replaces|replacing|replacement|change|changed|changes|changing|raise|raised|raises|raising|increase|increased
+    increases|increasing|decrease|decreased|added|new|now|fiscal year|fiscal years|calendar year|calendar years
+    tax year|tax years|taxable year|taxable years|plan year|plan years|program year
+    program years
+    """.strip()
+    .replace("\n", "|")
+    .split("|"),
+)
+def test_each_word_that_can_date_keeps_the_act_year(word):
+    _bars_the_snapshot(f"({word.strip().upper()}) {_NAMES_AN_ACT}")
 
 
 @pytest.mark.parametrize(
@@ -2891,7 +3004,7 @@ def test_a_section_number_is_no_stated_year(text):
 def test_a_year_that_is_no_tight_section_number_bars_the_snapshot(text):
     _bars_the_snapshot(text)
     # The bare-year reader sees it after the section numbers are blanked.
-    assert sde._legacy_text_prints_any_date(sde._without_section_numbers(text))
+    assert sde._legacy_text_prints_any_date(sde._without_name_and_section_years(text))
 
 
 @pytest.mark.parametrize("day", ["by March 3", "(October 1)"])
