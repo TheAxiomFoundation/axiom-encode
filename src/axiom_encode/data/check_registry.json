@@ -2084,11 +2084,11 @@
       "fix": "Write `required: true` under `module.proof_validation`, without quotes.",
       "gate": "ci",
       "id": "proof:requirement/malformed",
-      "requires": "A non-empty `module.proof_validation` holds one key, `required`, once, and its value is an unquoted true or false.",
+      "requires": "`module.proof_validation`, when written, is a mapping that is empty or holds only the key `required`, once, with an unquoted true or false.",
       "severity": "important",
       "site": "axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
       "title": "Proof requirement is not a real true or false",
-      "why": "Only a real true makes a module ask for a proof on each policy rule. Any other value left that off without an error."
+      "why": "Only a real true makes a module ask for a proof on each policy rule. Another value, a mistyped key or a repeated key can turn that off without an error."
     },
     {
       "category": "proof:source-evidence",

@@ -230,3 +230,16 @@ def test_proof_validate_names_the_file_and_the_field(
         assert FIELD in entry["issues"][0]
     else:
         assert f"File: {module}" in out and FIELD in out
+
+
+@pytest.mark.parametrize("block", ["{required: false}", "{}", "{required: 'true'}"])
+def test_the_proof_repair_writes_one_requirement(block):
+    content = document(
+        "  source_verification:\n    corpus_citation_path: us/statute/99/1\n"
+        f"  proof_validation: {block}"
+    )
+    repaired, rules = cli._repair_missing_source_proof_atoms(content)
+    assert rules == ["sample_amount"]
+    result = validate_rulespec_proofs(repaired, require_policy_proofs=True)
+    assert result.issues == []
+    assert validate_rulespec_proofs(repaired).proof_required

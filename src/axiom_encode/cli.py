@@ -23473,6 +23473,14 @@ def _repair_missing_source_proof_atoms(content: str) -> tuple[str, list[str]]:
     if not repairs_by_rule:
         return content, []
 
+    if (
+        isinstance(module, dict)
+        and "proof_validation" in module
+        and module["proof_validation"] != {"required": True}
+    ):
+        # Change the block that is there; a second one would be a repeated key.
+        return _insert_missing_source_proof_atoms_structured(payload, repairs_by_rule)
+
     lines = content.splitlines(keepends=True)
     lines = _ensure_module_proof_validation_required(lines, module)
     repaired_lines, repaired_rules = _insert_missing_source_proof_atoms(

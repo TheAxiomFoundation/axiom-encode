@@ -763,12 +763,13 @@ CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
     "proof:requirement/malformed",
     title="Proof requirement is not a real true or false",
     requires=(
-        "A non-empty `module.proof_validation` holds one key, `required`, once, "
-        "and its value is an unquoted true or false."
+        "`module.proof_validation`, when written, is a mapping that is empty or "
+        "holds only the key `required`, once, with an unquoted true or false."
     ),
     why=(
         "Only a real true makes a module ask for a proof on each policy rule. "
-        "Any other value left that off without an error."
+        "Another value, a mistyped key or a repeated key can turn that off "
+        "without an error."
     ),
     fix="Write `required: true` under `module.proof_validation`, without quotes.",
     cause="encoder_output",
