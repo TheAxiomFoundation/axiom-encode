@@ -74349,6 +74349,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 target=target,
             )
         )
+        dropped_requirement_issues = [
+            retype(issue, f"{relative_output}: {issue}")
+            for issue in proof_requirement_preservation_issues(
+                existing_content, generated_content
+            )
+        ]
         preservation_issues = _source_relation_preservation_issues(
             existing_content,
             generated_content,
@@ -74356,12 +74362,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         if preservation_issues:
             return (
                 False,
-                [f"{relative_output}: {issue}" for issue in preservation_issues],
+                [
+                    *(f"{relative_output}: {issue}" for issue in preservation_issues),
+                    *dropped_requirement_issues,
+                ],
                 {},
             )
-        dropped_requirement_issues = proof_requirement_preservation_issues(
-            existing_content, generated_content
-        )
 
     with tempfile.TemporaryDirectory() as tmpdir:
         # macOS returns the trusted temporary root through the /var symlink;
@@ -74473,6 +74479,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     {},
                 )
             old_content = legacy_replacement.deleted_files[0].raw.decode("utf-8")
+            dropped_requirement_issues = dropped_requirement_issues or [
+                retype(issue, f"{relative_output}: {issue}")
+                for issue in proof_requirement_preservation_issues(
+                    old_content, generated_content
+                )
+            ]
             preservation_issues = _source_relation_preservation_issues(
                 old_content,
                 output_file.read_text(),
@@ -74480,13 +74492,15 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if preservation_issues:
                 return (
                     False,
-                    [f"{relative_output}: {issue}" for issue in preservation_issues],
+                    [
+                        *(
+                            f"{relative_output}: {issue}"
+                            for issue in preservation_issues
+                        ),
+                        *dropped_requirement_issues,
+                    ],
                     {},
                 )
-            dropped_requirement_issues = (
-                dropped_requirement_issues
-                or proof_requirement_preservation_issues(old_content, generated_content)
-            )
             try:
                 _stage_legacy_replacement_overlay(
                     legacy_replacement,
@@ -74500,10 +74514,6 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             # The candidate is refused below. Its other findings are those of the
             # module with the requirement, which turns more checks on.
             overlay_target.write_text(with_proof_requirement(generated_content))
-            dropped_requirement_issues = [
-                retype(issue, f"{relative_output}: {issue}")
-                for issue in dropped_requirement_issues
-            ]
         overlay_test = _rulespec_test_path(overlay_target)
         generated_companion = output_test.exists()
         if generated_companion:

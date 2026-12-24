@@ -2232,7 +2232,7 @@
       "severity": "important",
       "site": "axiom_encode/encode_apply_checks.py:proof_requirement_preservation_issues",
       "title": "Replacement drops the strict-proof requirement",
-      "why": "Without the flag the test-input check and the proof checks of the module's own repository pass over the module."
+      "why": "Without the flag the test-input check skips the module, and its own repository no longer asks for a proof on each policy rule."
     },
     {
       "category": "rulespec:unread-input",

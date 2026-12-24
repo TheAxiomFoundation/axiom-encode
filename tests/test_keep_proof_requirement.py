@@ -6,6 +6,7 @@ that installs a replacement is covered: encode, legacy replacement and the
 reviewed replacement writer.
 """
 
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,11 @@ from axiom_encode import cli
 from axiom_encode.encode_apply_checks import (
     proof_requirement_preservation_issues,
     with_proof_requirement,
+)
+from axiom_encode.harness.admission import issue_category
+from axiom_encode.legacy_replacement import (
+    DESTINATION_PREDECESSOR_CANONICALIZED_UNOWNED_DUPLICATE,
+    LegacyReplacementFile,
 )
 from tests.test_encode_review_finding_apply import (
     BASE_CASES,
@@ -39,6 +45,12 @@ __all__ = ["run_encode_apply", "staged"]
 DROPPED = "Generated RuleSpec dropped `module.proof_validation.required: true`"
 ABSENT = object()
 REQUIRED = {"required": True}
+NOT_REQUIRED = {"required": False}
+RELATION = {
+    "name": "authority_link",
+    "kind": "source_relation",
+    "source_relation": {"type": "sets", "target": "us:statutes/26/2#other"},
+}
 WEAKER = [ABSENT, {}, {"required": False}, {"required": "true"}, {"required": 1}, None]
 
 
@@ -189,63 +201,175 @@ def test_encode_still_reports_the_defect_of_such_a_file(run_encode_apply, genera
     assert "no module" in attempt.run.outcome["apply_error"]
 
 
-@pytest.mark.parametrize("proof", [ABSENT, REQUIRED])
-def test_legacy_replacement_reads_the_deleted_module(staged, monkeypatch, proof):
-    old = yaml.safe_load(staged.target.read_text())
-    old["module"]["proof_validation"] = REQUIRED
-    staged.target.write_text(yaml.safe_dump(old))
-    commit(staged.source)
-    generated = staged.tmp / "output" / "codex-test-model" / REL
-    generated.parent.mkdir(parents=True)
-    new = yaml.safe_load(staged.target.read_text())
-    new["module"] = {"source_verification": {"corpus_citation_path": CITATION}}
-    if proof is not ABSENT:
-        new["module"]["proof_validation"] = proof
-    generated.write_text(yaml.safe_dump(new))
-    generated.with_name("consumer.test.yaml").write_text("[]\n")
-    result = SimpleNamespace(output_file=str(generated), runner="codex-test-model")
-    setattr(result, cli._LEGACY_REPLACEMENT_ATTR, replacement_contract(staged))
-    # The stamp and the engine binding need signing evidence; nothing is signed.
-    monkeypatch.setattr(
-        cli, "_stamp_generated_source_attestation_for_apply", lambda *a: None
-    )
-    monkeypatch.setattr(cli, "_generated_result_source_metadata", lambda *a: None)
-    monkeypatch.setattr(cli, "_pinned_apply_engine_binding", lambda *a: None)
-    reached = []
+@pytest.fixture
+def legacy_overlay(staged, monkeypatch):
+    """Run the real overlay for a legacy replacement, with stubbed validators."""
 
-    def validate(_pipeline, *, overlay_target, **_kwargs):
-        reached.append(overlay_target)
-        return [(overlay_target, SimpleNamespace(all_passed=True, results={}))]
-
-    monkeypatch.setattr(cli, "_validate_overlay_files", validate)
-    if proof is ABSENT:
-        # A check that runs after the validators pass is reported as well.
+    def run(
+        old_proof, new_proof, *, destination_proof=None, relation=False, new_text=None
+    ):
+        old = yaml.safe_load(staged.target.read_text())
+        new = yaml.safe_load(staged.target.read_text())
+        old["module"]["proof_validation"] = old_proof
+        if relation:
+            old["rules"].append(RELATION)
+        staged.target.write_text(yaml.safe_dump(old))
+        commit(staged.source)
+        contract = replacement_contract(staged)
+        if destination_proof is not None:
+            old["module"]["proof_validation"] = destination_proof
+            raw = yaml.safe_dump(old).encode()
+            staged.target.write_bytes(raw)
+            commit(staged.source)
+            contract = contract._replace(
+                destination_predecessor_class=DESTINATION_PREDECESSOR_CANONICALIZED_UNOWNED_DUPLICATE,
+                destination_predecessor_files=(
+                    LegacyReplacementFile(
+                        contract.destination, hashlib.sha256(raw).hexdigest(), raw
+                    ),
+                ),
+            )
+        generated = staged.tmp / "output" / "codex-test-model" / REL
+        generated.parent.mkdir(parents=True)
+        new["module"] = {"source_verification": {"corpus_citation_path": CITATION}}
+        if new_proof is not ABSENT:
+            new["module"]["proof_validation"] = new_proof
+        text = yaml.safe_dump(new)
+        generated.write_text(text.replace(*new_text) if new_text else text)
+        generated.with_name("consumer.test.yaml").write_text("[]\n")
+        result = SimpleNamespace(output_file=str(generated), runner="codex-test-model")
+        setattr(result, cli._LEGACY_REPLACEMENT_ATTR, contract)
+        # The stamp and the engine binding need signing evidence; nothing is signed.
+        for name in (
+            "_stamp_generated_source_attestation_for_apply",
+            "_generated_result_source_metadata",
+            "_pinned_apply_engine_binding",
+        ):
+            monkeypatch.setattr(cli, name, lambda *a: None)
         monkeypatch.setattr(
             cli,
-            "_required_deferred_output_contract_issues",
-            lambda *a, **k: ["missing contract output"],
+            "_validate_overlay_files",
+            lambda _pipeline, *, overlay_target, **_kwargs: [
+                (overlay_target, SimpleNamespace(all_passed=True, results={}))
+            ],
         )
-    ok, issues, _ = (
-        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release(
-            result,
-            output_root=staged.tmp / "output",
-            policy_repo_path=staged.source / "ca",
-            axiom_rules_path=staged.tmp / "engine",
-            axiom_rules_engine_ref=PIN,
-            local_corpus_release=_write_test_corpus_release(
-                staged.tmp, [{"citation_path": CITATION, "body": BODY}]
-            ),
-            validate_dependents=False,
+        ok, issues, _ = (
+            cli._validate_generated_encoding_candidate_in_policy_overlay_with_release(
+                result,
+                output_root=staged.tmp / "output",
+                policy_repo_path=staged.source / "ca",
+                axiom_rules_path=staged.tmp / "engine",
+                axiom_rules_engine_ref=PIN,
+                local_corpus_release=_write_test_corpus_release(
+                    staged.tmp, [{"citation_path": CITATION, "body": BODY}]
+                ),
+                validate_dependents=False,
+            )
         )
+        return ok, issues
+
+    return run
+
+
+def test_legacy_replacement_reads_the_deleted_module(legacy_overlay, monkeypatch):
+    # A check that runs after the validators pass is reported as well.
+    monkeypatch.setattr(
+        cli,
+        "_required_deferred_output_contract_issues",
+        lambda *a, **k: ["missing contract output"],
     )
-    if proof is ABSENT:
-        assert not ok and reached
-        assert len(issues) == 2 and DROPPED in issues[0]
-        assert "missing contract output" in issues[1]
-        assert issues[0].check == "rulespec:proof-requirement-dropped"
-    else:
-        assert ok, issues
-        assert reached
+    ok, issues = legacy_overlay(REQUIRED, ABSENT)
+    assert not ok and len(issues) == 2
+    assert issues[0].startswith(f"{REL}: {DROPPED}")
+    assert issues[0].check == "rulespec:proof-requirement-dropped"
+    assert "missing contract output" in issues[1]
+
+
+def test_legacy_replacement_that_keeps_the_requirement_passes(legacy_overlay):
+    ok, issues = legacy_overlay(REQUIRED, REQUIRED)
+    assert ok, issues
+
+
+@pytest.mark.parametrize(
+    ("old_proof", "destination_proof"),
+    [(REQUIRED, NOT_REQUIRED), (NOT_REQUIRED, REQUIRED)],
+)
+def test_legacy_replacement_reads_the_module_and_its_destination(
+    legacy_overlay, old_proof, destination_proof
+):
+    ok, issues = legacy_overlay(old_proof, ABSENT, destination_proof=destination_proof)
+    assert not ok
+    assert [DROPPED in issue for issue in issues] == [True]
+
+
+def test_legacy_replacement_reports_a_dropped_relation_beside_it(legacy_overlay):
+    ok, issues = legacy_overlay(REQUIRED, ABSENT, relation=True)
+    assert not ok and len(issues) == 2
+    assert "dropped existing source_relation" in issues[0]
+    assert DROPPED in issues[1]
+    assert issues[1].check == "rulespec:proof-requirement-dropped"
+
+
+def test_encode_reports_a_dropped_relation_beside_it(run_encode_apply):
+    base = yaml.safe_load(rulespec(REQUIRED))
+    base["rules"].append(RELATION)
+    attempt = encode(
+        run_encode_apply,
+        yaml.safe_dump(base, sort_keys=False),
+        rulespec(formula="14"),
+        retry=True,
+    )
+    feedback = attempt.generate.call_args_list[1].kwargs["validation_retry_feedback"]
+    for expected in ("dropped existing source_relation", DROPPED):
+        assert any(expected in issue for issue in feedback)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "module: {summary: a, summary: b}\nrules: [1]\n",
+        "module: [proof_validation]\nrules: [1]\n",
+        "module: {proof_validation: {required: false, note: 0x" + "f" * 5000 + "}}\n",
+    ],
+    ids=["repeated-key", "module-list", "unwritable-number"],
+)
+def test_a_module_that_cannot_be_rewritten_is_left_as_it_is(content):
+    assert with_proof_requirement(content) == content
+
+
+@pytest.mark.parametrize("proof", ["true", "[]", "{required: false}"])
+def test_the_rewrite_sets_only_the_requirement(proof):
+    content = f"module: {{summary: a, proof_validation: {proof}}}\nrules: [1]\n"
+    assert yaml.safe_load(with_proof_requirement(content)) == {
+        "module": {"summary": "a", "proof_validation": REQUIRED},
+        "rules": [1],
+    }
+    kept = "module: {proof_validation: {required: false, note: b}}\n"
+    assert yaml.safe_load(with_proof_requirement(kept)) == {
+        "module": {"proof_validation": {"required": True, "note": "b"}}
+    }
+
+
+def test_a_module_that_cannot_be_rewritten_is_still_refused(legacy_overlay):
+    # The YAML loads, but Python refuses to print the number again.
+    ok, issues = legacy_overlay(
+        REQUIRED,
+        NOT_REQUIRED,
+        new_text=("required: false", "required: false\n    note: 0x" + "f" * 5000),
+    )
+    assert not ok
+    assert [DROPPED in issue for issue in issues] == [True]
+
+
+@pytest.mark.parametrize("base", ["module: [", "", "- a", "module: []\nrules: []\n"])
+def test_a_base_that_is_no_strict_module_asks_for_nothing(base):
+    assert proof_requirement_preservation_issues(base, rulespec()) == []
+
+
+def test_admission_scoring_knows_the_refusal():
+    (issue,) = proof_requirement_preservation_issues(rulespec(REQUIRED), rulespec())
+    for text in (issue, f"{REL}: {issue}"):
+        assert issue_category(text) == "overlay_proof_requirement_dropped"
 
 
 def test_the_reviewed_replacement_writer_refuses_before_validation(

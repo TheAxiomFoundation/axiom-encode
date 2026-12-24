@@ -53,8 +53,8 @@ _PROOF_REQUIREMENT_DROPPED = declare_check(
         "module that it replaces has it."
     ),
     why=(
-        "Without the flag the test-input check and the proof checks of the "
-        "module's own repository pass over the module."
+        "Without the flag the test-input check skips the module, and its own "
+        "repository no longer asks for a proof on each policy rule."
     ),
     fix="Add `required: true` under `module.proof_validation`.",
     cause="encoder_output",
@@ -79,8 +79,9 @@ def proof_requirement_preservation_issues(
 ) -> list[str]:
     """Return an issue when generated content drops the strict-proof requirement.
 
-    Without `module.proof_validation.required: true` the test-input check and the
-    proof checks of the module's own repository pass over the module.
+    Without `module.proof_validation.required: true` the test-input check skips the
+    module, and the default proof validation of its repository no longer asks for a
+    proof on each policy rule. It still checks the proofs that are there.
     """
     generated = _loaded_mapping(generated_content)
     # A generated file that is no mapping is refused where it is validated. One
@@ -96,8 +97,8 @@ def proof_requirement_preservation_issues(
         ValidationIssue(
             "Generated RuleSpec dropped `module.proof_validation.required: true`, "
             "which the module that it replaces has. Regenerate with the requirement "
-            "under `module`; without it the module's proof and test-input checks "
-            "are off.",
+            "under `module`; without it the test-input check skips the module and "
+            "its policy rules need no proof in its repository.",
             check=_PROOF_REQUIREMENT_DROPPED,
             subject=IssueSubject(field="module.proof_validation.required"),
             expected="true",
@@ -106,20 +107,21 @@ def proof_requirement_preservation_issues(
 
 
 def with_proof_requirement(content: str) -> str:
-    """The module with the strict-proof requirement set, when it can be loaded."""
+    """The module with the requirement set, or unchanged when it cannot be rewritten."""
     try:
         payload = _safe_load_unique_keys(content)
+        module = payload.get("module") if isinstance(payload, dict) else None
+        if not isinstance(module, dict):
+            return content
+        proof = module.get("proof_validation")
+        module["proof_validation"] = {
+            **(proof if isinstance(proof, dict) else {}),
+            "required": True,
+        }
+        # Writing can fail too: Python refuses to print a very large integer.
+        return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
     except (yaml.YAMLError, ValueError, RecursionError):
         return content
-    module = payload.get("module") if isinstance(payload, dict) else None
-    if not isinstance(module, dict):
-        return content
-    proof = module.get("proof_validation")
-    module["proof_validation"] = {
-        **(proof if isinstance(proof, dict) else {}),
-        "required": True,
-    }
-    return safe_dump_yaml(payload, sort_keys=False, allow_unicode=True)
 
 
 def _loaded_mapping(content: str) -> dict[str, Any] | None:
