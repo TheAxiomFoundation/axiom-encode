@@ -82,7 +82,7 @@ KEPT = {
     "labels-twice": (
         "Effective Date: {n} Approval Date: x Effective Date: 7 Approval Date: y"
     ),
-    "part-of-a-word": "NonEffective Date: {n} Approval Date: x",
+    "part-of-a-word": "Non-Effective Date: {n} Approval Date: x",
     "page-word-beside-a-date": "Effective Date: March 1, 2020 Page {n}",
 }
 
@@ -147,3 +147,11 @@ def test_the_line_keeps_its_arithmetic_reading():
         assert released(source, citation, siblings(line)) == [(RULE, "6")]
         with sc._proven_running_header_scope(citation, source):
             assert sc._PROVEN_RUNNING_HEADER_ITEMS.get() == ()
+
+
+def test_a_recorded_page_line_keeps_its_proof_beside_such_a_line():
+    header = "10/24 VOLUME V, PART II, PAGE 12"
+    citation = "us-va/manual/dss/snap/full-manual/page-40"
+    pages = {m: f"{LINE.format(n=m)}\n\nBody {m}." for m in range(35, 46)}
+    source = f"{LINE.format(n=40)}\n{header}\n\n{BODY}"
+    assert released(source, citation, pages) == [(labels.RULE_RUNNING_HEADER, header)]
