@@ -74,9 +74,10 @@ _RULE_SOURCE_OTHER_CITATION = re.compile(
 _LINE_MARKER = re.compile(
     r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$)"
 )
+# The stored rows write a dashed section with an en dash, as in 1395w–4.
 # us/statute/<title>/<section>[/<subsection>]/<paragraph>/<subparagraph>[/<clause>]
 _US_CODE_UNIT = re.compile(
-    r"us/statute/(?P<title>\d+)/(?P<section>\d[0-9A-Za-z-]*)/"
+    r"us/statute/(?P<title>\d+)/(?P<section>\d[0-9A-Za-z\u2013-]*)/"
     r"(?:(?P<subsection>(?P<letter>[a-z])(?P=letter){0,2})/)?"
     r"(?P<paragraph>[1-9]\d*)/"
     r"(?P<subparagraph>(?P<capital>[A-Z])(?P=capital)?)(?:/(?P<clause>[ivxl]+))?"
@@ -302,9 +303,13 @@ def rule_source_us_code_chains(
     unit_chain = us_code_unit_chain(corpus_citation_path)
     if unit is None or unit_chain is None or not isinstance(rule_source, str):
         return ()
+    # The repair hint writes the section with a hyphen, whatever the row has.
+    section = "[-\u2013]".join(
+        re.escape(part) for part in re.split(r"[-\u2013]", unit.group("section"))
+    )
     citation = re.fullmatch(
         rf"\s*{unit.group('title')}\s+U\.?\s?S\.?\s?C\.?\s*(?:§\s*)?"
-        rf"{re.escape(unit.group('section'))}\s*"
+        rf"{section}\s*"
         rf"(?P<levels>{_RULE_SOURCE_SUBSECTION_SCOPE.pattern})",
         rule_source,
     )

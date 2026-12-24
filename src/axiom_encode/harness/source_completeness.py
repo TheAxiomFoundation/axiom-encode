@@ -87,7 +87,6 @@ from axiom_encode.harness.imported_judgment_resolution import (
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
-    us_code_unit_chain,
 )
 from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
@@ -684,7 +683,7 @@ _EXPLICIT_SENTENCE_MARKER = re.compile(
 )
 _EDITORIAL_OMISSION_ONLY = re.compile(
     r"^\s*"
-    r"(?:(?:\((?:\d+[a-z]?|[a-z])\)|\d+[a-z]?\.|[a-z]\))\s*)?"
+    r"(?:(?:\((?:\d+[a-z]?|[a-z]{1,2}|[ivxl]+)\)|\d+[a-z]?\.|[a-z]\))\s*)?"
     r"(?:bis\s+\(\d+[a-z]?\)\s*)?"
     r"(?:\(\s*)?"
     r"(?:weggefallen|aufgehoben|omitted|\.{3,})"
@@ -5236,23 +5235,13 @@ def recognize_source_structure(
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
-        leaf_items = leaf_paragraph_roman_items(source_text, corpus_citation_path)
-        outline = None
-        if leaf_items and us_code_unit_chain(corpus_citation_path):
-            # The address places every line label of the unit's list, so labels
-            # inside the items open no outline of their own. Parts that stand
-            # before the list are not its items: then the outline stays.
-            outline = _qualified_parenthesized_legal_outline_markers(source_text)
-            if any(marker.start < leaf_items[0].line_start for marker in outline):
-                leaf_items = ()
-            else:
-                outline = ()
         return _with_display_paths(
             _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
-                qualified_markers=outline,
-                leaf_roman_items=leaf_items,
+                leaf_roman_items=leaf_paragraph_roman_items(
+                    source_text, corpus_citation_path
+                ),
             )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
@@ -5398,7 +5387,7 @@ def _recognize_source_structure(
             # labels and cannot nest (A); each item takes its run path, which
             # keeps the unit-relative path that (i) and (v) already get here.
             # The address of a U.S. Code unit proves its clauses or subclauses
-            # the same way.
+            # the same way. An outline that the text proves (above) goes first.
             leaf_item_paths = {
                 item.marker_start: item.path for item in leaf_roman_items
             }

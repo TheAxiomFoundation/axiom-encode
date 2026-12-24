@@ -12,7 +12,10 @@ import json
 
 import pytest
 
-from axiom_encode.harness.leaf_paragraph_roman import leaf_paragraph_roman_items
+from axiom_encode.harness.leaf_paragraph_roman import (
+    leaf_paragraph_roman_items,
+    rule_source_us_code_chains,
+)
 from axiom_encode.harness.proof_validator import (
     _leaf_run_of_excerpt,
     _us_code_unit_excerpt_is_in_scope,
@@ -412,6 +415,8 @@ def test_the_units_own_label_may_open_the_body():
     [
         "us/statute/42/1396a/xx/9/A",
         "us/statute/42/1396r-8/k/1/A",
+        "us/statute/42/1395w\u20134/b/1/A",  # as the stored rows write it
+        "us/statute/26/1400Z\u20132/d/2/D",
         "us/statute/42/1395x/s/2/AA",
         "us/statute/20/1087e/q/1/D",
         "us/statute/26/1/z/1/I",
@@ -489,7 +494,34 @@ def test_any_other_address_keeps_the_flat_reading(unit):
         ("If—\n(i) one;\n(ii) two under clause\n(iii) of subparagraph (D).", UNIT_E),
         ("If—\n(i) one;\n(ii) two.\n(iii) and (iv) of paragraph (2) apply.", UNIT_E),
         ("If—\n(i) one;\n(ii) not excluded by clause\n(iii) alone.", UNIT_E),
+        *(
+            (f"If—\n(i) one;\n(ii) two, as in item\n(iii) {after}.", UNIT_E)
+            for after in (
+                "of subparagraph (D)",
+                "of this section",
+                "of such clause",
+                "of the paragraph",
+                "of title 42",
+                "and (iv)",
+                "or (iv)",
+                "to (v)",
+                "through (v)",
+            )
+        ),
+        *(
+            (f"If—\n(i) one;\n(ii) two, {before}\n(iii) alone.", UNIT_E)
+            for before in (
+                "see clause",
+                "see clauses",
+                "see Clause",
+                "see subclause",
+                "see paragraph",
+                "see section",
+                "under",
+            )
+        ),
         # Another indent.
+        ("If—\n(i) one:\n  (I) a;\n    (II) b;\n(ii) two.", UNIT_E),
         ("If—\n(i) one;\n  (ii) two;\n(iii) three.", UNIT_E),
         ("If—\n  (i) one:\n(I) a;\n(II) b;\n  (ii) two.", UNIT_E),
         # Labels the run cannot place: attached, listed, bracketed.
@@ -500,6 +532,10 @@ def test_any_other_address_keeps_the_flat_reading(unit):
         ("If (i) one, (ii) two, or (iii) three.", UNIT_E),
         ("If—\n(i) one; (ii) two; or\n(iii) three.", UNIT_E),
         # Ninth item (ii) or second clause (ii)?
+        (
+            _list("i", "I", "II", *(x * 2 for x in "abcdefgh"), "ii"),
+            UNIT_E,
+        ),
         (
             _list(
                 *("i", "I", "aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh"),
@@ -530,12 +566,91 @@ def test_numbered_parts_before_the_list_keep_the_earlier_reading():
     assert _paths(text, UNIT_E) == _paths(text, "us/statute/20/9999")
 
 
-def test_labels_inside_the_items_do_not_hide_the_list():
+def test_an_outline_inside_the_items_keeps_the_earlier_reading():
     text = (
-        "If—\n\n(I) the lesser of: (a) one; (b) two; (c) three\n\n"
-        "(II) see 42 U.S.C. 7(a)(1). (1) first. (2) second."
+        "See 42 U.S.C. 7.\n\n(I) (a) fees. (1) two; and (2) Income counts. (b) fees."
+        "\n\n(II) (b) under subsection"
     )
-    assert _paths(text, UNIT_E_I) == ["i", "ii"]
+    earlier = _paths(text, "us/statute/20/9999")
+    assert "a/1" in "\n".join(earlier)
+    assert _paths(text, UNIT_E_I) == earlier
+
+
+@pytest.mark.parametrize(
+    ("body", "labels"),
+    [
+        ("(I) the lesser of (a) one or (b) two;\n\n(II) three.", ["i", "ii"]),
+        ("(I) (a) one; or (b) two;\n\n(II) three.", ["i", "ii"]),
+    ],
+)
+def test_labels_inside_a_sentence_leave_the_list_as_it_is(body, labels):
+    assert _paths(f"If—\n\n{body}", UNIT_E_I) == labels
+
+
+@pytest.mark.parametrize("omitted", ["Omitted.", "Omitted", "(omitted)"])
+@pytest.mark.parametrize(("labels", "unit"), LABEL_ROWS)
+def test_an_omitted_item_asks_for_nothing(labels, unit, omitted):
+    text = (
+        f"{CHAPEAU}\n\n({labels[0]}) {CONDITIONS[0]}\n\n({labels[1]}) {omitted}"
+        f"\n\n({labels[2]}) {CONDITIONS[2]}"
+    )
+    content = _module(
+        unit,
+        source=unit,
+        excerpts=[f"({labels[0]}) {CONDITIONS[0]}", f"({labels[2]}) {CONDITIONS[2]}"],
+        facts=(FACTS[0], FACTS[2]),
+    )
+    assert _structure_issues(content, text, unit, (FACTS[0], FACTS[2])) == []
+
+
+@pytest.mark.parametrize("dash", ["-", "\u2013"])
+def test_a_dashed_section_reads_and_cites_with_either_dash(dash):
+    unit = "us/statute/42/9999w\u20134/b/3/A"
+    labels = ("i", "ii", "iii")
+    text = _body(labels)
+    quotes = [f"({a}) {b}" for a, b in zip(labels, CONDITIONS, strict=True)]
+    source = f"42 U.S.C. 9999w{dash}4(b)(3)(A)"
+    short = _module(unit, source=source, excerpts=quotes[:1], facts=FACTS[:1])
+    assert len(_missed(_structure_issues(short, text, unit, FACTS[:1]))) == 2
+    full = _module(unit, source=source, excerpts=quotes, facts=FACTS)
+    assert _structure_issues(full, text, unit, FACTS) == []
+    for quote in quotes:
+        assert not _scope_refused(unit, text, source, quote)
+
+
+@pytest.mark.parametrize(
+    ("cited", "items"),
+    [
+        ("(z)(1)(E)(i), (iii)", ["i", "iii"]),
+        ("(z)(1)(E)(i)-(iii)", ["i", "ii", "iii"]),
+        # Not one list or range of the unit's own items.
+        ("(z)(1)(E), (i)", []),
+        ("(z)(1)(E)(i)(i), (ii)", []),
+        ("(z)(1)(E)(i), (ii)(i)", []),
+        ("(z)(1)(E)(i), (b)", []),
+        ("(z)(1)(E)(b), (i)", []),
+        ("(z)(1)(E)(iii)-(i)", []),
+        ("(z)(1)(E)(ii)-(ii)", []),
+    ],
+)
+def test_a_cited_list_names_only_items_of_the_units_own_list(cited, items):
+    chains = rule_source_us_code_chains(f"20 U.S.C. 9999{cited}", UNIT_E)
+    assert chains == tuple(("z", "1", "e", item) for item in items)
+
+
+@pytest.mark.parametrize(
+    ("labels", "unit", "omitted"),
+    [
+        (("i", "ii", "iii", "iv"), UNIT_E, "iii"),
+        (("I", "aa", "bb", "cc", "II"), UNIT_E_I, "i/bb"),
+    ],
+)
+def test_an_omitted_item_with_any_label_is_no_part(labels, unit, omitted):
+    label = omitted.rpartition("/")[2]
+    text = _list(*labels)
+    gone = text.replace(f"condition {label} holds;", "Omitted.")
+    assert gone != text
+    assert _paths(gone, unit) == [x for x in _paths(text, unit) if x != omitted]
 
 
 def test_windows_line_ends_read_alike():
