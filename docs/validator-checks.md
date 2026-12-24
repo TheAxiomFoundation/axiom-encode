@@ -787,6 +787,11 @@ ground may also start with "excluded_by" or "excluded_under", or end with "appli
 The finding names the items that still lack a pair, or says that no rule is the list
 yet.
 
+The check has no value for another module's output, so it takes no pair of cases for
+a formula that reads one. When that alone hides a pair of cases, the finding names the
+imported yes-or-no value. State the exception in a rule of its own that doesn't read
+the import, and assert that rule in both cases.
+
 ## Counts of weeks
 
 The number reader turns a printed "26 weeks" into 182 days, and it also reads

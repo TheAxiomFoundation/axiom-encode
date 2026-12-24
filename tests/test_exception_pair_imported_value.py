@@ -50,9 +50,10 @@ def _finding(
     dtype="Judgment",
     source=SOURCE,
     local=(),
+    provider=None,
 ):
     exports = [_judgment(name, "fact", dtype) for name in imports]
-    provider = yaml.safe_dump({"format": "rulespec/v1", "rules": exports})
+    provider = provider or yaml.safe_dump({"format": "rulespec/v1", "rules": exports})
     uris = [f"{PROVIDER}#{name}" for name in imports]
     content = yaml.safe_dump(
         {
@@ -244,10 +245,57 @@ def test_a_condition_held_for_its_own_evidence_gets_no_note(monkeypatch):
     assert NOTE not in _finding([_rule()], _pair())
 
 
-def test_a_condition_owed_by_another_output_gets_no_note(monkeypatch):
-    monkeypatch.setattr(
-        sc, "_bare_definition_condition_outputs", lambda *_, **__: ("another_output",)
+def test_a_condition_that_a_named_output_owes_gets_no_note():
+    # A rule of its own could not meet this condition, so the advice would be wrong.
+    source = (
+        "a\nIn this section,—\nsimple trust means a trust that pays its income "
+        "unless the terms of the trust allocate classes of income to beneficiaries."
+        "\nb\nThis section is about trusts.\n"
     )
-    finding = _finding([_rule()], _pair())
-    assert "[output another_output]" in finding
+    rule = _judgment("simple_trust", f"{GATE} and not {TERMS}")
+    rule["source"] = f"{CITATION}/a"
+    finding = _finding([rule], _pair("simple_trust"), source=source)
+    assert "[output simple_trust]" in finding
     assert NOTE not in finding
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        "[{name: trust_is_covered, versions: [{effective_from: 2025-02-30}]}]",
+        "[{name: trust_is_covered, dtype: [Judgment]}]",
+        "[{name: trust_is_covered, dtype: {a: 1}}]",
+        "[{name: !!int abc}]",
+        "[" * 3000,
+        "[",
+    ],
+    ids=["date", "list-dtype", "map-dtype", "tag", "deep", "syntax"],
+)
+def test_an_unreadable_provider_leaves_the_finding_as_it_was(rules):
+    provider = f"format: rulespec/v1\nrules: {rules}\n"
+    assert NOTE not in _finding([_rule()], _pair(), provider=provider)
+
+
+def test_a_local_rule_with_the_name_of_an_import_is_not_called_imported():
+    rules = [_judgment(GATE, "local_gate"), _rule()]
+    cases = [
+        _case({TERMS: terms, "local_gate": True}, {"proportion_applies": not terms})
+        for terms in (False, True)
+    ]
+    assert NOTE not in _finding(rules, cases, local=("local_gate",))
+
+
+def test_cases_that_form_no_pair_are_not_run_again(monkeypatch):
+    ran = []
+    real = sc._toggled_formula_boolean_selectors
+    monkeypatch.setattr(
+        sc,
+        "_toggled_formula_boolean_selectors",
+        lambda rules, **options: ran.append(set(rules)) or real(rules, **options),
+    )
+    unrelated = _judgment("weather_rule", "weather_is_fine")
+    _finding([_rule(), unrelated], _pair()[:1], local=("weather_is_fine",))
+    assert len(ran) == 1
+    ran.clear()
+    _finding([_rule(), unrelated], _pair(), local=("weather_is_fine",))
+    assert ran == [{"proportion_applies", "weather_rule"}, {"proportion_applies"}]

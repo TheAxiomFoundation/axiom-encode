@@ -54567,13 +54567,13 @@ def _imported_yes_or_no_names(exports: Sequence[ResolvedImportedExport]) -> set[
     for export in exports:
         try:
             payload = yaml.safe_load(export.content)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError, RecursionError):
             continue
         rules = payload.get("rules") if isinstance(payload, dict) else None
         if isinstance(rules, list) and any(
             isinstance(rule, dict)
             and rule.get("name") == export.export_name
-            and rule.get("dtype") in {"Judgment", "Boolean"}
+            and rule.get("dtype") in ("Judgment", "Boolean")
             for rule in rules
         ):
             names.add(export.export_name)
@@ -54599,16 +54599,16 @@ def _hidden_pair_import_feedback(
     words the finding: an assumed value never counts as evidence.
     """
 
-    imported = _imported_yes_or_no_names(imported_exports)
+    # A rule of the module can hold the name of an import. The formula reads the rule.
+    imported = _imported_yes_or_no_names(imported_exports) - principal_rules.keys()
 
     def shown(
         branch: SourceStructureBranch,
         witnesses: set[_ExceptionWitness],
         environment: dict[str, Any],
     ) -> bool:
-        return any(
-            branch.required_principal_output in (None, witness.rule_name)
-            for witness in _exception_witnesses_for_branch(
+        return bool(witnesses) and bool(
+            _exception_witnesses_for_branch(
                 branch,
                 principal_rules=principal_rules,
                 asserted_by_rule=asserted_by_rule,
@@ -54624,14 +54624,24 @@ def _hidden_pair_import_feedback(
         )
         if len(names) > _HIDDEN_PAIR_IMPORT_LIMIT:
             return []
+        cases = asserted_by_rule[rule_name]
+        if not names or not any(
+            _normalized_case_period(left) == _normalized_case_period(right)
+            and _cases_differ_by_one_input(left, right)
+            for left, right in itertools.combinations(cases, 2)
+        ):
+            return []
+        # Only the rule and what it reads: the others can't change its result.
+        reads = _rule_transitive_read_names(rule_name, principal_rules) | {rule_name}
+        own_rules = {n: rule for n, rule in principal_rules.items() if n in reads}
         # Fewest first, so that an import which hides nothing isn't named.
         for size in range(1, len(names) + 1):
             for subset in itertools.combinations(names, size):
                 for values in itertools.product((True, False), repeat=size):
                     environment = {**formula_environment, **dict(zip(subset, values))}
                     witnesses = _toggled_formula_boolean_selectors(
-                        principal_rules,
-                        asserted_by_rule={rule_name: asserted_by_rule[rule_name]},
+                        own_rules,
+                        asserted_by_rule={rule_name: cases},
                         formula_environment=environment,
                         calendar_date_declarations=calendar_date_declarations,
                         allow_judgment_bridges=False,
@@ -54642,11 +54652,13 @@ def _hidden_pair_import_feedback(
 
     if not imported:
         return ""
-    # A condition that has a pair already is missing for another reason.
+    # A condition that has a pair already is missing for another reason. One that a
+    # named output owes can't be met by a rule of its own, so the advice is wrong.
     branches = [
         branch
         for branch in missing
-        if not shown(branch, toggled_exception_selectors, formula_environment)
+        if branch.required_principal_output is None
+        and not shown(branch, toggled_exception_selectors, formula_environment)
     ]
     hidden = {
         name: names
