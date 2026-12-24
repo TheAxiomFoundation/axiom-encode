@@ -7866,12 +7866,15 @@ def prepare_eval_workspace(
         )
 
     # Promote every occurrence before the budget groups duplicate workspace
-    # paths. A canonical concept may also be an explicitly required module.
+    # paths. A file that is kept whole in any case, such as a canonical concept,
+    # stays so when it is also a required import.
     if required_paths:
         for index, item in enumerate(context_files):
+            is_target = item.kind == "existing_target"
             if Path(item.source_path) in required_paths:
-                context_priorities[index] = (ContextPriority.REQUIRED_IMPORT, None)
-            elif item.kind == "existing_target":
+                if is_target or context_priorities[index][0] != ContextPriority.FIXED:
+                    context_priorities[index] = (ContextPriority.REQUIRED_IMPORT, None)
+            elif is_target:
                 context_priorities[index] = (ContextPriority.TARGET, None)
 
     def context_payload(item: EvalContextFile) -> dict[str, object]:
@@ -8985,11 +8988,11 @@ def _enforce_eval_context_budget(
     proposed it, including transitive imports and companion tests, counts
     against ``MAX_EVAL_CONTEXT_TOTAL_CHARS`` characters and
     ``MAX_EVAL_CONTEXT_FILES`` files. ``plan_context_budget`` decides, in the
-    priority order required imports > harness-resolved items > existing target > modules
-    the text cites > their direct imports > same-directory precedents >
-    everything else > companion tests, which files stay in full, which cited
-    or directly imported modules are given in interface form, and which are
-    dropped.
+    priority order harness-resolved items (always whole) > required imports >
+    existing target > modules the text cites > their direct imports >
+    same-directory precedents > everything else > companion tests, which files
+    stay in full, which cited or directly imported modules are given in
+    interface form, and which are dropped.
 
     A withheld file is moved out of the model's workspace to the same
     relative path under ``withheld_root``; `_hydrate_eval_root` still copies
@@ -9076,6 +9079,7 @@ def _enforce_eval_context_budget(
                     referenced_fragment_paths=(
                         referenced.get(section_key, ()) if section_key else ()
                     ),
+                    replaced_target=item.kind == "existing_target",
                 )
             except Exception as exc:  # noqa: BLE001 - never abort the plan
                 rendered, error = None, type(exc).__name__
@@ -9194,16 +9198,15 @@ def _enforce_eval_context_budget(
             reserved_chars > MAX_EVAL_CONTEXT_TOTAL_CHARS
             or reserved_files > MAX_EVAL_CONTEXT_FILES
         )
-        # FIXED files are unconditional, even if earlier required imports
-        # have already used the available space.
-        mandatory_sizes = [
-            decision.interface_chars or entry.chars
-            for entry, decision in zip(entries, decisions, strict=True)
-            if entry.priority <= ContextPriority.FIXED and decision.action != "dropped"
-        ]
+        # FIXED files are always kept; when they (with the required inputs)
+        # go over the budget, the manifest says so though nothing is withheld.
         fixed_over_budget = (
-            reserved_chars + sum(mandatory_sizes) > MAX_EVAL_CONTEXT_TOTAL_CHARS
-            or reserved_files + len(mandatory_sizes) > MAX_EVAL_CONTEXT_FILES
+            reserved_chars
+            + sum(e.chars for e in entries if e.priority == ContextPriority.FIXED)
+            > MAX_EVAL_CONTEXT_TOTAL_CHARS
+            or reserved_files
+            + sum(1 for e in entries if e.priority == ContextPriority.FIXED)
+            > MAX_EVAL_CONTEXT_FILES
         )
         if (
             all(decision.action == "full" for decision in decisions)
@@ -9320,6 +9323,11 @@ def _enforce_eval_context_budget(
     consumers = list(required_inputs)
     if manifest_size:
         consumers.append(("context-manifest.json", manifest_chars))
+    consumers += [
+        (context_files[item].workspace_path, entry.chars)
+        for entry, item in zip(entries, entry_items, strict=True)
+        if entry.priority == ContextPriority.FIXED
+    ]
     for index, entry in enumerate(entries):
         if entry.priority != ContextPriority.REQUIRED_IMPORT:
             continue
@@ -15422,7 +15430,7 @@ Import and context rules:
     missing_cited_source_section = _format_missing_cited_source_guidance(
         citation,
         source_text,
-        guidance_context_files,
+        rulespec_context_files,
     )
 
     canonical_concept_section = _format_canonical_concept_registry_guidance(

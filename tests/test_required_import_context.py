@@ -1,6 +1,7 @@
 """Required imports must be visible before generation starts."""
 
 import json
+import random
 from unittest.mock import patch
 
 import pytest
@@ -11,17 +12,130 @@ from tests import test_evals
 from tests.test_evals import _canonical_rulespec_content_root
 
 
-def test_required_import_precedes_fixed_and_optional_files():
+def test_required_import_precedes_optional_files_and_leaves_room_for_fixed_ones():
     p = cb.ContextPriority
     decisions = cb.plan_context_budget(
         [
             cb.ContextBudgetEntry(10, priority)
-            for priority in (p.CITED, p.FIXED, p.REQUIRED_IMPORT)
+            for priority in (p.CITED, p.REQUIRED_IMPORT, p.REQUIRED_IMPORT, p.FIXED)
         ],
-        interface_chars=lambda _: None,
-        max_total_chars=10,
+        interface_chars=lambda index: 5 if index < 3 else None,
+        max_total_chars=25,
     )
-    assert [d.action for d in decisions] == ["dropped", "full", "full"]
+    assert [d.action for d in decisions] == ["dropped", "full", "interface", "full"]
+
+
+def test_no_required_import_is_lost_while_every_smallest_form_fits():
+    rng = random.Random(2899)
+    p = cb.ContextPriority
+    tight = 0
+    for _ in range(3000):
+        entries = [
+            cb.ContextBudgetEntry(
+                rng.randint(1, 60),
+                rng.choice([p.REQUIRED_IMPORT] * 3 + [p.FIXED, p.CITED]),
+            )
+            for _ in range(rng.randint(2, 8))
+        ]
+        views = [rng.choice([None, rng.randint(1, 70)]) for _ in entries]
+        cap = 40
+        budget = rng.randint(20, 200)
+        needed = 0
+        for entry, view in zip(entries, views):
+            if entry.priority == p.FIXED:
+                needed += entry.chars
+            elif entry.priority == p.REQUIRED_IMPORT:
+                whole = entry.chars if entry.chars <= cap else None
+                forms = [size for size in (whole, view) if size is not None]
+                needed += min(forms) if forms else budget + 1
+        decisions = cb.plan_context_budget(
+            entries,
+            interface_chars=views.__getitem__,
+            max_total_chars=budget,
+            max_full_module_chars=cap,
+        )
+        kept = sum(
+            entry.chars if decision.action == "full" else decision.interface_chars or 0
+            for entry, decision in zip(entries, decisions)
+            if decision.action != "dropped"
+        )
+        if needed <= budget:
+            tight += any(d.action == "interface" for d in decisions)
+            assert kept <= budget
+            assert all(
+                decision.action != "dropped"
+                for entry, decision in zip(entries, decisions)
+                if entry.priority == p.REQUIRED_IMPORT
+            )
+    assert tight > 300
+
+
+RULES = "rules:\n" + "".join(
+    f"  - name: toy_rule_with_a_long_name_{n}\n" for n in range(135)
+)
+
+
+def test_every_required_import_is_shown_when_their_views_fit(context):
+    """The runs that the first version stopped, though main could prepare them."""
+
+    module, prepare = context
+    for count, size in ((5, 61000), (16, 63000)):
+        imports = [module(i, size) for i in range(2, 2 + count)]
+        for path in imports:
+            text = RULES + "#"
+            path.write_text(text + "x" * (size - len(text)))
+        workspace = prepare(module(1, 75000), required_import_paths=imports)
+        manifest = json.loads(workspace.manifest_file.read_text())
+        shown = [f for f in manifest["context_files"] if f.get("required_import")]
+        assert {f["source_path"] for f in shown} == set(map(str, imports))
+        assert {f["kind"] for f in shown} > {cb.CONTEXT_INTERFACE_KIND}
+        budget = manifest["context_budget"]
+        assert (
+            budget["kept_chars"]
+            + budget["required_input_chars"]
+            + budget["manifest_chars"]
+            <= budget["max_total_chars"]
+        )
+
+
+def test_a_canonical_concept_stays_whole_when_it_is_also_required(context):
+    """A file that is kept in any case isn't cut because it is also required."""
+
+    module, prepare = context
+    concept, other = module(2, 70000), module(3)
+
+    def item(*, resolved_concept, workspace_root, **_):
+        path, root = resolved_concept, workspace_root
+        target = root / "context/statutes/99/2.yaml"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(path.read_text())
+        return evals.EvalContextFile(
+            source_path=str(path.resolve()),
+            workspace_path="context/statutes/99/2.yaml",
+            import_path="us:statutes/99/2",
+            kind="canonical_concept",
+        )
+
+    with (
+        patch.object(
+            evals, "resolve_canonical_concepts_from_text", return_value=[concept]
+        ),
+        patch.object(
+            evals,
+            "_materialize_resolved_canonical_concept",
+            side_effect=item,
+        ),
+        patch.object(
+            evals,
+            "_materialize_resolved_canonical_concept_companion_test",
+            return_value=None,
+        ),
+    ):
+        workspace = prepare(required_import_paths=[concept, other])
+    files = json.loads(workspace.manifest_file.read_text())["context_files"]
+    shown = [f for f in files if f["source_path"] == str(concept)]
+    assert shown and all(f["required_import"] for f in shown)
+    assert cb.CONTEXT_INTERFACE_KIND not in {f["kind"] for f in shown}
 
 
 @pytest.fixture
@@ -40,11 +154,14 @@ def context(tmp_path):
             citation="us/statute/99/1",
             runner=evals.parse_runner_spec("codex:gpt-5.5"),
             output_root=tmp_path / "out",
-            source_text="A made-up example.",
             axiom_rules_path=root,
             target_relative_output=folder.relative_to(root) / "1.yaml",
             extra_context_paths=list(optional),
-            **{"mode": "repo-augmented", **kwargs},
+            **{
+                "mode": "repo-augmented",
+                "source_text": "A made-up example.",
+                **kwargs,
+            },
         )
 
     return module, prepare
@@ -85,7 +202,9 @@ def test_required_import_interface_precedes_large_target(context):
 
 def test_required_import_failure_lists_space_consumers(context):
     module, prepare = context
-    imports = [module(i, 63000) for i in range(2, 6)]
+    imports = [module(i) for i in range(2, 6)]
+    for path in imports:
+        path.write_text("rules:\n  - name: " + "y" * 63000)
     blocked = module(6)
     blocked.write_text("rules:\n  - name: " + "y" * 15000)
     with pytest.raises(ValueError, match="required import") as exc:
@@ -175,7 +294,11 @@ def test_abridged_target_keeps_its_contract_in_the_prompt(context, target_fits):
     target = module(1)
     target.write_text(TARGET_MODULE + "#" + "x" * (75000 if not target_fits else 0))
     imports = [module(i, 61000) for i in range(2, 6)]
-    workspace = prepare(target, required_import_paths=imports)
+    workspace = prepare(
+        target,
+        required_import_paths=imports,
+        source_text="The total under section 1 of this title applies.",
+    )
     (item,) = [i for i in workspace.context_files if i.source_path == str(target)]
     assert item.kind == (
         "existing_target" if target_fits else cb.CONTEXT_INTERFACE_KIND
@@ -191,6 +314,11 @@ def test_abridged_target_keeps_its_contract_in_the_prompt(context, target_fits):
     )
     assert "`us:statutes/99/1#toy_total` (kind=derived; entity=TaxUnit" in prompt
     assert "`us:statutes/99/1#input.toy_received`" in prompt
+    # The section on cited sources names the target once, not its view as well.
+    cited = "copied context target `us:statutes/99/1` exports"
+    assert prompt.count(cited) == 1
+    # The coverage index reads the real module.
+    assert '{"baseline_name":"toy_total","candidate_name_present":null}' in prompt
     listing = next(
         line
         for line in prompt.splitlines()
@@ -199,6 +327,9 @@ def test_abridged_target_keeps_its_contract_in_the_prompt(context, target_fits):
     assert "import only the exact rule names" not in listing
     if not target_fits:
         assert "never import it" in listing
+        view = (workspace.root / item.workspace_path).read_text()
+        assert "never import it" in view
+        assert "Import its outputs" not in view
 
 
 def test_required_import_that_contains_the_unit_is_refused_with_the_reason(context):
@@ -253,34 +384,42 @@ def test_failure_names_the_review_findings_that_took_the_space(context, tmp_path
         prepare(required_import_paths=[module(2)], review_findings_paths=[findings])
 
 
-def test_manifest_flags_fixed_files_over_the_budget_after_required_imports(tmp_path):
-    items = []
-    for name in ("required", "fixed"):
-        path = tmp_path / f"context/{name}.yaml"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text("rules: []\n#" + "x" * 60000)
-        items.append(
-            evals.EvalContextFile(
-                source_path=str(path),
-                workspace_path=f"context/{name}.yaml",
-                import_path=f"us:statutes/99/{name}",
-                kind="implementation_precedent",
+def test_fixed_files_take_their_room_before_a_required_import(tmp_path):
+    def plan(**sizes):
+        items = []
+        for name, size in sizes.items():
+            path = tmp_path / f"context/{name}.yaml"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("rules: []\n#" + "x" * size)
+            items.append(
+                evals.EvalContextFile(
+                    source_path=str(path),
+                    workspace_path=f"context/{name}.yaml",
+                    import_path=f"us:statutes/99/{name}",
+                    kind="implementation_precedent",
+                )
             )
+        visible, _, record = evals._enforce_eval_context_budget(
+            workspace_root=tmp_path,
+            withheld_root=tmp_path / "withheld",
+            context_files=items,
+            context_priorities=[
+                (cb.ContextPriority.REQUIRED_IMPORT, None),
+                (cb.ContextPriority.FIXED, None),
+            ],
+            citation="us/statute/99/1",
+            source_text="A made-up example.",
+            required_input_chars=150000,
         )
-    visible, _, record = evals._enforce_eval_context_budget(
-        workspace_root=tmp_path,
-        withheld_root=tmp_path / "withheld",
-        context_files=items,
-        context_priorities=[
-            (cb.ContextPriority.REQUIRED_IMPORT, None),
-            (cb.ContextPriority.FIXED, None),
-        ],
-        citation="us/statute/99/1",
-        source_text="A made-up example.",
-        required_input_chars=150000,
-    )
-    assert visible == items
-    assert record["fixed_over_budget"] is True
+        return [item.kind for item in visible], record
+
+    kinds, record = plan(required=60000, fixed=60000)
+    assert kinds == [cb.CONTEXT_INTERFACE_KIND, "implementation_precedent"]
+    # The import is a view, so nothing is over the budget.
+    assert "fixed_over_budget" not in record
+    # The fixed file is named when it leaves no room.
+    with pytest.raises(ValueError, match=r"context/fixed.yaml \(120011 chars\)"):
+        plan(required=60000, fixed=120000)
 
 
 class _Stop(Exception):
