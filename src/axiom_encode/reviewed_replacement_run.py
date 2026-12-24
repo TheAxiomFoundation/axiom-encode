@@ -121,10 +121,18 @@ REVIEW_STATUS_FIELDS: Final = frozenset({"creator_id", "creator_login", "descrip
 # list of the head (a list longer than one page takes up to
 # ``candidate_review_status.MAX_STATUS_PAGES``).
 STATUS_READS: Final = 1
-# Reads of one ``verify_replacement_candidate`` without a pin cascade: PR,
-# main, comparison, branch tip, one file page, two trees, up to four module
-# blobs, up to three owner blobs and the PR recheck.
-CANDIDATE_READS: Final = 16
+# Reads of one ``verify_replacement_candidate`` from GitHub without a pin
+# cascade (the root provisioner's): PR, main, comparison, branch tip, one
+# file page, two trees, up to four module blobs, up to three owner blobs and
+# the PR recheck. Measured on the worst case by
+# ``tests/test_reviewed_replacement_promotion.py``.
+CANDIDATE_READS: Final = 15
+# Live reads of one writer re-verification
+# (``reviewed_replacement_admission.reverify_replacement_candidate``): the PR,
+# main, the branch tip and the PR recheck. The objects named by id come from
+# the writer's checkout. Equal to its ``LIVE_REREADS`` and measured by the
+# same tests; repeated here so this module does not import the admission.
+CANDIDATE_REREADS: Final = 4
 
 
 def enabled() -> bool:
@@ -284,17 +292,17 @@ def reads_after_preflight() -> int:
     """Reads one replacement signing job still takes after its preflight.
 
     The root provisioner's admission (the run, the PR, the reviews twice,
-    one candidate verification and the trusted review status), the writer's
-    two live re-verifications, the writer's run revalidation before it signs
-    (four reads and the status), the publication recheck (four reads and the
-    status) and the review record read (one): 64. That is more than the 60
-    anonymous reads an hour of one runner address, so every preflight waits
-    for the reset and the job still starts short: open before activation
-    (docs/reviewed-pr-promotion.md, "Read budget").
+    one candidate verification and the trusted review status, 4 + 15 + 1),
+    the writer's two live re-verifications (each reads only the PR, main, the
+    branch tip and the PR again: 2 x 4), the writer's run revalidation before
+    it signs (four reads and the status), the publication recheck (four reads
+    and the status) and the review record read (one): 39. The review record
+    read sends the job's token, so 38 of them use the anonymous budget of the
+    runner address (60 an hour).
     """
     return (
         (4 + CANDIDATE_READS + STATUS_READS)
-        + 2 * CANDIDATE_READS
+        + 2 * CANDIDATE_REREADS
         + (4 + STATUS_READS)
         + (4 + STATUS_READS)
         + 1

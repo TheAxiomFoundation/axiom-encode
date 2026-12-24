@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -181,6 +182,11 @@ class Writer:
         self.live_record = self.record
         self.verifications = 0
         self.real_verifications = 0
+        # The writer's live GitHub reads (the PR and the two refs); every
+        # other read of its re-verification comes from the checkout.
+        self.live_reads: list[str] = []
+        # Run the real verifier even when a test changed the attested record.
+        self.force_real = False
         self.wrapper = False
         self.signed = 0
         self.validated: list[object] = []
@@ -367,6 +373,10 @@ class Writer:
     def fetch(self, path: str):
         return json.loads(json.dumps(self.api[path]))
 
+    def live(self, path: str):
+        self.live_reads.append(path)
+        return self.fetch(path)
+
     def admission_record(self) -> dict:
         """What the real slice 1-2 verifier admits, read from fake GitHub."""
         self.api = self.github()
@@ -428,13 +438,16 @@ class Writer:
                 owners=owners,
             )
 
-    def _verify_candidate(self, selector):
+    def _verify_candidate(self, selector, *, fetch):
         assert selector.head == self.head and selector.rulespec_path == PRIMARY
         self.verifications += 1
-        if self.record is self.admitted and self.live_record is self.record:
-            # The real verifier, live, on what GitHub serves now.
+        if self.force_real or (
+            self.record is self.admitted and self.live_record is self.record
+        ):
+            # The real verifier, on the writer's reader: what GitHub serves
+            # now for the PR and the refs (``live``), the checkout otherwise.
             self.real_verifications += 1
-            return REAL_VERIFY(selector, fetch=self.fetch)
+            return REAL_VERIFY(selector, fetch=fetch)
         # A test that tampers with the attested record reaches the writer's
         # own checks only when the live re-verification agrees with it.
         return self.live_record if self.verifications > 1 else self.record
@@ -632,6 +645,10 @@ class Writer:
                     "verify_replacement_candidate",
                     side_effect=self._verify_candidate,
                 )
+            )
+            # The writer's default GitHub reader.
+            stack.enter_context(
+                patch.object(admission, "github_json", side_effect=self.live)
             )
             stack.enter_context(
                 patch.object(
@@ -2306,6 +2323,392 @@ def test_a_missing_or_foreign_run_admission_refuses(
         run.run(monkeypatch)
     assert run.events == []
     run.assert_untouched()
+
+
+# --- The writer's re-verification reads live only what can change ------------
+
+MAIN_PATH = ROOT + "/git/ref/heads/main"
+TIP_PATH = ROOT + "/git/ref/heads/codex%2Fcandidate"
+MUTABLE_READS = [PR_PATH, MAIN_PATH, TIP_PATH, PR_PATH]
+
+
+def _reverify(run: Writer, monkeypatch, record: dict | None = None):
+    """The real re-verification on the writer's checkout; GitHub is ``run.api``."""
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    reads: list[str] = []
+
+    def live(path: str):
+        reads.append(path)
+        return run.fetch(path)
+
+    result = admission.reverify_replacement_candidate(
+        run.selector(),
+        run.record if record is None else record,
+        checkout=run.repo,
+        fetch=live,
+    )
+    return result, reads
+
+
+def _reader(run: Writer, monkeypatch, *, base: str | None = None, pr: int = 42):
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    return admission.local_immutable_reader(
+        run.repo,
+        repository="TheAxiomFoundation/rulespec-us",
+        pr=pr,
+        base=run.base if base is None else base,
+        head=run.head,
+    )
+
+
+@pytest.mark.parametrize("situation", sorted(SITUATIONS))
+def test_the_re_verification_reads_only_the_pr_and_the_refs_live(
+    tmp_path, monkeypatch, situation
+):
+    run = Writer(tmp_path, situation, importer=True)
+    result, reads = _reverify(run, monkeypatch)
+    assert result == run.record
+    assert reads == MUTABLE_READS
+    # The measured count is the constant of the read budget.
+    assert len(reads) == admission.LIVE_REREADS == run_binding.CANDIDATE_REREADS
+
+
+@pytest.mark.parametrize("situation", ["two-owners", "ignored-at-position", "no-owner"])
+def test_the_checkout_serves_what_github_serves(tmp_path, monkeypatch, situation):
+    run = Writer(tmp_path, situation, importer=True)
+    local = _reader(run, monkeypatch)
+    immutable = [path for path in run.api if path not in set(MUTABLE_READS)]
+    assert sum("/git/trees/" in path for path in immutable) == 2
+    assert sum("/compare/" in path for path in immutable) == 1
+    assert sum("/files?" in path for path in immutable) == 1
+
+    def entries(tree: dict) -> list:
+        return sorted(
+            (item["path"], item["mode"], item["type"], item["sha"])
+            for item in tree["tree"]
+        )
+
+    for path in immutable:
+        github, served = run.fetch(path), local(path)
+        if "/git/trees/" in path:
+            assert served["truncated"] is False
+            assert entries(served) == entries(github)
+        elif "/git/blobs/" in path:
+            for key in ("sha", "size", "encoding"):
+                assert served[key] == github[key]
+            assert base64.b64decode(served["content"]) == base64.b64decode(
+                github["content"]
+            )
+        else:
+            assert served == github, path
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("tip", "candidate branch moved"),
+        ("main", "PR base is not the current main head"),
+        ("pr-head", "candidate PR identity"),
+        ("pr-closed", "candidate PR identity"),
+        ("pr-file-count", "file count differs"),
+    ],
+)
+def test_a_moved_ref_or_a_changed_pr_refuses(tmp_path, monkeypatch, defect, message):
+    run = Writer(tmp_path, "two-owners")
+    other = "f" * 40
+    pr = run.api[PR_PATH]
+    if defect == "tip":
+        run.api[TIP_PATH] = {"object": {"sha": other}}
+    elif defect == "main":
+        run.api[MAIN_PATH] = {"object": {"sha": other}}
+    elif defect == "pr-head":
+        pr["head"]["sha"] = other
+    elif defect == "pr-closed":
+        pr["state"] = "closed"
+    else:
+        pr["changed_files"] += 1
+    with pytest.raises(AdmissionError, match=message):
+        _reverify(run, monkeypatch)
+
+
+def test_a_pr_that_changes_during_the_re_verification_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    first = json.loads(json.dumps(run.api[PR_PATH]))
+    later = json.loads(json.dumps(first))
+    later["user"]["id"] += 1
+    answers = iter([first, later])
+    fetch = run.fetch
+    run.fetch = lambda path: next(answers) if path == PR_PATH else fetch(path)
+    with pytest.raises(AdmissionError, match="moved during admission"):
+        _reverify(run, monkeypatch)
+
+
+def test_a_moved_base_is_not_served_from_the_checkout(tmp_path, monkeypatch):
+    # Main and the PR base both move to a new commit: the comparison of the
+    # new base is not an object of the attested admission.
+    run = Writer(tmp_path, "two-owners")
+    git(run.repo, "checkout", "-q", "-b", "next", run.base)
+    run.write("us/other.yaml", b"format: rulespec/v1\nrules: []\n")
+    moved = run.commit("main moves")
+    git(run.repo, "checkout", "-q", "main")
+    run.api[MAIN_PATH] = {"object": {"sha": moved}}
+    run.api[PR_PATH]["base"]["sha"] = moved
+    with pytest.raises(AdmissionError, match="reads no such immutable object"):
+        _reverify(run, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        ("primary", "new_sha256"),
+        ("primary", "old_sha256"),
+        ("companion", "new_sha256"),
+        ("companion", "old_sha256"),
+        ("predecessor", "owners", 0, "sha256"),
+        ("predecessor", "ignored_at_position", 0, "sha256"),
+    ],
+)
+def test_an_attested_digest_other_than_the_checkout_bytes_refuses(
+    tmp_path, monkeypatch, field
+):
+    situation = (
+        "ignored-at-position" if "ignored_at_position" in field else "two-owners"
+    )
+    run = Writer(tmp_path, situation)
+    record = json.loads(json.dumps(run.record))
+    target = record
+    for key in field[:-1]:
+        target = target[key]
+    assert re.fullmatch(r"[0-9a-f]{64}", target[field[-1]])
+    target[field[-1]] = "9" * 64
+    with pytest.raises(AdmissionError, match="no longer current"):
+        _reverify(run, monkeypatch, record)
+
+
+def test_the_checkout_reader_serves_only_this_admission(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    run.write("us/other.yaml", b"format: rulespec/v1\nrules: []\n")
+    other = run.commit("not part of the admission")
+    stray = git(run.repo, "rev-parse", f"{other}:us/other.yaml")
+    local = _reader(run, monkeypatch)
+    for path in (
+        PR_PATH,
+        MAIN_PATH,
+        TIP_PATH,
+        ROOT + f"/git/trees/{other}?recursive=1",
+        ROOT + f"/git/trees/{run.base}",
+        ROOT + f"/compare/{run.head}...{run.base}",
+        ROOT + f"/compare/{run.base}...{other}",
+        ROOT + "/pulls/43/files?per_page=100&page=1",
+        PR_PATH + "/files?per_page=50&page=1",
+        ROOT + f"/git/blobs/{stray}",
+        "/repos/TheAxiomFoundation/rulespec-tn" + f"/git/trees/{run.base}?recursive=1",
+    ):
+        with pytest.raises(AdmissionError):
+            local(path)
+
+
+def test_a_base_that_is_not_an_ancestor_is_not_ahead(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    run.write("us/other.yaml", b"format: rulespec/v1\nrules: []\n")
+    later = run.commit("a child of the head")
+    local = _reader(run, monkeypatch, base=later)
+    answer = local(ROOT + f"/compare/{later}...{run.head}")
+    assert answer["status"] != "ahead"
+
+
+def test_a_commit_missing_from_the_checkout_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    local = _reader(run, monkeypatch, base="f" * 40)
+    with pytest.raises(AdmissionError, match="cannot list the tree"):
+        local(ROOT + f"/git/trees/{'f' * 40}?recursive=1")
+
+
+def test_the_trusted_git_wrapper_admits_the_checkout_reads(tmp_path, monkeypatch):
+    from scripts.provision_verification_supervisor import _install_trusted_git_wrapper
+
+    run = Writer(tmp_path, "two-owners", importer=True)
+    tools = tmp_path / "trusted-tools"
+    tools.mkdir()
+    _install_trusted_git_wrapper(tools, Path(sys.executable), Path(GIT))
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{environment_variable('PATH')}")
+    assert shutil.which("git") == str(tools / "git")
+    result, reads = _reverify(run, monkeypatch)
+    assert result == run.record and reads == MUTABLE_READS
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("tip", "candidate branch moved"),
+        ("main", "PR base is not the current main head"),
+        ("pr", "candidate PR identity"),
+        ("digest", "no longer current"),
+    ],
+)
+def test_the_writer_refuses_before_anything_when_the_live_state_moved(
+    tmp_path, monkeypatch, defect, message
+):
+    run = Writer(tmp_path, "two-owners")
+    if defect == "tip":
+        run.api[TIP_PATH] = {"object": {"sha": "f" * 40}}
+    elif defect == "main":
+        run.api[MAIN_PATH] = {"object": {"sha": "f" * 40}}
+    elif defect == "pr":
+        run.api[PR_PATH]["head"]["sha"] = "f" * 40
+    else:
+        # The attested record names other bytes than the checkout holds; the
+        # real verifier runs on it.
+        run.force_real = True
+        run.record = json.loads(json.dumps(run.record))
+        run.record["predecessor"]["owners"][0]["sha256"] = "9" * 64
+    with pytest.raises(ValueError, match=message):
+        run.run(monkeypatch)
+    run.assert_untouched()
+    assert run.real_verifications == 1
+    assert run.live_reads and set(run.live_reads) <= set(MUTABLE_READS)
+
+
+def test_the_provisioner_candidate_reads_are_the_measured_worst_case(
+    tmp_path, monkeypatch
+):
+    # Every owner position filled and a changed companion: each blob the
+    # verifier can read without a pin cascade.
+    monkeypatch.setitem(
+        SITUATIONS,
+        "three-owners",
+        {CANONICAL: V1_GENERATED, JURISDICTION: V1_MANUAL, HISTORICAL: OTHER_MODULE},
+    )
+    run = Writer(tmp_path, "three-owners")
+    reads: list[str] = []
+
+    def counted(path: str):
+        reads.append(path)
+        return run.fetch(path)
+
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    assert REAL_VERIFY(run.selector(), fetch=counted) == run.record
+    assert len(run.record["predecessor"]["owners"]) == 2
+    assert len(run.record["predecessor"]["ignored_at_position"]) == 1
+    assert len(reads) == run_binding.CANDIDATE_READS
+
+
+def test_the_read_budget_after_the_preflight_is_the_measured_sum():
+    # Provisioner (run, PR, reviews twice and one candidate verification),
+    # two writer re-verifications, the writer's run revalidation, the
+    # publication recheck and the review record read.
+    assert run_binding.reads_after_preflight() == (
+        (4 + run_binding.CANDIDATE_READS + run_binding.STATUS_READS)
+        + 2 * run_binding.CANDIDATE_REREADS
+        + (4 + run_binding.STATUS_READS)
+        + (4 + run_binding.STATUS_READS)
+        + 1
+    )
+    assert run_binding.reads_after_preflight() == 39
+
+
+def _plain_reader(repo: Path, monkeypatch, base: str, head: str):
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    return admission.local_immutable_reader(
+        repo, repository="TheAxiomFoundation/rulespec-us", pr=42, base=base, head=head
+    )
+
+
+def test_the_checkout_reader_keeps_modes_kinds_and_sizes(tmp_path, monkeypatch):
+    # An executable file, a symlink and a gitlink in the base; the head makes
+    # a mode-only change, moves the gitlink and adds a file. Expected values
+    # are written out here, not taken from another Git listing.
+    repo = tmp_path / "rulespec-us"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "config", "user.name", "Test User")
+    (repo / "a.yaml").write_bytes(b"rules: []\n")
+    (repo / "bin").mkdir()
+    (repo / "bin" / "run.sh").write_bytes(b"#!/bin/sh\n")
+    (repo / "bin" / "run.sh").chmod(0o755)
+    os.symlink("a.yaml", repo / "link")
+    git(repo, "add", "-A")
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/sub")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "a.yaml").chmod(0o755)
+    (repo / "c.yaml").write_bytes(b"rules: [] # c\n")
+    git(repo, "add", "a.yaml", "c.yaml")
+    git(repo, "update-index", "--cacheinfo", f"160000,{'2' * 40},vendor/sub")
+    git(repo, "commit", "-q", "-m", "head")
+    head = git(repo, "rev-parse", "HEAD")
+
+    def oid(commit: str, path: str) -> str:
+        return git(repo, "rev-parse", f"{commit}:{path}")
+
+    local = _plain_reader(repo, monkeypatch, base, head)
+    listed = local(ROOT + f"/git/trees/{base}?recursive=1")
+    assert listed["sha"] == base and listed["truncated"] is False
+    assert sorted(listed["tree"], key=lambda entry: entry["path"]) == [
+        {
+            "path": "a.yaml",
+            "mode": "100644",
+            "type": "blob",
+            "sha": oid(base, "a.yaml"),
+            "size": 10,
+        },
+        {"path": "bin", "mode": "040000", "type": "tree", "sha": oid(base, "bin")},
+        {
+            "path": "bin/run.sh",
+            "mode": "100755",
+            "type": "blob",
+            "sha": oid(base, "bin/run.sh"),
+            "size": 10,
+        },
+        {
+            "path": "link",
+            "mode": "120000",
+            "type": "blob",
+            "sha": oid(base, "link"),
+            "size": 6,
+        },
+        {
+            "path": "vendor",
+            "mode": "040000",
+            "type": "tree",
+            "sha": oid(base, "vendor"),
+        },
+        {"path": "vendor/sub", "mode": "160000", "type": "commit", "sha": "1" * 40},
+    ]
+    changed = [
+        {"filename": "a.yaml", "status": "modified"},
+        {"filename": "c.yaml", "status": "added"},
+        {"filename": "vendor/sub", "status": "modified"},
+    ]
+    assert local(ROOT + f"/compare/{base}...{head}") == {
+        "status": "ahead",
+        "merge_base_commit": {"sha": base},
+        "files": changed,
+    }
+    assert local(PR_PATH + "/files?per_page=100&page=1") == changed
+    assert local(PR_PATH + "/files?per_page=100&page=2") == []
+    link = local(ROOT + f"/git/blobs/{oid(base, 'link')}")
+    assert base64.b64decode(link["content"]) == b"a.yaml" and link["size"] == 6
+    # A gitlink names a commit, not a blob of this admission.
+    with pytest.raises(AdmissionError, match="not in a tree of this admission"):
+        local(ROOT + f"/git/blobs/{'1' * 40}")
+
+
+def test_a_git_command_that_does_not_finish_refuses(tmp_path, monkeypatch):
+    run = Writer(tmp_path, "two-owners")
+    local = _reader(run, monkeypatch)
+    seen = []
+
+    # Named arguments only: the reader passes no environment of its own.
+    def stuck(command, *, capture_output, check, timeout):
+        seen.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(admission.subprocess, "run", stuck)
+    with pytest.raises(AdmissionError, match="cannot run git ls-tree: TimeoutExpired"):
+        local(ROOT + f"/git/trees/{run.base}?recursive=1")
+    assert seen == [admission._LOCAL_GIT_SECONDS]
 
 
 def test_inventory_and_admission_name_the_same_pre_monorepo_owner(tmp_path):
