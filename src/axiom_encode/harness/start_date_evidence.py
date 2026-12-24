@@ -357,10 +357,9 @@ def metadata_start_dates(
     (:data:`CAPTURE_NOTE_FIELDS`) that states only when the corpus found or
     fetched the document (:func:`_is_capture_note`), unless the heading, the
     ``title``, the ``source_url`` or the ``citation_path`` of the row prints a
-    year ("2024 Premium Chart": no other reader sees a bare year there), and a
-    field that repeats
-    the section number at the end of the row's ``citation_path``
-    (:func:`_is_own_section_number`).
+    year ("2024 Premium Chart": no other reader sees a bare year there) or no
+    ``citation_path`` is given, and a field that repeats the section number at
+    the end of the row's ``citation_path`` (:func:`_is_own_section_number`).
     """
 
     if not isinstance(metadata, Mapping):
@@ -393,7 +392,8 @@ def metadata_start_dates(
         )
     if source_as_of is None:
         source_as_of = _strict_iso_date(metadata.get("source_as_of"))
-    named_year = _names_a_year(
+    # Without the row's path its heading and URL are not known here either.
+    named_year = citation_path is None or _names_a_year(
         (row_heading, metadata.get("title"), source_url, citation_path), source_as_of
     )
     for name in sorted(str(key) for key in metadata):

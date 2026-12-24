@@ -2935,6 +2935,7 @@ def test_a_capture_note_keeps_the_snapshot(tmp_path, field, note):
         {"discovered_via": "gap list 2026-10-06; memo of 10/1/2025"},
         {"discovered_via": "gap list 2026-10-06; 2025 allotment table"},
         {"discovered_via": "gap list 2026-10-06; TY2026 table"},
+        {"discovered_via": "gap list 2026-10-06; FY26 table"},
         {"discovered_via": "gap list 2026-10-06; the 2025-26 school year"},
         {"access_note": "see docs/ingest-runs/2026-09-14-standards-fy2026.md"},
         {"discovered_via": "gap list 2026-13-45"},
@@ -2995,8 +2996,29 @@ def test_the_snapshot_date_in_a_path_is_no_year_of_the_document():
         (f"https://example.test/{SNAPSHOT.isoformat()}/chart.pdf", ()),
         ("https://example.test/2026-07-16/chart.pdf", ("discovered_via",)),
     ):
-        read = metadata_start_dates(note, source_as_of=SNAPSHOT, source_url=url)
+        read = metadata_start_dates(
+            note, source_as_of=SNAPSHOT, source_url=url, citation_path=MANUAL
+        )
         assert read.unreadable_fields == fields
+
+
+def test_a_capture_note_of_an_unknown_row_still_bars():
+    # A caller that has only the metadata cannot see the row's heading or URL.
+    note = {"discovered_via": "gap list 2026-10-06"}
+    read = metadata_start_dates(note, source_as_of=SNAPSHOT)
+    assert read.unreadable_fields == ("discovered_via",)
+
+
+def test_a_capture_note_is_read_beside_the_heading_of_its_own_row(tmp_path):
+    parent = _row(MANUAL, heading="Premium chart")
+    child = _row(
+        f"{MANUAL}/a",
+        heading="2024 Premium Chart",
+        metadata={"discovered_via": "gap list 2026-10-06"},
+    )
+    parent["body"] = None
+    _release, _att, _body, ev = _candidate(tmp_path, [parent, child], MANUAL)
+    assert ev.stated_metadata.unreadable_fields == ("discovered_via",)
 
 
 @pytest.mark.parametrize(
