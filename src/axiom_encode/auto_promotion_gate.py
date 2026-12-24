@@ -1,12 +1,15 @@
 """Decide whether one candidate may be promoted and signed with no person.
 
-SWITCHED OFF, AND NOTHING CALLS IT. This module is the pure decision of
+SWITCHED OFF, AND NOTHING CALLS ``decide``. This module is the pure decision of
 "automatic promotion" (docs/automatic-promotion-signing.md): it takes facts
 that a caller has read and returns a decision with every reason for a
 refusal. It reads no network, no file, no clock and no environment variable,
-and it holds no credential. No workflow, command or script imports it.
+and it holds no credential. One module imports it: ``candidate_review_status``
+uses its enrolment and its digest for the trusted review status, which the
+replacement lane, the review machine's publisher and the plan job of the
+review status App read through that module.
 
-Two locks keep it closed when a later change adds a caller:
+Two locks keep it closed when a later change calls ``decide``:
 
 * ``AUTO_PROMOTION_ENABLED`` is a constant on encoder main, read at call
   time. Only exactly ``True`` opens it.

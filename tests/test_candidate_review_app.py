@@ -157,6 +157,11 @@ class GitHub:
                 "total_count": 1,
                 "repositories": [{"full_name": app.RULESPEC}],
             }
+        if (method, path) == ("GET", ENVIRONMENT_PATH):
+            assert credential == READ_TOKEN
+            return 200, ENVIRONMENT_ANSWER
+        if (method, path) == ("GET", POLICIES_PATH):
+            return 200, {"branch_policies": [{"name": "main", "type": "branch"}]}
         if (method, path) == ("GET", PULL_PATH):
             assert credential == READ_TOKEN
             return 200, pull()
@@ -177,7 +182,20 @@ TOKENS_PATH = f"/app/installations/{INSTALLATION}/access_tokens"
 STATUS_PATH = f"/repos/{app.RULESPEC}/statuses/{HEAD}"
 PULL_PATH = f"/repos/{app.RULESPEC}/pulls/1200"
 REVOKE = ("DELETE", "/installation/token")
+ENVIRONMENT_PATH = f"/repos/{app.ENCODER}/environments/candidate-review-status"
+POLICIES_PATH = f"{ENVIRONMENT_PATH}/deployment-branch-policies"
 PROBES = {(method, path) for _, method, path, _ in app.FORBIDDEN_WRITES}
+
+
+# The fields that GitHub gives for an environment with a custom branch rule.
+ENVIRONMENT_ANSWER = {
+    "name": "candidate-review-status",
+    "can_admins_bypass": False,
+    "deployment_branch_policy": {
+        "protected_branches": False,
+        "custom_branch_policies": True,
+    },
+}
 
 
 def pull(**changes: object) -> dict:
@@ -209,7 +227,12 @@ def given(**changes: str) -> dict:
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_ACTOR": OWNER,
+        "GITHUB_ACTOR_ID": str(OWNER_ID),
         "GITHUB_TRIGGERING_ACTOR": OWNER,
+        "HEAD_SHA": HEAD,
+        "EXPECTED_STATE": "success",
+        "EXPECTED_DESCRIPTION": "records-sha256:" + "3" * 64,
+        app.KEY_OUTSIDE_VARIABLE: "false",
         app.CLIENT_ID_VARIABLE: CLIENT_ID,
         app.READ_TOKEN_VARIABLE: READ_TOKEN,
         app.PUBLICATION_VARIABLE: json.dumps(publication()),
@@ -276,6 +299,17 @@ def test_a_client_id_of_another_form_refuses(client_id: str) -> None:
 
 # --- publish -------------------------------------------------------------------
 
+NOT_AN_OWNER = [
+    {"GITHUB_ACTOR": "contributor", "GITHUB_ACTOR_ID": "7"},
+    {"GITHUB_ACTOR": "contributor"},
+    {"GITHUB_ACTOR_ID": "7"},
+    {"GITHUB_ACTOR_ID": ""},
+    {"GITHUB_ACTOR_ID": f"0{OWNER_ID}"},
+    # Another account's re-run of an owner's dispatch, and the reverse.
+    {"GITHUB_TRIGGERING_ACTOR": "contributor"},
+    {"GITHUB_ACTOR": "github-actions[bot]", "GITHUB_ACTOR_ID": "41898282"},
+]
+
 
 def test_publish_writes_one_status_with_a_limited_token_and_revokes_it() -> None:
     github = GitHub()
@@ -301,6 +335,15 @@ def test_publish_writes_one_status_with_a_limited_token_and_revokes_it() -> None
         {"GITHUB_REPOSITORY": "someone/axiom-encode"},
         {"GITHUB_RUN_ATTEMPT": "2"},
         {"GITHUB_RUN_ATTEMPT": ""},
+        *NOT_AN_OWNER,
+        # The dispatch names another commit, state or digest than the plan.
+        {"HEAD_SHA": "c" * 40},
+        {"HEAD_SHA": ""},
+        {"EXPECTED_STATE": "failure"},
+        {"EXPECTED_STATE": ""},
+        {"EXPECTED_DESCRIPTION": "records-sha256:" + "4" * 64},
+        {"EXPECTED_DESCRIPTION": "replacement-sha256:" + "3" * 64},
+        {"EXPECTED_DESCRIPTION": ""},
     ],
 )
 def test_publish_refuses_another_run_before_any_request(changes: dict) -> None:
@@ -444,31 +487,114 @@ def test_the_token_is_revoked_after_each_failure_of_the_status(answer) -> None:
     assert github.calls[-1][:2] == REVOKE
 
 
-def test_a_cancel_signal_revokes_the_token() -> None:
-    before = signal.signal(signal.SIGTERM, app._cancelled)
-    try:
+@pytest.fixture
+def cancellable():
+    """The program's own signal handler, as ``main`` installs it."""
 
-        def cancel(sent):
-            os.kill(os.getpid(), signal.SIGTERM)
-            return 201, sent
+    before = {number: signal.getsignal(number) for number in app._SIGNALS}
+    app._cancel.__init__()
+    for number in before:
+        signal.signal(number, app._cancel.signalled)
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
+    app._cancel.__init__()
 
-        github = GitHub({("POST", STATUS_PATH): cancel})
-        with pytest.raises(app.Refused, match="cancelled"):
-            app.publish(given(), pem(), github, NOW)
-        assert github.calls[-1][:2] == REVOKE
 
-        # While the token is made, the signal waits until it can be revoked.
-        def cancel_early(_sent):
-            os.kill(os.getpid(), signal.SIGTERM)
-            return _token()
+def _cancelled_then(answer, times: int = 1):
+    def reply(sent):
+        for _ in range(times):
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+            except app.Refused:
+                if times == 1:
+                    raise
+        return answer(sent)
 
-        github = GitHub({("POST", TOKENS_PATH): cancel_early})
-        with pytest.raises(app.Refused, match="cancelled"):
-            app.publish(given(), pem(), github, NOW)
-        assert github.made("POST", STATUS_PATH) == []
-        assert github.calls[-1][:2] == REVOKE
-    finally:
-        signal.signal(signal.SIGTERM, before)
+    return reply
+
+
+@pytest.mark.parametrize("request_line", [("POST", TOKENS_PATH), ("POST", STATUS_PATH)])
+def test_a_cancel_signal_revokes_the_token(cancellable, request_line) -> None:
+    """While the token is made, the signal waits until it can be revoked."""
+
+    answer = {TOKENS_PATH: lambda _sent: _token(), STATUS_PATH: _creator()}
+    github = GitHub({request_line: _cancelled_then(answer[request_line[1]])})
+    with pytest.raises(app.Refused, match="cancelled"):
+        app.publish(given(), pem(), github, NOW)
+    assert len(github.made("POST", STATUS_PATH)) == (request_line[1] == STATUS_PATH)
+    assert github.calls[-1][:2] == REVOKE
+
+
+def test_a_second_signal_does_not_stop_the_revocation(cancellable) -> None:
+    """GitHub sends SIGINT and, seconds later, SIGTERM."""
+
+    seen: list[str] = []
+
+    def revoke(_sent):
+        os.kill(os.getpid(), signal.SIGINT)
+        seen.append("revoked")
+        return 204, None
+
+    github = GitHub(
+        {("POST", STATUS_PATH): _cancelled_then(_creator()), REVOKE: revoke}
+    )
+    with pytest.raises(app.Refused, match="cancelled"):
+        app.publish(given(), pem(), github, NOW)
+    assert seen == ["revoked"]
+
+
+def test_a_signal_at_the_start_of_the_revocation_does_not_skip_it(cancellable) -> None:
+    """A signal on every line between the end of the work and the DELETE."""
+
+    code = app.with_installation_token.__code__
+    lines = sorted({line for _, _, line in code.co_lines() if line})
+    revoked_after_signal = 0
+    for target in lines:
+        app._cancel.__init__()
+        github = GitHub()
+        fired: list[int] = []
+        worked: list[bool] = []
+
+        def work(_token, _description, worked=worked):
+            worked.append(True)
+
+        def trace(frame, event, _arg, target=target, fired=fired, worked=worked):
+            if frame.f_code is not code:
+                return None
+            if event == "line" and frame.f_lineno == target and worked and not fired:
+                fired.append(target)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return trace
+
+        old = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            app.with_installation_token(
+                github,
+                app.app_token(CLIENT_ID, pem(), NOW),
+                INSTALLATION,
+                None,
+                work,
+            )
+        except app.Refused as exc:
+            assert "cancelled" in str(exc)
+        finally:
+            sys.settrace(old)
+        assert len(github.made(*REVOKE)) == 1, target
+        revoked_after_signal += bool(fired)
+    # At least the two lines before the request and the request itself.
+    assert revoked_after_signal >= 3
+
+
+def test_a_cancelled_proof_does_not_go_on_to_the_test_status(cancellable) -> None:
+    """The signal comes while the first token is revoked."""
+
+    github = GitHub({REVOKE: _cancelled_then(lambda _sent: (204, None))})
+    with pytest.raises(app.Refused, match="cancelled"):
+        app.check(given(), pem(), github, NOW)
+    assert len(github.made(*REVOKE)) == 1
+    assert github.made("POST", STATUS_PATH) == []
 
 
 # --- The command line: exit code, output, environment --------------------------
@@ -490,6 +616,7 @@ def _process(monkeypatch: pytest.MonkeyPatch, **changes: str):
     finally:
         for number, handler in handlers.items():
             signal.signal(number, handler)
+        app._cancel.__init__()
 
 
 def _no_secret(text: str) -> None:
@@ -592,7 +719,8 @@ def test_the_programs_constants_are_those_of_the_package() -> None:
     for prefix in (gate.REVIEW_DESCRIPTION_PREFIX, crs.REPLACEMENT_DESCRIPTION_PREFIX):
         assert app._DESCRIPTION.fullmatch(prefix + "0" * 64)
     assert app.PUBLICATION_SCHEMA == planner.PUBLICATION_SCHEMA
-    assert app.RULESPEC == planner.REPOSITORY
+    assert app.RULESPEC == planner.REPOSITORY == cases.script.APP_REPOSITORY
+    assert app.SIGNING_OWNERS == reviewed_pr_admission.TRUSTED_SIGNING_REVIEWERS
     assert app.READ_TOKEN_VARIABLE == planner.READ_TOKEN_VARIABLE
     assert gate._APP_LOGIN.fullmatch(f"{app.APP_SLUG}[bot]")
 
@@ -771,11 +899,88 @@ def test_the_proof_refuses_an_input_that_is_not_a_number(number: str) -> None:
     assert github.calls == []
 
 
-def test_the_proof_runs_only_on_main() -> None:
+@pytest.mark.parametrize("changes", [{"GITHUB_REF": "refs/heads/x"}, *NOT_AN_OWNER])
+def test_the_proof_runs_only_on_main_and_for_an_owner(changes: dict) -> None:
     github = GitHub()
-    with pytest.raises(app.Refused, match="only by a dispatch"):
-        app.check(given(GITHUB_REF="refs/heads/x"), pem(), github, NOW)
+    with pytest.raises(app.Refused, match="only by a dispatch|signing owner"):
+        app.check(given(**changes), pem(), github, NOW)
     assert github.calls == []
+
+
+# --- settings ------------------------------------------------------------------
+
+
+def test_the_settings_of_the_owners_steps_are_accepted() -> None:
+    github = GitHub()
+    (line,) = app.settings(given(), "", github, NOW)
+    assert "main only" in line
+    assert [call[:2] for call in github.calls] == [
+        ("GET", ENVIRONMENT_PATH),
+        ("GET", POLICIES_PATH),
+    ]
+
+
+@pytest.mark.parametrize("outside", ["true", "", "False", "x"])
+def test_a_key_outside_the_environment_refuses(outside: str) -> None:
+    """The key is saved as a repository or organization secret."""
+
+    github = GitHub()
+    with pytest.raises(app.Refused, match="without an environment"):
+        app.settings(given(KEY_OUTSIDE_ENVIRONMENT=outside), "", github, NOW)
+    with pytest.raises(app.Refused, match="without an environment") as caught:
+        app.settings(given(), pem(), github, NOW)
+    assert github.calls == []
+    _no_secret(str(caught.value))
+
+
+def _policies(*items: tuple[str, str]) -> dict:
+    return {
+        ("GET", POLICIES_PATH): (
+            200,
+            {"branch_policies": [{"name": name, "type": kind} for name, kind in items]},
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {("GET", ENVIRONMENT_PATH): (404, {"message": "Not Found"})},
+        {("GET", ENVIRONMENT_PATH): (403, {"message": "x"})},
+        # Every branch may use the environment.
+        {
+            ("GET", ENVIRONMENT_PATH): (
+                200,
+                ENVIRONMENT_ANSWER | {"deployment_branch_policy": None},
+            )
+        },
+        {
+            ("GET", ENVIRONMENT_PATH): (
+                200,
+                ENVIRONMENT_ANSWER | {"can_admins_bypass": True},
+            )
+        },
+        {
+            ("GET", ENVIRONMENT_PATH): (
+                200,
+                {
+                    name: value
+                    for name, value in ENVIRONMENT_ANSWER.items()
+                    if name != "can_admins_bypass"
+                },
+            )
+        },
+        _policies(),
+        _policies(("*", "branch")),
+        _policies(("main", "tag")),
+        _policies(("main", "branch"), ("release", "branch")),
+        {("GET", POLICIES_PATH): (200, [])},
+        {("GET", POLICIES_PATH): (403, None)},
+    ],
+)
+def test_an_environment_with_weaker_rules_refuses(changes: dict) -> None:
+    with pytest.raises(app.Refused):
+        app.settings(given(), "", GitHub(changes), NOW)
 
 
 # --- The plan job --------------------------------------------------------------
@@ -788,8 +993,29 @@ def app_enrolled(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def make_plan(tmp_path: Path, api, repo: Path, head: str, binding: str = "") -> dict:
+def expected_of(records: list, binding: dict | None = None) -> tuple[str, str]:
+    """The state and description that the review machine dispatches."""
+
+    if binding is not None:
+        digest = crs.replacement_review_digest(records[0], binding)
+        return "success", crs.REPLACEMENT_DESCRIPTION_PREFIX + digest
+    passed = all(record["status"] == "passed" for record in records)
+    return (
+        "success" if passed else "failure",
+        gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(records),
+    )
+
+
+def make_plan(
+    tmp_path: Path,
+    api,
+    repo: Path,
+    head: str,
+    binding: str = "",
+    expected: tuple[str, str] | None = None,
+) -> dict:
     return planner.plan(
+        expected=expected or expected_of([cases.record()]),
         pull_request=3556,
         head=head,
         repo=repo,
@@ -836,7 +1062,26 @@ def test_a_failed_review_is_planned_as_failure(
     repo, head = cases.checkout(tmp_path)
     failed = cases.record(output=cases.records.FAIL)
     api = cases.scripted_api(head, body=crr.render_blocks([failed]))
-    assert make_plan(tmp_path, api, repo, head)["payload"]["state"] == "failure"
+    made = make_plan(tmp_path, api, repo, head, expected=expected_of([failed]))
+    assert made["payload"]["state"] == "failure"
+
+
+def test_a_body_that_changed_after_the_dispatch_is_not_planned(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    """The review failed; the body then shows a passed record of the same
+    bytes, written by hand. The dispatch still names the failure."""
+
+    repo, head = cases.checkout(tmp_path)
+    failed = cases.record(output=cases.records.FAIL)
+    forged = cases.scripted_api(head, body=crr.render_blocks([cases.record()]))
+    with pytest.raises(crs.PublishRefused, match="another result"):
+        make_plan(tmp_path, forged, repo, head, expected=expected_of([failed]))
+    passed_state = ("success", expected_of([failed])[1])
+    with pytest.raises(crs.PublishRefused, match="another result"):
+        make_plan(tmp_path, forged, repo, head, expected=passed_state)
+    with pytest.raises(crs.PublishRefused, match="another result"):
+        make_plan(tmp_path, forged, repo, head, expected=("", ""))
 
 
 def test_a_replacement_binding_is_planned_through_the_same_function(
@@ -845,7 +1090,12 @@ def test_a_replacement_binding_is_planned_through_the_same_function(
     repo, head = cases.checkout(tmp_path)
     binding = cases.replacement_binding()
     made = make_plan(
-        tmp_path, cases.scripted_api(head), repo, head, json.dumps(binding)
+        tmp_path,
+        cases.scripted_api(head),
+        repo,
+        head,
+        json.dumps(binding),
+        expected_of([cases.record()], binding),
     )
     assert made["payload"]["description"] == (
         crs.REPLACEMENT_DESCRIPTION_PREFIX
@@ -941,6 +1191,7 @@ def test_the_plan_script_writes_the_output_of_the_job(
         GITHUB_OUTPUT=str(output),
         PULL_REQUEST="3556",
         HEAD_SHA=head,
+        EXPECTED_DESCRIPTION=expected_of([cases.record()])[1],
     ).items():
         monkeypatch.setenv(name, value)
     shown = io.StringIO()
@@ -957,3 +1208,289 @@ def test_the_plan_script_writes_the_output_of_the_job(
     with contextlib.redirect_stderr(shown):
         assert planner.main(["--repo", str(repo)]) == 1
     assert not output.exists()
+
+
+# --- The review machine's side: --through-app ----------------------------------
+
+OWNER_ACCOUNT = {"id": OWNER_ID, "login": OWNER, "type": "User"}
+
+
+class Machine:
+    """One review machine: a checkout, a ledger and a scripted GitHub.
+
+    A dispatch runs the real plan and the real key program at once, on the body
+    that the pull request shows then.
+    """
+
+    def __init__(self, folder: Path, records: list | None = None) -> None:
+        self.folder = folder
+        self.repo, self.head = cases.checkout(folder)
+        self.records = records or [cases.record()]
+        self.body = crr.render_blocks(self.records)
+        self.statuses: list[dict] = []
+        self.dispatches: list[dict] = []
+        self.sleeps: list[float] = []
+        self.user: object = OWNER_ACCOUNT
+        self.runs = True
+        self.on_dispatch = lambda: None
+        self.errors: list[str] = []
+
+    @property
+    def ledger(self) -> Path:
+        return self.folder / "ledger.json"
+
+    def api(self, path: str, *, method: str = "GET", fields: dict | None = None):
+        if path == cases.script.APP_WORKFLOW:
+            assert method == "POST"
+            self.dispatches.append(fields)
+            self.on_dispatch()
+            if self.runs:
+                self.run_workflow(fields)
+            return None
+        assert method == "GET", "the review machine writes no status itself"
+        return cases.scripted_api(
+            self.head, user=self.user, body=self.body, statuses=self.statuses
+        )(path)
+
+    def run_workflow(self, sent: dict) -> None:
+        inputs = {
+            name.removeprefix("inputs[").removesuffix("]"): value
+            for name, value in sent.items()
+            if name != "ref"
+        }
+        try:
+            made = planner.plan(
+                pull_request=int(inputs["pull_request"]),
+                head=inputs["head"],
+                repo=self.repo,
+                binding=inputs["replacement_binding"],
+                scratch=self.folder,
+                api=self.api,
+                expected=(inputs["expected_state"], inputs["expected_description"]),
+            )
+            path = f"/repos/{app.RULESPEC}/statuses/{self.head}"
+
+            def store(payload):
+                creator = {"id": BOT_ID, "login": BOT, "type": "Bot"}
+                self.statuses.insert(0, payload | {"creator": creator})
+                return 201, self.statuses[0]
+
+            app.publish(
+                given(
+                    PUBLICATION_JSON=json.dumps(made),
+                    HEAD_SHA=inputs["head"],
+                    EXPECTED_STATE=inputs["expected_state"],
+                    EXPECTED_DESCRIPTION=inputs["expected_description"],
+                ),
+                pem(),
+                GitHub({("POST", path): store}),
+                NOW,
+            )
+        except (crs.PublishRefused, app.Refused) as exc:
+            self.errors.append(str(exc))
+
+    def publish(self, records: list | None = None, **changes: object) -> dict:
+        files = []
+        for index, record in enumerate(records or self.records):
+            files.append(self.folder / f"record-{index}.json")
+            files[-1].write_text(json.dumps(record), encoding="utf-8")
+        return cases.script.publish(
+            **{
+                "repository": app.RULESPEC,
+                "pull_request": 3556,
+                "head": self.head,
+                "repo": self.repo,
+                "record_files": files,
+                "ledger_path": self.ledger,
+                "api": self.api,
+                "new_ledger": not self.ledger.exists(),
+                "through_app": True,
+                "sleep": self.sleeps.append,
+            }
+            | changes
+        )
+
+    def entries(self) -> list:
+        return json.loads(self.ledger.read_text(encoding="utf-8"))["entries"]
+
+
+def test_the_review_machine_records_dispatches_and_reads_back_once(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    machine = Machine(tmp_path)
+    held: list[int] = []
+    # The ledger is on disk before the dispatch.
+    machine.on_dispatch = lambda: held.append(len(machine.entries()))
+    payload = machine.publish()
+    state, description = expected_of([cases.record()])
+    assert held == [1]
+    assert machine.dispatches == [
+        {
+            "ref": "main",
+            "inputs[pull_request]": "3556",
+            "inputs[head]": machine.head,
+            "inputs[expected_state]": state,
+            "inputs[expected_description]": description,
+            "inputs[replacement_binding]": "",
+        }
+    ]
+    assert machine.errors == []
+    assert (payload["state"], payload["description"]) == (state, description)
+    assert machine.sleeps == [cases.script.READ_BACK_SECONDS]
+
+
+def test_a_failed_review_and_a_replacement_go_through_the_app(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    machine = Machine(tmp_path / "a", [cases.record(output=cases.records.FAIL)])
+    assert machine.publish()["state"] == "failure"
+    assert machine.statuses[0]["state"] == "failure"
+
+    machine = Machine(tmp_path / "b")
+    binding = cases.replacement_binding()
+    file = tmp_path / "binding.json"
+    file.write_text(json.dumps(binding, indent=2), encoding="utf-8")
+    payload = machine.publish(replacement_binding_file=file)
+    assert payload["description"] == expected_of([cases.record()], binding)[1]
+    assert machine.statuses[0]["description"] == payload["description"]
+
+
+def test_a_body_changed_after_the_dispatch_gives_no_status(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    failed = cases.record(output=cases.records.FAIL)
+    machine = Machine(tmp_path, [failed])
+    honest = machine.body
+
+    def forge() -> None:
+        machine.body = crr.render_blocks([cases.record()])
+
+    machine.on_dispatch = forge
+    with pytest.raises(crs.PublishRefused, match="not on the head yet"):
+        machine.publish()
+    assert machine.statuses == []
+    assert "another result" in machine.errors[0]
+
+    # The body is right again: the same record is safe to publish again.
+    machine.body, machine.on_dispatch = honest, lambda: None
+    before = machine.entries()
+    assert machine.publish()["state"] == "failure"
+    assert machine.entries() == before
+    assert len(machine.statuses) == 1
+
+
+def test_a_repeat_after_the_status_is_there_dispatches_nothing(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    machine = Machine(tmp_path)
+    first = machine.publish()
+    ledger = machine.ledger.read_bytes()
+    assert machine.publish() == first
+    assert len(machine.dispatches) == 1
+    assert len(machine.sleeps) == 1
+    assert machine.ledger.read_bytes() == ledger
+
+
+def test_a_late_run_and_a_repeat_give_one_status(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    """The first run is still queued when the command is repeated."""
+
+    machine = Machine(tmp_path)
+    machine.runs = False
+    for _ in range(2):
+        with pytest.raises(crs.PublishRefused, match="not on the head yet"):
+            machine.publish()
+    assert len(machine.entries()) == 1
+    for sent in machine.dispatches:
+        machine.run_workflow(sent)
+    assert len(machine.statuses) == 1
+    assert "already has a review status" in machine.errors[0]
+    assert machine.publish()["state"] == "success"
+
+
+def test_the_ledger_stops_a_second_review_before_a_dispatch(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    failed = cases.record(output=cases.records.FAIL)
+    machine = Machine(tmp_path, [failed])
+    machine.publish()
+    # A second review of the same bytes, on a head without a status.
+    machine.statuses = []
+    machine.body = crr.render_blocks([cases.record()])
+    with pytest.raises(crs.PublishRefused, match="already reviewed"):
+        machine.publish([cases.record()])
+    assert len(machine.dispatches) == 1
+
+
+def test_another_trusted_status_on_the_head_refuses(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    machine = Machine(tmp_path)
+    creator = {"id": BOT_ID, "login": BOT, "type": "Bot"}
+    state, description = expected_of([cases.record()])
+    right = {"context": gate.REVIEW_STATUS_CONTEXT, "creator": creator}
+    right |= {"state": state, "description": description}
+    for statuses in (
+        [right | {"state": "failure"}],
+        [right | {"description": "records-sha256:" + "0" * 64}],
+        [right, right],
+    ):
+        machine.statuses = statuses
+        with pytest.raises(crs.PublishRefused, match="another review status"):
+            machine.publish()
+    assert machine.dispatches == []
+
+
+def test_the_app_mode_is_closed_while_no_app_is_enrolled(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    calls: list[str] = []
+    with pytest.raises(crs.PublishRefused, match="not exactly one GitHub App"):
+        machine.publish(api=calls.append)
+    assert calls == []
+    # The review was made, so it counts.
+    assert len(machine.entries()) == 1
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        {"id": 7, "login": "contributor", "type": "User"},
+        OWNER_ACCOUNT | {"login": "contributor"},
+        OWNER_ACCOUNT | {"type": "Bot"},
+        {"id": BOT_ID, "login": BOT, "type": "Bot"},
+    ],
+)
+def test_the_app_mode_needs_a_signing_owner(
+    app_enrolled: None, tmp_path: Path, user: dict
+) -> None:
+    machine = Machine(tmp_path)
+    machine.user = user
+    with pytest.raises(crs.PublishRefused, match="not an enrolled signing owner"):
+        machine.publish()
+    assert machine.dispatches == []
+
+
+def test_the_app_mode_is_for_the_apps_one_repository(
+    app_enrolled: None, tmp_path: Path
+) -> None:
+    machine = Machine(tmp_path)
+    with pytest.raises(crs.PublishRefused, match="only on"):
+        machine.publish(repository="TheAxiomFoundation/rulespec-uk")
+    assert machine.dispatches == []
+
+
+def test_gh_api_reads_a_dispatch_answer_without_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for text, value in (("", None), ("\n", None), ('{"a": 1}', {"a": 1})):
+        done = subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+
+        @hides_environment
+        def run(*_args, done=done, **_options):
+            return done
+
+        monkeypatch.setattr(cases.script.subprocess, "run", run)
+        assert cases.script.gh_api("/x", method="POST", fields={"ref": "main"}) == value

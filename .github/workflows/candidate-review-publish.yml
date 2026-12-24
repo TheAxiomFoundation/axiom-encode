@@ -6,10 +6,14 @@ name: Candidate review publication
 # INACTIVE: no App is enrolled in the encoder, so the plan job refuses and the
 # job that holds the key does not start.
 #
-# Two jobs, on two runners. "plan" runs the encoder and its locked packages on
-# the candidate and has no key. "publish" has the key and runs one
-# standard-library program of this repository, and nothing else. Neither has a
-# write permission of this repository.
+# Dispatched by the publisher script of the review machine (--through-app): it
+# plans from the record files, writes its ledger and names the expected state
+# and description. A dispatch by hand goes past that ledger.
+#
+# Three jobs, on three runners. "settings" checks that the key is kept to main.
+# "plan" runs the encoder and its locked packages on the candidate and has no
+# key. "publish" has the key and runs one standard-library program of this
+# repository, and nothing else. None has a write permission of this repository.
 #
 # Only a dispatch on main, by an enrolled signing owner, first attempt. The
 # environment's branch rule (main only) keeps the key from every other ref.
@@ -22,6 +26,14 @@ on:
         type: string
       head:
         description: Its reviewed head commit (40 lowercase hex characters)
+        required: true
+        type: string
+      expected_state:
+        description: The state that the review machine planned from the record files (success or failure)
+        required: true
+        type: string
+      expected_description:
+        description: The status description that the review machine planned
         required: true
         type: string
       replacement_binding:
@@ -40,12 +52,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  plan:
-    name: Check the review record (no key)
+  settings:
+    name: The key is kept to main (no key)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      publication: ${{ steps.plan.outputs.publication }}
+    timeout-minutes: 5
+    # actions: read shows the environment's rules.
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Refuse any ref other than main
         run: |
@@ -59,10 +73,34 @@ jobs:
         with:
           persist-credentials: false
 
+      # This job selects no environment, so it sees the key only when the key is
+      # saved as a repository or organization secret. The expression gives true
+      # or false, never the value.
+      - name: Refuse a key outside the environment
+        env:
+          KEY_OUTSIDE_ENVIRONMENT: ${{ secrets.AXIOM_CANDIDATE_REVIEW_APP_KEY != '' }}
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
+        run: exec /usr/bin/python3 -I -S scripts/candidate_review_app.py settings
+
+  plan:
+    name: Check the review record (no key)
+    needs: settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      publication: ${{ steps.plan.outputs.publication }}
+    steps:
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
       - name: Install uv
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           version: "0.11.7"
+          # The key job writes what this job plans: no shared cache.
+          enable-cache: "false"
 
       - name: Install locked dependencies
         run: uv sync --locked --python 3.13
@@ -84,6 +122,8 @@ jobs:
           AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
           PULL_REQUEST: ${{ inputs.pull_request }}
           HEAD_SHA: ${{ inputs.head }}
+          EXPECTED_STATE: ${{ inputs.expected_state }}
+          EXPECTED_DESCRIPTION: ${{ inputs.expected_description }}
           REPLACEMENT_BINDING: ${{ inputs.replacement_binding }}
         run: |
           .venv/bin/python -I scripts/plan_app_review_status.py \
@@ -91,7 +131,7 @@ jobs:
 
   publish:
     name: Write the status as the App
-    needs: plan
+    needs: [settings, plan]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Holds the App's key and client ID; its branch rule allows only main.
@@ -109,4 +149,8 @@ jobs:
           AXIOM_CANDIDATE_REVIEW_APP_KEY: ${{ secrets.AXIOM_CANDIDATE_REVIEW_APP_KEY }}
           AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID: ${{ vars.AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID }}
           PUBLICATION_JSON: ${{ needs.plan.outputs.publication }}
+          # From the dispatch, not from the plan job: the program compares them.
+          HEAD_SHA: ${{ inputs.head }}
+          EXPECTED_STATE: ${{ inputs.expected_state }}
+          EXPECTED_DESCRIPTION: ${{ inputs.expected_description }}
         run: exec /usr/bin/python3 -I -S scripts/candidate_review_app.py publish

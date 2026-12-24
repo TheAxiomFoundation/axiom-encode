@@ -285,7 +285,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | Threat | What stops it |
 |---|---|
 | A contributor with write access forges a `passed` record | The status must be created by an enrolled publisher; the record digest must equal the status. |
-| A contributor starts the App's publisher workflow for a forged record | The plan job accepts only a dispatch by an enrolled signing owner, first attempt; the key job does not start without the plan and refuses a re-run. |
+| A contributor starts the App's publisher workflow for a forged record | The plan job and the key job each accept only a dispatch by an enrolled signing owner, first attempt; the key job does not start without the plan. |
+| A contributor changes the pull request body after an owner's dispatch, so that a failed review reads as passed | The dispatch names the state and the description from the record files. The plan job refuses another result, and the key job compares the plan with the dispatch again. |
+| A poisoned package cache changes the plan of the App's workflow | The plan job uses no shared cache, and the key job accepts only the head, state and description of the dispatch. |
 | The same record for other bytes | File digests in the record; the status is on one commit and names one records digest. |
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
 | Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module (same path in any letter case, or same citation). Every review is counted before the publisher reads the candidate, so a refusal does not leave a shown review uncounted. A review is counted only when the machine runs the publisher for it. |
@@ -337,8 +339,8 @@ digests, not the lane that admitted it.
 A GitHub App, `axiom-candidate-review`, can write the trusted status in place
 of a person's account. A person's token can do all that the person can; the App
 can write commit statuses on `rulespec-us` and nothing else. **Inactive:** no
-App is enrolled, so the plan job refuses and the job with the key does not
-start. The owner makes the App, the environment and the key; no pull request
+App is enrolled, so the publisher script and the plan job refuse, and the job
+with the key does not start. The owner makes the App, the environment and the key; no pull request
 does.
 
 **The reader** (`auto_promotion_gate._enrolled_publisher`). An App is enrolled
@@ -350,20 +352,36 @@ All three must match: the id, the login and the type `Bot`. A person's entry
 workflow on every branch writes statuses as that account.
 
 **The publisher**, `.github/workflows/candidate-review-publish.yml`: dispatch
-only, `main` only, first attempt only, one run at a time for one head.
+only, `main` only, by an enrolled signing owner only, first attempt only, one run
+at a time for one head.
 
 | Job | Holds | Runs |
 |---|---|---|
-| `plan` | the job's read token (`contents: read`) | `scripts/plan_app_review_status.py`: the same functions as the review machine's publisher (`plan_candidate`, `plan_publication`), on the records that the pull request body shows |
-| `publish` | the App's key, environment `candidate-review-status` | `scripts/candidate_review_app.py publish`, alone: checks the form of the plan, makes a token for `rulespec-us` and `statuses: write`, writes the status, compares the author that GitHub recorded, revokes the token (also after a failure or a cancelled run) |
+| `settings` | the job's read token (`actions: read`) and whether it can see the App's key (true or false, not the key) | `scripts/candidate_review_app.py settings`: refuses when a job without an environment can read the key, or when the environment does not allow the branch `main` only with administrator bypass off |
+| `plan` | the job's read token (`contents: read`), no shared cache | `scripts/plan_app_review_status.py`: the same functions as the review machine's publisher (`plan_candidate`, `plan_publication`), on the records that the pull request body shows; refuses when the result is not the state and the description that the dispatch names |
+| `publish` | the App's key, environment `candidate-review-status` | `scripts/candidate_review_app.py publish`, alone: checks the dispatching account, the form of the plan, and its head, state and description against the dispatch; makes a token for `rulespec-us` and `statuses: write`, writes the status, compares the author that GitHub recorded, revokes the token (also after a failure or a cancelled run) |
 
-The dispatch:
+**The dispatch** comes from the review machine, with the record files:
 
 ```bash
-gh workflow run candidate-review-publish.yml --repo TheAxiomFoundation/axiom-encode \
-  --ref main -f pull_request=<number> -f head=<head sha> \
-  -f replacement_binding="$(cat <record file>.replacement-binding.json)"  # replacement only
+.venv/bin/python scripts/publish_candidate_review.py --through-app \
+  --repository TheAxiomFoundation/rulespec-us --pull-request <number> \
+  --head <head sha> --repo <checkout> --ledger <ledger file> --record <record file>
+  # a reviewed replacement also: --replacement-binding <file>
 ```
+
+The script takes the lock of the ledger, counts the review, makes the plan from
+the record files, checks that the logged-in account is an enrolled signing
+owner, writes the ledger, and then dispatches the workflow with the planned
+state and description. After a fixed wait it reads the statuses of the head
+once. When the planned status is not there it refuses and says so. The same
+command with the same record files is then safe: it counts no new review, and it
+dispatches again or finds the status. Two runs for one head give one status.
+While no App is enrolled, the script refuses before it reads the candidate.
+
+The state and the description bind the run to the record files. A pull request
+body can change between the dispatch and the plan; a body that then shows
+another result gives no status.
 
 **Who may dispatch.** Only an enrolled signing owner
 (`reviewed_pr_admission.TRUSTED_SIGNING_REVIEWERS`), the rule of the signing
@@ -372,15 +390,17 @@ ran: every account with write access can write a well-formed `passed` record for
 any bytes. If every such account could dispatch, the App would turn that text
 into a trusted status, and condition 1 above would be open again.
 
-**Open before an App is enrolled: the ledger.** The one-review ledger is a file
-of the review machine, and a hosted runner does not have it. The plan job starts
-from an empty ledger. It refuses a second trusted status on one head; it does
-not refuse a second review of the same bytes on another head, and it does not
-count the versions of a module. The review machine must keep these two rules
-before it dispatches. Its publisher script does not do that yet for an App: it
-enters the review, and then refuses because the logged-in account is not
-enrolled. Add a mode that plans with the ledger and then dispatches this
-workflow.
+**The ledger, and its limits.** The one-review ledger is a file of the review
+machine; a hosted runner does not have it, so the plan job starts from an empty
+one. The rules "one review for the same bytes" and "at most three versions of a
+module" hold only for a dispatch by the script above:
+
+- an enrolled signing owner can dispatch the workflow by hand, with any state
+  and description that the pull request body supports, and goes past the ledger;
+- a second review machine has a second ledger, and the two do not know each
+  other. Use one machine.
+
+In both cases the workflow still refuses a second trusted status on one head.
 
 **The signature of the App's token request** (RS256), three options:
 
@@ -390,15 +410,22 @@ workflow.
 | `PyJWT` and `cryptography`, both locked already | the runner image, the package installer and four packages in the key job |
 | `actions/create-github-app-token`, pinned | the runner image and the action's bundled packages; the proof below also needs the App's own token, which the action does not give |
 
-The key is in the environment of one step, whose one process removes it at the
-start. It is in no argument, file, output or child environment. Messages name a
-request and a status code, never an answer's text.
+The key is in the environment of one step, which runs one process. The process
+deletes the key from its own variables at the start, so no child process gets
+it. That does not clear the first environment of the process, which the
+operating system shows to the same user and to root while the process runs; the
+protection is that the job runs no other code beside the pinned checkout. The
+key is in no argument, file or output. Messages name a request and a status
+code, never an answer's text. A cancel signal waits while a token is made and
+while it is revoked, so a token that exists is revoked; only a kill that no
+program can catch leaves one, for at most one hour.
 
 **The proof**, `.github/workflows/candidate-review-app-check.yml` ("Candidate
 review App check", input: the number of an old closed `rulespec-us` candidate).
-The owner starts it once after the key is stored, and again after a change of
-the App. It is green only when:
+An enrolled signing owner starts it once after the key is stored, and again after
+a change of the App or of the environment. It is green only when:
 
+- the `settings` job passes, as for a publication;
 - GitHub lists exactly `statuses: write` and `metadata: read` for the App, for
   its one installation and for a token with no limit of its own (a limited token
   would hide a wider App);
@@ -459,9 +486,11 @@ request does them.
 4. Decide R2 or R1. For R2, name the review publisher; the enrolment is a
    reviewed change of `TRUSTED_REVIEW_PUBLISHERS`. For the App: make it,
    install it on `rulespec-us` only, make the environment
-   `candidate-review-status` (branch `main` only, administrator bypass off) with
-   the secret and the variable, run the proof, and close the ledger item of
-   "The review status App" before the enrolment.
+   `candidate-review-status` (custom branch rule: the branch `main` only;
+   administrator bypass off), save the key there as an environment secret and
+   never as a repository or organization secret, add the client ID as an
+   environment variable, and run the proof as an enrolled signing owner. Enrol
+   only after a green proof.
 5. Merge pull requests 1 to 4, then a version bump. Decide whether reviewer
    changes after 0.2.2436 need a higher `REVIEW_MIN_ENCODER_VERSION`.
 6. The automatic environment: branch `main` only, no required reviewer, the

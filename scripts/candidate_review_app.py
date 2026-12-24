@@ -1,6 +1,6 @@
 """Write one commit status as the candidate review GitHub App, and prove its limits.
 
-The only program that gets the App's private key. It runs alone in its job
+The only program that gets the App's private key. It runs in its own jobs
 (``candidate-review-publish.yml`` and ``candidate-review-app-check.yml``, the
 environment ``candidate-review-status``) as ``python3 -I -S``: the standard
 library, no installed package, no import from this repository. It judges no
@@ -10,21 +10,31 @@ has no key, and hands over one planned status.
 * ``publish`` writes the planned status on one rulespec-us commit.
 * ``check`` proves what the App can and cannot do, and writes one test status
   (``axiom/app-check``) on a closed candidate.
+* ``settings`` gets no key. It runs in a job without an environment, before the
+  key jobs, and refuses when that job can read the key (it was saved as a
+  repository or organization secret) or when the environment does not keep the
+  key to ``main``.
 
-The key arrives in one environment variable, is taken out of the environment
-at the start and goes to ``openssl`` through a pipe: never in an argument, a
-file or a child's environment. ``openssl`` signs the App's token request (RS256),
-so no package and no action has to be trusted with the key. An installation
-token lives in this process only and is revoked at the end, also after a
-failure or a cancelled run. No answer body, header or unexpected error text is
-printed: a message names the request and the status code.
+``publish`` and ``check`` run only for an enrolled signing owner.
+
+The key arrives in the environment variable of the one step that runs this
+program. The program deletes it from ``os.environ`` at the start, so no child
+inherits it. The operating system still shows a process's first environment to
+the same user and to root while the process runs; the protection against that
+is that the job runs no other code beside the pinned checkout. The key goes to
+``openssl`` through a pipe: never in an argument or a file. ``openssl`` signs the
+App's token request (RS256), so no package and no action has to be trusted with
+the key. An installation token lives in this process only and is revoked at the
+end, also after a failure or a cancelled run. No answer body, header or
+unexpected error text is printed: a message names the request and the status
+code.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
-import contextlib
+import http.client
 import json
 import os
 import re
@@ -34,7 +44,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, Iterator
+from typing import Callable, Iterator, TypeVar
 
 API = "https://api.github.com"
 ORGANIZATION = "TheAxiomFoundation"
@@ -45,13 +55,26 @@ KEY_VARIABLE = "AXIOM_CANDIDATE_REVIEW_APP_KEY"
 CLIENT_ID_VARIABLE = "AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID"
 READ_TOKEN_VARIABLE = "AXIOM_ADMISSION_READ_TOKEN"
 PUBLICATION_VARIABLE = "PUBLICATION_JSON"
-# Everything that the two commands read from the environment, beside the key.
+# "false" when a job without an environment cannot read the key.
+KEY_OUTSIDE_VARIABLE = "KEY_OUTSIDE_ENVIRONMENT"
+ENVIRONMENT = "candidate-review-status"
+# Equal to ``reviewed_pr_admission.TRUSTED_SIGNING_REVIEWERS``; a test compares
+# them. Numeric account id to login.
+SIGNING_OWNERS = {6076111: "MaxGhenis", 110687043: "PavelMakarchuk"}
+# Everything that the commands read from the environment, beside the key.
 VARIABLES = (
     "GITHUB_REPOSITORY",
     "GITHUB_EVENT_NAME",
     "GITHUB_REF",
     "GITHUB_RUN_ATTEMPT",
+    "GITHUB_ACTOR",
+    "GITHUB_ACTOR_ID",
+    "GITHUB_TRIGGERING_ACTOR",
     "PULL_REQUEST",
+    "HEAD_SHA",
+    "EXPECTED_STATE",
+    "EXPECTED_DESCRIPTION",
+    KEY_OUTSIDE_VARIABLE,
     CLIENT_ID_VARIABLE,
     READ_TOKEN_VARIABLE,
     PUBLICATION_VARIABLE,
@@ -85,8 +108,42 @@ _SIGNALS = (signal.SIGINT, signal.SIGTERM)
 Transport = Callable[[str, str, dict, "bytes | None"], "tuple[int, bytes]"]
 
 
+Result = TypeVar("Result")
+
+
 class Refused(Exception):
     """A refusal whose text is safe to print."""
+
+
+class _Cancel:
+    """The cancel signals of this process, held back while a token is at risk.
+
+    ``held``: a signal is only noted, and raised by the next ``release``. A
+    signal that raises holds every later one, so that no second signal can
+    break into the cleanup that the first one started.
+    """
+
+    def __init__(self) -> None:
+        self.held = False
+        self.waiting = False
+
+    def signalled(self, _number: int, _frame: object) -> None:
+        if self.held:
+            self.waiting = True
+            return
+        self.held = True
+        raise Refused("the run was cancelled")
+
+    def release(self) -> None:
+        # In this order, so that no signal falls between the two lines.
+        self.held = False
+        if self.waiting:
+            self.waiting = False
+            self.held = True
+            raise Refused("the run was cancelled")
+
+
+_cancel = _Cancel()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -130,7 +187,7 @@ def call(
         headers["Content-Type"] = "application/json"
     try:
         code, raw = transport(method, API + path, headers, data)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         # Only the kind of the error: its text is not ours.
         raise Refused(f"{method} {path}: no answer ({type(exc).__name__})") from None
     if len(raw) > MAX_BYTES:
@@ -215,31 +272,36 @@ def app_token(client_id: str, key: str, now: int) -> str:
     return f"{message}.{part(sign(key, message.encode('ascii')))}"
 
 
-@contextlib.contextmanager
-def installation_token(
-    transport: Transport, jwt: str, installation: int, limits: dict | None
-) -> Iterator[tuple[str, dict]]:
-    """An installation token and GitHub's description of it; revoked at exit.
+def with_installation_token(
+    transport: Transport,
+    jwt: str,
+    installation: int,
+    limits: dict | None,
+    work: Callable[[str, dict], Result],
+) -> Result:
+    """Run ``work(token, GitHub's description of it)``, then revoke the token.
 
-    A cancel signal waits while the token is made, so that a token which exists
-    always reaches the revocation.
+    A cancel signal waits while the token is made and while it is revoked: a
+    token that exists always reaches its revocation. A function and not a
+    context manager, which has a moment between the token and the ``with``
+    block where a signal would skip the revocation.
     """
 
     path = f"/app/installations/{installation}/access_tokens"
-    signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
+    _cancel.held = True
+    answer = fields(expect(transport, "POST", path, jwt, 201, limits))
+    token = answer.pop("token", None)
+    if type(token) is not str or _TOKEN.fullmatch(token) is None:
+        raise Refused("GitHub's answer holds no installation token")
     try:
-        answer = fields(expect(transport, "POST", path, jwt, 201, limits))
-        token = answer.pop("token", None)
-        if type(token) is not str or _TOKEN.fullmatch(token) is None:
-            raise Refused("GitHub's answer holds no installation token")
-    except BaseException:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGNALS)
-        raise
-    try:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGNALS)
-        yield token, answer
+        try:
+            _cancel.release()
+            return work(token, answer)
+        finally:
+            # A signal before this line raises here; the outer ``finally`` still
+            # runs, and that signal holds every later one.
+            _cancel.held = True
     finally:
-        signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
         try:
             expect(transport, "DELETE", "/installation/token", token, 204)
         except Refused as exc:
@@ -249,24 +311,15 @@ def installation_token(
                 "the installation token was not revoked; it expires one hour "
                 "after it was made"
             ) from exc
-        finally:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGNALS)
+        # A signal that came during the revocation stops the run here.
+        _cancel.release()
 
 
-def one_repository_token(
-    transport: Transport, jwt: str, installation: int
-) -> contextlib.AbstractContextManager:
-    """The publisher's token: rulespec-us and commit statuses, nothing else."""
-
-    return installation_token(
-        transport,
-        jwt,
-        installation,
-        {
-            "repositories": [RULESPEC.split("/")[1]],
-            "permissions": {"statuses": "write"},
-        },
-    )
+# The publisher's token: rulespec-us and commit statuses, nothing else.
+ONE_REPOSITORY = {
+    "repositories": [RULESPEC.split("/")[1]],
+    "permissions": {"statuses": "write"},
+}
 
 
 def require_one_repository(description: dict) -> None:
@@ -309,7 +362,7 @@ def write_status(
 # --- publish -----------------------------------------------------------------
 
 
-def require_main_dispatch(given: dict, *, first_attempt: bool) -> None:
+def require_main_dispatch(given: dict) -> None:
     """This run is a dispatch of a workflow of encoder main."""
 
     if (
@@ -318,10 +371,22 @@ def require_main_dispatch(given: dict, *, first_attempt: bool) -> None:
         or given.get("GITHUB_REF") != "refs/heads/main"
     ):
         raise Refused(f"this runs only by a dispatch on {ENCODER} main")
-    # A re-run would use the plan of the first attempt again, and any account
-    # with write access can start one.
-    if first_attempt and given.get("GITHUB_RUN_ATTEMPT") != "1":
-        raise Refused("a re-run does not publish; dispatch the workflow again")
+
+
+def require_owner(given: dict) -> None:
+    """One enrolled signing owner dispatched this run and started this attempt.
+
+    The plan job checks this too; this program does not rely on that job.
+    """
+
+    identity = given.get("GITHUB_ACTOR_ID", "")
+    login = SIGNING_OWNERS.get(int(identity)) if _NUMBER.fullmatch(identity) else None
+    if (
+        login is None
+        or given.get("GITHUB_ACTOR") != login
+        or given.get("GITHUB_TRIGGERING_ACTOR") != login
+    ):
+        raise Refused("the run was not started by one enrolled signing owner")
 
 
 def read_publication(text: str) -> dict:
@@ -354,8 +419,21 @@ def read_publication(text: str) -> dict:
 
 
 def publish(given: dict, key: str, transport: Transport, now: int) -> list[str]:
-    require_main_dispatch(given, first_attempt=True)
+    require_main_dispatch(given)
+    require_owner(given)
+    # A re-run would use the plan of the first attempt again.
+    if given.get("GITHUB_RUN_ATTEMPT") != "1":
+        raise Refused("a re-run does not publish; dispatch the workflow again")
     plan = read_publication(given.get(PUBLICATION_VARIABLE, ""))
+    head, payload = plan["head"], plan["payload"]
+    # The dispatch names the result of the review, from the record files. The
+    # plan job read the pull request body, which can change after the dispatch.
+    if (head, payload["state"], payload["description"]) != (
+        given.get("HEAD_SHA"),
+        given.get("EXPECTED_STATE"),
+        given.get("EXPECTED_DESCRIPTION"),
+    ):
+        raise Refused("the plan is not the status that the dispatch names")
     jwt = app_token(given.get(CLIENT_ID_VARIABLE, ""), key, now)
     installation = fields(
         expect(transport, "GET", f"/repos/{RULESPEC}/installation", jwt, 200)
@@ -363,11 +441,53 @@ def publish(given: dict, key: str, transport: Transport, now: int) -> list[str]:
     number = installation.get("id")
     if installation.get("app_slug") != APP_SLUG or type(number) is not int:
         raise Refused("the key is not the key of the enrolled App")
-    with one_repository_token(transport, jwt, number) as (token, limits):
-        require_one_repository(limits)
-        write_status(transport, token, plan["head"], plan["payload"], plan["creator"])
-    payload = plan["payload"]
-    return [f"Published {payload['state']} on {plan['head']}: {payload['description']}"]
+
+    def write(token: str, description: dict) -> None:
+        require_one_repository(description)
+        write_status(transport, token, head, payload, plan["creator"])
+
+    with_installation_token(transport, jwt, number, ONE_REPOSITORY, write)
+    return [f"Published {payload['state']} on {head}: {payload['description']}"]
+
+
+# --- settings ----------------------------------------------------------------
+
+
+def settings(given: dict, key: str, transport: Transport, _now: int) -> list[str]:
+    """The key is kept to encoder main, as far as GitHub shows it. No key here."""
+
+    require_main_dispatch(given)
+    if key or given.get(KEY_OUTSIDE_VARIABLE) != "false":
+        raise Refused(
+            f"{KEY_VARIABLE} can be read by a job without an environment: it is "
+            "saved as a repository or organization secret, where a workflow on "
+            "any branch reads it. Delete that secret and the App's key, and "
+            f"save a new key in the environment {ENVIRONMENT} only"
+        )
+    token = given.get(READ_TOKEN_VARIABLE, "")
+    if _TOKEN.fullmatch(token) is None:
+        raise Refused("the job's read token is not set")
+    path = f"/repos/{ENCODER}/environments/{ENVIRONMENT}"
+    environment = fields(expect(transport, "GET", path, token, 200))
+    policies = fields(
+        expect(transport, "GET", f"{path}/deployment-branch-policies", token, 200)
+    ).get("branch_policies")
+    if (
+        environment.get("deployment_branch_policy")
+        != {"protected_branches": False, "custom_branch_policies": True}
+        or type(policies) is not list
+        or [(fields(item).get("name"), fields(item).get("type")) for item in policies]
+        != [("main", "branch")]
+    ):
+        raise Refused(f"the environment {ENVIRONMENT} does not allow main only")
+    if environment.get("can_admins_bypass") is not False:
+        raise Refused(
+            f"administrators can bypass the rules of the environment {ENVIRONMENT}"
+        )
+    return [
+        f"The key is not readable outside the environment {ENVIRONMENT}, which "
+        "allows the branch main only, with no administrator bypass."
+    ]
 
 
 # --- check -------------------------------------------------------------------
@@ -427,7 +547,8 @@ def check(given: dict, key: str, transport: Transport, now: int) -> list[str]:
     statement held.
     """
 
-    require_main_dispatch(given, first_attempt=False)
+    require_main_dispatch(given)
+    require_owner(given)
     number = given.get("PULL_REQUEST", "")
     head = closed_candidate_head(transport, number, given.get(READ_TOKEN_VARIABLE, ""))
     jwt = app_token(given.get(CLIENT_ID_VARIABLE, ""), key, now)
@@ -454,12 +575,7 @@ def check(given: dict, key: str, transport: Transport, now: int) -> list[str]:
         raise Refused("the installation does not hold exactly the two permissions")
     proof.append("GitHub lists exactly two permissions: statuses write, metadata read.")
 
-    # Everything the App can do: a token with no limit of its own. A limited
-    # token would be refused for its limit, and would prove nothing.
-    with installation_token(transport, jwt, installation["id"], None) as (
-        token,
-        description,
-    ):
+    def prove_limits(token: str, description: dict) -> None:
         if description.get("permissions") != PERMISSIONS:
             raise Refused("the App's token does not hold exactly the two permissions")
         listed = fields(
@@ -485,10 +601,9 @@ def check(given: dict, key: str, transport: Transport, now: int) -> list[str]:
                 "GitHub did not answer with its refusal for: " + ", ".join(not_refused)
             )
 
-    # The publisher's own path: the limited token and one status.
-    with one_repository_token(transport, jwt, installation["id"]) as (token, limits):
-        require_one_repository(limits)
-        author = write_status(
+    def write_test(token: str, description: dict) -> dict:
+        require_one_repository(description)
+        return write_status(
             transport,
             token,
             head,
@@ -499,6 +614,15 @@ def check(given: dict, key: str, transport: Transport, now: int) -> list[str]:
             },
             {"login": f"{APP_SLUG}[bot]"},
         )
+
+    identity = installation["id"]
+    # Everything the App can do: a token with no limit of its own. A limited
+    # token would be refused for its limit, and would prove nothing.
+    with_installation_token(transport, jwt, identity, None, prove_limits)
+    # The publisher's own path: the limited token and one status.
+    author = with_installation_token(
+        transport, jwt, identity, ONE_REPOSITORY, write_test
+    )
     proof.append(
         f"The App wrote {CHECK_CONTEXT} on {head} (closed pull request #{number}); "
         f"the author is {APP_SLUG}[bot], type Bot, numeric id {author['id']}."
@@ -508,10 +632,6 @@ def check(given: dict, key: str, transport: Transport, now: int) -> list[str]:
 
 
 # --- The command line --------------------------------------------------------
-
-
-def _cancelled(_number: int, _frame: object) -> None:
-    raise Refused("the run was cancelled")
 
 
 def _reasons(exc: BaseException | None) -> Iterator[str]:
@@ -529,14 +649,15 @@ def _reasons(exc: BaseException | None) -> Iterator[str]:
 
 
 def main(argv: list[str] | None = None, transport: Transport = https) -> int:
-    # First of all: no later code finds the key in the environment.
+    # First of all: no child process inherits the key.
     key = os.environ.pop(KEY_VARIABLE, "")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["publish", "check"])
-    command = {"publish": publish, "check": check}[parser.parse_args(argv).command]
+    parser.add_argument("command", choices=["publish", "check", "settings"])
+    commands = {"publish": publish, "check": check, "settings": settings}
+    command = commands[parser.parse_args(argv).command]
     given = {name: os.environ.get(name, "") for name in VARIABLES}
     for number in _SIGNALS:
-        signal.signal(number, _cancelled)
+        signal.signal(number, _cancel.signalled)
     try:
         lines = command(given, key, transport, int(time.time()))
     except Exception as exc:  # noqa: BLE001 - every failure refuses, with no traceback

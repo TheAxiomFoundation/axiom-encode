@@ -11,17 +11,20 @@ exactly the planned status (``scripts/candidate_review_app.py``).
 NOBODY IS ENROLLED: until ``auto_promotion_gate.TRUSTED_REVIEW_PUBLISHERS``
 holds exactly one App, this refuses before it reads the candidate.
 
-Two limits of this path (docs/automatic-promotion-signing.md, "The review
+Three rules of this path (docs/automatic-promotion-signing.md, "The review
 status App"):
 
 * A record in a pull request body is not signed, and every account with write
   access can write one. So only a dispatch by an enrolled signing owner is
   accepted (``reviewed_pr_admission.TRUSTED_SIGNING_REVIEWERS``, the rule of
-  the signing lane): the App must not turn a contributor's text into a trusted
-  status.
+  the signing lane).
+* The body can change after the dispatch. So the dispatch names the state and
+  the description that the review machine got from the record files, and a plan
+  that gives other values is refused.
 * The one-review ledger is a file of the review machine. A hosted runner does
-  not have it, so this plan starts from an empty one: it refuses a second
-  trusted status on one head, not a second review on another head.
+  not have it, so this plan starts from an empty one; the publisher script
+  (``--through-app``) keeps the ledger before it dispatches. An owner who
+  dispatches by hand goes past the ledger.
 """
 
 from __future__ import annotations
@@ -77,9 +80,19 @@ def require_owner_dispatch(run: dict, event: object) -> str:
 
 
 def plan(
-    *, pull_request: int, head: str, repo: Path, binding: str, scratch: Path, api
+    *,
+    pull_request: int,
+    head: str,
+    repo: Path,
+    binding: str,
+    scratch: Path,
+    api,
+    expected: tuple[str, str],
 ) -> dict:
-    """The planned publication for the key job. Raises on every refusal."""
+    """The planned publication for the key job. Raises on every refusal.
+
+    ``expected`` is the state and the description that the dispatch names.
+    """
 
     import publish_candidate_review as publisher
 
@@ -105,11 +118,17 @@ def plan(
         api=api,
         replacement_binding_file=binding_file,
     )
+    payload = publication.payload
+    if (payload["state"], payload["description"]) != expected:
+        raise crs.PublishRefused(
+            "the pull request body gives another result than the dispatch names; "
+            "it does not show the records that the review machine published"
+        )
     return {
         "schema": PUBLICATION_SCHEMA,
         "repository": REPOSITORY,
         "head": head,
-        "payload": publication.payload,
+        "payload": payload,
         "creator": {"id": app.id, "login": app.login},
     }
 
@@ -139,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
                 binding=os.environ.get("REPLACEMENT_BINDING", ""),
                 scratch=Path(scratch),
                 api=read,
+                expected=(
+                    os.environ["EXPECTED_STATE"],
+                    os.environ["EXPECTED_DESCRIPTION"],
+                ),
             )
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
             stream.write(f"publication={json.dumps(publication, sort_keys=True)}\n")

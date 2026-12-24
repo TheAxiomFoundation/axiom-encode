@@ -23,6 +23,38 @@ KEY = "AXIOM_CANDIDATE_REVIEW_APP_KEY"
 CLIENT_ID = "AXIOM_CANDIDATE_REVIEW_APP_CLIENT_ID"
 PROGRAM = "exec /usr/bin/python3 -I -S scripts/candidate_review_app.py"
 # (workflow, job, command) of the only steps that hold the key.
+OUTSIDE = "KEY_OUTSIDE_ENVIRONMENT"
+# The first job of both workflows, whole. It selects no environment, so it can
+# read the key only when the key is saved in the wrong place, and it gets the
+# answer true or false, never the value.
+SETTINGS_JOB = {
+    "name": "The key is kept to main (no key)",
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": 5,
+    "permissions": {"actions": "read", "contents": "read"},
+    "steps": [
+        {
+            "name": "Refuse any ref other than main",
+            "run": 'if [ "$GITHUB_REF" != "refs/heads/main" ]; then\n'
+            '  echo "::error::dispatch this workflow on main"\n'
+            "  exit 1\n"
+            "fi\n",
+        },
+        {
+            "name": "Checkout axiom-encode",
+            "uses": "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",
+            "with": {"persist-credentials": False},
+        },
+        {
+            "name": "Refuse a key outside the environment",
+            "env": {
+                OUTSIDE: "${{ secrets." + KEY + " != '' }}",
+                "AXIOM_ADMISSION_READ_TOKEN": "${{ github.token }}",
+            },
+            "run": f"{PROGRAM} settings",
+        },
+    ],
+}
 KEY_STEPS = {(PUBLISH, "publish", "publish"), (CHECK, "check", "check")}
 
 
@@ -55,8 +87,17 @@ def problems(name: str, workflow: dict) -> list[str]:
         found.append("an unexpected top-level key")
     if workflow.get("concurrency", {}).get("cancel-in-progress") is not False:
         found.append("a running publication can be cancelled by the next")
+    jobs = workflow["jobs"]
+    if next(iter(jobs)) != "settings" or jobs["settings"] != SETTINGS_JOB:
+        found.append("the settings job is not the reviewed first job")
     held = set()
-    for job_id, job in workflow["jobs"].items():
+    for job_id, job in jobs.items():
+        if job_id == "settings":
+            continue
+        # A failed or skipped settings job stops every other job.
+        needs = job.get("needs")
+        if "settings" not in ([needs] if isinstance(needs, str) else needs or []):
+            found.append(f"{job_id}: does not wait for the settings job")
         steps = job["steps"]
         if set(job) & {"permissions", "env", "if", "container", "services", "uses"}:
             found.append(f"{job_id}: an unexpected job key")
@@ -97,21 +138,10 @@ def problems(name: str, workflow: dict) -> list[str]:
                 step
                 for step in others
                 if not str(step.get("uses")).startswith("actions/checkout@")
-                and step.get("name") != "Refuse any ref other than main"
             ]:
                 found.append(f"{job_id}: the key job runs other code")
     if held != {item for item in KEY_STEPS if item[0] == name}:
         found.append("the key steps are not the listed ones")
-    # The first step of the first job refuses every ref but main.
-    first = next(iter(workflow["jobs"].values()))["steps"][0]
-    if first != {
-        "name": "Refuse any ref other than main",
-        "run": 'if [ "$GITHUB_REF" != "refs/heads/main" ]; then\n'
-        '  echo "::error::dispatch this workflow on main"\n'
-        "  exit 1\n"
-        "fi\n",
-    }:
-        found.append("no refusal of another ref first")
     return found
 
 
@@ -164,6 +194,17 @@ CHANGES = {
     ),
     "code after the key": lambda w: _last_job(w)["steps"].append({"run": "true"}),
     "no ref check": lambda w: next(iter(w["jobs"].values()))["steps"].pop(0),
+    "no settings job": lambda w: w["jobs"].pop("settings"),
+    "settings not waited for": lambda w: _last_job(w).pop("needs"),
+    "settings in the environment": lambda w: w["jobs"]["settings"].update(
+        environment=ENVIRONMENT
+    ),
+    "the key itself in the settings job": lambda w: _key_step(
+        {"jobs": {"settings": w["jobs"]["settings"]}}
+    )["env"].update({OUTSIDE: "${{ secrets." + KEY + " }}"}),
+    "settings may fail": lambda w: w["jobs"]["settings"].update(
+        {"continue-on-error": True}
+    ),
     "cancelled by the next": lambda w: w["concurrency"].update(
         {"cancel-in-progress": True}
     ),
@@ -193,10 +234,11 @@ def test_no_other_workflow_names_the_environment_or_its_key() -> None:
 
 def test_the_plan_job_has_no_key_and_the_key_job_waits_for_it() -> None:
     jobs = _load(PUBLISH)["jobs"]
-    assert list(jobs) == ["plan", "publish"]
+    assert list(jobs) == ["settings", "plan", "publish"]
     assert "environment" not in jobs["plan"]
     assert "secrets" not in str(jobs["plan"])
-    assert jobs["publish"]["needs"] == "plan"
+    assert jobs["plan"]["needs"] == "settings"
+    assert jobs["publish"]["needs"] == ["settings", "plan"]
     # Without a plan there is no output, and the key job does not start.
     assert "if" not in jobs["publish"]
     assert jobs["plan"]["outputs"] == {
@@ -206,12 +248,44 @@ def test_the_plan_job_has_no_key_and_the_key_job_waits_for_it() -> None:
     assert plan["id"] == "plan"
     assert plan["env"]["AXIOM_ADMISSION_READ_TOKEN"] == "${{ github.token }}"
     assert "scripts/plan_app_review_status.py" in plan["run"]
-    key = jobs["publish"]["steps"][-1]
-    assert key["env"] == {
-        KEY: "${{ secrets." + KEY + " }}",
-        CLIENT_ID: "${{ vars." + CLIENT_ID + " }}",
-        "PUBLICATION_JSON": "${{ needs.plan.outputs.publication }}",
+    # Both jobs get the dispatch's own values; the key job does not take them
+    # from the plan job.
+    dispatched = {
+        "HEAD_SHA": "${{ inputs.head }}",
+        "EXPECTED_STATE": "${{ inputs.expected_state }}",
+        "EXPECTED_DESCRIPTION": "${{ inputs.expected_description }}",
     }
+    assert dispatched.items() <= plan["env"].items()
+    key = jobs["publish"]["steps"][-1]
+    assert (
+        key["env"]
+        == {
+            KEY: "${{ secrets." + KEY + " }}",
+            CLIENT_ID: "${{ vars." + CLIENT_ID + " }}",
+            "PUBLICATION_JSON": "${{ needs.plan.outputs.publication }}",
+        }
+        | dispatched
+    )
+
+
+def test_the_plan_job_restores_no_shared_cache() -> None:
+    (setup,) = (
+        step
+        for step in _load(PUBLISH)["jobs"]["plan"]["steps"]
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    )
+    assert setup["with"] == {"version": "0.11.7", "enable-cache": "false"}
+
+
+def test_the_dispatch_inputs_are_the_ones_that_the_review_machine_sends() -> None:
+    """The names are in ``_plan_and_dispatch``; GitHub refuses an unknown one."""
+
+    inputs = _load(PUBLISH)[True]["workflow_dispatch"]["inputs"]
+    script = (ROOT / "scripts" / "publish_candidate_review.py").read_text("utf-8")
+    assert set(re.findall(r'"inputs\[(\w+)\]"', script)) == set(inputs)
+    assert f"/actions/workflows/{PUBLISH}/dispatches" in script.replace('"\n    "', "")
+    required = {name for name, spec in inputs.items() if spec["required"]}
+    assert required == set(inputs) - {"replacement_binding"}
 
 
 def test_two_publications_of_one_head_do_not_run_at_once() -> None:

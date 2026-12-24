@@ -10,7 +10,9 @@ name: Candidate review App check
 # - the App wrote the test status axiom/app-check on the given closed candidate.
 #   GitHub cannot delete a status, so it is written last. It has no meaning for
 #   any check or for the signing lane.
-# The summary names the numeric bot id that an enrolment needs.
+# The summary names the numeric bot id that an enrolment needs. Only an enrolled
+# signing owner may start it. The "settings" job first checks that the key is
+# kept to the environment and to main.
 on:
   workflow_dispatch:
     inputs:
@@ -27,12 +29,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Prove the App's limits
+  settings:
+    name: The key is kept to main (no key)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Holds the App's key and client ID; its branch rule allows only main.
-    environment: candidate-review-status
+    timeout-minutes: 5
+    # actions: read shows the environment's rules.
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Refuse any ref other than main
         run: |
@@ -41,6 +45,28 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # This job selects no environment, so it sees the key only when the key is
+      # saved as a repository or organization secret. The expression gives true
+      # or false, never the value.
+      - name: Refuse a key outside the environment
+        env:
+          KEY_OUTSIDE_ENVIRONMENT: ${{ secrets.AXIOM_CANDIDATE_REVIEW_APP_KEY != '' }}
+          AXIOM_ADMISSION_READ_TOKEN: ${{ github.token }}
+        run: exec /usr/bin/python3 -I -S scripts/candidate_review_app.py settings
+
+  check:
+    name: Prove the App's limits
+    needs: settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds the App's key and client ID; its branch rule allows only main.
+    environment: candidate-review-status
+    steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
