@@ -9591,44 +9591,38 @@ def _worksheet_referral_typography_spans(
 
 
 # A flattened lookup table by household size with percentages in its column
-# headings: `Household Size Maximum Net Monthly Income (100% FPIG) ... Maximum
-# Gross Monthly Income* 160% FPIG ... 1 $973 $1,265 ... 2 $1,311 $1,705 ...`.
-# The headings hold only words, percentages in front of a capitalized word and
-# footnote stars. The row for each further member, if any, starts with `Each`.
-_PRINTED_SIZE_TABLE_HEADING_WORD = r"[A-Za-z]+(?:['’/-][A-Za-z]+)*"
-_PRINTED_SIZE_TABLE_PERCENTAGE = r"\d{1,3}(?:\.\d+)?%"
+# headings: `Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG
+# Maximum Gross Monthly Income* 160% FPIG Maximum Thrifty Food Plan 1 $973 ...`.
+# The labels are a closed list, so that a heading that states how a column is
+# worked out, or names one that is not printed, is never read as a label. A
+# label takes the percentage behind it for good, which also keeps the search
+# linear.
+_PRINTED_SIZE_TABLE_PERCENTAGE = r"\d{1,3}(?:\.\d+)?%\s+FPIG"
+_PRINTED_SIZE_TABLE_LABEL = (
+    r"(?:Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
+    rf"(?:\s+(?:{_PRINTED_SIZE_TABLE_PERCENTAGE}|\({_PRINTED_SIZE_TABLE_PERCENTAGE}\)))?"
+    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}"
+    r"|Maximum\s+Thrifty\s+Food\s+Plan)"
+)
+_PRINTED_SIZE_TABLE_AMOUNT = r"\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,])"
 _PRINTED_SIZE_TABLE = re.compile(
-    r"(?<!\S)Household[ \t]+Size(?P<headings>(?:\s+(?:"
-    rf"{_PRINTED_SIZE_TABLE_HEADING_WORD}\*?"
-    rf"|{_PRINTED_SIZE_TABLE_PERCENTAGE}(?=\s+[A-Z][A-Za-z])"
-    rf"|\({_PRINTED_SIZE_TABLE_PERCENTAGE}\s+[A-Z][A-Za-z]+\)\*?"
-    r")(?=\s)){1,60})"
-    r"(?P<rows>(?:\s+[1-9]\d?(?:\s+\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,]))+)+)"
+    rf"(?<!\S)Household\s+Size(?P<headings>(?>\s+{_PRINTED_SIZE_TABLE_LABEL}(?=\s)){{1,20}}+)"
+    rf"(?P<rows>(?>\s+[1-9]\d?(?:\s+{_PRINTED_SIZE_TABLE_AMOUNT})++)++)"
     r"(?:\s+Each\s+[Aa]dditional\s+(?:[Mm]ember|[Pp]erson)"
-    r"(?P<further>(?:\s+\+?\$\d{1,3}(?:,\d{3})*(?:\.\d{2})?(?![\d.,]))+))?"
+    rf"(?P<further>(?:\s+\+?{_PRINTED_SIZE_TABLE_AMOUNT})+))?"
     r"(?=\s|$)"
 )
 # The star of `Monthly Income* 160% FPIG`: it touches the word before it and
-# stands apart from the percentage of the next label. `Income *160%`,
-# `Income * 160%` and `Income*160%` stay multiplication.
+# stands apart from the percentage of the label.
 _PRINTED_SIZE_TABLE_HEADING_STAR = re.compile(
-    rf"(?<=[A-Za-z]{{2}})\*(?=\s+{_PRINTED_SIZE_TABLE_PERCENTAGE}\s+[A-Z][A-Za-z])"
+    rf"(?<=Income)\*(?=\s+{_PRINTED_SIZE_TABLE_PERCENTAGE})"
 )
-# A heading with one of these words may state how an amount is worked out, or
-# is a sentence.
-_PRINTED_SIZE_TABLE_OPERATION_WORD = re.compile(
-    r"\b(?:add(?:ed|s)?|appl(?:y|ied|ies)|are|be|by|calculat\w*|comput\w*|"
-    r"deduct\w*|determin\w*|differences?|divid\w*|doubled?|equals?|factors?|"
-    r"half|increas\w*|is|less|may|minus|multipl\w*|must|over|per|percent\w*|"
-    r"plus|products?|quarters?|rates?|ratios?|reduc\w*|remain\w*|round\w*|"
-    r"shall|subtract\w*|sums?|take|thirds?|times|triple|twice|use|will|x)\b",
-    flags=re.IGNORECASE,
-)
-# The other text of a page that prints only such tables: capitalized words,
-# numbers without a dollar or percent sign, and small words of a title.
+# The other text of a page that prints only such tables: a closed list of title
+# words, single capital letters, numbers and dates. It holds no verb.
 _PRINTED_SIZE_TABLE_PAGE_TITLE = re.compile(
-    r"(?:\s|(?<!\S)\(?(?:[A-Z][A-Za-z]*(?:['’/-][A-Za-z]+)*|\d+(?:[/.-]\d+){0,2}"
-    r"|a|an|and|at|for|from|in|of|on|or|the|through|to|with)\)?[.,:;]?(?!\S))*"
+    r"(?:\s|(?<!\S)(?:Appendix|Chapter|Section|Table|Page|SNAP|Income|Limits|"
+    r"Effective|January|February|March|April|May|June|July|August|September|"
+    r"October|November|December|[A-Z]|\d{1,4}(?:\.\d{1,3})?)[.,:]?(?!\S))*"
 )
 # Unit tables by household size whose heading stars are proven footnote marks.
 _PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
@@ -9639,22 +9633,19 @@ _PROVEN_PRINTED_SIZE_TABLES: contextvars.ContextVar[frozenset[str]] = (
 def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
     """Whether the table prints every cell, so no column has to be worked out.
 
-    The sizes run from 1 without a gap, each row has the same number of dollar
-    amounts, also the row for each further member, and there is an amount for
-    each percentage. So a percentage labels a printed column.
+    The sizes run from 1 without a gap, and each row, also the row for each
+    further member, has exactly one dollar amount for each column label.
     """
 
-    if _PRINTED_SIZE_TABLE_OPERATION_WORD.search(table["headings"]):
-        return False
     rows = re.split(r"\s+(?=\d)", table["rows"])[1:]
     widths = {row.count("$") for row in rows}
     if table["further"]:
         widths.add(table["further"].count("$"))
+    labels = re.findall(_PRINTED_SIZE_TABLE_LABEL, table["headings"])
     return (
         len(rows) > 1
         and [int(row.split()[0]) for row in rows] == list(range(1, len(rows) + 1))
-        and len(widths) == 1
-        and table["headings"].count("%") <= min(widths)
+        and widths == {len(labels)}
     )
 
 
@@ -9662,7 +9653,7 @@ def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
     """The tables of a unit that holds only printed tables and their titles.
 
     Next to any other text nothing is proven. The other checks read some stated
-    calculations as plain text (`Multiply the income by 160%`), and there the
+    calculations as plain text (`Halve the amounts for a couple`), and there the
     star is what keeps the demand for a formula.
     """
 
@@ -9672,10 +9663,7 @@ def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
     rest = list(unit_source_text)
     for table in tables:
         rest[table.start() : table.end()] = " " * len(table[0])
-    title = "".join(rest)
-    if _PRINTED_SIZE_TABLE_OPERATION_WORD.search(
-        title
-    ) or not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch(title):
+    if not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch("".join(rest)):
         return frozenset()
     return frozenset(table[0] for table in tables)
 

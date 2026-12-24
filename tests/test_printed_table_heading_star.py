@@ -73,7 +73,7 @@ def _states(text: str) -> bool:
         TABLE,
         f"{HEADINGS} {_rows()}",
         f"Appendix A Income Limits {TABLE}",
-        f"{TABLE} See Chapter 5.",
+        f"{TABLE} Page 5.",
         f"{TABLE} Effective October 1, 2025 {TABLE}",
         TABLE.replace("member $349 $541 $131", "person +$349 +$541 +$131"),
         # The start of the page in the issue.
@@ -113,6 +113,19 @@ STAR = "Income* 160% FPIG"
         f"{TABLE} Gross Limit Is Twice Net Limit",
         f"{TABLE} Double The Amounts For A Couple",
         f"{TABLE} Reduce The Limit By The Shelter Costs",
+        *(
+            f"{TABLE} {line}"
+            for line in (
+                "Halve The Amounts For A Couple",
+                "Count Each Unborn Child As Two Members",
+                "Pay The Lower Of Net And Gross",
+                "Limit Net Of Shelter Costs",
+                "Benefit: Food Plan-Income",
+                "Income/2",
+                "See Chapter 5",
+                "of Income",
+            )
+        ),
         f"{TABLE} 160% FPIG",
         f"{TABLE} Fee $20",
         f"{TABLE} Households with an elderly member use another table.",
@@ -124,7 +137,7 @@ STAR = "Income* 160% FPIG"
         # No table, or a table with a gap.
         HEADINGS,
         "Maximum Gross Monthly Income* 160% FPIG",
-        "Household Size Monthly Income* 160% FPIG 1 $973",
+        "Household Size Maximum Gross Monthly Income* 160% FPIG 1 $973",
         TABLE.replace(" $187", ""),
         TABLE.replace(" $131", ""),
         TABLE.replace("Each additional member", "Each additional member, add"),
@@ -132,6 +145,18 @@ STAR = "Income* 160% FPIG"
         TABLE.replace(" 3 $1,533 $2,467 $509", ""),
         TABLE.replace("1 $911", "0 $911"),
         TABLE.replace("$1,433", "$1,433.5"),
+        # A heading that says how its column is worked out, or another label.
+        TABLE.replace("Food Plan", "Food Plan Net Of Fees"),
+        TABLE.replace("Food Plan", "Food Plan Lesser Of Net And Gross"),
+        TABLE.replace("Maximum Thrifty Food Plan", "Gross-Net"),
+        TABLE.replace("Maximum Thrifty Food Plan", "Average"),
+        # A column that is not printed: the star may stand for its calculation.
+        "Household Size FPIG Maximum Gross Monthly Income* 160% FPIG "
+        "1 $911 2 $1,207 3 $1,533 4 $1,871",
+        f"{HEADINGS} 1 $911 $187 2 $1,207 $353 3 $1,533 $509 "
+        "Each additional member $349 $131",
+        "Household Size Maximum Net Monthly Income Maximum Gross Monthly Income* "
+        "160% FPIG Maximum Thrifty Food Plan 1 $911 $187 2 $1,207 $353",
         # More percentages than printed columns.
         TABLE.replace("(100% FPIG)", "(100% FPIG) 130% FPIG 165% FPIG"),
         # Another kind of table.
@@ -295,11 +320,22 @@ def test_the_amounts_for_each_further_member_are_asked_for():
     assert _unnamed(issues) == ["131", "349", "541"]
 
 
-def test_swapped_columns_are_read_as_in_the_table_without_a_star():
-    # These checks ask for each printed number, not for its column. That gap is
-    # the same for a table without a star. The test states it, so that a change
-    # that closes it is seen.
-    module, cases = _module(SWAPPED), _cases(SWAPPED)
+ONCE = "(household_size - largest_tabulated_household_size) * "
+
+
+@pytest.mark.parametrize(
+    ("module", "cases"),
+    [
+        (_module(SWAPPED), _cases(SWAPPED)),
+        # The amount for a further member is added once, whatever the size.
+        (_module().replace(ONCE, ""), _cases()),
+    ],
+    ids=["swapped columns", "further amount added once"],
+)
+def test_wrong_uses_of_the_amounts_are_read_as_without_a_star(module, cases):
+    # These checks ask for each printed number, not for its place or its use.
+    # That gap is the same for a table without a star. The test states it, so
+    # that a change that closes it is seen.
     assert _issues(module, cases, TABLE.replace("*", "")) == []
     assert _issues(module, cases) == []
 
@@ -318,6 +354,11 @@ def test_a_calculation_beside_the_table_keeps_its_demand(sentence):
         "complete-source-unit:formula-output/branch-without-output",
         "complete-source-unit:tests/formula-branch-unwitnessed",
     }
+
+
+def test_a_long_run_of_labels_is_read_in_one_pass():
+    text = "Household Size" + " Maximum Gross Monthly Income* 160% FPIG" * 2000
+    assert sc._proven_printed_size_tables(text) == frozenset()
 
 
 def test_the_prompt_index_reads_the_page_as_the_check_does():
