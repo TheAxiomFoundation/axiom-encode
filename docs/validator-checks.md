@@ -560,7 +560,8 @@ versions), in this order (`start_basis`):
   bar only a unit that can cite one of them: when it, its heading or the text
   above it prints a number of a footnote anywhere but in a paragraph marker
   or inside a longer number, or prints the word "footnote" (eCFR prints the
-  same reference as `[1]` and as a bare `1`). They must be the last text of
+  same reference as `[1]` and as a bare `1`). A bare number that is glued to
+  another digit (`in 19961`) is not seen; no 273.4 paragraph has one. They must be the last text of
   the section, one per block, numbered from `[1]` without a gap, each number
   printed in the section. In any other form they count for every unit of the
   section. A slice of a stored row and a unit composed of several
