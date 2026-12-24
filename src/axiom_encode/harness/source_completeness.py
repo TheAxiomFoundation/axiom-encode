@@ -3724,6 +3724,129 @@ def _publisher_recall_view(
     return tuple(demanded)
 
 
+def _source_occurrences_left_by_the_masks(
+    source_occurrences: Iterable[NumericOccurrenceLike],
+    source_text: str,
+    recall_text: str,
+    source_map: _NumericRecallSourceMap,
+    *,
+    dropped: Iterable[NumericOccurrenceLike],
+    exempt: Iterable[int] = (),
+) -> tuple[NumericOccurrenceLike, ...]:
+    """The source occurrences whose own characters numeric recall keeps.
+
+    `source_map` is the map of `recall_text`; `dropped` are the occurrences of
+    that text which a filter, not a mask, took out; `exempt` are positions of
+    the source. An occurrence goes only when all its letters and digits go.
+    """
+
+    surviving = {
+        origin
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None and recall_text[index] == source_text[origin]
+    }
+    removed = set(exempt)
+    for occurrence in dropped:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            removed.update(range(*span))
+
+    def is_kept(start: int, end: int) -> bool:
+        characters = [
+            position
+            for position in range(start, end)
+            if source_text[position].isalnum()
+        ]
+        return not characters or any(
+            position in surviving and position not in removed for position in characters
+        )
+
+    return tuple(
+        occurrence
+        for occurrence in source_occurrences
+        if is_kept(occurrence.start, occurrence.end)
+    )
+
+
+_CURRENCY_BEFORE = re.compile(
+    r"(?:[$€£¥₪]|(?<![A-Za-z])(?:USD|EUR|GBP|CAD|AUD|NZD|CHF|DKK|FRW|kr\.?))\s*\Z"
+)
+_GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+
+
+def _states_a_quantity(text: str, occurrence: NumericOccurrenceLike) -> bool:
+    """Whether the words at a number say that it is an amount, not a label: a
+    rate, a currency, a unit or a counted noun, or grouped thousands."""
+
+    start, end = occurrence.start, occurrence.end
+    after = end
+    while after < min(len(text), end + _US_LOCATOR_WINDOW) and text[after].isspace():
+        after += 1
+    return bool(
+        getattr(occurrence, "has_rate_context", False)
+        or _US_LOCATOR_QUANTITY_WORD.search(text, start, end)
+        or _US_LOCATOR_UNIT_AFTER.match(text, after)
+        or _MORE_VALUE_AFTER.match(text, end)
+        or _CURRENCY_BEFORE.search(text, max(0, start - 8), start)
+        or _GROUPED_NUMBER.fullmatch(text, start, end)
+    )
+
+
+def _quantities_that_the_recall_text_hides(
+    source_occurrences: Iterable[NumericOccurrenceLike],
+    source_text: str,
+    recall_text: str,
+    source_map: _NumericRecallSourceMap,
+    *,
+    asked: Sequence[NumericOccurrenceLike],
+    dropped: Iterable[NumericOccurrenceLike],
+    exempt: Iterable[int],
+) -> tuple[NumericOccurrenceLike, ...]:
+    """Quantities of the source that a reading of the recall text misses (#2338).
+
+    A mask changes how the rest of a line reads. Without its `(b)`, `Part B
+    income is taxed at the rate of 5.3 per cent` opens its line, so the
+    tokenizer drops the line as a heading. The number itself is still there:
+    it is judged by its own characters, as the occurrence count judges it.
+
+    Only a number that its own words call a quantity comes back. Other
+    numbers keep the reading of the recall text, which rightly knows some of
+    them as labels only after a mask (`Page 2 of 2 Table 3: Income Limit`).
+    The occurrences returned carry positions of `recall_text`.
+    """
+
+    if recall_text == source_text or len(source_map.offsets) != len(recall_text):
+        return ()  # nothing masked, or positions that cannot be followed
+    places: dict[float, list[tuple[int, int]]] = {}
+    for occurrence in asked:
+        span = source_map.source_span(occurrence.start, occurrence.end)
+        if span is not None:
+            places.setdefault(occurrence.value, []).append(span)
+    index_of = {
+        origin: index
+        for index, origin in enumerate(source_map.offsets)
+        if origin is not None
+    }
+    hidden = []
+    for occurrence in _source_occurrences_left_by_the_masks(
+        source_occurrences,
+        source_text,
+        recall_text,
+        source_map,
+        dropped=dropped,
+        exempt=exempt,
+    ):
+        start, end = occurrence.start, occurrence.end
+        if not _states_a_quantity(source_text, occurrence) or any(
+            low < end and start < high for low, high in places.get(occurrence.value, ())
+        ):
+            continue
+        indexes = [index_of[i] for i in range(start, end) if i in index_of]
+        if indexes:
+            hidden.append(replace(occurrence, start=min(indexes), end=max(indexes) + 1))
+    return tuple(hidden)
+
+
 def complete_source_numeric_recall_occurrences(
     authoritative_source_text: str,
     *,
@@ -3845,36 +3968,17 @@ def complete_source_numeric_recall_occurrences(
         # Positions cannot be followed: remove nothing, demand everything.
         return source_occurrences + demanded
 
-    surviving = {
-        origin
-        for index, origin in enumerate(source_map.offsets)
-        if origin is not None and recall_text[index] == source_text[origin]
-    }
-    # Characters of recall occurrences that a filter, not a mask, dropped.
     demanded_ids = {id(occurrence) for occurrence in demanded}
-    filtered: set[int] = set()
-    for occurrence in inventory.occurrences:
-        if id(occurrence) in demanded_ids:
-            continue
-        span = source_map.source_span(occurrence.start, occurrence.end)
-        if span is not None:
-            filtered.update(range(*span))
-
-    def removed(start: int, end: int) -> bool:
-        characters = [
-            position
-            for position in range(start, end)
-            if source_text[position].isalnum()
-        ]
-        return bool(characters) and all(
-            position not in surviving or position in filtered or position in exempt
-            for position in characters
-        )
-
-    kept = tuple(
-        occurrence
-        for occurrence in source_occurrences
-        if not removed(occurrence.start, occurrence.end)
+    kept = _source_occurrences_left_by_the_masks(
+        source_occurrences,
+        source_text,
+        recall_text,
+        source_map,
+        # The occurrences of the recall text that a filter dropped.
+        dropped=(
+            item for item in inventory.occurrences if id(item) not in demanded_ids
+        ),
+        exempt=exempt,
     )
     added = []
     applied: list[StructuralLabelDischarge] = []
@@ -11278,6 +11382,10 @@ def _analyze_rulespec_payload(
         )
         unrepresented_recall_text = recall_text(unrepresented_source_text, recall_map)
 
+    @functools.cache
+    def read_source_occurrences() -> tuple[NumericOccurrenceLike, ...]:
+        return tuple(extract_numeric_occurrences(source_text))
+
     recall_views = [(source_text, numeric_recall_text)]
     if unrepresented_recall_text is not numeric_recall_text:
         recall_views.append((unrepresented_source_text, unrepresented_recall_text))
@@ -11326,9 +11434,7 @@ def _analyze_rulespec_payload(
         for text, recall in recall_views
     ]
     if any(all_title_spans):
-        source_values = {
-            occurrence.value for occurrence in extract_numeric_occurrences(source_text)
-        }
+        source_values = {occurrence.value for occurrence in read_source_occurrences()}
         dropped_title_spans = [
             tuple(
                 (start, end)
@@ -11385,19 +11491,37 @@ def _analyze_rulespec_payload(
                 extract_numeric_occurrences,
                 read_text=text,
             )
-        return tuple(
+        illustrations = (*example_spans, *reviewed_readings.numeric(readings))
+        asked = tuple(
             occurrence
             for occurrence in (
                 inventory.kept if drop_us_locators else inventory.occurrences
             )
             if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
             and not (
-                (example_spans or readings)
+                illustrations
                 and _in_example_span(
                     mapping.source_span(occurrence.start, occurrence.end),
-                    (*example_spans, *reviewed_readings.numeric(readings)),
+                    illustrations,
                 )
             )
+        )
+        asked_ids = {id(occurrence) for occurrence in asked}
+        hidden = _quantities_that_the_recall_text_hides(
+            read_source_occurrences(),
+            source_text,
+            text,
+            mapping,
+            asked=asked,
+            dropped=(
+                item for item in inventory.occurrences if id(item) not in asked_ids
+            ),
+            exempt={i for span in illustrations for i in range(*span)},
+        )
+        return asked + tuple(
+            occurrence
+            for occurrence in hidden
+            if not _temporal_occurrence_is_recall_exempt_preface(occurrence, text)
         )
 
     source_occurrences = _structural_source_view(

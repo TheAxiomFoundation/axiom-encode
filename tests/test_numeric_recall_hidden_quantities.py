@@ -1,0 +1,160 @@
+"""Masked text that is read again does not lose a rate or an amount (#2338).
+
+The quoted words are those of the issue. The words around them are made up,
+because the corpus is not stored here. They rebuild the two ways in which a
+deleted label changed the reading: the rest of the line opens like a heading,
+or its first number opens like a row label.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from axiom_encode.harness import source_completeness as sc
+from tests.test_numeric_recall_closed_forms import (
+    INVENTORY,
+    _demanded,
+    _module,
+    _parameter,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+MASSACHUSETTS = "us-ma/statute/62/4/block-2"
+
+
+def _analysis(source: str, citation: str) -> sc.CompleteSourceUnitAnalysis:
+    """Typed recall for a module that names nothing."""
+
+    return sc.analyze_complete_source_unit(
+        _module(),
+        source,
+        corpus_citation_path=citation,
+        test_cases=None,
+        extract_numeric_occurrences=INVENTORY,
+        extract_named_scalars=lambda _content: [],
+        numeric_value_is_grounded=lambda _value, _occurrences: False,
+    )
+
+
+def _naming(*amounts: float) -> str:
+    return _module(
+        *({**_parameter(repr(a)), "name": f"amount_{i}"} for i, a in enumerate(amounts))
+    )
+
+
+THE_WORDS_OF_THE_ISSUE = [
+    (
+        "us/statute/7/2028/e",
+        "(1) Schedule.—The Secretary shall withhold, for each fiscal year, the "
+        "distribution of more than 20 percent of the grant.",
+        [0.2],
+    ),
+    (
+        MASSACHUSETTS,
+        "(b) Part B taxable income shall be taxed at the rate of 5.3 per cent.",
+        [0.053],
+    ),
+    (
+        MASSACHUSETTS,
+        "(c) Part C income over $50,000,000 is taxed for 5 years.",
+        [5, 50_000_000],
+    ),
+    (
+        "us-nj/regulation/njac-10-90/10-90-3.3",
+        "1. Part-time earnings count when total income exceeds 130 percent of the "
+        "standard.",
+        [1.3],
+    ),
+    (
+        "us-hi/statute/235-71.5",
+        "The tax is the sum of the taxes below, plus\n(B) 4 per cent of the excess of: "
+        "the net capital gain.",
+        [0.04],
+    ),
+    (
+        "us-wi/statute/71.07",
+        "1. Schedule: employees who work at least 2,080 hours per year.",
+        [2080],
+    ),
+    (
+        "us/rulemaking/federal-register/2026-07-28/2026-15181",
+        "(i) 10 percent tariff rate: the articles below.",
+        [0.1],
+    ),
+    (
+        "us/statute/12/1464/d",
+        "(2) Schedule: the agency acts not later than 30 days after the notice.",
+        [30],
+    ),
+    (
+        "us/statute/42/4822/d/3",
+        "(3) Schedule: the rule ends on the expiration of 5 years after the notice.",
+        [5],
+    ),
+    (
+        "us-wv/manual/bfa/income-maintenance-manual/page-1146",
+        "3. 30 Days: the worker closes the case.",
+        [30],
+    ),
+    (
+        "us-la/statute/47:6028",
+        "(1) Schedule: an employee works at least twenty hours per week.",
+        [20],
+    ),
+    (
+        "us/regulation/42/433/116",
+        "Under § 433.116, 75 percent FFP is available.",
+        [0.75],
+    ),
+]
+
+
+@pytest.mark.parametrize(("citation", "source", "amounts"), THE_WORDS_OF_THE_ISSUE)
+def test_the_amounts_of_the_issue_are_asked_for(citation, source, amounts):
+    # `_demanded` also checks that both gates of the number check agree.
+    assert sorted(_demanded(source, citation)) == pytest.approx(amounts)
+    assert _demanded(source, citation, _naming(*amounts)) == set()
+    assert sorted(_demanded(source, citation, _naming(*amounts[1:]))) == (
+        pytest.approx(amounts[:1])
+    )
+
+
+def test_the_number_is_located_for_the_repair():
+    source = "(b) Part B income shall be taxed at the rate of 5.3 per cent."
+    (issue,) = [
+        issue
+        for issue in _analysis(source, MASSACHUSETTS).issues
+        if "[complete-source-unit:numeric-recall]" in issue
+    ]
+    assert "taxed at the rate of 5.3 per cent" in issue
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A label that only the masked text shows: `Page 2 of 2` stands before it.
+        "Page 2 of 2 Table 3: Gross Monthly Income Limit",
+        # A heading and a row label keep their reading, also behind a label.
+        "(b) Part 5 Schedule 7",
+        "(b) 4 Rules of the program: who may apply",
+        "(b) Part B applies under section 5.",
+        # Three capital letters before a number are no currency.
+        "Article 132, CIR 92 (revenus)",
+    ],
+)
+def test_a_label_is_still_not_asked_for(source):
+    analysis = _analysis(source, "us/guidance/agency/memo/page-2")
+    assert analysis.source_numeric_occurrence_values == ()
+
+
+def test_the_income_standards_page_asks_for_its_table_number_nowhere():
+    page = "source_completeness/fns_snap_fy2026_income_standards_page_2.txt"
+    source = (FIXTURES / page).read_text()
+    assert "Page 2 of 2 Table 3: Gross Monthly" in " ".join(source.split())
+    values = _analysis(
+        source, "us/guidance/usda/fns/snap-fy2026/page-2"
+    ).source_numeric_occurrence_values
+    # The only 3 is the row of the household of three.
+    assert values.count(3) == 1
