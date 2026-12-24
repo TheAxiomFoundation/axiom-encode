@@ -252,6 +252,18 @@ def test_a_right_sum_that_the_result_does_not_use_keeps_the_demand(
     assert [i for i in found if "value 0.28 has no named scalar" in i]
 
 
+@pytest.mark.parametrize("change,demanded", [("", False), ("unread", True)])
+def test_a_check_that_adds_the_sum_back_does_not_hide_the_result(change, demanded):
+    rules, cases = apart(change)
+    total = "adjusted_net_capital_gain + 2 * special_gains"
+    rules.append(rule(H3, "total", total, NET, places=["(a)"]))
+    for _year, _given, results in cases:
+        adjusted, special = (results[r["name"]] for r in (rules[3], rules[0]))
+        results["total"] = adjusted + 2 * special
+    found = [i for i in issues(H3, ADJUSTED, rules, cases) if "value 0.28 has" in i]
+    assert bool(found) is demanded
+
+
 def test_a_module_without_an_amount_keeps_the_demand():
     rules = [rule(H3, "applies", f"{GAIN} > 0", ADJUSTED, dtype="Judgment")]
     cases = [
@@ -312,7 +324,7 @@ def test_which_rules_quote_the_words(change):
         amount["dtype"] = "Judgment"
     rules = {"amount": amount, "result": rule(H3, "result", "amount")}
     (row,) = proven_readings.rows(H3, text)
-    asked = proven_readings.groups(row, text, rules)
+    asked = proven_readings.groups(row, text, rules, {})
     one = {"amount"}
     assert asked == ([(set(), "result")] if change else [(one, "result"), (one, None)])
 
