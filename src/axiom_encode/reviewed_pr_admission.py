@@ -955,13 +955,13 @@ def _leaf_entries(tree: dict) -> dict[str, dict]:
             or any(part in {"", ".", ".."} for part in path.split("/"))
             or path in seen
             or (entry.get("type"), entry.get("mode"))
-            not in (
+            not in {
                 ("tree", "040000"),
                 ("blob", "100644"),
                 ("blob", "100755"),
                 ("blob", "120000"),
                 ("commit", "160000"),
-            )
+            }
             or not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("sha", "")))
         ):
             raise AdmissionError("invalid or duplicate Git tree entry")
@@ -1001,7 +1001,11 @@ def _proved_folders(
     """Verify each listing against its parent, up to the requested id."""
     if answer.get("sha") != sha:
         raise AdmissionError("unexpected Git tree sha")
-    _leaf_entries(answer)
+    try:
+        _leaf_entries(answer)
+    except TypeError as exc:
+        # A JSON array or object in the type or mode field is unhashable.
+        raise AdmissionError("invalid Git tree entry") from exc
     ids = {prefix: sha}
     folders: dict[str, list[dict]] = {prefix: []}
     for entry in answer["tree"]:
