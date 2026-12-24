@@ -318,6 +318,20 @@ def test_queue_fact_clean_infra_and_unbound():
     assert row["first_failed_stage"] == "source_bound"
 
 
+@pytest.mark.parametrize("outcome", ["deferred_module", "deferred_only"])
+def test_a_queue_module_with_no_rules_is_never_a_gate_pass(outcome):
+    record = _queue_record(outcome=outcome, status="standalone_deferred_only")
+    row = queue_fact(record, _tags(record))
+    assert row["gate_pass"] is False
+    assert row["deferred_module"] is True
+    # its own outcome: nothing failed, and the rate leaves it out
+    assert row["first_failed_stage"] is None
+    assert slice_rates([row], (), "gate_pass", min_n=1) == []
+    nothing = _queue_record(outcome="non_computational")
+    row = queue_fact(nothing, _tags(nothing))
+    assert (row["gate_pass"], row["non_computational"]) == (False, True)
+
+
 def test_queue_fact_keeps_unmapped_keys_visible():
     record = _queue_record(validation_failure_counts={"ci:brand_new_untyped_class": 1})
     row = queue_fact(record, _tags(record))
