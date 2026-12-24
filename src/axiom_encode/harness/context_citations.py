@@ -51,7 +51,7 @@ What is NOT checked:
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -154,13 +154,6 @@ def _require_room(pages: Sequence[ContextPage], context: SurroundingContext) -> 
         )
 
 
-def _is_unit_text(path: str, unit: CorpusSourceUnit) -> bool:
-    """Whether ``path`` is the unit, contains it, is a part of it, or stores it."""
-
-    stored = (unit.citation_path, unit.resolved_source.row.citation_path)
-    return overlaps(path, unit.requested) or path in stored
-
-
 def given_pages(
     citations: Iterable[str],
     unit: CorpusSourceUnit,
@@ -183,7 +176,7 @@ def given_pages(
     for citation in citations:
         page = _resolve(citation, release)
         path = page.citation_path
-        if _is_unit_text(path, unit):
+        if overlaps(path, unit.requested):
             reason = "is this unit, contains it, or is a part of it"
         elif any(overlaps(path, other.citation_path) for other in pages):
             reason = "is given twice, or overlaps another given page"
@@ -323,25 +316,6 @@ def require_recorded(record: object, pages: Sequence[ContextPage]) -> None:
             f"the context manifest does not record under {MANIFEST_KEY} the "
             "pages of this run with the text of the pinned corpus release"
         )
-
-
-def recorded_pages(
-    record: object, release: LocalCorpusRelease
-) -> tuple[ContextPage, ...]:
-    """The pages that a manifest record names, resolved again and compared."""
-
-    if record is None:
-        return ()
-    entries = record.get("pages") if isinstance(record, Mapping) else None
-    if not isinstance(entries, list) or not all(
-        isinstance(entry, Mapping)
-        and isinstance(entry.get("corpus_citation_path"), str)
-        for entry in entries
-    ):
-        raise ContextCitationError(f"the manifest record {MANIFEST_KEY} is malformed")
-    pages = tuple(_resolve(entry["corpus_citation_path"], release) for entry in entries)
-    require_recorded(record, pages)
-    return pages
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:

@@ -15,8 +15,8 @@ from unittest.mock import Mock
 import pytest
 
 from axiom_encode import cli
-from axiom_encode.harness import admission, evals
 from axiom_encode.harness import context_citations as cc
+from axiom_encode.harness import evals
 from axiom_encode.harness import surrounding_context as sc
 from axiom_encode.harness.start_date_evidence import start_basis_issues
 from axiom_encode.harness.validator_pipeline import (
@@ -644,10 +644,10 @@ def _changed(record, change):
     return record
 
 
-CHANGES = ("text", "row", "release", "file", "page-dropped", "no-pages")
-
-
-@pytest.mark.parametrize("change", [*CHANGES, "no-record"])
+@pytest.mark.parametrize(
+    "change",
+    ["text", "row", "release", "file", "page-dropped", "no-pages", "no-record"],
+)
 def test_the_encode_refuses_a_record_that_is_not_the_release_text(tmp_path, change):
     pages = _given(_release(tmp_path), OLD, NEW)
     record = cc.manifest_payload(pages)
@@ -664,26 +664,6 @@ def test_the_encode_refuses_a_manifest_with_another_digest(tmp_path):
     result.context_manifest_sha256 = "0" * 64
     with pytest.raises(RuntimeError, match="digest does not match"):
         cli._require_recorded_context_pages(result, pages)
-
-
-@pytest.mark.parametrize("change", ["none", *CHANGES, "no-record", "file-changed"])
-def test_admission_compares_the_frozen_pages_with_the_release(tmp_path, change):
-    release = _release(tmp_path)
-    pages = _given(release, OLD, NEW)
-    record = _changed(cc.manifest_payload(pages), change)
-    text = cc.pages_text(pages) + ("x" if change == "file-changed" else "")
-    (tmp_path / cc.CONTEXT_PAGES_FILE_NAME).write_text(text)
-    if change == "none":
-        assert admission._context_pages_artifact(tmp_path, record, release) == {
-            cc.MANIFEST_KEY: record["sha256"]
-        }
-        return
-    with pytest.raises(admission._FrozenContextError):
-        admission._context_pages_artifact(tmp_path, record, release)
-
-
-def test_admission_of_a_run_without_pages_is_unchanged(tmp_path):
-    assert admission._context_pages_artifact(tmp_path, None, None) == {}
 
 
 # -- the command --------------------------------------------------------------
