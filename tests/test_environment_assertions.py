@@ -651,19 +651,7 @@ MARKS = (ast.expr_context, ast.operator, ast.unaryop, ast.boolop, ast.cmpop)
 
 def _walk(node: ast.AST) -> list[ast.AST]:
     """``node`` and its descendants in the order of ``ast.walk``, but ``MARKS``."""
-    found = [node]
-    for parent in found:
-        for field in parent._fields:
-            value = getattr(parent, field, None)
-            if isinstance(value, list):
-                found += [
-                    item
-                    for item in value
-                    if isinstance(item, ast.AST) and not isinstance(item, MARKS)
-                ]
-            elif isinstance(value, ast.AST) and not isinstance(value, MARKS):
-                found.append(value)
-    return found
+    return [child for child in ast.walk(node) if not isinstance(child, MARKS)]
 
 
 def _locals(function: ast.AST) -> set[str]:
