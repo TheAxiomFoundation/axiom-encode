@@ -143,8 +143,6 @@ def test_a_letter_case_difference_still_refuses(tmp_path):
         # The bare section, alone and beside an exact citation.
         "under section 2024 of this title",
         "under section 2024(b), or otherwise under section 2024,",
-        "in sections 2023 and 2024 of this title",
-        "in sections 2024(b) and 2025 of this title",
         "in 2024 and under section 2024(b)",
         # A later list item with two readings: (2) or (b)(2).
         "under section 2024(b)(1) or (2)",
@@ -214,6 +212,37 @@ def test_a_letter_case_difference_still_refuses(tmp_path):
 )
 def test_a_citation_that_is_not_exact_still_refuses(tmp_path, citation):
     source = f"A conviction {citation} disqualifies the person."
+    assert _exact_paragraph_citations_of_section("2024", source) is None
+    assert _issues(tmp_path, source, "statutes/7/2024/e.yaml")
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "in sections 2023 and 2024 of this title",
+        "in sections 2024(b) and 2025 of this title",
+    ],
+)
+def test_a_list_of_sections_is_not_exact(citation):
+    """The reader only: the check reads "section 2024", never "sections 2024",
+    so a source with no other citation has no finding, with or without this
+    reader. Beside an exact citation, the list must still refuse."""
+    alone = f"A conviction {citation} disqualifies the person."
+    beside = f"{alone} So does a conviction under section 2024(b)."
+    assert _exact_paragraph_citations_of_section("2024", alone) is None
+    assert _exact_paragraph_citations_of_section("2024", beside) is None
+
+
+@pytest.mark.parametrize(
+    "between", ["to", "-", "\N{EN DASH}", "\N{MINUS SIGN}"], ids=ascii
+)
+def test_a_section_range_around_the_section_still_refuses(tmp_path, between):
+    """``section 2020 to 2030`` holds section 2024 without naming it."""
+    space = " " if between == "to" else ""
+    source = (
+        "A conviction under section 2024(b) disqualifies, and so does one under "
+        f"section 2020{space}{between}{space}2030."
+    )
     assert _exact_paragraph_citations_of_section("2024", source) is None
     assert _issues(tmp_path, source, "statutes/7/2024/e.yaml")
 

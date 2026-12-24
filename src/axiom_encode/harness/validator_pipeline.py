@@ -36575,7 +36575,7 @@ def _exact_paragraph_citations_of_section(
         or re.search(r"\(\s*[^()\s]+\s*\)", behind)
         or re.search(
             r"(?<!\bthis )\b(?!section [0-9][0-9A-Za-z]*(?![0-9A-Za-z]"
-            r"| ?[-\N{HYPHEN}-\N{HORIZONTAL BAR}]))"
+            r"| ?[-\N{HYPHEN}-\N{HORIZONTAL BAR}\N{MINUS SIGN}]| to [0-9]))"
             rf"{_PARAGRAPH_WORD}(?![A-Za-z])",
             others,
             flags=re.IGNORECASE,
