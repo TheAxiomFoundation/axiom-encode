@@ -2665,22 +2665,19 @@ def replacement_carry_refusal(
     return None
 
 
-_VERSION_START_FIELD = re.compile(r"versions\[\d+\]\.effective_from")
-
-
 def offered_carried_starts(
     evidence: StartDateEvidence, source_text: str
 ) -> tuple[tuple[str, str, date], ...]:
     """The starts of the replaced module that a replacement may write again.
 
-    ``(rule name, field, start)`` per start, in the module's order: each start
-    that :func:`replacement_carry_refusal` admits for a new module equal to
-    the replaced one. The new module is checked again with its own bytes. A
-    start is carried only at its own version, so a rule is offered its starts
-    only up to the first one that is refused: a later version without the
-    earlier one has no place. Only the form ``versions[N].effective_from`` is
-    offered, the form that the prompt asks for. Empty without a replaced
-    module, and for a module that cannot be read.
+    ``(rule name, field, start)`` per start, in the module's order, for each
+    rule whose every start :func:`replacement_carry_refusal` admits in a new
+    module equal to the replaced one. A rule with one refused start is offered
+    nothing: a start is carried only beside every other start of its rule. The
+    fields must be ``versions[0].effective_from`` and so on without a gap, the
+    form that the prompt asks for. The new module is checked again with its own
+    bytes. Empty without a replaced module, and for a module that cannot be
+    read.
     """
 
     replaced = evidence.replaced_module
@@ -2690,15 +2687,16 @@ def offered_carried_starts(
         stated = tuple(_stated_starts(_engine_start_payload(replaced.content)))
     except (ValueError, yaml.YAMLError):
         return ()
-    offered: list[tuple[str, str, date]] = []
-    closed: set[int] = set()
+    by_rule: dict[int, list[_StatedStart]] = {}
     for item in stated:
-        if item.rule_index in closed:
-            continue
-        if (
-            not isinstance(item.start, date)
-            or not _VERSION_START_FIELD.fullmatch(item.field)
-            or replacement_carry_refusal(
+        by_rule.setdefault(item.rule_index, []).append(item)
+    return tuple(
+        (item.rule_name, item.field, item.start)
+        for items in by_rule.values()
+        if all(
+            item.field == f"versions[{index}].effective_from"
+            and isinstance(item.start, date)
+            and replacement_carry_refusal(
                 evidence,
                 source_text=source_text,
                 raw_content=replaced.content,
@@ -2706,12 +2704,12 @@ def offered_carried_starts(
                 field=item.field,
                 start=item.start,
             )
-            is not None
-        ):
-            closed.add(item.rule_index)
-            continue
-        offered.append((item.rule_name, item.field, item.start))
-    return tuple(offered)
+            is None
+            for index, item in enumerate(items)
+        )
+        for item in items
+        if isinstance(item.start, date)
+    )
 
 
 def unsupported_replacement_starts(

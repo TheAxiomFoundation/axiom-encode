@@ -97,18 +97,19 @@ def _versions(*starts: str, field: str = "effective_from") -> str:
     return yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]}, sort_keys=False)
 
 
-def test_a_later_version_is_offered_only_with_every_earlier_one():
-    """A start is carried at its own version. Offered alone, the second start
-    has no place: the first version would need a later date before it."""
+def test_a_rule_is_offered_all_its_starts_or_none():
+    """A start is carried only beside every other start of its rule: a part of
+    them would offer a start that the check then refuses."""
     assert [start for *_, start in _offered(_versions("2008-10-01", "2015-07-01"))] == [
         OLD,
         date(2015, 7, 1),
     ]
     assert _offered(_versions("0001-01-01", "2008-10-01")) == ()
-    assert [
-        start
-        for *_, start in _offered(_versions("2008-10-01", "2024-01-01", "2025-07-01"))
-    ] == [OLD]
+    assert _offered(_versions("2008-10-01", "2024-01-01", "2025-07-01")) == ()
+    # A first version without a start key leaves a gap.
+    gap = yaml.safe_load(_versions("2008-10-01", "2015-07-01"))
+    del gap["rules"][0]["versions"][0]["effective_from"]
+    assert _offered(yaml.safe_dump(gap, sort_keys=False)) == ()
 
 
 def test_another_start_key_is_not_offered():
@@ -200,6 +201,9 @@ def test_the_text_names_each_offered_start_and_the_preference():
         text
     )
     assert "For a rule listed under `carried`, write its carried start" in text
+    assert "no `effective_period` proof atom that quotes a date" in text
+    assert "do not give today's content an earlier start" in text
+    assert "choose its start as for a rule that is not listed" in text
     # The other rules keep the preference of every other encode.
     assert "For every other rule: prefer a printed date" in text
     assert f"use `{FLOOR.isoformat()}`" in text

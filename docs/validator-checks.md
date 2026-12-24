@@ -697,8 +697,7 @@ A local replacement trial (`encode --replace-rulespec-path --replacement-trial`)
 gives the module that it replaces to its own prompt and validation, with the
 writer on or off: it signs nothing, and the promotion checks each start again.
 The prompt then lists the starts that may be carried (`offered_carried_starts`:
-rule name, field and date; of a rule with several versions only those before the
-first refused one), and asks for the carried start only where no printed or
+rule name, field and date; all starts of a rule, or none when one is refused), and asks for the carried start only where no printed or
 heading date states one. With amendment documents the trial, like the promotion,
 refuses the default dates and the old starts of a listed module. An `--apply` encode, a move to another path and
 every new module get neither the text nor the module.
