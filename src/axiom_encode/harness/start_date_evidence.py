@@ -121,6 +121,15 @@ SCAFFOLD_START = date(1, 1, 1)
 DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(1990, 1, 1), date(2024, 1, 1)})
 # No signed manifest labels one of these dates ``carried``.
 NEVER_CARRIED_STARTS = DEFAULT_STARTS | {SCAFFOLD_START}
+# A date that earlier encodes also wrote by default (129 rule versions in 41 of
+# the 44 modules of 7 USC on main), but that is the real start of some rules. A
+# replacement carries it only when a reviewed record states that the rule was in
+# force on it, or for the modules that the owner decision of 24 December 2026
+# names.
+IN_FORCE_STATEMENT_STARTS = frozenset({date(2008, 10, 1)})
+IN_FORCE_DECIDED_MODULES = frozenset(
+    {"us/statutes/7/2012/j.yaml", "us/statutes/7/2017/a.yaml"}
+)
 MANUAL_DOCUMENT_CLASS = "manual"
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -2616,6 +2625,10 @@ def replacement_carry_refusal(
     and it refuses such a start in a manual unit that prints no date
     (:data:`CHECK_START_UNSUPPORTED`). A replacement then needs a basis.
 
+    A date of :data:`IN_FORCE_STATEMENT_STARTS` also needs a reviewed record that
+    states that the rule was in force on it, except in the modules of
+    :data:`IN_FORCE_DECIDED_MODULES`.
+
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
     printed date that it is no start of this rule
@@ -2677,6 +2690,17 @@ def replacement_carry_refusal(
         barriers.append(f"an `{START_DATE_PROOF_KIND}` proof text prints a date")
     if barriers:
         return "the source is not silent on dates (" + "; ".join(barriers) + ")"
+    if (
+        start in IN_FORCE_STATEMENT_STARTS
+        and replaced.path not in IN_FORCE_DECIDED_MODULES
+        and not reviewed_date_readings.states_in_force(
+            reviewed_date_readings.lookup(requested, text, rule_name), start
+        )
+    ):
+        return (
+            f"earlier encodes also wrote `{start}` by default, and no reviewed "
+            f"record states that `{rule_name}` was in force on it"
+        )
     before = _named_starts(replaced.content)
     after = _named_starts(raw_content)
     if before is None or after is None:

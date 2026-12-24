@@ -648,6 +648,13 @@ no start (`replacement_carry_refusal`). All of these hold:
   another basis (a printed date, the heading or the metadata).
   `manifest:start-basis/shape` refuses the label `carried` on these dates and the scaffold
   too.
+- `2008-10-01` needs a statement. Earlier encodes also wrote it by default (129
+  rule versions in 41 of the 44 modules of 7 USC on main), but some rules did
+  start on it. A replacement carries it only when a
+  [reviewed record](reviewed-readings.md#reviewed-date-readings) states that this
+  rule was in force on that date (`in_force`). 7 USC 2017(a) and 2012(j) need no
+  statement (owner decision 2026-12-24). A unit with amendment documents gets no
+  `carried` label, so there the reviewer must look at this date.
 - The date is not a capture date of the release (`source_as_of`, or the first of
   the month after it), with or without a reading record: only the `snapshot`
   basis supports it. The check does not know the capture date of an older
