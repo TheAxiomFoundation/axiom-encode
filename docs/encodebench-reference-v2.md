@@ -129,8 +129,8 @@ one read the splits and 7 cases with two fault votes.
 | Result | Modules |
 |---|---:|
 | Right | 126 |
-| Fault | 56 |
-| In doubt | 7 |
+| Fault | 60 |
+| In doubt | 3 |
 | Not read to an end: no computed output | 38 |
 | Not read to an end: other (4 of them have no text in the corpus) | 13 |
 
@@ -138,25 +138,21 @@ one read the splits and 7 cases with two fault votes.
 |---|---:|---:|---:|---|
 | Encoder 0.2.2300 and later | 32 | 5 | 11% | 4% to 28% |
 | Before 0.2.2300 | 30 | 9 | 35% | 18% to 56% |
-| No encoder version recorded | 120 | 42 | 34% | 25% to 43% |
-| All | 182 | 56 | **30%** | 23% to 37% |
+| No encoder version recorded | 124 | 46 | 36% | 28% to 45% |
+| All | 186 | 60 | **32%** | 25% to 39% |
 
-- The rate counts the 182 settled modules, weighted to all of main. They carry
-  the information of about 158.
-- **The 7 cases in doubt.** In 3 the third reader doubts what the text says. In 4
-  two of three readers said fault, and the coordinator set them to doubt because
-  the fault rests on a close reading. Protocol 1 has no such step. With these 4
-  as faults the value is 60 of 186, weighted 32% (25% to 39%).
-- One of the 56 is only a wrong start date, which protocol 1 does not count. The
+- The rate counts the 186 settled modules, weighted to all of main. They carry
+  the information of about 162.
+- Two of three readers decide. In the 3 cases in doubt, a third reader with the
+  neighbour pages doubts what the text says.
+- One of the 60 is only a wrong start date, which protocol 1 does not count. The
   weighted rate is the same without it.
 - **"No computed output" is a class of its own.** Such a module states duties or
   defers everything, so a formula cannot be wrong. It is not right and not a
   fault, and it is shown beside the rate.
-- A program file reads 19 of the 56 faulty modules. Their test cases ran in the
+- A program file reads 19 of the 60 faulty modules. Their test cases ran in the
   rules engine, and each module gives the result that the readers named. The
-  other 37 did not run. In 3 more modules the engine gives the named result too,
-  but a third reader with the neighbour pages doubts what the text says, so they
-  are in doubt.
+  other 41 did not run. The 3 cases in doubt ran too, with the named result.
 - There is no split by program yet: the sample has the same limit as the first
   value above.
 
@@ -306,7 +302,7 @@ file. Separate files keep all of that true.
 |---|---|---:|---|---|
 | `core` | the v1 file, unchanged | 40 | v1, by hand | yes, the trend line |
 | `cells` | four files of 30 | 120 | random inside a cell | yes, per cell |
-| `known_bad` | one file | 28 now | a module of theirs was wrong | no, own line |
+| `known_bad` | one file | 34 now | a module of theirs was wrong | no, own line |
 | `gold` | one file | 7 now | a named example in the text | no, own line |
 
 A citation is in one panel only. A unit that contains, or is part of, a unit of
@@ -438,6 +434,11 @@ worse at first and better later.
   (4). The case passes when no start is on a forbidden date and every start has
   a basis. A pinned tree that holds a parent of the unit can show the answer;
   such a unit waits for a tree without it.
+- 6 units (3 of SNAP, 2 of SSI, 1 of CHIP) whose stored module starts on a
+  printed date that starts no rule: an amendment note, a deadline, an end, or a
+  fact about a person. Two blind readers said so for each. The date is forbidden.
+  They were found with the start forms of an open change (#3023), so they are no
+  independent test of that change.
 
 **`gold`** uses the `encodebench-gold/v1` form: named inputs and the stated
 result. Seven units with an example in their own text qualify today. Two of
@@ -574,6 +575,12 @@ Git holds the index with digests only. Modules and source texts stay in the
 local archive, so `check-cases --bundle <folder>` runs there and refuses a file
 with another digest. A small invented form of each fault belongs in the normal
 unit tests, where CI runs it.
+
+More cases wait for the start-basis check: 23 landed modules whose start is wrong
+for both of two blind readers, and 20 with a right start as their twins. They are
+check cases only, because their modules are on main. 67 manual starts on which
+both readers say "the page does not show when the rule began" are not cases: 66 of
+them stand on an edition day, and that does not show that the start is wrong.
 
 ## Reviewer cases and their record
 
