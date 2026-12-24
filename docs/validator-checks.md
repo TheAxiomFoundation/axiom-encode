@@ -1298,6 +1298,10 @@ whether the rule is the amount that the clause names, and whether a factor with 
 fitting name is the right one. The same is true when the number of rows is an
 input.
 
+It also reads only the clause itself. A condition that ends with a semicolon before
+the clause ("If the kite is red; the share is ..."), or a sentence after it, isn't
+seen here, as with a number of days that is an input.
+
 ## Names that hold "family"
 
 The source scope check reads whom a rule is for from its proof excerpts. In New
