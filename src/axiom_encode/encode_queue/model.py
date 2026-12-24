@@ -362,9 +362,24 @@ def empty_ledger(package: str) -> dict[str, Any]:
     return {"schema": LEDGER_SCHEMA, "package": package, "units": {}}
 
 
+# ``packages.json`` field ``holds``: set by the first hold publish. From then
+# on a hold list must exist; a missing one counts as damaged. Code older than
+# the hold list refuses this unknown field, so an older kit stops at the whole
+# queue instead of claiming units it cannot check.
+PACKAGES_HOLDS_FIELD = "holds"
+HOLDS_REQUIRED = "required"
+
+
 def validate_packages(document: Any) -> dict[str, Any]:
     where = PACKAGES_DOC
-    _keys(document, where, {"schema": str, "packages": list}, {"moved_to": str})
+    _keys(
+        document,
+        where,
+        {"schema": str, "packages": list},
+        {"moved_to": str, PACKAGES_HOLDS_FIELD: str},
+    )
+    if document.get(PACKAGES_HOLDS_FIELD, HOLDS_REQUIRED) != HOLDS_REQUIRED:
+        raise QueueError(f"{where}.{PACKAGES_HOLDS_FIELD} must be {HOLDS_REQUIRED!r}")
     if document["schema"] != PACKAGES_SCHEMA:
         raise QueueError(f"{where} does not have schema {PACKAGES_SCHEMA}")
     if "moved_to" in document and not _REF_RE.fullmatch(document["moved_to"]):

@@ -269,9 +269,10 @@ def _parser() -> argparse.ArgumentParser:
     publish.add_argument(
         "--repair",
         action="store_true",
-        help="Publish over a stored list that is missing or fails its check, "
-        "even when that frees units that a hold blocked. The answer lists them "
-        "(repair_freed).",
+        help="Publish over a stored list that fails its check, or is missing "
+        "although packages.json says the queue has one. Every such publish "
+        "needs it, --clear too. The answer lists the blocked units it freed "
+        "(repair_freed). With --clear it also removes the packages.json marker.",
     )
     publish.add_argument(
         "--allow-shrink",

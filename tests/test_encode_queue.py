@@ -2346,7 +2346,9 @@ def test_a_publish_repairs_a_damaged_hold_list(github):
     github.put("lists/holds.json", json.dumps({"schema": "other"}))
     with pytest.raises(QueueError, match="holds.json"):
         claim(queue)
-    assert publish(queue, [A])["changed"] is True
+    with pytest.raises(QueueError, match="publish with repair"):
+        publish(queue, [A])
+    assert publish(queue, [A], repair=True)["changed"] is True
     assert [x["citation"] for x in claim(queue, count=2)] == [B]
 
 
@@ -2617,43 +2619,7 @@ def test_status_shows_a_damaged_hold_list_and_seed_still_warns(tmp_path, capsys)
     assert "fails its check" in warning
 
 
-@pytest.mark.parametrize("damage", ["damaged", "deleted"])
-def test_a_publish_over_a_lost_list_frees_held_units_only_with_repair(store, damage):
-    queue = make_queue(store)
-    seed(queue, {"snap-us-az": [A, B, C]})
-    claim(queue, count=2)
-    sources = {
-        "s1": {"kind": "queue", "match": "unit"},
-        "s2": {"kind": "signing", "match": "unit"},
-    }
-    rows = [
-        {"citation": A, "class": "x", "source": "s1"},
-        {"citation": B, "class": "y", "source": "s2"},
-    ]
-    assert sorted(queue.publish_holds(sources, rows, person="alice")["blocked"]) == [
-        A,
-        B,
-    ]
-    snapshot = store.snapshot()
-    store.commit(
-        snapshot.revision,
-        {
-            model.list_doc(model.HOLDS_LIST): (
-                {"schema": "other"} if damage == "damaged" else None
-            )
-        },
-        damage,
-    )
-    # Without the stored list no guard can see that s2 was left out: refused.
-    with pytest.raises(QueueError, match=r"free 1 units that a hold blocked \(.*b\)"):
-        queue.publish_holds({"s1": sources["s1"]}, rows[:1], person="alice")
-    with pytest.raises(QueueError, match="publish with repair"):
-        queue.publish_holds({}, [], person="alice", clear=True)
-    assert ledger(queue)[B]["state"] == "blocked"
-    # A publish that frees nothing needs no repair.
-    result = queue.publish_holds(sources, rows, person="alice")
-    assert result["repair_freed"] == [] and result["freed"] == []
-    # With repair, the answer names the units it freed.
+def lose_hold_list(store, damage: str) -> None:
     store.commit(
         store.snapshot().revision,
         {
@@ -2663,12 +2629,148 @@ def test_a_publish_over_a_lost_list_frees_held_units_only_with_repair(store, dam
         },
         damage,
     )
+
+
+@pytest.mark.parametrize("damage", ["damaged", "deleted"])
+def test_a_publish_over_a_lost_list_needs_repair(store, damage):
+    queue = make_queue(store)
+    D = cite("d")
+    seed(queue, {"snap-us-az": [A, B, C, D]})
+    [claimed] = claim(queue)  # A; B and C are held and never claimed
+    sources = {
+        "s1": {"kind": "queue", "match": "unit"},
+        "s2": {"kind": "signing", "match": "unit"},
+    }
+    rows = [
+        {"citation": A, "class": "x", "source": "s1"},
+        {"citation": B, "class": "y", "source": "s2"},
+        {"citation": C, "class": "y", "source": "s2"},
+    ]
+    result = queue.publish_holds(sources, rows, person="alice")
+    assert result["blocked"] == [A] and result["holds_required"] is True
+    assert store.snapshot().read(model.PACKAGES_DOC)["holds"] == "required"
+    lose_hold_list(store, damage)
+    # The marker makes a missing list as bad as a damaged one: no claim, no
+    # start, and status says so.
+    with pytest.raises(QueueError, match="the hold list is"):
+        claim(queue, count=4)
+    assert "damaged" in queue.status()["holds"]
+    with pytest.raises(QueueError, match="the hold list is"):
+        queue.hold_list()
+    # Every publish is refused without repair, clear too: the never-claimed
+    # B and C have no ledger entry that shows their holds.
+    for kwargs in (
+        {"sources": {"s1": sources["s1"]}, "rows": rows[:1]},
+        {"sources": sources, "rows": rows},
+        {"sources": {}, "rows": [], "clear": True},
+    ):
+        with pytest.raises(QueueError, match="publish with repair"):
+            queue.publish_holds(person="alice", **kwargs)
+    # With repair the owner's publish is taken as it is: B and C are free.
     result = queue.publish_holds(
         {"s1": sources["s1"]}, rows[:1], person="alice", repair=True
     )
-    assert result["repair_freed"] == [B] and result["freed"] == [B]
-    assert B not in ledger(queue)
+    assert result["repair_freed"] == [] and result["holds"] == 1
+    assert {x["citation"] for x in claim(queue, count=4)} == {B, C, D}
     assert ledger(queue)[A]["state"] == "blocked"
+    assert claimed["citation"] == A
+
+
+def test_a_repair_lists_the_blocked_units_it_frees(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    claim(queue, count=2)
+    publish(queue, [A, B])
+    lose_hold_list(store, "deleted")
+    result = publish(queue, [A], repair=True, allow_shrink=True)
+    assert result["repair_freed"] == [B] and result["freed"] == [B]
+
+
+def test_only_clear_with_repair_removes_the_marker(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, [A])
+    queue.publish_holds({}, [], person="alice", clear=True)
+    assert store.snapshot().read(model.PACKAGES_DOC)["holds"] == "required"
+    result = queue.publish_holds({}, [], person="alice", clear=True, repair=True)
+    assert result["holds_required"] is False and result["changed"] is True
+    assert "holds" not in store.snapshot().read(model.PACKAGES_DOC)
+    lose_hold_list(store, "deleted")
+    # No marker, no list: nothing is held and the queue works.
+    assert [x["citation"] for x in claim(queue)] == [A]
+
+
+def test_the_heartbeat_refuses_to_start_a_unit_while_the_list_is_missing(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, [B])
+    [lease] = claim(queue)
+    lose_hold_list(store, "deleted")
+    beat = queue.apply(
+        [
+            {
+                "op": "heartbeat",
+                "leases": {A: lease["lease_id"]},
+                "encoding": True,
+                "machine": "m1",
+                "person": "alice",
+            }
+        ]
+    )
+    assert beat[0]["ok"] is False and beat[0]["hold_list"] == "damaged"
+    assert ledger(queue)[A]["state"] == "reserved"
+
+
+def test_code_older_than_the_hold_list_refuses_the_marked_queue(store):
+    """The key check of ``validate_packages`` on main before the hold list.
+
+    A copy of its call: top-level ``schema`` and ``packages`` required,
+    ``moved_to`` optional, every other field refused. Every queue operation
+    of an older kit reads ``packages.json``, so it stops at the whole queue.
+    """
+
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    document = store.snapshot().read(model.PACKAGES_DOC)
+    model._keys(
+        document, "packages.json", {"schema": str, "packages": list}, {"moved_to": str}
+    )
+    publish(queue, [A])
+    document = store.snapshot().read(model.PACKAGES_DOC)
+    with pytest.raises(QueueError, match=r"unknown fields \['holds'\]"):
+        model._keys(
+            document,
+            "packages.json",
+            {"schema": str, "packages": list},
+            {"moved_to": str},
+        )
+    with pytest.raises(QueueError, match="must be 'required'"):
+        model.validate_packages({**document, "holds": "optional"})
+
+
+def test_a_build_over_a_lost_list_keeps_claims_refused_until_a_repair(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    claim(queue, count=2)
+    publish(queue, [A, B])
+    assert ledger(queue)[A]["category"] == model.HOLD_CATEGORY
+    lose_hold_list(store, "damaged")
+    # A build drops A (a hold block is no attempt), the next adds it again.
+    queue.apply_build({"snap-us-az": units_document("snap-us-az", [B])}, person="alice")
+    assert A not in ledger(queue)
+    queue.apply_build(
+        {"snap-us-az": units_document("snap-us-az", [A, B])}, person="alice"
+    )
+    assert A not in ledger(queue)
+    [warning] = _holds_warning(queue)
+    assert "fails its check" in warning
+    with pytest.raises(QueueError, match="the hold list is damaged"):
+        claim(queue, count=2)
+    assert {u["state"] for u in queue.status()["packages"][0]["units"]} == {"blocked"}
+    # The repair publish with the same holds holds A again.
+    result = publish(queue, [A, B], repair=True)
+    assert result["holds"] == 2
+    assert claim(queue, count=2) == []
 
 
 def test_the_cli_repair_flag(tmp_path, capsys):

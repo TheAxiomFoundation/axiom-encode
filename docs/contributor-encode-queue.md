@@ -19,7 +19,9 @@ merge trains stay with the queue owner.
   or in an open pull request is never handed out.
 - The queue owner publishes a hold list (`queue holds publish`,
   `docs/central-encode-queue.md`, "Holds"). A held unit is never handed out.
-  `queue holds show` prints the list.
+  `queue holds show` prints the list. Update the kit before the owner's first
+  publish: the publish marks `packages.json`, and a kit older than the hold
+  list then refuses the whole queue.
 
 ## Install (once)
 

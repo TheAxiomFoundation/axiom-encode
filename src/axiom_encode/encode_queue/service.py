@@ -160,15 +160,30 @@ class _Work:
         self.touch(model.list_doc(name))
         return True
 
-    def hold_index(self) -> model.HoldIndex:
+    def holds_required(self) -> bool:
+        """The queue has had a hold list: one must exist from now on."""
+
+        return self.packages().get(model.PACKAGES_HOLDS_FIELD) == model.HOLDS_REQUIRED
+
+    def hold_list_lost(self) -> str | None:
+        """Why the stored hold list cannot be trusted, or ``None``."""
+
         try:
             document = self.published_list(model.HOLDS_LIST)
-        except model.DamagedHoldsError:
-            raise
         except QueueError as error:
-            raise model.DamagedHoldsError(
-                f"the hold list is damaged: {error}"
-            ) from None
+            return f"the hold list is damaged: {error}"
+        if document is None and self.holds_required():
+            return (
+                "the hold list is missing, but packages.json says the queue "
+                "has one (holds: required)"
+            )
+        return None
+
+    def hold_index(self) -> model.HoldIndex:
+        lost = self.hold_list_lost()
+        if lost:
+            raise model.DamagedHoldsError(lost)
+        document = self.published_list(model.HOLDS_LIST)
         cached = getattr(self, "_hold_index", None)
         if cached is None or cached[0] is not document:
             self._hold_index = (document, model.HoldIndex(document))
@@ -712,10 +727,17 @@ class EncodeQueue:
         - a source whose holds shrink by more than 20 percent is refused
           unless ``allow_shrink``;
         - only ``clear`` (with no source) publishes an empty list;
-        - when the stored list is missing or fails its check, the two guards
-          above cannot compare, so a publish that would free a unit blocked
-          by a hold is refused unless ``repair``; the answer lists the units
-          it freed (``repair_freed``).
+        - when the stored list fails its check, or is missing although
+          ``packages.json`` says the queue has one, every publish (``clear``
+          too) is refused unless ``repair``: the guards above cannot compare,
+          and a held unit that was never claimed has no ledger entry that
+          shows its hold. The answer lists the units a repair freed
+          (``repair_freed``).
+
+        The first publish sets ``holds: required`` in ``packages.json``; from
+        then on a missing list counts as damaged. Code older than the hold
+        list refuses that field, so older kits stop at the whole queue. Only
+        ``clear`` with ``repair`` removes the field again.
 
         In the same commit:
 
@@ -780,7 +802,14 @@ class EncodeQueue:
             for citation in sorted(members):
                 for ancestor in model.citation_ancestors(citation):
                     below.setdefault(ancestor, []).append(citation)
-            previous = work.readable_list(model.HOLDS_LIST)
+            lost = work.hold_list_lost()
+            if lost and not repair:
+                raise QueueError(
+                    f"{lost}; no guard can compare this publish with the "
+                    "list it replaces. Check the hold files, then publish "
+                    "with repair"
+                )
+            previous = None if lost else work.readable_list(model.HOLDS_LIST)
             before: dict[str, int] = {}
             for hold in (previous or {}).get("holds", []):
                 before[hold["source"]] = before.get(hold["source"], 0) + 1
@@ -909,19 +938,22 @@ class EncodeQueue:
                     else:
                         continue
                     work.touch(model.ledger_doc(package))
-            if previous is None and freed and not repair:
-                # The list that blocked these units is gone or damaged, so
-                # nothing shows that this publish means to free them.
-                shown = ", ".join(freed[:10]) + (" ..." if len(freed) > 10 else "")
-                raise QueueError(
-                    f"the stored hold list is missing or damaged, and this "
-                    f"publish would free {len(freed)} units that a hold "
-                    f"blocked ({shown}); check the files, then publish with "
-                    "repair"
-                )
+            packages_doc = work.packages()
+            marker = packages_doc.get(model.PACKAGES_HOLDS_FIELD)
+            if clear and repair:
+                if marker is not None:
+                    del packages_doc[model.PACKAGES_HOLDS_FIELD]
+                    work.touch(model.PACKAGES_DOC)
+            elif marker is None:
+                packages_doc[model.PACKAGES_HOLDS_FIELD] = model.HOLDS_REQUIRED
+                work.touch(model.PACKAGES_DOC)
+            marker_changed = marker != packages_doc.get(model.PACKAGES_HOLDS_FIELD)
             result = {
-                "changed": changed or bool(blocked or freed or refreshed),
-                "repair_freed": freed if previous is None else [],
+                "changed": changed
+                or marker_changed
+                or bool(blocked or freed or refreshed),
+                "holds_required": model.PACKAGES_HOLDS_FIELD in packages_doc,
+                "repair_freed": freed if lost else [],
                 "holds": len(kept),
                 "per_source": per_source,
                 "outside_queue": outside,
@@ -939,14 +971,20 @@ class EncodeQueue:
         return self._transact(decide)
 
     def hold_list(self) -> dict[str, Any] | None:
-        """The published hold list (validated), or ``None``."""
+        """The published hold list (validated), or ``None`` when the queue
+        never had one. A damaged list, or a missing one that the queue
+        requires, raises :class:`model.DamagedHoldsError`."""
 
-        return _Work(self._store.snapshot()).published_list(model.HOLDS_LIST)
+        work = _Work(self._store.snapshot())
+        lost = work.hold_list_lost()
+        if lost:
+            raise model.DamagedHoldsError(lost)
+        return work.published_list(model.HOLDS_LIST)
 
     def hold_index(self) -> model.HoldIndex:
         """The holds now, for a check right before an encode starts."""
 
-        return model.HoldIndex(self.hold_list())
+        return _Work(self._store.snapshot()).hold_index()
 
     # ------------------------------------------------------ worker operations
 

@@ -377,14 +377,30 @@ axiom-encode queue ... holds show [--json]
   | A source of the published list has no file in this publish | `--drop-source LABEL` for each source to remove |
   | The holds of a source shrink by more than 20 percent | `--allow-shrink` |
   | The publish has no file | `--clear`, the only way to empty the list |
-  | The stored list is missing or fails its check, and the publish would free a unit that a hold blocked | `--repair`; the answer lists the freed units (`repair_freed`) |
+  | The stored list fails its check, or is missing although `packages.json` has `holds: required` (any publish, `--clear` too) | `--repair`; the answer lists the ledger units it freed (`repair_freed`) |
 
   The answer gives the holds per source before and after (`per_source`), and
   stderr prints one line per source. A source whose rows all fall outside
   the queue gives zero holds; if it had holds before, that publish needs
-  `--allow-shrink`. Without a stored list the first two guards cannot
-  compare, so the `--repair` guard stops a publish that would silently free
-  held units.
+  `--allow-shrink`. Without a trusted stored list the first two guards
+  cannot compare, and a held unit that was never claimed has no ledger entry
+  that shows its hold. So every publish over a damaged or lost list waits
+  for `--repair`: the owner checks the files, and the repair publish is
+  taken as it is.
+- **The marker in `packages.json`.** The first publish sets the top-level
+  field `holds: required` in `packages.json`. From then on the queue must
+  have a hold list: a missing `lists/holds.json` counts as damaged, so
+  claims and the heartbeat that starts an encode are refused, `status` shows
+  the list as damaged, and the next publish needs `--repair`. Only
+  `--clear --repair` removes the marker (and leaves an empty list).
+  Code older than the hold list refuses this unknown field in
+  `packages.json`, so an older kit stops at the whole queue instead of
+  claiming units it cannot check. **Every contributor must update the kit
+  before the first publish.**
+- **Trust.** Anyone who can write the queue branch can edit the list by
+  hand. A hand edit that leaves a valid but smaller list is at the same
+  trust level as an owner publish: the queue checks the document, not who
+  wrote it, and the publish guards apply only to `holds publish`.
 - **Two file formats**, read by their header. Any bad line, an unknown header,
   or a `# rows: N` line that is not the number of rows refuses the whole
   publish; the queue is then unchanged.
@@ -424,8 +440,10 @@ axiom-encode queue ... holds show [--json]
   `build` print a warning. Publish again after every seed or build.
 - With no published list, nothing is held and nothing is checked. A list that
   fails its check stops every claim; `status` shows it as damaged and every
-  package as blocked. A publish replaces it; when that publish would free a
-  unit that a hold blocked, it needs `--repair` (see the guards above).
+  package as blocked. Only a publish with `--repair` replaces it (see the
+  guards above). A seed or build may still run and may drop a unit that only
+  a hold blocked, but no unit is claimed until the repair publish, which
+  holds the unit again if a file still names it.
 
 What a hold does:
 
