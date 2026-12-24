@@ -1052,7 +1052,8 @@ def attempt_record(
 
     Reads ``timing.json`` (written by the runner) and ``eval-results.json``
     (the in-process ``EvalResult`` list the wrapper dumps; the last one is the
-    result). A rate or auth signal makes the attempt ``infra``.
+    result). A rate or auth signal makes the attempt ``infra``, and so does an
+    encode that stopped because it could not use the Codex login.
     """
     timing = json.loads((attempt_dir / "timing.json").read_text(encoding="utf-8"))
     results_file = attempt_dir / "eval-results.json"
@@ -1089,7 +1090,14 @@ def attempt_record(
     validation: dict[str, Any] | None = None
     module_path: Path | None = None
     signals = list(timing.get("rate_auth_signals") or [])
-    if signals:
+    if "codex was not started" in signals:
+        exit_.update(
+            status="infra",
+            code=code or None,
+            error="Codex was not started: the encoder could not use its login",
+            infra_kind="setup",
+        )
+    elif signals:
         auth = any(
             s
             in (
@@ -1470,7 +1478,7 @@ def stored_outcomes(
             continue
         if row.get("encoder_version") != encoder_version:
             continue
-        if row.get("outcome") in ("already_cited_on_main", "review_retry_not_run"):
+        if QUEUE_OUTCOME_CLASSES.get(str(row.get("outcome"))) == "note":
             skip("note")
             continue
         checks = (

@@ -14,12 +14,17 @@ All source text here is synthetic.
 from __future__ import annotations
 
 import functools
+import re
 from collections import Counter
 
 import pytest
 import yaml
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.numeric_recall_closed_forms import (
+    RULE_PUBLIC_LAW,
+    citation_and_address_spans,
+)
 from axiom_encode.harness.validator_pipeline import (
     extract_named_scalar_occurrences,
     extract_typed_numeric_inventory_occurrences_from_text,
@@ -746,6 +751,16 @@ def test_gates_differ_from_main_by_title_numbers_only(
         float(source[start:end])
         for start, end in sc._us_cfr_section_sign_title_spans(source)
     )
+    # The later rule `citation/public-law-number` drops these on its own.
+    laws = Counter(
+        float(number)
+        for rule, (start, end), _form in citation_and_address_spans(
+            source, corpus_citation_path=MANUAL
+        )
+        if rule == RULE_PUBLIC_LAW
+        for number in re.findall(r"[0-9]+", source[start:end])
+    )
+    titles += laws
     occurrence = _occurrence_view(source)
     typed = _typed_recall(source)
 

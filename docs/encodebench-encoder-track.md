@@ -170,6 +170,7 @@ closed for eval-suite inputs:
 |---|---|---|
 | `skip_reviewers: true` (execution identity) | `generalist_review_pass: true`, no score, for every artifact | `reviewer: skipped`, `stage_reviewer: not_measured`; out of the reviewer-rate denominator |
 | reviewer pass with no score (no skip flag) | the same placeholder; the CLI reads it as skipped | `reviewer: not_run`; out of the denominator |
+| file without a content digest (`review-content/no-digest`), reviewers asked for | `generalist_review_pass: null`, no score, because no reviewer read the file | `reviewer: not_run`; out of the denominator |
 | reviewer failure with no score | a reviewer that could not run or returned no review | `reviewer: error`; out of the denominator (as the queue's `error`) |
 | `admission_score` (execution identity) | an opt-in admission scorer; does not change the four gates | not read by the fact table; the fold requires the same scoring presence and bindings in both arms |
 | case `oracle: none` (manifest) | `policyengine_pass: null` | `stage_oracle: not_measured` |
@@ -259,6 +260,7 @@ call is a note. An outcome not in this table is refused.
 | `incomplete_output` | added to `MODEL_OUTCOMES` by the parallel runner (validated, companion test file missing) | attempt | yes, failure at `tests` |
 | `infra_error`, `rate_limited`, `interrupted` | `NO_RESULT_OUTCOMES` (repeated) | infra | no |
 | `already_cited_on_main`, `review_retry_not_run` | `NOTE_OUTCOMES` (attempt 0, no encoder call) | note | not a fact row |
+| `context_incomplete` | final, no attempt budget: the pre-encode gate stopped before a model call | note | not a fact row |
 
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm

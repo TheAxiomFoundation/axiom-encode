@@ -17,6 +17,7 @@ from axiom_encode.generalist_review_record import (
 )
 from axiom_encode.replacement_check import check_replacement
 from tests.generalist_review_fixtures import whole_review_coverage
+from tests.surrounding_context_fixtures import no_surrounding_context
 from tests.test_replacement_check import (  # noqa: F401 - the fixture is used by name
     OLD,
     candidate,
@@ -333,6 +334,7 @@ def _create_prompt(tmp_path, monkeypatch) -> str:
         return reviewer
 
     monkeypatch.setattr(calls, "scripted", capturing)
+    monkeypatch.setattr(calls, "stub_surrounding_context", no_surrounding_context)
     promotion = calls._Promotion(tmp_path / "p")
     code = calls.run_create(
         tmp_path,
@@ -365,8 +367,10 @@ def test_replacement_text_leaking_into_the_new_module_path_is_caught(
 
     real = evals.generalist_review_source
 
-    def leaking(source_text, *, advisory_context=""):
-        return real(source_text, advisory_context=advisory_context + "old module")
+    def leaking(source_text, *, advisory_context="", **kwargs):
+        return real(
+            source_text, advisory_context=advisory_context + "old module", **kwargs
+        )
 
     monkeypatch.setattr(evals, "generalist_review_source", leaking)
     (tmp_path / "a").mkdir()

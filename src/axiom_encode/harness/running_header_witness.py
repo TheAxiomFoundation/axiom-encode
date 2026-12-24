@@ -172,6 +172,22 @@ def document_pages_scope(provider: DocumentPagesProvider | None) -> Iterator[Non
         _DOCUMENT_PAGES_PROVIDER.reset(token)
 
 
+def bound_document_pages(corpus_citation_path: str) -> Mapping[int, str] | None:
+    """The pages of the unit's document from the bound provider, or None.
+
+    None also when no provider is bound or the provider fails: no pages means
+    no proof, never a pass.
+    """
+
+    provider = _DOCUMENT_PAGES_PROVIDER.get()
+    if provider is None:
+        return None
+    try:
+        return provider(corpus_citation_path)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def page_document(corpus_citation_path: str) -> tuple[str, int] | None:
     """The document path and the page ordinal of a page unit, or None."""
 
@@ -490,14 +506,10 @@ def running_header_items(
     it. Nothing is proven without a bound document-pages provider.
     """
 
-    provider = _DOCUMENT_PAGES_PROVIDER.get()
     located = page_document(corpus_citation_path)
-    if provider is None or located is None:
+    if located is None:
         return ()
-    try:
-        pages = provider(corpus_citation_path)
-    except Exception:  # noqa: BLE001 - no pages means no proof, never a pass
-        return ()
+    pages = bound_document_pages(corpus_citation_path)
     if not pages:
         return ()
     return _proven_items(text, located[1], pages, located[0])
