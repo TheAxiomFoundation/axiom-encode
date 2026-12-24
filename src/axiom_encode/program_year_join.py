@@ -190,16 +190,28 @@ def composed_program_roots(
 def _is_module_target(target: str) -> bool:
     """True for the one spelling of a target that the engine reads as written.
 
-    The engine drops a file suffix and outer spaces, so such a target names
-    another file for it than for the join.
+    The engine drops a file suffix and outer spaces, and it looks at the top of
+    the checkout before it looks in the jurisdiction. So a target with a suffix
+    or an outer space, or a path that starts with the name of a copied top
+    directory, names another file for the engine than for the join.
     """
     jurisdiction, _, path = target.partition(":")
-    return bool(_JURISDICTION.fullmatch(jurisdiction)) and all(
-        _PATH_PART.fullmatch(part)
-        and part == part.strip()
-        and not part.lower().endswith((".yaml", ".yml"))
-        for part in path.split("/")
+    parts = path.split("/")
+    return (
+        bool(_JURISDICTION.fullmatch(jurisdiction))
+        and not _is_top_directory(parts[0].lower())
+        and all(
+            _PATH_PART.fullmatch(part)
+            and part == part.strip()
+            and not part.lower().endswith((".yaml", ".yml"))
+            for part in parts
+        )
     )
+
+
+def _is_top_directory(name: str) -> bool:
+    """True for a directory that the stage has at the top of the checkout."""
+    return name == "programs" or bool(_JURISDICTION.fullmatch(name))
 
 
 def _module_file(root: Path, target: str) -> Path:
@@ -354,9 +366,7 @@ def _copy_yaml_tree(checkout: Path, root: Path) -> None:
         source = Path(directory)
         names[:] = sorted(name for name in names if not name.startswith((".", "_")))
         if source == checkout:
-            names[:] = [
-                n for n in names if n == "programs" or _JURISDICTION.fullmatch(n)
-            ]
+            names[:] = [name for name in names if _is_top_directory(name)]
             file_names = []
         for name in (*names, *file_names):
             if name.endswith((".yaml", ".yml")) or name in names:

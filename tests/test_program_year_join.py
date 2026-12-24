@@ -328,6 +328,10 @@ def _statute(**fields):
         (_statute(imports=["us:policies//b"]), "has no readable module"),
         (_decoy("us/policies/b.yaml.yaml", "us:policies/b.yaml"), "no readable module"),
         (_decoy("us/ policies/b.yaml", "us: policies/b"), "has no readable module"),
+        # The engine looks at the top of the checkout before the jurisdiction.
+        (_decoy("us/us/policies/b.yaml", "us:us/policies/b"), "no readable module"),
+        (_decoy("us/us-az/policies/b.yaml", "us:us-az/policies/b"), "no readable mod"),
+        (_decoy("us/programs/b.yaml", "us:programs/b"), "has no readable module"),
         (_edit("us/policies/a/y2.yaml", rules=5), "a module has a malformed rule"),
         (_statute(extends="b.yaml"), "us:statutes/1 has extends"),
         (_statute(imports={"b": "us:policies/b"}), "imports that are not a list"),
