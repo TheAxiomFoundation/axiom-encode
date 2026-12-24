@@ -1132,13 +1132,17 @@ def _whole_tree(
     count = len(entries) if isinstance(entries, list) else 0
     size = _read_budget.size
     warning = count >= 90_000 or (size is not None and size >= 6_000_000)
-    print(
-        ("warning: " if warning else "")
-        + f"GitHub {side} tree: {count} entries"
-        + (f", {size} bytes" if size is not None else "")
-        + " (limits: 100000 entries, 7000000 bytes)",
-        file=sys.stderr,
-    )
+    # GitHub identifies a listing by sha. Keep the quiet contract of
+    # minimal providers that supply only entries and a completeness flag,
+    # except that warnings and cut listings are always reported.
+    if "sha" in answer or warning or answer.get("truncated") is True:
+        print(
+            ("warning: " if warning else "")
+            + f"GitHub {side} tree: {count} entries"
+            + (f", {size} bytes" if size is not None else "")
+            + " (limits: 100000 entries, 7000000 bytes)",
+            file=sys.stderr,
+        )
     if answer.get("truncated") is True:
         return None
     if answer.get("truncated") is not False or not isinstance(entries, list):

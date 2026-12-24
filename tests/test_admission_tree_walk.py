@@ -471,7 +471,7 @@ def test_size(size, capsys):
                 return response
 
         admission._read_bounded(Opener(), None)
-        return {"tree": [{"path": "secret"}], "truncated": False}
+        return {"sha": "a" * 40, "tree": [{"path": "secret"}], "truncated": False}
 
     admission._whole_tree(fetch, "", "id", "candidate")
     line = capsys.readouterr().err
@@ -517,3 +517,11 @@ def test_entry_warning_with_unknown_size(capsys):
 def test_incomplete_delta_refused():
     with pytest.raises(admission.AdmissionError, match="cannot be inspected"):
         admission._leaf_entries({"tree": [], "truncated": True})
+
+
+def test_whole_listing_without_byte_count(capsys):
+    def fetch(_):
+        return {"sha": "a" * 40, "tree": [], "truncated": False}
+
+    admission._whole_tree(fetch, "", "id", "base")
+    assert capsys.readouterr().err.startswith("GitHub base tree: 0 entries (limits:")
