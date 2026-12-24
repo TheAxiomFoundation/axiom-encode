@@ -31587,14 +31587,29 @@ def _guard_generated_change_issues(
                 roots=roots,
             )
         )
-    if manifest_issues or not protected:
+    if not protected or (manifest_issues and not all_files):
         return manifest_issues
 
+    # A full-tree result is compared between a base and a head, so a standing
+    # manifest issue must not hide the module issues. A changed-file result is
+    # not compared; its manifest issues alone refuse the change.
     issues: list[str] = []
+    unverified_paths = (
+        _unverified_manifest_claimed_paths(repo_path, surviving_manifest_paths)
+        if manifest_issues
+        else frozenset()
+    )
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if all_files:
+            if path in unverified_paths:
+                # One text for every reason, so that a standing issue reads
+                # the same at the base and at the head.
+                issues.append(
+                    f"{path} has only an encoder apply manifest that could not be "
+                    "verified"
+                )
+            elif all_files:
                 issues.append(
                     f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
                 )
@@ -31641,12 +31656,56 @@ def _guard_generated_change_issues(
         )
     )
 
+    # The coverage check above can already have named a module.
+    issues = [issue for issue in issues if issue not in manifest_issues]
     if issues:
         issues.extend(
             f"{Path(path).as_posix()} does not exist in the working tree"
             for path in missing_manifest_paths
         )
-    return issues
+    return [*manifest_issues, *issues]
+
+
+def _unverified_manifest_claimed_paths(
+    repo_path: Path, manifest_paths: Sequence[str]
+) -> frozenset[str]:
+    """The files that these manifests name, read without any verification.
+
+    The guard uses this only to word the issue of a module that no verified
+    manifest covers, never to accept one. A manifest that cannot be read, or
+    names no file, stands for the module at its own position.
+    """
+
+    claimed: set[str] = set()
+    for manifest_path in manifest_paths:
+        relative = Path(manifest_path)
+        try:
+            payload = json.loads(
+                read_bounded_regular_file(
+                    Path(repo_path),
+                    Path(repo_path) / relative,
+                    label="unverified encoder apply manifest",
+                    max_bytes=1024 * 1024,
+                )
+            )
+        except (OSError, RuntimeError, ValueError, RecursionError):
+            payload = None
+        applied_files = (
+            payload.get("applied_files") if isinstance(payload, dict) else None
+        )
+        named = {
+            item["path"]
+            for item in (applied_files if isinstance(applied_files, list) else ())
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
+        if not named and relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
+            module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+            named = {
+                module.with_suffix(suffix).as_posix()
+                for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX)
+            }
+        claimed |= named
+    return frozenset(claimed)
 
 
 @dataclass(frozen=True)
