@@ -910,18 +910,24 @@ four ways:
   person's total member credit contributions ... up to a maximum amount of $Y".
   The reduction must be the whole row and the quarter a whole subsection, with
   the publisher's mark on the next one, so any other word closes the reading.
-  The rule's whole formula, with every branch and the module's rules that it
-  reads, must then give the stated amount for every value of one unknown amount,
-  without a quotient that the runtime would round. It uses only the numbers that
-  the sentence prints, 0 and 1, and divides by 4 for the quarter or by 100 for
-  the cents. The unknown amount has "income" or "contributions" in its name, and
-  only an income may be the sum of two, one of them the spouse's or partner's.
-  The formula must not round, call another function, or read a further amount or
-  condition. A rule that takes the reduction off a rate isn't read, and neither
+  The rule's whole formula must be written in one of a few forms. The check
+  compares how it is written and computes nothing, so it promises nothing about
+  other formulas, right or wrong. For the reduction, the forms are the rate
+  times `max(0, income - X)`, the same with the rate inside the `max`, and one
+  comparison of the income with X, with 0 in the other arm. The rate is 0.35, or
+  35 divided by 100, and a division by the printed $1 may stand beside it. For
+  the quarter, they are `min` of the quarter and Y, also inside `max(0, ...)`,
+  and one comparison of the quarter with Y. The quarter is a product with 0.25
+  or a division by 4. A constant or another rule of the module may stand for any
+  part. Any other number or operation refuses the formula, also in an arm that
+  no case reaches. The unknown amount has "income" or "contributions" in its
+  name, and only an income may be the sum of two, one of them the spouse's or
+  partner's. A rule that takes the reduction off a rate isn't read, and neither
   is a sentence with a limit for each kind of benefit. A later rule isn't
   compared with the sentence, so one that adds the reduction to a rate passes,
   as it does for other clauses. The check doesn't know whether the input is the
-  right income, and it doesn't read another subsection that changes the quarter.
+  right income, it sees a dated parameter only at the dates of the test cases,
+  and it doesn't read another subsection that changes the quarter.
 - A clause that divides by a number the check can't place or read whole has no
   second reading either. The number must directly follow the first "by" after
   "dividing" (not so in "dividing the levy by the weeks and reducing the result

@@ -380,13 +380,10 @@ def test_a_formula_that_cannot_be_read_is_refused_quickly():
 
     assert proved("max(0, income - 160) * 0.35")
     assert not proved("max(0, income - 1e999) * 0.35")
-    assert not proved("max(0, income - 160) * 0.35 + max(0, 0 - income - 1e17)")
     assert not proved("max(0, income - limit) * 0.35", {"limit": "1/0"})
-    assert not proved("max(0, income - 160) * 0.35 / none", {"none": 0})
-    # Each rule reads the next one three times, so this would read over 700 texts.
-    rules = {f"a{n}": f"if a{n + 1} > 0: a{n + 1} else: a{n + 1}" for n in range(7)}
-    rules["a7"] = "income * 1"
-    assert proved("max(0, a5 - 160) * 0.35", rules=rules)
+    assert not proved("max(0, a0 - 160) * 0.35", rules={"a0": "a0"})
+    # Each rule reads the next one twice, so this would read 2 ** 40 texts.
+    rules = {f"a{n}": f"max(a{n + 1}, a{n + 1})" for n in range(40)}
     assert not proved("max(0, a0 - 160) * 0.35", rules=rules)
 
 
@@ -521,13 +518,116 @@ def test_a_name_that_denies_the_word_is_not_the_income(name):
     assert refused_one(f"max(0, {name} - 160) * 0.35", **{name: 300})
 
 
-@pytest.mark.parametrize("comparison", ["<", "<="])
-@pytest.mark.parametrize("factors", [5, 6])
-def test_a_turn_far_below_nothing_is_seen(comparison, factors):
-    # The walk over all amounts starts at -1000 ** 5.
-    shape = shape_of(ONE.replace("$160", "$1,000"))
-    right = "max(0, income - 1000) * 0.35"
-    far = " * ".join(["1000"] * factors)
-    assert formula_states_shape(shape, right, {}, {}.get)
-    wrong = f"if income {comparison} 0 - {far}: 1 else: {right}"
-    assert not formula_states_shape(shape, wrong, {}, {}.get)
+FOLD = " * ".join(["160"] * 8)
+SMALL = "income / 100 / 100 / 100 / 100 / 100"
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        f"if income > 160 + 160 and {FOLD} + {SMALL} - {FOLD} != {SMALL}: 0 "
+        "else: max(0, income - 160) * 0.35",
+        "if income > 160: (income - 160) * 0.35 / (income - 160 + 1) else: 0",
+        "if income > 160: (income - 160) * 0.35 / income else: 0",
+        "if income > 160: (income - 160) * 0.35 * income else: 0",
+        "if income > 160: (income - 160) * 0.35 else: 1",
+        "if income > 160: 0 else: (income - 160) * 0.35",
+        "if income < 160: (income - 160) * 0.35 else: 0",
+        "if income > 35: (income - 160) * 0.35 else: 0",
+        "if income != 160: (income - 160) * 0.35 else: 0",
+        "if 1 > 0: max(0, income - 160) * 0.35 else: 4",
+        "max(0, income - 160) * 35",
+        "max(0, income - 160) * 35 / 1",
+        "max(0, income - 160) * 0.35 / 100",
+        "max(0, income - 160) * 0.35 * 0.35",
+        "max(0, 100 / (income - 160)) * 35",
+        "max(0, 0.35 * (160 - income))",
+        "-max(0, income - 160) * 0.35",
+        "max(0, income - 160, 0) * 0.35",
+    ],
+)
+def test_a_form_that_is_not_listed_stays_refused(formula):
+    assert refused_one(formula)
+
+
+def test_the_two_places_of_an_amount_hold_the_same_one():
+    formula = "if other_income > 160: (income - 160) * 0.35 else: 0"
+    assert refused_one(formula, other_income=300)
+    formula = "if farm_income > 160: (income - 160) * 0.35 else: 0"
+    assert refused_one(formula, farm_income=300)
+
+
+@pytest.mark.parametrize("label", ["2", "7"])
+@pytest.mark.parametrize("number", ["2", "4", "7", "0"])
+def test_an_arm_that_never_runs_counts(label, number):
+    right = "min(contributions / 4, cap)"
+    body = f"{label}\n{QUARTER}\n4\nThis section applies to every kite."
+    for formula in (
+        f"if 0 > 1: {number} else: {right}",
+        f"if 1 > 0: {right} else: {number}",
+    ):
+        assert refused_quarter(formula, {"cap": 260.72}, body=body)
+    helpers = {"cap": 260.72, "part": f"if 0 > 1: {number} else: contributions / 4"}
+    assert refused_quarter("min(part, cap)", helpers, body=body)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "if 260.72 < contributions / 4: 260.72 else: contributions * 0.25",
+        "if 260.72 >= contributions / 4: contributions / 4 else: 260.72",
+        "0.25 * min(contributions, 260.72)",
+        "if contributions > 260.72: 260.72 else: contributions / 4",
+        "if contributions / 4 > 260.72: 260.72 else: farm_contributions / 4",
+        "if farm_contributions / 4 > 260.72: 260.72 else: contributions / 4",
+        "if contributions / 4 > 260.72: contributions / 4 else: 260.72",
+        "min(4 / contributions, 260.72)",
+        "min(contributions * 0.25 / 4, 260.72)",
+        "min(0, min(contributions / 4, 260.72))",
+    ],
+)
+def test_the_conditional_quarters(formula):
+    expected = not formula.startswith("if 260.72")
+    body = "7\n" + QUARTER
+    assert refused_quarter(formula, body=body, farm_contributions=80) is expected
+
+
+def stated(row, formula, **constants):
+    return formula_states_shape(shape_of(row), formula, constants, {}.get)
+
+
+@pytest.mark.parametrize(
+    "formula, right",
+    [
+        ("if income <= 160: 0 else: (income - 160) * 0.35", True),
+        ("if 160 < income: (income - 160) * 0.35 else: 0", True),
+        ("if income <= 35: 0 else: (income - 160) * 0.35", False),
+        ("if income <= 160: 1 else: (income - 160) * 0.35", False),
+        ("if farm_income <= 160: 0 else: (income - 160) * 0.35", False),
+        ("1 + (if income > 160: (income - 160) * 0.35 else: 0)", False),
+        ("(if income > 160: (income - 160) * 0.35 else: 0) + 1", False),
+        ("if income > 160: (income - 160) * 0.35 elif 1 > 0: 0 else: 0", False),
+        ("max(0, income - 160.00000000000000001) * 0.35", False),
+        ("max(0, income - 160) * 0.35 / income / 100", False),
+        ("max(0, income - 160) * 0.35 / income", False),
+    ],
+)
+def test_the_forms_of_the_reduction(formula, right):
+    assert stated(ONE, formula) is right
+
+
+@pytest.mark.parametrize(
+    "condition, then, otherwise, right",
+    [
+        ("contributions / 4 > 260.72", "260.72", "contributions / 4", True),
+        ("contributions / 4 > 260", "260.72", "contributions / 4", False),
+        ("contributions / 4 > 260.72", "260", "contributions / 4", False),
+        ("contributions / 4 <= 260.72", "contributions / 4", "260.72", True),
+        ("contributions / 4 <= 260", "contributions / 4", "260.72", False),
+        ("contributions / 4 <= 260.72", "contributions / 4", "260", False),
+        ("contributions / 4 <= 260.72", "contributions", "260.72", False),
+    ],
+)
+def test_the_conditional_forms_of_the_quarter(condition, then, otherwise, right):
+    formula = f"if {condition}: {then} else: {otherwise}"
+    assert stated("2\n" + QUARTER, formula) is right

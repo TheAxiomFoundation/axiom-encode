@@ -2,15 +2,16 @@
 
 ``source_completeness._formula_clause_readings`` gives no reading without label
 numbers to a clause that states an operation it can't read. These sentences are the
-exception. Each is matched whole, so any added word closes the reading, and the
-rule's whole formula, with every branch, must be the function that the sentence
-states: the reduction above a limit, or a quarter up to a cap.
+exception. Each is matched whole, so any added word closes the reading. The rule's
+whole formula must then be written in one of a few forms, which hold no operation and
+no number but the sentence's own. Nothing is computed, so an unusual right formula
+stays refused.
 """
 
 import ast
 import re
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 
@@ -33,8 +34,6 @@ _QUARTER = re.compile(
 _SUBSECTION_AHEAD = re.compile(
     r"\s*(?:\Z|\n\s*\(?(?P<label>\d+[A-Z]*)\)?\s*[A-ZĀĒĪŌŪ(])"
 )
-# Where the walk over all amounts starts.
-_START = Fraction(-(10**15))
 _PARTNER = frozenset({"spouse", "partner"})
 _DENIALS = frozenset({"excluded", "exempt", "no", "non", "not", "other", "without"})
 
@@ -51,22 +50,7 @@ class FormulaShape:
     limit: Fraction | None = None
     cap: Fraction | None = None
 
-    @property
-    def numbers(self) -> frozenset[Fraction]:
-        """The numbers that a formula may use anywhere: the sentence's, 0 and 1."""
-        if self.limit is None:
-            return frozenset({Fraction(0), Fraction(1), self.rate, self.cap})
-        cents = self.rate * 100
-        return frozenset(
-            {Fraction(0), Fraction(1), Fraction(1, 100), self.rate, cents, self.limit}
-        )
-
-    @property
-    def divisor(self) -> Fraction:
-        """The number by which it may also divide: 4, or the cents of a dollar."""
-        return Fraction(4 if self.limit is None else 100)
-
-    def is_its_amount(self, names: frozenset[str]) -> bool:
+    def is_its_amount(self, names: tuple[str, ...]) -> bool:
         """Whether the names can stand for the amount that the sentence takes.
 
         Each has the sentence's word for it. Only the income may be a sum, of one
@@ -81,8 +65,7 @@ class FormulaShape:
                 words[0] & {"contribution", "contributions"}
             )
         return all("income" in name for name in words) and (
-            len(words) == 1
-            or (len(words) == 2 and sum(bool(name & _PARTNER) for name in words) == 1)
+            len(words) == 1 or sum(bool(name & _PARTNER) for name in words) == 1
         )
 
 
@@ -110,105 +93,45 @@ def formula_shape(
 
 
 class _Unread(Exception):
-    """The formula has a part that the proof doesn't read."""
+    """The formula has a part that no form holds."""
 
 
-def _exact(value: Fraction) -> Fraction:
-    """The value, if the runtime's decimal arithmetic holds it without rounding.
-
-    It has 28 digits. With at most 10 decimals here, a sum or a product of an amount
-    in cents stays within them.
-    """
-    if (value * 10**10).denominator != 1 or abs(value) > 10**18:
-        raise _Unread
-    return value
-
-
-# A value at a point: how much it is there, and how fast it grows to the right.
-_Line = tuple[Fraction, Fraction]
+# A formula as nested tuples, with constants and the module's other rules filled in:
+# a number, ``("amount", names)``, or an operation's name and its operands.
+_Tree = Fraction | tuple
+_COMPARISONS = {ast.Gt: ">", ast.GtE: ">", ast.Lt: "<", ast.LtE: "<"}
+_OPERATIONS = {ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}
 
 
 @dataclass
 class _Reader:
-    """Evaluates a rule's formula where its one unknown amount is ``at``.
+    """Reads a whole formula, with each arm that a case may never reach."""
 
-    ``crossings`` collects the places to the right where a comparison that was
-    made on the way can turn out differently. Up to the nearest one, the formula
-    is the line that was found.
-    """
-
-    shape: FormulaShape
     constants: Mapping[str, object]
     rule_text: Callable[[str], str | None]
-    at: _Line
-    crossings: set[Fraction] = field(default_factory=set)
-    amounts: set[frozenset[str]] = field(default_factory=set)
     texts_read: int = 0
-    branches: dict[str, str] = field(default_factory=dict)
-    open_rules: tuple[str, ...] = ()
 
-    def text(self, text: str, read: Callable) -> object:
-        """Read a formula text, whose conditionals aren't Python's."""
+    def text(self, text: str) -> _Tree:
         from .source_completeness import (
             _first_formula_branch_node,
             _formula_branch_spans_expression,
             _parse_formula_expression,
         )
 
-        # Rules that read each other again and again could take very long.
+        # Rules that read each other again and again would take very long.
         self.texts_read += 1
-        if self.texts_read > 500:
+        if self.texts_read > 50:
             raise _Unread
-        branches = {}
-        while node := _first_formula_branch_node(text):
-            if node.kind != "if" or len(node.choices) != len(node.selectors) + 1:
+        if node := _first_formula_branch_node(text):
+            if node.kind != "if" or not _formula_branch_spans_expression(text, node):
                 raise _Unread
-            if _formula_branch_spans_expression(text, node):
-                for selector, choice in zip(node.selectors, node.choices, strict=False):
-                    if self.text(selector, self.truth):
-                        return self.text(choice, read)
-                return self.text(node.choices[-1], read)
-            name = f"_branch_{len(self.open_rules)}_{len(branches)}"
-            branches[name] = text[node.start : node.end]
-            text = f"{text[: node.start]}({name}){text[node.end :]}"
+            return ("if", *map(self.text, (*node.selectors, *node.choices)))
         expression = _parse_formula_expression(text)
         if expression is None:
             raise _Unread
-        outer, self.branches = self.branches, branches
-        try:
-            return read(expression)
-        finally:
-            self.branches = outer
+        return self.tree(expression)
 
-    def named(self, name: str, read: Callable) -> object | None:
-        """What a conditional inside the text, or another rule, gives."""
-        if name in self.branches:
-            return self.text(self.branches[name], read)
-        if name.startswith("_branch_"):
-            raise _Unread
-        text = self.rule_text(name)
-        if text is None:
-            return None
-        if name in self.open_rules:
-            raise _Unread
-        self.open_rules += (name,)
-        try:
-            return self.text(text, read)
-        finally:
-            self.open_rules = self.open_rules[:-1]
-
-    def order(self, left: _Line, right: _Line) -> int:
-        """-1, 0 or 1, just to the right of the point when the lines have slopes."""
-        gap, turn = left[0] - right[0], left[1] - right[1]
-        if turn and (step := -gap / turn) > 0:
-            self.crossings.add(self.at[0] + step)
-        elif turn and step <= 0 and self.at[0] == _START:
-            raise _Unread  # It turns before or where the walk starts.
-        decisive = gap or turn
-        return (decisive > 0) - (decisive < 0)
-
-    def number(self, node: ast.expr) -> Fraction | None:
-        """A number written in the formula or held by a constant, with every digit."""
+    def tree(self, node: ast.expr) -> _Tree:
         from .source_completeness import (
             _formula_expression_source,
             _rulespec_runtime_decimal,
@@ -219,133 +142,136 @@ class _Reader:
                 written = _formula_expression_source(node)
                 return Fraction(Decimal(written.replace("_", "")))
             case ast.Name(id=name) if name in self.constants:
-                value = _rulespec_runtime_decimal(self.constants[name])
-                if value is None:
+                number = _rulespec_runtime_decimal(self.constants[name])
+                if number is None:
                     raise _Unread
-                return Fraction(value)
+                return Fraction(number)
+            case ast.Name(id=name):
+                text = self.rule_text(name)
+                return ("amount", (name,)) if text is None else self.text(text)
+            case ast.BinOp(left=left, op=ast.Add(), right=right):
+                # Only two amounts are ever added.
+                match self.tree(left), self.tree(right):
+                    case ("amount", (one,)), ("amount", (other,)):
+                        return "amount", tuple(sorted((one, other)))
+            case ast.BinOp(left=left, op=operator, right=right) if (
+                type(operator) in _OPERATIONS
+            ):
+                return _OPERATIONS[type(operator)], self.tree(left), self.tree(right)
+            case ast.Call(
+                func=ast.Name(id="min" | "max" as name), args=[one, other], keywords=[]
+            ):
+                return name, self.tree(one), self.tree(other)
+            case ast.Compare(left=left, ops=[operator], comparators=[right]) if (
+                type(operator) in _COMPARISONS
+            ):
+                return _COMPARISONS[type(operator)], self.tree(left), self.tree(right)
+        raise _Unread
+
+
+def _one_of(name: str, tree: _Tree, number: Fraction) -> _Tree | None:
+    """The other operand of ``min`` or ``max``, when one is this number."""
+    match tree:
+        case (str() as found, one, other) if found == name:
+            return other if one == number else one if other == number else None
+    return None
+
+
+def _when_above(tree: _Tree) -> tuple[_Tree, _Tree, _Tree, _Tree] | None:
+    """``a, b, then, otherwise`` of a conditional that asks whether a is above b.
+
+    At the point where both are equal, each form gives the same in either arm.
+    """
+    match tree:
+        case ("if", (">", a, b), then, otherwise):
+            return a, b, then, otherwise
+        case ("if", ("<", a, b), then, otherwise):
+            return b, a, then, otherwise
+    return None
+
+
+def _factors(tree: _Tree) -> tuple[list[_Tree], list[_Tree]]:
+    """What a chain of products and quotients multiplies, and what it divides by."""
+    match tree:
+        case ("*", left, right):
+            (ups, downs), (more_ups, more_downs) = _factors(left), _factors(right)
+            return ups + more_ups, downs + more_downs
+        case ("/", left, right):
+            ups, downs = _factors(left)
+            return ups, [*downs, right]
+    return [tree], []
+
+
+def _base_at_rate(tree: _Tree, shape: FormulaShape) -> _Tree | None:
+    """What is multiplied by the sentence's rate, in one of the ways to write it.
+
+    A reduction is by 0.35, or by 35 and divided by 100, and may be divided by the
+    printed $1 too. A quarter is 0.25, or a division by 4.
+    """
+    ups, downs = _factors(tree)
+    bases = [up for up in ups if not isinstance(up, Fraction)]
+    if len(bases) != 1 or not all(isinstance(down, Fraction) for down in downs):
+        return None
+    written = sorted(up for up in ups if isinstance(up, Fraction)), sorted(downs)
+    if shape.cap is not None:
+        ways = [([shape.rate], []), ([], [Fraction(4)])]
+    else:
+        ways = [
+            way
+            for by, over in (([shape.rate], []), ([shape.rate * 100], [Fraction(100)]))
+            for way in ((by, over), (by, [Fraction(1), *over]))
+        ]
+    return bases[0] if written in ways else None
+
+
+def _amount_of_reduction(tree: _Tree, shape: FormulaShape) -> _Tree | None:
+    """The income, when the tree is the rate times the income above the limit."""
+
+    limit, nothing = shape.limit, Fraction(0)
+
+    def above_limit(excess: _Tree | None) -> _Tree | None:
+        match excess:
+            case ("-", ("amount", _) as income, taken) if taken == limit:
+                return income
         return None
 
-    def amount(self, node: ast.expr) -> _Line:
-        if (number := self.number(node)) is not None:
-            if number not in self.shape.numbers:
-                raise _Unread
-            return number, Fraction(0)
-        match node:
-            case ast.Name(id=name):
-                if (value := self.named(name, self.amount)) is not None:
-                    return value
-                self.amounts.add(frozenset({name}))
-                return self.at
-            case ast.UnaryOp(op=ast.USub(), operand=operand):
-                value, slope = self.amount(operand)
-                return -value, -slope
-            case ast.BinOp(op=ast.Add()) if names := self.sum_of_amounts(node):
-                self.amounts.add(names)
-                return self.at
-            case ast.BinOp(left=left, op=operator, right=right):
-                a, s = self.amount(left)
-                if (
-                    isinstance(operator, ast.Div)
-                    and self.number(right) == self.shape.divisor
-                ):
-                    b, t = self.shape.divisor, Fraction(0)
-                else:
-                    b, t = self.amount(right)
-                match operator:
-                    case ast.Add():
-                        return _exact(a + b), _exact(s + t)
-                    case ast.Sub():
-                        return _exact(a - b), _exact(s - t)
-                    case ast.Mult() if not (s and t):
-                        return _exact(a * b), _exact(a * t + b * s)
-                    case ast.Div() if b and not t:
-                        return _exact(a / b), _exact(s / b)
-            case ast.Call(
-                func=ast.Name(id="min" | "max" as name), args=[_, _, *_] as args
-            ) if not node.keywords:
-                values = [self.amount(argument) for argument in args]
-                best = values[0]
-                for value in values[1:]:
-                    if self.order(value, best) == (1 if name == "max" else -1):
-                        best = value
-                return best
-            case ast.IfExp(test=test, body=body, orelse=orelse):
-                return self.amount(body if self.truth(test) else orelse)
-        raise _Unread
-
-    def sum_of_amounts(self, node: ast.expr) -> frozenset[str] | None:
-        """The names in ``a + b + c``, when each is an input and is there once."""
-        names = []
-        while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            names.append(node.right)
-            node = node.left
-        names.append(node)
-        if not all(
-            isinstance(name, ast.Name)
-            and name.id not in self.constants
-            and name.id not in self.branches
-            and self.rule_text(name.id) is None
-            for name in names
-        ):
+    def floored(value: _Tree, inside: Callable[[_Tree], _Tree | None]) -> _Tree | None:
+        """The income in ``max(0, value)`` or in a conditional that does the same."""
+        if (kept := _one_of("max", value, nothing)) is not None:
+            return inside(kept)
+        if (arms := _when_above(value)) is None:
             return None
-        distinct = frozenset(name.id for name in names)
-        return distinct if len(distinct) == len(names) else None
+        a, b, then, otherwise = arms
+        if (b, otherwise) == (limit, nothing) and inside(then) == a:
+            return a
+        if (a, then) == (limit, nothing) and inside(otherwise) == b:
+            return b
+        return None
 
-    def truth(self, node: ast.expr) -> bool:
-        match node:
-            case ast.Constant(value=bool() as value):
-                return value
-            case ast.UnaryOp(op=ast.Not(), operand=operand):
-                return not self.truth(operand)
-            case ast.BoolOp(op=operator, values=values):
-                found = [self.truth(value) for value in values]
-                return all(found) if isinstance(operator, ast.And) else any(found)
-            case ast.Name(id=name):
-                if name in self.constants:
-                    if isinstance(self.constants[name], bool):
-                        return self.constants[name]
-                    raise _Unread
-                if (value := self.named(name, self.truth)) is not None:
-                    return value
-            case ast.Compare(left=left, ops=operators, comparators=comparators):
-                sides = [self.amount(side) for side in (left, *comparators)]
-                return all(
-                    self.compare(operator, self.order(a, b))
-                    for operator, a, b in zip(operators, sides, sides[1:], strict=False)
-                )
-        raise _Unread
-
-    def compare(self, operator: ast.cmpop, order: int) -> bool:
-        match operator:
-            case ast.Lt():
-                return order < 0
-            case ast.LtE():
-                return order <= 0
-            case ast.Gt():
-                return order > 0
-            case ast.GtE():
-                return order >= 0
-            case ast.Eq():
-                return order == 0
-            case ast.NotEq():
-                return order != 0
-        raise _Unread
+    if (base := _base_at_rate(tree, shape)) is not None:
+        return floored(base, above_limit)
+    return floored(tree, lambda value: above_limit(_base_at_rate(value, shape)))
 
 
-def _stated(shape: FormulaShape, at: _Line) -> set[_Line]:
-    """What the sentence gives there, and where it bends, whatever the formula.
+def _amount_of_quarter(tree: _Tree, shape: FormulaShape) -> _Tree | None:
+    """The contributions, when the tree is a quarter of them up to the cap."""
 
-    Below nothing, a capped quarter may be negative or nothing.
-    """
-
-    (x, slope), rate, nothing = at, shape.rate, (Fraction(0), Fraction(0))
-    if (limit := shape.limit) is not None:
-        above = x > limit or (x == limit and slope)
-        return {((x - limit) * rate, slope * rate) if above else nothing}
-    if x > shape.cap / rate or (x == shape.cap / rate and slope):
-        return {(shape.cap, Fraction(0))}
-    share = (x * rate, slope * rate)
-    return {share, nothing} if x < 0 or (x == 0 and not slope) else {share}
+    cap = shape.cap
+    if (kept := _one_of("max", tree, Fraction(0))) is not None:
+        tree = kept
+    if (quarter := _one_of("min", tree, cap)) is not None:
+        return _base_at_rate(quarter, shape)
+    if (arms := _when_above(tree)) is None:
+        return None
+    a, b, then, otherwise = arms
+    if (b, then) == (cap, cap):
+        one, other = a, otherwise
+    elif (a, otherwise) == (cap, cap):
+        one, other = b, then
+    else:
+        return None
+    contributions = _base_at_rate(one, shape)
+    return contributions if contributions == _base_at_rate(other, shape) else None
 
 
 def formula_states_shape(
@@ -354,30 +280,18 @@ def formula_states_shape(
     constants: Mapping[str, object],
     rule_text: Callable[[str], str | None],
 ) -> bool:
-    """Whether the rule gives what the sentence states, for every amount.
+    """Whether the rule's whole formula is written in one of the sentence's forms.
 
-    ``text`` is the rule's whole formula and ``rule_text`` the formula of another
-    rule that it reads. Only one amount may be unknown. A number that the sentence
-    doesn't print, a quotient that the runtime would round, a call, a further operand
-    or a further condition isn't read, so it refuses the formula.
+    ``text`` is the rule's formula and ``rule_text`` the formula of another rule that
+    it reads.
     """
 
-    bend = shape.limit if shape.limit is not None else shape.cap / shape.rate
-    amounts: set[frozenset[str]] = set()
-    place = _START
-    # A formula that turns more often than this isn't one of the shapes.
-    for _step in range(64):
-        for slope in (0, 1):
-            at = (place, Fraction(slope))
-            reader = _Reader(shape, constants, rule_text, at)
-            try:
-                if reader.text(text, reader.amount) not in _stated(shape, at):
-                    return False
-            except (_Unread, ArithmeticError, RecursionError, ValueError):
-                return False
-            amounts |= reader.amounts
-        ahead = {turn for turn in reader.crossings | {bend, 0} if turn > place}
-        if not ahead:
-            return len(amounts) == 1 and shape.is_its_amount(*amounts)
-        place = Fraction(min(ahead))
+    try:
+        tree = _Reader(constants, rule_text).text(text)
+    except (_Unread, ArithmeticError, RecursionError, ValueError):
+        return False
+    find = _amount_of_reduction if shape.cap is None else _amount_of_quarter
+    match find(tree, shape):
+        case ("amount", names):
+            return shape.is_its_amount(names)
     return False
