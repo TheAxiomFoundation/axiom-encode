@@ -1171,3 +1171,223 @@ def test_legacy_changed_coverage_reads_a_module_that_matches_nothing(
 
     assert code == expected
     assert message in output
+
+
+def _fictional_module(repo: Path, name: str, kind: str = "derived") -> Path:
+    """Made-up rules for a fictional statute."""
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"format: rulespec/v1\nrules:\n  - name: imaginary\n    kind: {kind}\n"
+    )
+    return path
+
+
+def test_changed_git_names(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    commit = (
+        "-c",
+        "user.name=Codex",
+        "-c",
+        "user.email=noreply@openai.com",
+        "commit",
+        "-qm",
+    )
+    old = _fictional_module(tmp_path, "us/statutes/old.yaml")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, *commit, "base")
+    renamed = old.with_name("renamé.yaml")
+    old.rename(renamed)
+    paths = [renamed] + [
+        _fictional_module(tmp_path, f"us/statutes/{name}.yaml")
+        for name in ("café", "two words", 'a"b', "a\tb", "a\nb")
+    ]
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, *commit, "changes")
+    selected = ci_parity.select_targets(tmp_path, "HEAD^", ("us",))
+    assert selected.rulespec_files == tuple(sorted(paths))
+    _git(tmp_path, "update-index", "--assume-unchanged", "us/statutes/a\nb.yaml")
+    assert ci_parity._index_flags(tmp_path) == ["us/statutes/a\nb.yaml"]
+
+
+@pytest.mark.parametrize(
+    ("folder", "included"),
+    [
+        ("programs", False),
+        ("us/programs", False),
+        ("us-n_y/programs", False),
+        ("us/statutes/programs", True),
+        ("statutes/programs", True),
+    ],
+)
+def test_changed_program_roots(tmp_path, monkeypatch, folder, included):
+    name = f"{folder}/a.yaml"
+    path = _fictional_module(tmp_path, name)
+    monkeypatch.setattr(ci_parity, "_changed_paths", lambda *_: (name,))
+    selected = ci_parity.select_targets(tmp_path, "base", (folder.split("/")[0],))
+    assert selected.rulespec_files == ((path,) if included else ())
+
+
+@pytest.mark.parametrize(
+    ("root", "file", "matches"),
+    [
+        (".", "./us//statutes/./a.yaml", True),
+        ("..", "./rulespec-us/us/statutes/a.yaml", True),
+        (".", "US/statutes/a.yaml", False),
+        ("..", "rulespec-ca/us/statutes/a.yaml", False),
+        (".", "", False),
+        (".", [], False),
+        (".", {}, False),
+        (".", None, False),
+    ],
+)
+def test_changed_item_path(tmp_path, monkeypatch, root, file, matches):
+    repo = tmp_path / "rulespec-us"
+    path = _fictional_module(repo, "us/statutes/a.yaml")
+    report = {"root": str((repo / root).resolve()), "items": [{"file": file}]}
+    code, output = _legacy_changed_coverage(
+        monkeypatch, repo, path, lambda _: (0, json.dumps(report))
+    )
+    assert code == (0 if matches else 1)
+    assert ("passed for 1" if matches else "matched no oracle") in output
+
+
+@pytest.mark.parametrize(
+    "data", [None, b"rules: [", b"\xff"], ids=["missing", "yaml", "utf8"]
+)
+def test_changed_unreadable_reported(tmp_path, monkeypatch, data):
+    path = tmp_path / "a.yaml"
+    if data is not None:
+        path.write_bytes(data)
+    report = {
+        "root": str(tmp_path),
+        "items": [{"file": path.name, "status": "comparable", "tested": True}],
+    }
+    code, output = _legacy_changed_coverage(
+        monkeypatch, tmp_path, path, lambda _: (0, json.dumps(report))
+    )
+    assert code == 1
+    assert "a.yaml: cannot read changed RuleSpec file" in output
+
+
+def test_changed_relative_root(tmp_path, monkeypatch):
+    repo = tmp_path / "rulespec-us"
+    path = _fictional_module(repo, "a.yaml")
+    monkeypatch.chdir(tmp_path)
+    report = {"root": ".", "items": [{"file": "a.yaml"}]}
+    code, output = _legacy_changed_coverage(
+        monkeypatch, repo, path, lambda _: (0, json.dumps(report))
+    )
+    assert code == 0 and "passed for 1" in output
+
+
+@pytest.mark.parametrize(
+    ("suffix", "companion", "status", "hint"),
+    [
+        ("yml", True, "comparable", True),
+        ("yml", False, "comparable", False),
+        ("yaml", True, "comparable", False),
+        ("yml", True, "unmapped", False),
+    ],
+)
+def test_changed_yml_hint(tmp_path, monkeypatch, suffix, companion, status, hint):
+    path = _fictional_module(tmp_path, f"a.{suffix}")
+    if companion:
+        (tmp_path / f"a.test.{suffix}").write_text("[]")
+    report = {
+        "root": str(tmp_path),
+        "items": [{"file": path.name, "status": status, "tested": False}],
+    }
+    code, output = _legacy_changed_coverage(
+        monkeypatch, tmp_path, path, lambda _: (0, json.dumps(report))
+    )
+    assert code == 1
+    assert ("reader looks for .test.yaml" in output) is hint
+    assert ("rename both files to .yaml" in output) is hint
+
+
+@pytest.mark.parametrize("kind", ["derived", "parameter", "derived_relation"])
+def test_changed_mixed_modules(tmp_path, monkeypatch, kind):
+    covered, missing, unchanged = [
+        _fictional_module(tmp_path, name, kind)
+        for name in ("a.yaml", "b.yaml", "c.yaml")
+    ]
+    report = {
+        "root": str(tmp_path),
+        "items": [
+            {
+                "file": covered.name,
+                "legal_id": "covered",
+                "status": "comparable",
+                "tested": True,
+            },
+            {"file": unchanged.name, "legal_id": "unchanged", "status": "unmapped"},
+        ],
+    }
+    monkeypatch.setattr(
+        ci_parity,
+        "_run_pinned_process",
+        lambda *args, **kwargs: (0, json.dumps(report), ""),
+    )
+    selection = Selection("changed", (covered, missing), ())
+    code, output = ci_parity._classifier_gate(
+        tmp_path, selection, tmp_path.parent, "a" * 40
+    )
+    assert code == 1
+    assert output.splitlines()[1:] == [
+        f"- b.yaml: defines 1 executable output(s) but matched no oracle coverage item (report root {tmp_path})"
+    ]
+
+
+def test_changed_belgium(tmp_path, monkeypatch):
+    repo = tmp_path / "rulespec-be"
+    path = _fictional_module(repo, "a.yaml")
+    code, output = _legacy_changed_coverage(
+        monkeypatch, repo, path, lambda _: (0, "{}")
+    )
+    assert code == 0 and "skipped for Belgium" in output
+
+
+def test_changed_status_names(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _git(
+        tmp_path,
+        "-c",
+        "user.name=Codex",
+        "-c",
+        "user.email=noreply@openai.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "base",
+    )
+    pin = _git(tmp_path, "rev-parse", "HEAD")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/main", pin)
+    name = "café\ncache"
+    (tmp_path / name).touch()
+    assert (
+        verify_dependency_checkout(
+            "corpus",
+            tmp_path,
+            pin,
+            tmp_path / "caller.yml",
+            allow_ref_mismatch=False,
+            ignored_untracked=frozenset({name}),
+        )
+        is None
+    )
+
+
+def test_changed_partial_report(tmp_path, monkeypatch):
+    path = _fictional_module(tmp_path, "a.yaml")
+    path.write_text(
+        path.read_text() + "  - name: fictional_second\n    kind: parameter\n"
+    )
+    report = {
+        "root": str(tmp_path),
+        "items": [{"file": path.name, "status": "comparable", "tested": True}],
+    }
+    code, output = _legacy_changed_coverage(
+        monkeypatch, tmp_path, path, lambda _: (0, json.dumps(report))
+    )
+    assert code == 0 and "passed for 1" in output
