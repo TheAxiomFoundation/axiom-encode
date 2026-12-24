@@ -1,0 +1,1 @@
+A candidate review record whose finding severity or reviewer call status is a list or an object, or whose call score is an integer too large for a float, is now refused as malformed; the record reader raised `TypeError` or `OverflowError` on it before.
