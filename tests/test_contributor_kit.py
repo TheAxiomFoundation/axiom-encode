@@ -23,6 +23,15 @@ from tests.environment_assertions import hides_environment
 
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 VERSION = "0.2.2435"
+FLOOR = kit.CONTRIBUTOR_RUNTIME_FLOOR
+
+
+@pytest.fixture(autouse=True)
+def _floor_at_test_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fixtures install runtime VERSION; the floor tests set their own.
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", VERSION)
+
+
 OWNER = {"machine": "main-1", "person": "owner"}
 HELPER = {"machine": "contrib-1", "person": "helper"}
 
@@ -512,8 +521,10 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
     ("change", "message"),
     [
         ({"checkout_version": "0.2.2436"}, "pull main"),
-        ({"signing_version": "0.2.2436"}, "not the current signing version"),
+        ({"signing_version": "0.2.2434"}, "newer than the signing version"),
         ({"signing_version": None}, "signing version cannot be read"),
+        ({"signing_version": "0.2."}, "signing version cannot be read"),
+        ({"signing_version": "0..2"}, "signing version cannot be read"),
         ({"environ": {"OPENAI_API_KEY": "x"}}, "OPENAI_API_KEY"),
         (
             {
@@ -574,6 +585,87 @@ def test_preflight_passes_on_a_ready_machine(tmp_path: Path) -> None:
 def test_preflight_refuses(tmp_path: Path, change: dict, message: str | None) -> None:
     problems, report = kit.preflight(make_cfg(tmp_path), probe(**change))
     assert any(message in p for p in problems), problems
+
+
+def install(tmp_path: Path, version: str) -> Path:
+    prefix = tmp_path / "opt" / f"axiom-verification-{version}"
+    prefix.mkdir(parents=True, exist_ok=True)
+    return prefix
+
+
+def test_preflight_accepts_a_runtime_between_the_floor_and_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2440")
+    main = probe(checkout_version="0.2.2450", signing_version="0.2.2450")
+    for version in ("0.2.2440", "0.2.2445", "0.2.2450"):
+        cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
+        problems, report = kit.preflight(cfg, main)
+        assert problems == [], (version, problems)
+        assert report["runtime_version"] == version
+        assert report["runtime_floor"] == "0.2.2440"
+        assert report["signing_version"] == "0.2.2450"
+
+
+@pytest.mark.parametrize(
+    ("version", "message"),
+    [
+        ("0.2.2439", "older than the contributor runtime floor 0.2.2440"),
+        ("0.2.2400", "older than the contributor runtime floor 0.2.2440"),
+        ("0.2.2451", "newer than the signing version 0.2.2450"),
+        ("0.3.0", "newer than the signing version 0.2.2450"),
+    ],
+)
+def test_preflight_refuses_a_runtime_outside_the_floor_and_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, message: str
+) -> None:
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.2440")
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, version))
+    problems, _ = kit.preflight(
+        cfg, probe(checkout_version="0.2.2450", signing_version="0.2.2450")
+    )
+    assert any(message in p for p in problems), problems
+
+
+def test_the_floor_compares_versions_as_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As strings "0.2.10000" < "0.2.9999"; as versions it is newer.
+    monkeypatch.setattr(kit, "CONTRIBUTOR_RUNTIME_FLOOR", "0.2.9999")
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.10000"))
+    problems, _ = kit.preflight(
+        cfg, probe(checkout_version="0.2.10000", signing_version="0.2.10000")
+    )
+    assert problems == []
+
+
+def test_the_declared_floor_is_a_released_version_of_main() -> None:
+    from axiom_encode import __version__
+
+    floor = kit.version_tuple(FLOOR)
+    assert kit.version_tuple(kit.MINIMUM_RUNTIME_VERSION) <= floor
+    assert floor <= kit.version_tuple(__version__)
+
+
+def test_a_claim_records_the_runtime_version_not_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    class Queue:
+        def claim(self, **kwargs):
+            seen.append(kwargs["encoder_version"])
+            return []
+
+        def preview_claim(self, **kwargs):
+            seen.append(kwargs["encoder_version"])
+            return []
+
+    cfg = make_cfg(tmp_path, runtime_prefix=install(tmp_path, "0.2.2433"))
+    worker = kit.Kit(cfg, Queue())
+    worker.claim(1, ["income_tax-us-pa"])
+    worker.claim(1, ["income_tax-us-pa"], dry_run=True)
+    assert seen == ["0.2.2433", "0.2.2433"]
 
 
 def test_preflight_refuses_an_old_runtime_and_a_missing_login(tmp_path: Path) -> None:
@@ -686,20 +778,148 @@ def test_a_rate_limited_batch_stops_the_run(queue: EncodeQueue, tmp_path: Path) 
     assert state_of(queue, cite("pa", 1))["state"] == "ready"
 
 
-def test_a_dry_run_claims_and_releases_everything(
-    queue: EncodeQueue, tmp_path: Path
+def test_a_dry_run_writes_nothing_to_the_queue(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
 ) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
     runner = FakeRunner({})
+    lines: list[str] = []
     record = kit.Kit(
         make_cfg(tmp_path),
         queue,
         runner=runner,
         stamp="20261211T120002Z",
+        out=lines.append,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before  # no claim, no release, no report
+    assert "--dry-run" in runner.calls[0].argv
+    [batch] = record["batches"]
+    assert batch["operations"] == [] and batch["answers"] == []
+    assert batch["outcomes"] == {"previewed": 4}
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only.split(",") == [cite("pa", n) for n in range(1, 5)]
+    assert all(state_of(queue, cite("pa", n))["state"] == "ready" for n in range(1, 5))
+    assert not (tmp_path / "results" / "run-20261211T120002Z" / "claims.jsonl").exists()
+    assert any("nothing claimed" in line for line in lines)
+
+
+def test_a_dry_run_reports_nothing_for_a_screened_unit(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    monkeypatch.setattr(
+        kit, "units_on_main", lambda rulespec, citations: {cite("pa", 1)}
+    )
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120003Z",
         out=lambda _: None,
     ).run(dry_run=True)
-    assert "--dry-run" in runner.calls[0].argv
-    assert {op["op"] for op in record["batches"][0]["operations"]} == {"release"}
-    assert all(state_of(queue, cite("pa", n))["state"] == "ready" for n in range(1, 5))
+    assert store.snapshot().revision == before
+    assert state_of(queue, cite("pa", 1))["state"] == "ready"
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert cite("pa", 1) not in only.split(",")
+    assert record["batches"][0]["outcomes"] == {"previewed": 3}
+
+
+def test_a_dry_run_with_every_unit_screened_says_so_and_writes_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    monkeypatch.setattr(
+        kit, "units_on_main", lambda rulespec, citations: set(citations)
+    )
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120004Z",
+        out=lines.append,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before
+    assert runner.calls == []
+    [batch] = record["batches"]
+    assert batch["outcomes"] == {"screened": 4}
+    assert "screened out" in batch["stop"][0]
+    assert all(x["preview"] for x in batch["claimed"])
+    assert not any("nothing left to claim" in line for line in lines)
+
+
+def test_a_dry_run_that_cannot_list_pull_requests_writes_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+
+    def broken() -> dict:
+        raise RuntimeError("gh is down")
+
+    monkeypatch.setattr(kit, "rulespec_open_prs", broken)
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261211T120005Z",
+        out=lambda _: None,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before
+    assert runner.calls == []
+    assert "cannot be listed" in record["batches"][0]["stop"][0]
+
+
+def test_a_preview_claim_skips_what_a_claim_skips(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    # A unit held by a live lease, and an attempted unit under one_attempt.
+    held = claim(queue, HELPER, 1, package="income_tax-us-pa")
+    [refused] = claim(queue, HELPER, 1, package="income_tax-us-pa")
+    queue.report(
+        **HELPER,
+        citation=refused["citation"],
+        lease_id=refused["lease_id"],
+        state="refused",
+        category="ci:check/x",
+    )
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    preview = queue.preview_claim(
+        **HELPER, encoder_version=VERSION, count=3, packages=["income_tax-us-pa"]
+    )
+    assert store.snapshot().revision == before
+    real = claim(queue, HELPER, 3, package="income_tax-us-pa")
+    assert [x["citation"] for x in preview] == [x["citation"] for x in real]
+    assert held[0]["citation"] not in [x["citation"] for x in preview]
+    assert refused["citation"] not in [x["citation"] for x in preview]
+
+
+def test_a_preview_claim_matches_a_claim_and_commits_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    preview = queue.preview_claim(
+        **HELPER,
+        encoder_version=VERSION,
+        count=8,
+        packages=["income_tax-us-pa", "income_tax-us-ny"],
+    )
+    assert store.snapshot().revision == before
+    assert all(x["preview"] for x in preview)
+    claimed = []
+    for package, want in (("income_tax-us-pa", 8), ("income_tax-us-ny", 2)):
+        claimed += queue.claim(
+            **HELPER, encoder_version=VERSION, count=want, package=package
+        )
+    assert [x["citation"] for x in preview] == [x["citation"] for x in claimed]
 
 
 def test_a_lost_lease_is_not_reported(
@@ -1473,3 +1693,123 @@ def test_record_refuses_a_branch_with_other_files(tmp_path: Path) -> None:
     with pytest.raises(kit.KitError, match="extra.txt"):
         kit._record(cfg, args)  # noqa: SLF001
     assert not (tmp_path / "rulespec-record-us-ks-statute-79-32-296").exists()
+
+
+def _runner_module():
+    import importlib.util
+
+    path = Path(kit.RUNNER_DIR) / "runner.py"
+    spec = importlib.util.spec_from_file_location("contributor_kit_runner", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _sample_encode_command(runner) -> list[str]:
+    cfg = {
+        "runtime_prefix": "/opt/axiom-verification-0.2.2440",
+        "auth": {"codex_auth_file": "auth", "codex_auth_outbox": "outbox"},
+        "model": "model",
+        "corpus_path": "corpus",
+        "engine_path": "engine",
+        "policy_repo_path": "rulespec",
+        "output_root": "out",
+    }
+    return runner.build_command(cfg, "x", Path("attempt"), "ref", ["findings"])
+
+
+def test_the_runner_names_an_encode_flag_an_older_runtime_lacks() -> None:
+    runner = _runner_module()
+    cmd = _sample_encode_command(runner)
+    flags = sorted({a for a in cmd[cmd.index("encode") + 1 :] if a.startswith("--")})
+    full_help = "usage: axiom-encode encode CITATION\n" + "\n".join(
+        f"  {flag} VALUE  help text" for flag in flags
+    )
+    assert runner.missing_encode_flags(cmd, full_help) == []
+    older = full_help.replace("--emit-final-rejected-candidate", "--emit-other")
+    assert runner.missing_encode_flags(cmd, older) == [
+        "--emit-final-rejected-candidate"
+    ]
+    # A flag that only appears inside a longer flag name is not known.
+    prefix_only = full_help.replace("--no-sync ", "--no-sync-later ")
+    assert runner.missing_encode_flags(cmd, prefix_only) == ["--no-sync"]
+
+
+def _parallel_runner_module():
+    import importlib.util
+
+    path = Path(kit.RUNNER_DIR) / "runner_parallel.py"
+    spec = importlib.util.spec_from_file_location("contributor_kit_parallel", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_parallel_runner_refuses_a_runtime_that_lacks_an_encode_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The kit starts runner_parallel.py, whose help preflight is its own.
+    import types
+
+    parallel = _parallel_runner_module()
+    serial = parallel.R
+    cfg = {
+        "runtime_prefix": "/opt/axiom-verification-0.2.2440",
+        "auth": {"codex_auth_file": "auth", "codex_auth_outbox": "outbox"},
+        "model": "model",
+        "corpus_path": "corpus",
+        "engine_path": "engine",
+        "policy_repo_path": "rulespec",
+        "output_root": "out",
+    }
+    sample = serial.build_command(cfg, "x", tmp_path, "ref", ["findings"])
+    flags = sorted({a for a in sample[sample.index("encode") + 1 :] if a[:2] == "--"})
+    helps = {
+        "full": "\n".join(f"  {flag} VALUE" for flag in flags),
+        "older": "\n".join(f"  {f} VALUE" for f in flags if f != "--no-sync"),
+    }
+    monkeypatch.setattr(serial, "child_env", lambda cfg, tmpdir: {})
+    monkeypatch.setattr(serial, "assert_safe", lambda cmd, env, cfg: None)
+    monkeypatch.setattr(
+        serial.Runner, "make_tmpdir", lambda view, name: str(tmp_path / name)
+    )
+    runner = parallel.ParallelRunner.__new__(parallel.ParallelRunner)
+    runner.fake = False
+    runner.args = types.SimpleNamespace(skip_help_preflight=False)
+    runner.views = [types.SimpleNamespace(cfg=cfg, root=tmp_path)]
+    runner.pins = {"engine_ref": "ref"}
+    runner.root = tmp_path
+    for name, text in helps.items():
+
+        @hides_environment
+        def run(command, _text=text, **kwargs):
+            return types.SimpleNamespace(returncode=0, stdout=_text, stderr="")
+
+        monkeypatch.setattr(parallel.subprocess, "run", run)
+        if name == "full":
+            runner.help_preflight()
+        else:
+            with pytest.raises(serial.StartRefused, match="--no-sync"):
+                runner.help_preflight()
+
+
+def test_the_real_encode_parser_names_every_flag_the_runner_passes(
+    tmp_path: Path,
+) -> None:
+    # A flag hidden from help (argparse.SUPPRESS) would refuse every start.
+    runner = _runner_module()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.argv = ['axiom-encode', 'encode', '--help'];"
+            " from axiom_encode.entrypoint import main; main()",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert (
+        runner.missing_encode_flags(_sample_encode_command(runner), result.stdout) == []
+    )

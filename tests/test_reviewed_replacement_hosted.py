@@ -177,21 +177,28 @@ def test_the_shipped_switches_are_off():
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: run_binding.verify_replacement_run(selector(), fetch=FakeGitHub()),
-        lambda: run_binding.selector_file_payload(selector(), REQUEST),
-        lambda: run_binding.read_selector_file({}),
-        lambda: run_binding.attestation_member({}, REQUEST),
-        lambda: run_binding.revalidate_replacement_run({}, fetch=FakeGitHub()),
+        lambda made: run_binding.verify_replacement_run(made, fetch=FakeGitHub()),
+        lambda made: run_binding.selector_file_payload(made, REQUEST),
+        lambda made: run_binding.read_selector_file({}),
+        lambda made: run_binding.attestation_member({}, REQUEST),
+        lambda made: run_binding.revalidate_replacement_run({}, fetch=FakeGitHub()),
+        lambda made: selector(),
     ],
+    ids=["verify", "selector-file", "read-file", "member", "revalidate", "selector"],
 )
 @pytest.mark.parametrize("which", ["receipt", "admission", "both"])
 def test_every_entry_point_refuses_while_a_switch_is_off(monkeypatch, call, which):
+    # The selector is made while the lane is on, so each function's own
+    # refusal is what the call meets, not the selector's.
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
+    made = selector()
     monkeypatch.setattr(
         receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", which == "admission"
     )
     monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", which == "receipt")
     with pytest.raises(pr_admission.AdmissionError, match="switched off"):
-        call()
+        call(made)
 
 
 def test_a_truthy_switch_that_is_not_exactly_true_is_off(monkeypatch):
@@ -989,6 +996,7 @@ def provision_check_script() -> str:
         "generator",
         "record",
         "binding",
+        "bundle-digest",
     ],
 )
 def test_the_provision_step_refuses_members_of_another_dispatch(
@@ -1028,6 +1036,11 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
     (site / "sitecustomize.py").write_text(LANE_ON)
     payload = json.loads(wrapper(require_review_record=True, replacement=request))
     payload["rulespec_pr"] = rulespec_pr
+    source_input = tmp_path / "source-bundle-input.json"
+    source_input.write_text(json.dumps(payload))
+    source_digest = hashlib.sha256(source_input.read_bytes()).hexdigest()
+    if change == "bundle-digest":
+        source_digest = "0" * 64
     completed = subprocess.run(
         [sys.executable, "-"],
         input=provision_check_script(),
@@ -1040,7 +1053,8 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
                 "PYTHONPATH": os.pathsep.join([str(site), str(ROOT / "src")]),
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "TEST_ATTESTATION": str(path),
-                "ATOMIC_SOURCE_JSON": json.dumps(payload),
+                "ATOMIC_SOURCE_JSON_FILE": str(source_input),
+                "ATOMIC_SOURCE_JSON_SHA256": source_digest,
                 **variables,
             }
         ),
@@ -1049,7 +1063,12 @@ def test_the_provision_step_refuses_members_of_another_dispatch(
         assert completed.returncode == 0, completed.stderr
     else:
         assert completed.returncode != 0
-        assert "differs from this run's dispatch" in completed.stderr, completed.stderr
+        expected = (
+            "differs from its digest"
+            if change == "bundle-digest"
+            else "differs from this run's dispatch"
+        )
+        assert expected in completed.stderr, completed.stderr
 
 
 def promotion_fragment() -> str:

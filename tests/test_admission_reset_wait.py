@@ -77,7 +77,7 @@ def _workflow_text():
     return (root / ".github/workflows/targeted-signed-reencode.yml").read_text()
 
 
-def test_one_signing_job_sleeps_at_most_140_of_its_240_minutes():
+def test_one_signing_job_sleeps_at_most_140_of_its_360_minutes():
     """Only the preflight waits for the reset; every reading process may
     also sleep its short-retry budget."""
     assert admission.SIGNING_JOB_READING_PROCESSES == 5
@@ -95,7 +95,7 @@ def test_one_signing_job_sleeps_at_most_140_of_its_240_minutes():
     workflow = _workflow_text()
     encode = workflow.split("\n  encode:\n", 1)[1]
     (limit_minutes,) = re.findall(r"(?m)^    timeout-minutes: (\d+)$", encode)
-    assert int(limit_minutes) == 240 and worst <= 240 * 60 - 6000
+    assert int(limit_minutes) == 360 and worst <= 360 * 60 - 6000
     # No step of the job has a limit of its own that a wait could cross.
     assert not re.search(r"(?m)^ {6,}timeout-minutes:", encode)
     # After the preflight no process sleeps longer than its short retries.

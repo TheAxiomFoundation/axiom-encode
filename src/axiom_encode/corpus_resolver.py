@@ -25,6 +25,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import AbstractSet, Any, Literal, TypeVar
 
+from axiom_encode import validation_waiver_read_trace as _waiver_read_trace
 from axiom_encode.bare_structure import bare_outline, slice_bare_path
 from axiom_encode.cfr_block_outline import (
     CfrBlockSliceRefusal,
@@ -4963,20 +4964,23 @@ def read_bounded_regular_file(
     descriptors: list[int] = []
     file_descriptor: int | None = None
     try:
-        parent_descriptor = os.open(raw_root, base_flags | directory)
-        descriptors.append(parent_descriptor)
-        for part in relative.parts[:-1]:
-            parent_descriptor = os.open(
-                part,
-                base_flags | directory,
+        # Each open below names one component only. A waiver audit's read
+        # trace records the whole path instead, and not the components.
+        with _waiver_read_trace.descriptor_read(raw_candidate):
+            parent_descriptor = os.open(raw_root, base_flags | directory)
+            descriptors.append(parent_descriptor)
+            for part in relative.parts[:-1]:
+                parent_descriptor = os.open(
+                    part,
+                    base_flags | directory,
+                    dir_fd=parent_descriptor,
+                )
+                descriptors.append(parent_descriptor)
+            file_descriptor = os.open(
+                relative.parts[-1],
+                base_flags | nonblocking,
                 dir_fd=parent_descriptor,
             )
-            descriptors.append(parent_descriptor)
-        file_descriptor = os.open(
-            relative.parts[-1],
-            base_flags | nonblocking,
-            dir_fd=parent_descriptor,
-        )
         file_stat = os.fstat(file_descriptor)
         if not stat.S_ISREG(file_stat.st_mode):
             raise UnsafeCorpusPathError(f"{label} is not a regular file: {candidate}")
