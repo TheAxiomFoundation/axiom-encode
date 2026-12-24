@@ -1136,6 +1136,22 @@ admits and is never the central validator. The parser checks only the form
 of `review_binding` (an object with the binding schema). The writer verifies
 it (see "Writer" below and `docs/reviewed-replacement-review-record.md`).
 
+**Generator evidence.** `generator.identity` and `generator.evidence_sha256`
+are a dispatcher claim. No step of the lane can check them against an encoder
+run: a replacement candidate is a pull request, and nothing on the hosted
+runner names the run, trace or prompt that made its bytes. The new-module lane
+has no such field to bind either (its manifest names the fixed reviewed
+candidate runner, not a generator). The lane checks the form, binds the claim
+into the review binding (`generator_sha256`) and signs it into the receipt, so
+a later change of the claim is visible; it does not make the claim true. The
+parser (`reviewed_replacement_run.generator_problems`), the local review step,
+the trusted attestation reader
+(`runtime_attestation.reviewed_replacement_admission_problems`) and the
+receipt refuse a digest that stands for no evidence: 64 zeros and the
+SHA-256 of empty input. Binding the digest to verifiable evidence (for example
+the digest of a published encoder trace, read back by the preflight) is an open
+owner decision.
+
 **Preflight.** `prepare_reviewed_pr_promotion.py prepare` binds the candidate
 to the live signing run (`reviewed_replacement_run.verify_replacement_run`):
 the run, its enrolled dispatcher (or an exact-head owner approval, as the
@@ -1175,8 +1191,9 @@ requires the composer.
 **Writer.** The encode step adds `--replace` to `promote-reviewed-candidate`
 only when the wrapper's parser and the preflight output agree, with
 `--require-review-record`, and only with the composer. The writer re-runs the
-candidate admission live, runs the replacement check and whole-tree
-validation, and signs the receipt.
+candidate admission (live for the pull request and the two refs, see "Read
+budget"), runs the replacement check and whole-tree validation, re-runs the
+candidate admission again, and signs the receipt.
 
 The writer in `cli.py` (#2700 and its follow-up) needs exactly one of
 `--require-review` and `--require-review-record`; the hosted lane passes only
@@ -1246,18 +1263,26 @@ reviews give the same decision, and the head has the same one trusted review
 status. An attestation with both a
 new-module and a replacement admission is refused.
 
-**Read budget.** After the preflight, one replacement job takes about 64
-anonymous reads (`reads_after_preflight`), more than the 60 an hour of one
-runner address. The count assumes one page each of changed files, of
-reviews and of the status list (one status read each in the provisioner, the
-writer's run recheck and the publication recheck). Every preflight therefore waits for the reset and reads again, and
-the job still starts with fewer reads than it needs. The last reads are the
-publication recheck and the review record read; the publication recheck runs
-after the signature, so a used-up budget there leaves a signature that is not
-published. Open before activation. Proposed fixes, not built: read with the
-job's own token (authenticated budget), or drop one of the writer's two
-candidate re-verifications (16 reads) now that the run recheck runs before
-the signature.
+**Read budget.** After the preflight, one replacement job takes 39 reads
+(`reads_after_preflight`): the root provisioner's admission (4 + 15, and one
+of the status list), the writer's two candidate re-verifications (2 x 4), its
+run revalidation (4 + 1), the publication recheck (4 + 1) and the review
+record read (1). The review record read sends the job's token, so 38 use the
+anonymous budget of the runner address (60 an hour). The count assumes one
+page each of changed files, of reviews and of the status list, and no pin
+cascade.
+
+The writer's re-verifications read from GitHub only what can change while
+the run is open: the pull request (first and last), the main ref and the
+candidate branch ref
+(`reviewed_replacement_admission.reverify_replacement_candidate`). As in the
+new-module lane, the byte-bound immutable content is not downloaded again:
+the comparison of the two commits, the pull request's file list at that
+exact head and base, the two trees and the blobs come from the writer's own
+checkout of the exact head (`local_immutable_reader`), for the attested base
+and head only; any other object refuses. The verifier runs whole on them,
+with every check, and the record it rebuilds must equal the attested record.
+The root provisioner still reads every object from GitHub.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and

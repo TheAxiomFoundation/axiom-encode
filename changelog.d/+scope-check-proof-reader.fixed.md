@@ -1,0 +1,1 @@
+Read a proof text in `quote`, or in an atom under `rules[].proof`, in the source scope check, as proof validation does. The check ignored these texts, so a rule could pass without being compared with them.
