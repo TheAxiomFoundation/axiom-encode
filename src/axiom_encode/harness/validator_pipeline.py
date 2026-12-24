@@ -250,6 +250,8 @@ from .proof_validator import (
     find_plural_corpus_citation_path_issues,
     find_rulespec_proof_issues,
     interpretation_source_citation_paths,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
     validate_rulespec_proofs,
 )
 from .publisher_history_notes import corpus_publisher_history_notes
@@ -26100,6 +26102,64 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
     for rule in rules:
         if not isinstance(rule, dict):
             continue
+        found = _source_scope_mismatch_issues(
+            [rule], source_text, unit_relation_aggregate_helper_names
+        )
+        if not found and (respelled := _rule_with_usual_proof_spelling(rule)) != rule:
+            # Only a second look: another spelling never releases a rule.
+            found = _source_scope_mismatch_issues(
+                [respelled], source_text, unit_relation_aggregate_helper_names
+            )
+        issues.extend(found)
+    return issues
+
+
+#: "An employee on family leave is eligible" is about the employee. The name of
+#: the leave is left out only of the texts that only the second look reads.
+#: Limit: "leave" as a verb looks the same, so "Should the family leave the
+#: state, it remains eligible" gives no finding there, as before the second look.
+_FAMILY_LEAVE_NAME_PATTERN = re.compile(
+    r"\bfamily(?=(?:[\s-]+(?:and|medical|care)){0,2}[\s-]+leave\b)", re.IGNORECASE
+)
+
+
+def _rule_with_usual_proof_spelling(rule: dict[str, Any]) -> dict[str, Any]:
+    """The rule with each proof text that proof validation reads as an excerpt.
+
+    Proof validation also accepts a text in ``source.quote`` and atoms under
+    ``rules[].proof``. The scope check reads ``source.excerpt`` under
+    ``metadata.proof``.
+    """
+    metadata = rule.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    under_metadata = isinstance(metadata.get("proof"), dict)
+    atoms: list[dict[str, Any]] = []
+    for atom in rule_proof_atoms(rule):
+        source = atom.get("source")
+        texts = [
+            text
+            if field == "excerpt" and under_metadata
+            else _FAMILY_LEAVE_NAME_PATTERN.sub(" ", text)
+            for field, text in proof_source_evidence_texts(source)
+        ]
+        if not isinstance(source, dict) or not texts:
+            atoms.append(atom)
+            continue
+        rest = {key: value for key, value in source.items() if key != "quote"}
+        atoms.extend({**atom, "source": {**rest, "excerpt": text}} for text in texts)
+    if not atoms:
+        return rule
+    proof = metadata["proof"] if under_metadata else {}
+    return {**rule, "metadata": {**metadata, "proof": {**proof, "atoms": atoms}}}
+
+
+def _source_scope_mismatch_issues(
+    rules: list[dict[str, Any]],
+    source_text: str,
+    unit_relation_aggregate_helper_names: set[str],
+) -> list[str]:
+    issues: list[str] = []
+    for rule in rules:
         kind = str(rule.get("kind") or "").strip().lower()
         if kind != "derived":
             continue
