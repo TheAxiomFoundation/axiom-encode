@@ -2712,6 +2712,7 @@ def test_an_act_or_public_law_year_bars_the_snapshot(text):
         "A course (as defined in section 3 of the Carl D. Perkins Career and "
         "Technical Education Act of 2006) counts.",
         "A worker described in section 246(a)(3)(B) of the Trade Act of 1974 counts.",
+        "Payments under the Agricultural Act of 2014 are excluded.",
         # Something accords with a section of the Act.
         "The agency must act in accordance with section 6(i) of the Food and "
         "Nutrition Act of 2008.",
@@ -2739,6 +2740,9 @@ _NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded.
         _NAMES_AN_ACT + "\n\nThis paragraph takes effect with that Act.",
         "Effective Date\n\n" + _NAMES_AN_ACT,
         "Upon enactment, payments under the Agricultural Act of 2014 are excluded.",
+        "These rules first apply to payments under the Agricultural Act of 2014.",
+        "The section was reenacted in accordance with section 5 of the Agricultural "
+        "Act of 2014.",
         "Since payments under the Agricultural Act of 2014 the limit is $50.",
         "This applies for the first time to payments under the Agricultural Act of "
         "2014.",
@@ -2751,6 +2755,8 @@ _NAMES_AN_ACT = "Benefits under the Food and Nutrition Act of 2008 are excluded.
         _NAMES_AN_ACT + " The Agricultural Act of 2014 sets the limit.",
         # The name does not run over a sentence end or a line without one.
         "The person receives benefits under SNAP. The Agricultural Act of 2014 sets "
+        "the limit.",
+        "The person receives benefits under SNAP. Agricultural Act of 2014 rules set "
         "the limit.",
         "Assistance under TANF\nThe Personal Responsibility and Work Opportunity "
         "Reconciliation Act of 1996 created this program.",
@@ -2784,17 +2790,17 @@ def test_an_act_name_beside_anything_that_can_date_still_bars(text):
     "word",
     """
     effect|effects|effective|effectively|eff|enact|enacted|enactment|re-enacted|passage
-    passed|passes|passing|became|become|becomes|becoming|adopt|adopted|adopts|adoption
-    signed|signature|since|after|afterward|afterwards|thereafter|hereafter|before|prior
+    enacting|enacts|reenacted|passed|passes|passing|became|become|becomes|becoming|adopt|adopted|adopts|adoption|adopting
+    signed|signing|signature|since|after|afterward|afterwards|thereafter|hereafter|before|prior
     previous|previously|earlier|later|until|till|through|thru|upon|as of|time of|wake of
-    first time|first applies|first applied|begin|begins|beginning|began|begun|commence
+    first time|first apply|first applies|first applied|first applicable|begin|begins|beginning|began|begun|commence
     commences|commenced|commencing|commencement|start|starts|started|starting|end|ends
-    ended|ending|cease|ceases|ceased|no longer|expire|expires|expired|expiration|sunset
-    sunsets|terminate|terminates|terminated|termination|date|dates|dated|in force
+    ended|ending|cease|ceases|ceased|no longer|expire|expires|expired|expiration|expiring|sunset
+    sunsets|sunsetting|terminate|terminates|terminated|termination|date|dates|dated|in force
     operative|retroactive|retroactively|amend|amends|amended|amending|amendment
-    amendments|repeal|repealed|repeals|revise|revised|revises|revision|replace|replaced
-    replaces|change|changed|changes|raise|raised|raises|raising|increase|increased
-    increases|added|new|now|fiscal year|fiscal years|calendar year|calendar years
+    amendments|repeal|repealed|repeals|revise|revised|revises|revision|revisions|replace|replaced
+    replaces|replacing|replacement|change|changed|changes|changing|raise|raised|raises|raising|increase|increased
+    increases|increasing|decrease|decreased|added|new|now|fiscal year|fiscal years|calendar year|calendar years
     tax year|tax years|taxable year|taxable years|plan year|plan years|program year
     program years
     """.strip()
