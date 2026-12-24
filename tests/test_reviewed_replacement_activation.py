@@ -39,6 +39,7 @@ from axiom_encode import replacement_check
 from axiom_encode import reviewed_replacement_admission as admission
 from axiom_encode import reviewed_replacement_pin_cascade as pc
 from axiom_encode import reviewed_replacement_receipt as receipt
+from axiom_encode import reviewed_replacement_run as run_binding
 from axiom_encode import reviewed_replacement_split as split
 from axiom_encode import reviewed_replacement_split_content as split_content
 from axiom_encode import reviewed_replacement_split_value as split_value
@@ -546,6 +547,8 @@ GATED_MODULES = (
     split,
     split_content,
     split_value,
+    # The hosted run binding (slice 5): its public entry points refuse first.
+    run_binding,
 )
 # The gates: each refuses unless its switches are exactly on.
 _GATES = frozenset({"_require_enabled", "_require_readers", "_lane"})
@@ -581,7 +584,7 @@ def _gate_first_functions() -> list[tuple[str, object]]:
 GATE_FIRST = _gate_first_functions()
 # The number of gate-first public functions today. A function that drops its
 # gate changes the count; a new gated function adds one (update it then).
-GATE_FIRST_COUNT = 61
+GATE_FIRST_COUNT = 66
 
 
 def test_a_public_function_that_calls_a_gate_calls_it_first():
@@ -620,6 +623,11 @@ def test_the_writers_and_readers_are_gated_first():
         "reviewed_replacement_universe.validate_replacement",
         "reviewed_replacement_split.split_scope",
         "reviewed_replacement_split_content.verify_split_candidate",
+        "reviewed_replacement_run.verify_replacement_run",
+        "reviewed_replacement_run.attestation_member",
+        "reviewed_replacement_run.read_selector_file",
+        "reviewed_replacement_run.selector_file_payload",
+        "reviewed_replacement_run.revalidate_replacement_run",
     ):
         assert entry in labels, entry
     assert len(labels) == GATE_FIRST_COUNT

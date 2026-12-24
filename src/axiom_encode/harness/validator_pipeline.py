@@ -118,6 +118,7 @@ from axiom_encode.corpus_resolver import (
     require_canonical_corpus_citation_path,
     resolve_local_corpus_source,
 )
+from axiom_encode.dated_rule_join import DatedRuleJoinError
 from axiom_encode.editorial_source_ancestry import (
     BIBLIOGRAPHIC_NOTICE,
     confirms_bibliographic_editorial_scope,
@@ -178,6 +179,11 @@ from axiom_encode.harness.strict_compiled_inputs import (
 from axiom_encode.numeric_equality import (
     proper_fraction_value,
     rulespec_numeric_values_equal,
+)
+from axiom_encode.program_year_join import (
+    check_composed_program,
+    composed_program_roots,
+    stage_joined_checkout,
 )
 from axiom_encode.repo_routing import (
     _path_identity_fingerprint,
@@ -40504,7 +40510,11 @@ class ValidatorPipeline:
         result = run_rulespec_compile(
             binary=binary,
             program=compile_file,
-            rulespec_roots=self._rulespec_compile_roots(),
+            rulespec_roots=(
+                self._composed_compile_roots(compile_file)
+                if is_composition
+                else self._rulespec_compile_roots()
+            ),
             output=output_path,
             cwd=self.axiom_rules_path if self.axiom_rules_path.exists() else None,
             env=self._rulespec_engine_env(),
@@ -40567,8 +40577,25 @@ class ValidatorPipeline:
             return subprocess.CompletedProcess([], 1, "", message), None
 
         composed_file = output_directory / "composed-program.yaml"
-        command = [str(compose_binary), str(program_specs[0]), "-o", str(composed_file)]
-        for root in self._rulespec_compile_roots():
+        checkout_root = _rulespec_checkout_root_for_active_path(self.policy_repo_path)
+        program_spec = program_specs[0]
+        try:
+            joined = stage_joined_checkout(
+                checkout_root,
+                program_spec,
+                output_directory,
+                dependency_roots=self.rulespec_dependency_roots,
+            )
+        except DatedRuleJoinError as exc:
+            message = f"the program's fiscal years cannot be joined: {exc}"
+            return subprocess.CompletedProcess([], 1, "", message), None
+        except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
+            return subprocess.CompletedProcess([], 1, "", str(exc)), None
+        if joined is not None:
+            program_spec = joined.spec
+        command = [str(compose_binary), str(program_spec), "-o", str(composed_file)]
+        for root in self._composed_compile_roots(composed_file):
             command.extend(("--rulespec-root", str(root)))
         try:
             result = subprocess.run(
@@ -40599,7 +40626,22 @@ class ValidatorPipeline:
             message = "axiom-compose succeeded without a regular output file"
             self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
+        if joined is not None:
+            try:
+                check_composed_program(joined, composed_file)
+            except DatedRuleJoinError as exc:
+                message = f"the program's fiscal years cannot be joined: {exc}"
+                return subprocess.CompletedProcess(command, 1, "", message), None
         return result, composed_file
+
+    def _composed_compile_roots(self, composed_file: Path) -> tuple[Path, ...]:
+        """The roots to compile a composed program with (``program_year_join``)."""
+
+        return composed_program_roots(
+            composed_file,
+            _rulespec_checkout_root_for_active_path(self.policy_repo_path),
+            self._rulespec_compile_roots(),
+        )
 
     def _owning_program_specs(self, rules_file: Path) -> tuple[Path, ...]:
         """Return ProgramSpecs whose transitive import scope contains ``rules_file``."""

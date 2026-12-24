@@ -1,3 +1,11 @@
+## 0.2.2520
+
+- Don't ask a formula for numbers that only name or cite something (#2897)
+
+## 0.2.2519
+
+- Accept GitHub's stateless token format in the admission reads (#2901)
+
 ## 0.2.2518
 
 - Ask for no pair of cases on the lines that only name a tax form (#2885)
