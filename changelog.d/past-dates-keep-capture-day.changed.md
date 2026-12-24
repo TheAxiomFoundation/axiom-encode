@@ -1,0 +1,1 @@
+The capture day stays a start basis of a statute or regulation whose text prints only full past dates that start and end nothing ("lawfully residing in the United States on August 22, 1996"). A later date, a start, an end, a deadline, a bare year and a numeric date still bar it.

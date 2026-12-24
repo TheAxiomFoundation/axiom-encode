@@ -115,10 +115,14 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.harness.past_dates import (
+    only_past_dates_that_start_and_end_nothing,
+)
 from axiom_encode.harness.printed_date_role import (
     START_WORDS_TEXT,
     needs_start_words,
     starts_a_rule,
+    starts_the_next_day,
 )
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
@@ -639,7 +643,9 @@ class StartDateEvidence:
         start, :func:`heading_effective_date`, and does not look dated,
         :func:`heading_looks_dated`), the row metadata was read and states
         none, the ``expression_date`` equals ``source_as_of``, and both dates
-        are readable. Every unproven case is a barrier.
+        are readable. Every unproven case is a barrier. One exception to the
+        first: in a statute or regulation, full dates before the capture that
+        start and end nothing leave it a basis (:mod:`.past_dates`).
         """
 
         barriers: list[str] = []
@@ -649,7 +655,7 @@ class StartDateEvidence:
                 + "; ".join(self.problems or ("source_as_of is missing",))
                 + ")"
             )
-        if text_prints_any_date(source_text):
+        if text_prints_any_date(source_text) and not self._only_past_dates(source_text):
             barriers.append("the unit text prints a date")
         if any(
             heading is not None
@@ -685,6 +691,21 @@ class StartDateEvidence:
             )
         return tuple(barriers)
 
+    def _only_past_dates(self, source_text: str) -> bool:
+        if self.source_as_of is None or not needs_start_words(self.unit_citation_paths):
+            return False
+        return only_past_dates_that_start_and_end_nothing(
+            source_text,
+            self.source_as_of,
+            starts=lambda day: (
+                _printed_start(self, day, source_text, ())
+                or starts_the_next_day(
+                    source_text, printed_date_spans(source_text, day)
+                )
+            ),
+            prints_any_date=text_prints_any_date,
+        )
+
     def snapshot_permitted(self, source_text: str) -> bool:
         return not self.snapshot_barriers(source_text)
 
@@ -701,6 +722,9 @@ class StartDateEvidence:
 
         stated = self.stated_metadata
         if stated is None or stated.unchanged_since is None:
+            return None
+        if text_prints_any_date(source_text):
+            # Also a past date: it can lie after the day of the proof.
             return None
         without = replace(
             stated,
@@ -2079,7 +2103,8 @@ _BASIS_REQUIRES = (
     "effective-date field states a date, readable or not, or an "
     "effective-date note prints one), or is `source_as_of` or the evidence "
     "floor while the unit text, the heading recorded on its row and the "
-    "metadata state no date (`snapshot`)"
+    "metadata state no date (`snapshot`; in a statute or regulation the unit "
+    "text may print full dates before the capture that start and end nothing)"
 )
 _BASIS_FIX = (
     f"Change `{_START_FIELD}` (and the companion test periods that depend on "
@@ -3216,8 +3241,10 @@ def candidate_start_date_evidence(
         if None not in proofs:
             # A composed text has no proved date: a row that was removed between
             # its rows shows in none of them.
-            if not components and _text_above_is_dateless(
-                corpus_citation_path, release
+            if (
+                not components
+                and not text_prints_any_date(resolved.body)
+                and _text_above_is_dateless(corpus_citation_path, release)
             ):
                 stated = replace(stated, unchanged_since=proofs[0])
             else:
@@ -3436,7 +3463,8 @@ def available_start_bases_text(evidence: StartDateEvidence, source_text: str) ->
         parts.append(
             f"`snapshot`: the evidence floor `{evidence.evidence_floor}` or the "
             f"corpus `source_as_of` `{evidence.source_as_of}`, because the unit "
-            "text, the heading and the metadata state no date (a calendar "
+            "text, the heading and the metadata state no date that starts, ends "
+            "or changes this text (a calendar "
             "convention, not a claimed legal commencement date)"
         )
     else:
