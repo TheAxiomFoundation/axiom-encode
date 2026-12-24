@@ -26,7 +26,14 @@ from typing import Mapping, Sequence
 
 from .reach import PROGRAM_FILE, Reach, walk
 from .rulespec import ModuleFacts
-from .units import NOT_LANDED, PASS_OUTCOMES, STATES, UnitState, real_attempts
+from .units import (
+    NO_RULE_OUTCOMES,
+    NOT_LANDED,
+    PASS_OUTCOMES,
+    STATES,
+    UnitState,
+    real_attempts,
+)
 
 SCHEMA = "axiom-encode/program-checklist/v1"
 HAND_WRITTEN_SOURCES = ("composition", "program-file")
@@ -354,6 +361,7 @@ def validation(
         reviews = {
             "attempts": len(flat),
             "passed": len(passed),
+            "no_rule": sum(1 for a in flat if a.get("outcome") in NO_RULE_OUTCOMES),
             "reviewer_yes": sum(1 for a in passed if a.get("review") == "yes"),
             "reviewer_no": sum(1 for a in passed if a.get("review") == "no"),
             "reviewer_absent": sum(

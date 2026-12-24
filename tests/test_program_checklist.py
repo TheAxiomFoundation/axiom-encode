@@ -115,9 +115,11 @@ def test_arizona_scorecard_matches_the_hand_count():
     assert have["by_state"] == {
         "never-tried": 17,
         "tried-not-passed": 10,
+        # three units whose latest attempt is a deferred module: never a pass
+        "decided-no-rule": 3,
         "passed-no-review": 0,
         "passed-reviewer-no": 4,
-        "passed-reviewer-yes": 5,
+        "passed-reviewer-yes": 2,
         "landed-not-in-program": 4,
         "landed-in-program-not-read": 52,
         "read-via-hand-written": 1,
@@ -531,6 +533,33 @@ def test_attempt_states_for_units_that_did_not_land():
     ) == ("passed-reviewer-yes")
 
 
+@pytest.mark.parametrize("outcome", ["deferred_module", "non_computational"])
+def test_a_module_with_no_rules_is_never_a_pass(outcome):
+    from axiom_encode.program_checklist.scorecard import validation
+    from axiom_encode.program_checklist.units import latest_attempt_state
+
+    no_rule = {"outcome": outcome, "review": "yes", "ended_utc": "2026-12-02"}
+    clean = {"outcome": "clean_candidate", "review": "yes", "ended_utc": "2026-12-01"}
+    assert latest_attempt_state([no_rule]) == "decided-no-rule"
+    assert latest_attempt_state([clean, no_rule]) == "decided-no-rule"
+    assert latest_attempt_state([no_rule, {**clean, "ended_utc": "2026-12-03"}]) == (
+        "passed-reviewer-yes"
+    )
+    artifact = _artifact([("benefit", None, [])])
+    reach = walk(artifact, ["benefit"])
+    reviews = validation(reach, {}, set(), {}, {"u": [clean, no_rule]})[
+        "reviewer_results"
+    ]
+    assert reviews == {
+        "attempts": 2,
+        "passed": 1,
+        "no_rule": 1,
+        "reviewer_yes": 1,
+        "reviewer_no": 0,
+        "reviewer_absent": 0,
+    }
+
+
 def test_note_records_are_not_attempts():
     from axiom_encode.program_checklist.scorecard import validation
     from axiom_encode.program_checklist.units import latest_attempt_state
@@ -552,6 +581,7 @@ def test_note_records_are_not_attempts():
     assert reviews == {
         "attempts": 1,
         "passed": 1,
+        "no_rule": 0,
         "reviewer_yes": 0,
         "reviewer_no": 1,
         "reviewer_absent": 0,

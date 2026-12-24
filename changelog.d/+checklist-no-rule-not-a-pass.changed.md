@@ -1,0 +1,1 @@
+The program checklist no longer counts an attempt that ended in a module with no rules (`deferred_module` or `non_computational`) as a pass. Such a unit now has its own state, `decided-no-rule`, and the reviewer results count these attempts as `no_rule`. In the Arizona SNAP checklist three units move from `passed-reviewer-yes` to `decided-no-rule`.

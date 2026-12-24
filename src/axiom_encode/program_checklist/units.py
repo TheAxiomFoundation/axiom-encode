@@ -9,12 +9,14 @@ A unit that no module on the ref cites (with rules or deferred outputs; an
 empty module does not count) is not landed. Its state comes from its latest
 encode attempt, when attempt records are given:
 
-``never-tried`` / ``tried-not-passed`` / ``passed-no-review`` /
-``passed-reviewer-no`` / ``passed-reviewer-yes``
+``never-tried`` / ``tried-not-passed`` / ``decided-no-rule`` /
+``passed-no-review`` / ``passed-reviewer-no`` / ``passed-reviewer-yes``
     no attempt; the latest attempt did not pass (refused, timeout, unknown);
-    it passed with no reviewer result; it passed and the reviewer said no;
-    it passed and the reviewer said yes. Note records of the runner (already
-    cited on main, review retry not run) are not attempts.
+    the latest attempt ended in a module with no rules (a deferred module or a
+    proven non-computational unit), which is never a pass and never counts as
+    progress; it passed with no reviewer result; it passed and the reviewer
+    said no; it passed and the reviewer said yes. Note records of the runner
+    (already cited on main, review retry not run) are not attempts.
 ``not-landed``
     used instead of those four when no attempt records are given.
 
@@ -52,6 +54,7 @@ from .rulespec import RepoAtRef
 NOT_LANDED = (
     "never-tried",
     "tried-not-passed",
+    "decided-no-rule",
     "passed-no-review",
     "passed-reviewer-no",
     "passed-reviewer-yes",
@@ -64,7 +67,12 @@ STATES = (
     "read-via-hand-written",
     "read-by-output",
 )
-PASS_OUTCOMES = frozenset({"clean_candidate", "deferred_module"})
+PASS_OUTCOMES = frozenset({"clean_candidate"})
+# Attempts that end in a module with no rules: a deferred module (the old
+# ``status: deferred`` form or a deferral-only module) or a gate-clean module
+# that proves the unit encodes nothing. Never a pass: such a module cannot
+# land, and a module with zero rules never counts as progress.
+NO_RULE_OUTCOMES = frozenset({"deferred_module", "non_computational"})
 
 
 @dataclass(frozen=True)
@@ -207,6 +215,8 @@ def latest_attempt_state(attempts: Sequence[Mapping]) -> str:
         (str(a.get("ended_utc") or a.get("started_utc") or ""), i, a)
         for i, a in enumerate(rows)
     )
+    if last.get("outcome") in NO_RULE_OUTCOMES:
+        return "decided-no-rule"
     if last.get("outcome") not in PASS_OUTCOMES:
         return "tried-not-passed"
     review = last.get("review")
