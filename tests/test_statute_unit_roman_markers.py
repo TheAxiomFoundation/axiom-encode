@@ -318,6 +318,13 @@ def test_a_quote_that_runs_into_another_record_has_no_item(unit, text):
     assert located(evidence_text="(ii) b two. Unrelated text.") is None
 
 
+@pytest.mark.parametrize("cited", ["(I)", "(ii) and (I)", "(ii), (I)", "(I)-(II)"])
+def test_a_capital_citation_is_not_the_clause(cited):
+    text = _body(("i", "ii", "iii"))
+    source = f"20 U.S.C. 9999(z)(1)(E){cited}"
+    assert _scope_refused(UNIT_E, text, source, f"(i) {CONDITIONS[0]}")
+
+
 def test_the_proof_check_bounds_a_quote_to_the_cited_item():
     text = _list("I", "aa", "bb", "II")
     lead = "(I) condition I holds;"
@@ -453,6 +460,10 @@ def test_any_other_address_keeps_the_flat_reading(unit):
             + "\n\nThe fee is waived if the person—\n\n(I) one; or\n\n(II) two.",
             UNIT_E,
         ),
+        # A cross-reference that wrapped onto a new line.
+        ("If—\n(i) one;\n(ii) two under clause\n(iii) of subparagraph (D).", UNIT_E),
+        ("If—\n(i) one;\n(ii) two.\n(iii) and (iv) of paragraph (2) apply.", UNIT_E),
+        ("If—\n(i) one;\n(ii) not excluded by clause\n(iii) alone.", UNIT_E),
         # Another indent.
         ("If—\n(i) one;\n  (ii) two;\n(iii) three.", UNIT_E),
         ("If—\n  (i) one:\n(I) a;\n(II) b;\n  (ii) two.", UNIT_E),

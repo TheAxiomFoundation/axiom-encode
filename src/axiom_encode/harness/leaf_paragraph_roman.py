@@ -82,6 +82,17 @@ _US_CODE_UNIT = re.compile(
 _US_CODE_LINE_LABEL = re.compile(
     r"(?m)^(?P<indent>[^\S\r\n]*)(?P<open>\[?)\((?P<label>[A-Za-z0-9]+)\)(?P<plain>(?=\s|\Z))?"
 )
+# The place of the clause in a chain such as ``(z)(1)(E)(i)``.
+_US_CODE_CLAUSE_DEPTH = 3
+# A cross-reference that wrapped onto a new line, as in "clause" / "(iii) of
+# subparagraph (D)": the words after the label, or those before it.
+_REFERENCE_AFTER_LABEL = re.compile(
+    r"\s+(?:of\s+(?:(?:this|such|the)\s+)?(?:sub)?(?:section|paragraph|clause|title)\b"
+    r"|(?:and|or|to|through)\s+\()"
+)
+_REFERENCE_BEFORE_LABEL = re.compile(
+    r"\b(?:(?:sub)?(?:section|paragraph|clause)s?|under)\s*\Z", flags=re.IGNORECASE
+)
 _ROMAN_NUMERALS = (
     (1000, "m"),
     (900, "cm"),
@@ -275,7 +286,8 @@ def rule_source_us_code_chains(
     Empty unless the whole of ``rule_source`` is one U.S.C. citation of that
     section, such as ``20 U.S.C. 9999(z)(1)(E)(ii)``. A list or range may
     follow a citation of an item of the unit's own list, as in ``(E)(i), (ii)``
-    or ``(E)(i)-(iii)``. Chains are lowercase: the depth gives the level.
+    or ``(E)(i)-(iii)``. Chains are lowercase, as the repair hint writes them. A
+    capital where a clause belongs, or a list that mixes cases, names no level.
     """
 
     unit = _US_CODE_UNIT.fullmatch(corpus_citation_path or "")
@@ -290,11 +302,20 @@ def rule_source_us_code_chains(
     )
     if citation is None:
         return ()
-    levels = citation.group("levels").lower()
+    levels = citation.group("levels")
+    printed = re.findall(r"\(([A-Za-z0-9]+)\)", levels)
+    clause_at = _US_CODE_CLAUSE_DEPTH
+    if printed[clause_at : clause_at + 1] != [
+        label.lower() for label in printed[clause_at : clause_at + 1]
+    ]:
+        return ()
+    levels = levels.lower()
     first = re.match(_RULE_SOURCE_COORDINATES, levels)
     assert first is not None
     chain = tuple(re.findall(r"\(([a-z0-9]+)\)", first.group()))
     rest = levels[first.end() :]
+    if len({label.isupper() for label in printed[len(chain) - 1 :]}) > 1:
+        return ()
     chains = [chain]
     order = [_clause(ordinal) for ordinal in range(1, _MAX_ROMAN_ITEMS + 1)]
     for gap, following in re.findall(rf"([^()]*)({_RULE_SOURCE_COORDINATES})", rest):
@@ -383,6 +404,12 @@ def _us_code_unit_items(
     markers = list(_US_CODE_LINE_LABEL.finditer(text, start, stop))
     if any(m.group("open") or m.group("plain") is None for m in markers):
         return ()
+    if any(
+        _REFERENCE_AFTER_LABEL.match(text, m.end())
+        or _REFERENCE_BEFORE_LABEL.search(text, max(start, m.start() - 40), m.start())
+        for m in markers
+    ):
+        return ()
     own = None
     if (
         markers
@@ -390,7 +417,9 @@ def _us_code_unit_items(
         and not text[start : markers[0].start()].strip()
     ):
         own = markers.pop(0).group("label").lower()
-    items = _read_run(markers, _US_CODE_LEVELS[len(chain) - 3 :], whole=True)
+    items = _read_run(
+        markers, _US_CODE_LEVELS[len(chain) - _US_CODE_CLAUSE_DEPTH :], whole=True
+    )
     # The flat reader gives the unit's own marker a path beside its items'. One
     # that reads like an item's, as clause (i) and its (I), would share it.
     return () if any(item.path == (own,) for item in items) else items
