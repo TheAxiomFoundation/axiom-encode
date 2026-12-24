@@ -158,6 +158,32 @@ one read the splits and 7 cases with two fault votes.
 - There is no split by program yet: the sample has the same limit as the first
   value above.
 
+**Second read of 52 of them (same day): 36% (95% interval 29% to 43%), 68 of
+186.** The packets of the first read took the neighbours of a unit in file order.
+In some files these are blocks of other pages. So 47 of the 240 modules were read
+without the text beside them. They were read again, with 5 stored candidates, on
+corrected packets, by two new readers under protocol 1 (a third one for splits).
+Ten modules whose first packet was right were read with them, to see what the new
+brief and readers change alone.
+
+| Set | Modules | First result | Second result |
+|---|---:|---|---|
+| Wrong neighbours, right | 22 | right | 13 right, 9 fault |
+| Wrong neighbours, no computed output | 10 | in doubt | 10 right; they stay outside the rate |
+| Wrong neighbours, fault | 15 | fault | 14 fault, 1 right |
+| Stored candidates | 5 | right | 5 right |
+| Right neighbours (base) | 5 | right | 4 right, 1 fault |
+| Right neighbours (base) | 5 | fault | 4 fault, 1 right |
+
+- **Only 4 of the 9 new faults rest on neighbour text that the first packet did
+  not hold.** The other 5 rest on the unit itself. The base changes at a like
+  rate (1 of 5), but it is too small to measure it.
+- With only these 4 changes the rate is 34% (27% to 42%). So the wrong neighbours
+  moved it by two to three points, and the new brief and readers by the rest.
+- The modules with right neighbours were not read again, except for the base. So
+  36% mixes two setups. A read of the whole sample under protocol 1 would give
+  one number.
+
 ## Blind content read
 
 ### Fields
@@ -189,7 +215,8 @@ answers.
 
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
-persons outside the rule; an output whose name says more than its formula.
+persons outside the rule; an output whose name says more than its formula; a
+missing end date or a missing later version.
 
 ### Protocol, version 1
 
@@ -310,17 +337,40 @@ one folder outside Git, because it holds modules and texts.
   control cases. A long case first loses text of the units near it; the units
   that the module names stay longest. A cut always says how much is missing.
 - `packets` stops when a packet has no control of each type, or when a control has
-  more than 25,000 characters. **No file of
-  control cases exists yet**: the planted and the attention cases are made before
-  the first weekly read.
+  more than 25,000 characters. The control cases stand in a file outside Git: 12
+  attention cases and 9 planted edits.
+- `packets` also stops when the corpus tool cannot open the files of a case. Today
+  that is each unit of `us-ca/regulation`: 557 rows of one file there have no id.
 - `sample` takes the program of a unit from a file. Until the program table
   exists (step 7) every unit is "not named".
 
-**Dry run without a reader.** The window 2026-12-17 to 2026-12-23 had 1,033
-candidates with a reviewer yes. The 80 drawn cases and 12 of a stored core run gave
-six packets of 12 to 18 cases, 1.3 million characters for each of the two
-readers. No case was left out.
-There were no control cases in it, and they need room of their own.
+### First weekly read (2026-12-24)
+
+The window 2026-12-17 to 2026-12-23 had 1,033 candidates with a reviewer yes. The
+read took 80 of them and the 12 passes of a stored core run, in eight packets with
+16 control cases. The readers were `claude-opus-5-6` at high effort.
+
+| | Result |
+|---|---|
+| **Fault rate behind a reviewer yes** | **20% (95% interval 13% to 30%), 16 of 80** |
+| Pass rate of the queue in the same days | 22% (21% to 23%) of 4,646 units |
+| Core passes | 3 faults of 12 |
+| Unsettled | 0 |
+| Control cases found | attention 13 of 16, planted edits 16 of 16 |
+| Same first verdict of readers A and B | 98% (kappa 0.93) |
+| Start not shown by the packet | 36 of 80, of these 21 wrong |
+
+- Fault classes: 6 a missing condition, 4 a result outside the rule (one of them
+  also as a wrong value), 2 a wrong value, 1 each a missing exception, an extra
+  condition or period, a wrong comparison, a name that is too wide.
+- **All 16 faults are close:** a reader of each one says that a careful second
+  reader could decide the other way. None is a plain error such as the planted
+  ones.
+- The first value above was 13% (6% to 26%), with another brief and other readers.
+  The two intervals overlap, so this is not a change of the encoder.
+- Readers A and B are the same model and get the same bytes. Their agreement shows
+  that the answer is stable. It does not show that it is right.
+- No test case ran in the engine yet (step 6).
 
 ### Cost and frequency
 
@@ -332,6 +382,11 @@ cases in three to four minutes.
 | New input (written to the cache) | 1.02 million | 12,800 |
 | Cached input, read again | 5.94 million | 74,300 |
 | Output | 88,000 | 1,100 |
+
+**Measured with the isolated readers (first weekly read):** 17 readers gave two votes
+on 92 cases and 16 controls, and a third vote on 3. They took 0.69 million new input
+tokens, 0.39 million cached, 128,000 output and about six minutes, four at a time.
+This is far below the estimate that follows, which rests on readers with tools.
 
 A weekly point is about 117 cases and 14 control cases. In the first read 13 of
 80 cases needed a third reader under this protocol (16%), so add 19 single
