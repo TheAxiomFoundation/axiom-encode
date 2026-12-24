@@ -932,6 +932,29 @@ def test_preflight_refuses_when_main_or_the_floor_commit_cannot_be_read(
     )
     [problem] = problems
     assert "does not know after a fetch of origin main" in problem
+    assert BUILT_FROM[:12] in problem and BUILT_FROM not in problem
+
+
+def test_a_failed_fetch_advises_a_fetch_not_a_new_install(tmp_path: Path) -> None:
+    # An old origin/main may lack a good build commit: fetch, do not reinstall.
+    cfg = make_cfg(tmp_path)
+    for fetched, advice in (
+        (False, "fetch origin main, then run preflight again"),
+        (True, "install the runtime from the merge commit"),
+        (None, "install the runtime from the merge commit"),
+    ):
+        problems, _ = kit.preflight(
+            cfg, probe(main_fetched=fetched, on_main_line=lambda commit: False)
+        )
+        [problem] = problems
+        assert "is not on origin/main's first-parent line" in problem
+        assert advice in problem, (fetched, problem)
+        problems, _ = kit.preflight(
+            cfg,
+            probe(main_fetched=fetched, is_ancestor=lambda older, newer: None),
+        )
+        [problem] = problems
+        assert advice in problem, (fetched, problem)
 
 
 @pytest.mark.parametrize(
@@ -974,7 +997,7 @@ def test_preflight_refuses_a_missing_or_unreadable_attestation(
     path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
     path.parent.mkdir(parents=True)
     for text, message in (
-        ("{not json", "cannot be read"),
+        ("{not json", "is unreadable (JSONDecodeError)"),
         ("[]", "has no axiom_encode object"),
         ('{"axiom_encode": "x"}', "has no axiom_encode object"),
     ):
@@ -982,6 +1005,47 @@ def test_preflight_refuses_a_missing_or_unreadable_attestation(
         attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
         problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
         assert any(message in p for p in problems), (text, problems)
+    path.write_bytes(b'{"axiom_encode": "\xff"}')
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is unreadable (UnicodeDecodeError)"
+
+
+def test_a_deeply_nested_attestation_is_unreadable_not_a_traceback(
+    tmp_path: Path,
+) -> None:
+    cfg = make_cfg(tmp_path)
+    path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
+    path.parent.mkdir(parents=True)
+    depth = 30_000  # under the size cap, over the parser's recursion limit
+    path.write_text("[" * depth + "]" * depth)
+    assert path.stat().st_size <= kit.RUNTIME_ATTESTATION_MAX_BYTES
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is unreadable (RecursionError)"
+    problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
+    [problem] = problems
+    assert "runtime-attestation.json is unreadable (RecursionError)" in problem
+
+
+def test_an_oversized_or_device_attestation_is_refused(tmp_path: Path) -> None:
+    cfg = make_cfg(tmp_path)
+    path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
+    path.parent.mkdir(parents=True)
+    pad = " " * kit.RUNTIME_ATTESTATION_MAX_BYTES
+    path.write_text(json.dumps(attested()) + pad)
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is unreadable (larger than 64 KiB)"
+    problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
+    [problem] = problems
+    assert "is unreadable (larger than 64 KiB)" in problem
+    path.unlink()
+    path.symlink_to("/dev/zero")  # never read: a read would not end
+    attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+    assert attestation["error"] == "is not a regular file"
+    path.unlink()
+    path.symlink_to(tmp_path / "nowhere")
+    assert kit.read_runtime_attestation(cfg.runtime_prefix)["error"] == (
+        "is not a regular file"
+    )
 
 
 def test_the_attestation_is_read_from_the_provisioners_layout(tmp_path: Path) -> None:

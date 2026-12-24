@@ -118,6 +118,9 @@ CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
 # Where the provisioner (scripts/provision_verification_supervisor.py) writes
 # the runtime's identity: ``axiom_encode.version`` and ``axiom_encode.commit``.
 RUNTIME_ATTESTATION = Path("python") / "runtime-attestation.json"
+# The provisioner's attestation is a few hundred bytes; a larger file is refused.
+RUNTIME_ATTESTATION_MAX_BYTES = 64 * 1024
+MAIN_REF = "refs/remotes/origin/main"
 COMMIT_RX = re.compile(r"[0-9a-f]{40}")
 RUNTIME_FIX = (
     "install the runtime from the merge commit of main's version bump "
@@ -399,6 +402,8 @@ class Probe:
     on_main_line: Callable[[str], bool | None] = lambda commit: None
     # The version that a commit's own src/axiom_encode/__init__.py declares.
     declared_version: Callable[[str], str | None] = lambda commit: None
+    # Whether the fetch of origin main in this checkout succeeded; None: unknown.
+    main_fetched: bool | None = None
 
     @classmethod
     def live(cls, cfg: KitConfig) -> Probe:
@@ -420,8 +425,9 @@ class Probe:
                 text=True,
             ).stdout
             power = parse_power(pmset, ioreg)
-        # Fetches origin main first, so the ancestry check below knows main.
-        signing_version = _signing_version(REPO_ROOT)
+        # Fetch origin main first, so the build-commit checks below know main.
+        main_fetched = _fetch_main(REPO_ROOT)
+        signing_version = _signing_version(REPO_ROOT, fetch=False)
         return cls(
             dict(os.environ),
             __version__,
@@ -437,9 +443,10 @@ class Probe:
                 REPO_ROOT, older, newer
             ),
             on_main_line=lambda commit: on_first_parent_line(
-                REPO_ROOT, commit, "origin/main"
+                REPO_ROOT, commit, MAIN_REF
             ),
             declared_version=lambda commit: declared_version_at(REPO_ROOT, commit),
+            main_fetched=main_fetched,
         )
 
 
@@ -457,13 +464,28 @@ def read_runtime_attestation(runtime_prefix: Path) -> dict[str, Any]:
         "commit": None,
         "error": None,
     }
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    if not path.exists() and not path.is_symlink():
         found["error"] = "is missing"
         return found
-    except (OSError, UnicodeDecodeError, ValueError) as error:
-        found["error"] = f"cannot be read ({type(error).__name__})"
+    # Not a FIFO or a device (a read of /dev/zero never ends).
+    if not path.is_file():
+        found["error"] = "is not a regular file"
+        return found
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(RUNTIME_ATTESTATION_MAX_BYTES + 1)
+    except OSError as error:
+        found["error"] = f"is unreadable ({type(error).__name__})"
+        return found
+    if len(data) > RUNTIME_ATTESTATION_MAX_BYTES:
+        found["error"] = (
+            f"is unreadable (larger than {RUNTIME_ATTESTATION_MAX_BYTES // 1024} KiB)"
+        )
+        return found
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except (RecursionError, ValueError) as error:  # UnicodeDecodeError included
+        found["error"] = f"is unreadable ({type(error).__name__})"
         return found
     encoder = raw.get("axiom_encode") if isinstance(raw, dict) else None
     if not isinstance(encoder, dict):
@@ -513,8 +535,13 @@ def declared_version_at(repo: Path, ref: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _signing_version(repo: Path) -> str | None:
-    _git_out(repo, "fetch", "--quiet", "origin", "main")
+def _fetch_main(repo: Path) -> bool:
+    return _git_out(repo, "fetch", "--quiet", "origin", "main") is not None
+
+
+def _signing_version(repo: Path, *, fetch: bool = True) -> str | None:
+    if fetch:
+        _fetch_main(repo)
     return declared_version_at(repo, "origin/main")
 
 
@@ -685,21 +712,29 @@ def _build_commit_problems(
             f"folder version {runtime}; {RUNTIME_FIX}"
         ]
     if not isinstance(attested, str) or not COMMIT_RX.fullmatch(attested):
+        shown = attested[:12] if isinstance(attested, str) else attested
         return [
-            f"runtime attestation {path} names build commit {attested!r}, not a "
+            f"runtime attestation {path} names build commit {shown!r}, not a "
             f"40-hex commit; {RUNTIME_FIX}"
         ]
+    # A failed fetch leaves an old origin/main that may lack a good commit.
+    fix = (
+        "the fetch of origin main failed: fetch origin main, then run preflight again"
+        if probe.main_fetched is False
+        else RUNTIME_FIX
+    )
     on_main = probe.on_main_line(attested)
     if on_main is None:
         return [
             "origin/main's first-parent line cannot be read in this axiom-encode "
-            f"checkout to check the build commit {attested[:12]}: fetch origin main"
+            f"checkout to check the build commit {attested[:12]}: fetch origin "
+            "main, then run preflight again"
         ]
     if not on_main:
         return [
             f"installed runtime {runtime} was built from {attested[:12]}, which "
             "is not on origin/main's first-parent line (a version bump's own "
-            f"commit, or a commit outside main); {RUNTIME_FIX}"
+            f"commit, or a commit outside main); {fix}"
         ]
     declared = probe.declared_version(attested)
     if declared != runtime:
@@ -712,9 +747,9 @@ def _build_commit_problems(
     holds = probe.is_ancestor(floor_commit, attested)
     if holds is None:
         return [
-            f"installed runtime {runtime} was built from {attested}, which this "
-            "axiom-encode checkout does not know after a fetch of origin main "
-            f"(or the floor commit {floor_commit[:12]} is unknown); {RUNTIME_FIX}"
+            f"installed runtime {runtime} was built from {attested[:12]}, which "
+            "this axiom-encode checkout does not know after a fetch of origin "
+            f"main (or the floor commit {floor_commit[:12]} is unknown); {fix}"
         ]
     if not holds:
         return [
