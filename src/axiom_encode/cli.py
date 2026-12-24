@@ -42137,6 +42137,31 @@ def _require_axiom_encode_version_provenance(
             "bump was found; bump the encoder version before using --apply."
         )
 
+    # A bump that landed behind another pull request counts from its merge on
+    # main. A version below one that main declared, or changes after main first
+    # reached this version at another commit, need a bump too (axiom-encode#2051
+    # review). Both are read under the same scrubbed environment as the guard's
+    # own git calls.
+    try:
+        counted_from = _version_provenance.counted_from(
+            repo,
+            "HEAD",
+            version_commit,
+            pyproject_version,
+            environment=_read_only_git_environment(),
+        )
+        main_history_changes = _version_provenance.main_history_changes(
+            repo,
+            "HEAD",
+            counted_from,
+            pyproject_version,
+            environment=_read_only_git_environment(),
+        )
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        raise RuntimeError(
+            "Cannot apply generated RuleSpec: could not read the first-parent "
+            f"encoder version history: {exc}"
+        ) from exc
     # Deletions and both sides of a move count, and -z keeps non-ASCII names
     # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     changed_since_version = _git_nul_paths(
@@ -42146,25 +42171,9 @@ def _require_axiom_encode_version_provenance(
         "--no-renames",
         "--diff-filter=ACDMRT",
         "-z",
-        version_commit,
+        counted_from,
         "HEAD",
     )
-    # A version below one that main declared, or changes after main first
-    # reached this version at another commit (axiom-encode#2051 review), read
-    # under the same scrubbed environment as the guard's own git calls.
-    try:
-        main_history_changes = _version_provenance.main_history_changes(
-            repo,
-            "HEAD",
-            version_commit,
-            pyproject_version,
-            environment=_read_only_git_environment(),
-        )
-    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: could not read the first-parent "
-            f"encoder version history: {exc}"
-        ) from exc
     unversioned_encoder_changes = sorted(
         {
             path
@@ -42177,10 +42186,13 @@ def _require_axiom_encode_version_provenance(
         display = ", ".join(f"`{path}`" for path in unversioned_encoder_changes[:8])
         if len(unversioned_encoder_changes) > 8:
             display += f", and {len(unversioned_encoder_changes) - 8} more"
+        landed = (
+            f", landed by {counted_from[:12]}" if counted_from != version_commit else ""
+        )
         raise RuntimeError(
             "Cannot apply generated RuleSpec: encoder-affecting files changed "
             "after the latest axiom-encode version bump "
-            f"({version_commit[:12]}): {display}. Bump the encoder version "
+            f"({version_commit[:12]}{landed}): {display}. Bump the encoder version "
             "and commit that bump before using --apply."
         )
 
