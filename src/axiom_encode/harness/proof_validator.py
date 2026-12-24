@@ -814,11 +814,9 @@ def _proof_requirement_issues(module: Any) -> list[str]:
 
 def _written_value(value: Any) -> str:
     kind = "null" if value is None else type(value).__name__
-    # Python refuses to print a very large integer.
-    if (
-        value is None
-        or isinstance(value, (dict, list))
-        or (isinstance(value, int) and value.bit_length() > 64)
+    # Python refuses to print a very large integer, also inside a container.
+    if not isinstance(value, (str, int, float)) or (
+        isinstance(value, int) and value.bit_length() > 64
     ):
         return kind
     return f"{kind} {str(value)[:40]!r}"

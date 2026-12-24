@@ -59,6 +59,7 @@ WRITTEN_WRONG = [
     "{value: true}",
     "2026-01-01",
     pytest.param("0x" + "f" * 4000, id="huge"),
+    pytest.param("!!set {? 0x" + "f" * 4000 + "}", id="huge-in-set"),
 ]
 
 
