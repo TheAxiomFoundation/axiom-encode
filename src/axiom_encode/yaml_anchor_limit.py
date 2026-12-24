@@ -12,7 +12,7 @@ from __future__ import annotations
 import yaml
 
 #: The most text one draft may stand for, in UTF-8 bytes. The merge guard reads
-#: no larger file either (``content_merge_guard.MAX_BLOB_BYTES``).
+#: no larger file either (its ``MAX_BLOB_BYTES``).
 MAX_WRITTEN_OUT_BYTES = 10 * 1024 * 1024
 
 #: What each value adds to its own text: its indentation, marks and line break.
