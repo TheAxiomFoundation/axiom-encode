@@ -26,6 +26,12 @@ _MOST_PLACES = 20
 _DEFINES = re.compile(r"[\"”’']{1,2}\s{1,8}means\b", re.I)
 
 
+def _is_amount(rule):
+    from . import source_completeness as sc
+
+    return str(rule.get("dtype")).lower() not in sc._BOOLEAN_INPUT_DTYPES
+
+
 def _quoting(row, text, rules):
     """The amounts whose formula proof quotes the row's words at their place."""
     from . import source_completeness as sc
@@ -35,7 +41,7 @@ def _quoting(row, text, rules):
     return {
         name
         for name, rule in rules.items()
-        if str(rule.get("dtype")).lower() not in sc._BOOLEAN_INPUT_DTYPES
+        if _is_amount(rule)
         and any(
             cited.strip("/").casefold() == row["citation_path"].strip("/").casefold()
             and sc._formula_proof_version_index(path) is not None
@@ -50,11 +56,29 @@ def _quoting(row, text, rules):
     }
 
 
+def _results(rules):
+    """The amounts that no other amount reads. What a rule cites isn't asked."""
+    from . import source_completeness as sc
+
+    amounts = {name for name, rule in rules.items() if _is_amount(rule)}
+    return amounts.difference(
+        *(sc._rule_transitive_read_names(name, rules) - {name} for name in amounts)
+    )
+
+
 def groups(row, text, rules):
-    """Sets of rules. In each set, one rule must show the pair of cases."""
+    """Sets of rules, each with a result of the module or None.
+
+    In each set, one rule must show the pair of cases. The result must read that
+    rule and move with it: a right amount that no result uses proves nothing. A
+    module without a result has no sets, and today's demand stays.
+    """
     names = _quoting(row, text, rules)
-    # The definition has one result. Elsewhere each amount must use the class.
-    return [names] if row["defines"] else [{name} for name in sorted(names)]
+    sets = [(names, result) for result in sorted(_results(rules))]
+    if sets and not row["defines"]:
+        # The definition has one result. Elsewhere each amount must use the class.
+        sets += [({name}, None) for name in sorted(names)]
+    return sets
 
 
 def rows(cite, text):

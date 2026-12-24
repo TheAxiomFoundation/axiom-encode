@@ -90,7 +90,21 @@ without an entry, and an entry for the same place takes precedence.
   1(h)(4) defines it as a class of gain. The operand's name holds `28` or
   `twenty_eight`, `percent`, and `gain` or `gains`. In the definition itself the
   class is the result: the rule that has this name must give two results.
+  In 911(f)(2)(A)(iii) this gain is a result too, "determined after increasing"
+  another amount. That isn't read as a definition, so the demand stays there.
 
 Here one covering rule isn't enough. Each rule whose formula proof quotes the
-words, other than a yes-or-no rule, must show the pair. A module that names the
-number passes as before.
+words, other than a yes-or-no rule, must show the pair.
+
+The module's results must use what these rules show. A result is an amount that no
+other amount reads, whatever it cites. In both cases each result must read a rule that
+shows the pair, directly or through other rules. Giving the result the other case's
+operand must change it too, here with nothing held. So a right rule that no result uses
+proves nothing. A module with another result, which has nothing to do with these words,
+keeps the demand as well.
+
+The direction isn't examined: a result that adds the 28-percent rate gain, where
+1(h)(3) subtracts it, shows the pair. The words "reduced by" can't settle it, because
+more of this gain lowers the amount in 1(h)(3) and raises the tax in 1(h) as a whole.
+
+A module that names the number passes as before.
