@@ -1,3 +1,11 @@
+## 0.2.2530
+
+- Require a code-computed start basis for every new candidate (#2212, strict A) (#2764)
+- Assert the bump commit and all three version declarations directly (#2915)
+- Refuse a promotion with the issues of its first validation (#2916)
+- Refuse a placeholder generator evidence digest in the replacement lane (inactive) (#2754)
+- Count the encoder version from the merge that lands a bump on main (#2942)
+
 ## 0.2.2529
 
 - Speed up whole-tree replacement validation: owner index and affected-test selection (inactive) (#2753)
