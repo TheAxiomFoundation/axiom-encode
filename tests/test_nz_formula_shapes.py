@@ -7,6 +7,8 @@ refuses a formula.
 
 import pytest
 
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness.nz_formula_shapes import formula_shape
 from tests.test_nz_label_operands import analyse, marks_of
 
 ONE = (
@@ -176,10 +178,11 @@ def test_wrong_reductions_stay_refused(formula, helpers):
         "base_rate - max(0, income - 160) * 0.35",
         "max(0, base_rate - max(0, income - 160) * 0.35)",
         "if single: max(0, income - 160) * 0.35 else: 0",
+        "if unlisted: 0 else: max(0, income - 160) * 0.35",
     ],
 )
 def test_a_further_operand_or_condition_stays_refused(formula):
-    assert refused_one(formula, children=2, base_rate=400, single=True)
+    assert refused_one(formula, children=2, base_rate=400, single=True, unlisted=False)
 
 
 def test_the_check_reads_no_meaning_in_a_rules_name():
@@ -401,3 +404,78 @@ def test_other_quarters_do_not_match(old, new):
     assert old in QUARTER
     body = "2\n" + QUARTER.replace(old, new)
     assert refused_quarter("min(contributions * 0.25, 260.72)", body=body)
+
+
+def shape_of(row, clause=None):
+    clause = clause or row
+    start = row.index(clause)
+    return formula_shape(row, start, start + len(clause), sc._states_operation)
+
+
+def test_an_addition_inside_the_clause_closes_the_shape():
+    assert shape_of("2\n" + QUARTER)
+    assert not shape_of("2\n" + QUARTER + " The credit is doubled.")
+    assert shape_of(TWO)
+    assert not shape_of(TWO.replace("if the rate", "if 3 children and the rate"))
+
+
+def test_two_conditions_stay_refused():
+    cases = [
+        (
+            {"income": 260, "is_kite_allowance": kites, "is_kite_day": True},
+            two(260, kites),
+        )
+        for kites in (True, False)
+    ]
+    limit = "if is_kite_allowance and is_kite_day: 115 else: 160"
+    assert refused(TWO, f"max(0, income - ({limit})) * 0.70", cases)
+
+
+def test_a_rounding_or_changing_rule_has_no_text_to_prove():
+    dated = [
+        {"formula": "income * 2", "effective_from": "2020-01-01"},
+        {"formula": "income * 1", "effective_from": "2024-01-01"},
+    ]
+    same = {"versions": [{**version, "formula": "income * 1"} for version in dated]}
+    changed = {"versions": dated}
+    once = {"versions": [{"formula": "income * 1"}]}
+    rules = {
+        "same": same,
+        "once": once,
+        "changed": changed,
+        "rounded": {**once, "rounding": "half_up"},
+    }
+
+    def text(name):
+        return sc._nz_shape_rule_text(rules, name, {"input": {}, "period": "2026"})
+
+    assert text("once") == text("same") == "income * 1"
+    assert text("changed") == text("rounded") == ""
+    assert text("no_rule") is None
+
+
+@pytest.mark.parametrize("path, readings", [("nz/statute/8", 2), ("us/statute/8", 1)])
+def test_the_shapes_are_read_in_new_zealand_only(path, readings):
+    body = "2\n" + QUARTER
+    branch = sc.SourceStructureBranch(
+        (),
+        "formula-clause",
+        "levy",
+        body,
+        0,
+        len(body),
+        publisher_spans=marks_of(body),
+        rules_without_stray_numbers=frozenset({"levy"}),
+        rules_without_stray_readers=frozenset({"levy"}),
+    )
+    formula = "min(contributions / 4, 260.72)"
+    found = sc._formula_clause_readings(
+        branch,
+        path=path,
+        rule_name="levy",
+        formula=formula,
+        environment={},
+        source_text=body,
+        rule_text={"levy": formula}.get,
+    )
+    assert len(list(found)) == readings

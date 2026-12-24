@@ -37551,7 +37551,7 @@ def _formula_clause_readings(
         shape = formula_shape(source_text, branch.start, branch.end, _states_operation)
     if rule_name not in (
         branch.rules_without_stray_readers
-        if shape is not None and shape.cap is not None
+        if shape
         else branch.rules_without_stray_numbers
     ):
         return
