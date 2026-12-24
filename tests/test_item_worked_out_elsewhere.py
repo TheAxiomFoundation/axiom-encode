@@ -78,6 +78,7 @@ EITHER_INCOME = [
 
 
 def work_out(formula, values):
+    formula = re.sub(r"#.*\n", "", formula)
     formula = re.sub(r"^if (.+?): (.+) else: (.+)$", r"(\2) if \1 else \3", formula)
     return eval(formula, {"ceil": math.ceil, "max": max, "min": min}, values)
 
@@ -249,6 +250,14 @@ def found(*arguments, **options):
 
 
 KE3 = NZ.replace("ke-1", "ke-3")
+
+
+def quotes_of(text):
+    """The words of the list up to the item, and those of the printed formula."""
+    patterns = r"In the formula,.*?KE 3", r"The formula is.*?52\."
+    return [re.search(pattern, text, re.DOTALL)[0] for pattern in patterns]
+
+
 WORDS = [["net", "kite", "income"]]
 
 
@@ -286,6 +295,21 @@ def findings(monkeypatch):
         return analyse(rules, text=text, **options)
 
     return analyse_with
+
+
+@pytest.fixture
+def dropped(monkeypatch):
+    """Whether each run dropped a clause: today's check can take one case for another."""
+    runs = []
+    settle = rr.without_items
+
+    def spy(*arguments):
+        clauses = settle(*arguments)
+        runs.append(len(clauses) < len(arguments[5]))
+        return clauses
+
+    monkeypatch.setattr(rr, "without_items", spy)
+    return runs
 
 
 def test_an_entry_drops_the_demand_of_the_list_alone(findings):
@@ -370,8 +394,7 @@ def test_a_formula_without_the_item_stays_refused(findings, rest):
 
 def test_a_rule_that_only_repeats_the_item_does_not_count(findings):
     """One rule quotes the item, and the rule for the formula leaves it out."""
-    listed = re.search(r"In the formula,.*?KE 3", TEXT, re.DOTALL)[0]
-    printed = re.search(r"The formula is.*?52\.", TEXT, re.DOTALL)[0]
+    listed, printed = quotes_of(TEXT)
     rules = {
         "kite_income": ("net_kite_income", [listed]),
         "formula_amount": (amount("prescribed_amount - gifts"), [printed]),
@@ -385,23 +408,17 @@ def test_a_rule_that_only_repeats_the_item_does_not_count(findings):
     assert LIST_CLAUSE not in named(findings(rules))
 
 
-def test_a_second_rule_for_the_formula_must_use_the_item(findings, monkeypatch):
-    """Today's check takes such a rule as the case for the list, so look at the clauses."""
-    dropped = []
-    settle = rr.without_items
-
-    def spy(*arguments):
-        clauses = settle(*arguments)
-        dropped.append(len(clauses) < len(arguments[5]))
-        return clauses
-
-    monkeypatch.setattr(rr, "without_items", spy)
-    printed = re.search(r"The formula is.*?52\.", TEXT, re.DOTALL)[0]
-    listed = re.search(r"In the formula,.*?KE 3", TEXT, re.DOTALL)[0]
+def test_a_second_rule_for_the_formula_must_use_the_item(findings, dropped):
+    listed, printed = quotes_of(TEXT)
     share = "weekly_periods / weeks_in_year"
     left = "prescribed_amount - net_kite_income - gifts"
     for second, formula in [
         ("(prescribed_amount - gifts) * " + share, amount()),
+        # A comment doesn't read it.
+        (
+            "(prescribed_amount - gifts) * " + share,
+            f"# Not second_amount.\n{amount()}",
+        ),
         # A helper for the formula that quotes it too.
         (share, f"({left}) * second_amount"),
     ]:
@@ -411,7 +428,7 @@ def test_a_second_rule_for_the_formula_must_use_the_item(findings, monkeypatch):
             "kite_credit": CREDIT,
         }
         findings(rules)
-    assert dropped == [False, True]
+    assert dropped == [False, False, True]
 
 
 def test_each_version_of_the_rule_uses_the_item(findings, monkeypatch):
@@ -433,35 +450,83 @@ def test_each_version_of_the_rule_uses_the_item(findings, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "tail,after",
+    "tail",
     [
-        (", less $500", GIFTS),
-        (", reduced by half", GIFTS),
-        (", plus the gifts", GIFTS),
-        (", for the year, multiplied by 2", GIFTS),
-        (" of the Prizes Act", GIFTS),
-        ("(2)", GIFTS),
-        ("B", GIFTS),
-        (".5", GIFTS),
-        (" unless the person has a partner", GIFTS),
-        # The review: another item has a condition of its own.
-        (
-            PERSONS,
-            "gifts is the value of the kites unless the person has a partner, in"
-            " which case it is the value of the prizes",
-        ),
-        (PERSONS, "gifts is the value of the kites multiplied by 2"),
-        (PERSONS, "gifts is the gifts, calculated using the formula in section KE 4"),
-        (PERSONS, "gifts is the gifts, calculated using the formula in subsection (2)"),
+        # One for each way that the check reads an operation.
+        ", less $500",
+        ", plus the gifts",
+        ", rounded up to the nearest dollar",
+        ", after deducting gifts",
+        ", times two",
+        ", or $500 if greater",
+        ", for the year, multiplied by 2",
+        " unless the person has a partner",
+        # The reference goes on, or is to another law.
+        " of the Prizes Act",
+        "(2)",
+        "B",
+        ".5",
     ],
 )
-def test_the_rest_of_the_list_keeps_its_demand(findings, tail, after):
-    text = section(item=ITEM + tail, after=after)
+def test_words_after_the_item_keep_the_demand(findings, tail):
+    text = section(item=ITEM + tail)
+    assert LIST_CLAUSE in named(findings(text=text, row=None))
+    assert LIST_CLAUSE in named(findings(text=text))
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        # The review: another item has a condition of its own.
+        "gifts is the value of the kites unless the person has a partner, in which case"
+        " it is the value of the prizes",
+        "gifts is zero",
+        "gifts is the gifts, worked out under section KE 4",
+    ],
+)
+def test_another_item_keeps_the_demand_of_the_list(findings, after):
+    assert LIST_CLAUSE in named(findings(text=section(after=after)))
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "gifts is the value of the kites multiplied by 2",
+        "gifts is the gifts, calculated using the formula in section KE 4",
+        "gifts is the gifts, calculated using the formula in subsection (2)",
+    ],
+)
+def test_another_item_that_is_a_formula_clause_keeps_its_own_demand(findings, after):
+    text = section(after=after)
     today = named(findings(text=text, row=None))
-    assert LIST_CLAUSE in today
-    # An item that is a formula clause keeps its own demand. Else the list keeps its.
-    kept = named(findings(text=text))
-    assert kept >= today - {LIST_CLAUSE} and kept
+    assert today > {LIST_CLAUSE}
+    assert named(findings(text=text)) == today - {LIST_CLAUSE}
+
+
+def test_the_printed_formula_names_the_item(findings, dropped):
+    findings()
+    findings(text=section(formula=FORMULA.replace("net kite income", "income")))
+    assert dropped == [True, False]
+
+
+def test_a_rule_for_another_item_may_quote_the_list(findings):
+    listed, printed = quotes_of(TEXT)
+    rules = {
+        "income_limit": ("prescribed_amount", [listed]),
+        "formula_amount": (amount(low="gifts"), [printed]),
+        "kite_credit": CREDIT,
+    }
+    assert LIST_CLAUSE not in named(findings(rules))
+
+
+def test_an_entry_of_another_kind_keeps_its_own_way(findings, monkeypatch):
+    other = entry(phrase="weekly periods", reading="names_a_class")
+    del other["worked_out_in"]
+    rows = "\n".join(map(json.dumps, (entry(), other)))
+    monkeypatch.setattr(rr, "load", lambda: rr.parse(rows))
+    for items, reading in [(False, "names_a_class"), (True, "worked_out_elsewhere")]:
+        found = rr.lookup(NZ, TEXT.strip(), items=items)
+        assert [row["reading"] for row in found] == [reading]
 
 
 def test_words_in_front_of_the_item_keep_the_demand(findings):
@@ -482,6 +547,7 @@ def test_conditions_of_the_next_subsection_are_not_the_list(findings):
         dict(worked_out_in=KE3 + "/2"),
         dict(worked_out_in=KE3.replace("0042", "0043")),
         dict(worked_out_in=""),
+        dict(worked_out_in="ke-3"),
         dict(worked_out_in=[KE3]),
         dict(operand_words=[["kite", "income"]]),
         dict(operand_words=[["gifts", "gifts"]]),

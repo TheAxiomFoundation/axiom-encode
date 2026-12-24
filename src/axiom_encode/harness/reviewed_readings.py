@@ -53,9 +53,13 @@ def words(groups):
 # one form of item that an entry can say another section works out, whole.
 _ITEM = re.compile(
     r"(?P<item>[a-z]+(?:[ -][a-z]+){0,7}) (?:is|means) the (?:amount|(?P=item)),? "
-    r"(?:calculated|computed|determined|worked out) (?:using the formula in|under) "
+    r"(?:calculated|computed) (?:using the formula in|under) "
     r"section (?P<section>(?:[A-Z]{1,3} ?)?\d+[A-Z]{0,3})"
     r"(?P<parts>(?:\([0-9A-Za-z]{1,5}\))*)"
+)
+# More words that make another amount of an item, or point to one.
+_MORE = re.compile(
+    r"\b(?:times|nil|zero|x \d|(?:determined|worked out) (?:under|using))\b"
 )
 
 
@@ -581,7 +585,8 @@ def only_lists(clause, clauses, row, text):
     item = item_of(row)["item"]
     rest = f"{text[clause.start : start]}{item} is an amount{text[end:last]}"
     return not (
-        sc.source_states_explicit_computation(rest)
+        _MORE.search(rest)
+        or sc.source_states_explicit_computation(rest)
         or sc._UNREAD_OPERATION.search(rest)
         or sc._formula_operation_kinds(rest)
         or any(sign.search(rest) for sign in sc._MARKED_CLAUSE_OPERATIONS.values())
@@ -602,7 +607,7 @@ def takes_the_item(owners, rules, cases, operands, env):
         results = [
             replay(name, rules, case, env, {operand: v}) for v in (100, 200, 300)
         ]
-        return None not in results and all(moves(*two) for two in pairwise(results))
+        return all(moves(*two) for two in pairwise(results))
 
     used = set()
     for name in owners:
@@ -620,7 +625,7 @@ def takes_the_item(owners, rules, cases, operands, env):
             found = set(re.findall(r"[^\W\d]\w*", formula)) & rules.keys() - read
             read |= found
             todo += found
-    return bool(used) and owners <= read
+    return owners <= read
 
 
 def without_items(text, cite, payload, cases, rules, clauses, env, failures):
@@ -651,8 +656,7 @@ def without_items(text, cite, payload, cases, rules, clauses, env, failures):
             ]
             listed = [c for c in cases or [] if isinstance(c, dict)]
             if (
-                lists
-                and printed
+                printed
                 and all(only_lists(c, clauses, row, text) for c in lists)
                 and all(
                     takes_the_item(o, rules, listed, operands, env) for o in printed
