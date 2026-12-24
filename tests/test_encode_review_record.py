@@ -17,7 +17,7 @@ import re
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -548,12 +548,10 @@ def test_a_module_with_zero_rules_leaves_no_record(tmp_path, capsys):
 def _replay(encode: Encode, capsys, *, outcome=(), result=()) -> None:
     """Run a clean encode, then ask for its record with changed facts."""
 
-    calls = []
-    name = "axiom_encode.cli.write_encode_review_record"
-    capture = patch(name, side_effect=lambda *a, **k: calls.append((a, k)))
-    exit_status = encode.run(extra=[capture])
-    assert exit_status == 0
-    ((args, target, final, final_outcome), kwargs) = calls[0]
+    write = Mock(return_value=None)
+    capture = patch("axiom_encode.cli.write_encode_review_record", write)
+    assert encode.run(extra=[capture]) == 0
+    ((args, target, final, final_outcome), kwargs) = write.call_args
     for field, value in dict(result).items():
         setattr(final, field, value)
     capsys.readouterr()
