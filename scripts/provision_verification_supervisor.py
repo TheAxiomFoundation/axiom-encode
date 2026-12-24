@@ -2064,21 +2064,23 @@ def _is_published(trusted_git: Path, git_dir: Path, home: Path, commit: str) -> 
         git_dir,
         home,
         "for-each-ref",
-        "--format=%(objectname)",
+        "--format=%(refname) %(objectname)",
         "refs/remotes/origin/main",
     ).split()
-    if len(published) != 1:
+    # The pattern also matches refs below that name.
+    if published[:1] != ["refs/remotes/origin/main"] or len(published) != 2:
         return False
     line = _hardened_git_text(
-        trusted_git, git_dir, home, "rev-list", "--first-parent", *published
+        trusted_git, git_dir, home, "rev-list", "--first-parent", published[1]
     )
     return commit in line.split()
 
 
-_BUMP_MERGE_AUTHOR = (
-    b"axiom-encoder-version-bump[bot] "
-    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>"
-)
+_BUMP_MERGE_IDENTITIES = [
+    b"author axiom-encoder-version-bump[bot] "
+    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>",
+    b"committer GitHub <noreply@github.com>",
+]
 # The key that signs GitHub's own commits (https://github.com/web-flow.gpg), as
 # its RSA modulus; the exponent is 65537. Fingerprint
 # 968479A1AFF927E37D1A566BB5690EEEBB952194. After a key change no merge verifies
@@ -2109,12 +2111,12 @@ def _is_the_apps_landing(
     """version_provenance._is_the_apps_landing: whether GitHub made this merge
     for the bump App's pull request, by its signature over the author."""
     raw = _hardened_git(trusted_git, git_dir, home, "cat-file", "commit", commit)
-    authors = [
-        line.removeprefix(b"author ").rsplit(b" ", 2)[0]
+    identities = [
+        line.rsplit(b" ", 2)[0]
         for line in raw.split(b"\n\n", 1)[0].split(b"\n")
-        if line.startswith(b"author ")
+        if line.startswith((b"author ", b"committer "))
     ]
-    return authors == [_BUMP_MERGE_AUTHOR] and _signed_by_github(raw)
+    return identities == _BUMP_MERGE_IDENTITIES and _signed_by_github(raw)
 
 
 def _signed_by_github(commit: bytes) -> bool:

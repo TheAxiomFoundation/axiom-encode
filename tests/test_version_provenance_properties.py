@@ -189,7 +189,9 @@ def test_the_arrival_is_the_oldest_commit_that_declares_the_version(
 
 # --- Generated histories ------------------------------------------------------
 
-_GITHUB = b"GitHub <noreply@github.com>"
+_APP, _GITHUB = (
+    identity.split(b" ", 1)[1] for identity in version_provenance._BUMP_MERGE_IDENTITIES
+)
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -381,7 +383,7 @@ class _History:
         for commit in self.commits.values():
             out += f"commit refs/heads/main\nmark :{commit.mark}\n".encode()
             person = b"T <t@example.com>"
-            author = version_provenance._BUMP_MERGE_AUTHOR if commit.landing else person
+            author = _APP if commit.landing else person
             github = _GITHUB if commit.landing else person
             for field, identity in ((b"author", author), (b"committer", github)):
                 out += b"%s %s %d +0000\n" % (field, identity, commit.date)

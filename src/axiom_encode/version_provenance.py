@@ -580,21 +580,26 @@ def _is_published(
     published = _git(
         repo,
         "for-each-ref",
-        "--format=%(objectname)",
+        "--format=%(refname) %(objectname)",
         PUBLISHED_MAIN,
         environment=environment,
     ).split()
-    if len(published) != 1:
+    # The pattern also matches refs below that name.
+    if published[:1] != [PUBLISHED_MAIN] or len(published) != 2:
         return False
-    line = _git(repo, "rev-list", "--first-parent", *published, environment=environment)
+    line = _git(
+        repo, "rev-list", "--first-parent", published[1], environment=environment
+    )
     return commit in line.split()
 
 
-# The merge queue names the pull request's author as the merge's author.
-_BUMP_MERGE_AUTHOR = (
-    b"axiom-encoder-version-bump[bot] "
-    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>"
-)
+# The merge queue names the pull request's author as the merge's author, and
+# GitHub as the committer: each once, in this order.
+_BUMP_MERGE_IDENTITIES = [
+    b"author axiom-encoder-version-bump[bot] "
+    b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>",
+    b"committer GitHub <noreply@github.com>",
+]
 # The key that signs GitHub's own commits (https://github.com/web-flow.gpg), as
 # its RSA modulus; the exponent is 65537. Fingerprint
 # 968479A1AFF927E37D1A566BB5690EEEBB952194. After a key change no merge verifies
@@ -628,15 +633,15 @@ def _is_the_apps_landing(
     signature covers it, with the parents and the tree, and only GitHub can make
     one. GitHub also signs a person's commits, for example in a Codespace, but
     then the author is that person. So both must hold, and a commit with two
-    author lines never counts.
+    author lines never counts. The committer is GitHub on every landing.
     """
     raw = _object_bytes(repo, "commit", commit, environment)
-    authors = [
-        line.removeprefix(b"author ").rsplit(b" ", 2)[0]
+    identities = [
+        line.rsplit(b" ", 2)[0]
         for line in raw.split(b"\n\n", 1)[0].split(b"\n")
-        if line.startswith(b"author ")
+        if line.startswith((b"author ", b"committer "))
     ]
-    return authors == [_BUMP_MERGE_AUTHOR] and _signed_by_github(raw)
+    return identities == _BUMP_MERGE_IDENTITIES and _signed_by_github(raw)
 
 
 def _signed_by_github(commit: bytes) -> bool:

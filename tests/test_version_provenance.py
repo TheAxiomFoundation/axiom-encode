@@ -838,8 +838,10 @@ def _publish(repo: Path) -> str:
     return _git(repo, "rev-parse", "HEAD")
 
 
-APP = version_provenance._BUMP_MERGE_AUTHOR.decode()
-GITHUB = "GitHub <noreply@github.com>"
+APP, GITHUB = (
+    identity.decode().split(" ", 1)[1]
+    for identity in version_provenance._BUMP_MERGE_IDENTITIES
+)
 PERSON = "T <t@example.com>"
 
 
@@ -1063,6 +1065,8 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
         _git(repo, "merge", "-q", "--no-ff", "topic", "-m", "merge topic")
     _git(repo, "merge", "-q", "--no-ff", bump, "-m", "merge the bump")
     merge = _git(repo, "rev-parse", "HEAD")
+    if main == "absent":  # a ref below that name is not main
+        _git(repo, "update-ref", f"{version_provenance.PUBLISHED_MAIN}/x", landed)
     if main == "private":  # a clone of this checkout, or of a fork
         _publish(repo)
     assert version_provenance._bump_landing_refusal(repo, merge) is None
@@ -1088,6 +1092,7 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
         # A signed commit with two author lines: one is checked, one is shown.
         {"author": f"{APP} 1 +0000\nauthor {PERSON}"},
         {"author": f"{PERSON} 1 +0000\nauthor {APP}"},
+        {"committer": PERSON},
     ],
     ids=[
         "unsigned",
@@ -1097,6 +1102,7 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
         "another-id",
         "app-then-person",
         "person-then-app",
+        "person-commits",
     ],
 )
 def test_a_merge_with_forged_fields_is_no_landing(
@@ -1253,6 +1259,11 @@ _CRAFTED_SIGNATURES = {
     },
     "one padding byte less": {"encoded": _padded(b"\x00\x00\x01", 201)},
     "padding type 2": {"encoded": _padded(b"\x00\x02", 202)},
+    "another byte inside the padding": {
+        "encoded": lambda digest: _padded(b"\x00\x01" + b"\xff" * 99 + b"\xfe", 102)(
+            digest
+        )
+    },
     "no digest info": {
         "encoded": lambda digest: b"\x00\x01" + b"\xff" * 221 + b"\x00" + digest
     },
@@ -1313,7 +1324,11 @@ def test_the_library_agrees_on_githubs_real_signature():
 
 
 def test_both_copies_know_the_same_landing_identities():
-    for name in ("_BUMP_MERGE_AUTHOR", "_SHA256_DIGEST_INFO", "_GITHUB_KEY_MODULUS"):
+    for name in (
+        "_BUMP_MERGE_IDENTITIES",
+        "_SHA256_DIGEST_INFO",
+        "_GITHUB_KEY_MODULUS",
+    ):
         assert getattr(version_provenance, name) == getattr(provisioner, name)
     assert REAL_MODULUS.bit_length() == 4096
     source = inspect.getsource(version_provenance._signed_by_github)
