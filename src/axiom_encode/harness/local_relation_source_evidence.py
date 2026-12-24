@@ -558,39 +558,46 @@ def _row_count_witnesses(
 ) -> set[tuple[str, str]]:
     """Let the engine's numbers of rows stand for the counts in a formula clause.
 
-    The rule must be the product that the clause prints, and nothing more. Each of
-    its versions, and of the rules that it reads, needs a case of its own with a
-    usable record. A case that can't be evaluated shows nothing.
+    Every rule for the clause must be the product that it prints, and nothing more,
+    or be read by such a rule.
+    Each version of such a rule, and of the rules that it reads, needs a case of its
+    own with a usable record. A case that can't be evaluated shows nothing.
     """
     from .printed_product import printed_product
     from .source_completeness import _selected_rule_formula_version_index
 
     found = set()
     rules = {rule["name"]: rule for rule in bound.policy["rules"]}
-    for name in sorted(kwargs["rule_names"]):
-        product = printed_product(
-            branch.computation_text, rules[name], [*rules.values()]
+    products = {
+        name: product
+        for name in sorted(kwargs["rule_names"])
+        if (
+            product := printed_product(
+                branch.computation_text, rules[name], [*rules.values()]
+            )
         )
-        if product is None:
-            continue
-        count, reached = product
-        shown, witnesses = set(), set()
-        for case in kwargs["asserted_by_rule"].get(name, ()):
-            with suppress(*_DECLINE):
-                if one := _row_count_case_witnesses(
-                    bound, branch, name, count, case, **kwargs
-                ):
-                    witnesses |= one
-                    shown |= {
-                        (n, _selected_rule_formula_version_index(rules[n], case))
-                        for n in reached
-                    }
-        if shown >= {
+    }
+    # The rules of the same section are for this clause too, by their place alone.
+    if set(kwargs["rule_names"]) - set().union(*(r for _, r in products.values())):
+        return set()
+    for name, (count, reached) in products.items():
+        missing = {
             (n, index)
             for n in reached
             for index, _ in enumerate(rules[n].get("versions") or ())
-        }:
-            found |= witnesses
+        }
+        for case in kwargs["asserted_by_rule"].get(name, ()):
+            with suppress(*_DECLINE):
+                if witnesses := _row_count_case_witnesses(
+                    bound, branch, name, count, case, **kwargs
+                ):
+                    found |= witnesses
+                    missing -= {
+                        (n, _selected_rule_formula_version_index(rules[n], case))
+                        for n in reached
+                    }
+        if missing:
+            return set()
     return found if bound.fresh() else set()
 
 

@@ -21,7 +21,8 @@ from .actual_local_relation_evidence import formula_tokens, row_count_rules
 
 # A heading, right above a line that holds only the number of a subsection.
 _HEADING = re.compile(r"\s*[^.:;—\n]+\n(?=\d+[A-Z]{0,2}\s*\n)")
-_SIGN = re.compile(r"([×*·÷/])")
+# A raised dot can also be a decimal point, as in "365·25".
+_SIGN = re.compile(r"([×*÷/])")
 # What stands between the words for the result and the product.
 _IS = re.compile(
     r"(?: (?:(?:is|are) equal to|is|are|be|equals)\b| ?=)"
@@ -33,7 +34,8 @@ _IS = re.compile(
 # A label, such as "(1)" without its brackets, and the provisions that a clause serves.
 _LABEL = r"\d+[a-z]{0,2}|[a-z]|[ivx]+|(?-i:[A-Z]{2,3})"
 _PREFACE = re.compile(
-    rf"(?:(?:{_LABEL})\.? )*(?:for the purposes of (?:(?:{_LABEL}|this|the|and|or|to"
+    r"(?:(?:\d+[a-z]{0,2}|[a-z]|[ivx]+)\.? )*"
+    rf"(?:for the purposes of (?:(?:{_LABEL}|this|the|and|or|to"
     r"|(?:sub)?(?:section|part|paragraph|clause)s?|schedules?|acts?|regulations?"
     r"|rules?)[ ,]+)*)?",
     re.IGNORECASE,
@@ -66,6 +68,7 @@ _NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _PHRASE = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*")
 # Words of a phrase that say nothing about the factor.
 _SMALL_WORDS = frozenset("a an the of for in number s".split())
+_VERSION_KEYS = frozenset({"effective_from", "effective_to", "formula"})
 # The ways to match factors to phrases grow fast, and no law multiplies so many.
 _MOST_FACTORS = 5
 
@@ -130,13 +133,15 @@ def _printed_product(
     return _words(result) - {"amount"}, phrases, numbers
 
 
+def _versions(rule: Mapping[str, Any]) -> list[dict[str, Any]]:
+    versions = rule.get("versions")
+    versions = versions if isinstance(versions, list) else []
+    return [version for version in versions if isinstance(version, dict)]
+
+
 def _formulas(rule: Mapping[str, Any]) -> list[list[tuple[str, str]]]:
     """The tokens of each version of a rule."""
-    return [
-        formula_tokens(version.get("formula"))
-        for version in rule.get("versions") or ()
-        if isinstance(version, dict)
-    ]
+    return [formula_tokens(version.get("formula")) for version in _versions(rule)]
 
 
 def _reached(names: Iterable[str], rules: Mapping[str, Mapping[str, Any]]) -> set[str]:
@@ -148,7 +153,7 @@ def _reached(names: Iterable[str], rules: Mapping[str, Mapping[str, Any]]) -> se
             reached.add(name)
             for kind, text in sum(_formulas(rules[name]), []):
                 if kind in ("IDENT", "PATH"):
-                    pending += text.split("/")
+                    pending.append(text)
     return reached
 
 
@@ -221,6 +226,16 @@ def printed_product(
             kinds, texts = tuple(zip(*versions[0])) or ((), ())
             if kinds in (("INT",), ("FLOAT",)) and texts[0] in printed_digits:
                 digits[name] = texts[0]
+    # What the engine runs must be what the versions say. It also takes a formula
+    # outside them, and a rule that sets another one swaps the formula of that rule.
+    reached = _reached([rule["name"]], by_name)
+    if any(r.get("source_relation") is not None for r in rules) or any(
+        not _versions(by_name[name])
+        or any(version.keys() - _VERSION_KEYS for version in by_name[name]["versions"])
+        for name in reached
+        if by_name[name].get("kind") != "data_relation"
+    ):
+        return None
     products = [_factors(tokens, digits) for tokens in _formulas(rule)]
     counts, used = row_count_rules({"rules": rules}), set()
     for product in products:
@@ -233,16 +248,17 @@ def printed_product(
                 all(map(frozenset.issubset, phrases, order))
                 for order in permutations(map(_words, names))
             )
-            or len(counted := counts & {*names}) != 1
+            or not (counted := counts & {*names})
         ):
             return None
         used |= counted
-        # A second count could act in another factor, even where no case reaches it.
+        # A second count, which reads its relation, could act in another factor, even
+        # where no case reaches it.
         if any(
-            name in counts or "relation" in str(by_name[name].get("kind"))
+            "relation" in str(by_name[name].get("kind"))
             for name in _reached({*names} - counted, by_name)
         ):
             return None
     if len(used) != 1:
         return None
-    return *used, _reached([rule["name"]], by_name)
+    return *used, reached

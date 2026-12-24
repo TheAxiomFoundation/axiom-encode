@@ -436,6 +436,47 @@ def test_each_version_needs_a_case_of_its_own(with_record, name, formula, shown_
     assert with_record(payload, [*cases(), *later]) == {FORMULA_CHECK}
 
 
+def test_a_rule_that_sets_another_one_closes_the_record(with_record):
+    """The engine then runs a formula that the versions of the set rule don't show."""
+    for name in ("counted_days", "yearly_share", "year_days"):
+        payload = module()
+        relation = {"type": "sets", "target": f"{MODULE}#{name}", "value": "other"}
+        payload["rules"].append(
+            {"name": "swap", "kind": "source_relation", "source_relation": relation}
+        )
+        assert with_record(payload, cases()) == {FORMULA_CHECK}
+
+
+def test_every_rule_for_the_clause_must_be_the_product(with_record):
+    payload = module()
+    twice = "yearly_amount * counted_days * counted_days / year_days"
+    payload["rules"].append(
+        rule("yearly_share_paid", "Person", "Money", twice, "formula", SHARE)
+        | {"unit": "CAD"}
+    )
+    test_cases = cases()
+    for case, (yearly, days) in zip(test_cases, ROWS):
+        paid = float(Fraction(yearly * sum(days) ** 2, 365))
+        case["output"][f"{MODULE}#yearly_share_paid"] = paid
+    assert with_record(payload, test_cases) == {FORMULA_CHECK}
+
+
+@pytest.mark.parametrize("name", ["extra", "extra/amount"])
+@pytest.mark.parametrize("spelling", ["versions", "rule", "values"])
+def test_no_spelling_hides_a_second_count(name, spelling):
+    share = "yearly_amount_due * counted_days / year_days"
+    payload, _ = with_a_derived_amount(f"if abroad: {name} else: yearly_amount")
+    formula = "yearly_amount * counted_days"
+    extra = rule(name, "Person", "Money", formula, "definition", DEFINITION)
+    if spelling == "rule":
+        extra |= extra.pop("versions")[0]
+    elif spelling == "values":
+        extra["versions"][0] |= {"formula": "yearly_amount", "values": {0: 1}}
+    rules = [*payload["rules"], extra]
+    assert the(payload, "yearly_share")["versions"][0]["formula"] == share
+    assert printed_product(SHARE, the(payload, "yearly_share"), rules) is None
+
+
 @pytest.mark.parametrize("space", [" ", "\t", "\n", " # a note\n "])
 def test_white_space_hides_no_second_count(with_record, space):
     payload, test_cases = the_count_again_where_no_case_reaches()
@@ -477,6 +518,8 @@ def test_the_refusal_says_what_a_count_needs():
         count="len(day_of_person)  # count_where(day_of_person, day_counted)",
     )
     assert "related rows" not in messages(noted, cases())[FORMULA_CHECK]
+    the(noted, "counted_days")["versions"] = 5
+    assert "related rows" not in messages(noted, cases())[FORMULA_CHECK]
 
 
 def test_recorded_counts_are_counted_again():
@@ -517,6 +560,7 @@ def test_only_a_count_of_picked_rows_is_eligible_for_a_record():
         ("count_where(day_of_person, kite_flown_on_day)", False),
         ("count_where(week_of_person, day_counted)", False),
         ("sum(day_of_person, day_counted)", False),
+        ("count_where(day_of_person + day_counted)", False),
         ("", False),
     ):
         payload = module(count=count)
@@ -625,6 +669,7 @@ def test_the_printed_product_is_recognised(formula):
         "yearly_amount * counted_days / days_in_this_year",
         "yearly_amount * year_days / counted_days",
         "yearly_amount * counted_days // year_days",
+        "yearly_amount + counted_days / year_days",
         "max(100, yearly_amount * counted_days / year_days)",
         "if counted_days > 1: yearly_amount else: yearly_amount * counted_days / 365",
         "yearly_amount * counted_days /",
@@ -715,6 +760,12 @@ def test_a_clause_that_says_more_than_a_product_is_not_read(clause):
     assert not is_product(f"{clause.replace('@', PRODUCT)}.", PLAIN)
 
 
+def test_a_clause_with_two_results_is_not_read():
+    longer = PRODUCT.replace("365", "3650")
+    assert not is_product(f"The share is {longer} is the bonus.", PLAIN)
+    assert not is_product(f"NET share is {PRODUCT}.", PLAIN)
+
+
 def test_a_clause_without_a_full_stop_is_not_read():
     """The clause of "... ÷ 365 (a) reduced by the offset" ends before the list."""
     assert not is_product(f"The share is {PRODUCT}", PLAIN)
@@ -727,7 +778,7 @@ def test_a_clause_without_a_full_stop_is_not_read():
     ("product", "formula"),
     [
         ("the yearly amount * the counted days / 365", PLAIN),
-        ("yearly amount · counted days/365", PLAIN),
+        ("yearly amount × counted days/365", PLAIN),
         ("the year's amount × days", "amount_of_year * counted_days"),
         ("the year’s full-time amount × days", "full_time_amount_of_year*counted_days"),
         ("1250.50 × the number of days", "1250.50 * counted_days"),
@@ -762,6 +813,7 @@ def test_a_product_in_signs_is_read(product, formula):
         ("$50 × counted days", "50 * counted_days"),
         ("1,250 × counted days", "1250 * counted_days"),
         ("1250.50 × counted days", "1250.5 * counted_days"),
+        ("counted days × 365·25", "counted_days * 365 * 25"),
         # An operation in the words for a factor: the product binds first.
         ("income less offset × days", "income_less_offset * counted_days"),
         ("income net of offset × days", "income_net_of_offset * counted_days"),
@@ -998,6 +1050,25 @@ def the_whole_amount_from_the_next_year_on():
     return payload, cases()
 
 
+def all_days_set_from_the_next_year_on():
+    payload, test_cases = module(), cases()
+    other = copy.deepcopy(the(payload, "counted_days")) | {"name": "other_count"}
+    later = {"effective_from": "2026-01-01", "formula": "len(day_of_person)"}
+    other["versions"].append(later)
+    other_count = f"{MODULE}#other_count"
+    relation = {
+        "type": "sets",
+        "target": f"{MODULE}#counted_days",
+        "value": other_count,
+        "basis": {"delegation": other_count},
+    }
+    swap = {"name": "swap", "kind": "source_relation", "source": "made up"}
+    payload["rules"] += [other, swap | {"source_relation": relation}]
+    for case, (_yearly, days) in zip(test_cases, ROWS):
+        case["output"][other_count] = sum(days)
+    return payload, test_cases
+
+
 def every_day_in_the_tested_year():
     payload = module(day="kite_flown_on_day or not kite_flown_on_day")
     later = {"effective_from": "2026-01-01", "formula": "kite_flown_on_day"}
@@ -1035,6 +1106,7 @@ WRONG = {
     ),
     "rounded up": rounded_up,
     "the whole amount from the next year on": the_whole_amount_from_the_next_year_on,
+    "all days set from the next year on": all_days_set_from_the_next_year_on,
     "every day in the tested year": every_day_in_the_tested_year,
     "the count again where no case reaches": the_count_again_where_no_case_reaches,
 }

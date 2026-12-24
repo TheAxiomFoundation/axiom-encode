@@ -1273,6 +1273,10 @@ record of the same case. All of this must hold:
 - Each version of the rule, and of every rule that it reads, has a case of its own
   that asserts the amount and has such a record. If one version has none, the clause
   stays refused. This also holds for an old version of a number like 365.
+- Every rule for the clause, also a rule that only shares its section, meets all this
+  or is read by a rule that does. No rule in the file
+  has a `source_relation`, because one of the type `sets` swaps the formula of another
+  rule. Each rule that the amount reads has its formulas in `versions`, without `values`.
 - With the recorded number, the formula gives the amount that the engine gave.
 
 The rest is as in any other file. No other check reads the number.
