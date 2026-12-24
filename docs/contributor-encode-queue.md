@@ -22,6 +22,11 @@ merge trains stay with the queue owner.
   `queue holds show` prints the list. Update the kit before the owner's first
   publish: the publish marks `packages.json`, and a kit older than the hold
   list then refuses the whole queue.
+- The queue owner also publishes the attempt list of machine 1, the owner's
+  local chain (`queue attempts publish`, `docs/central-encode-queue.md`,
+  "Attempts of machine 1"). A unit that machine 1 attempted is never handed
+  out. The same update rule applies: a kit older than the attempt list
+  refuses the whole queue after the owner's first publish.
 
 ## Install (once)
 
@@ -176,6 +181,13 @@ Holds:
   it under `released`, and the outcomes count it as `released`.
 - `run --dry-run` prints `held, not previewed: <unit> (<hold>)` for each held
   unit that a claim passes over.
+- The attempt list of machine 1 has the same checks. `run` refuses to start
+  when it is damaged or was not published again after a seed or build. The
+  kit reads it again right before the encode: a unit that machine 1
+  attempted since its claim is released, not encoded, and is not an
+  attempt. The kit prints `attempted on machine 1, not encoded: <unit>`; the
+  run record lists it under `attempted`. If the list cannot be read, the kit
+  releases the batch and stops.
 
 ## When a batch stops
 
