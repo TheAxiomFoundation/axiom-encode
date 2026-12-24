@@ -37,9 +37,10 @@ def matches(text, formula, constants=None):
 )
 def test_right_formula(text, constants):
     assert matches(text, RIGHT, constants)
-    # The names of a rule are its own.
+    # A rule may use its own names when each still points to its place.
     if not constants:
-        assert matches(text, "(base + extra * (count - 3)) * periods / 52")
+        assert matches(text, "(credit_a + credit_b * (child_count - 3)) * periods / 52")
+        assert not matches(text, "(base + extra * (count - 3)) * periods / 52")
 
 
 WRONG = {
@@ -169,6 +170,7 @@ def test_names_are_not_values_in_a_formula_read_whole_before():
             "a * 3 + b",
             constants,
             printed_text="The levy is A × 3 + B.",
+            raw_text="The levy is A × 3 + B.",
             source_text="The levy is A × 3 + B. B is $780.",
         )
 
@@ -267,7 +269,11 @@ def test_step_inside_a_name_is_not_missed(printed):
 def test_one_value_of_several_is_no_constant(rest):
     def shape(source):
         return sc._formula_has_printed_arithmetic_shape(
-            RIGHT, {"amount_b": 780}, printed_text=PLAIN, source_text=source
+            RIGHT,
+            {"amount_b": 780},
+            printed_text=PLAIN,
+            raw_text=PLAIN,
+            source_text=source,
         )
 
     assert shape(PLAIN + "\nIn the formula, amount B is $780.")
@@ -291,3 +297,85 @@ def test_name_that_points_to_another_place(wrong):
 def test_clamp_that_the_text_asks_for_still_passes():
     text = "The levy is (total income − amount A) × tax rate, but not below zero."
     assert matches(text, "max(0, total_income - amount_a) * tax_rate")
+
+
+# The second round of that review.
+def test_definitions_say_which_operand_is_which():
+    text = (
+        "The levy is A × (B − C) ÷ 52.\nwhere—\nA is the tax rate;\n"
+        "B is the total income;\nC is the exemption."
+    )
+    assert matches(text, "tax_rate * (total_income - exemption) / 52")
+    assert not matches(text, "tax_rate * (exemption - total_income) / 52")
+    assert not matches(text, "total_income * (tax_rate - exemption) / 52")
+    assert not matches(text, "tax_rate * (x - y) / 52")
+
+
+@pytest.mark.parametrize("wrapper", ["floor", "ceil"])
+def test_rounding_that_the_text_does_not_ask_for(wrapper):
+    assert not matches(PLAIN, f"{wrapper}({RIGHT})")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"The levy rounded up is {PRINTED}",
+        f"The levy ignoring cents is {PRINTED}",
+        f"The reciprocal of the levy is {PRINTED}",
+        f"For a couple, the levy is {PRINTED}",
+        f"{PRINTED} where amount B is amount A.",
+        f"{PRINTED} where children is more than three.",
+        f"{PRINTED} where children is the number of children beyond three.",
+        f"{PRINTED} where amount B is the base credit squared.",
+        PLAIN.replace("(amount", "(round amount"),
+        PLAIN.replace("weekly periods", "whole weekly periods"),
+        PLAIN.replace("weekly periods", "weekly rate percentage"),
+        PLAIN.replace("weekly periods", "weekly periods n"),
+        PLAIN.replace("(amount", "(rate) (amount"),
+        "(Betrag A + Betrag B × (Kinder − 3)) × 1.200 ÷ 52",
+        "The levy is (amount A × (children − 3)\n−\nweekly periods) × rate ÷ 52.",
+    ],
+)
+def test_other_hidden_step_is_not_missed(text):
+    assert sc._whole_printed_formula(text) is None
+
+
+def test_two_amounts_of_sections_stay_two():
+    text = (
+        "The levy is calculated using the formula—\n"
+        "(section 4 credit − section 5 credit) × (children − 3) ÷ 52."
+    )
+    assert not matches(text, "(credit - credit) * (children - 3) / 52")
+
+
+# No shape was asked for here before, so these right formulas still pass.
+@pytest.mark.parametrize("formula", ["amount_a", "base", "annual_or_weekly"])
+def test_constant_still_passes_where_no_shape_was_asked(formula):
+    text = "The levy is amount A × weekly periods ÷ 52."
+    rule = f"{formula} * weekly_periods / 52"
+    assert matches(text, rule, {formula: 5330})
+    assert matches(text, f"{formula} * weekly_periods / year", {"year": 52})
+    assert not matches(text, f"{rule} * 2", {formula: 5330})
+    assert not matches(text, f"{formula} * 52 / weekly_periods", {formula: 5330})
+    assert not matches(text, "weekly_periods * 52 / amount_a", {"amount_a": 5330})
+
+
+@pytest.mark.parametrize(
+    "formula,right",
+    [
+        ("tax_rate * (total_income - exemption) / 52", True),
+        ("tax_rate * (exemption - total_income) / 52", False),
+        ("total_income * (tax_rate - exemption) / 52", False),
+    ],
+)
+def test_module_with_definitions_in_the_next_subsection(formula, right):
+    body = (
+        "1\nThe kite levy for a season is calculated using the formula—\n"
+        "A × (B − C) ÷ 52.\n2\nIn the formula,—\n(a) A is the tax rate;\n"
+        "(b) B is the total income;\n(c) C is the exemption.\n"
+    )
+    given = {"tax_rate": 3, "total_income": 900, "exemption": 100}
+    found = analyse(
+        body, formula, [(given, eval(formula, {}, given))], marks_of(body), {}
+    )  # noqa: S307
+    assert ("formula" in found) is not right
