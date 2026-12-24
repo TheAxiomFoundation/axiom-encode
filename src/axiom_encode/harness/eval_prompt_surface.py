@@ -208,6 +208,7 @@ def render_start_basis_guidance(
     heading_start: date | None = None,
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
+    refused_dates_note: str | None = None,
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -219,7 +220,9 @@ def render_start_basis_guidance(
     ``metadata_dates`` are ``(date, field names)`` pairs. ``heading_start``
     is named only when the heading states it in the effective-label shape.
     ``preferred_start`` is the metadata date to prefer, or the floor when the
-    snapshot is a basis, or ``None``.
+    snapshot is a basis, or ``None``. ``refused_dates_note`` names the
+    revision dates that are no basis
+    (``start_date_evidence.refused_revision_dates_text``), if any.
     """
 
     bases = [
@@ -270,6 +273,8 @@ def render_start_basis_guidance(
         )
     else:
         snapshot_note = ""
+    if refused_dates_note:
+        snapshot_note += f"\n  {refused_dates_note[0].upper()}{refused_dates_note[1:]}."
     if preferred_start is not None:
         preference = (
             "Prefer a printed date, then the heading's date, then a metadata "
