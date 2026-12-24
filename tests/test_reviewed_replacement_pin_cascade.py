@@ -195,7 +195,9 @@ def base_tree(old: bytes | None = None, *, whole: bool = True) -> dict[str, byte
 
 @pytest.fixture
 def switch_on(monkeypatch):
+    """The lane on, the owner decision off (the stricter reading)."""
     monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", True)
+    monkeypatch.setattr(pc, "PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER", False)
     monkeypatch.setattr(admission, "REVIEWED_REPLACEMENT_ENABLED", True)
     monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
     monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
@@ -246,7 +248,8 @@ def test_every_lane_switch_must_be_exactly_true(switch_on, monkeypatch, off, val
         pc.derive_cascade(base_tree(), PRIMARY, metadata_only())
 
 
-def test_switched_off_entry_points_refuse():
+def test_switched_off_entry_points_refuse(monkeypatch):
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", False)
     tree = base_tree()
     calls = [
         lambda: pc.derive_cascade(tree, PRIMARY, metadata_only()),

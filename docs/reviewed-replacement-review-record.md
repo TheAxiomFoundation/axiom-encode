@@ -1,7 +1,7 @@
 # Reviewed replacement: review record (slice 4, inactive)
 
-Status: **inactive**. The replacement lane switches (`REVIEWED_REPLACEMENT_ENABLED`,
-`REVIEWED_REPLACEMENT_RECEIPT_ENABLED`) stay `False`. This document fixes the
+Status: **inactive**. The writer's switch (`REVIEWED_REPLACEMENT_ENABLED`) is
+`False`; the receipt readers are on. This document fixes the
 record format that the writer, the PR-body review record and the hosted workflow
 share, so that they can be built separately. Code:
 `src/axiom_encode/reviewed_replacement_review.py`.

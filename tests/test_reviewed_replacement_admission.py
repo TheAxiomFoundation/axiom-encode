@@ -422,6 +422,12 @@ def test_switch_not_exactly_true_refuses_every_entry_point_without_reading(
         assert reads.paths == [], name
 
 
+# The list of signing-lane files names this module as a path
+# (``version_provenance.SIGNING_LANE_FILES`` and the provisioner's copy).
+LANE_LIST_FILES = ("version_provenance.py", "provision_verification_supervisor.py")
+LANE_LIST_ENTRY = '        "src/axiom_encode/reviewed_replacement_admission.py",\n'
+
+
 def test_nothing_imports_the_module():
     """Only inactive, gated code imports it.
 
@@ -445,6 +451,9 @@ def test_nothing_imports_the_module():
         if path.name == "reviewed_replacement_admission.py":
             continue
         text = path.read_text()
+        if path.name in LANE_LIST_FILES:
+            assert text.count(LANE_LIST_ENTRY) == 1, path
+            text = text.replace(LANE_LIST_ENTRY, "")
         # The main command module only; other packages have their own cli.py.
         if path == root / "src" / "axiom_encode" / "cli.py":
             for source in writer:
@@ -463,7 +472,7 @@ def test_nothing_imports_the_module():
             )
         elif path.name == "reviewed_replacement_pin_cascade.py":
             # It reads this switch only, inside ``enabled()``, after its own
-            # switch (off on main) has already returned False.
+            # switch.
             from axiom_encode import reviewed_replacement_pin_cascade as pc
 
             enabled = inspect.getsource(pc.enabled)
@@ -793,7 +802,7 @@ def test_the_shape_only_readers_import_nothing_of_the_module():
         "src/axiom_encode/runtime_attestation.py",
         "scripts/provision_verification_supervisor.py",
     ):
-        text = _source(relative)
+        text = _source(relative).replace(LANE_LIST_ENTRY, "")
         assert _ADMISSION in text, relative
         assert _admission_import_sites(text) == [], relative
 
@@ -1038,8 +1047,18 @@ def test_companion_status_must_match_base(on):
     refused(api, "must show .* as added")
 
 
-def test_extra_changed_file(on):
-    refused(make_api(extra_head={"README.md": b"changed\n"}), "outside the replacement")
+@pytest.mark.parametrize(
+    ("cascade", "reason"),
+    [
+        (False, "outside the replacement"),
+        (True, "README.md, which is neither the replacement of .* nor a modified"),
+    ],
+)
+def test_extra_changed_file(on, monkeypatch, cascade, reason):
+    from axiom_encode import reviewed_replacement_pin_cascade as pc
+
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", cascade)
+    refused(make_api(extra_head={"README.md": b"changed\n"}), reason)
 
 
 @pytest.mark.parametrize(

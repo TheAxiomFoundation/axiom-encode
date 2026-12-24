@@ -1,8 +1,7 @@
 """Whole-tree before/after validation of a reviewed replacement.
 
 ``UNIVERSE_VALIDATION_ENABLED`` is ``True``. Only the replacement lane calls
-this module, and that lane is off
-(``reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED``). While the
+this module, and that lane is off (``REVIEWED_REPLACEMENT_ENABLED``). While the
 switch is not exactly ``True`` every public function refuses before it reads
 anything.
 

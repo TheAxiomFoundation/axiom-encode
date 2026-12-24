@@ -1,9 +1,9 @@
 # Reviewed replacement across jurisdictions (design and measurement)
 
-Status: **built and switched off** (`reviewed_replacement_universe`, the
-writer, the receipt field and the guard; the section split of section 11 is
-design only). No replacement can be admitted until the program engine is
-bound in the signing runtime (section 13.6). The measurement below shows
+Status: **built; the readers and the validator are on, the writer is off**
+(`docs/reviewed-replacement-activation.md`; the section split of section 11 is
+switched off). No replacement can be admitted while the writer is off
+(section 13.6 names the engine that it needs). The measurement below shows
 that the signing runtime cannot execute the programs that read the federal
 SNAP sections today. Section 12 names what is missing and the smallest change
 that supplies it. Section 13 explains why the served programs execute on
@@ -621,10 +621,10 @@ Also refused: an interface change that a non-primary entry reads, any
 dependent test that goes from pass to fail, any program that fails on B or C,
 composition files (#1723), and the generalist review (not run yet).
 
-### 10.1 Pin cascade (switched off)
+### 10.1 Pin cascade (readers on, writer off)
 
 `src/axiom_encode/reviewed_replacement_pin_cascade.py` holds
-`PIN_CASCADE_ENABLED = False`. The readers (the guard and the manifest
+`PIN_CASCADE_ENABLED = True`. The readers (the guard and the manifest
 readers of a pin refresh) need it and the receipt switch; the admission, the
 writer and whole-tree validation need it and all three lane switches.
 Switched off, rule 7 above holds unchanged: the whole-tree validation
@@ -790,13 +790,14 @@ receipt names, in every jurisdiction and owner layout, and refuses any other
 change of the checkout or of the candidate (`verify_publication`; the table is
 in `docs/reviewed-pr-promotion.md`, "Pin cascade publication").
 
-**Owner class (owner decision, switched off).** A pin-refresh manifest is
+**Owner class (owner decision, on).** A pin-refresh manifest is
 its own owner kind, never a generator owner: it re-encoded nothing. Each
 superseded owner's class (`generated`, `not-generated`, `pin-refresh`,
 `pin-refresh-of-generated`) and the pinner's `prior_owner_class` are recorded
 in the admission record, the receipt and the binding.
-`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`: a cascade is admitted only
-when every pinner has an owner and each superseded owner counts as generated
+`PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True`: an owner of any of these
+classes, or no owner, may be superseded. With the switch off, a cascade is
+admitted only when every pinner has an owner and each superseded owner counts as generated
 (a pin refresh of a generator owner counts); otherwise it refuses
 (`manifest:reviewed-replacement/pin-owner-class`, naming the pinner and its
 class), at admission and again at signing. The gates that read the owner

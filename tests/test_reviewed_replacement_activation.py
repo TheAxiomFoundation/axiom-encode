@@ -67,7 +67,7 @@ SWITCHES = (
     (split, "REPLACEMENT_SPLIT_ENABLED"),
 )
 SWITCH_NAMES = tuple(name for _module, name in SWITCHES)
-# The shipped value of each switch: the only line of this file that a PR
+# The shipped value of each switch: the only part of this file that a PR
 # which turns a switch on changes (``docs/reviewed-replacement-activation.md``).
 SHIPPED = {name: False for name in SWITCH_NAMES} | {
     "REVIEWED_REPLACEMENT_RECEIPT_ENABLED": True,
@@ -285,6 +285,12 @@ def test_the_lane_has_exactly_the_listed_switches_each_declared_once():
     assert sorted(found) == sorted(SWITCH_NAMES)
     for module, name in SWITCHES:
         assert found[name] == [(Path(module.__file__).name, str(SHIPPED[name]))]
+
+
+def test_the_document_states_every_shipped_value():
+    text = ACTIVATION_DOC.read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `([A-Z_]+)` \| `(True|False)` \|$", text, re.M)
+    assert rows == [(name, str(SHIPPED[name])) for name in SWITCH_NAMES]
 
 
 def test_nothing_else_in_the_encoder_assigns_a_switch():

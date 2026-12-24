@@ -1172,6 +1172,10 @@ CASCADE_ON = (
     "u.UNIVERSE_VALIDATION_ENABLED = True\n"
 )
 F5_ON = "p.PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = True\n"
+CASCADE_OFF = CASCADE_ON.replace(
+    "PIN_CASCADE_ENABLED = True", "PIN_CASCADE_ENABLED = False"
+)
+F5_OFF = F5_ON.replace("True", "False")
 
 
 class CascadePackaging(hosted.Packaging):
@@ -1230,8 +1234,8 @@ def test_the_packaging_step_records_every_pin_refresh(tmp_path, lane_on, monkeyp
 @pytest.mark.parametrize(
     ("switches", "change", "reason"),
     [
-        ("", None, "switched off"),
-        (CASCADE_ON, None, "owner class is not-generated"),
+        (CASCADE_OFF + F5_ON, None, "switched off"),
+        (CASCADE_ON + F5_OFF, None, "owner class is not-generated"),
         (CASCADE_ON + F5_ON, _write(IMPORTED, b"rules: []\n"), UNNAMED),
         (CASCADE_ON + F5_ON, _unlink(canonical(CO)), "does not have"),
     ],
