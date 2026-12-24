@@ -31,7 +31,7 @@ from dataclasses import dataclass
 import yaml
 
 from .generalist_review_record import review_content_sha256
-from .yaml_serialization import is_yaml12_core_non_string
+from .yaml_serialization import Yaml12SafeDumper, is_yaml12_core_non_string
 
 #: The largest written-out file, in UTF-8 bytes. A larger one stays as it is.
 MAX_EXPANDED_BYTES = 512 * 1024
@@ -131,7 +131,7 @@ class _Writer:
         if id(node) not in self.quoted:
             self.quoted[id(node)] = yaml.dump(
                 node.value,
-                Dumper=yaml.SafeDumper,
+                Dumper=Yaml12SafeDumper,
                 default_style='"',
                 width=float("inf"),
                 allow_unicode=True,
