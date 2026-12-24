@@ -151,7 +151,6 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
 )
-from axiom_encode.harness.strict_statute_outline import strict_statute_outline
 from axiom_encode.numeric_equality import (
     proper_fraction_value,
     rulespec_numeric_values_equal,
@@ -5232,21 +5231,25 @@ def recognize_source_structure(
             sorted(branches, key=lambda branch: (branch.start, len(branch.path)))
         )
     # A listed record reads its outline with the U.S. Code levels below a
-    # clause (_US_CODE_OUTLINE_RECORDS). The only
-    # other place they open is a record listed for the strict reader.
+    # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    # A listed Colorado record reads upper-case roman items under a letter.
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
-    if view is None:
-        strict_view = _us_code_outline_listed_view(
-            source_text, corpus_citation_path, _STRICT_STATUTE_OUTLINE_RECORDS
+    colorado_view = _us_code_outline_listed_view(
+        source_text, corpus_citation_path, _COLORADO_OUTLINE_RECORDS
+    )
+    if colorado_view is not None:
+        return _with_display_paths(
+            replace(branch, text=source_text[branch.start : branch.end].strip())
+            for branch in _recognize_source_structure(
+                colorado_view,
+                sentence_markers=sentence_markers,
+                qualified_markers=_qualified_parenthesized_legal_outline_markers(
+                    colorado_view, upper_roman_items=True
+                ),
+            )
         )
-        if strict_view is not None:
-            strict = strict_statute_source_structure(strict_view, corpus_citation_path)
-            if strict:
-                return _with_display_paths(
-                    replace(branch, text=source_text[branch.start : branch.end].strip())
-                    for branch in strict
-                )
+    if view is None:
         return _with_display_paths(
             _recognize_source_structure(
                 source_text,
@@ -5263,38 +5266,6 @@ def recognize_source_structure(
         for branch in _us_code_outline_source_structure(
             view, sentence_markers=sentence_markers
         )
-    )
-
-
-def strict_statute_source_structure(
-    source_text: str, corpus_citation_path: str
-) -> tuple[SourceStructureBranch, ...]:
-    """Read an outline with upper-roman items that has only one possible reading.
-
-    Returns nothing when :func:`strict_statute_outline` refuses the text. The
-    recognizer calls this only for ``_STRICT_STATUTE_OUTLINE_RECORDS``. Call it
-    directly to compare a record's strict reading before listing the record.
-    """
-
-    outline = strict_statute_outline(source_text, corpus_citation_path)
-    if not outline:
-        return ()
-    return _recognize_source_structure(
-        source_text,
-        sentence_markers=False,
-        qualified_markers=tuple(
-            _OutlineMarker(
-                label.marker_start,
-                label.path,
-                (
-                    "paragraph"
-                    if label.category == "numeric" or len(label.path) == 1
-                    else "letter"
-                ),
-                label.label,
-            )
-            for label in outline
-        ),
     )
 
 
@@ -5876,12 +5847,43 @@ _US_CODE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
 )
 
 
-# Source records whose outline strict_statute_outline reads, in the same form as
-# _US_CODE_OUTLINE_RECORDS and matched in the same way. A record joins only when
-# somebody has compared its strict reading with the printed law: a wrong reading
-# can hide a provision from the completeness check. None is listed yet
-# (axiom-encode#2874).
-_STRICT_STATUTE_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = ()
+# Colorado sections whose outline runs (1), (a), (I), (A), so that (I) and (II) are
+# roman items under a letter, not the letters after (H). Matched as
+# _US_CODE_OUTLINE_RECORDS is. A record joins only when somebody has compared its
+# reading with the printed law, because a wrong reading can hide a provision from
+# the completeness check (axiom-encode#2921).
+_COLORADO_OUTLINE_RECORDS: tuple[tuple[str, str, int], ...] = (
+    (
+        "us-co/statute/10/10-16-104.9",
+        "7d0c010a901f407fd3a5b2cc530168abe9d08305b064d72624cea2774ef56e67",
+        2368,
+    ),
+    (
+        "us-co/statute/10/10-16-1204",
+        "b775ed3abadf1031393ecc93a021ab4e5857215da46ffd0f20e51a61f41f6188",
+        3798,
+    ),
+    (
+        "us-co/statute/39/39-22-2001",
+        "88cd5a2ba276bf1e708a4497d6eda3252c8492ab7d4a17f70d8dde00629c24f5",
+        4015,
+    ),
+    (
+        "us-co/statute/39/39-22-5404",
+        "6633a5ac9ace64171a0ab2e84d241a09b14e855ae7fff3383883117306147e06",
+        1351,
+    ),
+    (
+        "us-co/statute/39/39-31-104.5",
+        "4b6650b9738760126a2da70ff3f73a1084527487de0e3b5e82da9e3fedaafbfb",
+        6876,
+    ),
+    (
+        "us-co/statute/39/39-5-204",
+        "5eb6564fbfa6b40e5fb2c1c1d045154cbc57a5001668751ff6c30102647145ca",
+        1062,
+    ),
+)
 
 
 def _us_code_outline_record_is_listed(
@@ -5952,6 +5954,8 @@ def _us_code_outline_listed_view(
 
 def _qualified_parenthesized_legal_outline_markers(
     source_text: str,
+    *,
+    upper_roman_items: bool = False,
 ) -> tuple[_OutlineMarker, ...]:
     """Resolve a proven all-parenthesized U.S. legal outline.
 
@@ -5959,6 +5963,9 @@ def _qualified_parenthesized_legal_outline_markers(
     ``(a)(3)``, ``(a)(6)(ii)(G)(3)``, and ``(c)(3)``.  Use the conventional
     U.S. legal hierarchy only when sequential root subsections prove that the
     source is an outline; otherwise retain the legacy flat recognizer.
+
+    ``upper_roman_items`` also reads ``(I)``, ``(II)`` as roman items. It is for
+    listed records only, whose outline needs no proof from a second root.
     """
 
     line_matches = tuple(_PARENTHESIZED_OUTLINE_MARKER.finditer(source_text))
@@ -6059,6 +6066,7 @@ def _qualified_parenthesized_legal_outline_markers(
                 attached_parent_level=attached_parent_level,
                 outline_levels=outline_levels,
                 following_label=following_label,
+                upper_roman_items=upper_roman_items,
             )
             if (
                 marker_start in inline_marker_starts
@@ -6099,7 +6107,7 @@ def _qualified_parenthesized_legal_outline_markers(
         and _parenthesized_outline_label_follows(first, second, root_category)
         for first, second in itertools.pairwise(root_labels)
     )
-    return tuple(markers) if has_sequential_roots else ()
+    return tuple(markers) if has_sequential_roots or upper_roman_items else ()
 
 
 def _us_code_outline_readings(
@@ -7287,8 +7295,11 @@ def _parenthesized_legal_outline_level(
     attached_parent_level: int | None,
     outline_levels: Sequence[str],
     following_label: str | None = None,
+    upper_roman_items: bool = False,
 ) -> tuple[int, str]:
     categories = _parenthesized_legal_outline_categories(raw_label)
+    if upper_roman_items and _is_roman_outline_label(raw_label):
+        categories = (*categories, "roman")
     candidate_levels = tuple(
         level for level, category in enumerate(outline_levels) if category in categories
     )
