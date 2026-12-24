@@ -103,6 +103,7 @@ from __future__ import annotations
 
 import calendar
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
@@ -2842,44 +2843,60 @@ _GUIDANCE_DAY = (
     r"|November|December) [0-9]{1,2}, [0-9]{4}"
 )
 _GUIDANCE_CITATION = r"[0-9]{1,3} FR [0-9]{1,6}"
-#: The one form of a section footnote that dates nothing: it points to a guidance
-#: document, and its only date is the day that document was published. No other
-#: wording is read; a new one needs a reviewed change here.
+#: The one form of a section footnote that dates nothing: it points to a named
+#: guidance document, and its only date is the day that document was published.
+#: No other wording is read; a new one needs a reviewed change here.
 _GUIDANCE_FOOTNOTE = re.compile(
-    r"\[(?P<number>[1-9][0-9]?)\] For guidance, see (?P<title>[A-Za-z0-9 ]+?) published "
+    r"\[(?P<number>[1-9][0-9]?)\] For guidance, see "
+    r"(?:Exhibit [A-Z] to Attachment [1-9] of )?the DOJ Interim Guidance published "
     rf"(?:{_GUIDANCE_DAY} \({_GUIDANCE_CITATION}\)"
     rf"|at {_GUIDANCE_CITATION} on {_GUIDANCE_DAY})\."
 )
-_FOOTNOTE_MARK = re.compile(r"\[[0-9]+\]")
 
 
-def _is_guidance_footnotes(piece: str, section_body: str) -> bool:
-    """Whether ``piece`` is nothing but the guidance footnotes that end a section.
+def _guidance_footnote_count(piece: str, section_body: str) -> int:
+    """How many guidance footnotes ``piece`` is, or 0 when it is anything else.
 
     eCFR prints a section's footnotes behind its last paragraph, so they stand
     in the section's own text although each belongs to the place that prints
-    its number. The piece must end the section, hold one footnote per block,
+    its number. The piece must end the section, stand there only, hold one footnote per block,
     numbered from 1 without a gap, each in the form of
     :data:`_GUIDANCE_FOOTNOTE`, and the section must print every number before
     them. Any other block or word keeps the whole piece as text of the section.
     """
 
     body = section_body.rstrip()
-    if not body.endswith(piece):
-        return False
+    if not body.endswith(piece) or body.count(piece) != 1:
+        return 0
     notes = [
         _GUIDANCE_FOOTNOTE.fullmatch(block.strip())
         for block in re.split(r"\n[ \t]*\n", piece)
     ]
     if any(
-        note is None
-        or int(note["number"]) != number
-        or text_prints_any_date(note["title"])
+        note is None or int(note["number"]) != number
         for number, note in enumerate(notes, 1)
     ):
-        return False
+        return 0
     before = body[: -len(piece)]
-    return all(f"[{number}]" in before for number in range(1, len(notes) + 1))
+    if not all(f"[{number}]" in before for number in range(1, len(notes) + 1)):
+        return 0
+    return len(notes)
+
+
+def _can_cite_a_footnote(text: str, count: int) -> bool:
+    """Whether ``text`` prints a number that can be that of a footnote 1 to ``count``.
+
+    eCFR prints the same reference as ``[1]`` in one paragraph and as a bare
+    ``1`` in the next one, so every place counts where such a number stands
+    that is no part of a longer number and no paragraph marker ``(1)``. So does
+    the word "footnote".
+    """
+
+    text = unicodedata.normalize("NFKC", text)
+    return "footnote" in text.lower() or any(
+        re.search(rf"(?<![0-9])(?<![0-9]\.)(?!(?<=\(){n}\)){n}(?![0-9])", text)
+        for n in range(1, count + 1)
+    )
 
 
 def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
@@ -2895,8 +2912,9 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     that it reads, not a row that is missing.
 
     The guidance footnotes at the end of the section
-    (:func:`_is_guidance_footnotes`) count only for a unit whose text, or the
-    text above it, prints a footnote number: their text is not part of what the
+    (:func:`_guidance_footnote_count`) count only for a unit whose text or
+    heading, or the text above it, can cite one of them
+    (:func:`_can_cite_a_footnote`): their text is not part of what the
     corpus compared for the unit.
     """
 
@@ -2927,23 +2945,26 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
         ):
             return False
         above = ancestor_texts(corpus_citation_path, rows)
+        unit = rows.get(corpus_citation_path)
+        if unit is None:
+            return False
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return False
     texts = [rows[path].heading or "" for path in parents if path in rows]
-    notes: list[str] = []
+    notes, count = "", 0
     for item in above.ancestors:
         pieces = list(item.pieces)
-        if (
-            item.citation_path.count("/") == 4
-            and pieces
-            and _is_guidance_footnotes(pieces[-1], rows[item.citation_path].body)
-        ):
-            notes.append(pieces.pop())
+        # The section row; a paragraph below it has no footnotes of its own.
+        if item.citation_path.count("/") == 4:
+            count = _guidance_footnote_count(pieces[-1], rows[item.citation_path].body)
+            if count:
+                notes = pieces.pop()
         texts += pieces
-    if notes and any(
-        map(_FOOTNOTE_MARK.search, [*texts, rows[corpus_citation_path].body or ""])
+    if count and any(
+        _can_cite_a_footnote(text, count)
+        for text in (*texts, unit.heading or "", unit.body or "")
     ):
-        texts += notes
+        texts.append(notes)
     return not above.unproven and not any(map(text_prints_any_date, texts))
 
 

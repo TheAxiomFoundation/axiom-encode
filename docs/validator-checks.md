@@ -550,12 +550,15 @@ versions), in this order (`start_basis`):
   counts, as it does in the unit text), because a
   dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
   paragraphs under it. eCFR prints a section's footnotes behind its last
-  paragraph. They count only for a unit that prints a footnote number, itself
-  or in the text above it, when they are the last text of the section, one per
-  block, numbered from `[1]` without a gap, each number printed in the section,
-  and each exactly "[n] For guidance, see ... published" with the publication
-  day and the `FR` citation of that document. In any other form they count for
-  every unit of the section. A slice of a stored row and a unit composed of several
+  paragraph. In one exact form ("[n] For guidance, see ... the DOJ Interim
+  Guidance published", with the publication day and the `FR` citation) they
+  bar only a unit that can cite one of them: when it, its heading or the text
+  above it prints a number of a footnote anywhere but in a paragraph marker
+  or inside a longer number, or prints the word "footnote" (eCFR prints the
+  same reference as `[1]` and as a bare `1`). They must be the last text of
+  the section, one per block, numbered from `[1]` without a gap, each number
+  printed in the section. In any other form they count for every unit of the
+  section. A slice of a stored row and a unit composed of several
   rows have no such date: the text above a slice is not separated from it, and
   a row that was removed shows in none of the others. The date is a fact about
   text ("in force at least since"), not an effective date, and it does not say
