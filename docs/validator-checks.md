@@ -625,6 +625,11 @@ from the replaced module needs a basis like any other.
 
 Known limits of the rule:
 
+- A date in the surrounding text (`surrounding-context.txt`: the parent's own
+  text or the other blocks of a manual page) is neither a basis nor a barrier. A
+  page that states "effective 09/02/2025" in another block gives its date-silent
+  blocks no start from that date: they start at the snapshot or at a metadata
+  date, which can be later than the true start. The prompt says the same.
 - `created_date` is a capture field only on US Code rows (an http(s) URL on
   the host `uscode.house.gov`). On every other row it stays a stated date, because the
   P.L. 119-21 ingest writes the enactment date of the law under that name; a
