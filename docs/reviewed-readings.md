@@ -109,6 +109,8 @@ the barrier in place. So does a date in the heading, the corpus metadata, an
 amendment document or a start-date proof text: no record covers those. A
 manual unit, a module on the list of known unsupported starts, and the default
 dates `1974-01-01` and `2024-01-01` carry nothing, with or without a record.
+Neither does a capture date of the release, nor a rule of which the new module
+drops another start or an end date.
 
 A record lifts nothing when one of its dates agrees with a start of the same
 rule, in the old or the new module. Only the parts that the text prints count:

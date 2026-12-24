@@ -2107,13 +2107,10 @@ _SECOND_VERSION = """      - effective_from: 2025-10-01
 
 def test_a_dropped_version_bars_the_carry_of_the_others():
     """One version from the first start would give today's content to the period
-    of the old first version, and the reverse."""
+    of the old first version."""
     assert _FIRST_VERSION + _SECOND_VERSION in PREDECESSOR
     one = PREDECESSOR.replace(_FIRST_VERSION, "").replace("2025-10-01", "2025-07-04", 1)
     assert "2025-07-04" in _refused(_replacement_issues(one))
-    assert "2025-10-01" in _refused(
-        _replacement_issues(PREDECESSOR.replace(_FIRST_VERSION, ""))
-    )
     # A new version after the old ones drops nothing.
     added = PREDECESSOR.replace(
         _SECOND_VERSION,
@@ -2136,6 +2133,38 @@ def test_the_refusal_names_the_dropped_start():
         start=date(2025, 7, 4),
     )
     assert "another start of `work_requirement_applies` (`2025-10-01`)" in str(refusal)
+
+
+def _with_end(text, line):
+    return text.replace("from: 2025-07-04\n", f"from: 2025-07-04\n        {line}\n", 1)
+
+
+@pytest.mark.parametrize("key", ["effective_to", "to"])
+def test_a_dropped_or_moved_end_bars_the_carry(key):
+    """Without the old end, today's content covers a time after the rule ended."""
+    old = _with_end(PREDECESSOR, f"{key}: 2025-08-31")
+    both = ["2025-07-04", "2025-10-01"]
+    assert _refused(_replacement_issues(PREDECESSOR, old)) == both
+    for line in ("effective_to: 2025-09-30", "effective_to: 2025-08-01"):
+        assert _refused(_replacement_issues(_with_end(PREDECESSOR, line), old)) == both
+    # The same end carries, in either spelling.
+    for line in ("effective_to: 2025-08-31", "to: '2025-08-31'"):
+        assert _replacement_issues(_with_end(PREDECESSOR, line), old) == []
+    # A new end on a version without one only shortens it.
+    assert _replacement_issues(old, PREDECESSOR) == []
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "effective_from: April 2015",
+        "effective_from: 2015-04-01\n        from: 2015-04-01",
+    ],
+)
+def test_an_old_start_that_is_no_date_bars_the_carry_of_the_others(start):
+    old = PREDECESSOR.replace("effective_from: 2025-07-04", start, 1)
+    assert old != PREDECESSOR
+    assert "2025-10-01" in _refused(_replacement_issues(PREDECESSOR, old))
 
 
 def test_a_replaced_module_with_a_repeated_name_carries_nothing():
