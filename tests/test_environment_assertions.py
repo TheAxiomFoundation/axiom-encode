@@ -645,9 +645,30 @@ def _is_fail(node: ast.AST, fails: Iterable[str] = ()) -> bool:
     )
 
 
+# Nodes without children that nothing here asks about: half of a tree.
+MARKS = (ast.expr_context, ast.operator, ast.unaryop, ast.boolop, ast.cmpop)
+
+
+def _walk(node: ast.AST) -> list[ast.AST]:
+    """``node`` and its descendants in the order of ``ast.walk``, but ``MARKS``."""
+    found = [node]
+    for parent in found:
+        for field in parent._fields:
+            value = getattr(parent, field, None)
+            if isinstance(value, list):
+                found += [
+                    item
+                    for item in value
+                    if isinstance(item, ast.AST) and not isinstance(item, MARKS)
+                ]
+            elif isinstance(value, ast.AST) and not isinstance(value, MARKS):
+                found.append(value)
+    return found
+
+
 def _locals(function: ast.AST) -> set[str]:
     """The names ``function``, or a function within it, binds as its own."""
-    every = list(ast.walk(function))
+    every = _walk(function)
     shared = {
         name
         for node in every
@@ -791,7 +812,7 @@ def _rebinds(function: ast.AST, name: str) -> bool:
     (``_binds``), in any scope within it."""
     return any(
         node is not function and not isinstance(node, ast.arg) and _binds(node) == name
-        for node in ast.walk(function)
+        for node in _walk(function)
     )
 
 
@@ -908,7 +929,7 @@ def _class_fields(
     A base is read as the class ``known`` names (``Alias = Record`` too), or
     as the class of its name; ``plain`` is ``_shows_attributes``'s.
     """
-    every = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
+    every = [node for node in _walk(tree) if isinstance(node, ast.ClassDef)]
     classes = {node.name: node for node in every}
     bases = {**classes, **(known or {})}
     fields: dict[int, frozenset[str]] = {}
@@ -962,7 +983,7 @@ def _parameters(function: ast.AST) -> list[str]:
 
 def _launches(node: ast.AST) -> bool:
     """Whether code under ``node`` launches, or fakes launching, a process."""
-    for child in ast.walk(node):
+    for child in _walk(node):
         if isinstance(child, ast.keyword) and child.arg in ENVIRONMENT_KEYS:
             return True
         if isinstance(child, ast.Constant) and isinstance(child.value, str):
@@ -1103,7 +1124,7 @@ class _Check:
     ) -> None:
         self.tree = tree
         # Walked once: a module is large, and nothing below changes its tree.
-        every = list(ast.walk(tree))
+        every = _walk(tree)
         # Each function's code object, by name and first line (a decorated
         # function's starts at its first decorator).
         self.codes = {
@@ -1227,9 +1248,7 @@ class _Check:
         # them each function is in. A function's parameters and names live in
         # that one's scope.
         self.functions = list(_outermost(tree))
-        self.within = {
-            function: list(ast.walk(function)) for function in self.functions
-        }
+        self.within = {function: _walk(function) for function in self.functions}
         self.outer = {
             node: function
             for function, nodes in self.within.items()
@@ -1271,10 +1290,12 @@ class _Check:
         # The function or lambda each node is in. A function's decorators,
         # defaults and annotations are evaluated where it is defined.
         self.enclosing: dict[ast.AST, ast.AST | None] = {}
+        self.parents: dict[int, ast.AST] = {}
         for node in every:
             body = getattr(node, "body", []) if isinstance(node, FUNCTIONS) else []
             inner = {id(part) for part in (body if isinstance(body, list) else [body])}
             for child in ast.iter_child_nodes(node):
+                self.parents[id(child)] = node
                 self.enclosing[child] = (
                     node if id(child) in inner else self.enclosing.get(node)
                 )
@@ -1478,9 +1499,6 @@ class _Check:
         # Where each node sits, and each name's reads other than to call it: a
         # function read so may be passed, returned or installed, and then
         # called by code out of view (see ``_handed``).
-        self.parents = {
-            id(child): node for node in every for child in ast.iter_child_nodes(node)
-        }
         callees = {id(node.func) for node in every if isinstance(node, ast.Call)}
         self.reads: dict[str, list[ast.Name]] = {}
         for node in every:
@@ -1685,7 +1703,7 @@ class _Check:
                     carriers[prefix + name] = fields
 
         add("", _class_fields(tree, self._plain, self.known_classes))
-        for node in ast.walk(tree):
+        for node in _walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 if node.module.partition(".")[0] != "axiom_encode":
                     continue
@@ -3215,11 +3233,11 @@ class _Check:
             self.handing[id(helper)] = False
             names = {argument.arg for argument in _all_parameters(helper)} | {
                 node.name
-                for node in ast.walk(helper)
+                for node in _walk(helper)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and node is not helper
             }
-            within = {id(node) for node in ast.walk(helper)}
+            within = {id(node) for node in _walk(helper)}
             self.handing[id(helper)] = any(
                 self._toward(read)
                 for name in names
