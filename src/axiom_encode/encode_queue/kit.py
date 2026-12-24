@@ -82,6 +82,9 @@ BUNDLE_SCHEMA = "axiom-encode/contributor-results-bundle/v1"
 # Below this the runtime lacks fixes the first worklists need (PR 2486,
 # numeric-only values).
 MINIMUM_RUNTIME_VERSION = "0.2.2429"
+# After each version bump, the Contributor runtime floor workflow
+# (scripts/contributor_runtime_floor.py) reports when the floor below is behind
+# and the installable version to raise it to.
 # The oldest runtime a contributor run may use. Preflight accepts a runtime R
 # with CONTRIBUTOR_RUNTIME_FLOOR <= R <= the signing version (main's latest
 # bump), so a version bump on main does not force a new install. Landing does

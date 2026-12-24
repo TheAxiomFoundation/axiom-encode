@@ -35,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -84,7 +85,9 @@ SOURCE_GROUPS = (
     "state_manual",
 )
 COMPARATORS = ("<", "<=", ">", ">=", "==", "min", "max")
-ORIGINS = ("run", "stored")
+#: ``run``: run_reference.py on an installed runtime. ``stored``: queue attempts
+#: at the pins. ``kit``: one run of one arm of a local A/B kit at the pins.
+ORIGINS = ("run", "stored", "kit")
 SUBSTANTIVE_CLASSES = frozenset({"substantive", "mixed"})
 #: Key the CLI adds to each stored queue row: the results file it was read
 #: from (in memory only; the queue numbers attempts per run folder).
@@ -995,24 +998,42 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def generation_context_sha256(
-    citation: str, source_sha256: str, reference: Reference
+def generation_context_digest(
+    citation: str,
+    source_sha256: str,
+    *,
+    mode: str,
+    policy_tree: str,
+    corpus_release_sha256: str,
 ) -> str:
-    """Digest of the generation inputs outside the encoder (same for every runtime)."""
-    pins = reference.pins
+    """Digest of the generation inputs outside the encoder."""
     return _sha(
         json.dumps(
             {
                 "citation": citation,
                 "source_sha256": source_sha256,
-                "mode": pins["mode"],
+                "mode": mode,
                 "require_complete_source_unit": True,
                 "allow_context": [],
-                "policy_tree": pins["policy"]["tree"],
-                "corpus_release_sha256": pins["corpus"]["release_content_sha256"],
+                "policy_tree": policy_tree,
+                "corpus_release_sha256": corpus_release_sha256,
             },
             sort_keys=True,
         ).encode()
+    )
+
+
+def generation_context_sha256(
+    citation: str, source_sha256: str, reference: Reference
+) -> str:
+    """The digest at the reference pins (same for every runtime)."""
+    pins = reference.pins
+    return generation_context_digest(
+        citation,
+        source_sha256,
+        mode=pins["mode"],
+        policy_tree=pins["policy"]["tree"],
+        corpus_release_sha256=pins["corpus"]["release_content_sha256"],
     )
 
 
@@ -1399,12 +1420,17 @@ def build_run(
 
 
 def write_records(path: Path, records: Iterable[Mapping[str, Any]]) -> None:
-    """Write local attempt records and read them back through the strict reader."""
+    """Write local attempt records; a file the strict reader refuses is not kept."""
     path = Path(path)
-    path.write_text(
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
         "".join(json.dumps(r, sort_keys=True) + "\n" for r in records), encoding="utf-8"
     )
-    read_local_run(path)
+    try:
+        read_local_run(temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 # -- stored queue attempts -> outcomes ---------------------------------------------------
@@ -1679,10 +1705,13 @@ def compare_rows(previous: Mapping[str, Any], row: Mapping[str, Any]) -> dict[st
     return {
         "previous": {
             "version": previous["encoder"]["version"],
+            "commit": previous["encoder"]["commit"],
             "origin": previous["origin"],
+            "run_id": previous["run_id"],
         },
         # A stored row ran under the queue (signing supervisor, queue
-        # reviewer settings); a run row under the verification-only wrapper.
+        # reviewer settings); a run row under the verification-only wrapper
+        # of an installed runtime; a kit row under the kit's own runner.
         "origins": [previous["origin"], row["origin"]],
         "cross_origin": previous["origin"] != row["origin"],
         "gate_pass": _paired(previous, row, "gate_pass"),
@@ -1724,13 +1753,29 @@ def read_ledger(path: Path) -> list[dict[str, Any]]:
 
 
 def previous_row(
-    rows: Sequence[Mapping[str, Any]], row: Mapping[str, Any]
+    rows: Sequence[Mapping[str, Any]],
+    row: Mapping[str, Any],
+    *,
+    run_id: str | None = None,
 ) -> Mapping[str, Any] | None:
-    """The ledger row of the highest earlier encoder version of the same reference."""
+    """The row to compare with: the named run, or the last earlier runtime.
+
+    Without ``run_id``: the ledger row of the highest earlier encoder version
+    of the same reference, a ``run`` row before a ``stored`` one, then the row
+    with the most measured units, then the one added last. A ``kit``
+    row is used only by name, because an arm can be a draft that never became
+    a runtime, or can carry an option that no runtime has.
+    """
+    same = [r for r in rows if r["reference_sha256"] == row["reference_sha256"]]
+    if run_id is not None:
+        named = [r for r in same if r["run_id"] == run_id]
+        if not named:
+            raise ReferenceError(f"the ledger has no run {run_id!r} of this reference")
+        return named[-1]
     earlier = [
         r
-        for r in rows
-        if r["reference_sha256"] == row["reference_sha256"]
+        for r in same
+        if r["origin"] != "kit"
         and _version_key(r["encoder"]["version"])
         < _version_key(row["encoder"]["version"])
     ]
@@ -1739,25 +1784,49 @@ def previous_row(
     best = max(_version_key(r["encoder"]["version"]) for r in earlier)
     candidates = [r for r in earlier if _version_key(r["encoder"]["version"]) == best]
     runs = [r for r in candidates if r["origin"] == "run"]
-    return (runs or candidates)[-1]
+    # max keeps the first of equals, so read the ledger from its end.
+    return max(reversed(runs or candidates), key=lambda r: r["units_measured"])
 
 
 def append_ledger(path: Path, row: Mapping[str, Any]) -> None:
-    """Append a row; one row per (reference, encoder version, origin)."""
-    rows = read_ledger(path)
-    for existing in rows:
-        if (
-            existing["reference_sha256"] == row["reference_sha256"]
-            and existing["encoder"]["version"] == row["encoder"]["version"]
-            and existing["origin"] == row["origin"]
+    """Append a row; one row per (reference, encoder commit, run id).
+
+    Several runs of one encoder are several rows, so the spread between runs
+    stays visible. A run id names one run of one encoder: the same id with
+    another commit is refused as well.
+    """
+    for existing in read_ledger(path):
+        if (existing["reference_sha256"], existing["run_id"]) != (
+            row["reference_sha256"],
+            row["run_id"],
         ):
+            continue
+        if existing["encoder"]["commit"] != row["encoder"]["commit"]:
             raise ReferenceError(
-                f"the ledger already has a {row['origin']} row for "
-                f"{row['encoder']['version']}; a rerun is a new run id in a new ledger line "
-                "only after the old line is retired by hand"
+                f"the ledger has run {row['run_id']!r} with encoder commit "
+                f"{existing['encoder']['commit']}; one run is one encoder"
             )
+        raise ReferenceError(
+            f"the ledger already has run {row['run_id']!r} of encoder commit "
+            f"{row['encoder']['commit']}; a repeat is a new run with its own id"
+        )
     with Path(path).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def _public_comparison(comparison: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The comparison without the local run id and commit of the other row."""
+    if comparison is None:
+        return None
+    if "kit" in comparison["origins"]:
+        raise ReferenceError(
+            "the row is compared with a kit arm; a site point compares runtimes"
+        )
+    previous = comparison["previous"]
+    return {
+        **comparison,
+        "previous": {k: previous[k] for k in ("version", "origin")},
+    }
 
 
 def site_run_record(
@@ -1776,6 +1845,8 @@ def site_run_record(
             "refusing to publish a local-unsigned reference row; pass "
             "publish_local_unsigned to publish it labelled as a local run"
         )
+    if row["origin"] == "kit":
+        raise ReferenceError("a kit arm is no installed runtime; it has no site point")
     if row["units_measured"] != row["units"]:
         raise ReferenceError(
             f"{row['units'] - row['units_measured']} units were not measured; a site "
@@ -1818,6 +1889,6 @@ def site_run_record(
             "controls_refused_correctly": row["controls"]["refused_correctly"],
             "controls": row["controls"]["units"],
             "correct": row["correct"],
-            "comparison": row["comparison"],
+            "comparison": _public_comparison(row["comparison"]),
         },
     }
