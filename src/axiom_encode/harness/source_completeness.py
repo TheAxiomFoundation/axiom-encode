@@ -10862,7 +10862,7 @@ def _analyze_rulespec_payload(
         if (corpus_citation_path or "").startswith("nz/") and any(
             shape is not None and shape.cap is not None
             for shape in (
-                formula_shape(source_text, branch.start, branch.end, _states_operation)
+                formula_shape(source_text, branch.start, branch.end)
                 for branch in formula_branches
             )
         ):
@@ -37368,15 +37368,6 @@ _REDUCTION_PAST_A_LABEL = re.compile(
 )
 
 
-def _states_operation(text: str) -> bool:
-    """Whether the words state an operation, read or unread."""
-    return bool(
-        _UNREAD_OPERATION.search(text)
-        or _formula_operation_kinds(text)
-        or any(pattern.search(text) for pattern in _MARKED_CLAUSE_OPERATIONS.values())
-    )
-
-
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
@@ -37548,7 +37539,7 @@ def _formula_clause_readings(
     marks = branch.publisher_spans
     shape = None
     if rule_text is not None and path.startswith("nz/"):
-        shape = formula_shape(source_text, branch.start, branch.end, _states_operation)
+        shape = formula_shape(source_text, branch.start, branch.end)
     if rule_name not in (
         branch.rules_without_stray_readers
         if shape

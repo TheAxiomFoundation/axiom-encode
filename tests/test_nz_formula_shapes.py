@@ -1,14 +1,13 @@
 """Two exact New Zealand sentences and the formulas that they state.
 
-The modules and cases are made up, and so are the kinds of benefit in the
-sentence with two limits. The check gives a finding of the kind "formula" when it
-refuses a formula.
+The modules and cases are made up. The check gives a finding of the kind "formula"
+when it refuses a formula.
 """
 
 import pytest
 
 from axiom_encode.harness import source_completeness as sc
-from axiom_encode.harness.nz_formula_shapes import formula_shape
+from axiom_encode.harness.nz_formula_shapes import formula_shape, formula_states_shape
 from tests.test_nz_label_operands import analyse, marks_of
 
 ONE = (
@@ -40,10 +39,6 @@ def one(income):
     return max(0, income - 160) * 0.35
 
 
-def two(income, kites):
-    return round(max(0, income - (115 if kites else 160)) * 0.70, 2)
-
-
 def capped(contributions):
     return min(contributions * 0.25, 260.72)
 
@@ -70,15 +65,6 @@ def refused_one(formula, helpers=None, body=ONE, incomes=(100, 260), **more):
             if isinstance(helper, str):
                 outputs[name] = value(helper, {**given, **helpers}, helpers)
         cases.append((given, outputs))
-    return refused(body, formula, cases, None, helpers)
-
-
-def refused_two(formula, body=TWO, helpers=None, by_kind=two):
-    cases = [
-        ({"income": income, "is_kite_allowance": kites}, by_kind(income, kites))
-        for income in (100, 260)
-        for kites in (True, False)
-    ]
     return refused(body, formula, cases, None, helpers)
 
 
@@ -127,6 +113,29 @@ def test_a_sum_of_two_incomes_is_one_amount():
     assert not refused(ONE, f"max(0, {total} - 160) * 0.35", cases)
     assert refused(ONE, f"max(0, {total} + own_income - 160) * 0.35", cases)
     assert refused(ONE, "max(0, own_income - 160) * 0.35 + partner_income * 0", cases)
+
+
+@pytest.mark.parametrize(
+    "sum_of_names",
+    [
+        "income + children",
+        "income + base_rate",
+        "income + exempt_income",
+        "income + partner_income + children",
+        "income + partner_rent",
+        "children",
+        "base_rate",
+    ],
+)
+def test_another_amount_is_not_the_income(sum_of_names):
+    more = {
+        name: 300
+        for name in "children base_rate exempt_income partner_income partner_rent".split()
+    }
+    assert refused_one(f"max(0, {sum_of_names} - 160) * 0.35", **more)
+    assert refused_one(
+        "total * 0.35", {"total": f"max(0, {sum_of_names} - 160)"}, **more
+    )
 
 
 @pytest.mark.parametrize(
@@ -196,85 +205,18 @@ def test_rounding_of_the_rule_itself_stays_refused():
     assert refused_one("excess * 0.35", helpers)
 
 
-LIMIT = "if is_kite_allowance: 115 else: 160"
-
-
-@pytest.mark.parametrize(
-    "formula, helpers",
-    [
-        (f"max(0, income - ({LIMIT})) * 0.70", {}),
-        (
-            "if is_kite_allowance: max(0, income - 115) * 0.70 "
-            "else: max(0, income - 160) * 0.70",
-            {},
-        ),
-        (
-            "if not is_kite_allowance: max(0, income - 160) * 0.70 "
-            "else: max(0, income - 115) * 0.70",
-            {},
-        ),
-        (f"max(0, income - ({LIMIT})) * cents / 100", {"cents": 70}),
-        (
-            "max(0, income - (if is_kite_allowance: first else: second)) * 0.70",
-            {"first": 115, "second": 160},
-        ),
-    ],
-)
-def test_the_two_limits_pass(formula, helpers):
-    assert not refused_two(formula, helpers=helpers)
-
-
-@pytest.mark.parametrize(
-    "formula, by_kind",
-    [
-        (
-            "max(0, income - (if is_kite_allowance: 160 else: 115)) * 0.70",
-            lambda income, kites: two(income, not kites),
-        ),
-        ("max(0, income - 160) * 0.70", lambda income, kites: two(income, False)),
-        ("max(0, income - 115) * 0.70", lambda income, kites: two(income, True)),
-        (
-            f"max(0, income - ({LIMIT})) * 0.35",
-            lambda income, kites: two(income, kites) / 2,
-        ),
-        (
-            f"max(0, income - ({LIMIT})) * 0.70 + 3",
-            lambda income, kites: two(income, kites) + 3,
-        ),
-        (
-            "max(0, income - 115 - 160) * 0.70",
-            lambda income, kites: 0,
-        ),
-    ],
-)
-def test_wrong_uses_of_the_two_limits_stay_refused(formula, by_kind):
-    assert refused_two(formula, by_kind=by_kind)
-
-
-@pytest.mark.parametrize("name", ["special_case", "not_kite_allowance", "benefit_rate"])
-def test_a_condition_must_name_its_kind_of_benefit(name):
+def test_a_limit_for_each_kind_of_benefit_stays_refused():
+    # No name of a condition proves which kind of benefit it holds.
+    formula = "max(0, income - (if is_kite_allowance: 115 else: 160)) * 0.70"
     cases = [
-        ({"income": income, name: kites}, two(income, kites))
+        (
+            {"income": income, "is_kite_allowance": kites},
+            round(max(0, income - (115 if kites else 160)) * 0.70, 2),
+        )
         for income in (100, 260)
         for kites in (True, False)
     ]
-    formula = f"max(0, income - (if {name}: 115 else: 160)) * 0.70"
     assert refused(TWO, formula, cases)
-
-
-@pytest.mark.parametrize(
-    "old, new",
-    [
-        ("if the rate", "if 3 children live there and the rate"),
-        ("if the rate of benefit is a", "if the rate of benefit is not a"),
-        ("Schedule 1,", "Schedule 1, multiplied by the share,"),
-        ("; or (b)", "; plus (b)"),
-        ("$160 a week", "$160 a week; or (c) in a special case, $200 a week"),
-    ],
-)
-def test_other_paragraphs_do_not_match(old, new):
-    assert old in TWO
-    assert refused_two(f"max(0, income - ({LIMIT})) * 0.70", TWO.replace(old, new))
 
 
 @pytest.mark.parametrize(
@@ -315,12 +257,17 @@ def test_right_quarters_pass(formula, helpers):
         ("if contributions / 4 > 260.72: 260.72 else: contributions", {}),
         ("if contributions / 4 > 260.72: contributions / 4 else: 260.72", {}),
         ("if contributions < 0: 500 else: min(contributions / 4, 260.72)", {}),
+        ("min((contributions + credit) / 4, 260.72)", {}),
+        ("min((contributions + employer_contributions) / 4, 260.72)", {}),
+        ("min(credit / 4, 260.72)", {}),
     ],
 )
 def test_wrong_quarters_stay_refused(formula, helpers):
     # Not in a subsection 2: there the clause as printed asks for a 2, and a formula
     # that uses one meets it, before this change too.
-    assert refused_quarter(formula, helpers, body="7\n" + QUARTER, credit=90)
+    assert refused_quarter(
+        formula, helpers, body="7\n" + QUARTER, credit=90, employer_contributions=80
+    )
 
 
 def refused_beside(body, extra):
@@ -394,6 +341,8 @@ def test_other_reductions_do_not_match(old, new):
         ("$260.72 .", "$260.72 or half of the contributions, whichever is less."),
         ("$260.72 .", "$260.72 . The credit is doubled."),
         ("$260.72 .", "$260.72 .\nThe credit is doubled."),
+        ("$260.72 .", "$260.72 .\n50 cents is then taken off."),
+        ("$260.72 .", "$260.72 .\n4 additional amounts are payable."),
         ("equal to quarter", "equal to three quarters"),
         ("equal to quarter", "equal to three-quarter"),
         ("total member", "total reduced member"),
@@ -409,26 +358,31 @@ def test_other_quarters_do_not_match(old, new):
 def shape_of(row, clause=None):
     clause = clause or row
     start = row.index(clause)
-    return formula_shape(row, start, start + len(clause), sc._states_operation)
+    return formula_shape(row, start, start + len(clause))
 
 
 def test_an_addition_inside_the_clause_closes_the_shape():
     assert shape_of("2\n" + QUARTER)
     assert not shape_of("2\n" + QUARTER + " The credit is doubled.")
-    assert shape_of(TWO)
-    assert not shape_of(TWO.replace("if the rate", "if 3 children and the rate"))
+    assert shape_of(ONE)
+    assert not shape_of(TWO)
 
 
-def test_two_conditions_stay_refused():
-    cases = [
-        (
-            {"income": 260, "is_kite_allowance": kites, "is_kite_day": True},
-            two(260, kites),
-        )
-        for kites in (True, False)
-    ]
-    limit = "if is_kite_allowance and is_kite_day: 115 else: 160"
-    assert refused(TWO, f"max(0, income - ({limit})) * 0.70", cases)
+def test_a_formula_that_cannot_be_read_is_refused_quickly():
+    shape = shape_of(ONE)
+
+    def proved(formula, constants=None, rules=None):
+        return formula_states_shape(shape, formula, constants or {}, (rules or {}).get)
+
+    assert proved("max(0, income - 160) * 0.35")
+    assert not proved("max(0, income - 1e999) * 0.35")
+    assert not proved("max(0, income - limit) * 0.35", {"limit": "1/0"})
+    assert not proved("max(0, income - 160) * 0.35 / none", {"none": 0})
+    # Each rule reads the next one three times, so this would read over 700 texts.
+    rules = {f"a{n}": f"if a{n + 1} > 0: a{n + 1} else: a{n + 1}" for n in range(7)}
+    rules["a7"] = "income * 1"
+    assert proved("max(0, a5 - 160) * 0.35", rules=rules)
+    assert not proved("max(0, a0 - 160) * 0.35", rules=rules)
 
 
 def test_a_rounding_or_changing_rule_has_no_text_to_prove():

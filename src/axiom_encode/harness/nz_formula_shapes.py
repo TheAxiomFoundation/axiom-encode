@@ -9,21 +9,16 @@ states: the reduction above a limit, or a quarter up to a cap.
 
 import ast
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 
 _AMOUNT = r"\$(\d+(?:,\d{3})*(?:\.\d+)?)"
-_REDUCTION = (
-    r"(?:Income Test \d means that )?the applicable rate of benefit must be reduced by"
+_REDUCTION = re.compile(
+    r"Income Test \d means that the applicable rate of benefit must be reduced by"
     r" (\d{1,2}) cents for every \$1 of (?:the )?total income of the beneficiary and"
     r" the beneficiary['’]s spouse or partner that is more than"
-)
-_ONE_LIMIT = re.compile(rf"{_REDUCTION} {_AMOUNT} a week\.?", re.IGNORECASE)
-_KIND = r"((?:if|for|in) [^$;.—]+?)"
-_TWO_LIMITS = re.compile(
-    rf"{_REDUCTION},? ?[-–—]+ ?\(?a\)? {_KIND},? {_AMOUNT} a week[;,]?(?: or| and)?"
-    rf" \(?b\)? {_KIND},? {_AMOUNT} a week\.?",
+    rf" {_AMOUNT} a week\.?",
     re.IGNORECASE,
 )
 _QUARTER = re.compile(
@@ -33,20 +28,12 @@ _QUARTER = re.compile(
     rf" schemes up to a maximum amount of {_AMOUNT} ?\.?",
     re.IGNORECASE,
 )
-# After the quarter's subsection the row ends or numbers its next subsection.
-_NEXT_SUBSECTION = re.compile(r"\s*(?:\Z|\n\s*\(?\d+[A-Z]*\)?(?=\s))")
-_NEGATION = re.compile(
-    r"\b(?:not?|non|neither|never|other|without|except|exclud\w*|unless)\b"
+# After the quarter's subsection the row ends or numbers its next subsection, on a
+# line of its own or before a capital: "50 cents is then taken off" isn't one.
+_NEXT_SUBSECTION = re.compile(
+    r"\s*(?:\Z|\n[^\S\n]*\(?\d+[A-Z]*\)?[^\S\n]*(?:\n|(?=[A-ZĀĒĪŌŪ])))"
 )
-_CITATION = re.compile(
-    r"\b(?:clause|part|schedule|section|subsection) \d+\b", re.IGNORECASE
-)
-_OTHER_CASE = re.compile(r"in any other case", re.IGNORECASE)
-# Words of a paragraph that don't say which kind of benefit it is about.
-_COMMON_WORDS = frozenset(
-    "applicable beneficiary benefit case clause income limit part payable person rate"
-    " rates schedule section stated test that under week weekly which with zealand".split()
-)
+_PARTNER = frozenset({"spouse", "partner"})
 
 
 def _number(text: str) -> Fraction:
@@ -55,38 +42,41 @@ def _number(text: str) -> Fraction:
 
 @dataclass(frozen=True)
 class FormulaShape:
-    """The numbers of a matched sentence, with the kind of benefit of each limit."""
+    """The numbers of a matched sentence: a rate with a limit or with a cap."""
 
     rate: Fraction
-    limits: tuple[tuple[str, Fraction], ...] = ()
+    limit: Fraction | None = None
     cap: Fraction | None = None
 
+    def is_its_amount(self, names: frozenset[str]) -> bool:
+        """Whether the names can stand for the amount that the sentence takes.
 
-def formula_shape(
-    row: str, start: int, end: int, unread: Callable[[str], object]
-) -> FormulaShape | None:
+        Each has the sentence's word for it. Only the income may be a sum, of one
+        person's and the spouse's or partner's.
+        """
+
+        words = [set(name.lower().split("_")) for name in names]
+        if self.limit is None:
+            return len(words) == 1 and bool(
+                words[0] & {"contribution", "contributions"}
+            )
+        return all("income" in name for name in words) and (
+            len(words) == 1
+            or (len(words) == 2 and sum(bool(name & _PARTNER) for name in words) == 1)
+        )
+
+
+def formula_shape(row: str, start: int, end: int) -> FormulaShape | None:
     """The shape of the clause at these places of its row, or ``None``.
 
     A reduction must be the whole row, and a quarter a whole subsection.
-    ``unread`` finds an operation in the words for a kind of benefit.
     """
 
     # A row of a definition is one sentence, so a long row is no reduction.
     text = " ".join(row.split()) if len(row) < 2000 else ""
-    if one := _ONE_LIMIT.fullmatch(text):
-        return FormulaShape(Fraction(int(one[1]), 100), (("", _number(one[2])),))
-    if two := _TWO_LIMITS.fullmatch(text):
-        kinds = (two[2], two[4])
-        if any(
-            unread(kind)
-            or re.search(r"\d", _CITATION.sub("", kind))
-            or (_NEGATION.search(kind.lower()) and not _OTHER_CASE.fullmatch(kind))
-            for kind in kinds
-        ):
-            return None
+    if reduction := _REDUCTION.fullmatch(text):
         return FormulaShape(
-            Fraction(int(two[1]), 100),
-            ((two[2], _number(two[3])), (two[4], _number(two[5]))),
+            Fraction(int(reduction[1]), 100), limit=_number(reduction[2])
         )
     quarter = _QUARTER.fullmatch(" ".join(row[start:end].split()))
     if quarter and _NEXT_SUBSECTION.match(row, end):
@@ -114,10 +104,9 @@ class _Reader:
     constants: Mapping[str, object]
     rule_text: Callable[[str], str | None]
     at: _Line
-    condition: bool | None
     crossings: set[Fraction] = field(default_factory=set)
     amounts: set[frozenset[str]] = field(default_factory=set)
-    conditions: set[tuple[str, ...]] = field(default_factory=set)
+    texts_read: int = 0
     branches: dict[str, str] = field(default_factory=dict)
     open_rules: tuple[str, ...] = ()
 
@@ -129,6 +118,10 @@ class _Reader:
             _parse_formula_expression,
         )
 
+        # Rules that read each other again and again could take very long.
+        self.texts_read += 1
+        if self.texts_read > 500:
+            raise _Unread
         branches = {}
         while node := _first_formula_branch_node(text):
             if node.kind != "if" or len(node.choices) != len(node.selectors) + 1:
@@ -257,13 +250,6 @@ class _Reader:
                     raise _Unread
                 if (value := self.named(name, self.truth)) is not None:
                     return value
-                return self.free_condition(name)
-            case ast.Compare(
-                left=ast.Name(id=name),
-                ops=[ast.Eq()],
-                comparators=[ast.Constant(value=str() as value)],
-            ) if name not in self.constants and self.rule_text(name) is None:
-                return self.free_condition(name, value)
             case ast.Compare(left=left, ops=operators, comparators=comparators):
                 sides = [self.amount(side) for side in (left, *comparators)]
                 return all(
@@ -288,52 +274,21 @@ class _Reader:
                 return order != 0
         raise _Unread
 
-    def free_condition(self, *words: str) -> bool:
-        if self.condition is None:
-            raise _Unread
-        self.conditions.add(words)
-        return self.condition
 
-
-def _stated(shape: FormulaShape, limit: Fraction | None, at: _Line) -> set[_Line]:
+def _stated(shape: FormulaShape, at: _Line) -> set[_Line]:
     """What the sentence gives there, and where it bends, whatever the formula.
 
     Below nothing, a capped quarter may be negative or nothing.
     """
 
     (x, slope), rate, nothing = at, shape.rate, (Fraction(0), Fraction(0))
-    if limit is not None:
+    if (limit := shape.limit) is not None:
         above = x > limit or (x == limit and slope)
         return {((x - limit) * rate, slope * rate) if above else nothing}
     if x > shape.cap / rate or (x == shape.cap / rate and slope):
         return {(shape.cap, Fraction(0))}
     share = (x * rate, slope * rate)
     return {share, nothing} if x < 0 or (x == 0 and not slope) else {share}
-
-
-def _gives(
-    shape: FormulaShape,
-    limit: Fraction | None,
-    text: str,
-    readers: Callable[[_Line], _Reader],
-) -> Iterator[_Reader]:
-    """The readers of one walk over all amounts, or ``_Unread`` at a wrong value."""
-
-    bends = {limit if limit is not None else shape.cap / shape.rate, Fraction(0)}
-    place = Fraction(-(10**15))
-    # A formula that turns more often than this isn't one of the shapes.
-    for _step in range(64):
-        for slope in (0, 1):
-            at = (place, Fraction(slope))
-            reader = readers(at)
-            if reader.text(text, reader.amount) not in _stated(shape, limit, at):
-                raise _Unread
-            yield reader
-        ahead = {turn for turn in reader.crossings | bends if turn > place}
-        if not ahead:
-            return
-        place = min(ahead)
-    raise _Unread
 
 
 def formula_states_shape(
@@ -345,54 +300,26 @@ def formula_states_shape(
     """Whether the rule gives what the sentence states, for every amount.
 
     ``text`` is the rule's whole formula and ``rule_text`` the formula of another
-    rule that it reads. Exactly one amount may be unknown, or one sum of amounts.
-    With two limits, exactly one condition may be, and its name must share a word
-    with the kind of benefit whose limit it selects. Rounding, a call, a further
+    rule that it reads. Only one amount may be unknown. Rounding, a call, a further
     operand or a further condition isn't read, so it refuses the formula.
     """
 
-    limits = shape.limits or (("", None),)
-    orders = [(limits[0][1], limits[-1][1]), (limits[-1][1], limits[0][1])]
-    for turned, order in enumerate(orders[: len(limits)]):
-        amounts, conditions = set(), set()
-        try:
-            for condition, limit in zip((True, False), order, strict=True):
-                for reader in _gives(
-                    shape,
-                    limit,
-                    text,
-                    lambda at, condition=condition: _Reader(
-                        constants,
-                        rule_text,
-                        at,
-                        condition if len(limits) == 2 else None,
-                    ),
-                ):
-                    amounts |= reader.amounts
-                    conditions |= reader.conditions
-        except (_Unread, RecursionError):
-            continue
-        if len(amounts) != 1:
-            return False
-        if len(limits) == 1:
-            return True
-        if limits[0][1] == limits[1][1] and len(conditions) < 2:
-            return True
-        return len(conditions) == 1 and _names_kind(
-            " ".join(*conditions), limits[turned][0], limits[1 - turned][0]
-        )
+    bend = shape.limit if shape.limit is not None else shape.cap / shape.rate
+    amounts: set[frozenset[str]] = set()
+    place = Fraction(-(10**15))
+    # A formula that turns more often than this isn't one of the shapes.
+    for _step in range(64):
+        for slope in (0, 1):
+            at = (place, Fraction(slope))
+            reader = _Reader(constants, rule_text, at)
+            try:
+                if reader.text(text, reader.amount) not in _stated(shape, at):
+                    return False
+            except (_Unread, ArithmeticError, RecursionError, ValueError):
+                return False
+            amounts |= reader.amounts
+        ahead = {turn for turn in reader.crossings | {bend, 0} if turn > place}
+        if not ahead:
+            return len(amounts) == 1 and shape.is_its_amount(*amounts)
+        place = Fraction(min(ahead))
     return False
-
-
-def _names_kind(condition: str, kind: str, other: str) -> bool:
-    """Whether the condition's name is about this kind of benefit only."""
-
-    words = re.sub(r"[\W_]+", " ", condition.lower())
-    if _NEGATION.search(words):
-        return False
-    named = set(words.split()) - _COMMON_WORDS
-    kinds, others = (
-        {word for word in re.findall(r"[a-zāēīōū]{4,}", text.lower())}
-        for text in (kind, other)
-    )
-    return bool(named & (kinds - others)) and not named & (others - kinds)
