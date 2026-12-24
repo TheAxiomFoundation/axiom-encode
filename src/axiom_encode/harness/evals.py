@@ -20876,6 +20876,7 @@ def _run_codex_prompt_eval(
     unexpected_accesses: list[str] = []
     error = None
     stream_error = None
+    last_stream_error = None
     runtime_initialization_error = None
 
     for line in (stdout_text + stderr_text).splitlines():
@@ -20918,8 +20919,10 @@ def _run_codex_prompt_eval(
             # reconnects. The turn completed, so that error did not end it.
             stream_error = None
         elif payload.get("type") == "error":
-            stream_error = payload.get("message") or "Codex eval error"
-    error = error or stream_error
+            stream_error = str(payload.get("message") or "Codex eval error")
+            last_stream_error = stream_error
+    # Keep both: a usage limit must stay readable beside a disallowed command.
+    error = "\n".join(filter(None, (error, stream_error))) or None
 
     tokens = None
     if usage_payload is not None:
@@ -20974,7 +20977,12 @@ def _run_codex_prompt_eval(
         and not error
         and not ((wait_result.terminated_after_output or timed_out) and final_text)
     ):
-        error = (stdout_text + stderr_text).strip() or "Codex eval failed"
+        # An error that the turn recovered from says more than the whole stream.
+        error = (
+            last_stream_error
+            or (stdout_text + stderr_text).strip()
+            or "Codex eval failed"
+        )
     error = with_codex_model_availability_hint(error)
 
     return EvalPromptResponse(

@@ -148,18 +148,34 @@ def test_a_dropped_connection_fails_the_eval_only_if_the_turn_did_not_complete(
 def test_a_completed_turn_does_not_excuse_a_failed_process(tmp_path):
     response = _response(tmp_path, [DROPPED, ANSWER, COMPLETED], exit_code=1)
 
-    assert DROPPED["message"] in response.error
+    # Not the whole stream, which holds the model's answer.
+    assert response.error == DROPPED["message"]
+
+
+SKILLS_COMMAND = {
+    "type": "item.completed",
+    "item": {
+        "type": "command_execution",
+        "command": "cat policyengine-skills/snap/SKILL.md",
+    },
+}
 
 
 def test_a_completed_turn_does_not_excuse_a_disallowed_command(tmp_path):
-    command = {
-        "type": "item.completed",
-        "item": {
-            "type": "command_execution",
-            "command": "cat policyengine-skills/snap/SKILL.md",
-        },
-    }
-
-    response = _response(tmp_path, [command, DROPPED, ANSWER, COMPLETED])
+    response = _response(tmp_path, [SKILLS_COMMAND, DROPPED, ANSWER, COMPLETED])
 
     assert "PolicyEngine skills" in response.error
+    assert DROPPED["message"] not in response.error
+
+
+@pytest.mark.parametrize("command_first", [True, False])
+def test_a_usage_limit_stays_readable_beside_a_disallowed_command(
+    tmp_path, command_first
+):
+    limit = {"type": "error", "message": "You've hit your usage limit."}
+    events = [SKILLS_COMMAND, limit] if command_first else [limit, SKILLS_COMMAND]
+
+    response = _response(tmp_path, [*events, FAILED], exit_code=1)
+
+    assert "PolicyEngine skills" in response.error
+    assert limit["message"] in response.error
