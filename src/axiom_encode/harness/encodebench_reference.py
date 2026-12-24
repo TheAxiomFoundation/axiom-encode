@@ -40,14 +40,12 @@ import math
 import os
 import re
 from dataclasses import dataclass, field, replace
-from datetime import date as calendar_date
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import yaml
 
-from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.encodebench_encoder_track import LOCAL_UNSIGNED_EVIDENCE
 from axiom_encode.harness.encodebench_facts import (
     QUEUE_ATTEMPT_SCHEMA,
@@ -64,12 +62,16 @@ from axiom_encode.harness.encodebench_local_ab import (
     validate_local_attempt,
 )
 from axiom_encode.harness.encodebench_starts import (
+    NO_RELEASE,
+    BoundRelease,
     StartAudit,
     StartExpectation,
     StartsError,
     audit_starts,
     basis_code,
     default_starts,
+    expected_dates,
+    is_calendar_date,
     load_starts,
     parse_starts,
 )
@@ -258,15 +260,13 @@ def _validate_selection(value: Any, panel: str, where: str) -> None:
 def _validate_labels(value: Any, where: str) -> None:
     keys = {"protocol_sha256", "readers", "read_on"}
     _keys(value, keys, where, keys)
-    if not _HEX64.match(str(value["protocol_sha256"])):
+    if not _HEX64.fullmatch(str(value["protocol_sha256"])):
         raise ReferenceError(f"{where}.protocol_sha256: 64 hex required")
     readers = value["readers"]
     if isinstance(readers, bool) or not isinstance(readers, int) or readers < 2:
         raise ReferenceError(f"{where}.readers: at least two readers")
-    try:
-        calendar_date.fromisoformat(value["read_on"])
-    except (TypeError, ValueError):
-        raise ReferenceError(f"{where}.read_on: YYYY-MM-DD required") from None
+    if not is_calendar_date(value["read_on"]):
+        raise ReferenceError(f"{where}.read_on: YYYY-MM-DD required")
 
 
 def _validate_expect(expect: Any, where: str, allowed: set[str] = _EXPECT) -> None:
@@ -469,12 +469,15 @@ def load_reference(path: Path, starts: Path | None = None) -> Reference:
             _validate_selection(unit["selection"], panel, f"{where}.selection")
             if "labels" in unit:
                 _validate_labels(unit["labels"], f"{where}.labels")
+            dates = expected_dates(expect)
+            if not all(map(is_calendar_date, dates)):
+                raise ReferenceError(f"{where}.expect: {dates} holds no real date")
             try:
                 expected_starts[citation] = (
                     parse_starts(
                         expect["starts"],
                         f"{where}.expect.starts",
-                        present=expect.get("effective_from") or (),
+                        present=dates,
                     )
                     if "starts" in expect
                     else default_starts(expect["computed"])
@@ -1049,7 +1052,7 @@ StartCheck = Callable[[Mapping[str, Any], Path, "str | None"], StartAudit]
 
 
 def start_check(
-    reference: Reference, release: LocalCorpusRelease | None = None
+    reference: Reference, release: BoundRelease = NO_RELEASE
 ) -> StartCheck | None:
     """The start audit of this reference (``None``: it states no expectation)."""
     expectations = reference.starts
@@ -1464,7 +1467,7 @@ def build_run(
     reference: Reference,
     manifest: Path,
     texts: Mapping[str, str],
-    release: LocalCorpusRelease | None = None,
+    release: BoundRelease = NO_RELEASE,
 ) -> ReferenceRun:
     """Records (one per attempt, a note per unit not run) and outcomes of a run folder.
 
@@ -1832,11 +1835,16 @@ def fold_row(
 def _starts_block(
     reference: Reference, measured: Sequence[UnitOutcome]
 ) -> dict[str, Any] | None:
-    """The start audit of a row (``None``: the reference states no starts)."""
+    """The start audit of a row (``None``: the reference states no starts).
+
+    A refused unit is always measured, a gate pass perhaps not. So a count that
+    leaves out the unmeasured passes would show too few correct units. The row
+    gives ``correct_v2`` only when every gate pass was measured.
+    """
     if reference.starts is None:
         return None
-    audits = [o.starts for o in measured if o.starts is not None]
-    judged = [o for o in measured if o.correct_v2 is not None]
+    passes = [o for o in measured if o.gate_pass]
+    audits = [o.starts for o in passes if o.starts is not None]
     checks: dict[str, int] = {}
     reasons: dict[str, int] = {}
     for audit in audits:
@@ -1844,18 +1852,21 @@ def _starts_block(
             checks[finding["check"]] = checks.get(finding["check"], 0) + 1
         if audit.not_measured:
             reasons[audit.not_measured] = reasons.get(audit.not_measured, 0) + 1
+    if len(audits) < len(passes):
+        reasons["the module could not be read back"] = len(passes) - len(audits)
     return {
         "expectations_sha256": reference.starts_sha256,
         "basis_code": basis_code(),
-        "gate_passes": len([o for o in measured if o.gate_pass]),
-        "gate_passes_measured": sum(not a.not_measured for a in audits),
+        "gate_passes": len(passes),
+        "gate_passes_measured": len(passes) - sum(reasons.values()),
         "not_measured": dict(sorted(reasons.items())),
         "passes_with_a_finding": sum(bool(a.findings) for a in audits),
         "findings_by_check": dict(sorted(checks.items())),
-        # Out of the units whose starts were measured, never out of all.
-        "correct_v2": {
-            "correct": sum(bool(o.correct_v2) for o in judged),
-            "of": len(judged),
+        "correct_v2": None
+        if reasons
+        else {
+            "correct": sum(bool(o.correct_v2) for o in measured),
+            "of": len(measured),
         },
     }
 
@@ -1923,7 +1934,10 @@ def compare_rows(previous: Mapping[str, Any], row: Mapping[str, Any]) -> dict[st
 def _paired_starts(
     previous: Mapping[str, Any], row: Mapping[str, Any]
 ) -> dict[str, Any] | None:
-    """The pairs on ``correct_v2`` (``None``: a row without the same starts).
+    """The pairs on ``correct_v2``.
+
+    ``None`` when a row has no start audit, has other start expectations, or
+    has an unmeasured gate pass: such a pair could only lose units.
 
     ``same_basis_code`` is false when another version of the rule decided the
     basis in one of the rows. The rule can then be the difference: fold the
@@ -1931,6 +1945,8 @@ def _paired_starts(
     """
     old, new = previous.get("starts"), row.get("starts")
     if not old or not new or old["expectations_sha256"] != new["expectations_sha256"]:
+        return None
+    if old["correct_v2"] is None or new["correct_v2"] is None:
         return None
     return {
         **_paired(previous, row, "correct_v2"),

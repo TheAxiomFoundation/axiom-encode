@@ -123,13 +123,14 @@ check is the measure.
 ### First value of the landed modules (2026-12-24)
 
 This is the other population: modules that are on main, whatever encoder and
-reviewer made them. A seeded sample of 240 was read the same way.
+reviewer made them. A seeded sample of 240 was read by two readers, and a third
+one on a split.
 
 | Result | Modules |
 |---|---:|
 | Right | 126 |
 | Fault | 56 |
-| In doubt after a third reader | 7 |
+| In doubt | 7 |
 | Not read to an end: no computed output | 38 |
 | Not read to an end: other (4 of them have no text in the corpus) | 13 |
 
@@ -142,6 +143,12 @@ reviewer made them. A seeded sample of 240 was read the same way.
 
 - The rate counts the 182 settled modules, weighted to all of main. They carry
   the information of about 158.
+- **The 7 cases in doubt.** In 3 the third reader doubts what the text says. In 4
+  two of three readers said fault, and the coordinator set them to doubt because
+  the fault rests on a close reading. Protocol 1 has no such step. With these 4
+  as faults the value is 60 of 186, weighted 32% (25% to 39%).
+- One of the 56 is only a wrong start date, which protocol 1 does not count. The
+  weighted rate is the same without it.
 - **"No computed output" is a class of its own.** Such a module states duties or
   defers everything, so a formula cannot be wrong. It is not right and not a
   fault, and it is shown beside the rate.
@@ -491,6 +498,9 @@ date in v1, so its `only` waits for two readers.
   grow. A run that did not keep them is "not measured", not a pass. The same
   holds when the kept text, row or release differs from the pinned one. The
   reason stands in the row.
+- Amendment documents count only when they are in the workspace. The validator
+  does not get the ones that the size limit dropped, so the audit does not count
+  them.
 - The validator also leaves out a unit whose start comes from the publisher's
   amendment notes. The audit does the same.
 - After #2764 this finding catches only a step back. `forbidden` and `only` are
@@ -505,12 +515,14 @@ date in v1, so its `only` waits for two readers.
   only `only` and `forbidden` can find such a start. Open changes to the rule
   move this limit.
 - `correct` stays as it was. `correct_v2` stands beside it: `correct`, and no
-  start finding. A gate pass whose starts were not measured has no `correct_v2`,
-  also when a listed date already gave a finding, so that a run with missing
-  inputs does not count its faults only.
+  start finding. A gate pass whose starts were not measured has no `correct_v2`.
+  A refused unit always has one, so a count without the unmeasured passes would
+  be too low. The row therefore gives the count, and a comparison gives the
+  pairs, only when every gate pass was measured. All stored queue rows are
+  without it.
 - The row names the package version and the digest of the rule that decided the
   basis (`starts.basis_code`). Two rows are paired on `correct_v2` only with the
-  same start expectations. `same_basis_code: false` says that the rule itself
+  same start expectations, too. `same_basis_code: false` says that the rule itself
   changed between them; then fold the older run again, which needs no model call.
 
 **Check on stored runs.** The audit gives the numbers that the A/B test found with

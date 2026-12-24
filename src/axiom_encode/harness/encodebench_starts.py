@@ -40,6 +40,10 @@ from axiom_encode.harness.publisher_history_notes import corpus_publisher_histor
 if TYPE_CHECKING:
     from axiom_encode.harness.encodebench_reference import Reference
 
+#: The bound corpus release, or the reason why there is none.
+BoundRelease = LocalCorpusRelease | str
+NO_RELEASE = "no corpus release was given"
+
 STARTS_SCHEMA = "axiom-encode/encodebench-starts/v1"
 SCAFFOLD = start_date_evidence.SCAFFOLD_START.isoformat()
 
@@ -69,15 +73,19 @@ def default_starts(computed: bool) -> StartExpectation:
     return StartExpectation(basis_required=computed)
 
 
+def is_calendar_date(value: Any) -> bool:
+    """A real date as the string ``YYYY-MM-DD``, in no other ISO form."""
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def _dates(value: Any, where: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not value:
         raise StartsError(f"{where}: needs a non-empty list of dates")
     for item in value:
-        try:
-            good = isinstance(item, str) and date.fromisoformat(item).isoformat()
-        except ValueError:
-            good = False
-        if good != item:
+        if not is_calendar_date(item):
             raise StartsError(f"{where}: {item!r} is not a YYYY-MM-DD date")
     if len(set(value)) != len(value):
         raise StartsError(f"{where}: a date repeats")
@@ -110,9 +118,16 @@ def parse_starts(
     if only and set(present) - set(only):
         raise StartsError(
             f"{where}.only: leaves out {sorted(set(present) - set(only))}, which "
-            "effective_from expects"
+            "the unit expects"
         )
     return StartExpectation(basis_required=True, only=only, forbidden=every)
+
+
+def expected_dates(expect: Mapping[str, Any]) -> list[str]:
+    """Every date on which ``expect`` asks for a rule version."""
+    dates = list(expect.get("effective_from") or [])
+    dates += [v.get("effective_from") for v in expect.get("values") or []]
+    return sorted({d for d in dates if d})
 
 
 def load_starts(
@@ -148,7 +163,7 @@ def load_starts(
         entry["citation"]: parse_starts(
             entry["starts"],
             f"{path}: {entry['citation']}",
-            present=unit["expect"].get("effective_from") or (),
+            present=expected_dates(unit["expect"]),
         )
         for entry, unit in zip(units, reference.units)
     }, hashlib.sha256(raw).hexdigest()
@@ -193,22 +208,28 @@ def basis_code() -> dict[str, str]:
 
 
 def _amendment_context(manifest: Mapping[str, Any]) -> bool:
-    """Whether the encode had amendment documents, as its manifest records it."""
-    return bool(manifest.get("dropped_amendment_documents")) or any(
-        isinstance(item, dict) and "amendment" in str(item.get("kind") or "")
-        for item in manifest.get("context_files") or []
+    """Whether the validator had amendment documents, as the manifest records it.
+
+    Only the documents in the workspace count. The validator does not get the
+    ones that the size limit dropped (``dropped_amendment_documents``).
+    """
+    return any(
+        item["kind"] == "corpus_amendment_act" for item in manifest["context_files"]
     )
 
 
-def _workspace(module_path: Path, citation: str) -> Path | None:
-    """The one kept workspace of the attempt that wrote this module."""
+def _workspace(module_path: Path) -> Path | None:
+    """The one kept workspace of the attempt that wrote this module.
+
+    An attempt encodes one unit. The attestation in the workspace names it, and
+    the rule refuses to read another one, so the folder name is not compared.
+    """
     attempt = next(
         (p for p in Path(module_path).parents if (p / "timing.json").is_file()), None
     )
     if attempt is None:
         return None
-    slug = citation.replace("/", "-").replace(" ", "_")
-    found = sorted(attempt.glob(f"generated/_eval_workspaces/*/{slug}/workspace"))
+    found = list(attempt.glob("generated/_eval_workspaces/*/*/workspace"))
     return found[0] if len(found) == 1 else None
 
 
@@ -220,9 +241,9 @@ def _basis_findings(
     module_path: Path,
     release: LocalCorpusRelease,
 ) -> tuple[list[dict[str, str]], str | None]:
-    workspace = _workspace(module_path, citation)
+    workspace = _workspace(module_path)
     if workspace is None:
-        return [], "the attempt kept no workspace"
+        return [], "the attempt kept no workspace, or several"
     metadata = json.loads(
         (workspace / "source-metadata.json").read_text(encoding="utf-8")
     )
@@ -265,7 +286,7 @@ def audit_starts(
     expectation: StartExpectation,
     *,
     source: str | None,
-    release: LocalCorpusRelease | None,
+    release: BoundRelease,
 ) -> StartAudit:
     """Audit every stated start of one gate-pass module."""
     try:
@@ -300,8 +321,8 @@ def audit_starts(
         ]
     if not expectation.basis_required:
         return StartAudit(findings)
-    if release is None:
-        return StartAudit(findings, "no corpus release was given")
+    if isinstance(release, str):
+        return StartAudit(findings, release)
     if source is None:
         return StartAudit(findings, "no source text was given")
     try:

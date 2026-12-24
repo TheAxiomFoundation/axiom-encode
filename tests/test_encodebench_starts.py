@@ -12,6 +12,7 @@ import yaml
 
 from axiom_encode.corpus_resolver import resolve_local_corpus_source
 from axiom_encode.harness import encodebench_cli
+from axiom_encode.harness import encodebench_reference as reference_module
 from axiom_encode.harness import encodebench_starts as starts_module
 from axiom_encode.harness.encodebench_reference import (
     PANELS_V2,
@@ -25,6 +26,7 @@ from axiom_encode.harness.encodebench_reference import (
     start_check,
 )
 from axiom_encode.harness.encodebench_starts import (
+    NO_RELEASE,
     SCAFFOLD,
     StartAudit,
     StartExpectation,
@@ -97,6 +99,8 @@ def test_a_wrong_starts_file_is_refused(tmp_path, mutate, message):
         ({"basis": "required", "only": []}, (), "non-empty"),
         ({"basis": "required", "only": ["2024-02-30"]}, (), "not a YYYY-MM-DD"),
         ({"basis": "required", "only": ["20240701"]}, (), "not a YYYY-MM-DD"),
+        ({"basis": "required", "only": [False]}, (), "not a YYYY-MM-DD"),
+        ({"basis": "required", "forbidden": [0]}, (), "not a YYYY-MM-DD"),
         ({"basis": "required", "forbidden": [20240701]}, (), "not a YYYY-MM-DD"),
         ({"basis": "required", "only": ["2024-07-01"] * 2}, (), "repeats"),
         ({"basis": "required", "only": [SCAFFOLD]}, (), "expected and forbidden"),
@@ -147,6 +151,16 @@ LABELS = {"protocol_sha256": "a" * 64, "readers": 2, "read_on": "2026-12-24"}
 RANDOM = {"how": "random", "seed": 7, "stratum": "ui state_statute"}
 
 
+def _dated(**starts) -> dict:
+    """An expectation whose only date stands on a value."""
+    value = {"id": "limit", "any_of": [500], "effective_from": "2024-07-01"}
+    return {
+        "computed": True,
+        "values": [value],
+        "starts": {"basis": "required", **starts},
+    }
+
+
 def _load(tmp_path, data):
     path = tmp_path / "v2.expect.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False))
@@ -195,7 +209,15 @@ def test_each_panel_has_its_way_to_select(core, tmp_path, panel):
         ({"selection": {**RANDOM, "seed": "7"}}, "whole number"),
         ({"labels": {**LABELS, "readers": 1}}, "two readers"),
         ({"labels": {**LABELS, "read_on": "today"}}, "read_on"),
+        ({"labels": {**LABELS, "read_on": "20261224"}}, "read_on"),
         ({"labels": {**LABELS, "protocol_sha256": "x"}}, "protocol_sha256"),
+        ({"labels": {**LABELS, "protocol_sha256": "a" * 64 + "\n"}}, "64 hex"),
+        (
+            {"expect": {"computed": True, "effective_from": ["2026-99-99"]}},
+            "no real date",
+        ),
+        ({"expect": _dated(forbidden=["2024-07-01"])}, "expected and forbidden"),
+        ({"expect": _dated(only=["2025-07-01"])}, "leaves out"),
         ({"difficulty": "hard"}, "difficulty"),
         ({"expect": {"computed": True, "starts": {"basis": "no"}}}, "basis"),
     ],
@@ -255,7 +277,9 @@ def attempt(tmp_path):
         (workspace / "source-metadata.json").write_text(
             json.dumps({"source_attestation": resolved.to_attestation()})
         )
-        (workspace / "context-manifest.json").write_text(json.dumps(manifest or {}))
+        (workspace / "context-manifest.json").write_text(
+            json.dumps(manifest or {"context_files": []})
+        )
         module = folder / "generated" / "sol" / "unit.yaml"
         module.parent.mkdir()
         rules = [
@@ -322,19 +346,35 @@ def test_listed_dates_judge_a_printed_start(attempt):
     }
 
 
-@pytest.mark.parametrize(
-    "manifest",
-    [
-        {"dropped_amendment_documents": [{"citation_path": "x"}]},
-        {"context_files": [{"kind": "corpus_amendment_act"}]},
-    ],
-)
-def test_amendment_context_is_exempt_as_in_the_validator(attempt, manifest):
+def test_amendment_context_is_exempt_as_in_the_validator(attempt):
+    manifest = {"context_files": [{"kind": "corpus_amendment_act"}]}
     written = attempt("2008-10-01", SCAFFOLD, body=PRINTED, manifest=manifest)
     assert _ids(_audit(written)) == {
         f"start_forbidden:{SCAFFOLD}",
         f"start_without_basis:{SCAFFOLD}",
     }
+
+
+def test_a_dropped_amendment_document_exempts_nothing(attempt):
+    # The size limit dropped it, so the validator did not have it either.
+    manifest = {
+        "context_files": [{"kind": "canonical_target"}],
+        "dropped_amendment_documents": [{"citation_path": "x"}],
+    }
+    written = attempt("2008-10-01", body=PRINTED, manifest=manifest)
+    assert _ids(_audit(written)) == {"start_without_basis:2008-10-01"}
+
+
+def test_the_rule_reads_the_module_as_the_engine_does(attempt, monkeypatch):
+    written = attempt("2024-07-01", body=PRINTED)
+    seen = {}
+    monkeypatch.setattr(
+        starts_module.start_date_evidence,
+        "start_basis_issues",
+        lambda *_, **kwargs: seen.update(kwargs) or [],
+    )
+    _audit(written)
+    assert seen["raw_content"] == written[0].read_text()
 
 
 def test_publisher_notes_are_exempt_as_in_the_validator(attempt, monkeypatch):
@@ -343,6 +383,12 @@ def test_publisher_notes_are_exempt_as_in_the_validator(attempt, monkeypatch):
         starts_module, "corpus_publisher_history_notes", lambda *_: object()
     )
     assert _audit(written) == StartAudit()
+
+
+def _second_workspace(written):
+    (written[0].parents[2] / "generated/_eval_workspaces/sol/b/workspace").mkdir(
+        parents=True
+    )
 
 
 def _rewrite(written, name, change):
@@ -365,7 +411,9 @@ def _rewrite(written, name, change):
         ),
         (lambda w: _rewrite(w, "source-metadata.json", lambda t: "{}"), "not in the"),
         (lambda w: _rewrite(w, "context-manifest.json", lambda t: "["), "rule failed"),
+        (lambda w: _rewrite(w, "context-manifest.json", lambda t: "{}"), "failed"),
         (lambda w: (w[0].parents[2] / "timing.json").unlink(), "no workspace"),
+        (_second_workspace, "or several"),
     ],
 )
 def test_missing_or_changed_inputs_are_not_measured(attempt, spoil, reason):
@@ -375,9 +423,17 @@ def test_missing_or_changed_inputs_are_not_measured(attempt, spoil, reason):
     assert audit.findings == [] and reason in audit.not_measured
 
 
-@pytest.mark.parametrize("gone", ["release", "source"])
+def test_the_folder_name_of_the_unit_does_not_matter(attempt):
+    # The encoder writes `47:1` as `47-1`; the attestation names the unit.
+    written = attempt("2008-10-01", body=PRINTED)
+    workspace = next(written[0].parents[2].glob("generated/_eval_workspaces/*/*"))
+    workspace.rename(workspace.with_name("us-xx-statute-another-name"))
+    assert _ids(_audit(written)) == {"start_without_basis:2008-10-01"}
+
+
+@pytest.mark.parametrize("gone", [{"release": NO_RELEASE}, {"source": None}])
 def test_without_release_or_text_only_listed_dates_are_judged(attempt, gone):
-    audit = _audit(attempt(SCAFFOLD, "2008-10-01"), **{gone: None})
+    audit = _audit(attempt(SCAFFOLD, "2008-10-01"), **gone)
     assert _ids(audit) == {f"start_forbidden:{SCAFFOLD}"}
     assert audit.not_measured
 
@@ -452,23 +508,40 @@ def _row(reference, audits, run_id="r1"):
 
 
 def test_the_row_counts_starts_apart_from_correct(core):
-    row = _row(core, [StartAudit(), BASELESS, UNREAD])
+    row = _row(core, [StartAudit(), BASELESS])
     block = row["starts"]
-    assert row["correct"] == 3 + 8  # three passes and the refused controls
-    assert block["correct_v2"] == {"correct": 1 + 8, "of": 39}
-    assert (block["gate_passes"], block["gate_passes_measured"]) == (3, 2)
-    assert block["not_measured"] == {"no corpus release was given": 1}
-    assert block["findings_by_check"] == {"start_without_basis": 2}
+    assert row["correct"] == 2 + 8  # two passes and the refused controls
+    assert block["correct_v2"] == {"correct": 1 + 8, "of": 40}
+    assert (block["gate_passes"], block["gate_passes_measured"]) == (2, 2)
+    assert block["not_measured"] == {}
+    assert block["findings_by_check"] == {"start_without_basis": 1}
     assert row["audit_findings"] == 0
     assert set(block["basis_code"]) == {"folded_with", "rule_sha256"}
     assert _row(load_reference(REFERENCE), [None])["starts"] is None
 
 
+def test_an_unmeasured_pass_leaves_no_count_and_no_pairs(core):
+    # Refused units are always measured. With the passes left out, units could
+    # only get lost: 8 broken, 0 fixed, without any change of the encoder.
+    old = _row(core, [StartAudit()] * 20)
+    new = _row(core, [StartAudit(), UNREAD, None], "r2")
+    block = new["starts"]
+    assert block["correct_v2"] is None
+    assert (block["gate_passes"], block["gate_passes_measured"]) == (3, 1)
+    assert block["not_measured"] == {
+        NO_RELEASE: 1,
+        "the module could not be read back": 1,
+    }
+    assert compare_rows(old, new)["correct_v2"] is None
+    assert compare_rows(new, old)["correct_v2"] is None
+    assert compare_rows(old, new)["correct"]["paired_units"] == 40
+
+
 def test_pairs_on_correct_v2_need_the_same_starts(core):
-    old = _row(core, [BASELESS, StartAudit(), UNREAD])
+    old = _row(core, [BASELESS, StartAudit(), StartAudit()])
     new = _row(core, [StartAudit(), BASELESS, StartAudit()], "r2")
     pair = compare_rows(old, new)["correct_v2"]
-    assert (pair["fixed"], pair["broken"], pair["paired_units"]) == (1, 1, 39)
+    assert (pair["fixed"], pair["broken"], pair["paired_units"]) == (1, 1, 40)
     assert pair["same_basis_code"] is True
     other = copy.deepcopy(old)
     other["starts"]["basis_code"]["rule_sha256"] = "0" * 64
@@ -522,19 +595,100 @@ def test_the_starts_file_beside_the_reference_is_the_default(tmp_path):
 
 def test_the_key_file_of_the_run_is_the_default(core, tmp_path, monkeypatch):
     seen = []
-    monkeypatch.setattr(
-        encodebench_cli, "bind_release", lambda *a: seen.append(a) or "release"
-    )
-    kept = tmp_path / "kept.json"
+
+    def bind(corpus, pins, roots):
+        seen.append(roots)
+        if not roots.is_file():
+            raise StartsError("cannot be bound")
+        return "release"
+
+    monkeypatch.setattr(encodebench_cli, "bind_release", bind)
+    kept, named = tmp_path / "kept.json", tmp_path / "named.json"
     release = encodebench_cli._start_release
-    assert release(_args(), core, tmp_path, None) is None
-    assert release(_args(), core, tmp_path, kept) is None  # gone: not measured
+    assert release(_args(), core, tmp_path, None) == NO_RELEASE
+    # Gone: the starts are not measured, and the rest of the row stands.
+    assert "gone or does not fit" in release(_args(), core, tmp_path, kept)
     kept.write_text("{}")
     assert release(_args(), core, tmp_path, kept) == "release"
-    named = tmp_path / "named.json"
-    assert release(_args("--trust-roots", str(named)), core, tmp_path, kept)
-    assert [a[2] for a in seen] == [kept, named]
-    assert release(_args(), load_reference(REFERENCE), tmp_path, kept) is None
+    # A key file that the caller names must fit.
+    with pytest.raises(StartsError):
+        release(_args("--trust-roots", str(named)), core, tmp_path, kept)
+    assert seen == [kept, kept, named]
+    assert release(_args(), load_reference(REFERENCE), tmp_path, kept) == NO_RELEASE
+
+
+@pytest.fixture
+def audited(monkeypatch):
+    """The command with a bound release and a recorded start audit."""
+    calls = []
+
+    def audit(module, citation, expectation, *, source, release):
+        calls.append((module.is_file(), citation, source, release))
+        return BASELESS
+
+    monkeypatch.setattr(encodebench_cli, "bind_release", lambda *_: "the release")
+    monkeypatch.setattr(reference_module, "audit_starts", audit)
+    return calls
+
+
+def _fold(tmp_path, *extra) -> dict:
+    out = tmp_path / "row.json"
+    common = ["--reference", str(REFERENCE), "--row-out", str(out)]
+    common += ["--suite-manifest", str(REFERENCE.with_name(f"{SUITE}.yaml"))]
+    assert encodebench_cli.main(["reference", *common, *extra]) == 0
+    return json.loads(out.read_text())
+
+
+SUITE = "encodebench_reference_v1"
+UNIT = "us/statute/42/1382b/a/12"
+
+
+def test_a_run_folder_gets_its_starts_measured(tmp_path, core, audited, monkeypatch):
+    from tests.test_encodebench_reference import _make_run
+
+    run = _make_run(tmp_path, core, UNIT)
+    freeze = json.loads((run / "freeze.json").read_text())
+    (run / "freeze.json").write_text(json.dumps({**freeze, "runtime": "/opt/x"}))
+    monkeypatch.setattr(
+        encodebench_cli, "load_corpus_texts", lambda _p, w: {c: f"text {c}" for c in w}
+    )
+    row = _fold(tmp_path, "--run-dir", str(run), "--corpus", str(tmp_path))
+    assert audited == [(True, UNIT, f"text {UNIT}", "the release")]
+    assert row["starts"]["gate_passes_measured"] == 1
+    assert row["starts"]["passes_with_a_finding"] == 1
+    assert (row["correct"], row["starts"]["correct_v2"]["correct"]) == (1, 0)
+
+
+def test_a_kit_run_gets_its_starts_measured(tmp_path, core, audited, monkeypatch):
+    from tests.test_encodebench_kit import PASSING, KitFolder, _text
+
+    kit = KitFolder(tmp_path, core)
+    kit.config["trust_roots"] = "/opt/x/signing-trust-roots.json"
+    kit.freeze()
+    kit.attempt()
+    monkeypatch.setattr(
+        encodebench_cli,
+        "corpus_texts",
+        lambda kit, _load: {u.citation: _text(u.citation) for u in kit.units},
+    )
+    row = _fold(tmp_path, "--kit", str(kit.root), "--arm", "A", "--run", "r1")
+    assert audited == [(True, PASSING, _text(PASSING), "the release")]
+    assert row["starts"]["passes_with_a_finding"] == 1
+
+
+def test_a_stored_row_says_that_its_starts_are_not_measured(tmp_path, core):
+    from tests.test_encodebench_reference import _queue_row
+
+    outcomes, _ = reference_module.stored_outcomes(
+        [_queue_row(core, UNIT, tmp_path)],
+        core,
+        encoder_version="0.2.2446",
+        policy_tree_of=lambda _: core.pins["policy"]["tree"],
+        texts={UNIT: SILENT},
+    )
+    outcome = next(o for o in outcomes if o.citation == UNIT)
+    assert outcome.gate_pass and outcome.correct_v2 is None
+    assert outcome.starts.not_measured == NO_RELEASE
 
 
 def test_the_v1_file_is_the_frozen_one(core):

@@ -118,7 +118,8 @@ The rule needs the kept workspace of the attempt and the pinned corpus release.
 The release is checked with the key file of the run's runtime or of the kit;
 `--trust-roots <signing-trust-roots.json>` names another one. When an input is
 gone or differs, the starts of that pass are "not measured" and the row says
-why. The starts of a stored queue row are never measured.
+why; the rest of the row does not change. The row gives `correct_v2` only when
+every gate pass was measured. The starts of a stored queue row never are.
 
 ## Row
 
@@ -135,7 +136,7 @@ One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 | `audit_unmeasured` | gate passes whose module could not be read back; their `correct` is unknown |
 | `controls.refused_correctly` | control units that were refused, classified (`non_computational`, `deferred_only`), or passed with no substantive rule and no finding; an error or a timeout is not a refusal |
 | `correct` | computed units: substantive pass and no finding; control units: as `controls.refused_correctly` |
-| `starts` | the start audit: gate passes measured and not measured (with the reason), findings by check, `correct_v2` as "correct of measured", and the code that decided the basis |
+| `starts` | the start audit: gate passes measured and not measured (with the reason), findings by check, `correct_v2` (empty when a gate pass was not measured), and the code that decided the basis |
 | `per_unit[].correct_v2` | `correct`, and no start finding; empty for a gate pass whose starts were not measured |
 | `comparison` | paired with the previous row, or with the row that `--compare-to` names: per unit, exact McNemar on gate pass and on `correct`, over units measured in both; `previous` names the version, commit, origin and run id; `cross_origin` marks a pair of two origins (two runners) |
 | `kit` | (kit rows) kit name, arm, run, the arm's encoder options, how they depart from the pins, freeze digest, and the encoder version that folded the row |

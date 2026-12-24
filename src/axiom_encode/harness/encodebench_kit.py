@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from axiom_encode import __version__
-from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.encodebench_local_ab import (
     LOCAL_ATTEMPT_SCHEMA,
     read_local_run,
@@ -53,6 +52,7 @@ from axiom_encode.harness.encodebench_reference import (
     start_check,
     write_records,
 )
+from axiom_encode.harness.encodebench_starts import NO_RELEASE, BoundRelease
 
 KIT_RECORDS_SCHEMA = "axiom-encode/encodebench-kit-records/v1"
 RUN_LABEL = re.compile(r"^r([1-9]\d*)$")
@@ -575,7 +575,7 @@ def reference_outcomes(
     run: KitRun,
     reference: Reference,
     texts: Mapping[str, str],
-    release: LocalCorpusRelease | None = None,
+    release: BoundRelease = NO_RELEASE,
 ) -> list[UnitOutcome]:
     """Outcomes of the reference units in a kit run, in reference order.
 

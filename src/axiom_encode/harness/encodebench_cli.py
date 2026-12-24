@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from axiom_encode import __version__
-from axiom_encode.corpus_resolver import LocalCorpusRelease
 from axiom_encode.harness.encodebench_encoder_track import (
     fold_encoder_track,
     render_encoder_track_markdown,
@@ -84,7 +83,12 @@ from axiom_encode.harness.encodebench_report import (
     stage_fail_rates,
     stage_shares,
 )
-from axiom_encode.harness.encodebench_starts import bind_release
+from axiom_encode.harness.encodebench_starts import (
+    NO_RELEASE,
+    BoundRelease,
+    StartsError,
+    bind_release,
+)
 from axiom_encode.harness.encodebench_tags import UnitTags, compute_tags
 from axiom_encode.harness.eval_board import EvalBoardError
 
@@ -354,19 +358,24 @@ def _starts_file(args: argparse.Namespace) -> Path | None:
 
 def _start_release(
     args: argparse.Namespace, reference: Reference, corpus: Path, kept: Any
-) -> LocalCorpusRelease | None:
-    """The pinned release for the start audit.
+) -> BoundRelease:
+    """The pinned release for the start audit, or the reason why there is none.
 
-    ``--trust-roots``, else ``kept``: the key file that the run or kit used.
-    ``None`` (the file is gone) makes the start audit "not measured". A key
-    file that is there and does not fit refuses.
+    ``--trust-roots`` asks for the audit, so a release that does not fit then
+    refuses. With ``kept``, the key file that the run or kit used, it makes the
+    starts "not measured", and the rest of the row stands.
     """
     if reference.starts is None:
-        return None
-    roots = args.trust_roots or (Path(kept).expanduser() if kept else None)
-    if roots is None or (not args.trust_roots and not roots.is_file()):
-        return None
-    return bind_release(corpus, reference.pins["corpus"], roots)
+        return NO_RELEASE
+    pins = reference.pins["corpus"]
+    if args.trust_roots:
+        return bind_release(corpus, pins, args.trust_roots)
+    if kept is None:
+        return NO_RELEASE
+    try:
+        return bind_release(corpus, pins, Path(kept).expanduser())
+    except StartsError:
+        return "the corpus release or its key file is gone or does not fit"
 
 
 def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str, Any]:
