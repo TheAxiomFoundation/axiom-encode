@@ -34,6 +34,7 @@ from axiom_encode.cli import (
 )
 from axiom_encode.reviewed_pr_admission import AdmissionError
 from tests.environment_assertions import Names, hides_environment, unset_variable
+from tests.surrounding_context_fixtures import stub_surrounding_context
 from tests.test_cli import (
     AXIOM_ENCODE_TEST_VERSION,
     TEST_APPLY_SIGNING_BROKER,
@@ -320,6 +321,7 @@ class Run:
             "_install_apply_transaction": {"side_effect": self._install},
         }
         with contextlib.ExitStack() as stack:
+            stack.enter_context(stub_surrounding_context())
             for name, kwargs in stubs.items():
                 stack.enter_context(patch(f"axiom_encode.cli.{name}", **kwargs))
             stack.enter_context(

@@ -260,6 +260,7 @@ call is a note. An outcome not in this table is refused.
 | `incomplete_output` | added to `MODEL_OUTCOMES` by the parallel runner (validated, companion test file missing) | attempt | yes, failure at `tests` |
 | `infra_error`, `rate_limited`, `interrupted` | `NO_RESULT_OUTCOMES` (repeated) | infra | no |
 | `already_cited_on_main`, `review_retry_not_run` | `NOTE_OUTCOMES` (attempt 0, no encoder call) | note | not a fact row |
+| `context_incomplete` | final, no attempt budget: the pre-encode gate stopped before a model call | note | not a fact row |
 
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm

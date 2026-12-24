@@ -25,6 +25,7 @@ from ..source_text_signals import (
     rule_signal_outside_contents_entries,
     text_outside_contents_entries,
 )
+from .surrounding_context import IncompleteContext
 
 PRE_ENCODE_GATE_SCHEMA = "axiom-encode/pre-encode-gate/v1"
 PRE_ENCODE_GATE_MODES = ("report", "enforce")
@@ -33,6 +34,7 @@ DEFAULT_PRE_ENCODE_GATE_MODE = "enforce"
 CHECK_TOC_PAGE = "toc_page"
 CHECK_NO_OPERATIVE_TEXT = "no_operative_text"
 CHECK_REPEALED_TARGET = "repealed_target"
+CHECK_CONTEXT_INCOMPLETE = "context_incomplete"
 CHECK_EXISTING_MODULE = "existing_module"
 CHECK_UNENCODED_REFERENCE = "unencoded_reference"
 
@@ -43,6 +45,9 @@ PRE_ENCODE_CHECKS: Mapping[str, tuple[str, bool]] = {
     CHECK_TOC_PAGE: (SELECTION, False),
     CHECK_NO_OPERATIVE_TEXT: (SELECTION, True),
     CHECK_REPEALED_TARGET: (SELECTION, True),
+    # The unit's page has more text than the encoder input may hold, so a limit
+    # that another block states would stay unseen (`surrounding_context.py`).
+    CHECK_CONTEXT_INCOMPLETE: (CORPUS, True),
     CHECK_EXISTING_MODULE: (SELECTION, False),
     CHECK_UNENCODED_REFERENCE: (DEPENDENCY, False),
 }
@@ -347,11 +352,13 @@ def evaluate_pre_encode_gate(
     repealed_reason: str | None = None,
     rulespec_checkout_root: Path | None = None,
     corpus_row_exists: Callable[[str], bool] | None = None,
+    incomplete_context: IncompleteContext | None = None,
 ) -> GateResult:
     """Run the v1 checks on one resolved target.
 
     ``source`` is ``None`` when the resolver refused the target as repealed;
     ``repealed_reason`` then carries the resolver's message.
+    ``incomplete_context`` says why the text around the target cannot be given.
     """
 
     if mode not in PRE_ENCODE_GATE_MODES:
@@ -396,6 +403,17 @@ def evaluate_pre_encode_gate(
                     if empty_reason in _CORPUS_CONTENT_REASONS
                     else {}
                 ),
+            )
+        )
+
+    if incomplete_context is not None:
+        findings.append(
+            _finding(
+                CHECK_CONTEXT_INCOMPLETE,
+                mode=mode,
+                reason=incomplete_context.message,
+                evidence=(incomplete_context.page,),
+                subclass="content",
             )
         )
 

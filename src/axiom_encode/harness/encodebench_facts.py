@@ -84,7 +84,8 @@ ADVISORY_STAGES = ("reviewer", "record_review", "oracle")
 #: terminal results) and counts in rates;
 #: ``infra`` the runner repeats it (``NO_RESULT_OUTCOMES``) and it is left out
 #: of encoder rates;
-#: ``note`` a record with no encoder call (``NOTE_OUTCOMES``), not a fact row.
+#: ``note`` a record with no encoder call (``NOTE_OUTCOMES`` and
+#: ``CONTEXT_INCOMPLETE``), not a fact row.
 #: An outcome not listed here is refused, never guessed.
 QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "clean_candidate": "attempt",
@@ -105,6 +106,9 @@ QUEUE_OUTCOME_CLASSES: Mapping[str, str] = {
     "interrupted": "infra",
     "already_cited_on_main": "note",
     "review_retry_not_run": "note",
+    # The pre-encode gate stopped a block of a page that is too long to show:
+    # a final unit state, no encoder call.
+    "context_incomplete": "note",
 }
 
 

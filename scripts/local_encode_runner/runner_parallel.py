@@ -972,6 +972,7 @@ class ParallelRunner(R.Runner):
             raise R.StartRefused(f"preflight: supervised `encode --help` failed with exit {rc}: {last} "
                                  f"(full text in {self.root}/preflight-encode-help.log; "
                                  f"--skip-help-preflight skips this check)")
+        R.refuse_missing_encode_flags(view.cfg, view.root, self.pins["engine_ref"] or "", text, self.root)
 
     def foreign_pids(self) -> list[int]:
         """The serial "no other supervisor alive" rule, made exact for N workers: no supervisor process that
@@ -1650,6 +1651,12 @@ class ParallelRunner(R.Runner):
             auth = self.auth_check("after infrastructure error")
             if not auth["ok"]:
                 return "subscription auth pre-check failed: " + "; ".join(auth["problems"]), None
+            return None, None
+        if outcome == R.CONTEXT_INCOMPLETE:
+            # The gate stopped the unit before any model call. It is final and uses no attempt. It is no proof
+            # that the login works, so the infra, pause and unknown counters stay as they are.
+            self.log(f"{citation}: {R.CONTEXT_INCOMPLETE} (no model call, no attempt used): "
+                     f"{result['outcome_detail']}")
             return None, None
         self.consecutive_infra = 0
         if outcome in READABLE_OUTCOMES:

@@ -92,6 +92,7 @@ from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
     MANUAL_CONTENTS_HEADINGS,
     MANUAL_SECTION_CAPTIONS,
+    MANUAL_SECTION_TITLES,
     MISSOURI_FOOD_STAMP_BLOCK_SECTIONS,
     OREGON_OPEN_REVISION_CAPTIONS,
     REVIEWED_MANUAL_COMPOSITIONS,
@@ -150,7 +151,10 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
 )
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
 from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
@@ -10837,10 +10841,11 @@ def _analyze_rulespec_payload(
         deferred_paths=deferred_paths,
     )
     application_heading = None
-    if publisher_spans is not None:
+    if publisher_spans is not None or (corpus_citation_path or "").startswith("nz/"):
         rules_without_stray_numbers = _rules_without_stray_numbers(
             named_rules,
-            publisher_spans,
+            publisher_spans
+            or PublisherSpans(corpus_citation_path, source_text, (), ()),
             constants=artifact_numeric_bindings or (),
             extract_numeric_occurrences=extract_numeric_grounding_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -10853,7 +10858,8 @@ def _analyze_rulespec_payload(
             )
             for branch in formula_branches
         )
-        application_heading = publisher_spans.application_heading()
+        if publisher_spans is not None:
+            application_heading = publisher_spans.application_heading()
     control_branches = _source_control_branches(
         source_text,
         raw_source_text=raw_source_text,
@@ -22590,6 +22596,149 @@ def _us_manual_page_role_spans(
 
 
 # ---------------------------------------------------------------------------
+# US manuals with a recorded section list: a number that cites a sibling
+# section, and the label of a chart of a section.
+#
+# Georgia's SNAP manual cites a sibling section by its number and title
+# (`Refer to 3110 Expedited Application Processing .`, `( 3325 Enumeration )`)
+# and numbers each chart by its section (`Chart 3405.1`). The numeric gates
+# read one unit and its citation path, not the corpus, so the sections of the
+# manual come from `MANUAL_SECTION_TITLES`. Both rules are positive shapes,
+# apply only to a unit of a recorded manual and blank only the number or the
+# label. A manual, a number or a title that is not recorded keeps its demand.
+#
+# A section reference is a recorded section number that is directly followed,
+# on its line, by the recorded title of that same section, word for word and
+# with the same capitals. A title of one word must also be closed by `.`, `,`,
+# `;`, `)` or the end of the line. The number touches no word, number, decimal
+# point, comma, slash, `#`, `%`, dash or currency, comparison or arithmetic
+# sign. Across any white space, line breaks included, no number and no such
+# sign (`_us_locator_binding_character`) stands before it, and no `x` that is
+# a word of its own or follows a number (`3 x 3110 ...`, `30% x 3110 ...`). Its line is not a row of a quantity table. A number
+# without its title (`income below 3110`, `3110 or less`), with the title of
+# another section, or with a differently spelled title or last word keeps its
+# demand. Words after the complete title do not matter (`3205 Assistance
+# Units for policy ...`).
+#
+# Known limits. A count or amount without a sign that equals a section number
+# and stands before that section's exact title reads as a reference, also after
+# an operator or a comparison in words (`5000 minus 3420 Income .`). Where
+# the en-US tokenizer drops two numbers that only white space separates
+# (after it blanks `(2)` or `Step 2` between them), a blank reference or
+# label lets it read the other number alone, and that number gains a demand.
+_US_MANUAL_SECTION_NUMBER = re.compile(
+    rf"{_US_MANUAL_LABEL_START}(?P<number>\d{{3,5}}){_US_MANUAL_LABEL_END}"
+)
+_US_MANUAL_ONE_WORD_TITLE_CLOSE = re.compile(r"[ \t\u00a0]*(?:[.,;)](?!\d)|\r?\n|\Z)")
+# A chart label is the word `Chart`, the number of a recorded section of the
+# same manual (the unit's own or a sibling), a decimal point and a chart
+# number from 1 to 99 without a leading zero. The label keeps its demand
+# before a quantity word or a percent sign (`Chart 3405.1 percent`), before a
+# dash or slash and a digit (`Chart 3405.1-2`) and before a number or an
+# amount across white space
+# (`Chart 3405.1 18 months`): with the label blank, the tokenizer could read
+# that number with the word `Chart`. The same number without the word keeps
+# its demand. `CHART 3405.1` is not read here: the tokenizer reads an
+# all-capital word and its number as a label on every path.
+_US_MANUAL_CHART_LABEL = re.compile(
+    r"(?<![A-Za-z0-9])Chart[ \t\u00a0]+"
+    r"(?P<label>(?P<section>\d{3,5})\.[1-9]\d?)"
+    rf"{_US_MANUAL_LABEL_END}(?![\u2010-\u2015\u2212/-]\d)(?!\s*%)"
+    rf"(?!\s+{_US_MANUAL_QUANTITY_WORD})"
+    r"(?!\s*[$¢£¥€₹₩(+\u2010-\u2015\u2212-]?\s*\.?\d)"
+)
+_US_MANUAL_LINE_BOUNDARIES = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def _us_manual_recorded_sections(corpus_citation_path: str) -> Mapping[str, str]:
+    """The recorded `number: title` sections of the unit's manual, else none."""
+
+    if not _is_us_manual_citation_path(corpus_citation_path):
+        return {}
+    for namespace, sections in MANUAL_SECTION_TITLES.items():
+        if corpus_citation_path.startswith(namespace + "/"):
+            return sections
+    return {}
+
+
+@functools.lru_cache(maxsize=512)
+def _us_manual_section_title_follows(title: str) -> re.Pattern[str]:
+    """The title after its number: the same words, on one line."""
+
+    return re.compile(
+        r"[ \t\u00a0]+"
+        + r"[ \t\u00a0]+".join(re.escape(word) for word in title.split())
+        + r"(?![\w/&'’-])"
+    )
+
+
+def _us_manual_number_is_bound_before(text: str, start: int) -> bool:
+    """Whether a number, a sign or a multiplication stands before `start`.
+
+    The sign may touch the number or stand across any white space: no
+    window and no line limit.
+    """
+
+    before = text[:start].rstrip()
+    if not before:
+        return False
+    last = before[-1]
+    if last.isnumeric() or _us_locator_binding_character(last):
+        return True
+    if last == ":":
+        # A ratio (`1:3110`) binds; a colon before a space opens a reference.
+        return len(before) == start
+    if last == "(":
+        # `$ (3420 Income )`; `( 3420 Income )` after a word is a reference.
+        outer = before[:-1].rstrip()[-1:]
+        return bool(outer) and _us_locator_binding_character(outer)
+    # `3x`, `30% x`, `three x`, but not a word that ends in `x`.
+    return last in "xX" and not before[-2:-1].isalpha()
+
+
+def _us_manual_section_reference_spans(
+    text: str, *, corpus_citation_path: str
+) -> tuple[tuple[int, int], ...]:
+    """Sibling-section numbers before their title, and section chart labels."""
+
+    sections = _us_manual_recorded_sections(corpus_citation_path)
+    if not sections:
+        return ()
+    spans = [
+        chart.span("label")
+        for chart in _US_MANUAL_CHART_LABEL.finditer(text)
+        if chart["section"] in sections
+    ]
+    quantity_lines: frozenset[int] | None = None
+    for candidate in _US_MANUAL_SECTION_NUMBER.finditer(text):
+        title = sections.get(candidate["number"])
+        if title is None:
+            continue
+        start, end = candidate.span("number")
+        followed = _us_manual_section_title_follows(title).match(text, end)
+        if (
+            followed is None
+            or _us_manual_number_is_bound_before(text, start)
+            or (
+                len(title.split()) == 1
+                and not _US_MANUAL_ONE_WORD_TITLE_CLOSE.match(text, followed.end())
+            )
+        ):
+            continue
+        if quantity_lines is None:
+            quantity_lines = _manual_quantity_line_starts(text)
+        # The line start as `str.splitlines` finds it, which the quantity
+        # table reader uses.
+        line_start = 1 + max(
+            text.rfind(boundary, 0, start) for boundary in _US_MANUAL_LINE_BOUNDARIES
+        )
+        if line_start in quantity_lines:
+            continue
+        spans.append((start, end))
+    return tuple(spans)
+
+
+# ---------------------------------------------------------------------------
 # US locator shapes that the numeric tokenizer reads as values.
 #
 # A shape releases a number only when the text around it proves that the
@@ -25656,10 +25805,17 @@ def authoritative_numeric_recall_text(
             source_text, corpus_citation_path=corpus_citation_path
         ),
     )
+    # Both read the same text: a number that one of them blanks still binds
+    # its neighbour for the other.
     source_text = mask(
         source_text,
-        _us_numeric_locator_spans(
-            source_text, corpus_citation_path=corpus_citation_path
+        (
+            *_us_numeric_locator_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            ),
+            *_us_manual_section_reference_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            ),
         ),
     )
     source_text = mask(source_text, form_numeric_locator_spans(source_text))
@@ -32998,6 +33154,7 @@ def _companion_test_issues(
                 branch.text,
                 branch_path=branch.path,
                 independently_covered_paths=independently_covered_paths,
+                following=source_text[branch.end :],
             )
         )
         unconditional_nonapplicability_branches = tuple(
@@ -37182,6 +37339,13 @@ _UNREAD_OPERATION = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# A placeholder (``_placehold_numbers``) between the verb and its "by" is no word, so
+# ``_UNREAD_OPERATION`` could miss "abated under section MK 2 and section MK 3 by".
+_REDUCTION_PAST_A_LABEL = re.compile(
+    r"\b(?:abat|adjust|diminish|discount|lower|rais|scal)(?:e[sd]?|s|ing)?\b"
+    r"[^.;]{0,200}#[^.;]{0,200}\bby\b",
+    re.IGNORECASE,
+)
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
@@ -37213,23 +37377,86 @@ def _numbers_divided_by(text: str) -> list[float] | None:
     return numbers
 
 
+def _nz_formula_labels(part: str, path: str) -> set[tuple[int, int]]:
+    spans = set(_nz_numeric_recall_discharge_spans(part, corpus_citation_path=path))
+    spans.difference_update(
+        m.span("year") for m in _NZ_RECALL_PROGRAMME_YEAR.finditer(part)
+    )
+    for name in _NZ_RECALL_INCOME_TEST.finditer(part):
+        if _NZ_RECALL_MEANS_AFTER.match(part, name.end()) or (
+            name.start() == 0
+            and path.endswith("/definition/income-test-" + name["ordinal"])
+            and _NZ_RECALL_INCOME_TEST_CLOSER.match(part, name.end())
+        ):
+            spans.add(name.span("ordinal"))
+    return spans
+
+
+def _nz_textual_labels(
+    branch: SourceStructureBranch, path: str
+) -> set[tuple[int, int]]:
+    """Translate only parts whose original physical offsets are still known."""
+    labels = set()
+    offset = 0
+    parts = [
+        item
+        for item in branch.computation_chapeaux
+        if not (branch.start <= item[0] and item[1] <= branch.end)
+    ]
+    for start, end, part in [*parts, (branch.start, branch.end, branch.text)]:
+        if len(part) == end - start:
+            labels.update(
+                (offset + a, offset + b) for a, b in _nz_formula_labels(part, path)
+            )
+        offset += len(part) + 1
+    return labels
+
+
+def _placehold_numbers(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """Put a placeholder where each label's number stood, at the same length.
+
+    An earlier reference reads on through spaces: without its 2, "section MK 2,
+    40 hours" would be a list of two sections, and the 40 would be lost.
+    """
+    for start, end in spans:
+        text = text[:start] + "#" * (end - start) + text[end:]
+    return text
+
+
+def _nz_mask_operands(
+    branch: SourceStructureBranch, labels: set[tuple[int, int]]
+) -> SourceStructureBranch:
+    masked = _placehold_numbers(branch.computation_text, labels)
+    cues = []
+    offset = 0
+    for start, end, cue in branch.computation_chapeaux:
+        if not (branch.start <= start and end <= branch.end):
+            cue = masked[offset : offset + len(cue)]
+            offset += len(cue) + 1
+        cues.append((start, end, cue))
+    return replace(branch, text=masked[offset:], computation_chapeaux=tuple(cues))
+
+
 def _formula_clause_readings(
     branch: SourceStructureBranch,
     operation_kinds: frozenset[str] | None = None,
     *,
+    path: str = "",
     rule_name: str,
     formula: str,
     environment: dict[str, Any],
 ) -> Iterator[tuple[SourceStructureBranch, frozenset[str] | None]]:
-    """Read a formula clause as printed, then without the publisher's marks.
+    """Read a formula clause as printed, then without its labels.
 
     The number of a subsection, and a number inside a reference to another
-    section, is no operand, so a formula need not use it. Each reading comes
+    section, is no operand, so a formula need not use it. Nor is the number in a
+    New Zealand defined name ("Income Test 4 means"). Each reading comes
     with the operations the formula must perform (``None``: those its text
     states). The clause as printed comes first, so a formula that satisfied it
     still does. The second reading exists only where a publisher's mark in the
-    clause holds a digit, and it is stricter in three ways, because the printed
-    label no longer stops a wrong formula by accident:
+    clause holds a digit, or where a New Zealand clause prints such a name or
+    reference (``_nz_textual_labels``), and it is stricter in three ways, because
+    the printed label no longer stops a wrong formula by accident:
 
     - "÷" and the words of ``_MARKED_CLAUSE_OPERATIONS`` ask for their
       operation, so ``x * 52`` doesn't meet "÷ 52", and "dividing x by 12"
@@ -37244,17 +37471,22 @@ def _formula_clause_readings(
 
     yield branch, operation_kinds
     marks = branch.publisher_spans
-    if marks is None or rule_name not in branch.rules_without_stray_numbers:
+    if rule_name not in branch.rules_without_stray_numbers:
         return
-    row = marks.body.strip()
     parts = ((branch.start, branch.end, branch.text), *branch.computation_chapeaux)
-    numbered_marks = [
-        (mark_start, mark_end)
-        for mark_start, mark_end in marks.ranges
-        if re.search(r"\d", row[mark_start:mark_end])
-        and any(start <= mark_start and mark_end <= end for start, end, _text in parts)
-    ]
-    if not numbered_marks:
+    numbered_marks = []
+    if marks:
+        row = marks.body.strip()
+        numbered_marks = [
+            (mark_start, mark_end)
+            for mark_start, mark_end in marks.ranges
+            if re.search(r"\d", row[mark_start:mark_end])
+            and any(
+                start <= mark_start and mark_end <= end for start, end, _text in parts
+            )
+        ]
+    labels = _nz_textual_labels(branch, path) if path.startswith("nz/") else set()
+    if not numbered_marks and not labels:
         return
 
     def unmarked(start: int, end: int, text: str) -> str:
@@ -37277,10 +37509,14 @@ def _formula_clause_readings(
             (start, end, unmarked(start, end, text)) for start, end, text in parts[1:]
         ),
     )
+    if labels:
+        reading = _nz_mask_operands(reading, labels)
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
         _UNREAD_OPERATION.search(text)
+        or _UNREAD_OPERATION.search(text.replace("#", " "))
+        or _REDUCTION_PAST_A_LABEL.search(text)
         or divisors is None
         or not all(
             _formula_has_numeric_divisor(formula, environment, divisor)
@@ -37308,6 +37544,13 @@ _WRITTEN_NUMBER = re.compile(
 _WRITTEN_DATE = re.compile(r"(?:\A|(?<=[\"']))\d{4}-\d\d-\d\d(?=[\"']|\Z)")
 
 
+# A number that opens a line, alone on it or before a capital, an opening
+# quotation mark or the next cell of a table.
+_LINE_OPENING_NUMBER = re.compile(
+    r"^[^\S\n]*\(?(\d+)[A-Z]*\)?[^\S\n]*(?=$|[A-ZĀĒĪŌŪ|\"“‘])", re.MULTILINE
+)
+
+
 def _rules_without_stray_numbers(
     rules: Mapping[str, Mapping[str, Any]],
     marks: PublisherSpans,
@@ -37318,7 +37561,7 @@ def _rules_without_stray_numbers(
 ) -> frozenset[str]:
     """The names of the rules that no stray number touches.
 
-    A number is stray when the row prints it only inside the publisher's marks,
+    A number is stray when the row prints it only in labels or citations,
     such as a subsection's number or the number of a cited section, and also
     when it is a 2 or a 3 that the row doesn't print. The validator's own number
     check lets both pass. A rule holds every number that any version of it
@@ -37334,14 +37577,22 @@ def _rules_without_stray_numbers(
     """
 
     row = marks.body.strip()
-    unmarked_row = _mask_numeric_spans(row, marks.ranges)
+    labels = _nz_formula_labels(row, marks.citation_path)
+    ranges = (*marks.ranges, *labels)
+    unmarked_row = _placehold_numbers(_mask_numeric_spans(row, marks.ranges), labels)
+    if not marks.ranges:
+        # The row says nothing about its labels, so a number that opens a line,
+        # alone or before a capital, is taken for a subsection's.
+        openers = [m.span(1) for m in _LINE_OPENING_NUMBER.finditer(unmarked_row)]
+        ranges = (*ranges, *openers)
+        unmarked_row = _placehold_numbers(unmarked_row, openers)
     printed = extract_numeric_occurrences(unmarked_row)
     worded = _source_named_multiplier(unmarked_row)
     stray = {
         value
         for value in {2.0, 3.0}.union(
             float(number)
-            for start, end in marks.ranges
+            for start, end in ranges
             for number in re.findall(r"\d+(?:\.\d+)?", row[start:end])
         )
         # Times 1 changes nothing, and `1 - share` and `max(0, x)` need no source.
@@ -37538,6 +37789,7 @@ def _formula_execution_is_source_branch_witness(
                 rule_name=str(rule.get("name") or "").strip(),
                 formula=binding_execution.leaf,
                 environment=binding_execution.constant_environment,
+                path=corpus_citation_path or "",
             )
         )
 
@@ -47313,6 +47565,30 @@ def _source_is_agency_review_interrogative(text: str) -> bool:
     )
 
 
+# A clause that only names a form: its title or the foot of the page before (as on
+# form T2209), its protection marking, the credit's name and what the form calculates.
+# "When completed" is about the paper. But the demand that it raises also covers a
+# condition with no condition word in the same clause, such as "Only residents of
+# Ontario can claim this credit." So every word is listed, and any other word keeps it.
+_FORM_CREDIT = (
+    r"(?:(?:federal|foreign|income|non-business|provincial or territorial|tax) )+"
+    r"credits?"
+)
+_FORM_YEAR = r"(?: for 20(?:(?P=title_year)|(?P=foot_year)))?"
+_FORM_PURPOSE_CLAUSE = re.compile(
+    rf"(?:CRA Form [A-Z]+\d+ 20(?P<title_year>\d\d) (?i:{_FORM_CREDIT})"
+    r"|[A-Z]+\d+ E \((?P<foot_year>\d\d)\) Page \d+ of \d+)"
+    rf" Protected [ABC] when completed (?i:{_FORM_CREDIT})"
+    rf" Use this form to calculate the (?:{_FORM_CREDIT}|amount){_FORM_YEAR}"
+    r"(?: (?:that )?you can deduct from (?:your federal tax|the income tax payable to "
+    r"the province or territory you resided in at the end of the tax year)"
+    rf"{_FORM_YEAR})?\."
+)
+# A capital and a small letter must follow. "(a) ...", "A. ..." and "(for residents of
+# Ontario only)" belong to the clause.
+_NEW_SENTENCE = re.compile(r"\s*[A-Z][a-z]")
+
+
 def _source_exception_requires_paired_witness(
     text: str,
     *,
@@ -47320,15 +47596,20 @@ def _source_exception_requires_paired_witness(
     independently_covered_paths: set[tuple[str, ...]] | frozenset[tuple[str, ...]] = (
         frozenset()
     ),
+    following: str = "",
 ) -> bool:
     """Return whether a source condition has two locally testable states.
 
     Cross-reference reservations and unconditional non-applicability rules are
     still validated as source structure and formula/output coverage.  They do
     not, however, describe a local condition that companion cases can toggle.
+    Nor does a clause that only names a form and what it calculates, if
+    ``following``, the source after the clause, starts a new sentence.
     """
 
     collapsed = _collapse_text(text)
+    if _FORM_PURPOSE_CLAUSE.fullmatch(collapsed) and _NEW_SENTENCE.match(following):
+        return False
     if _source_is_agency_review_interrogative(collapsed):
         return False
     if _source_is_nonoperative_guidance_instruction(collapsed):
@@ -58448,7 +58729,10 @@ def _constant_rule_environment(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             formula = version["formula"]
             with contextlib.suppress(SyntaxError, ValueError):
-                value = ast.literal_eval(str(formula))
+                # `1 / 2` is the value 0.5 from its own start date, as `0.5` is.
+                value = proper_fraction_value(rule, formula)
+                if value is None:
+                    value = ast.literal_eval(str(formula))
                 if isinstance(value, (str, int, float, bool)) and not isinstance(
                     value,
                     complex,

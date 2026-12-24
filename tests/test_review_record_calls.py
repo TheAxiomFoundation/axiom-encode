@@ -24,6 +24,10 @@ from axiom_encode import cli
 from axiom_encode.cli import main
 from axiom_encode.generalist_review_chunks import chunked_prompt_sha256
 from axiom_encode.harness import validator_pipeline
+from tests.surrounding_context_fixtures import (
+    ancestor_text_of,
+    stub_surrounding_context,
+)
 from tests.test_candidate_review_record import (
     COMPANION,
     RULE,
@@ -302,19 +306,80 @@ def test_a_passed_record_whose_calls_do_not_fit_is_refused(tmp_path, change):
     assert admit(record) != []
 
 
+# --- A module that is cut at its recorded readings ----------------------------------------
+
+
+def reading(index: int) -> bytes:
+    lines = "".join(f"        Line {line} of the question.\n" for line in range(50))
+    return f"    - id: reading_{index}\n      question: |-\n{lines}".encode()
+
+
+READINGS = [reading(index) for index in range(20)]
+MODULE_WITH_READINGS = RULE.replace(
+    b"rules: []\n", b"  interpretations:\n" + b"".join(READINGS) + b"rules: []\n"
+)
+
+
+def test_a_record_of_a_module_cut_at_its_readings_admits_those_bytes_only(tmp_path):
+    record = make_record(
+        tmp_path, rule=MODULE_WITH_READINGS, output=reply(), source_text=source_for(1)
+    )
+
+    coverage = record["generalist_review"]["coverage"]
+    ends = [chunk["end"] for chunk in coverage["rulespec"]["chunks"]]
+    assert len(ends) > 1 and ends[-1] == len(MODULE_WITH_READINGS)
+    assert all(
+        MODULE_WITH_READINGS[end:].startswith(b"    - id: reading_")
+        for end in ends[:-1]
+    )
+    assert record["status"] == "passed"
+    assert admit(record, rulespec_sha256=sha(MODULE_WITH_READINGS)) == []
+    for other in (
+        MODULE_WITH_READINGS.replace(READINGS[7], b""),
+        MODULE_WITH_READINGS.replace(b"reading_7", b"reading_x"),
+    ):
+        assert admit(record, rulespec_sha256=sha(other)) != []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r, module: module["chunks"].pop(),
+        lambda r, module: module["chunks"].pop(0),
+        lambda r, module: module["chunks"][1].update(start=module["size"] - 1),
+        lambda r, module: module.update(size=module["size"] + 1),
+        lambda r, module: r["calls"].pop(),
+        lambda r, module: r["calls"][1].update(prompt_sha256="0" * 64),
+    ],
+)
+def test_a_record_that_saw_less_of_the_readings_is_refused(tmp_path, change):
+    record = make_record(
+        tmp_path, rule=MODULE_WITH_READINGS, output=reply(), source_text=source_for(1)
+    )
+    change(record, record["generalist_review"]["coverage"]["rulespec"])
+
+    assert admit(record, rulespec_sha256=sha(MODULE_WITH_READINGS)) != []
+
+
 # --- review-record create always leaves a record -------------------------------------------
 
 
 def run_create(tmp_path, repo, out, *, output, source_text, raise_in=None):
     (tmp_path / "corpus").mkdir(exist_ok=True)
     patches = [
+        stub_surrounding_context(),
         patch("axiom_encode.cli.load_rulespec_local_corpus_release"),
         patch(
             "axiom_encode.cli.resolve_corpus_source_unit",
             **(
                 {"side_effect": RuntimeError("corpus release signature is invalid")}
                 if raise_in == "source"
-                else {"return_value": SimpleNamespace(body=source_text)}
+                else {
+                    "return_value": SimpleNamespace(
+                        body=source_text,
+                        source_attestation={"requested_corpus_citation_path": CITATION},
+                    )
+                }
             ),
         ),
         patch(
@@ -518,3 +583,29 @@ def test_a_normal_record_cannot_carry_an_error_text(tmp_path):
     record = make_record(tmp_path)
     record["error"] = "ignored?"
     assert admit(record) != []
+
+
+def test_create_reviews_the_text_around_the_attested_unit(tmp_path, monkeypatch):
+    prompts = []
+    real = scripted
+
+    def capturing(output):
+        answer = real(output)
+
+        def run(prompt, **kwargs):
+            prompts.append(prompt)
+            return answer(prompt, **kwargs)
+
+        return run
+
+    promotion = _Promotion(tmp_path / "p")
+    monkeypatch.setitem(run_create.__globals__, "scripted", capturing)
+    run_create(
+        tmp_path,
+        promotion.repo,
+        tmp_path / "record.json",
+        output=reply(score=8.5),
+        source_text=source_for(1),
+    )
+    assert prompts
+    assert all(ancestor_text_of(CITATION) in prompt for prompt in prompts)
