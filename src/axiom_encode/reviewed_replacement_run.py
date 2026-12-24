@@ -98,6 +98,18 @@ _VALIDATOR_IDENTITIES: Final = frozenset(
     {"axiom-encode", "axiom-encode promote-reviewed-candidate"}
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# Digests that stand for no evidence: all zeros, and the digest of empty
+# input. The generator evidence is a dispatcher claim that no step of the
+# lane can verify against an encoder run (``docs/reviewed-pr-promotion.md``,
+# "Generator evidence"); these two values are refused so that a placeholder
+# is never signed as evidence. ``reviewed_replacement_receipt`` refuses the
+# same set (a test keeps them equal).
+PLACEHOLDER_EVIDENCE_SHA256: Final = frozenset(
+    {
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    }
+)
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
 _ACTOR = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -135,12 +147,40 @@ def _require_enabled() -> None:
         raise AdmissionError(SWITCHED_OFF)
 
 
+def generator_problems(generator: object) -> list[str]:
+    """What is wrong with the generator of a replacement request, or nothing.
+
+    Exactly ``identity`` (the text form the receipt admits, never the
+    central validator) and ``evidence_sha256`` (64 lowercase hex, never a
+    placeholder digest, ``PLACEHOLDER_EVIDENCE_SHA256``). Both are the
+    dispatcher's claim: the lane checks their form, binds them into the
+    review binding and the receipt, and verifies them against nothing else.
+    Pure: it reads no switch.
+    """
+    if (
+        not isinstance(generator, dict)
+        or set(generator) != GENERATOR_FIELDS
+        or not isinstance(generator["identity"], str)
+        or _GENERATOR_IDENTITY.fullmatch(generator["identity"]) is None
+        or not isinstance(generator["evidence_sha256"], str)
+        or _SHA256.fullmatch(generator["evidence_sha256"]) is None
+    ):
+        return [
+            "replacement generator must be exactly identity and a 64-hex "
+            "evidence_sha256"
+        ]
+    if generator["evidence_sha256"] in PLACEHOLDER_EVIDENCE_SHA256:
+        return ["replacement generator evidence_sha256 is a placeholder digest"]
+    if generator["identity"] in _VALIDATOR_IDENTITIES:
+        return ["replacement generator names the central validator"]
+    return []
+
+
 def replacement_request_problems(value: object) -> list[str]:
     """What is wrong with the dispatch request of a replacement, or nothing.
 
     The request is the value of the promotion wrapper key ``replacement``:
-    exactly ``generator`` (``identity`` and ``evidence_sha256``, in the form
-    the receipt admits, not the central validator), ``behavior_change_record``
+    exactly ``generator`` (``generator_problems``), ``behavior_change_record``
     (an object or ``null``; its content is checked by ``replacement_check`` in
     the writer) and ``review_binding`` (the binding the local review step
     wrote, ``docs/reviewed-replacement-review-record.md``; only its form is
@@ -151,22 +191,7 @@ def replacement_request_problems(value: object) -> list[str]:
             "replacement request must hold exactly generator, "
             "behavior_change_record and review_binding"
         ]
-    problems = []
-    generator = value["generator"]
-    if (
-        not isinstance(generator, dict)
-        or set(generator) != GENERATOR_FIELDS
-        or not isinstance(generator["identity"], str)
-        or _GENERATOR_IDENTITY.fullmatch(generator["identity"]) is None
-        or not isinstance(generator["evidence_sha256"], str)
-        or _SHA256.fullmatch(generator["evidence_sha256"]) is None
-    ):
-        problems.append(
-            "replacement generator must be exactly identity and a 64-hex "
-            "evidence_sha256"
-        )
-    elif generator["identity"] in _VALIDATOR_IDENTITIES:
-        problems.append("replacement generator names the central validator")
+    problems = generator_problems(value["generator"])
     record = value["behavior_change_record"]
     if record is not None and (not isinstance(record, dict) or not record):
         problems.append("replacement behavior_change_record must be an object or null")
