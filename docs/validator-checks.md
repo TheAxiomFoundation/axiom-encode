@@ -1374,12 +1374,11 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
-**A pair of cases in an ended version.** For
-`complete-source-unit:tests/exception-pair-missing`, such a pair counts only while the
-last version of its rule that quotes the clause still gives the two cases the same kind
-of effect (`harness/pair_version.py`). Helpers and parameters count too; a new limit is
-read at its old amount. Nothing is said of a version between, of a clause that names
-the year of the change, or of a new limit that is out of reach.
+**A pair of cases in an ended version** counts only while the last version of its rule
+that quotes the clause gives the two cases the same kind of effect
+(`harness/pair_version.py`), with helpers and parameters, and a new limit at its old
+amount. Not covered: a version between, a clause that names the year of the change,
+and a new limit out of reach.
 
 ## The heading of a tax form
 

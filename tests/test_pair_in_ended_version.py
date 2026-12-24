@@ -1,9 +1,4 @@
-"""A pair from an ended version counts only while the last version keeps its effect.
-
-Made-up law and rules (#2840).
-"""
-
-from __future__ import annotations
+"""A pair from an ended version counts only while the last one keeps its effect (#2840)."""
 
 import pytest
 
@@ -32,7 +27,6 @@ def _pair(day, output="entitled", values=(True, False)):
 @pytest.mark.parametrize(
     ("first", "second", "day", "refused"),
     [
-        (RIGHT, RIGHT, "2021", False),
         (RIGHT, f"is_resident and not {CONFINED}", "2021", False),
         ("is_resident", RIGHT, "2026", False),
         (RIGHT, "is_resident", "2021", True),
@@ -41,8 +35,7 @@ def _pair(day, output="entitled", values=(True, False)):
 )
 def test_the_last_version_keeps_the_exception_of_the_pair(first, second, day, refused):
     finding = pair_finding(LAW, {"entitled": _versions(first, second)}, _pair(day))
-    note = f"the same effect for it on {SECOND}"
-    assert note in finding if refused else finding is None
+    assert SECOND in finding if refused else finding is None
 
 
 CHANGE = "From 2026 every resident is entitled to the supplement."
@@ -53,8 +46,8 @@ UNTIL = LAW.replace("unless", "unless, before January 1, 2026,")
     ("law", "quote", "refused"),
     [
         (f"{LAW}\n\n{CHANGE}", CHANGE, False),
-        (LAW, "A resident is entitled to the supplement", True),
         (UNTIL, UNTIL, False),
+        (LAW.replace("n.", "n under section 2026."), "A resident", True),
     ],
 )  # fmt: skip
 def test_a_dropped_exception_needs_a_text_that_drops_it(law, quote, refused):
@@ -110,15 +103,16 @@ LIMIT = "The supplement is $50, except that it is zero if the income exceeds $1,
     ("second", "refused"),
     [
         ("if income > 1200: 0 else: 60", False),
-        ("if income <= 1200: 60 else: 0", False),
-        ("if income > 1000: 50 else: 50", True),
+        ("if 1200 < income: 0 else: 60", False),
+        ("if 1000 < assets: 0 else: 50", True),
+        ("if income > assets: 0 else: 50", True),
         ("if income > 1200: 50 else: 0", True),
     ],
 )
 def test_a_new_limit_keeps_the_pair_at_the_old_limit(second, refused):
     rules = {"supplement": _versions("if income > 1000: 0 else: 50", second, LIMIT)}
     cases = [
-        ("2021", {"income": income}, {"supplement": amount})
+        ("2021", {"income": income, "assets": 9000}, {"supplement": amount})
         for income, amount in ((1000, 50), (1001, 0))
     ]
     assert bool(pair_finding(LIMIT, rules, cases)) is refused

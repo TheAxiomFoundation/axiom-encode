@@ -4,16 +4,16 @@ An old pair, from a version that has ended, counts only when the last version
 that rests on the same text gives the two cases the same kind of effect.
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from . import source_completeness as sc
 
-# The limit of a comparison, as a number or a name.
-_LIMIT = re.compile(r"(?<=[<>=])(\s*)([A-Za-z_]\w*|\d[\d_]*(?:\.\d+)?)(?![\w.(])")
+_VALUE = r"([A-Za-z_]\w*|\d[\d_]*(?:\.\d+)?)"
+_COMPARISON = re.compile(rf"{_VALUE}\s*\)?\s*[<>=]=?\s*\(?\s*{_VALUE}(?![\w.(])")
+# A year that isn't the number of a section or an Act.
+_YEAR = re.compile(r"(?<!section )(?<!Act )(?<!Act, )\b((?:19|20)\d\d)\b", re.I)
 
 
 def _last_period(rule: dict[str, Any], branch_text: str) -> tuple[str, str] | None:
@@ -55,7 +55,6 @@ def drop_ended_pairs(
     notes: dict[Any, str] | None,
 ) -> set[Any]:
     """Leave out pairs that the last version no longer shows, with a note."""
-
     kept = set()
     for witness in sorted(witnesses, key=repr):
         cases = asserted_by_rule.get(witness.rule_name, ())
@@ -67,11 +66,10 @@ def drop_ended_pairs(
             kept.add(witness)
         elif notes is not None:
             notes[branch] = (
-                f" A pair for `{witness.rule_name}` that switches "
-                f"`{witness.selector_name}` lies in an ended version, and the rule "
-                f"doesn't show the same effect for it on {last}. Check that version. "
-                "If it is right, add a pair on or after that day, or let its proof "
-                "quote only the sentence that changed the law."
+                f" A pair on `{witness.selector_name}` lies in an ended version, and "
+                f"`{witness.rule_name}` doesn't show the same effect for it on {last}. "
+                "If that version is right, add a pair on or after that day, or let "
+                "its proof quote only the sentence that changed the law."
             )
     return kept
 
@@ -91,22 +89,18 @@ def _ended_since(
     day = sc._normalized_case_period(pair[0])
     reads = sc._rule_transitive_read_names(name, principal_rules)
     rules = {n: principal_rules[n] for n in {name} | (reads & principal_rules.keys())}
+    versions = [v for rule in rules.values() for v in rule.get("versions") or ()]
     starts = [
-        str(version.get("effective_from") or "")
-        for rule in rules.values()
-        for version in rule.get("versions") or ()
-        if isinstance(version, dict)
-    ] + [
-        str(start)
-        for read in reads
-        if isinstance(value := environment.get(read), sc._TemporalFormulaValue)
-        for start, _end, _value in value.versions
+        str(v.get("effective_from") or "") for v in versions if isinstance(v, dict)
     ]
+    for read in reads:
+        if isinstance(value := environment.get(read), sc._TemporalFormulaValue):
+            starts += [str(start) for start, _end, _value in value.versions]
     last = max((s for s in starts if period[0] <= s < period[1]), default=period[0])
     if not sc._is_iso_calendar_date(day) or not day < last:
         return None
-    years = range(int(day[:4]) + 1, int(last[:4]) + 1)
-    if any(re.search(rf"\b{y}\b", branch_text) for y in (*years, int(last[:4]) - 1)):
+    years = {int(year) for year in _YEAR.findall(branch_text)}
+    if years & {int(last[:4]) - 1, *range(int(day[:4]) + 1, int(last[:4]) + 1)}:
         # The sentence names the change itself: "until 2025", "from 2026".
         return None
 
@@ -116,12 +110,14 @@ def _ended_since(
         {n: text(rule, case) or "" for n, rule in rules.items()}
         for case in (pair[0], later[0])
     ]
-    if witness.calendar_attainment_age is not None:
+    aged = witness.calendar_attainment_age is not None
+    if aged or witness.numeric_transition or witness.maximum_transitions:
+        known = sc._formula_environment_for_case
+        both = (known(environment, case) for case in (pair[0], later[0]))
+        texts[1] = _with_old_limits(texts, *both)
+    if aged:
         # The same birth date has another age on the later day.
-        same = [{n: _LIMIT.sub("#", t) for n, t in each.items()} for each in texts]
-        return None if same[0] == same[1] else last
-    if witness.numeric_transition is not None or witness.maximum_transitions:
-        texts[1] = _with_old_limits(texts, pair[0], environment)
+        return None if texts[0] == texts[1] else last
     rules = {
         **principal_rules,
         **{n: {**r, "versions": [{"formula": texts[1][n]}]} for n, r in rules.items()},
@@ -133,17 +129,30 @@ def _ended_since(
     return None if effect == _effect(name, pair, principal_rules, environment) else last
 
 
+def _limits(text: str, known: dict[str, Any]) -> list[tuple[str, int, int]]:
+    """Each compared name with the place of its limit, a number or a parameter."""
+    found = []
+    for match in _COMPARISON.finditer(text):
+        for limit, tested in ((2, 1), (1, 2)):
+            if match[limit][0].isdigit() or match[limit] in known:
+                found.append((match[tested], *match.span(limit)))
+                break
+    return found
+
+
 def _with_old_limits(
-    texts: Sequence[dict[str, str]], case: dict[str, Any], environment: dict[str, Any]
+    texts: Sequence[dict[str, str]], known: dict[str, Any], later: dict[str, Any]
 ) -> dict[str, str]:
     """The new formulas with the old limits, which the old amounts lie beside."""
-    known = sc._formula_environment_for_case(environment, case)
     result = {}
     for name, new in texts[1].items():
-        old = [str(known.get(m[2], m[2])) for m in _LIMIT.finditer(texts[0][name])]
-        if len(old) == len(_LIMIT.findall(new)):
-            limits = iter(old)
-            new = _LIMIT.sub(lambda match: f"{match[1]}{next(limits)}", new)
+        old: dict[str, list[str]] = {}
+        for tested, start, end in _limits(texts[0][name], known):
+            limit = texts[0][name][start:end]
+            old.setdefault(tested, []).append(str(known.get(limit, limit)))
+        for tested, start, end in reversed(_limits(new, later)):
+            if old.get(tested):
+                new = f"{new[:start]}{old[tested].pop()}{new[end:]}"
         result[name] = new
     return result
 
@@ -157,14 +166,12 @@ def _effect(
     """How the result moves from the first case to the second; ``None`` if unknown."""
     values = []
     for case in pair:
+        shared = {"formula_environment": environment}
         known = sc._case_dependency_environment(
-            rules, case, formula_environment=environment, require_asserted_value=False
+            rules, case, require_asserted_value=False, **shared
         )
         execution = sc._case_formula_execution(
-            rules[rule_name],
-            case,
-            formula_environment=environment,
-            dependency_environment=known,
+            rules[rule_name], case, dependency_environment=known, **shared
         )
         value = execution and sc._formula_execution_runtime_value(execution)
         if value is None or value is sc._UNRESOLVED_CONDITION_VALUE:
