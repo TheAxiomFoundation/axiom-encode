@@ -7,7 +7,6 @@ that show a rule for these words using the amount that they name. A module that
 doesn't show it keeps today's demand.
 """
 
-import json
 import re
 from itertools import islice
 
@@ -76,7 +75,7 @@ def _reads(name, rules):
 
     seen, pending = set(), [name]
     while pending:
-        text = json.dumps(rules[pending.pop()].get("versions"), default=str)
+        text = str(rules[pending.pop()].get("versions"))
         found = (set(sc._FORMULA_IDENTIFIER.findall(text)) & rules.keys()) - seen
         seen |= found
         pending.extend(found)
