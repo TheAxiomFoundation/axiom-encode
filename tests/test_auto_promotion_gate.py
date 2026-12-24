@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import auto_promotion_gate as gate
-from axiom_encode import reviewed_pr_admission
+from axiom_encode import candidate_review_record, reviewed_pr_admission
 from tests import test_candidate_review_record as records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +132,8 @@ def facts(**changes: object) -> gate.Facts:
         signing_encoder_version=VERSION,
         merge_queue_entries=0,
         prior_dispatches=0,
+        corpus_pin_pull_requests=(),
+        signed_pull_requests=(),
     )
     return dataclasses.replace(base, **changes)
 
@@ -367,6 +369,17 @@ BAD_FACTS = [
     ({"merge_queue_entries": -1}, "merge queue was not read"),
     ({"prior_dispatches": 1}, "already started for this head"),
     ({"prior_dispatches": None}, "earlier automatic signing runs"),
+    # Sign at landing time.
+    ({"corpus_pin_pull_requests": (7,)}, "has too many files to tell: #7"),
+    ({"corpus_pin_pull_requests": None}, "changes of the corpus pin were not read"),
+    ({"corpus_pin_pull_requests": 0}, "changes of the corpus pin were not read"),
+    ({"corpus_pin_pull_requests": (True,)}, "corpus pin were not read"),
+    ({"corpus_pin_pull_requests": (0,)}, "corpus pin were not read"),
+    ({"signed_pull_requests": (8, 9)}, "too many files to tell: #8, #9"),
+    ({"signed_pull_requests": range(1, 8)}, "signed units that have not landed were"),
+    ({"signed_pull_requests": tuple(range(1, 8))}, "#5 and 2 more"),
+    ({"signed_pull_requests": None}, "signed units that have not landed were not"),
+    ({"signed_pull_requests": ("8",)}, "signed units that have not landed were not"),
     ({"signing_encoder_version": None}, "signing encoder version was not read"),
     ({"signing_encoder_version": "0.2"}, "signing encoder version was not read"),
     ({"signing_encoder_version": VERSION + "x"}, "signing encoder version was not"),
@@ -396,6 +409,14 @@ BAD_UNITS = [
     ({"rule_count": True}, "rule count was not read"),
     ({"citation": None}, "citation was not read"),
     ({"citation": "us-ks/statute/79-32-999"}, "the record is for citation"),
+    # Record, status and files agree; only the path is of another citation.
+    (
+        {
+            "citation": "us/statute/7/2015",
+            "record": lambda: record("us/statute/7/2015", MODULE),
+        },
+        "the module is not at the path of its citation",
+    ),
     ({"module_sha256": None}, "file digests were not read"),
     ({"module_sha256": "9" * 64}, "the module changed after the review"),
     ({"companion_sha256": "2" * 63}, "file digests were not read"),
@@ -538,8 +559,8 @@ def test_a_bad_unit_never_raises(opened: None) -> None:
 BAD_STATUSES = [
     # Forged: an account with write access that is not enrolled.
     ({"creator_id": 7}, "no review status by an enrolled publisher"),
-    ({"creator_id": True}, "no review status by an enrolled publisher"),
-    ({"creator_id": str(PUBLISHER_ID)}, "no review status by an enrolled publisher"),
+    ({"creator_id": True}, "not completely read"),
+    ({"creator_id": str(PUBLISHER_ID)}, "not completely read"),
     # A recycled login under another id, and the enrolled id under another login.
     ({"creator_login": "someone-else"}, "no review status by an enrolled publisher"),
     ({"creator_type": "Bot"}, "no review status by an enrolled publisher"),
@@ -547,7 +568,7 @@ BAD_STATUSES = [
     ({"state": "failure"}, "trusted review status is not success"),
     ({"state": "pending"}, "trusted review status is not success"),
     ({"state": "error"}, "trusted review status is not success"),
-    ({"state": Text("failure")}, "trusted review status is not success"),
+    ({"state": Text("failure")}, "not completely read"),
     # Replayed: a passed status for other records.
     (
         {"description": gate.REVIEW_DESCRIPTION_PREFIX + "9" * 64},
@@ -556,6 +577,39 @@ BAD_STATUSES = [
     ({"description": "9" * 64}, "for other review records"),
     ({"description": None}, "for other review records"),
 ]
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        {"context": None},
+        {"state": None},
+        {"description": 7},
+        {"creator_id": str(PUBLISHER_ID)},
+        {"creator_id": True},
+        {"creator_login": None},
+        {"creator_type": None},
+        {"creator_id": None},
+    ],
+)
+def test_a_malformed_earlier_status_beside_a_good_one_refuses(
+    opened: None, malformed: dict
+) -> None:
+    """A trusted failure with one field of another type is not skipped."""
+
+    earlier = status(**({"state": "failure"} | malformed))
+    decision = gate.decide(facts(statuses=(earlier, status())))
+    assert decision.dispatch is False
+    assert decision.reasons == (
+        "the commit statuses of the candidate head were not completely read",
+    )
+
+
+def test_a_status_of_a_deleted_account_is_read_and_has_no_weight(
+    opened: None,
+) -> None:
+    gone = status(creator_id=None, creator_login=None, creator_type=None)
+    assert gate.decide(facts(statuses=(gone, status()))) == gate.Decision(True, ())
 
 
 @pytest.mark.parametrize(("changes", "reason"), BAD_STATUSES)
@@ -643,14 +697,29 @@ def _shaped(key: str, field: str, value: object) -> dict:
         lambda: _shaped("calls", "status", {}),
     ],
 )
-def test_a_plain_record_that_the_reader_cannot_judge_refuses(
+def test_a_plain_record_of_an_unhashable_word_refuses(
     opened: None, build: object
 ) -> None:
-    """Valid JSON of a shape on which the record reader itself raises."""
+    """Valid JSON of a shape on which the record reader used to raise."""
 
     decision = gate.decide(facts(units=(unit(record=build()),)))  # type: ignore[operator]
     assert decision.dispatch is False
-    assert any("review record" in text for text in decision.reasons)
+    assert any(
+        text.startswith(f"{MODULE}: no admitting review record")
+        for text in decision.reasons
+    )
+
+
+def test_a_record_reader_that_raises_refuses(
+    opened: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> list[str]:
+        raise TypeError("unhashable type: 'list'")
+
+    monkeypatch.setattr(candidate_review_record, "unit_record_issues", fail)
+    decision = gate.decide(facts())
+    assert decision.dispatch is False
+    assert f"{MODULE}: the review record was not judged" in decision.reasons
 
 
 def test_a_digest_that_cannot_be_computed_refuses(
@@ -682,15 +751,15 @@ def test_the_digest_orders_records_by_module_path(opened: None) -> None:
     """Not by record content: here the two orders are opposite."""
 
     def make(citation: str, name: str) -> gate.Unit:
-        path = f"us-ks/statutes/{name}.yaml"
+        path = f"us-ks/policies/{name}.yaml"
         return unit(
             citation=citation,
             module_path=path,
-            companion_path=f"us-ks/statutes/{name}.test.yaml",
+            companion_path=f"us-ks/policies/{name}.test.yaml",
             record=record(citation, path),
         )
 
-    low, high = make("us-ks/statute/zz", "aa"), make("us-ks/statute/aa", "zz")
+    low, high = make("us-ks/policy/aa", "aa"), make("us-ks/form/zz", "zz")
     texts = [records.crr.canonical_json(item.record) for item in (low, high)]
     assert texts[0] > texts[1]
     expected = gate.REVIEW_DESCRIPTION_PREFIX + gate.records_digest(
@@ -809,6 +878,30 @@ def test_subclasses_of_the_fact_types_refuse(opened: None) -> None:
     assert gate.decide(facts(statuses=MyTuple((seen,)))).dispatch is False
 
 
+class _EqualToEveryType(type):
+    """A metaclass whose classes compare equal to ``list`` and ``tuple``."""
+
+    def __eq__(cls, other: object) -> bool:
+        return True
+
+    __hash__ = type.__hash__
+
+
+@pytest.mark.parametrize("field", ["units", "changed_files", "statuses"])
+def test_a_collection_whose_type_claims_to_be_a_tuple_refuses(
+    opened: None, field: str
+) -> None:
+    """``type(x) in (list, tuple)`` would let it through; identity does not."""
+
+    class Shifty(tuple, metaclass=_EqualToEveryType):
+        pass
+
+    good = facts()
+    assert type(Shifty()) in (list, tuple)
+    odd = Shifty(getattr(good, field))
+    assert gate.decide(dataclasses.replace(good, **{field: odd})).dispatch is False
+
+
 def test_true_is_not_the_enrolled_identity_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -869,6 +962,35 @@ def test_two_units_with_one_file_refuse(opened: None) -> None:
     decision = gate.decide(facts(units=(unit(), unit())))
     assert decision.dispatch is False
     assert "two units name the same file" in decision.reasons
+
+
+@pytest.mark.parametrize("citation", [CITATION, CITATION.replace("statute", "Statute")])
+def test_two_units_of_one_citation_refuse(opened: None, citation: str) -> None:
+    """The signing selector takes one unit per citation."""
+
+    units = (
+        unit(),
+        unit(
+            citation=citation,
+            module_path=SECOND,
+            companion_path=SECOND_TEST,
+            record=record(citation, SECOND),
+        ),
+    )
+    decision = gate.decide(
+        facts(
+            units=units,
+            changed_files=FOUR_FILES,
+            statuses=(status(description=description(*units)),),
+        )
+    )
+    assert decision == gate.Decision(
+        False,
+        (
+            "two units name the same citation",
+            f"{SECOND}: the module is not at the path of its citation",
+        ),
+    )
 
 
 def test_one_bad_unit_of_two_refuses_all(opened: None) -> None:

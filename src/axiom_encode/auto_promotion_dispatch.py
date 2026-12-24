@@ -8,9 +8,16 @@ again and decides with the same gate (``reviewed_pr_admission``, basis
 This module holds what one pass decides, with no network call of its own:
 which pull requests it inspects, the one unit of a candidate, the count of
 earlier automatic runs, and the inputs of the dispatch. ``run_pass`` puts
-them in order around two callables that the caller supplies: ``fetch`` (a
-read of the GitHub API) and ``dispatch`` (the start of the signing
-workflow). ``scripts/auto_promotion_dispatcher.py`` supplies both.
+them in order around three callables that the caller supplies: ``fetch`` (a
+read of the GitHub API), ``query`` (one GraphQL read) and ``dispatch`` (the
+start of the signing workflow). ``scripts/auto_promotion_dispatcher.py``
+supplies all three.
+
+A pass dispatches only the next unit to land. A manifest binds the corpus
+release, so a signature that waits behind another landing or behind a new
+pin can become stale. While a signing run for the country is unfinished, a
+signed unit has not landed or a ready pull request changes the corpus pin,
+the pass starts nothing.
 
 SWITCHED OFF. ``run_pass`` reads nothing and dispatches nothing unless
 ``DISPATCHER_ENABLED``, ``auto_promotion_gate.AUTO_PROMOTION_ENABLED`` and
@@ -32,6 +39,7 @@ from typing import Final
 
 from axiom_encode import (
     auto_promotion_admission,
+    auto_promotion_facts,
     auto_promotion_gate,
     candidate_review_record,
     reviewed_pr_admission,
@@ -56,6 +64,17 @@ MAX_SCANNED: Final = 30
 MAX_PULL_PAGES: Final = 5
 # Pages of the run list that one candidate may cost.
 MAX_RUN_PAGES: Final = 5
+# Every status of a run that has not ended. A run moves between them while the
+# lists are read; from ``in_progress`` it can go back to ``waiting`` (for its
+# environment), so that list is read again at the end.
+UNFINISHED: Final = (
+    "waiting",
+    "pending",
+    "requested",
+    "queued",
+    "in_progress",
+    "waiting",
+)
 ENCODER_REPOSITORY: Final = "TheAxiomFoundation/axiom-encode"
 SIGNING_WORKFLOW: Final = "targeted-signed-reencode.yml"
 TOOLCHAIN_PATH: Final = ".axiom/workflow-toolchain.toml"
@@ -63,6 +82,8 @@ PER_PAGE: Final = 100
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-([a-z]{2})")
+# The country of the citation that ends the name of a signing run.
+_RUN_COUNTRY = re.compile(r".* ([a-z]{2})(?:-[a-z0-9-]+)?/[^ ]*")
 _BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,254}")
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _MODULE_SUFFIX: Final = ".yaml"
@@ -265,6 +286,59 @@ def read_runs(fetch: Fetch, since: str) -> list | None:
     return None
 
 
+def unfinished_runs(fetch: Fetch, country: str) -> tuple[int, ...] | None:
+    """The signing runs of ``country`` that have not ended, of any account.
+
+    A run whose name does not show another country counts. A run that waits
+    for a person to approve its environment has not ended. ``None`` when a
+    list has another shape or is longer than one page.
+    """
+    found: set[int] = set()
+    for status in UNFINISHED:
+        runs = fetch(
+            f"/repos/{ENCODER_REPOSITORY}/actions/workflows/{SIGNING_WORKFLOW}/runs"
+            f"?status={status}&per_page={PER_PAGE}"
+        )
+        total = _field(runs, "total_count")
+        entries = _field(runs, "workflow_runs")
+        if type(total) is not int or type(entries) is not list or len(entries) != total:
+            return None
+        for run in entries:
+            run_id = _field(run, "id")
+            title = _field(run, "display_title")
+            if type(run_id) is not int or type(title) is not str:
+                return None
+            named = _RUN_COUNTRY.fullmatch(title)
+            if named is None or named.group(1) == country:
+                found.add(run_id)
+    return tuple(sorted(found))
+
+
+def landing_stop(
+    fetch: Fetch,
+    query: auto_promotion_facts.Query,
+    repository: str,
+    country: str,
+) -> tuple[str | None, auto_promotion_facts.LandingState]:
+    """Why a new signature must wait, or none, and the state that was read.
+
+    The runs come first: a run that ends between the two reads has opened its
+    pull request by then, so the second read shows it.
+    """
+    unread = auto_promotion_facts.LandingState(None, None)
+    runs = unfinished_runs(fetch, country)
+    if runs is None:
+        return "the unfinished signing runs were not read", unread
+    if runs:
+        shown = ", ".join(str(run_id) for run_id in runs[:5])
+        return f"unfinished signing runs ({len(runs)}): {shown}", unread
+    state = auto_promotion_facts.read_landing_state(query, repository)
+    reasons = auto_promotion_gate.landing_reasons(
+        state.corpus_pin_pull_requests, state.signed_pull_requests
+    )
+    return ("; ".join(reasons) or None), state
+
+
 def prior_dispatches(listed: object, citation: str, since: object) -> int | None:
     """Automatic signing runs for ``citation`` started at or after ``since``.
 
@@ -361,6 +435,7 @@ def _inspect(
     candidate: Candidate,
     encoder_head_versioned: object,
     signing_encoder_version: object,
+    landing: auto_promotion_facts.LandingState,
 ) -> tuple[dict[str, str] | None, str, bool]:
     """The dispatch inputs or none, a note, and whether the gate was asked."""
     root = f"/repos/{repository}"
@@ -388,6 +463,8 @@ def _inspect(
         encoder_head_versioned=encoder_head_versioned,
         signing_encoder_version=signing_encoder_version,
         prior_dispatches=prior,
+        corpus_pin_pull_requests=landing.corpus_pin_pull_requests,
+        signed_pull_requests=landing.signed_pull_requests,
     )
     if description is None:
         return None, "the gate refuses: " + "; ".join(reasons), True
@@ -407,6 +484,7 @@ def run_pass(
     fetch: Fetch,
     dispatch: Callable[[dict[str, str]], None],
     *,
+    query: auto_promotion_facts.Query,
     repository: str,
     encoder_head_versioned: object,
     signing_encoder_version: object,
@@ -420,7 +498,8 @@ def run_pass(
     """
     if not enabled():
         return Outcome(None, ("switched off: nothing read, nothing dispatched",))
-    if type(repository) is not str or _REPOSITORY.fullmatch(repository) is None:
+    named = _REPOSITORY.fullmatch(repository) if type(repository) is str else None
+    if named is None:
         return Outcome(None, ("not a RuleSpec repository",))
     if encoder_head_versioned is not True:
         # Signing is closed until the version bump; a run would be refused.
@@ -451,8 +530,17 @@ def run_pass(
         notes.append(
             f"more than {len(pulls)} open pull requests: the oldest changes were not read"
         )
+    found = candidates(pulls, repository, main_head)
+    if not found:
+        return Outcome(None, (*notes, "no candidate"))
+    try:
+        stop, landing = landing_stop(fetch, query, repository, named.group(1))
+    except Exception as exc:  # noqa: BLE001 - a failed read ends the pass
+        return Outcome(None, (*notes, f"the signing runs were not read: {exc}"))
+    if stop is not None:
+        return Outcome(None, (*notes, f"a new signature must wait: {stop}"))
     asked = 0
-    for candidate in candidates(pulls, repository, main_head):
+    for candidate in found:
         if asked >= MAX_INSPECTED:
             break
         try:
@@ -462,6 +550,7 @@ def run_pass(
                 candidate,
                 encoder_head_versioned,
                 signing_encoder_version,
+                landing,
             )
         except Exception as exc:  # noqa: BLE001 - a failed read refuses
             inputs, note, counted = None, f"not read: {exc}", True
@@ -473,4 +562,4 @@ def run_pass(
                 return Outcome(None, tuple(notes))
             dispatch(inputs)
             return Outcome(inputs, tuple(notes))
-    return Outcome(None, tuple(notes) or ("no candidate",))
+    return Outcome(None, tuple(notes))

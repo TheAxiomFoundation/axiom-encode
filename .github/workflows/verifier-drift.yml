@@ -1,0 +1,185 @@
+name: Verifier drift
+
+# Report only. For a pull request that changes encoder code, this job runs the
+# base's and the pull request's RuleSpec CI checks over the stored modules of a
+# pinned rulespec-us commit and writes the drift into the job summary: modules
+# that gain a finding, modules that lose findings, and the waiver fingerprints
+# that move (finding set changed versus text only). It never fails because of
+# drift; a red run means the report could not be made. It is not a required
+# check. scripts/verifier_drift_report.py has the method.
+#
+# Only checks that read the module text, the module path and the checkout run
+# (no engine, no corpus, no token). The summary names the changed code the
+# scan cannot measure. A pull request whose change reaches no RuleSpec CI check
+# skips the scan and says why.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "src/axiom_encode/**"
+      - "uv.lock"
+      - "pyproject.toml"
+      - "scripts/verifier_drift_report.py"
+      - ".github/workflows/verifier-drift.yml"
+  # Replays a past change, for example base = the parent of a merge and
+  # head = the merge. The script comes from the dispatched ref.
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base encoder commit (40 hex characters)
+        required: true
+      head:
+        description: Head encoder commit (40 hex characters)
+        required: true
+      rulespec_us_ref:
+        description: rulespec-us commit (40 hex characters); empty means the pin below
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The stored modules, the waiver ledger and the pending fingerprints are read
+  # from this commit of rulespec-us main. Move it forward by hand; the summary
+  # states it.
+  RULESPEC_US_REF: 53f9576c9bf11b3d98d99d6a4a0063649e5a5552
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # The pull request's merge commit and its first parent (the base).
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Resolve the base and head trees
+        id: refs
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_HEAD: ${{ inputs.head }}
+          INPUT_RULESPEC: ${{ inputs.rulespec_us_ref }}
+        run: |
+          set -euo pipefail
+          hex='^[0-9a-f]{40}$'
+          if [ "$EVENT" = "pull_request" ]; then
+            base=$(git rev-parse HEAD^1)
+            head=$(git rev-parse HEAD)
+            rulespec="$RULESPEC_US_REF"
+          else
+            base="$INPUT_BASE"
+            head="$INPUT_HEAD"
+            rulespec="${INPUT_RULESPEC:-$RULESPEC_US_REF}"
+          fi
+          for value in "$base" "$head" "$rulespec"; do
+            [[ "$value" =~ $hex ]] || { echo "::error::not a full commit id: $value"; exit 1; }
+          done
+          mkdir -p "$RUNNER_TEMP/trees"
+          git fetch -q --depth=1 --no-tags origin "$base" "$head"
+          git worktree add -q --detach "$RUNNER_TEMP/trees/base" "$base"
+          git worktree add -q --detach "$RUNNER_TEMP/trees/head" "$head"
+          {
+            echo "base=$base"
+            echo "head=$head"
+            echo "rulespec=$rulespec"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      # The selector reads only the AST of the two trees (standard library).
+      - name: Select the checks the change reaches
+        id: select
+        run: |
+          set -euo pipefail
+          python -I scripts/verifier_drift_report.py select \
+            --base-src "$RUNNER_TEMP/trees/base/src/axiom_encode" \
+            --head-src "$RUNNER_TEMP/trees/head/src/axiom_encode" \
+            --out "$RUNNER_TEMP/plan.json"
+          python -I -c 'import json, sys; print("run=" + str(json.load(open(sys.argv[1]))["run_scan"]).lower())' \
+            "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        if: steps.select.outputs.run == 'true'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+
+      - name: Install locked dependencies
+        if: steps.select.outputs.run == 'true'
+        run: uv sync --locked --python 3.13
+
+      - name: Check out the pinned rulespec-us
+        if: steps.select.outputs.run == 'true'
+        env:
+          RULESPEC_SHA: ${{ steps.refs.outputs.rulespec }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rulespec-us"
+          git init -q "$root"
+          git -C "$root" fetch -q --depth=1 --no-tags \
+            https://github.com/TheAxiomFoundation/rulespec-us.git "$RULESPEC_SHA"
+          git -C "$root" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$root" rev-parse HEAD)" = "$RULESPEC_SHA"
+
+      - name: Scan the stored modules with the base and head checks
+        if: steps.select.outputs.run == 'true'
+        env:
+          # The same set iteration order in every worker.
+          PYTHONHASHSEED: "0"
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rulespec-us"
+          for side in base head; do
+            .venv/bin/python -I scripts/verifier_drift_report.py scan \
+              --side "$side" --src "$RUNNER_TEMP/trees/$side/src" --root "$root" \
+              --plan "$RUNNER_TEMP/plan.json" --out "$RUNNER_TEMP/$side.jsonl"
+          done
+          .venv/bin/python -I scripts/verifier_drift_report.py compare \
+            --base "$RUNNER_TEMP/base.jsonl" --head "$RUNNER_TEMP/head.jsonl" \
+            --root "$root" --plan "$RUNNER_TEMP/plan.json" \
+            --ledger "$root/known-validation-gaps.yaml" \
+            --pending "$root/.axiom/pending-validation-fingerprints.json" \
+            --out "$RUNNER_TEMP/result.json"
+
+      # Also when the scan failed: the summary then shows the plan and says
+      # that the scan did not finish.
+      - name: Write the drift summary
+        if: ${{ !cancelled() && steps.select.outcome == 'success' }}
+        env:
+          BASE_SHA: ${{ steps.refs.outputs.base }}
+          HEAD_SHA: ${{ steps.refs.outputs.head }}
+          RULESPEC_SHA: ${{ steps.refs.outputs.rulespec }}
+        run: |
+          set -euo pipefail
+          result=()
+          if [ -f "$RUNNER_TEMP/result.json" ]; then
+            result=(--result "$RUNNER_TEMP/result.json")
+          fi
+          python -I scripts/verifier_drift_report.py render \
+            --plan "$RUNNER_TEMP/plan.json" "${result[@]}" \
+            --input "base=$BASE_SHA" --input "head=$HEAD_SHA" \
+            --input "rulespec-us=$RULESPEC_SHA" \
+            --input "runner=$(nproc) CPUs, $RUNNER_OS" >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the raw drift data
+        if: steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verifier-drift
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/result.json
+          retention-days: 14

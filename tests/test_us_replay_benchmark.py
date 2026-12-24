@@ -46,6 +46,7 @@ from scripts.replay_us_failure_bundles import (
     analyzer_module_paths,
     build_parser,
     build_report,
+    bundle_case,
     case_is_control,
     compare_reports,
     discover_bundle_modules,
@@ -55,6 +56,7 @@ from scripts.replay_us_failure_bundles import (
     format_summary,
     gate_markdown,
     guard_violations,
+    import_export_bindings,
     import_symbol_contents,
     issue_rule,
     load_bundle_cases,
@@ -63,6 +65,7 @@ from scripts.replay_us_failure_bundles import (
     main,
     read_snapshot_at,
     recorded_issue_rule,
+    referenced_context_keys,
     replay_case,
     replay_is_needed,
     run_gate,
@@ -111,6 +114,44 @@ FLAT_ROMAN_FIXTURE_ALLOWANCE = 3 * 64 * 1024
 # The retained 1396a(xx) diagnostic has its own two-block allowance.
 USC_1396A_XX_FIXTURE = "local-usc-42-1396a-xx-outline-67eb657c"
 USC_1396A_XX_FIXTURE_ALLOWANCE = 2 * 64 * 1024
+# The 7 CFR 273.4(a)(5) leaf-unit diagnostic for the roman run under a leaf
+# paragraph's root has its own one-block allowance.
+LEAF_ROMAN_FIXTURE = "local-273-4-a-5-leaf-roman-20261214"
+LEAF_ROMAN_FIXTURE_ALLOWANCE = 64 * 1024
+# The POMS SI 00520.011 diagnostic for a counterfactual "if" that is no
+# condition has its own one-block allowance; the shared budget is full.
+COUNTERFACTUAL_IF_FIXTURE = "local-poms-si-00520-011-b10-counterfactual-if-20261215"
+COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE = 64 * 1024
+# The first-line entry of a US manual section page that numeric recall refused.
+SECTION_ENTRY_FIXTURE = "local-us-ar-snap-manual-page-412-section-entry-20261217"
+SECTION_ENTRY_FIXTURE_ALLOWANCE = 64 * 1024
+# The year after a year label with its own initialism, `Fiscal Year (FY) 2026`,
+# that numeric recall refused.
+YEAR_LABEL_FIXTURE = "local-usda-snap-fy2026-income-standards-year-label-20261217"
+YEAR_LABEL_FIXTURE_ALLOWANCE = 64 * 1024
+# The editors' footnote marks of 26 U.S.C. 642(b), `$4,150 2 2 So in original.`,
+# that numeric recall refused.
+FOOTNOTE_MARK_FIXTURE = "local-usc-26-642-b-footnote-marks-20261222"
+FOOTNOTE_MARK_FIXTURE_ALLOWANCE = 64 * 1024
+# The household-size row label with a spaced dash, `1 – 2 $25`, that the
+# formula-branch check read as subtraction.
+SIZE_RANGE_FIXTURE = "local-usda-snap-fy2027-cola-household-size-range-20261222"
+SIZE_RANGE_FIXTURE_ALLOWANCE = 64 * 1024
+# "At least one member", answered by a count in an imported statute module.
+EXISTENCE_FIXTURE = "local-usda-snap-fy2027-cola-asset-limit-existence-20261222"
+EXISTENCE_FIXTURE_ALLOWANCE = 64 * 1024
+# The printed page number `- 9 -` above an amount of Rev. Proc. 2021-45, whose
+# second dash the proof check read as a minus sign.
+PAGE_NUMBER_FIXTURE = "local-irs-rev-proc-2021-45-page-9-page-number-20261222"
+PAGE_NUMBER_FIXTURE_ALLOWANCE = 64 * 1024
+# The refused 26 USC 661 draft. Its formulas sit behind a gate that reads
+# section 651, and the checker couldn't run them.
+IMPORTED_GATE_FIXTURE = "local-usc-26-661-imported-gate-20261222"
+IMPORTED_GATE_FIXTURE_ALLOWANCE = 2 * 64 * 1024
+# The refused draft of page 6 of Rev. Proc. 2026-35: three tax tables, one of
+# them without its first row and title, which are on page 5.
+TAX_TABLES_FIXTURE = "local-rev-proc-2026-35-page-6-tax-tables-20261222"
+TAX_TABLES_FIXTURE_ALLOWANCE = 64 * 1024
 MAX_FIXTURE_BYTES = (
     BASE_MAX_FIXTURE_BYTES
     + RAW_MERGE_FIXTURE_ALLOWANCE
@@ -119,6 +160,16 @@ MAX_FIXTURE_BYTES = (
     + SCHEDULE_N_FIXTURE_ALLOWANCE
     + FLAT_ROMAN_FIXTURE_ALLOWANCE
     + USC_1396A_XX_FIXTURE_ALLOWANCE
+    + LEAF_ROMAN_FIXTURE_ALLOWANCE
+    + COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
+    + SECTION_ENTRY_FIXTURE_ALLOWANCE
+    + YEAR_LABEL_FIXTURE_ALLOWANCE
+    + FOOTNOTE_MARK_FIXTURE_ALLOWANCE
+    + SIZE_RANGE_FIXTURE_ALLOWANCE
+    + EXISTENCE_FIXTURE_ALLOWANCE
+    + PAGE_NUMBER_FIXTURE_ALLOWANCE
+    + IMPORTED_GATE_FIXTURE_ALLOWANCE
+    + TAX_TABLES_FIXTURE_ALLOWANCE
 )
 LABEL_KEYS = ("expected_class", "expected_subclass", "class_evidence", "class_source")
 # Private corpus: never committed (see docs/us-replay-benchmark.md).
@@ -361,6 +412,96 @@ def test_fixtures_carry_provenance_and_stay_small():
     assert USC_1396A_XX_FIXTURE_ALLOWANCE == (
         (usc_1396a_xx_bytes + 64 * 1024 - 1) // (64 * 1024)
     ) * (64 * 1024)
+    leaf_roman_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / LEAF_ROMAN_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < leaf_roman_bytes <= LEAF_ROMAN_FIXTURE_ALLOWANCE
+    assert LEAF_ROMAN_FIXTURE_ALLOWANCE == (
+        (leaf_roman_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    counterfactual_if_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / COUNTERFACTUAL_IF_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < counterfactual_if_bytes <= COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE
+    assert COUNTERFACTUAL_IF_FIXTURE_ALLOWANCE == (
+        (counterfactual_if_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    section_entry_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SECTION_ENTRY_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < section_entry_bytes <= SECTION_ENTRY_FIXTURE_ALLOWANCE
+    assert SECTION_ENTRY_FIXTURE_ALLOWANCE == (
+        (section_entry_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    year_label_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / YEAR_LABEL_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < year_label_bytes <= YEAR_LABEL_FIXTURE_ALLOWANCE
+    assert YEAR_LABEL_FIXTURE_ALLOWANCE == (
+        (year_label_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    footnote_mark_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / FOOTNOTE_MARK_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < footnote_mark_bytes <= FOOTNOTE_MARK_FIXTURE_ALLOWANCE
+    assert FOOTNOTE_MARK_FIXTURE_ALLOWANCE == (
+        (footnote_mark_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    size_range_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / SIZE_RANGE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < size_range_bytes <= SIZE_RANGE_FIXTURE_ALLOWANCE
+    assert SIZE_RANGE_FIXTURE_ALLOWANCE == (
+        (size_range_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    existence_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / EXISTENCE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < existence_bytes <= EXISTENCE_FIXTURE_ALLOWANCE
+    assert EXISTENCE_FIXTURE_ALLOWANCE == (
+        (existence_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    page_number_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / PAGE_NUMBER_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < page_number_bytes <= PAGE_NUMBER_FIXTURE_ALLOWANCE
+    assert PAGE_NUMBER_FIXTURE_ALLOWANCE == (
+        (page_number_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    imported_gate_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / IMPORTED_GATE_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < imported_gate_bytes <= IMPORTED_GATE_FIXTURE_ALLOWANCE
+    assert IMPORTED_GATE_FIXTURE_ALLOWANCE == (
+        (imported_gate_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
+    tax_tables_bytes = sum(
+        path.stat().st_size
+        for path in (FIXTURES / TAX_TABLES_FIXTURE).rglob("*")
+        if path.is_file()
+    )
+    assert 0 < tax_tables_bytes <= TAX_TABLES_FIXTURE_ALLOWANCE
+    assert TAX_TABLES_FIXTURE_ALLOWANCE == (
+        (tax_tables_bytes + 64 * 1024 - 1) // (64 * 1024)
+    ) * (64 * 1024)
     assert (
         total
         - raw_merge_bytes
@@ -369,6 +510,16 @@ def test_fixtures_carry_provenance_and_stay_small():
         - schedule_n_bytes
         - flat_roman_bytes
         - usc_1396a_xx_bytes
+        - leaf_roman_bytes
+        - counterfactual_if_bytes
+        - section_entry_bytes
+        - year_label_bytes
+        - footnote_mark_bytes
+        - size_range_bytes
+        - existence_bytes
+        - page_number_bytes
+        - imported_gate_bytes
+        - tax_tables_bytes
         <= BASE_MAX_FIXTURE_BYTES
     )
 
@@ -1325,6 +1476,22 @@ def test_extract_copies_only_imported_context_and_authenticates(tmp_path):
         extract_fixture(module, tmp_path / "fixtures")
 
 
+def test_exports_bind_the_exact_bytes_of_the_context_module(tmp_path):
+    written = CONTEXT_MODULE.replace("\n", "\r\n")
+    bundle = _synthetic_bundle(tmp_path, written)
+    (module,) = discover_bundle_modules(bundle.parent)
+    extracted = load_fixture(extract_fixture(module, tmp_path / "fixtures"))
+
+    for case in (extracted, bundle_case(module)):
+        (export,) = import_export_bindings(case)
+        symbols, _unresolved = import_symbol_contents(case)
+
+        assert export.content_sha256 == hashlib.sha256(written.encode()).hexdigest()
+        assert export.canonical_target == f"us:statutes/26/1#{export.export_name}"
+        # The numeric reader takes the text as ``Path.read_text`` gives it.
+        assert symbols == [(export.export_name, CONTEXT_MODULE)]
+
+
 def test_imports_resolve_from_context_and_can_be_disabled(tmp_path):
     bundle = _synthetic_bundle(tmp_path)
     (module,) = discover_bundle_modules(bundle.parent)
@@ -1685,6 +1852,68 @@ def test_unprefixed_imports_without_a_policy_prefix_count_as_unresolved():
     )
 
     assert import_symbol_contents(case) == ([], ["statutes/26/1#tax_rate"])
+
+
+_FAKE_IMPORT_URI = "us:statutes/26/1#tax_rate"
+
+
+def _replay_case_with(candidate: str) -> ReplayCase:
+    return ReplayCase(
+        case_id="x",
+        run_id="1",
+        citation="us/statute/26/2",
+        module_path="statutes/26/2.yaml",
+        candidate=candidate,
+        tests=None,
+        source="The tax is 15 percent of income.",
+        source_metadata=None,
+        policy_prefix="us",
+        context={"us:statutes/26/1": "format: rulespec/v1\nrules: []\n"},
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    (
+        "format: rulespec/v1\nmodule:\n  summary: |\n    imports:\n"
+        f"      - {_FAKE_IMPORT_URI}\nrules: []\n",
+        f"format: rulespec/v1\nmodule:\n  imports:\n    - {_FAKE_IMPORT_URI}\n"
+        "rules: []\n",
+        "format: rulespec/v1\nrules:\n  - name: tax\n    description: |\n"
+        f"      imports:\n        - {_FAKE_IMPORT_URI}\n",
+        f'format: rulespec/v1\nimports:\n  - "{_FAKE_IMPORT_URI} "\nrules: []\n',
+        f"format: rulespec/v1\nimports:\n  - {_FAKE_IMPORT_URI}\nrules: [unclosed\n",
+    ),
+    ids=(
+        "summary_block_scalar",
+        "nested_under_module",
+        "rule_description_block_scalar",
+        "quoted_item_with_space",
+        "unparsable_yaml",
+    ),
+)
+def test_replay_binds_no_symbol_for_text_the_engine_does_not_import(candidate):
+    assert import_symbol_contents(_replay_case_with(candidate)) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "imports_block",
+    (
+        f"imports:\n  - {_FAKE_IMPORT_URI}\n",
+        f"imports: [{_FAKE_IMPORT_URI}]\n",
+        f'"imports":\n  - "{_FAKE_IMPORT_URI}"\n',
+    ),
+    ids=("block_sequence", "flow_sequence", "quoted_key_and_item"),
+)
+def test_replay_binds_and_collects_context_for_a_top_level_import(imports_block):
+    candidate = "format: rulespec/v1\n" + imports_block + "rules: []\n"
+    case = _replay_case_with(candidate)
+
+    assert import_symbol_contents(case) == (
+        [("tax_rate", case.context["us:statutes/26/1"])],
+        [],
+    )
+    assert referenced_context_keys(candidate, "us") == ["us:statutes/26/1"]
 
 
 def test_symlinked_bundle_roots_are_load_errors(tmp_path):

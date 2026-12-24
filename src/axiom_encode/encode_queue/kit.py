@@ -8,8 +8,9 @@ machine with the installed runtime and a subscription login:
 
 Per batch it
 
-1. checks the preconditions (:func:`preflight`): the installed runtime is the
-   version of this checkout; no API key, provider, R2 or Supabase variable is
+1. checks the preconditions (:func:`preflight`): the installed runtime is
+   from ``CONTRIBUTOR_RUNTIME_FLOOR`` up to the signing version, and this
+   checkout is the signing version; no API key, provider, R2 or Supabase variable is
    set; the Codex subscription login file exists (it is never read); no other
    encode, runner or signing supervisor runs; enough disk; the lid is open
    and the battery is not low;
@@ -79,9 +80,22 @@ ENV_CONFIG = "AXIOM_ENCODE_CONTRIBUTOR_CONFIG"
 RUN_SCHEMA = "axiom-encode/contributor-run/v1"
 BUNDLE_SCHEMA = "axiom-encode/contributor-results-bundle/v1"
 # Below this the runtime lacks fixes the first worklists need (PR 2486,
-# numeric-only values). The main rule is stricter: runtime == this checkout.
+# numeric-only values).
 MINIMUM_RUNTIME_VERSION = "0.2.2429"
+# The oldest runtime a contributor run may use. Preflight accepts a runtime R
+# with CONTRIBUTOR_RUNTIME_FLOOR <= R <= the signing version (main's latest
+# bump), so a version bump on main does not force a new install. Landing does
+# not depend on R: the signing run validates and signs the candidate files with
+# main's encoder. The floor never moves with a version bump. Raise it only
+# when a merged change makes the output of an older runtime invalid or unsafe:
+# a validator or gate false-positive fix (a refusal under one_attempt blocks
+# the unit), a tightened gate that signing applies, a prompt fix, a change to
+# the runner's encode command or to the runtime output it reads, or a security
+# fix. The version is assigned after merge, so raise it in a follow-up pull
+# request, to the version of the bump that carries the change.
+CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2513"
 RUNTIME_RX = re.compile(r"axiom-verification-(\d+\.\d+\.\d+)")
+VERSION_RX = re.compile(r"\d+(?:\.\d+)+")
 # The names the live runner refuses (values are never read).
 _FORBIDDEN_PREFIXES = ("ANTHROPIC_", "OPENAI_", "R2_", "AWS_", "CLOUDFLARE_")
 _FORBIDDEN_NAMES = ("CODEX_HOME", "CODEX_API_KEY")
@@ -271,6 +285,18 @@ def version_tuple(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 
 
+def runtime_version(cfg: KitConfig) -> str:
+    """The version of the configured runtime, from its folder name."""
+
+    match = RUNTIME_RX.fullmatch(cfg.runtime_prefix.name)
+    if match is None:
+        raise KitError(
+            f"runtime_prefix {cfg.runtime_prefix} is not an "
+            "/opt/axiom-verification-<version> folder"
+        )
+    return match.group(1)
+
+
 def forbidden_env_names(environ: dict[str, str] | os._Environ) -> list[str]:
     """Names of API key, provider, R2 and Supabase variables. Values unread."""
 
@@ -374,7 +400,7 @@ def _git_out(repo: Path, *argv: str) -> str | None:
 def _signing_version(repo: Path) -> str | None:
     _git_out(repo, "fetch", "--quiet", "origin", "main")
     text = _git_out(repo, "show", "origin/main:src/axiom_encode/__init__.py") or ""
-    match = re.search(r'__version__\s*=\s*"([0-9.]+)"', text)
+    match = re.search(r'__version__\s*=\s*"(\d+(?:\.\d+)+)"', text)
     return match.group(1) if match else None
 
 
@@ -418,14 +444,22 @@ def preflight(cfg: KitConfig, probe: Probe) -> tuple[list[str], dict[str, Any]]:
         "src/axiom_encode/__init__.py at the fetched origin/main (the version of "
         "main's latest bump commit)"
     )
-    if runtime and signing is None:
+    report["runtime_floor"] = CONTRIBUTOR_RUNTIME_FLOOR
+    if runtime and (signing is None or not VERSION_RX.fullmatch(signing)):
         problems.append("the signing version cannot be read: fetch origin main")
-    elif runtime and cfg.runtime_prefix.is_dir() and runtime != signing:
-        problems.append(
-            f"installed runtime {runtime} is not the current signing version "
-            f"{signing}; install the runtime of main "
-            "(docs/contributor-encode-queue.md)"
-        )
+    elif runtime and cfg.runtime_prefix.is_dir():
+        if version_tuple(runtime) < version_tuple(CONTRIBUTOR_RUNTIME_FLOOR):
+            problems.append(
+                f"installed runtime {runtime} is older than the contributor "
+                f"runtime floor {CONTRIBUTOR_RUNTIME_FLOOR}; install the runtime "
+                f"of main, {signing} (docs/contributor-encode-queue.md)"
+            )
+        elif version_tuple(runtime) > version_tuple(signing):
+            problems.append(
+                f"installed runtime {runtime} is newer than the signing version "
+                f"{signing}: no version bump on main covers it; install the "
+                "runtime of main (docs/contributor-encode-queue.md)"
+            )
     if signing and probe.checkout_version != signing:
         problems.append(
             f"this axiom-encode checkout is {probe.checkout_version}, main is "
@@ -957,7 +991,9 @@ class Kit:
                 entry = {k: lease[k] for k in ("citation", "package", "lease_id")}
                 handle.write(json.dumps({"batch": name, **entry}) + "\n")
 
-    def screen(self, leases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def screen(
+        self, leases: list[dict[str, Any]], *, dry_run: bool = False
+    ) -> list[dict[str, Any]]:
         """Before the runner: report units that must not be encoded here.
 
         A unit with an open RuleSpec pull request for its target is a
@@ -1008,7 +1044,7 @@ class Kit:
                 )
             else:
                 keep.append(x)
-        if ops:
+        if ops and not dry_run:
             self.queue.apply(ops)
         return keep
 
@@ -1044,9 +1080,21 @@ class Kit:
             )
         return chosen
 
-    def claim(self, batch: int, packages: list[str]) -> list[dict[str, Any]]:
-        from axiom_encode import __version__
-
+    def claim(
+        self, batch: int, packages: list[str], *, dry_run: bool = False
+    ) -> list[dict[str, Any]]:
+        # The runtime runs the encode, so a claim records its version, which
+        # may be older than this checkout (CONTRIBUTOR_RUNTIME_FLOOR).
+        encoder_version = runtime_version(self.cfg)
+        if dry_run:
+            # Read only: the units a claim would give, with no claim commit.
+            return self.queue.preview_claim(
+                **self.owner,
+                encoder_version=encoder_version,
+                count=self.cfg.batch_size,
+                packages=packages,
+                lease_seconds=self.cfg.lease_seconds,
+            )
         claimed: list[dict[str, Any]] = []
         for index, package in enumerate(packages):
             want = self.cfg.batch_size - len(claimed)
@@ -1055,7 +1103,7 @@ class Kit:
             request = f"{self.cfg.machine}-{self.stamp}-b{batch:03d}-{index:02d}"
             claimed += self.queue.claim(
                 **self.owner,
-                encoder_version=__version__,
+                encoder_version=encoder_version,
                 count=want,
                 package=package,
                 lease_seconds=self.cfg.lease_seconds,
@@ -1101,13 +1149,19 @@ class Kit:
     # -- one batch
     def batch(self, number: int, packages: list[str], dry_run: bool) -> BatchResult:
         name = f"b{number:03d}"
-        leases = self.claim(number, packages)
+        leases = self.claim(number, packages, dry_run=dry_run)
         if not leases:
             return BatchResult(name, [], [], [], Counter(), [], False, None)
-        self.journal(name, leases)
+        if not dry_run:
+            self.journal(name, leases)
+        previewed = leases
         try:
-            leases = self.screen(leases)
+            leases = self.screen(leases, dry_run=dry_run)
         except KitError as error:
+            if dry_run:
+                return BatchResult(
+                    name, leases, [], [], Counter(), [str(error)], True, None
+                )
             self.queue.apply(
                 [
                     {
@@ -1123,6 +1177,21 @@ class Kit:
                 name, leases, [], [], Counter(), [str(error)], True, None
             )
         if not leases:
+            if dry_run:
+                # A preview has no claim to move past the screened units.
+                return BatchResult(
+                    name,
+                    previewed,
+                    [],
+                    [],
+                    Counter(screened=len(previewed)),
+                    [
+                        "every previewed unit was screened out (an open RuleSpec "
+                        "pull request, on main, or a citation the runner refuses)"
+                    ],
+                    True,
+                    None,
+                )
             return self.batch(number, packages, dry_run)
         root = self.run_root / name
         root.parent.mkdir(parents=True, exist_ok=True)
@@ -1189,7 +1258,11 @@ class Kit:
                         False,
                         None,
                     )
-        self.out(f"kit: {name}: {len(leases)} units claimed; runner starts")
+        self.out(
+            f"kit: {name}: {len(leases)} units "
+            + ("previewed (dry run: nothing claimed)" if dry_run else "claimed")
+            + "; runner starts"
+        )
         try:
             code: int | None = self.runner(call, on_wait, self.cfg.heartbeat_seconds)
         except KeyboardInterrupt:
@@ -1215,6 +1288,9 @@ class Kit:
                     started=lease["citation"] in started,
                 )
             )
+            if dry_run:
+                outcomes["previewed"] += 1
+                continue  # nothing was claimed, so nothing is reported
             if lease["citation"] in lost:
                 outcomes["lease_lost"] += 1
                 continue  # "Stop this unit": the result is not reported
@@ -1250,8 +1326,10 @@ class Kit:
                 result = self.batch(number, packages, dry_run)
             except KeyboardInterrupt:
                 self.out(
-                    "kit: interrupted between steps; held leases expire (a started "
-                    "unit counts as attempted)"
+                    "kit: interrupted between steps (dry run: nothing was claimed)"
+                    if dry_run
+                    else "kit: interrupted between steps; held leases expire (a "
+                    "started unit counts as attempted)"
                 )
                 break
             if not result.claimed:
@@ -1275,7 +1353,11 @@ class Kit:
                 {
                     "name": b.name,
                     "claimed": [
-                        {k: x[k] for k in ("citation", "package", "lease_id")}
+                        {
+                            k: x[k]
+                            for k in ("citation", "package", "lease_id", "preview")
+                            if k in x
+                        }
                         for x in b.claimed
                     ],
                     "outcomes": dict(b.outcomes),

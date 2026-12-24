@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from axiom_encode import auto_promotion_dispatch as dispatcher
+from axiom_encode import auto_promotion_facts as facts_reader
 from axiom_encode import auto_promotion_gate as gate
 from axiom_encode import reviewed_pr_admission as admission
 from tests import test_harness_admission as world
@@ -40,6 +41,12 @@ RUNS = (
     "targeted-signed-reencode.yml/runs?actor=github-actions%5Bbot%5D"
     f"&event=workflow_dispatch&created=%3E%3D{SINCE}&per_page=100&page=1"
 )
+UNFINISHED = {
+    status: "/repos/TheAxiomFoundation/axiom-encode/actions/workflows/"
+    f"targeted-signed-reencode.yml/runs?status={status}&per_page=100"
+    for status in ("waiting", "pending", "requested", "queued", "in_progress")
+}
+NO_RUNS = {"total_count": 0, "workflow_runs": []}
 TOOLCHAIN = f"{ROOT}/contents/.axiom/workflow-toolchain.toml?ref={HEAD}"
 TOML = (
     "[workflow_toolchain]\n"
@@ -60,7 +67,8 @@ def live(api: dict) -> dict:  # noqa: F811
     state[PULLS] = [copy.deepcopy(api[world.PR])]
     state[FILES] = api[world.FILES]
     state[STATUSES] = [dict(api[world.STATUSES][0], created_at=SINCE)]
-    state[RUNS] = {"total_count": 0, "workflow_runs": []}
+    state[RUNS] = NO_RUNS
+    state |= dict.fromkeys(UNFINISHED.values(), NO_RUNS)
     state[TOOLCHAIN] = {
         "encoding": "base64",
         "content": base64.b64encode(TOML).decode(),
@@ -77,6 +85,7 @@ def run(state: dict, **changes: object) -> tuple[dispatcher.Outcome, list, list]
         return state[path]
 
     arguments = {
+        "query": lambda _text, _variables: world._page(),
         "repository": REPOSITORY,
         "encoder_head_versioned": True,
         "signing_encoder_version": world.VERSION,
@@ -150,6 +159,36 @@ def test_the_script_calls_only_paths_of_the_organization() -> None:
     ):
         with pytest.raises(ValueError, match="not a path of this organization"):
             script._call("unused", "GET", path, None)
+
+
+def test_the_script_sends_only_the_fixed_queries(monkeypatch) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "auto_promotion_dispatcher_script",
+        REPO_ROOT / "scripts" / "auto_promotion_dispatcher.py",
+    )
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    sent: list[tuple] = []
+
+    def send(_token: str, method: str, path: str, body: bytes) -> bytes:
+        sent.append((method, path, json.loads(body)))
+        return b'{"data": null}'
+
+    monkeypatch.setattr(script, "_send", send)
+    for text in (
+        facts_reader.OPEN_PULL_REQUESTS_QUERY,
+        facts_reader.PULL_REQUEST_FILES_QUERY,
+    ):
+        assert text.startswith("query(") and "mutation" not in text
+        assert script._query("unused", text, {"after": None}) == {"data": None}
+        assert sent.pop() == (
+            "POST",
+            "/graphql",
+            {"query": text, "variables": {"after": None}},
+        )
+    with pytest.raises(ValueError, match="not a query of the facts reader"):
+        script._query("unused", "mutation{x}", {})
+    assert sent == []
 
 
 def test_the_workflow_has_no_schedule_and_runs_on_main_only() -> None:
@@ -271,7 +310,10 @@ def test_a_failed_list_read_ends_the_pass(opened_dispatcher, live) -> None:
     assert sent == [] and "were not read" in outcome.notes[0]
 
 
-@pytest.mark.parametrize("missing", [FILES, STATUSES, RUNS, TOOLCHAIN, world.QUEUE])
+@pytest.mark.parametrize(
+    "missing",
+    [FILES, STATUSES, RUNS, TOOLCHAIN, world.QUEUE, *UNFINISHED.values()],
+)
 def test_a_failed_read_of_a_candidate_never_dispatches(
     opened_dispatcher, live, missing
 ) -> None:
@@ -310,6 +352,135 @@ def test_a_run_of_another_citation_does_not_count(opened_dispatcher, live) -> No
     }
     _outcome, _seen, sent = run(live)
     assert len(sent) == 1
+
+
+def _unfinished(*titles: object, total: object = None) -> dict:
+    return {
+        "total_count": len(titles) if total is None else total,
+        "workflow_runs": [
+            {"id": 100 + n, "display_title": title} for n, title in enumerate(titles)
+        ],
+    }
+
+
+def _title(citation: str) -> str:
+    return f"Targeted signed RuleSpec re-encode [adhoc:adhoc:adhoc] {citation}"
+
+
+@pytest.mark.parametrize("status", UNFINISHED)
+@pytest.mark.parametrize(
+    "title",
+    [
+        _title("us/statute/7/2024/e"),
+        _title("us-ks/statute/79-32-296"),
+        _title("not a citation"),
+        "renamed",
+    ],
+)
+def test_an_unfinished_signing_run_stops_the_pass(
+    opened_dispatcher, live, status, title
+) -> None:
+    live[UNFINISHED[status]] = _unfinished(title)
+    outcome, seen, sent = run(live)
+    assert sent == [] and FILES not in seen
+    assert outcome.notes == (
+        "a new signature must wait: unfinished signing runs (1): 100",
+    )
+
+
+def test_an_unfinished_run_of_another_country_stops_nothing(
+    opened_dispatcher, live
+) -> None:
+    live[UNFINISHED["in_progress"]] = _unfinished(
+        _title("uk/statute/x/1"), _title("tw/statute/1")
+    )
+    _outcome, _seen, sent = run(live)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {"total_count": 0},
+        _unfinished(_title("uk/statute/x"), total=2),
+        _unfinished(None),
+        {"total_count": True, "workflow_runs": [{}]},
+        {"total_count": 1, "workflow_runs": [{"display_title": _title("uk/a/b")}]},
+    ],
+)
+def test_unfinished_runs_that_are_not_read_stop_the_pass(
+    opened_dispatcher, live, answer
+) -> None:
+    live[UNFINISHED["queued"]] = answer
+    outcome, seen, sent = run(live)
+    assert sent == [] and FILES not in seen
+    assert "were not read" in outcome.notes[0]
+
+
+def test_a_run_that_goes_back_to_waiting_is_seen(opened_dispatcher, live) -> None:
+    """``waiting`` is read first and last; the run enters it in between."""
+    answers = [NO_RUNS, _unfinished(_title("us/statute/x"))]
+    waiting = UNFINISHED["waiting"]
+    sent: list[dict] = []
+    outcome = dispatcher.run_pass(
+        lambda path: answers.pop(0) if path == waiting else live[path],
+        sent.append,
+        query=lambda _text, _variables: world._page(),
+        repository=REPOSITORY,
+        encoder_head_versioned=True,
+        signing_encoder_version=world.VERSION,
+    )
+    assert sent == [] and "unfinished signing runs" in outcome.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("page", "text"),
+    [
+        (world._page(world._open(7, world.PIN)), "changes the corpus pin"),
+        (
+            world._page(world._open(8, world.MANIFEST, draft=True)),
+            "another signed unit has not landed",
+        ),
+        (world._page(world._open(9), total=2), "were not read"),
+        (None, "were not read"),
+    ],
+)
+def test_only_the_next_unit_to_land_is_signed(
+    opened_dispatcher, live, page, text
+) -> None:
+    outcome, seen, sent = run(live, query=lambda _text, _variables: page)
+    assert sent == [] and FILES not in seen
+    assert outcome.notes[0].startswith("a new signature must wait: ")
+    assert text in outcome.notes[0]
+
+
+def test_a_landing_that_is_not_waited_for_reaches_the_gate(
+    opened_dispatcher, live, monkeypatch
+) -> None:
+    """The gate gets the state that the pass read, not a constant."""
+    monkeypatch.setattr(dispatcher.auto_promotion_gate, "landing_reasons", _none)
+    asked: dict = {}
+
+    def decide(_fetch: object, **facts: object) -> tuple:
+        asked.update(facts)
+        return None, ("asked",)
+
+    monkeypatch.setattr(dispatcher.auto_promotion_admission, "decide", decide)
+    page = world._page(world._open(7, world.PIN), world._open(8, world.MANIFEST))
+    run(live, query=lambda _text, _variables: page)
+    assert asked["corpus_pin_pull_requests"] == (7,)
+    assert asked["signed_pull_requests"] == (8,)
+
+
+def _none(_pins: object, _signed: object) -> list[str]:
+    return []
+
+
+def test_without_a_candidate_nothing_more_is_read(opened_dispatcher, live) -> None:
+    live[PULLS] = []
+    outcome, seen, _sent = run(live, query=None)
+    assert outcome.notes == ("no candidate",) and seen == [MAIN, PULLS]
 
 
 def test_a_status_of_a_stranger_gives_no_candidate(opened_dispatcher, live) -> None:

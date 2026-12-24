@@ -30,8 +30,10 @@ from axiom_encode.generalist_review_chunks import (
     chunk_source,
     chunk_yaml,
     chunked_review_prompts,
+    entry_and_reading_cuts,
     fits_single_call,
     module_outline,
+    module_reading_starts,
     plan_chunked_review,
     prefix_chunks,
     yaml_entry_cuts,
@@ -582,6 +584,332 @@ def test_fits_single_call_is_exactly_the_three_old_limits():
     ) == (6000, 3000, 4000)
 
 
+# --- a module cut at its recorded readings ----------------------------------
+
+
+def _reading(index: int, lines: int = 2) -> str:
+    """One recorded reading, with lines in it that look like other readings."""
+
+    return (
+        f"    - id: reading_{index}\n"
+        "      question: |-\n"
+        + "".join(f"        - id: inside_{index}_{line}\n" for line in range(lines))
+        + "      alternatives:\n"
+        "        - first\n"
+        "        - second\n"
+        "      status: open\n"
+    )
+
+
+def _module_with_readings(
+    reading_lines: list[int], rule_lines: list[int], before: str = ""
+) -> tuple[str, list[str], list[str]]:
+    readings = [_reading(index, lines) for index, lines in enumerate(reading_lines)]
+    rules = [_rule(index, lines) for index, lines in enumerate(rule_lines)]
+    text = (
+        "format: rulespec/v1\n"
+        + before
+        + "module:\n  summary: A synthetic module.\n  interpretations:\n"
+        + "".join(readings)
+        + "rules:\n"
+        + "".join(rules)
+    )
+    return text, readings, rules
+
+
+def _first_lines(text: str, cuts: list[int]) -> list[str]:
+    return [text[cut:].splitlines()[0] for cut in cuts]
+
+
+def test_reading_cuts_are_the_entry_cuts_and_the_first_line_of_each_reading():
+    text = (
+        "module:\n"
+        "  interpretations:\n"
+        "    # a comment that reads like an item\n"
+        "    - id: one\n"
+        "      question: |-\n"
+        "        - id: inside_a_block_scalar\n"
+        "      alternatives:\n"
+        "        - id: nested_item\n"
+        "    -\n"
+        "      id: two\n"
+        "    - {id: three}\n"
+        '    - "four\n'
+        '      - id: inside_a_quoted_scalar"\n'
+        "    - - five\n"
+        "      - nested_item\n"
+        "  notes:\n"
+        "    - not_a_reading\n"
+        "rules:\n"
+        "  - name: a_rule\n"
+    )
+
+    starts = module_reading_starts(text)
+    cuts = entry_and_reading_cuts(text)
+
+    assert [text[start:].splitlines()[0] for start in starts] == [
+        "id: one",
+        "id: two",
+        "{id: three}",
+        '"four',
+        "- five",
+    ]
+    # The second reading does not start on the line of its dash: no cut there.
+    assert _first_lines(text, cuts) == [
+        "    - id: one",
+        "    - {id: three}",
+        '    - "four',
+        "    - - five",
+        "rules:",
+        "  - name: a_rule",
+    ]
+    assert _first_lines(text, yaml_entry_cuts(text)) == ["rules:", "  - name: a_rule"]
+
+
+def test_a_flow_list_of_readings_gets_no_cut():
+    text = "module:\n  interpretations: [\n    {id: one},\n    {id: two}]\nrules: []\n"
+
+    assert len(module_reading_starts(text)) == 2
+    assert _first_lines(text, entry_and_reading_cuts(text)) == ["rules: []"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # An alias, of a list item, of a mapping value, and as a mapping key.
+        ("        - first\n        - second\n", "        - &a first\n        - *a\n"),
+        ("status: open", "status: &a open\n      again: *a"),
+        ("status: open", "status: &a open\n      *a : again"),
+        # A merge key, and one key twice in a reading.
+        ("status: open", "<<: {status: open}"),
+        ("status: open", "status: open\n      status: closed"),
+        ("status: open", "? [a, list]\n      : open"),
+        # Two lists of readings, and two module sections.
+        ("rules:\n", "  interpretations:\n    - id: other\nrules:\n"),
+        ("rules:\n", "module:\n  interpretations:\n    - id: other\nrules:\n"),
+        # No list of readings.
+        ("  interpretations:\n", "  interpretations:\n   by_name:\n"),
+        ("  interpretations:\n", "  notes:\n"),
+        ("  interpretations:\n", "  interpretations: |\n"),
+        ("module:\n", "module: |\n"),
+        ("module:\n", "metadata:\n"),
+        # Keys that a loader reads as null, whatever their text.
+        ("  interpretations:\n", "  !!null interpretations:\n"),
+        ("module:\n", "!!null module:\n"),
+    ],
+)
+def test_a_module_whose_readings_have_no_safe_place_gets_no_reading_cut(
+    monkeypatch, old, new
+):
+    text, _readings, _rules = _module_with_readings([2] * 4, [2, 2])
+    monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 500)
+    assert plan_chunked_review(text, None, None) is not None
+    assert old in text
+
+    changed = text.replace(old, new, 1)
+
+    assert yaml_entry_cuts(changed) is not None
+    assert module_reading_starts(changed) == []
+    assert entry_and_reading_cuts(changed) == yaml_entry_cuts(changed)
+    assert plan_chunked_review(changed, None, None) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "- module\n- interpretations\n",
+        "module:\n  interpretations:\n    - a\n   - bad indent: [\n",
+        "module:\n  interpretations:\n    - a\n---\nb: 2\n",
+        'module:\n  interpretations:\n    - "\\U00110000"\n',
+        "module:\n  interpretations:\n    - " + "[" * 5000 + "]" * 5000 + "\n",
+    ],
+    ids=["empty", "list", "syntax", "two-documents", "bad-escape", "deep"],
+)
+def test_a_text_without_a_readable_module_has_no_readings(text):
+    assert module_reading_starts(text) == []
+    assert entry_and_reading_cuts(text) == yaml_entry_cuts(text)
+
+
+def test_a_module_section_larger_than_a_chunk_is_cut_at_its_readings():
+    text, readings, rules = _module_with_readings([50] * 20, [40] * 20)
+    section = text[: text.index("rules:\n")]
+    assert len(section) > CHUNK_RULESPEC_CHARS
+    assert chunk_yaml(text, CHUNK_RULESPEC_CHARS) is None
+
+    plan = plan_chunked_review(text, "[]\n", _source(3))
+
+    chunked = plan.rulespec
+    assert 1 < len(chunked.chunks) <= MAX_CHUNKS_PER_FILE
+    assert len(plan.calls) == len(chunked.chunks) + 1 <= MAX_REVIEW_CALLS
+    _assert_tiles(text, chunked)
+    _assert_cuts_at_line_starts(text, chunked)
+    assert all(len(chunk.text) <= CHUNK_RULESPEC_CHARS for chunk in chunked.chunks)
+    starts = {start for start, _end in _block_spans(text, [*readings, *rules])}
+    assert set(_char_bounds(chunked)[1:-1]) <= starts
+    assert plan.readings == tuple(
+        sum(reading in chunk.text for reading in readings) for chunk in chunked.chunks
+    )
+    assert sum(plan.readings) == len(readings)
+    assert plan.outline == module_outline(text)
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    reading_lines=st.lists(st.integers(0, 12), min_size=1, max_size=12),
+    rule_lines=st.lists(st.integers(0, 12), min_size=1, max_size=6),
+    budget=st.integers(min_value=250, max_value=1500),
+    line_end=st.sampled_from(["\n", "\r\n"]),
+)
+def test_chunks_at_readings_cover_every_byte_and_split_no_reading_and_no_rule(
+    reading_lines, rule_lines, budget, line_end
+):
+    text, readings, rules = _module_with_readings(reading_lines, rule_lines)
+    text = text.replace("\n", line_end)
+    blocks = [block.replace("\n", line_end) for block in [*readings, *rules]]
+
+    chunked = chunk_yaml(text, budget, 12, entry_and_reading_cuts)
+
+    if chunked is None:
+        bounds = [0, *entry_and_reading_cuts(text), len(text)]
+        sizes = [end - start for start, end in zip(bounds, bounds[1:], strict=False)]
+        assert max(sizes) > budget or _greedy_chunk_count(sizes, budget) > 12
+        return
+    _assert_tiles(text, chunked)
+    assert all(len(chunk.text) <= budget for chunk in chunked.chunks)
+    spans = _block_spans(text, blocks)
+    for bound in _char_bounds(chunked)[1:-1]:
+        assert not any(start < bound < end for start, end in spans)
+
+
+def test_a_reading_larger_than_a_chunk_is_no_plan(monkeypatch):
+    monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 600)
+    fits, readings, _rules = _module_with_readings([2, 13, 2], [2])
+    assert len(readings[1]) <= 600
+    assert plan_chunked_review(fits, None, None) is not None
+
+    text, readings, _rules = _module_with_readings([2, 20, 2], [2])
+    assert len(readings[1]) > 600
+    assert plan_chunked_review(text, None, None) is None
+
+
+def test_reading_cuts_keep_the_chunk_cap_and_the_call_cap(monkeypatch):
+    monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 500)
+    text, _readings, _rules = _module_with_readings([2] * 6, [2, 2])
+    plan = plan_chunked_review(text, "[]\n", None)
+    needed, calls = len(plan.rulespec.chunks), len(plan.calls)
+    assert needed > 2 and calls == needed + 1
+
+    def again(**caps):
+        return plan_chunked_review(text, "[]\n", None, **caps)
+
+    assert again(max_chunks=needed, max_calls=calls) == plan
+    assert again(max_chunks=needed - 1) is None
+    assert again(max_calls=calls - 1) is None
+    # The caps of a review are the two constants.
+    many, _readings, _rules = _module_with_readings([2] * 40, [2])
+    assert len(many) > MAX_CHUNKS_PER_FILE * 500
+    assert plan_chunked_review(many, None, None) is None
+    assert plan_chunked_review(text, "- a: 1\n" * 40_000, None) is None
+    # A module with several chunks needs its outline here too.
+    monkeypatch.setattr(chunks, "module_outline", lambda _text: None)
+    assert again() is None
+
+
+def test_a_module_that_has_a_plan_without_reading_cuts_keeps_it(monkeypatch):
+    monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 1000)
+    imports = "imports:\n" + "".join(f"  - us:statutes/1/{n}\n" for n in range(20))
+    text, _readings, _rules = _module_with_readings([2] * 4, [4] * 4, imports)
+
+    plan = plan_chunked_review(text, "[]\n", _source(3))
+
+    assert plan.rulespec == chunk_yaml(text, 1000)
+    # Reading cuts would give other chunks, so the first plan is a choice.
+    assert plan.rulespec != chunk_yaml(text, 1000, 8, entry_and_reading_cuts)
+    assert plan.readings == ()
+    for prompt in _prompts(plan, _source(3)):
+        assert "recorded readings" not in prompt
+
+
+def test_each_call_says_which_recorded_readings_it_shows(monkeypatch):
+    monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 500)
+    text, readings, rules = _module_with_readings([2, 2, 2, 11, 2], [2, 6, 6])
+    plan = plan_chunked_review(text, "[]\n", _source(3))
+    # The two numbers differ, so a notice with the wrong one is seen.
+    assert len(plan.rulespec.chunks) == len(readings) + 1
+    prompts = _prompts(plan, _source(3))
+
+    shown = []
+    for prompt, call in zip(prompts, plan.calls, strict=True):
+        notice = _notice(prompt)
+        (numbers,) = re.findall(
+            r"the items of `module\.interpretations` \(5 in all\)\. Readings shown in "
+            r"this call: ([^.]+)\. The module outline does not list them\. ",
+            notice,
+        )
+        assert (
+            "Another call judges each reading that is not shown here. When a shown "
+            "rule or test makes a choice that the source leaves open, the reading "
+            "that records the choice can be in another part. A reading that is not "
+            "shown is not a defect of this call, and it does not show that the "
+            "choice is right.\n"
+        ) in notice
+        # The numbers are those of the readings in the block of this call.
+        inside = [
+            number
+            for number, reading in enumerate(readings, start=1)
+            if reading in prompt
+        ]
+        if len(inside) > 1:
+            assert numbers == f"{inside[0]} to {inside[-1]}"
+        else:
+            assert numbers == (str(inside[0]) if inside else "none")
+        shown.append((numbers, any(rule in prompt for rule in rules)))
+        assert (call.rulespec is None) == ("<<<BEGIN MODULE PART" not in prompt)
+    # A call with readings only, one with one reading, one with a rule and no
+    # reading, and the call for the companion test.
+    assert ("1 to 2", False) in shown and ("4", False) in shown
+    assert ("none", True) in shown and shown[-1] == ("none", False)
+    assert "reading_" not in plan.outline
+
+
+def test_a_review_with_reading_cuts_passes_only_when_it_showed_every_reading(
+    tmp_path, monkeypatch
+):
+    module, readings, _rules = _module_with_readings([50] * 20, [40] * 20)
+    source = _source(3)
+    plan = plan_chunked_review(module, "[]\n", source)
+    assert plan.readings and chunk_yaml(module, CHUNK_RULESPEC_CHARS) is None
+
+    result, reviewer, rule = _review(
+        tmp_path, monkeypatch, [PASS], module=module, companion="[]\n", source=source
+    )
+
+    assert reviewer.prompts == list(_prompts(plan, source))
+    for reading in readings:
+        assert sum(reading in prompt for prompt in reviewer.prompts) == 1
+    record = _record(result, rule)
+    assert (record["status"], record["reason"]) == ("passed", None)
+    assert generalist_review_record_issues(record, _manifest_files(record)) == []
+    for change in (_gap, _overlap, _swap, _short, _repeat, _late_start, _call_not_made):
+        less = _record(_with_coverage(result, change), rule)
+        assert (less["status"], less["reason"]) == (
+            "partial",
+            "review_saw_truncated_file",
+        )
+        forged = copy.deepcopy(record)
+        change(forged["coverage"])
+        assert generalist_review_record_issues(forged, _manifest_files(forged)) != []
+    # The applied module has a reading that the reviewed one had not.
+    more = module.replace(readings[7], readings[7] + _reading(99), 1)
+    rule.write_text(more, encoding="utf-8", newline="")
+    other = _record(result, rule)
+    assert (other["status"], other["reason"]) == (
+        "unavailable",
+        "reviewed_content_not_applied",
+    )
+
+
 # --- the outline and the prompts -------------------------------------------
 
 
@@ -1103,6 +1431,39 @@ def test_a_prompt_above_the_byte_cap_is_no_chunked_review(tmp_path, monkeypatch)
     assert _record(result, rule)["status"] == "partial"
 
 
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [(PASS, "partial"), (FAIL, "failed"), ("no verdict", "unavailable")],
+)
+def test_the_one_call_on_cut_files_never_admits_a_required_review(
+    tmp_path, monkeypatch, output, status
+):
+    """That call can show a formula beside a test that sets its input.
+
+    No call does when the module is cut into several chunks. This one can, but
+    it gives no record that a lane which requires the review accepts.
+    """
+    module, _rules = _module([40] * 50)
+    formula = "        formula: |\n"
+    module = module.replace(formula, f"{formula}          household_size +\n", 1)
+    case = "- name: case\n"
+    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
+    tests += case * (MAX_CHUNKS_PER_FILE * CHUNK_TEST_CHARS // len(case) + 1)
+    source = _source(3)
+    assert plan_chunked_review(module, tests, source) is None
+
+    result, reviewer, rule = _review(
+        tmp_path, monkeypatch, [output], module=module, companion=tests, source=source
+    )
+
+    assert len(reviewer.prompts) == 1
+    assert "household_size +" in reviewer.prompts[0]
+    assert "us:x#input.household_size: 1" in reviewer.prompts[0]
+    record = _record(result, rule)
+    assert record["status"] == status
+    assert review_requirement_refusal(record) is not None
+
+
 # --- the unchanged single call ----------------------------------------------
 
 
@@ -1605,6 +1966,34 @@ def test_a_call_where_only_the_module_is_split():
         "Shown whole in this call: the companion test file, the source excerpt.\n"
         "Shown only in part in this call: the module (no part of it).\n"
     ) in _notice(prompts[-1])
+
+
+def test_calls_with_an_outline_say_which_facts_it_cannot_list():
+    """RuleSpec needs no entry for a fact that the caller supplies.
+
+    Here the first rule reads `household_size`, and a test sets it. No entry
+    declares it, so the call that judges the test sees neither the formula nor
+    an entry with that name.
+    """
+    module, _rules = _module([40] * 50)
+    formula = "        formula: |\n"
+    module = module.replace(formula, f"{formula}          household_size +\n", 1)
+    assert "household_size" in module
+    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
+    source = _source(3)
+    plan = plan_chunked_review(module, tests, source)
+    assert plan.outline is not None and "household_size" not in plan.outline
+
+    prompts = _prompts(plan, source)
+
+    assert tests in prompts[-1] and "household_size +" not in prompts[-1]
+    for prompt in prompts:
+        notice = _notice(prompt)
+        assert "lists every import, unit, input entry and rule of" in notice
+        assert "RuleSpec needs no entry for a fact that the caller supplies" in notice
+        assert "a name is not a defect only because the outline lacks it" in notice
+        assert "It can still be a mistake, such as a slip for a listed name" in notice
+        assert "a test that sets it does not show that it is right" in notice
 
 
 def test_split_source_and_absent_source_in_a_call():

@@ -5,7 +5,9 @@ Tests all CLI commands using subprocess invocation and direct function calls.
 All external dependencies are mocked.
 """
 
+import atexit
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -307,7 +309,6 @@ from axiom_encode.cli import (
     cmd_stage_signed_backfill,
     cmd_stats,
     cmd_sync_agent_sessions,
-    cmd_sync_transcripts,
     cmd_test,
     cmd_transcript_stats,
     cmd_validate,
@@ -367,6 +368,7 @@ from axiom_encode.repo_routing import (
 from axiom_encode.signing_broker import get_signing_broker
 from axiom_encode.statute import citation_to_citation_path, parse_usc_citation
 from tests.environment_assertions import (
+    environment_variable,
     hides_environment,
     unset_variable,
 )
@@ -4651,11 +4653,18 @@ class TestMain:
                 main()
                 mock_cmd.assert_called_once()
 
-    def test_sync_transcripts_dispatches(self):
-        with patch("sys.argv", ["axiom_encode", "sync-transcripts"]):
-            with patch("axiom_encode.cli.cmd_sync_transcripts") as mock_cmd:
-                main()
-                mock_cmd.assert_called_once()
+    @pytest.mark.parametrize(
+        "argv", [["sync-transcripts"], ["sync-agent-sessions", "--all"]]
+    )
+    def test_removed_sync_transcripts_and_sync_agent_sessions_all(self, argv):
+        with (
+            patch("sys.argv", ["axiom-encode", *argv]),
+            patch("axiom_encode.cli.cmd_sync_transcripts", create=True),
+            patch("axiom_encode.cli.cmd_sync_agent_sessions"),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main()
+        assert exc_info.value.code == 2
 
     def test_transcript_stats_dispatches(self):
         with patch("sys.argv", ["axiom_encode", "transcript-stats"]):
@@ -7129,8 +7138,9 @@ class TestCmdValidate:
         assert exc_info.value.code == 0
         assert walked_roots == [tmp_path / "rulespec-us"]
 
+    @pytest.mark.parametrize("module", ["{}", "{a: &v [1], b: *v}"])
     def test_validate_real_pipeline_compiles_from_exact_content_root(
-        self, capsys, tmp_path
+        self, capsys, tmp_path, module
     ):
         from axiom_encode.harness.validator_pipeline import (
             ValidationResult,
@@ -7138,7 +7148,7 @@ class TestCmdValidate:
         )
 
         rulespec_file = self._module(tmp_path, "real-root.yaml")
-        rulespec_file.write_text("format: rulespec/v1\nmodule: {}\nrules: []\n")
+        rulespec_file.write_text(f"format: rulespec/v1\nmodule: {module}\nrules: []\n")
         binary = self.axiom_rules_path / "axiom-rules-engine"
         binary.write_text(
             "#!/bin/sh\n"
@@ -14464,6 +14474,14 @@ class TestCmdRuns:
 # =========================================================================
 
 
+@functools.cache
+def _result_contexts() -> str:
+    """One folder for all result contexts of this test process, removed at exit."""
+    directory = tempfile.TemporaryDirectory(prefix="axiom-test-context-")
+    atexit.register(directory.cleanup)
+    return directory.name
+
+
 class TestCmdEncode:
     def test_binds_explicit_dependency_roots_for_entire_encode_command(self, tmp_path):
         active_root = tmp_path / "rulespec-us"
@@ -15183,7 +15201,7 @@ rules:
         result.trace_file = "/tmp/trace.json"
         result.context_manifest_file = "/tmp/context.json"
         result.source_attestation = _complete_source_attestation()
-        context_root = Path(tempfile.mkdtemp(prefix="axiom-test-context-"))
+        context_root = Path(tempfile.mkdtemp(dir=_result_contexts()))
         result.context_manifest_file = str(context_root / "context.json")
         self._write_result_context(result, context_root)
         return result
@@ -18272,6 +18290,16 @@ rules:
             cli_module._validate_tests_only_repair_contract(args, candidate)
         args.legacy_exact_dependent_rulespec_path = []
 
+        # The repair may not change the module, so a module without a review
+        # content digest stops it before the first model call.
+        aliased = cli_module.ValidationRetryCandidate(
+            rulespec="a: &v [1]\nb: *v\n", tests="[]\n"
+        )
+        with pytest.raises(
+            ValueError, match=r"us/regulations/7/273/4\.yaml line 2, column 4: YAML"
+        ):
+            cli_module._validate_tests_only_repair_contract(args, aliased)
+
         args.apply = False
         with pytest.raises(ValueError, match="requires encode --apply"):
             cli_module._validate_tests_only_repair_contract(args, candidate)
@@ -18990,6 +19018,69 @@ rules:
         assert "Codex backend requires authentication" in out
         assert "auth.json" in out
 
+    @pytest.mark.parametrize("name", ["auth.json", "auth.lock"])
+    def test_encode_stops_when_the_codex_login_cannot_be_linked(
+        self, capsys, tmp_path, monkeypatch, name
+    ):
+        """One plain line and exit 1: no Codex start, retry, escalation or run row."""
+        source_home = tmp_path / "source-home"
+        source_home.mkdir()
+        (source_home / "auth.json").write_text(
+            '{"tokens": {"refresh_token": "made-up"}}'
+        )
+        started = tmp_path / "codex-started"
+        codex = tmp_path / "codex"
+        codex.write_text(f"#!/bin/sh\necho start >> '{started}'\nexit 1\n")
+        codex.chmod(0o755)
+        monkeypatch.setenv("CODEX_HOME", str(source_home))
+        monkeypatch.setenv("AXIOM_ENCODE_CODEX_BIN", str(codex))
+        monkeypatch.setenv("AXIOM_CORPUS_RELEASE_PUBLIC_KEY", TEST_RELEASE_PUBLIC_KEY)
+        args = self._make_args(
+            tmp_path, backend="codex", sync=False, escalation_enabled=True
+        )
+        link = os.symlink
+        refused = []
+
+        def refuse(source, target, *rest, **options):
+            if Path(target).name == name:
+                refused.append(target)
+                raise OSError(1, "links are off here")
+            return link(source, target, *rest, **options)
+
+        monkeypatch.setattr(os, "symlink", refuse)
+        argv = [
+            "axiom_encode",
+            "encode",
+            args.citation,
+            "--corpus-path",
+            str(args.corpus_path),
+            "--axiom-rules-engine-path",
+            str(args.axiom_rules_path),
+            "--policy-repo-path",
+            str(args.policy_repo_path),
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch(
+                "axiom_encode.cli.cmd_encode",
+                side_effect=lambda _parsed: cmd_encode(args),
+            ),
+            pytest.raises(SystemExit) as stopped,
+        ):
+            main()
+
+        # A text code is printed on stderr and exits 1.
+        message = stopped.value.code
+        assert isinstance(message, str)
+        assert "\n" not in message
+        assert str(source_home.resolve()) in message
+        assert name in message
+        assert "links are off here" in message
+        assert len(refused) == 1
+        assert not started.exists()
+        assert "success=" not in capsys.readouterr().out
+        assert EncodingDB(args.db).get_recent_runs(limit=5) == []
+
     def test_encode_apply_without_signer_fails_preflight_before_backend(self, tmp_path):
         args = self._make_args(tmp_path, apply=True)
         signing_error = (
@@ -19275,12 +19366,12 @@ rules:
                 {
                     "AXIOM_ENCODE_SUPABASE_URL": "https://example.supabase.co",
                     "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "secret",
-                    # Deliberate opt-in past in-test suppression: both sync
-                    # transports below are mocked.
+                    # Both sync transports and the live client are mocked.
                     "AXIOM_ENCODE_TELEMETRY": "on",
                 },
                 clear=True,
             ),
+            patch("axiom_encode.supabase_sync.get_supabase_client"),
             patch(
                 "axiom_encode.supabase_sync.sync_run_to_supabase",
                 return_value=True,
@@ -19303,6 +19394,41 @@ rules:
             session_id=synced_run.session_id,
             db_path=args.db,
         )
+
+    def test_encode_sync_refused_session_keeps_run(self, tmp_path, capsys):
+        args = self._make_args(tmp_path, backend="codex")
+        result = self._make_eval_result(True)
+        # A trace path appears in the session result event.
+        result.trace_file = "sk" + "-" + "a" * 24
+        with (
+            patch("axiom_encode.cli.run_model_eval", return_value=[result]),
+            patch.dict(
+                os.environ,
+                {
+                    "AXIOM_ENCODE_SUPABASE_URL": "https://example.invalid",
+                    "AXIOM_ENCODE_SUPABASE_SECRET_KEY": "fake",
+                    "AXIOM_ENCODE_TELEMETRY": "on",
+                },
+                clear=True,
+            ),
+            patch("axiom_encode.supabase_sync.get_supabase_client") as get_client,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            table = get_client.return_value.schema.return_value.table
+            table.return_value.upsert.return_value.execute.return_value.data = [
+                {"id": "ok"}
+            ]
+            cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        run = EncodingDB(args.db).get_recent_runs(limit=1)[0]
+        assert table.return_value.upsert.call_count == 1
+        assert table.return_value.upsert.call_args.args[0]["id"] == run.id
+        captured = capsys.readouterr()
+        assert "supabase_sync=run" in captured.out.split()
+        assert "WARNING" in captured.err and run.session_id in captured.err
+        assert "auth_material:api_key" in captured.err
+        assert result.trace_file not in captured.err
 
     def test_encode_sync_records_the_github_actions_run(self, tmp_path):
         args = self._make_args(tmp_path, backend="codex")
@@ -46186,6 +46312,157 @@ class TestGuardGenerated:
             [],
         )
 
+    def _trusted_git_path(self, tmp_path: Path) -> str:
+        """Return a PATH whose git is the signing supervisor's trusted wrapper."""
+
+        from scripts.provision_verification_supervisor import (
+            _install_trusted_git_wrapper,
+        )
+
+        tools = tmp_path / "trusted-tools"
+        tools.mkdir()
+        native = Path(shutil.which("git")).resolve()
+        _install_trusted_git_wrapper(tools, Path(sys.executable).resolve(), native)
+        return f"{tools}{os.pathsep}{environment_variable('PATH')}"
+
+    @pytest.mark.parametrize(
+        ("base_mode", "head_mode"),
+        [(None, "main"), ("pinned", "main"), ("main", None)],
+    )
+    def test_guard_sees_a_verifier_switch_through_the_trusted_git_wrapper(
+        self, tmp_path, monkeypatch, base_mode, head_mode
+    ):
+        # The supervised guard runs Git through the trusted wrapper, which
+        # refuses `git show <ref>:` with an empty path. Reading the mode
+        # must use shapes the wrapper accepts, or a restate is never seen.
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, base_sha256, current = self._verifier_restate_repo(
+            tmp_path / "repo",
+            head_waiver_text=restated,
+            base_mode=base_mode,
+            head_mode=head_mode,
+        )
+        monkeypatch.setenv("PATH", self._trusted_git_path(tmp_path))
+        refused = subprocess.run(
+            ["git", "-C", str(repo), "show", f"{base_ref}:"],
+            capture_output=True,
+            check=False,
+        )
+        assert refused.returncode == 126, "the wrapper is not on PATH"
+        assert self._verifier_restate_identity(repo, base_ref, current) == (
+            base_sha256,
+            [],
+        )
+
+    @pytest.mark.parametrize("refused_side", ["base", "head"])
+    def test_guard_refuses_a_ledger_change_whose_kind_cannot_be_read(
+        self, tmp_path, monkeypatch, refused_side
+    ):
+        import axiom_encode.cli as cli
+
+        # An absent workflow toolchain means the pinned verifier. A refused
+        # read must not count as an absent file: here the head removes the
+        # file (a revert to pinned), and a refusal on either side would
+        # otherwise decide the rule for the ledger change.
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, current = self._verifier_restate_repo(
+            tmp_path / "repo",
+            head_waiver_text=restated,
+            base_mode="main",
+            head_mode=None,
+        )
+        head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        refused_commit = base_ref if refused_side == "base" else head
+        real_run = cli.subprocess.run
+
+        @hides_environment
+        def refusing_run(command, *args, **kwargs):
+            if (
+                isinstance(command, list)
+                and "ls-tree" in command
+                and refused_commit in command
+            ):
+                return cli.subprocess.CompletedProcess(
+                    command, 126, b"", b"trusted git wrapper refused arguments"
+                )
+            return real_run(command, *args, **kwargs)
+
+        monkeypatch.setattr(cli.subprocess, "run", refusing_run)
+        expected, issues = self._verifier_restate_identity(repo, base_ref, current)
+        assert expected == current
+        assert len(issues) == 1
+        assert issues[0].startswith(
+            "RuleSpec post-apply waiver retirement is invalid: "
+            "cannot read the kind of ledger change: "
+        ), issues
+
+    def test_guard_refuses_a_ledger_change_when_git_cannot_run(
+        self, tmp_path, monkeypatch
+    ):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated
+        )
+        real_run = cli.subprocess.run
+
+        @hides_environment
+        def missing_git(command, *args, **kwargs):
+            if isinstance(command, list) and "rev-parse" in command:
+                raise FileNotFoundError("git")
+            return real_run(command, *args, **kwargs)
+
+        monkeypatch.setattr(cli.subprocess, "run", missing_git)
+        expected, issues = self._verifier_restate_identity(repo, base_ref, current)
+        assert expected == current
+        assert len(issues) == 1 and "cannot read the kind of ledger change" in issues[0]
+        assert "Cannot run Git" in issues[0]
+
+    def test_guard_refuses_a_ledger_change_whose_base_is_not_a_commit(self, tmp_path):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, _current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated
+        )
+        tree = _git(repo, "rev-parse", f"{base_ref}^{{tree}}").stdout.strip()
+        with pytest.raises(RuntimeError, match="rev-parse"):
+            cli._guard_change_switches_encoder_verifier(
+                repo, base_ref=tree, head_ref="HEAD"
+            )
+        with pytest.raises(RuntimeError, match="rev-parse"):
+            cli._guard_change_moves_corpus_release(repo, base_ref=tree, head_ref="HEAD")
+
+    def test_guard_refuses_a_workflow_toolchain_that_is_not_a_regular_file(
+        self, tmp_path
+    ):
+        import axiom_encode.cli as cli
+
+        restated = "validate_failures:\n" + self._waiver_entry_text(
+            "us/regulations/example.yaml", fingerprint="2" * 64
+        )
+        repo, base_ref, _base, _current = self._verifier_restate_repo(
+            tmp_path / "repo", head_waiver_text=restated, base_mode="main"
+        )
+        switch = repo / ".axiom/workflow-toolchain.toml"
+        switch.unlink()
+        switch.symlink_to("toolchain.toml")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "link")
+        with pytest.raises(RuntimeError, match="not a regular file"):
+            cli._guard_change_switches_encoder_verifier(
+                repo, base_ref=base_ref, head_ref="HEAD"
+            )
+
     @pytest.mark.parametrize(
         ("mutation", "expected_issue"),
         [
@@ -56067,42 +56344,6 @@ class TestSessionCommands:
 
 
 class TestTranscriptSyncCommands:
-    def test_sync_transcripts_success(self, capsys):
-        args = MagicMock()
-        args.session = None
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            return_value={"total": 5, "synced": 5, "failed": 0},
-        ):
-            cmd_sync_transcripts(args)
-        captured = capsys.readouterr()
-        assert "5 synced" in captured.out
-
-    def test_sync_transcripts_with_session(self, capsys):
-        args = MagicMock()
-        args.session = "test-session"
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            return_value={"total": 1, "synced": 1, "failed": 0},
-        ):
-            cmd_sync_transcripts(args)
-        captured = capsys.readouterr()
-        assert "test-session" in captured.out
-
-    def test_sync_transcripts_error(self, capsys):
-        args = MagicMock()
-        args.session = None
-
-        with patch(
-            "axiom_encode.supabase_sync.sync_transcripts_to_supabase",
-            side_effect=ValueError("Missing credentials"),
-        ):
-            with pytest.raises(SystemExit) as exc_info:
-                cmd_sync_transcripts(args)
-            assert exc_info.value.code == 1
-
     def test_transcript_stats_exists(self, capsys):
         args = MagicMock()
         with patch(
@@ -56145,26 +56386,25 @@ class TestTranscriptSyncCommands:
     def test_sync_agent_sessions_success(self, capsys):
         args = MagicMock()
         args.session = None
-        args.all = False
 
         with patch(
             "axiom_encode.supabase_sync.sync_agent_sessions_to_supabase",
             return_value={"total": 2, "synced": 2, "failed": 0},
         ) as mock_sync:
             cmd_sync_agent_sessions(args)
-        mock_sync.assert_called_once_with(session_id=None, include_all=False)
+        mock_sync.assert_called_once_with(session_id=None)
         captured = capsys.readouterr()
         assert "2 synced" in captured.out
 
-    def test_sync_agent_sessions_include_all(self, capsys):
-        args = SimpleNamespace(session=None, all=True)
+    def test_sync_agent_sessions_with_session(self, capsys):
+        args = SimpleNamespace(session="encode-123")
 
         with patch(
             "axiom_encode.supabase_sync.sync_agent_sessions_to_supabase",
             return_value={"total": 3, "synced": 3, "failed": 0},
         ) as mock_sync:
             cmd_sync_agent_sessions(args)
-        mock_sync.assert_called_once_with(session_id=None, include_all=True)
+        mock_sync.assert_called_once_with(session_id="encode-123")
         captured = capsys.readouterr()
         assert "3 synced" in captured.out
 

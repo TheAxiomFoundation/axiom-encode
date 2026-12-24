@@ -1,0 +1,212 @@
+- name: zero_personal_exemption_uses_statutory_substitution_base
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/151#input.taxable_year_begins_after_exemption_amount_zero_start: true
+  output:
+    us:statutes/26/642/b#disability_trust_zero_exemption_substitution_applies: holds
+    us:statutes/26/642/b#disability_trust_exemption_base_before_adjustments: 4150
+- name: nonzero_personal_exemption_retains_imported_exemption_amount
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/151#input.taxable_year_begins_after_exemption_amount_zero_start: false
+  output:
+    us:statutes/26/642/b#disability_trust_zero_exemption_substitution_applies: not_holds
+    us:statutes/26/642/b#disability_trust_exemption_base_before_adjustments: 2000
+- name: zero_exemption_condition_triggers_disability_trust_substitution
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/151#input.taxable_year_begins_after_exemption_amount_zero_start: true
+  output:
+    us:statutes/26/642/b#disability_trust_zero_exemption_substitution_applies: holds
+- name: nonzero_exemption_condition_blocks_disability_trust_substitution
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/151#input.taxable_year_begins_after_exemption_amount_zero_start: false
+  output:
+    us:statutes/26/642/b#disability_trust_zero_exemption_substitution_applies: not_holds
+- name: estate_deduction_in_2022
+  period:
+    period_kind: tax_year
+    start: '2022-01-01'
+    end: '2022-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: true
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#estate_or_trust_personal_exemption_deduction: 600
+- name: taxpayer_outside_estate_and_trust_categories
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: false
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#estate_or_trust_personal_exemption_deduction: 0
+- name: general_trust_deduction_applies_to_ordinary_trust
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#general_trust_deduction_applies: holds
+- name: disability_status_displaces_general_trust_deduction
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: true
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#general_trust_deduction_applies: not_holds
+- name: current_distribution_displaces_general_trust_deduction
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: true
+  output:
+    us:statutes/26/642/b#general_trust_deduction_applies: not_holds
+- name: estate_outside_general_trust_deduction
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: true
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#general_trust_deduction_applies: not_holds
+- name: individual_outside_general_trust_deduction
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: false
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#general_trust_deduction_applies: not_holds
+- name: disability_trust_agi_disregards_included_personal_exemption_deduction
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/67/e#input.estate_or_trust_gross_income: 20000
+    us:statutes/26/67/e#input.deductions_allowable_in_arriving_at_estate_or_trust_adjusted_gross_income: 7000
+    us:statutes/26/642/b#input.personal_exemption_deduction_included_in_agi_deductions: 5000
+  output:
+    us:statutes/26/642/b#qualified_disability_trust_adjusted_gross_income: 18000
+- name: disability_trust_agi_when_no_personal_exemption_deduction_was_included
+  period:
+    period_kind: tax_year
+    start: '2026-01-01'
+    end: '2026-12-31'
+  input:
+    us:statutes/26/67/e#input.estate_or_trust_gross_income: 20000
+    us:statutes/26/67/e#input.deductions_allowable_in_arriving_at_estate_or_trust_adjusted_gross_income: 2000
+    us:statutes/26/642/b#input.personal_exemption_deduction_included_in_agi_deductions: 0
+  output:
+    us:statutes/26/642/b#qualified_disability_trust_adjusted_gross_income: 18000
+- name: current_distribution_trust_in_2027
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: true
+  output:
+    us:statutes/26/642/b#estate_or_trust_personal_exemption_deduction: 300
+- name: general_trust_in_2027
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.is_estate_or_trust: true
+    us:statutes/26/642/b#input.is_estate: false
+    us:statutes/26/642/b#input.is_qualified_disability_trust: false
+    us:statutes/26/642/b#input.governing_instrument_requires_current_distribution_of_all_income: false
+  output:
+    us:statutes/26/642/b#estate_or_trust_personal_exemption_deduction: 100
+- name: disability_trust_with_all_beneficiaries_determined_disabled
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.disability_trust_described_in_section_1917_c_2_B_iv: true
+    us:statutes/26/642/b#input.all_year_end_beneficiaries_determined_disabled_for_some_part_of_year: true
+    us:statutes/26/642/b#input.disability_determination_test_fails_solely_due_to_permitted_corpus_reversion: false
+  output:
+    us:statutes/26/642/b#qualified_disability_trust: holds
+- name: trust_outside_social_security_act_category
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.disability_trust_described_in_section_1917_c_2_B_iv: false
+    us:statutes/26/642/b#input.all_year_end_beneficiaries_determined_disabled_for_some_part_of_year: true
+    us:statutes/26/642/b#input.disability_determination_test_fails_solely_due_to_permitted_corpus_reversion: false
+  output:
+    us:statutes/26/642/b#qualified_disability_trust: not_holds
+- name: disability_determination_requirement_not_met
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.disability_trust_described_in_section_1917_c_2_B_iv: true
+    us:statutes/26/642/b#input.all_year_end_beneficiaries_determined_disabled_for_some_part_of_year: false
+    us:statutes/26/642/b#input.disability_determination_test_fails_solely_due_to_permitted_corpus_reversion: false
+  output:
+    us:statutes/26/642/b#qualified_disability_trust: not_holds
+- name: permitted_reversion_does_not_disqualify_disability_trust
+  period:
+    period_kind: tax_year
+    start: '2027-01-01'
+    end: '2027-12-31'
+  input:
+    us:statutes/26/642/b#input.disability_trust_described_in_section_1917_c_2_B_iv: true
+    us:statutes/26/642/b#input.all_year_end_beneficiaries_determined_disabled_for_some_part_of_year: false
+    us:statutes/26/642/b#input.disability_determination_test_fails_solely_due_to_permitted_corpus_reversion: true
+  output:
+    us:statutes/26/642/b#qualified_disability_trust: holds

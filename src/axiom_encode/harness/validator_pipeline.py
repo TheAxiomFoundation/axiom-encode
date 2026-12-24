@@ -51,6 +51,7 @@ from typing import (
     Iterable,
     Iterator,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
 )
@@ -167,6 +168,10 @@ from axiom_encode.harness.coverage_exemptions import (
     has_reviewed_repeal,
 )
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.running_header_witness import (
+    corpus_document_pages,
+    document_pages_scope,
+)
 from axiom_encode.harness.strict_compiled_inputs import (
     compiled_program_has_strict_input_reads,
 )
@@ -211,13 +216,14 @@ from .dependency_stubs import (
     validate_rulespec_context_file,
 )
 from .encoding_db import EncodingDB, ReviewResult, ReviewResults
+from .engine_read_keys import find_engine_unread_key_issues
 from .eval_evidence import scrub_attestation_signing_keys
 from .importer_interface import (
     ImporterInterface,
     RemovalRecord,
     run_importer_interface_check,
 )
-from .non_computational import corpus_unit_heading
+from .non_computational import corpus_sibling_headings, corpus_unit_heading
 from .policyengine_runtime import (
     PolicyEngineRuntime,
     PolicyEngineRuntimeError,
@@ -237,6 +243,8 @@ from .proof_validator import (
     interpretation_source_citation_paths,
     validate_rulespec_proofs,
 )
+from .publisher_history_notes import corpus_publisher_history_notes
+from .publisher_spans import corpus_publisher_spans
 from .same_case_execution import (
     ExecutionCapture,
     ExecutionOverlayOrigin,
@@ -601,6 +609,10 @@ class _RuleSpecResolutionCache:
     program_owners: dict[tuple[Path, Path, tuple[Path, ...]], _CachedProgramOwners] = (
         field(default_factory=dict)
     )
+    # (fact function, sha256 of file text) -> immutable facts parsed from it.
+    ownership_text_facts: dict[tuple[Callable[[Any], Any], str], Any] = field(
+        default_factory=dict
+    )
 
 
 _RULESPEC_RESOLUTION_CACHE: ContextVar[_RuleSpecResolutionCache | None] = ContextVar(
@@ -630,13 +642,18 @@ def _rulespec_resolution_cache_scope() -> Iterator[_RuleSpecResolutionCache]:
 def _authoritative_corpus_scope(
     release: LocalCorpusRelease,
 ) -> Iterator[LocalCorpusRelease]:
-    """Restrict corpus lookups to one named local release for the whole scope."""
+    """Restrict corpus lookups to one named local release for the whole scope.
+
+    The same release supplies the other pages of a page unit's document to the
+    running header witness (`running_header_witness`).
+    """
 
     if not isinstance(release, LocalCorpusRelease):
         raise TypeError("release must be a validated LocalCorpusRelease")
     token = _AUTHORITATIVE_CORPUS_RELEASE.set(release)
     try:
-        yield release
+        with document_pages_scope(corpus_document_pages(release)):
+            yield release
     finally:
         _AUTHORITATIVE_CORPUS_RELEASE.reset(token)
 
@@ -2774,6 +2791,11 @@ _SOURCE_REFERENCE_PATTERNS = (
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
 _DIRECT_SCALAR_VALUE_PATTERN = re.compile(r"-?[\d,]+(?:\.\d+)?")
+# A proper fraction of two whole numbers as the whole formula of a parameter
+# (`1 / 2`): the parameter names that one value, as its decimal form does.
+_DIRECT_FRACTION_VALUE_PATTERN = re.compile(
+    r"(?P<numerator>[1-9]\d{0,3})[ \t]*/[ \t]*(?P<denominator>[1-9]\d{0,3})"
+)
 _MONTH_NAME_BODY = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
     r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
@@ -8988,6 +9010,18 @@ _TEMPORAL_YEAR_CUE_PATTERN = re.compile(
     rf"{_TEMPORAL_YEAR_BODY}{_TEMPORAL_YEAR_END})*)",
     re.IGNORECASE,
 )
+# A year label that introduces its own initialism before the year: `Fiscal
+# Year (FY) 2026`, `Tax Year (TY) 2025`. The two capitals in the parentheses
+# must be the initials of the qualifier and of `Year`; any other parenthetical
+# (`(a)`, `(XY)`, `(2)`, an amount) leaves the number to the other rules.
+# The class `[A-Z]{2}` only states the shape: the initials check below accepts
+# two capitals and nothing else, so a wider class reads the same texts. The
+# noun may be plural (`Fiscal Years (FY) 2026`); its initial is the same.
+_TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN = re.compile(
+    rf"(?<![\w-])(?P<qualifier>[A-Za-z]+)[ \t]+(?P<noun>[Yy]ears?)[ \t]+"
+    rf"\((?P<initialism>[A-Z]{{2}})\)[ \t]+"
+    rf"(?P<year>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}"
+)
 _TEMPORAL_YEAR_RANGE_PATTERN = re.compile(
     rf"(?<!\w)(?P<start>{_TEMPORAL_YEAR_BODY}){_TEMPORAL_YEAR_END}\s*"
     rf"(?:bis(?:\s+(?:einschließlich|einschl\.?))?|to|through|thru|"
@@ -10358,17 +10392,6 @@ _CARDINAL_WORD_SEQUENCE = (
     )
     + r"))?"
 )
-_DATE_DECOMPOSITION_CUE_TOKENS = {
-    "date",
-    "birthday",
-    "anniversary",
-    "cutoff",
-    "effective",
-    "calendar",
-    "commencement",
-    "start",
-    "end",
-}
 
 
 @dataclass(frozen=True)
@@ -10390,6 +10413,10 @@ class NumericOccurrence:
     # the module uses as a month (see ``_month_comparison_literal_values``),
     # never an unrelated literal that happens to share its value.
     requires_month_context: bool = False
+    # In how many places the text prints this value as a count of weeks. The
+    # value is in days: 182, with 2 here, for a text with two "26 weeks". Zero
+    # for every other number, a printed "182 days" among them (`week_counts`).
+    week_places: int = 0
 
     @property
     def span(self) -> tuple[int, int]:
@@ -10981,28 +11008,6 @@ def _relative_source_fragment_to_usc_citation(
     return None
 
 
-def _source_metadata_sets_target_symbol(
-    source_metadata: dict[str, object] | None, symbol_name: str
-) -> bool:
-    """Return whether source metadata declares a `sets` relation for the symbol."""
-    if not isinstance(source_metadata, dict):
-        return False
-    relations = source_metadata.get("relations")
-    if not isinstance(relations, list):
-        return False
-
-    for relation in relations:
-        if not isinstance(relation, dict):
-            continue
-        if str(relation.get("relation", "")).lower() != "sets":
-            continue
-        target = str(relation.get("target", ""))
-        _, _, target_symbol = target.partition("#")
-        if target_symbol == symbol_name:
-            return True
-    return False
-
-
 def _source_metadata_jurisdiction(
     source_metadata: dict[str, object] | None,
 ) -> str | None:
@@ -11417,11 +11422,54 @@ class _NumericEvidenceItem:
     text: str
 
 
+# The status of the ``upstream_source_check`` record that the retired source
+# metadata migration writes for a module whose plural citation list it removed
+# (``retired_source_metadata.PLURAL_HISTORY_STATUS``; a test pins the two).
+PLURAL_CITATION_HISTORY_STATUS: Final = "plural_citation_history"
+
+
+def plural_history_unit_paths(payload: Any) -> frozenset[str]:
+    """Return the units that a migrated plural module lists.
+
+    A module that listed several units (pages of one document, for example)
+    is migrated to one ``corpus_citation_path``; every listed unit, the
+    primary included, stays in ``upstream_source_check.checked_paths`` under
+    the status ``plural_citation_history``. Only that exact record shape
+    counts: a mapping with that status and a list of nonempty strings, beside
+    one singular citation and no plural list. Every other module gives the
+    empty set.
+    """
+
+    module = payload.get("module") if isinstance(payload, dict) else None
+    verification = (
+        module.get("source_verification") if isinstance(module, dict) else None
+    )
+    if not isinstance(verification, dict):
+        return frozenset()
+    record = verification.get("upstream_source_check")
+    primary = verification.get("corpus_citation_path")
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != PLURAL_CITATION_HISTORY_STATUS
+        or not isinstance(primary, str)
+        or not primary
+        or "corpus_citation_paths" in verification
+    ):
+        return frozenset()
+    listed = record.get("checked_paths")
+    if not isinstance(listed, list) or not all(
+        isinstance(path, str) and path and path == path.strip() for path in listed
+    ):
+        return frozenset()
+    return frozenset(listed)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
+    listed_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11434,6 +11482,15 @@ def _rule_atom_numeric_evidence_items_by_path(
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
+
+    ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
+    that a migrated plural module lists beside its primary. An atom that cites
+    one of them gets the resolved text of that unit as one more evidence item
+    for its own path, also when it carries table cells or an excerpt. That is
+    what the module source gives an atom that cites the primary: the number
+    must be in the text of the unit that the rule's own atom cites. No other
+    listed unit is read for that path, and an atom that cites a unit outside
+    the list gets nothing from this rule.
     """
     by_path: dict[str, list[_NumericEvidenceItem]] = {}
     cited_by_path: dict[str, list[tuple[str, str]]] = {}
@@ -11508,6 +11565,8 @@ def _rule_atom_numeric_evidence_items_by_path(
             cited_by_path.setdefault(path, []).append(
                 (citation_path, citation_identity or citation_path)
             )
+        if citation_path in listed_unit_paths and resolved_text:
+            fragments.append(_NumericEvidenceItem(citation_identity, resolved_text))
     evidence: dict[str, tuple[_NumericEvidenceItem, ...]] = {}
     for path, fragments in by_path.items():
         if fragments:
@@ -16603,6 +16662,7 @@ class _LegacyNumericCollector:
         is_word_number: bool = False,
         alternative_values: tuple[float, ...] = (),
         requires_month_context: bool = False,
+        week_places: int = 0,
     ) -> NumericOccurrence:
         source_span = view.source_span(
             span,
@@ -16686,6 +16746,7 @@ class _LegacyNumericCollector:
             is_word_number=is_word_number,
             alternative_values=alternative_values,
             requires_month_context=requires_month_context,
+            week_places=week_places,
         )
 
     def add_grounding(
@@ -17612,6 +17673,10 @@ def _temporal_numeric_component_spans(
                 match.group("years")
             )
         )
+    for match in _TEMPORAL_YEAR_LABEL_INITIALISM_PATTERN.finditer(text):
+        initials = match["qualifier"][0].upper() + match["noun"][0].upper()
+        if match["initialism"] == initials:
+            spans.add(match.span("year"))
     spans.update(span for span, _value in _iter_hebrew_gregorian_month_matches(text))
     return tuple(sorted(spans))
 
@@ -18367,18 +18432,33 @@ def _tokenize_numeric_occurrences_from_text(
             requires_rate_context=True,
         )
 
+    # "twenty-six weeks" prints one count. The pattern alone starts at "six". A
+    # line break ends the number: "Schedule twenty", then "Six weeks", prints six.
+    whole_counts = {
+        end: (start, value)
+        for (start, end), value in _iter_cardinal_word_number_matches(raw_text)
+        if "\n" not in raw_text[start:end]
+    }
+    week_places: Counter[float] = Counter()
     week_matches: list[tuple[tuple[int, int], float]] = []
     for match in _WEEK_DURATION_PATTERN.finditer(raw_text):
-        value = _parse_belgian_numeric_phrase(match.group("number"))
+        start, value = whole_counts.get(
+            match.end("number"),
+            (match.start(), _parse_belgian_numeric_phrase(match.group("number"))),
+        )
         if value is not None:
-            week_matches.append((match.span(), value * 7))
+            week_matches.append(((start, match.end()), value * 7))
+            week_places[value * 7] += 1
     for match in _ORDINAL_WEEK_DURATION_PATTERN.finditer(raw_text):
         normalized = re.sub(r"\s+", " ", match.group("number").strip().lower())
         value = _FRENCH_ORDINAL_PHRASE_VALUES.get(normalized)
         if value is not None:
             week_matches.append((match.span(), value * 7))
+            # An ordinal names a week. It counts none, so nothing in weeks meets
+            # a value that it gives as well.
+            week_places[value * 7] = 0
     for span, value in unique_matches(week_matches):
-        add_both(raw_view, span, value)
+        add_both(raw_view, span, value, week_places=week_places[value])
 
     year_matches: list[tuple[tuple[int, int], float]] = []
     for match in _YEAR_DURATION_PATTERN.finditer(raw_text):
@@ -19414,8 +19494,19 @@ def extract_named_scalar_occurrences(content: str) -> list[NamedScalarOccurrence
                         raw = str(formula)
                     elif isinstance(formula, str):
                         stripped = formula.strip()
+                        fraction = _DIRECT_FRACTION_VALUE_PATTERN.fullmatch(stripped)
                         if _DIRECT_SCALAR_VALUE_PATTERN.fullmatch(stripped):
                             raw = stripped
+                        elif (
+                            fraction is not None
+                            and rule.get("kind") == "parameter"
+                            and int(fraction["numerator"])
+                            < int(fraction["denominator"])
+                        ):
+                            raw = repr(
+                                int(fraction["numerator"])
+                                / int(fraction["denominator"])
+                            )
                     if raw is not None:
                         with contextlib.suppress(ValueError):
                             occurrences.append(
@@ -19900,11 +19991,13 @@ def evaluate_numeric_grounding_values_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20050,11 +20143,13 @@ def find_ungrounded_numeric_issues_scoped(
         module_source,
         citation_path=module_citation_path,
     )
+    listed_unit_paths = plural_history_unit_paths(payload)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
+            listed_unit_paths=listed_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -22515,22 +22610,29 @@ def find_versioned_derived_formula_issues(content: str) -> list[str]:
     return []
 
 
-def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
-    """Flag formula versions not covered by their direct local dependencies.
+class LocalRuleUse(NamedTuple):
+    """One dated version of a derived rule, and a local rule that it uses."""
 
-    This intentionally considers only direct, same-file rule references. It does
-    not infer coverage through imports or through arbitrary formula expressions.
-    """
+    rule: str
+    version_index: int
+    effective_from: date
+    effective_to: date | None
+    used: str
+    used_intervals: tuple[tuple[date, date | None], ...]
+
+
+def local_rule_uses(content: str) -> Iterator[LocalRuleUse]:
+    """Each direct, same-file rule reference in a derived formula version."""
 
     try:
         payload = yaml.safe_load(content)
     except (yaml.YAMLError, TypeError, ValueError):
-        return []
+        return
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
-        return []
+        return
     raw_rules = payload.get("rules")
     if not isinstance(raw_rules, list):
-        return []
+        return
     rules = {
         str(rule.get("name") or "").strip(): rule
         for rule in raw_rules
@@ -22548,7 +22650,6 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
         if intervals:
             coverage_by_rule[name] = tuple(sorted(intervals))
 
-    issues: list[str] = []
     for name, rule in rules.items():
         if str(rule.get("kind") or "").strip().lower() not in {
             "derived",
@@ -22564,28 +22665,45 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             for dependency in sorted(
                 _formula_local_identifiers(formula) & coverage_by_rule.keys()
             ):
-                if _interval_is_covered(
+                yield LocalRuleUse(
+                    name,
+                    index,
                     effective_from,
                     effective_to,
+                    dependency,
                     coverage_by_rule[dependency],
-                ):
-                    continue
-                consumer_end = (
-                    effective_to.isoformat()
-                    if effective_to is not None
-                    else "unbounded"
                 )
-                issues.append(
-                    "[temporal-dependency-coverage] Derived rule "
-                    f"`{name}` version {index + 1} covers "
-                    f"{effective_from.isoformat()} through {consumer_end} but "
-                    f"directly references local rule `{dependency}`, whose "
-                    "version intervals "
-                    f"({_format_effective_intervals(coverage_by_rule[dependency])}) "
-                    "do not cover that entire period. Align "
-                    "the derived interval, extend the dependency with "
-                    "authoritative coverage, or add a later derived version."
-                )
+
+
+def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
+    """Flag formula versions not covered by their direct local dependencies.
+
+    This intentionally considers only direct, same-file rule references. It does
+    not infer coverage through imports or through arbitrary formula expressions.
+    """
+
+    issues: list[str] = []
+    for use in local_rule_uses(content):
+        if _interval_is_covered(
+            use.effective_from, use.effective_to, use.used_intervals
+        ):
+            continue
+        consumer_end = (
+            use.effective_to.isoformat()
+            if use.effective_to is not None
+            else "unbounded"
+        )
+        issues.append(
+            "[temporal-dependency-coverage] Derived rule "
+            f"`{use.rule}` version {use.version_index + 1} covers "
+            f"{use.effective_from.isoformat()} through {consumer_end} but "
+            f"directly references local rule `{use.used}`, whose "
+            "version intervals "
+            f"({_format_effective_intervals(use.used_intervals)}) "
+            "do not cover that entire period. Align "
+            "the derived interval, extend the dependency with "
+            "authoritative coverage, or add a later derived version."
+        )
     return issues
 
 
@@ -25074,13 +25192,17 @@ _INDIVIDUAL_TAX_CREDIT_RESIDUAL_PERSON_SCOPE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN = re.compile(
-    r"\bhead(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
-    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)household\b",
+    r"\bheads?(?:\s+|\s*[-‐‑‒–—―−]\s*)of"
+    r"(?:\s+|\s*[-‐‑‒–—―−]\s*)households?\b",
     flags=re.IGNORECASE,
 )
+# The unit noun, singular or plural: "Budgetary units ... are eligible" states
+# the same unit scope as "The budgetary unit is eligible".
+# A possessive before "members" (`households' members`) names the members.
+_UNIT_POSSESSIVE = r"(?:['’]s?)?"
 _HOUSEHOLD_UNIT_SOURCE_TOKEN = (
-    r"(?:\bhousehold\b(?!\s+members?\b)|"
-    r"\bbudgetary\s+unit\b(?!\s+(?:members?|participants?)\b))"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|"
+    rf"\bbudgetary\s+units?\b(?!{_UNIT_POSSESSIVE}\s+(?:members?|participants?)\b))"
 )
 _UNIT_SCOPE_SOURCE_PATTERN = re.compile(
     r"(?:"
@@ -25098,13 +25220,18 @@ _UNIT_SOURCE_ENTITY_PATTERNS = (
         "household",
         re.compile(_HOUSEHOLD_UNIT_SOURCE_TOKEN, flags=re.IGNORECASE),
     ),
+    # Plural nouns too, so a sentence that names two unit kinds in the
+    # plural stays mixed instead of reading as households alone.
     (
         "snapunit",
-        re.compile(r"\b(?:snap|food\s+assistance)\s+unit\b", flags=re.IGNORECASE),
+        re.compile(r"\b(?:snap|food\s+assistance)\s+units?\b", flags=re.IGNORECASE),
     ),
-    ("taxunit", re.compile(r"\b(?:tax|filing)\s+unit\b", flags=re.IGNORECASE)),
-    ("family", re.compile(r"\bfamily\b(?!\s+members?\b)", flags=re.IGNORECASE)),
-    ("spmunit", re.compile(r"\bspm\s+unit\b", flags=re.IGNORECASE)),
+    ("taxunit", re.compile(r"\b(?:tax|filing)\s+units?\b", flags=re.IGNORECASE)),
+    (
+        "family",
+        re.compile(r"\bfamil(?:y|ies)\b(?!\s+members?\b)", flags=re.IGNORECASE),
+    ),
+    ("spmunit", re.compile(r"\bspm\s+units?\b", flags=re.IGNORECASE)),
 )
 _FEDERAL_TAX_HOUSEHOLD_INCOME_TAXUNIT_CONTEXT_PATTERN = re.compile(
     r"\bhousehold\s+income\b[\s\S]{0,240}\b"
@@ -25217,15 +25344,198 @@ _SHARED_STATUTORY_RATE_SECTION_PREFIX_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN = re.compile(
-    r"(?:\bhousehold\b(?!\s+members?\b)|\bbudgetary\s+unit\b)"
+    rf"(?:\bhouseholds?\b(?!{_UNIT_POSSESSIVE}\s+members?\b)|\bbudgetary\s+units?\b)"
     r"[\s\S]{0,180}\b(?:each|every|all|no|an?)\s+"
     r"(?:(?:household|budgetary\s+unit)\s+)?(?:members?|participants?)\b"
     r"|"
     r"\b(?:individuals?|persons?|clients?|participants?|recipients?)\b"
     r"[\s\S]{0,80}\b(?:resid(?:e|es|ing)|liv(?:e|es|ing))\s+with\s+"
-    r"(?:(?:a|the)\s+)?household\b",
+    r"(?:(?:a|the)\s+)?household\b"
+    # A bare person noun that opens a sentence or clause and is qualified by
+    # the unit ("Members of households that ...", "Individuals in the
+    # budgetary unit"). Anchored at the start of the text, after sentence
+    # punctuation or after a blank line (not at a wrapped line), optionally
+    # after a quote or a list marker, so "the number of persons in the
+    # household" inside a unit sentence keeps its unit reading.
+    r"|"
+    r"(?:\A|(?<=[.;:!?])\s|\n[ \t]*\n)\s*"
+    # An opening quote or parenthesis, and a list marker: "(1)", "a.", "2)".
+    r"(?:[\"“'‘(]\s*)?(?:(?:\(\w{1,4}\)|\w{1,4}[.)])\s+)?"
+    r"(?:(?:all|each|every|the|any)\s+)?"
+    r"(?:members?|individuals?|persons?|residents?|children)\s+(?:of|in)\s+"
+    r"(?:(?:a|the|such|those|these)\s+)?(?:households?|budgetary\s+units?)\b",
     flags=re.IGNORECASE,
 )
+# A person noun that opens a one-sentence text and is qualified by the unit:
+# "Participants in households with income ...", "Applicants in households
+# that ...". The unit word is a noun there only when a qualifying
+# continuation follows it; "Recipients of household benefits" names benefits.
+# The member nouns of `_HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN` keep their own,
+# older form there.
+_PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN = re.compile(
+    r"\A[ \t]*(?:(?:all|each|every|the|any)[ \t]+)?"
+    r"(?:claimants?|applicants?|recipients?|participants?|clients?|aliens?)"
+    r"[ \t]+(?:of|in)[ \t]+(?:(?:a|the|such|those|these)[ \t]+)?"
+    r"(?:households?|budgetary[ \t]+units?)[ \t]+"
+    r"(?:with|whose|that|who|which|in[ \t]+which|where)\b"
+    # The text is one sentence on one line: a second sentence can name the
+    # unit by another word ("the group", "it").
+    r"[^.;:!?\n]*\.?[ \t]*\Z",
+    flags=re.IGNORECASE,
+)
+# Each unit noun that `_UNIT_SCOPE_SOURCE_PATTERN` reads, singular or plural,
+# and the taxpayer that `_TAXPAYER_TAX_UNIT_SOURCE_PATTERN` reads as a tax unit.
+_ANY_UNIT_NOUN_PATTERN = re.compile(
+    r"\b(?:households?|famil(?:y|ies)|taxpayers?|"
+    r"(?:budgetary|snap|assistance|tax|filing|spm)\s+units?)\b",
+    flags=re.IGNORECASE,
+)
+# A sentence whose grammatical subject is a person noun phrase and whose unit
+# noun sits only in the object of the person-level effect: "Disqualified
+# participants are not included when determining the budgetary unit size or
+# when assigning a benefit level." The unit there is what the person is left
+# out of, not the subject of a unit-level test. The parts:
+# - the subject opens the sentence: an optional determiner, at most two
+#   participle or eligibility modifiers ("disqualified", "ineligible") and a
+#   person head noun, directly before the verb (no relative clause);
+# - the verb is a copula with an inclusion effect: "are (not) included",
+#   "is excluded", "shall not be counted", "are disregarded";
+# - the object is one or more frames ("when determining", "in computing",
+#   "from", "in") joined by "and"/"or", each followed by a plain noun phrase
+#   that holds no clause word, up to the end of the sentence.
+# The subject is checked in code: plural, or singular after a determiner, and
+# without a unit noun. The object must hold a unit noun.
+_PERSON_SUBJECT_DETERMINER = (
+    r"(?:all|each|every|no|any|the|such|certain|those|these|a|an)"
+)
+_PERSON_SUBJECT_HEAD = (
+    r"(?:individuals?|persons?|people|members?|participants?|recipients?|"
+    r"applicants?|claimants?|clients?|child|children|aliens?|noncitizens?)"
+)
+_PERSON_SUBJECT_MODIFIER = (
+    r"(?:[a-z]+ed|ineligible|eligible|qualifying|resident|nonresident)"
+)
+# Atomic: "in determining x" has one reading (frame "in determining"), so a
+# failing search never retries it as frame "in" plus the words "determining x".
+_PERSON_EFFECT_OBJECT_FRAME = (
+    r"(?>(?:in|when|while|for(?:\s+the\s+purposes?\s+of)?)\s+"
+    r"(?:determining|computing|calculating|assigning|counting|establishing)"
+    r"|in|from|toward|towards)"
+)
+# A word of the object's noun phrase. These exclusions only narrow the match:
+# a word that opens a clause ("if the household income exceeds ..."), a
+# conjunction (it may only join two frames, so "... and the household is
+# ineligible" never sits in the object, and each split point is unique), and
+# a copula, auxiliary or modal verb (a finite clause is no noun phrase).
+_PERSON_EFFECT_OBJECT_WORD = (
+    r"(?!(?:if|unless|when|whenever|where|whose|who|whom|which|that|provided|"
+    r"except|because|while|whether|until|but|so|as|after|before|once|"
+    r"and|or|nor|is|are|was|were|be|been|being|am|has|have|had|does|do|did|"
+    r"must|shall|should|may|might|will|would|can|could|"
+    r"whereas|yet|thus|hence|therefore|then|however|although|though|since|"
+    r"otherwise|plus)\b)"
+    r"[A-Za-z0-9$][\w’'$-]*"
+)
+_PERSON_EFFECT_OBJECT_PHRASE = (
+    rf"{_PERSON_EFFECT_OBJECT_FRAME}(?:[ \t]+{_PERSON_EFFECT_OBJECT_WORD}){{1,10}}"
+)
+_PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN = re.compile(
+    # The sentence opens the text, follows sentence punctuation or a blank
+    # line; a wrapped line is no sentence start.
+    r"(?:\A\s*|(?<=[.;!?])\s+|\n[ \t]*\n\s*)"
+    rf"(?P<subject>(?:(?P<determiner>{_PERSON_SUBJECT_DETERMINER})[ \t]+)?"
+    rf"(?:{_PERSON_SUBJECT_MODIFIER}[ \t]+){{0,2}}"
+    rf"(?P<head>{_PERSON_SUBJECT_HEAD}))"
+    r"[ \t]+(?:are|is|(?:shall|must|may|will)[ \t]+(?:not[ \t]+)?be)[ \t]+"
+    r"(?:not[ \t]+)?(?:included|excluded|counted|disregarded)"
+    rf"(?P<object>[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE}"
+    rf"(?:,?[ \t]+(?:or|and)[ \t]+{_PERSON_EFFECT_OBJECT_PHRASE})*)"
+    # The sentence ends at sentence punctuation, a blank line or the end of
+    # the text, never at a wrapped line.
+    r"[ \t]*(?:[.;!?](?=\s|\Z)|(?=[ \t]*\n[ \t]*\n)|(?=\s*\Z))",
+    flags=re.IGNORECASE,
+)
+
+
+# The object's phrases: a conjunction is never a word of a phrase, so each
+# one joins two frames.
+_OBJECT_PHRASE_JOINER = re.compile(r",?[ \t]+(?:or|and)[ \t]+", flags=re.IGNORECASE)
+
+
+def _person_subject_unit_object_sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of sentences whose person subject is left out of a unit object."""
+    spans: list[tuple[int, int]] = []
+    for match in _PERSON_SUBJECT_UNIT_OBJECT_SENTENCE_PATTERN.finditer(text):
+        head = match.group("head").lower()
+        plural = head in {"people", "children"} or head.endswith("s")
+        if not plural and match.group("determiner") is None:
+            continue
+        if _ANY_UNIT_NOUN_PATTERN.search(match.group("subject")):
+            continue
+        if not _ANY_UNIT_NOUN_PATTERN.search(match.group("object")):
+            continue
+        # Each frame's noun phrase names at most one unit: a second unit noun
+        # in one phrase ("the household size ... household income determines
+        # eligibility") is a second clause, not what the person is left out of.
+        if any(
+            len(_ANY_UNIT_NOUN_PATTERN.findall(phrase)) > 1
+            for phrase in _OBJECT_PHRASE_JOINER.split(match.group("object"))
+        ):
+            continue
+        spans.append(match.span("subject")[:1] + match.span()[1:])
+    return spans
+
+
+def _unit_reading_rests_on_person_subject_sentences(text: str) -> bool:
+    """Whether every unit-scope reading of the text comes from such a sentence.
+
+    Each sentence of `_person_subject_unit_object_sentence_spans` is blanked
+    (distances unchanged); the text keeps its unit reading when another
+    sentence still supplies one.
+    """
+    spans = _person_subject_unit_object_sentence_spans(text)
+    if not spans:
+        return False
+    characters = list(text)
+    for start, end in spans:
+        characters[start:end] = " " * (end - start)
+    masked = "".join(characters)
+    return (
+        _UNIT_SCOPE_SOURCE_PATTERN.search(masked) is None
+        and _TAXPAYER_TAX_UNIT_SOURCE_PATTERN.search(masked) is None
+    )
+
+
+def _person_rule_unit_scope_rests_on_person_subject_sentences(
+    rule: dict[str, Any],
+    fallback_source_text: str,
+) -> bool:
+    """Whether each unit-scoped text of a Person rule is only a left-out object.
+
+    The texts are the ones `_rule_source_scope` classifies. Only the unit
+    reading of a `Person` rule is released here, so no other entity's check
+    and no combination of several texts changes.
+    """
+    source_texts = _rule_proof_source_excerpts(rule) or (
+        [fallback_source_text] if fallback_source_text else []
+    )
+    unit_texts = [
+        text
+        for text in source_texts
+        if _classify_source_scope(text) == _SOURCE_SCOPE_UNIT
+    ]
+    return bool(unit_texts) and all(
+        _unit_reading_rests_on_person_subject_sentences(
+            _mask_person_resource_type_description(
+                _mask_family_expense_table_instruction(
+                    _mask_household_filing_statuses(text)
+                )
+            )
+        )
+        for text in unit_texts
+    )
+
+
 _UNIT_MEMBER_AGGREGATE_HELPER_SOURCE_PATTERN = re.compile(
     r"\b(?:households?|snap\s+units?|food\s+assistance\s+units?|"
     r"assistance\s+units?|budgetary\s+units?|tax\s+units?|filing\s+units?|famil(?:y|ies)|"
@@ -25328,10 +25638,22 @@ def find_empty_rules_module_issues(content: str) -> list[str]:
     ]
 
 
+# Program names that contain a unit noun but name no unit.
+_UNIT_NOUN_PROGRAM_NAME_PATTERN = re.compile(
+    r"\btemporary\s+assistance\s+for\s+needy\s+families\b"
+    r"|\baid\s+to\s+families\s+with\s+dependent\s+children\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _mask_household_filing_statuses(text: str) -> str:
-    """Hide filing-status phrases without changing classification distances."""
-    return _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(
-        lambda match: " " * len(match.group(0)), text
+    """Hide filing-status phrases and unit-noun program names.
+
+    The replacement keeps classification distances unchanged.
+    """
+    blank = lambda match: " " * len(match.group(0))  # noqa: E731
+    return _UNIT_NOUN_PROGRAM_NAME_PATTERN.sub(
+        blank, _HEAD_OF_HOUSEHOLD_FILING_STATUS_PATTERN.sub(blank, text)
     )
 
 
@@ -25406,6 +25728,33 @@ def _mask_family_expense_table_instruction(text: str) -> str:
     return "".join(characters)
 
 
+# In New Zealand's Income Tax Act 2007 "family" can be part of a name: "a person's
+# family scheme income", "the family tax credit". It doesn't say whom a rule is for.
+_NZ_FAMILY_NAME_PATTERN = re.compile(
+    r"\bfamily(?=\s+(?:scheme\s+income|tax\s+credits?)\b)", re.IGNORECASE
+)
+
+
+def _classify_cited_source_scope(
+    text: str, citation_path: str | None, rule: dict[str, Any]
+) -> str | None:
+    """Classify an excerpt that a rule cites, for that rule.
+
+    For a rule about a person, a New Zealand term's name states no unit. The
+    names only take a unit reading away: they never turn a text into one about
+    a person. Rules about a unit read the text as it stands.
+    """
+    scope = _classify_source_scope(text)
+    if (
+        scope == _SOURCE_SCOPE_UNIT
+        and str(rule.get("entity") or "").strip().lower() == "person"
+        and (citation_path or "").startswith("nz/")
+        and _classify_source_scope(_NZ_FAMILY_NAME_PATTERN.sub(" ", text)) != scope
+    ):
+        return None
+    return scope
+
+
 def _classify_source_scope(text: str) -> str | None:
     """Return a clear source scope, or None when the text is mixed/vague."""
     classification_text = _mask_person_resource_type_description(
@@ -25418,9 +25767,22 @@ def _classify_source_scope(text: str) -> str | None:
     )
     if _HOUSEHOLD_MEMBER_MIXED_SCOPE_PATTERN.search(classification_text):
         return None
+    if _person_noun_qualified_by_only_unit_noun_opens_text(classification_text):
+        return None
     if person_scoped == unit_scoped:
         return None
     return _SOURCE_SCOPE_PERSON if person_scoped else _SOURCE_SCOPE_UNIT
+
+
+def _person_noun_qualified_by_only_unit_noun_opens_text(text: str) -> bool:
+    """Whether the text opens with a person noun that its only unit noun qualifies.
+
+    A second unit noun anywhere in the text can be a subject of its own, so
+    the text keeps its reading then.
+    """
+    if _PERSON_NOUN_QUALIFIED_BY_UNIT_PATTERN.search(text) is None:
+        return False
+    return len(_ANY_UNIT_NOUN_PATTERN.findall(text)) == 1
 
 
 def _classify_source_unit_entity(text: str) -> str | None:
@@ -25642,7 +26004,7 @@ def _rule_proof_source_excerpts(rule: dict[str, Any]) -> list[str]:
     return [text for key, text in _rule_proof_source_contexts(rule) if key == "excerpt"]
 
 
-def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+def _rule_proof_sources(rule: dict[str, Any]) -> list[dict[str, str]]:
     metadata = rule.get("metadata")
     if not isinstance(metadata, dict):
         return []
@@ -25653,38 +26015,55 @@ def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
     if not isinstance(atoms, list):
         return []
 
-    contexts: list[tuple[str, str]] = []
+    sources: list[dict[str, str]] = []
     for atom in atoms:
         if not isinstance(atom, dict):
             continue
         source = atom.get("source")
         if not isinstance(source, dict):
             continue
-        for key in ("excerpt", "corpus_citation_path"):
-            value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                contexts.append((key, value.strip()))
-    return contexts
+        sources.append(
+            {
+                key: value.strip()
+                for key in ("excerpt", "corpus_citation_path")
+                if isinstance(value := source.get(key), str) and value.strip()
+            }
+        )
+    return sources
+
+
+def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
+    return [item for source in _rule_proof_sources(rule) for item in source.items()]
+
+
+def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Return each proof excerpt with the corpus path that its atom cites."""
+    return [
+        (source["excerpt"], source.get("corpus_citation_path"))
+        for source in _rule_proof_sources(rule)
+        if "excerpt" in source
+    ]
 
 
 def _rule_source_scope(
     rule: dict[str, Any],
     fallback_source_text: str,
 ) -> tuple[str, str | None] | None:
-    source_texts = _rule_proof_source_excerpts(rule)
+    source_texts = _rule_proof_cited_excerpts(rule)
     if not source_texts and _rule_proof_source_contexts(rule):
         # Path-only proof citations are not rule-specific source text.
         return None
     if not source_texts and fallback_source_text:
-        source_texts = [fallback_source_text]
+        source_texts = [(fallback_source_text, None)]
 
     classifications = [
         (
             scope,
             _classify_source_unit_entity(text) if scope == _SOURCE_SCOPE_UNIT else None,
         )
-        for text in source_texts
-        if (scope := _classify_source_scope(text)) is not None
+        for text, citation_path in source_texts
+        if (scope := _classify_cited_source_scope(text, citation_path, rule))
+        is not None
     ]
     scopes = {scope for scope, _unit_entity in classifications}
     if len(scopes) != 1:
@@ -25762,6 +26141,12 @@ def find_source_scope_consistency_issues(content: str) -> list[str]:
                 fallback_source_text=source_text,
                 unit_relation_aggregate_helper_names=unit_relation_aggregate_helper_names,
             ):
+                continue
+            if _person_rule_unit_scope_rests_on_person_subject_sentences(
+                rule, source_text
+            ):
+                # The only unit reading is the object that a person subject
+                # is left out of: a person-level effect on a unit count.
                 continue
             if source_unit_entity is not None:
                 issues.append(
@@ -33149,7 +33534,7 @@ def find_missing_same_section_subsection_import_issues(
         flags=re.IGNORECASE,
     ):
         return []
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -33655,6 +34040,17 @@ def _normalize_rule_name_suffix_token(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
 
 
+def find_program_slot_fill_issues(
+    content: str, rules_file: Path, policy_repo_path: Path | None
+) -> list[ValidationIssue]:
+    """A state rule that takes a federal slot's name uses its entity and period."""
+    from axiom_encode.program_slots import (
+        find_program_slot_fill_issues as _find_program_slot_fill_issues,
+    )
+
+    return _find_program_slot_fill_issues(content, rules_file, policy_repo_path)
+
+
 def find_sibling_rule_name_collision_issues(
     content: str, rules_file: Path
 ) -> list[str]:
@@ -34043,7 +34439,7 @@ def find_child_fragment_reencoding_issues(
     except ValueError:
         return []
 
-    import_items = _extract_import_items_from_content(content)
+    import_items = _engine_import_items(content)
     imports = {
         _normalize_rulespec_import_path_static(import_path)
         for import_path in import_items
@@ -34452,6 +34848,76 @@ def _statute_path_parts_for_file(
     return _statute_path_parts_from_relative_parts(relative_parts)
 
 
+_YAML_STRING_TAG = "tag:yaml.org,2002:str"
+
+
+def _strict_top_level_import_strings(content: str) -> list[str]:
+    """Return the import strings written in place in the top-level mapping.
+
+    The rules engine does not apply YAML merge keys, so a loaded payload can
+    show an ``imports`` list that the engine never sees. This reader works on
+    the event and node level and credits nothing for the whole file unless the
+    file is one document with no alias and no explicit tag, whose top-level
+    mapping has no merge key and exactly one ``imports`` key, valued by a
+    sequence of string scalars.
+    """
+
+    try:
+        events = list(yaml.parse(content, Loader=yaml.SafeLoader))
+        documents = list(yaml.compose_all(content, Loader=yaml.SafeLoader))
+    except (yaml.YAMLError, TypeError, ValueError):
+        return []
+    for event in events:
+        if isinstance(event, yaml.AliasEvent):
+            return []
+        if isinstance(event, yaml.NodeEvent) and event.tag is not None:
+            return []
+    if len(documents) != 1 or not isinstance(documents[0], yaml.MappingNode):
+        return []
+    import_values: list[yaml.Node] = []
+    for key_node, value_node in documents[0].value:
+        # A non-scalar key has a list value, so neither comparison matches it.
+        if key_node.value == "<<":
+            return []
+        if key_node.value == "imports":
+            import_values.append(value_node)
+    if len(import_values) != 1 or not isinstance(import_values[0], yaml.SequenceNode):
+        return []
+    items: list[str] = []
+    for item_node in import_values[0].value:
+        if (
+            not isinstance(item_node, yaml.ScalarNode)
+            or item_node.tag != _YAML_STRING_TAG
+        ):
+            return []
+        items.append(item_node.value)
+    return items
+
+
+def _engine_import_items(content: str) -> list[str]:
+    """Return the import items that may excuse a finding.
+
+    A check that lets an import excuse a finding must not read more than the
+    rules engine loads: the whitespace-free string items written in place
+    under the one top-level ``imports`` key. The line readers below also
+    match ``imports:`` text in a block scalar or under ``module:``; they stay
+    in use only where an extra item can add a finding and never remove one.
+
+    An item counts only when the line reader read it too. The engine list
+    alone also holds shapes the line reader never read (a flow sequence, a
+    quoted ``imports`` key, an item after a comment line), and credit for
+    those would let a file pass that failed before. The result is never
+    wider than the line reader's.
+    """
+
+    line_items = set(_extract_import_items_from_content(content))
+    return [
+        item
+        for item in _strict_top_level_import_strings(content)
+        if item and not any(char.isspace() for char in item) and item in line_items
+    ]
+
+
 def _extract_import_items_from_content(content: str) -> list[str]:
     """Extract raw import references from an imports block."""
     items: list[str] = []
@@ -34497,7 +34963,7 @@ def _extract_import_items_from_content(content: str) -> list[str]:
 def _extract_import_paths_from_content(content: str) -> list[str]:
     """Extract import file references from an imports block."""
     paths: list[str] = []
-    for item in _extract_import_items_from_content(content):
+    for item in _engine_import_items(content):
         import_target = item.split("#", 1)[0].strip()
         if import_target:
             paths.append(import_target)
@@ -37493,6 +37959,57 @@ def _symlink_audit_memo_scope() -> Iterator[None]:
         _SYMLINK_AUDIT_MEMO.reset(token)
 
 
+_DEFERRED_SYMLINK_AUDIT_RECHECKS: ContextVar[
+    tuple[_RuleSpecResolutionCache, set[Path]] | None
+] = ContextVar(
+    "axiom_rulespec_deferred_symlink_audit_rechecks",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def _deferred_symlink_audit_recheck_scope(
+    cache: _RuleSpecResolutionCache,
+) -> Iterator[None]:
+    """Re-stamp each audited checkout once, not once per call, in one discovery.
+
+    A cached checkout audit is served again only after every directory it
+    walked is lstat-ed again: one stat per directory (several thousand for a
+    country checkout) on every resolve. ProgramSpec ownership discovery
+    resolves about a thousand targets per composition module, so those
+    re-stamps were most of the composition time. Inside this scope the first
+    check of each checkout still runs in full (re-stamp, or a new walk) and
+    later checks of the same checkout return at once.
+
+    The scope is for a caller that ends with its own full re-check and
+    discards its result if that fails: ``_owning_program_specs_snapshot``
+    keeps the first stamp seen for every audited directory and, after this
+    scope ends, re-audits every checkout with no deferral and compares every
+    directory stamp again. Any entry added, removed or renamed in an audited
+    directory during discovery (a symlink swapped in included) changes that
+    directory's stamp, so the final re-check still raises
+    ``UnsafeRulespecContextPath``; only the point where it raises moves to the
+    end. An entry added and removed again during discovery (a symlink that
+    came and went included) is refused as "changed during discovery". The
+    deferral is bound to ``cache``, the resolution cache whose audits the
+    owner re-checks: a check made through any other cache is never deferred.
+    Off when ``AXIOM_ENCODE_SCAN_CACHE`` is off.
+    """
+
+    if _DEFERRED_SYMLINK_AUDIT_RECHECKS.get() is not None:
+        # An inner owner's final re-check would run while the outer scope
+        # still defers, so it would not re-stamp anything.
+        raise RuntimeError("symlink audit deferral scopes must not be nested")
+    if not scan_cache_enabled():
+        yield
+        return
+    token = _DEFERRED_SYMLINK_AUDIT_RECHECKS.set((cache, set()))
+    try:
+        yield
+    finally:
+        _DEFERRED_SYMLINK_AUDIT_RECHECKS.reset(token)
+
+
 def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
     """Reject every symlink beneath a checkout exposed to the RuleSpec engine."""
 
@@ -37502,12 +38019,24 @@ def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
         return
     cache_key = Path(checkout).resolve()
     cached = cache.symlink_audits.get(cache_key) if cache is not None else None
+    deferral = _DEFERRED_SYMLINK_AUDIT_RECHECKS.get()
+    deferred = (
+        deferral[1]
+        if deferral is not None and cache is not None and deferral[0] is cache
+        else None
+    )
     if cached is not None:
+        if deferred is not None and cache_key in deferred:
+            # Checked in full earlier in this deferral scope; the scope's
+            # owner re-checks every directory stamp after the scope ends.
+            return
         current_stamps = tuple(
             (directory, _path_mutation_stamp(directory))
             for directory, _stamp in cached.directory_stamps
         )
         if current_stamps == cached.directory_stamps:
+            if deferred is not None:
+                deferred.add(cache_key)
             return
         cache.symlink_audits.pop(cache_key, None)
 
@@ -37538,6 +38067,8 @@ def _reject_rulespec_checkout_symlinks(checkout: Path, *, label: str) -> None:
         cache.symlink_audits[cache_key] = _CachedSymlinkAudit(
             directory_stamps=stable_stamps,
         )
+        if deferred is not None:
+            deferred.add(cache_key)
 
 
 def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -> None:
@@ -37566,6 +38097,17 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     # ``onerror``. Such a directory was not audited and has no stamp here, so
     # a symlink added to it later would not change any recorded stamp.
     walk_errors: list[OSError] = []
+    # ``os.walk`` lists a directory before the loop body can stamp it, so an
+    # entry added between that listing and the stamp would be in the stamp
+    # but never checked. Stamp each directory before it is listed too (the
+    # top before the walk; a child in its parent's body, because a top-down
+    # walk lists a child only after the parent's body runs), and keep the
+    # audit only when that stamp equals the ones taken after the listing.
+    # This decides only whether the audit is kept; what it raises is the
+    # uncached audit's.
+    listed_stamps: dict[Path, _PathMutationStamp | None] = {
+        Path(checkout): _path_mutation_stamp(Path(checkout))
+    }
     for current, directory_names, file_names in os.walk(
         checkout,
         followlinks=False,
@@ -37578,6 +38120,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
                 f"{label} changed during symlink audit: {current_path}"
             )
         directory_stamps.append((current_path, current_stamp))
+        for name in directory_names:
+            listed_stamps[current_path / name] = _path_mutation_stamp(
+                current_path / name
+            )
         for name in (*directory_names, *file_names):
             candidate = current_path / name
             if candidate.is_symlink():
@@ -37591,6 +38137,10 @@ def _reject_rulespec_checkout_symlinks_memoized(checkout: Path, *, label: str) -
     if (
         not walk_errors
         and stable_stamps == tuple(directory_stamps)
+        and all(
+            listed_stamps.get(directory) == stamp
+            for directory, stamp in directory_stamps
+        )
         and Path(checkout).resolve() == memo_key
     ):
         memo[memo_key] = _CachedSymlinkAudit(directory_stamps=stable_stamps)
@@ -37664,6 +38214,77 @@ def _effective_rulespec_dependency_roots(
     if roots is None:
         return _AUTHORITATIVE_RULESPEC_DEPENDENCY_ROOTS.get()
     return _normalize_rulespec_dependency_roots(roots)
+
+
+_OWNERSHIP_TEXT_UNPARSEABLE = object()
+
+
+def _program_spec_ownership_scoped_targets(payload: Any) -> frozenset[str] | None:
+    """Return the module targets a ProgramSpec payload names in its scope.
+
+    ``None`` marks a payload that is not a ProgramSpec (no string ``program``
+    or no mapping ``scope``). A pure function of the payload, so ownership
+    discovery memoizes it by file text; the frozen result cannot be changed
+    by a caller.
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    program = payload.get("program")
+    scope = payload.get("scope")
+    if not isinstance(program, str) or not isinstance(scope, dict):
+        return None
+    jurisdiction = program.strip().split("/", 1)[0]
+    country = jurisdiction.split("-", 1)[0]
+    scoped_targets: set[str] = set()
+    for scope_name, entries in scope.items():
+        if scope_name in {"exclude", "include", "jurisdictions"}:
+            continue
+        if not isinstance(scope_name, str) or not isinstance(entries, list):
+            continue
+        prefix = (
+            country
+            if scope_name == "federal"
+            else jurisdiction
+            if scope_name == "state"
+            else scope_name
+        )
+        for entry in entries:
+            if not isinstance(entry, str):
+                continue
+            raw_target = entry.strip()
+            target_ref = _parse_rulespec_target(
+                raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+            )
+            if target_ref is not None:
+                scoped_targets.add(
+                    f"{target_ref.prefix}:"
+                    f"{target_ref.relative_path.with_suffix('').as_posix()}"
+                )
+    return frozenset(scoped_targets)
+
+
+def _rulespec_ownership_import_edges(payload: Any) -> tuple[str, ...]:
+    """Return the module targets a RuleSpec payload imports, in order.
+
+    A payload without an ``imports`` list has no edges. A pure function of
+    the payload, memoized by file text in ownership discovery.
+    """
+
+    imports = payload.get("imports") if isinstance(payload, dict) else None
+    if not isinstance(imports, list):
+        return ()
+    edges: list[str] = []
+    for imported in imports:
+        if not isinstance(imported, str):
+            continue
+        imported_ref = _parse_rulespec_target(imported)
+        if imported_ref is not None:
+            edges.append(
+                f"{imported_ref.prefix}:"
+                f"{imported_ref.relative_path.with_suffix('').as_posix()}"
+            )
+    return tuple(edges)
 
 
 def _resolve_rulespec_target_file(
@@ -38034,6 +38655,13 @@ class RuleSpecCompanionActuals:
     companion_sha256: str
     compare_output: Callable[..., str | None] = field(repr=False)
     outputs: dict[tuple[int, str], Any] = field(default_factory=dict, repr=False)
+
+
+# ``ValidationResult.details`` key, ``True`` when the validator did not give
+# measured findings: it raised, or a site of the step found that the engine or
+# the composer did not judge the module. A detail is no part of a waiver
+# outcome or its fingerprint.
+VALIDATOR_CRASHED_DETAIL = "validator_crashed"
 
 
 @dataclass
@@ -39166,7 +39794,18 @@ class ValidatorPipeline:
             start_date_evidence=self._complete_source_start_date_evidence(
                 corpus_citation_path
             ),
+            history_notes=corpus_publisher_history_notes(
+                corpus_citation_path, self.local_corpus_release
+            ),
             unit_heading=self._complete_source_unit_heading(corpus_citation_path),
+            publisher_spans=corpus_publisher_spans(
+                corpus_citation_path, self.local_corpus_release
+            ),
+            sibling_headings=functools.partial(
+                corpus_sibling_headings,
+                corpus_citation_path,
+                self.local_corpus_release,
+            ),
         )
         return completeness
 
@@ -39323,15 +39962,24 @@ class ValidatorPipeline:
             return ()
         try:
             source_root = self._validation_source_root(rules_file)
-            import_items = self._extract_import_items(rules_file.read_text())
+            # Typed credit reads the engine's import list only: the string
+            # items written in place under the one top-level ``imports`` key.
+            # A line reader also matches ``imports:`` text in a block scalar
+            # or under ``module:``, which the engine never loads.
+            import_items = _strict_top_level_import_strings(rules_file.read_text())
         except (OSError, ValueError, UnsafeRulespecContextPath):
             return ()
         bindings: list[ResolvedImportedExport] = []
         snapshots: dict[Path, str] = {}
         for import_item in import_items:
             _target, separator, imported_symbol = import_item.rpartition("#")
-            imported_symbol = imported_symbol.strip()
-            if not separator or not imported_symbol:
+            if (
+                not separator
+                or not imported_symbol
+                or any(char.isspace() for char in import_item)
+            ):
+                # The engine takes the item as written; a quoted item with
+                # whitespace is not a reference it can load.
                 continue
             try:
                 dependency = _resolve_rulespec_import_file_static(
@@ -39496,7 +40144,11 @@ class ValidatorPipeline:
             f"Starting compilation check for {rulespec_file.name}",
         )
         compile_start = time.time()
+        unjudged: list[str] = []
+        self._engine_unjudged = unjudged
         results["compile"] = self._run_compile_check(rulespec_file)
+        if unjudged:
+            results["compile"].details[VALIDATOR_CRASHED_DETAIL] = True
         self._log_event(
             "validation_compile_end",
             "Compilation check complete",
@@ -39514,15 +40166,28 @@ class ValidatorPipeline:
         ci_start = time.time()
         self._complete_source_unit_recall = None
         self._complete_source_unit_discharges = None
+        # A shared list: the CI step may run on a copy of this pipeline.
+        unjudged = []
+        self._engine_unjudged = unjudged
         try:
             results["ci"] = self._run_ci(rulespec_file)
         except Exception as e:
+            # The crash text is the error and the one issue, the shape of a
+            # measured CI finding. ``VALIDATOR_CRASHED_DETAIL`` tells the two
+            # apart without reading the message.
             results["ci"] = ValidationResult(
                 validator_name="ci",
                 passed=False,
                 error=str(e),
                 issues=[str(e)],
+                details={VALIDATOR_CRASHED_DETAIL: True},
             )
+        self._engine_unjudged = None
+        if unjudged:
+            # The engine or the composer did not run, or gave no result, for
+            # part of the step; the step's issue then has the shape of a
+            # measured finding.
+            results["ci"].details[VALIDATOR_CRASHED_DETAIL] = True
         if self._complete_source_unit_recall is not None:
             results["ci"].details["complete_source_unit_recall"] = dict(
                 self._complete_source_unit_recall
@@ -39860,6 +40525,17 @@ class ValidatorPipeline:
             return result, None
         return result, json.loads(output_path.read_text())
 
+    def _note_engine_did_not_judge(self, site: str) -> None:
+        """Record that the engine or composer did not judge the module.
+
+        ``validate`` turns a record into ``VALIDATOR_CRASHED_DETAIL`` on the
+        step that was running. Outside ``validate`` nothing is recorded.
+        """
+
+        sink = getattr(self, "_engine_unjudged", None)
+        if isinstance(sink, list):
+            sink.append(site)
+
     def _compose_rulespec_module(
         self,
         rules_file: Path,
@@ -39872,10 +40548,12 @@ class ValidatorPipeline:
                 "composition RuleSpec validation requires an explicit "
                 "axiom-compose executable"
             )
+            self._note_engine_did_not_judge("composer-missing")
             return subprocess.CompletedProcess([], 1, "", message), None
         compose_binary = self.axiom_compose_path.resolve(strict=True)
         if not compose_binary.is_file() or not os.access(compose_binary, os.X_OK):
             message = f"axiom-compose executable is not executable: {compose_binary}"
+            self._note_engine_did_not_judge("composer-not-executable")
             return subprocess.CompletedProcess([], 1, "", message), None
 
         program_specs = self._owning_program_specs(rules_file)
@@ -39914,8 +40592,10 @@ class ValidatorPipeline:
             )
         except subprocess.TimeoutExpired as exc:
             message = f"axiom-compose timed out after {exc.timeout} seconds"
+            self._note_engine_did_not_judge("composer-timeout")
             return subprocess.CompletedProcess(command, 1, "", message), None
         except OSError as exc:
+            self._note_engine_did_not_judge("composer-error")
             return subprocess.CompletedProcess(command, 1, "", str(exc)), None
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
@@ -39927,6 +40607,7 @@ class ValidatorPipeline:
             ), None
         if not composed_file.is_file() or composed_file.is_symlink():
             message = "axiom-compose succeeded without a regular output file"
+            self._note_engine_did_not_judge("composer-no-output")
             return subprocess.CompletedProcess(command, 1, result.stdout, message), None
         return result, composed_file
 
@@ -39961,18 +40642,29 @@ class ValidatorPipeline:
         directory_stamps: dict[Path, _PathMutationStamp] = {}
         file_stamps: dict[Path, _PathMutationStamp] = {}
         admitted_roots: set[Path] = set()
+        captured_audits: dict[Path, _CachedSymlinkAudit] = {}
+        # Parsed facts are memoized by file text, so a stale entry cannot be
+        # served: a file whose bytes changed has a different key. Every read
+        # below still checks the file's stamp before and after reading.
+        facts_memo = cache.ownership_text_facts if scan_cache_enabled() else None
 
         def capture_audits() -> None:
             for checkout, audit in cache.symlink_audits.items():
                 admitted_roots.add(checkout)
+                # Cached audits are immutable and replaced, never changed, so
+                # the audit object captured last time holds the same stamps;
+                # capturing it again would only compare equal entries.
+                if captured_audits.get(checkout) is audit:
+                    continue
                 for directory, stamp in audit.directory_stamps:
                     previous = directory_stamps.setdefault(directory, stamp)
                     if previous != stamp:
                         raise UnsafeRulespecContextPath(
                             "Program ownership checkout changed during discovery"
                         )
+                captured_audits[checkout] = audit
 
-        def read_payload(path: Path) -> Any:
+        def read_text(path: Path) -> str:
             before = _path_mutation_stamp(path)
             if before is None or path.is_symlink():
                 raise UnsafeRulespecContextPath(
@@ -39983,131 +40675,122 @@ class ValidatorPipeline:
                     "Program ownership file changed during discovery"
                 )
             try:
-                text = path.read_text()
+                return path.read_text()
             finally:
                 if before != _path_mutation_stamp(path):
                     raise UnsafeRulespecContextPath(
                         "Program ownership file changed during discovery"
                     )
-            return _safe_load_unique_keys(text)
 
-        capture_audits()
-        requested_stamp = _path_mutation_stamp(rules_file)
-        if requested_stamp is None or rules_file.is_symlink():
-            raise UnsafeRulespecContextPath(
-                "Program ownership requested file is unsafe"
-            )
-        file_stamps[rules_file] = requested_stamp
-        resolved_imports: dict[str, tuple[str, ...]] = {}
-        module_relative = rules_file.resolve().relative_to(root)
-        module_target = (
-            f"{module_relative.parts[0]}:"
-            f"{Path(*module_relative.parts[1:]).with_suffix('').as_posix()}"
-        )
-        owners: list[Path] = []
-        # ProgramSpecs live only under this checkout's top-level programs/
-        # root. CI checks dependency repositories out inside the rules
-        # checkout (for example _axiom/rulespec-us); a whole-checkout scan
-        # read their ProgramSpecs as second owners of every composition.
-        programs_root = root / RULESPEC_COMPOSITION_SPEC_ROOT
-        candidates = (
-            sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
-        )
-        for candidate in candidates:
-            if candidate.is_symlink() or not candidate.is_file():
-                continue
+        def ownership_facts(path: Path, derive: Callable[[Any], Any]) -> Any:
+            """Read ``path`` and return ``derive`` of its parsed payload.
+
+            Returns ``_OWNERSHIP_TEXT_UNPARSEABLE`` for an unreadable or
+            unparseable file, which discovery skips, exactly as before the
+            memo: only the read and the YAML parse are guarded. An error
+            raised by ``derive`` propagates and refuses the discovery.
+            """
+
             try:
-                payload = read_payload(candidate)
+                text = read_text(path)
             except UnsafeRulespecContextPath:
                 raise
             except (OSError, ValueError, yaml.YAMLError):
-                continue
-            if not isinstance(payload, dict):
-                continue
-            program = payload.get("program")
-            scope = payload.get("scope")
-            if not isinstance(program, str) or not isinstance(scope, dict):
-                continue
-            jurisdiction = program.strip().split("/", 1)[0]
-            country = jurisdiction.split("-", 1)[0]
-            scoped_targets: set[str] = set()
-            for scope_name, entries in scope.items():
-                if scope_name in {"exclude", "include", "jurisdictions"}:
-                    continue
-                if not isinstance(scope_name, str) or not isinstance(entries, list):
-                    continue
-                prefix = (
-                    country
-                    if scope_name == "federal"
-                    else jurisdiction
-                    if scope_name == "state"
-                    else scope_name
+                # A read error belongs to this read, not to the text: never
+                # memoized.
+                return _OWNERSHIP_TEXT_UNPARSEABLE
+            key = None
+            if facts_memo is not None:
+                key = (
+                    derive,
+                    hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
                 )
-                for entry in entries:
-                    if not isinstance(entry, str):
+                if key in facts_memo:
+                    return facts_memo[key]
+            try:
+                payload = _safe_load_unique_keys(text)
+            except UnsafeRulespecContextPath:
+                raise
+            except (OSError, ValueError, yaml.YAMLError):
+                facts = _OWNERSHIP_TEXT_UNPARSEABLE
+            else:
+                # Outside every guard: an error in the derivation must not
+                # read as an unparseable file and drop an owner.
+                facts = derive(payload)
+            if key is not None:
+                facts_memo[key] = facts
+            return facts
+
+        # Within discovery each audited checkout is re-stamped once, not on
+        # every resolve; the full re-checks after this block still compare
+        # every directory and file stamp first seen here.
+        with _deferred_symlink_audit_recheck_scope(cache):
+            capture_audits()
+            requested_stamp = _path_mutation_stamp(rules_file)
+            if requested_stamp is None or rules_file.is_symlink():
+                raise UnsafeRulespecContextPath(
+                    "Program ownership requested file is unsafe"
+                )
+            file_stamps[rules_file] = requested_stamp
+            resolved_imports: dict[str, tuple[str, ...]] = {}
+            module_relative = rules_file.resolve().relative_to(root)
+            module_target = (
+                f"{module_relative.parts[0]}:"
+                f"{Path(*module_relative.parts[1:]).with_suffix('').as_posix()}"
+            )
+            owners: list[Path] = []
+            # ProgramSpecs live only under this checkout's top-level programs/
+            # root. CI checks dependency repositories out inside the rules
+            # checkout (for example _axiom/rulespec-us); a whole-checkout scan
+            # read their ProgramSpecs as second owners of every composition.
+            programs_root = root / RULESPEC_COMPOSITION_SPEC_ROOT
+            candidates = (
+                sorted(programs_root.rglob("*.yaml")) if programs_root.is_dir() else []
+            )
+            for candidate in candidates:
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                scoped_targets = ownership_facts(
+                    candidate, _program_spec_ownership_scoped_targets
+                )
+                if scoped_targets is None or scoped_targets is (
+                    _OWNERSHIP_TEXT_UNPARSEABLE
+                ):
+                    continue
+                pending = sorted(scoped_targets - {module_target})
+                if module_target in scoped_targets:
+                    pending.append(module_target)
+                reachable: set[str] = set()
+                while pending:
+                    target = pending.pop()
+                    if target in reachable:
                         continue
-                    raw_target = entry.strip()
-                    target_ref = _parse_rulespec_target(
-                        raw_target if ":" in raw_target else f"{prefix}:{raw_target}"
+                    reachable.add(target)
+                    if target == module_target:
+                        break
+                    if target in resolved_imports:
+                        pending.extend(resolved_imports[target])
+                        continue
+                    target_ref = _parse_rulespec_target(target)
+                    if target_ref is None:
+                        continue
+                    target_file = _resolve_rulespec_target_file(
+                        target_ref,
+                        self.policy_repo_path,
+                        rulespec_dependency_roots=self.rulespec_dependency_roots,
                     )
-                    if target_ref is not None:
-                        scoped_targets.add(
-                            f"{target_ref.prefix}:"
-                            f"{target_ref.relative_path.with_suffix('').as_posix()}"
-                        )
-            pending = sorted(scoped_targets - {module_target})
-            if module_target in scoped_targets:
-                pending.append(module_target)
-            reachable: set[str] = set()
-            while pending:
-                target = pending.pop()
-                if target in reachable:
-                    continue
-                reachable.add(target)
-                if target == module_target:
-                    break
-                if target in resolved_imports:
-                    pending.extend(resolved_imports[target])
-                    continue
-                target_ref = _parse_rulespec_target(target)
-                if target_ref is None:
-                    continue
-                target_file = _resolve_rulespec_target_file(
-                    target_ref,
-                    self.policy_repo_path,
-                    rulespec_dependency_roots=self.rulespec_dependency_roots,
-                )
-                capture_audits()
-                if target_file is None:
-                    continue
-                try:
-                    target_payload = read_payload(target_file)
-                except UnsafeRulespecContextPath:
-                    raise
-                except (OSError, ValueError, yaml.YAMLError):
-                    continue
-                imports = (
-                    target_payload.get("imports")
-                    if isinstance(target_payload, dict)
-                    else None
-                )
-                if not isinstance(imports, list):
-                    resolved_imports[target] = ()
-                    continue
-                edges: list[str] = []
-                for imported in imports:
-                    if not isinstance(imported, str):
+                    capture_audits()
+                    if target_file is None:
                         continue
-                    imported_ref = _parse_rulespec_target(imported)
-                    if imported_ref is not None:
-                        edges.append(
-                            f"{imported_ref.prefix}:"
-                            f"{imported_ref.relative_path.with_suffix('').as_posix()}"
-                        )
-                resolved_imports[target] = tuple(edges)
-                pending.extend(edges)
-            if module_target in reachable:
-                owners.append(candidate)
+                    edges = ownership_facts(
+                        target_file, _rulespec_ownership_import_edges
+                    )
+                    if edges is _OWNERSHIP_TEXT_UNPARSEABLE:
+                        continue
+                    resolved_imports[target] = edges
+                    pending.extend(edges)
+                if module_target in reachable:
+                    owners.append(candidate)
         if _rulespec_checkout_root_for_active_path(self.policy_repo_path) != root:
             raise UnsafeRulespecContextPath(
                 "Program ownership root changed during discovery"
@@ -41186,11 +41869,13 @@ class ValidatorPipeline:
                 env=self._rulespec_engine_env(),
             )
         except subprocess.TimeoutExpired as exc:
+            self._note_engine_did_not_judge("test-case-timeout")
             return None, [
                 f"Test case `{case_name}` execution timed out after "
                 f"{exc.timeout} seconds."
             ]
         except (OSError, subprocess.SubprocessError) as exc:
+            self._note_engine_did_not_judge("test-case-error")
             detail = _normalize_validation_staging_text(
                 str(exc),
                 compiled_path.parent,
@@ -41719,6 +42404,23 @@ class ValidatorPipeline:
         issues.extend(find_zero_branch_test_coverage_issues(content, payload))
         return issues
 
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        """Companion-case checks of a module that has no compiled artifact.
+
+        ``validate`` runs none: the compile failure already blocks the module,
+        and the cases are checked when it compiles. The static CI comparison
+        replaces this, because it never has an artifact.
+        """
+
+        return []
+
     def _rulespec_companion_input_entities(
         self,
         rules_file: Path,
@@ -41802,6 +42504,11 @@ class ValidatorPipeline:
 
         issues.extend(find_source_table_row_scalar_parameter_issues(content))
         issues.extend(find_interval_table_reencoding_issues(content))
+        issues.extend(
+            find_engine_unread_key_issues(
+                content, module=self._compile_issue_module(rules_file)
+            )
+        )
         issues.extend(self._check_embedded_scalar_literals(rules_file))
 
         tmpdir_cm = tempfile.TemporaryDirectory()
@@ -41833,6 +42540,7 @@ class ValidatorPipeline:
                     execution_capture.compiled(compiled_path)
                 raw_output = self._rulespec_compile_success_output(payload)
             else:
+                execution_pipeline._note_engine_did_not_judge("no-artifact-payload")
                 issues.append(
                     "Axiom rules engine compile did not return an artifact payload."
                 )
@@ -42128,6 +42836,11 @@ class ValidatorPipeline:
             )
         )
         issues.extend(find_sibling_rule_name_collision_issues(content, rules_file))
+        issues.extend(
+            find_program_slot_fill_issues(
+                content, rules_file, policy_repo_path=self.policy_repo_path
+            )
+        )
         issues.extend(find_synthetic_source_authorized_input_issues(content))
         issues.extend(
             find_child_fragment_reencoding_issues(
@@ -42211,6 +42924,15 @@ class ValidatorPipeline:
                             if observed_suite is not None:
                                 observed_suite.finish(case_issues)
                             issues.extend(case_issues)
+                elif isinstance(payload, list):
+                    issues.extend(
+                        self._uncompiled_companion_test_payload_issues(
+                            content,
+                            payload,
+                            rules_file=rules_file,
+                            strict_layout_checks=strict_layout_checks,
+                        )
+                    )
         elif not issues and not self._is_nonassertable_rulespec_artifact(rules_file):
             issues.append("No tests found.")
 
@@ -42475,7 +43197,7 @@ class ValidatorPipeline:
         """Extract import file references from an imports block."""
         return [
             self._normalize_rulespec_import_path(item)
-            for item in self._extract_import_items(content)
+            for item in _engine_import_items(content)
             if item.split("#", 1)[0].strip()
         ]
 
@@ -42602,7 +43324,7 @@ class ValidatorPipeline:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         issues: list[str] = []
         seen: set[tuple[str, str]] = set()
         for block in self._extract_definition_blocks(content):
@@ -42760,7 +43482,7 @@ class ValidatorPipeline:
         if not title:
             return []
         current_section = self._infer_section_from_rulespec_path(rulespec_file)
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         local_blocks = {
             str(block["name"]): block
             for block in self._extract_definition_blocks(content)
@@ -42910,7 +43632,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         import_paths = {
             self._normalize_rulespec_import_path(import_item)
             for import_item in import_items
@@ -43333,7 +44055,7 @@ class ValidatorPipeline:
         if not obligations:
             return []
 
-        import_items = self._extract_import_items(content)
+        import_items = _engine_import_items(content)
         imports_by_fragment = {
             self._import_item_fragment(import_item): import_item
             for import_item in import_items
@@ -43873,61 +44595,6 @@ class ValidatorPipeline:
 
         return issues
 
-    def _check_placeholder_fact_variables(self, rulespec_file: Path) -> list[str]:
-        """Flag local factual predicates encoded as constant/deferred placeholders."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            if block["imports"]:
-                continue
-
-            status = str(block["status"] or "").lower()
-            constant_boolean = bool(block["constant_boolean"])
-            if not (constant_boolean or status == "deferred"):
-                continue
-            if _source_metadata_sets_target_symbol(self.source_metadata, block["name"]):
-                continue
-
-            issues.append(
-                "Placeholder fact variable: "
-                f"{block['name']} line {block['line']} is a source-stated factual predicate "
-                f"but is encoded as {'a constant boolean' if constant_boolean else '`status: deferred`'}; "
-                "expose it as a plain fact-shaped input or import a canonical definition instead"
-            )
-        return issues
-
-    def _check_except_where_carve_out_logic(self, rulespec_file: Path) -> list[str]:
-        """Flag carve-out branches that incorrectly treat the exception as satisfaction."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not re.search(
-            r"\bexcept where\b.+\bapplies\b",
-            source_text,
-            flags=re.IGNORECASE | re.DOTALL,
-        ):
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            if block["dtype"] != "Boolean":
-                continue
-            for line_number, expression in self._iter_true_on_applies_patterns(
-                block["body_lines"]
-            ):
-                issues.append(
-                    "Carve-out logic inverted: "
-                    f"{block['name']} line {line_number} treats `{expression}` as automatically satisfied "
-                    "when an `except where ... applies` carve-out should displace this slice"
-                )
-        return issues
-
     def _check_embedded_scalar_literals(self, rulespec_file: Path) -> list[str]:
         """Flag substantive scalar literals embedded inside formulas."""
         issues: list[str] = []
@@ -43962,7 +44629,7 @@ class ValidatorPipeline:
         """Return scalar values for source-backed parameters imported by this file."""
         source_root = self._validation_source_root(rulespec_file)
         values: dict[str, set[str]] = {}
-        for item in self._extract_import_items(content):
+        for item in _engine_import_items(content):
             base, separator, symbol = item.partition("#")
             if not separator:
                 continue
@@ -43990,142 +44657,6 @@ class ValidatorPipeline:
             if symbol in imported_values:
                 values.setdefault(symbol, set()).update(imported_values[symbol])
         return values
-
-    def _check_decomposed_date_scalars(self, rulespec_file: Path) -> list[str]:
-        """Flag numeric year/month/day scalars derived from non-substantive date references."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-        if not (
-            GROUNDING_DATE_PATTERN.search(source_text)
-            or _MONTH_NAME_PATTERN.search(source_text)
-        ):
-            return []
-
-        issues: list[str] = []
-        for occurrence in extract_named_scalar_occurrences(content):
-            tokens = set(occurrence.name.lower().split("_"))
-            if not (_DATE_DECOMPOSITION_CUE_TOKENS & tokens):
-                continue
-            if (
-                "year" in tokens
-                and occurrence.value.is_integer()
-                and 1900 <= occurrence.value <= 2100
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar year "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "month" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 12
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar month "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-            elif (
-                "day" in tokens
-                and occurrence.value.is_integer()
-                and 1 <= occurrence.value <= 31
-            ):
-                issues.append(
-                    "Decomposed date scalar: "
-                    f"{occurrence.name} line {occurrence.line} encodes calendar day "
-                    f"{int(occurrence.value)} as a numeric scalar; keep legal date references "
-                    "semantic instead of splitting them into year/month/day variables"
-                )
-        return issues
-
-    def _check_branch_specific_output_names(self, rulespec_file: Path) -> list[str]:
-        """Flag branch leaves whose principal output name drops the deepest branch token."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        expected_branch = self._extract_expected_branch_token(source_text)
-        if expected_branch is None:
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal_name = str(blocks[-1]["name"]).lower()
-        if self._name_contains_branch_token(principal_name, expected_branch):
-            return []
-
-        return [
-            "Branch-specific output name missing: "
-            f"source text targets branch ({expected_branch}), but the principal output "
-            f"`{principal_name}` does not encode that deepest branch token"
-        ]
-
-    def _check_function_style_variable_calls(self, rulespec_file: Path) -> list[str]:
-        """Flag variable references that incorrectly use function-call syntax."""
-        content = rulespec_file.read_text()
-        defined_symbols = set(self._extract_defined_symbols(content))
-        if not defined_symbols:
-            return []
-
-        issues: list[str] = []
-        for block in self._extract_definition_blocks(content):
-            for offset, line in enumerate(block["body_lines"], start=1):
-                stripped = line.strip()
-                if not stripped or stripped.endswith(":"):
-                    continue
-                for symbol in defined_symbols:
-                    if symbol == block["name"]:
-                        continue
-                    if re.search(rf"\b{re.escape(symbol)}\s*\(", stripped):
-                        issues.append(
-                            "Function-style variable reference: "
-                            f"{block['name']} line {block['line'] + offset} calls `{symbol}(...)`; "
-                            "reference RuleSpec variables by bare name instead of function-call syntax"
-                        )
-        return issues
-
-    def _check_exclusion_list_principal_outputs(self, rulespec_file: Path) -> list[str]:
-        """Flag exclusion-list leaves whose principal output collapses to a constant."""
-        content = rulespec_file.read_text()
-        source_text = extract_embedded_source_text(content)
-        if not source_text:
-            return []
-
-        normalized_source = " ".join(source_text.lower().split())
-        if (
-            "except the following which is not to be treated as qualifying income"
-            not in normalized_source
-        ):
-            return []
-
-        blocks = self._extract_definition_blocks(content)
-        if not blocks:
-            return []
-
-        principal = blocks[-1]
-        status = str(principal["status"] or "").lower()
-        if not principal["constant_boolean"] and status != "deferred":
-            return []
-
-        principal_name = str(principal["name"])
-        detail = (
-            "a constant boolean"
-            if principal["constant_boolean"]
-            else "`status: deferred`"
-        )
-        return [
-            "Exclusion-list leaf collapsed to placeholder output: "
-            f"`{principal_name}` encodes a qualifying-income exclusion branch as {detail}; "
-            "encode either the excluded amount itself or a fact-sensitive classification that changes with the source-stated subject/input"
-        ]
 
     def _extract_definition_blocks(self, content: str) -> list[dict[str, object]]:
         """Extract simple summaries of RuleSpec rules."""
@@ -44182,52 +44713,6 @@ class ValidatorPipeline:
                 }
             )
         return blocks
-
-    def _iter_true_on_applies_patterns(
-        self, body_lines: list[str]
-    ) -> list[tuple[int, str]]:
-        """Return `(line_number_offset, condition)` pairs for `if <applies>: true` branches."""
-        findings: list[tuple[int, str]] = []
-        for index, line in enumerate(body_lines):
-            inline_match = re.search(
-                r"\bif\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*true\b",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if inline_match:
-                findings.append((index + 1, inline_match.group(1)))
-                continue
-
-            branch_match = re.match(
-                r"^\s*if\s+([A-Za-z_]\w*applies[A-Za-z_0-9]*)\b[^:\n]*:\s*$",
-                line,
-                flags=re.IGNORECASE,
-            )
-            if not branch_match:
-                continue
-            if index + 1 >= len(body_lines):
-                continue
-            next_line = body_lines[index + 1].strip().lower()
-            if next_line == "true":
-                findings.append((index + 1, branch_match.group(1)))
-        return findings
-
-    def _extract_expected_branch_token(self, source_text: str) -> str | None:
-        """Return the deepest non-numeric structural branch token from source text."""
-        tokens: list[str] = []
-        for line in source_text.splitlines():
-            stripped = line.strip()
-            if not _STRUCTURAL_SOURCE_LINE_PATTERN.match(stripped):
-                continue
-            token = stripped.strip("()[] .").lower()
-            if token.isdigit():
-                continue
-            tokens.append(token)
-        return tokens[-1] if tokens else None
-
-    def _name_contains_branch_token(self, name: str, token: str) -> bool:
-        """Return True when a definition name encodes a structural branch token."""
-        return bool(re.search(rf"(?:^|_){re.escape(token)}(?:_|$)", name))
 
     def _collect_embedded_scalar_literals(
         self,
@@ -49661,3 +50146,149 @@ def run_generalist_review(
         review_context=review_source.single_call_context(),
         review_source=review_source,
     )
+
+
+# The stand-in compile result of a static CI run. It is the same text for
+# every module, so it never differs between two runs that are compared.
+_STATIC_CI_NO_ENGINE: Final = (
+    "static CI findings: the rules engine does not run in this comparison"
+)
+
+
+class _StaticCiPipeline(ValidatorPipeline):
+    """The CI stage with the rules engine left out.
+
+    ``_run_rulespec_ci_impl`` stays the one list of CI checks: this class only
+    replaces the compile call with a fixed refusal and takes no execution
+    snapshot. With no compiled artifact the companion tests are not executed;
+    the static checks of the companion cases, which ``validate`` runs before
+    it executes them, run here on the cases as written. Every check of the
+    stage that reads the module, its source text, its proofs or its imports
+    runs as it does in ``validate``.
+    """
+
+    def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        return self._run_rulespec_ci_impl(rules_file)
+
+    def _compile_rulespec_to_artifact(
+        self,
+        rules_file: Path,
+        output_path: Path,
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+        return subprocess.CompletedProcess([], 1, "", _STATIC_CI_NO_ENGINE), None
+
+    def _uncompiled_companion_test_payload_issues(
+        self,
+        content: str,
+        payload: list[Any],
+        *,
+        rules_file: Path,
+        strict_layout_checks: bool,
+    ) -> list[str]:
+        # These checks read the module and its source text beside the cases
+        # (exception coverage, zero branches, derived outputs), so one primary
+        # can change their result. No case is executed: with no artifact the
+        # input-assignment check takes its conservative static form.
+        return self._companion_test_payload_issues(
+            content,
+            payload,
+            rules_file=rules_file,
+            strict_layout_checks=strict_layout_checks,
+        )
+
+
+def static_ci_findings(
+    rules_file: Path,
+    *,
+    policy_repo_path: Path,
+    local_corpus_release: LocalCorpusRelease,
+    rulespec_dependency_roots: Iterable[Path] = (),
+) -> list[dict[str, Any]]:
+    """Every finding of the CI stage that needs no rules engine.
+
+    Returns one record for each blocking issue, advisory issue and report-mode
+    record, in the order the stage gives them: ``mode`` (``blocking``,
+    ``advisory`` or ``report``), ``check`` (the typed check id, or ``None``
+    for an untyped issue), ``subject`` and ``expected`` (the typed fields that
+    a fingerprint is made of) and ``message``. The static checks of the
+    companion cases are in the list. The compile finding and the findings of
+    executed companion tests are not: this function
+    runs no engine, no oracle and no model.
+
+    An error of the stage is raised, never turned into a finding, so a caller
+    that compares two runs cannot take a failed run for a clean one.
+    """
+
+    if not isinstance(local_corpus_release, LocalCorpusRelease):
+        raise CorpusResolutionError(
+            "static CI findings require a bound LocalCorpusRelease"
+        )
+    pipeline = _StaticCiPipeline(
+        policy_repo_path=policy_repo_path,
+        axiom_rules_path=policy_repo_path,
+        local_corpus_release=local_corpus_release,
+        enable_oracles=False,
+        rulespec_dependency_roots=rulespec_dependency_roots,
+    )
+    with _rulespec_resolution_cache_scope():
+        result = pipeline._run_ci(rules_file)
+    stand_in = [
+        issue
+        for issue in result.issues
+        if getattr(issue, "check", None) == CHECK_RULES_ENGINE_COMPILE_FAILED.id
+        and _STATIC_CI_NO_ENGINE in str(issue)
+    ]
+    if len(stand_in) != 1:
+        # The stage stopped before its checks (path or YAML preflight) or the
+        # compile call was not the stand-in: there is no complete list.
+        raise RuntimeError(
+            "static CI stage did not run its checks: "
+            + (str(result.issues[0]) if result.issues else "no compile stand-in")
+        )
+    findings: list[dict[str, Any]] = []
+
+    def add(mode: str, issue: Any) -> None:
+        typed = isinstance(issue, ValidationIssue)
+        findings.append(
+            {
+                "mode": mode,
+                "check": issue.check if typed else None,
+                "subject": issue.subject.to_dict() if typed else {},
+                "expected": issue.expected if typed else None,
+                "message": str(issue),
+            }
+        )
+
+    for issue in result.issues:
+        if issue is not stand_in[0]:
+            add("blocking", issue)
+    for issue in getattr(result, "advisory_issues", None) or ():
+        add("advisory", issue)
+    for name in ("source_statement_report", "importer_interface_report"):
+        for record in result.details.get(name) or ():
+            if not isinstance(record, dict):
+                record = {"message": json.dumps(record, sort_keys=True, default=str)}
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": record.get("check"),
+                    "subject": dict(record.get("subject") or {}),
+                    "expected": record.get("expected"),
+                    "message": str(record.get("message"))
+                    + str(record.get("message_sha256") or ""),
+                }
+            )
+    for name in ("source_statement_report_truncated", "source_statement_report_error"):
+        value = result.details.get(name)
+        if value:
+            findings.append(
+                {
+                    "mode": "report",
+                    "check": None,
+                    "subject": {},
+                    "expected": None,
+                    "message": f"{name}: "
+                    + json.dumps(value, sort_keys=True, default=str),
+                }
+            )
+    return findings

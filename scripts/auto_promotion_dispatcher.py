@@ -12,7 +12,9 @@ again without a token and decides with the same gate
 (docs/automatic-promotion-signing.md).
 
 The token goes only to the fixed GitHub API origin, with no proxy and no
-redirect, and only to paths of this organization. It is never printed.
+redirect, and only to paths of this organization and to the GraphQL endpoint,
+which gets the fixed read queries of the facts reader and no other text. It is
+never printed.
 """
 
 from __future__ import annotations
@@ -28,7 +30,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from axiom_encode import auto_promotion_dispatch, version_provenance  # noqa: E402
+from axiom_encode import (  # noqa: E402
+    auto_promotion_dispatch,
+    auto_promotion_facts,
+    version_provenance,
+)
 
 API = "https://api.github.com"
 PREFIX = "/repos/TheAxiomFoundation/"
@@ -43,6 +49,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _call(token: str, method: str, path: str, body: bytes | None) -> bytes:
     if not path.startswith(PREFIX) or "#" in path or ".." in path:
         raise ValueError("not a path of this organization")
+    return _send(token, method, path, body)
+
+
+def _query(token: str, text: str, variables: dict[str, object]) -> object:
+    if text not in (
+        auto_promotion_facts.OPEN_PULL_REQUESTS_QUERY,
+        auto_promotion_facts.PULL_REQUEST_FILES_QUERY,
+    ):
+        raise ValueError("not a query of the facts reader")
+    body = json.dumps({"query": text, "variables": variables}).encode("utf-8")
+    return json.loads(_send(token, "POST", "/graphql", body))
+
+
+def _send(token: str, method: str, path: str, body: bytes | None) -> bytes:
     request = urllib.request.Request(
         API + path,
         data=body,
@@ -101,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     def fetch(path: str) -> object:
         return json.loads(_call(token, "GET", path, None))
 
+    def query(text: str, variables: dict[str, object]) -> object:
+        return _query(token, text, variables)
+
     def dispatch(inputs: dict[str, str]) -> None:
         _call(
             token,
@@ -113,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     outcome = auto_promotion_dispatch.run_pass(
         fetch,
         dispatch,
+        query=query,
         repository=args.repository,
         encoder_head_versioned=versioned,
         signing_encoder_version=version,

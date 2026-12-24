@@ -28,7 +28,10 @@ from dataclasses import dataclass
 from typing import Final, Mapping, Sequence
 
 from axiom_encode import candidate_review_record
-from axiom_encode.rulespec_citation_paths import RULESPEC_ATOMIC_ROOTS
+from axiom_encode.rulespec_citation_paths import (
+    RULESPEC_ATOMIC_ROOTS,
+    citation_rulespec_path,
+)
 
 # The one switch. Read at call time; no environment variable, CLI flag,
 # dispatch input or repository setting turns it.
@@ -51,12 +54,13 @@ REVIEW_DESCRIPTION_PREFIX: Final = "records-sha256:"
 # The oldest encoder version whose review is accepted. Raise it in a reviewed
 # change whenever the reviewer (prompt, source text given to it, verdict
 # rule) changes in a way that makes earlier reviews unequal to present ones.
-REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2435"
+REVIEW_MIN_ENCODER_VERSION: Final = "0.2.2436"
 
 # The most units of one automatic promotion. Not above the limit of one
 # signing run (``reviewed_pr_admission.MAX_PROMOTION_UNITS``); a test pins
-# that relation.
-MAX_AUTO_UNITS: Final[int] = 6
+# that relation. One below that limit, to keep room in the anonymous request
+# budget of the run (docs/reviewed-pr-promotion.md) for the status pages.
+MAX_AUTO_UNITS: Final[int] = 5
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -148,7 +152,15 @@ class Facts:
     # Entries in the RuleSpec merge queue.
     merge_queue_entries: object
     # Signing runs already started for ``head_sha`` by the automatic lane.
+    # A signing run that decides again counts the other runs, never itself.
     prior_dispatches: object
+    # Sign at landing time: a manifest binds the corpus release, so a new pin
+    # makes every signature that has not landed stale. Numbers of the open
+    # pull requests that are not a draft and change a corpus pin file, and of
+    # all open pull requests, drafts included, that change an encoding
+    # manifest (the signing lane opens its pull requests as drafts).
+    corpus_pin_pull_requests: object
+    signed_pull_requests: object
 
 
 @dataclass(frozen=True)
@@ -180,12 +192,43 @@ def _is_sha256(value: object) -> bool:
     return _text(value) and _SHA256.fullmatch(value) is not None
 
 
+def _sequence(value: object) -> tuple | None:
+    """A copy of an exact ``list`` or ``tuple``, or ``None``.
+
+    Compared by identity: ``type(x) in (list, tuple)`` uses ``==`` on the
+    type, which a metaclass can answer as it likes. The copy is taken once,
+    and every rule reads only the copy, so a collection cannot show one set
+    of entries to a check and another to the use.
+    """
+
+    if type(value) is list or type(value) is tuple:
+        return tuple(value)
+    return None
+
+
 def _count(value: object) -> int | None:
     """A non-negative integer count; ``bool`` is not a count."""
 
     if type(value) is not int or value < 0:
         return None
     return value
+
+
+def _pull_request_numbers(value: object) -> tuple[int, ...] | None:
+    """Pull request numbers, or ``None``; ``bool`` is not a number."""
+
+    numbers = _sequence(value)
+    if numbers is None or not all(type(item) is int and item > 0 for item in numbers):
+        return None
+    return numbers
+
+
+def _named(numbers: Sequence[int]) -> str:
+    """At most five pull requests by number, and how many more there are."""
+
+    shown = ", ".join(f"#{number}" for number in numbers[:5])
+    more = len(numbers) - 5
+    return f"{shown} and {more} more" if more > 0 else shown
 
 
 def _companion_of(module_path: str) -> str:
@@ -222,12 +265,26 @@ def _is_citation(citation: object, country: str) -> bool:
     )
 
 
+def _is_path_of_citation(module_path: str, citation: str) -> bool:
+    """Whether the module lies at the one RuleSpec path of its citation.
+
+    The path rule that ``review-record create`` and the signing helpers use.
+    Without it a review of one source unit could admit a module at the path
+    of another one.
+    """
+
+    try:
+        return citation_rulespec_path(citation).as_posix() == module_path
+    except Exception:  # noqa: BLE001 - a citation without a path refuses
+        return False
+
+
 def _plain_record(record: object) -> dict | None:
     """A copy of ``record`` made only of plain JSON values, or ``None``.
 
     The gate judges and digests this copy and nothing else, so an object that
     answers comparisons or iteration as it likes has no effect, and a value
-    that is not JSON refuses. Every exception of a hostile object refuses.
+    that is not JSON refuses. Every ``Exception`` of a hostile object refuses.
     """
 
     try:
@@ -288,14 +345,14 @@ def _main_reasons(facts: Facts) -> list[str]:
 
 
 def _units(facts: Facts) -> tuple[Unit, ...] | None:
-    units = facts.units
-    if type(units) not in (list, tuple):
+    units = _sequence(facts.units)
+    if units is None:
         return None
     if not 1 <= len(units) <= MAX_AUTO_UNITS:
         return None
     if not all(type(unit) is Unit for unit in units):
         return None
-    return tuple(units)
+    return units
 
 
 def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
@@ -314,9 +371,9 @@ def _scope_reasons(facts: Facts, units: Sequence[Unit]) -> list[str]:
     # ignores case.
     if len({path.lower() for path in expected}) != 2 * len(units):
         return ["two units name the same file"]
-    files = facts.changed_files
+    files = _sequence(facts.changed_files)
     unread = ["the list of changed files was not completely read"]
-    if facts.changed_files_complete is not True or type(files) not in (list, tuple):
+    if facts.changed_files_complete is not True or files is None:
         return unread
     if not all(
         type(entry) is ChangedFile and _text(entry.path) and _text(entry.status)
@@ -352,6 +409,15 @@ def _unit_reasons(
     country = str(facts.repository)[-2:]
     reasons: list[str] = []
     admitted: list[tuple[str, dict]] = []
+    # The signing selector takes one unit per citation; two units of one
+    # citation (also by letter case) are refused before it is asked.
+    citations = [
+        str(unit.citation).lower()
+        for unit in units
+        if _is_citation(unit.citation, country)
+    ]
+    if len(set(citations)) != len(citations):
+        reasons.append("two units name the same citation")
     for unit in units:
         name = str(unit.module_path)
         rules = _count(unit.rule_count)
@@ -363,6 +429,8 @@ def _unit_reasons(
         if not _is_citation(citation, country):
             reasons.append(f"{name}: the citation was not read")
             continue
+        if not _is_path_of_citation(name, str(citation)):
+            reasons.append(f"{name}: the module is not at the path of its citation")
         if not (_is_sha256(unit.module_sha256) and _is_sha256(unit.companion_sha256)):
             reasons.append(f"{name}: the file digests were not read")
             continue
@@ -396,6 +464,29 @@ def _unit_reasons(
     return reasons, admitted
 
 
+def _readable_status(status: object) -> bool:
+    """A status whose every field has its type: text, and an identity that
+    is either complete (``int`` id, text login and type) or absent (all
+    ``None``, a deleted account). Anything else is not read, and a list
+    that holds it is not completely read: a malformed earlier status must
+    not be skipped as if it were another account's."""
+
+    if type(status) is not CommitStatus:
+        return False
+    if not (_text(status.context) and _text(status.state)):
+        return False
+    if status.description is not None and not _text(status.description):
+        return False
+    identity = (status.creator_id, status.creator_login, status.creator_type)
+    if all(part is None for part in identity):
+        return True
+    return (
+        type(status.creator_id) is int
+        and _text(status.creator_login)
+        and _text(status.creator_type)
+    )
+
+
 def _enrolled_publisher(status: CommitStatus) -> bool:
     identity = status.creator_id
     if type(identity) is not int:
@@ -413,11 +504,11 @@ def _enrolled_publisher(status: CommitStatus) -> bool:
 def _review_status_reasons(
     facts: Facts, records: Sequence[tuple[str, dict]] | None
 ) -> list[str]:
-    statuses = facts.statuses
+    statuses = _sequence(facts.statuses)
     unread = ["the commit statuses of the candidate head were not completely read"]
-    if facts.statuses_complete is not True or type(statuses) not in (list, tuple):
+    if facts.statuses_complete is not True or statuses is None:
         return unread
-    if not all(type(status) is CommitStatus for status in statuses):
+    if not all(_readable_status(status) for status in statuses):
         return unread
     # Statuses of the review context by an account that is not enrolled carry
     # no weight in either direction: every account with write access can
@@ -458,6 +549,29 @@ def _review_status_reasons(
     return reasons
 
 
+def landing_reasons(pin_changes: object, signed_units: object) -> list[str]:
+    """Why a new signature must wait for a landing; the dispatcher asks too."""
+
+    reasons = []
+    pins = _pull_request_numbers(pin_changes)
+    if pins is None:
+        reasons.append("the open changes of the corpus pin were not read")
+    elif pins:
+        reasons.append(
+            "a ready pull request changes the corpus pin, or has too many files "
+            f"to tell: {_named(pins)}"
+        )
+    signed = _pull_request_numbers(signed_units)
+    if signed is None:
+        reasons.append("the signed units that have not landed were not read")
+    elif signed:
+        reasons.append(
+            "another signed unit has not landed, or a pull request has too many "
+            f"files to tell: {_named(signed)}"
+        )
+    return reasons
+
+
 def _repository_state_reasons(facts: Facts) -> list[str]:
     reasons: list[str] = []
     if facts.reviews_complete is not True or facts.changes_requested is not False:
@@ -477,6 +591,9 @@ def _repository_state_reasons(facts: Facts) -> list[str]:
         reasons.append("earlier automatic signing runs of this head were not read")
     elif prior != 0:
         reasons.append("an automatic signing run was already started for this head")
+    reasons += landing_reasons(
+        facts.corpus_pin_pull_requests, facts.signed_pull_requests
+    )
     return reasons
 
 

@@ -1,0 +1,1 @@
+A reviewed-PR admission that is not bound to the live signing run now names each failed field with its expected and observed value. The preflight reads a run object that is not yet in progress, or that lacks a field, again up to 3 times (at most 17 seconds); a present mismatch still refuses at once.

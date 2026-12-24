@@ -8,7 +8,7 @@ pinned by tests and guard encoding-benchmark regressions. Restructure freely;
 reword guarded content only with a benchmark run.
 """
 
-__version__ = 6
+__version__ = 10
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
 - Match each executable rule's `entity:` to the legal subject stated by the
@@ -559,10 +559,32 @@ _COMPOSITION_AND_DEFERRAL = """- If source text is a broad application, furnishi
 """
 
 _NAMING_PROTOCOL = """- Do not create standalone small-number parameters just to restate prose such
-  as "one-time" or "more than one consecutive month" when the number only
-  qualifies a local factual condition. Encode the whole source-stated condition
-  as a fact predicate or derived condition unless the scalar is an independent
-  reusable amount, rate, threshold, cap, or limit.
+  as "one-time" when the number only names or labels something. A number that a
+  positive condition compares a count with is a threshold: when the source says
+  "more than N", "at least N", or "no more than N" of something ("more than one
+  residence", "at least two utility expenses"), declare a `dtype: Count` input
+  for how many of those things there are, name N as a `kind: parameter` with
+  `dtype: Count` whose proof atom quotes that condition, compare the input with
+  it using the source operator ("more than N" gives `> N`, "at least N" gives
+  `>= N`, "no more than N" gives `<= N`), and add companion cases at N and at
+  N+1 ("more than N", "no more than N") or N-1 ("at least N"). Do not restate
+  that comparison as a Boolean input. When the counted things are household
+  members or other related persons with a stated attribute ("at least one
+  member who is age 60 or older"), count them with `count_where` over the
+  relation and a Person rule, as the bullet that starts "Name every number"
+  says, instead of a Count input. This applies to the same three wordings only.
+  For that form, add cases for the Person rule where it holds and where it does
+  not, and household cases at N and across N, in the same period, whose member
+  lists differ only in who meets the rule and whose other inputs are identical;
+  give every member every input that the Person rule reads, and do not let the
+  Person rule compare with N. Make that comparison the whole formula or one
+  part of a top-level `and`, and build the Person rule from comparisons of
+  declared Person inputs only; let the other parts of that `and` read only
+  local rules, parameters and declared inputs, with no calls and no comparison
+  with N. For a negated count condition ("has not paid rent for more than one
+  consecutive month") and for other count wordings ("two or more", "fewer than
+  three"), encode the whole source-stated condition as a fact predicate or
+  derived condition.
 - Do not append citation or file suffixes like `_2014_a` to new local rule
   names; the file path is already the legal ID. Keep names concise and
   semantic unless a copied public interface must be preserved.
@@ -1472,6 +1494,22 @@ _NUMERIC_GROUNDING = """- If the source states a substitution, higher amount, in
   band selector predicate. Consumers should reference the named concept or an
   indexed table/grid value; only structural keys, sentinels, and algebraic
   identities should remain as formula literals.
+- If the source says someone is "aged 18 or over", "under 25", or similar,
+  model the legal age predicate as a Person rule that compares age with a named
+  threshold parameter (`person_age >= <threshold>`), not as a documentary age
+  input or an unnamed age constant.
+- Name every number that the source states as a rule's range or threshold bound
+  (both ends of a `9-17` row, the `18` of `18+`, the age in "60 or older") as a
+  scalar `kind: parameter` with a proof atom, or as an indexed bound column for
+  an interval table. Keep the source operator: `9-17` gives `>= 9`; "more than
+  8" gives `> 8`. For "a member aged 60 or older" use
+  `count_where(member_of_household, <Person rule: age >= that parameter>) >=
+  <Count parameter for one>`, not an input name, a household proxy age, or an
+  unused parameter. For a count condition, the bullet that starts "Do not
+  create standalone small-number parameters" decides the form; it keeps "two or
+  more", "fewer than three" and negated count conditions as a fact predicate.
+  Do not name labels ("48 States"), dates, citations or page numbers as
+  parameters.
 - If the same numeric value appears in separate numbered exceptions,
   subparagraphs, or otherwise materially different legal roles, give those roles
   distinct named scalars; reuse a named scalar only for the same legal role.

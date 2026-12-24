@@ -9,7 +9,9 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
+import sys
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -23,6 +25,16 @@ from .harness.encoding_db import (
     SESSION_LEDGER_COLUMNS,
     TOKEN_USAGE_FIELDS,
     TokenUsage,
+)
+from .live_run_telemetry import github_run_identity
+from .supabase_keys import protect_project_key, supabase_headers
+from .telemetry_privacy import (
+    auth_material_in,
+    machine_sensitive_tokens,
+    privacy_violations,
+    scrub,
+    scrub_or_withhold,
+    without_message_words,
 )
 
 ENCODINGS_SCHEMA = "encodings"
@@ -57,6 +69,16 @@ APPLY_MANIFEST_DIR = Path(".axiom") / "encoding-manifests"
 # the ops dashboard joins a run to its workflow run (and PR) exactly instead of
 # by citation plus a time window. Nullable remotely; absent outside Actions.
 GITHUB_RUN_COLUMNS = ("github_run_id", "github_run_attempt", "github_run_url")
+
+# ``outcome.withheld_text``: which texts of a run row were held back, and why.
+WITHHELD_TEXT_KEY = "withheld_text"
+WITHHELD_TEXT_SCHEMA = "axiom-encode/withheld-text/v1"
+_WITHHELD_FIELDS_LOGGED = 10
+_NOTE_MAX_CHARS = 2000
+
+# What a dashboard needs of the path the encoder wrote its module to: the
+# repository path behind ``/generated/<lane>/<model>/``.
+_GENERATED_MODULE_RE = re.compile(r".*/(generated/[^/\s]+/[^/\s]+/[^\s]+\.ya?ml)")
 
 
 def _review_results_to_scores(review_results) -> dict:
@@ -107,7 +129,12 @@ def get_supabase_client(*, require_write: bool = True) -> Client:
             "(or AXIOM_ENCODE_SUPABASE_ANON_KEY for read-only)."
         )
 
-    return create_client(url, key)
+    with protect_project_key(key):
+        client = create_client(url, key)
+        # PostgREST copies these headers on first use, including the SDK's
+        # default project bearer. Keep any user session bearer intact.
+        supabase_headers(key, client.options.headers)
+        return client
 
 
 def _iteration_usage(iteration: object) -> dict:
@@ -168,6 +195,9 @@ def sync_run_to_supabase(
         client = get_supabase_client()
 
     data = encoding_run_payload(run, data_source, github_run=github_run)
+    data, withheld = publishable_run_row(data, _upload_sensitive_tokens())
+    if withheld:
+        report_withheld_text(data["id"], withheld)
     return upsert_encoding_run_payload(client, data)
 
 
@@ -177,7 +207,11 @@ def encoding_run_payload(
     *,
     github_run: Optional[Mapping[str, object]] = None,
 ) -> dict:
-    """The ``encodings.encoding_runs`` row for ``run``; builds it, sends nothing."""
+    """The ``encodings.encoding_runs`` row for ``run``; builds it, sends nothing.
+
+    The row still holds the run's text as it was recorded. Pass it through
+    ``publishable_run_row`` before it leaves the machine.
+    """
     if data_source not in VALID_DATA_SOURCES:
         raise ValueError(
             f"data_source must be one of {VALID_DATA_SOURCES}, got: {data_source}"
@@ -202,6 +236,9 @@ def encoding_run_payload(
             "estimated_variables": run.complexity.estimated_variables,
             "estimated_parameters": run.complexity.estimated_parameters,
         },
+        # Named field by field on purpose: anyone can read this table, and a
+        # failed try also records text and file names that must stay on this
+        # machine (``encoding_db.ITERATION_LOCAL_ONLY_FIELDS``).
         "iterations": [
             {
                 "attempt": it.attempt,
@@ -279,6 +316,82 @@ def encoding_run_payload(
     return data
 
 
+def _publishable_file_path(path: object, counts: Counter) -> object:
+    """``path`` without the folders of the machine that wrote it.
+
+    Only for the module an encode wrote. Any other path is left to the scrub.
+    """
+    if not isinstance(path, str) or scrub(path, Counter()) == path:
+        return path
+    module = _GENERATED_MODULE_RE.fullmatch(path)
+    if module is None:
+        return path
+    counts["local_path"] += 1
+    return f"local-path/{module[1]}"
+
+
+def publishable_run_row(
+    row: dict,
+    sensitive_tokens: Iterable[str],
+    counts: Optional[Counter] = None,
+) -> tuple[dict, dict[str, list[str]]]:
+    """``row`` as the public table may hold it, and what was held back from it.
+
+    A run row gets the scrub and the check of an encoder session. A session with
+    a finding is refused. A run row is not, because the dashboard and the run
+    count need it: the text with the finding is replaced by the kinds of the
+    finding, and ``outcome.withheld_text`` lists the fields. A row with nothing
+    private in it comes back unchanged, except that its note is cut to length and a
+    class with words that the row does not show is replaced.
+    """
+    withheld: dict[str, list[str]] = {}
+    counts = Counter() if counts is None else counts
+    tokens = frozenset(sensitive_tokens)
+    # First, while the messages still say what a class was made from.
+    clean = without_message_words(row, tokens)
+    if "file_path" in clean:
+        clean["file_path"] = _publishable_file_path(clean["file_path"], counts)
+    clean = scrub_or_withhold(clean, tokens, counts, withheld)
+    if clean.get("id") != row.get("id"):
+        # The id is the key of the table: one text for every such run would put
+        # them all on one row.
+        digest = hashlib.sha256(str(row["id"]).encode()).hexdigest()[:16]
+        clean["id"] = f"withheld-{digest}"
+    if "rulespec_content" in withheld:
+        # The site shows any text in this column as the module of a provision.
+        clean["rulespec_content"] = ""
+    if isinstance(clean.get("note"), str):
+        # After the check: a cut can leave the half of a key that no check knows.
+        clean["note"] = clean["note"][:_NOTE_MAX_CHARS]
+    if withheld:
+        clean["outcome"] = {
+            **(clean.get("outcome") or {}),
+            WITHHELD_TEXT_KEY: {
+                "schema": WITHHELD_TEXT_SCHEMA,
+                "fields": withheld_fields(withheld),
+            },
+        }
+    return clean, withheld
+
+
+def withheld_fields(withheld: Mapping[str, list[str]]) -> list[dict]:
+    """The held-back fields as a list, for a row or a summary."""
+    return [{"field": field, "kinds": kinds} for field, kinds in withheld.items()]
+
+
+def report_withheld_text(run_id: str, withheld: Mapping[str, list[str]]) -> None:
+    """Log which fields of a run row were held back; never their text.
+
+    One ``key=value`` line, like the other result lines of ``encode``: a reader
+    that looks for the cause of a failed run in its log skips those.
+    """
+    fields = [f"{field} ({', '.join(kinds)})" for field, kinds in withheld.items()]
+    shown = fields[:_WITHHELD_FIELDS_LOGGED]
+    if len(fields) > len(shown):
+        shown.append(f"and {len(fields) - len(shown)} more")
+    print(f"run_text_withheld={run_id}: {'; '.join(shown)}", file=sys.stderr)
+
+
 def upsert_encoding_run_payload(client: Client, data: dict) -> bool:
     """Upsert one ``encodings.encoding_runs`` row; True when the row was written."""
     # Retry with column groups removed only when Supabase reports an unknown
@@ -309,10 +422,10 @@ def upsert_encoding_run_payload(client: Client, data: dict) -> bool:
             omitted = [key for key in dropped if key in data]
             print(
                 f"Synced run {data.get('id')} without {'/'.join(omitted)} "
-                f"after Supabase rejected them: {last_error}"
+                f"after Supabase rejected them: {type(last_error).__name__}"
             )
         return len(result.data) > 0
-    print(f"Error syncing run {data.get('id')}: {last_error}")
+    print(f"Error syncing run {data.get('id')}: {type(last_error).__name__}")
     return False
 
 
@@ -430,7 +543,8 @@ def _run_issue_note(run: "EncodingRun") -> str | None:
 
     if not notes:
         return None
-    return "; ".join(notes)[:2000]
+    # Whole: ``publishable_run_row`` cuts it, once it has been checked.
+    return "; ".join(notes)
 
 
 def sync_all_runs(
@@ -612,7 +726,8 @@ def sync_applied_manifest_runs(
         client = get_supabase_client()
     # Never overwrite rows that carry richer telemetry than a manifest
     # reconstruction (e.g. a reviewer_agent run with durations and a session).
-    protected_ids = _non_manifest_run_ids(client)
+    with protect_project_key(getattr(client, "supabase_key", None)):
+        protected_ids = _non_manifest_run_ids(client)
     for run in runs:
         if run.id in protected_ids:
             stats["preserved"] += 1
@@ -670,157 +785,114 @@ def fetch_runs_from_supabase(
 
     query = query.order("timestamp", desc=True).limit(limit)
 
-    result = query.execute()
+    with protect_project_key(getattr(client, "supabase_key", None)):
+        result = query.execute()
     return result.data
 
 
 # ============================================================================
-# Transcript Sync (from PostToolUse hook local DB to Supabase)
+# Local transcript stats and encoder session sync
 # ============================================================================
 
 TRANSCRIPT_DB = Path.home() / "TheAxiomFoundation" / "axiom-encode" / "transcripts.db"
-
-
-def sync_transcripts_to_supabase(
-    session_id: Optional[str] = None,
-    client: Optional[Client] = None,
-) -> dict:
-    """
-    Sync agent transcripts from local SQLite to Supabase.
-
-    Args:
-        session_id: Optional filter by session (syncs all unsynced if None)
-        client: Optional Supabase client
-
-    Returns:
-        Dict with sync stats
-    """
-    import sqlite3
-
-    if not TRANSCRIPT_DB.exists():
-        return {"total": 0, "synced": 0, "failed": 0, "error": "No local transcript DB"}
-
-    if client is None:
-        client = get_supabase_client()
-
-    conn = sqlite3.connect(str(TRANSCRIPT_DB))
-    conn.row_factory = sqlite3.Row
-
-    # Get unsynced transcripts
-    query = "SELECT * FROM agent_transcripts WHERE uploaded_at IS NULL"
-    params = []
-    if session_id:
-        query += " AND session_id = ?"
-        params.append(session_id)
-
-    rows = conn.execute(query, params).fetchall()
-
-    synced = 0
-    failed = 0
-
-    for row in rows:
-        try:
-            data = {
-                "session_id": row["session_id"],
-                "tool_use_id": row["tool_use_id"],
-                "subagent_type": row["subagent_type"],
-                "prompt": row["prompt"],
-                "description": row["description"],
-                "response_summary": row["response_summary"],
-                "transcript": json.loads(row["transcript"])
-                if row["transcript"]
-                else None,
-                "message_count": row["message_count"],
-                "created_at": row["created_at"],
-            }
-
-            result = (
-                client.schema(TELEMETRY_SCHEMA)
-                .table("agent_transcripts")
-                .upsert(data)
-                .execute()
-            )
-
-            if result.data:
-                # Mark as uploaded
-                conn.execute(
-                    "UPDATE agent_transcripts SET uploaded_at = ? WHERE id = ?",
-                    (datetime.now().isoformat(), row["id"]),
-                )
-                conn.commit()
-                synced += 1
-            else:
-                failed += 1
-        except Exception as e:
-            print(f"Error syncing transcript {row['tool_use_id']}: {e}")
-            failed += 1
-
-    conn.close()
-
-    return {
-        "total": len(rows),
-        "synced": synced,
-        "failed": failed,
-    }
-
-
 ENCODINGS_DB = Path.home() / "TheAxiomFoundation" / "axiom-encode" / "encodings.db"
+
+
+def _upload_sensitive_tokens() -> frozenset[str]:
+    """The names of this machine that no uploaded text may hold."""
+    hosted = bool(github_run_identity())
+    # A hosted encode runs with the Python installation as its home folder, so
+    # that name, like the shared Actions account, is an ordinary word there.
+    tokens = machine_sensitive_tokens(include_home=not hosted)
+    return tokens - {"runner"} if hosted else tokens
+
+
+def _session_label(session_id: str, tokens: frozenset[str]) -> str:
+    if (
+        not isinstance(session_id, str)
+        or not session_id.isprintable()
+        or privacy_violations({"id": session_id}, tokens)
+    ):
+        return "<redacted>"
+    return session_id
+
+
+def _without_message_words(content: object, tokens: frozenset[str]) -> object:
+    """The outcome that an encode stores in an event, without the classes that were
+    made from a message the scrub changes. Any other content comes back as it is."""
+    if not isinstance(content, str) or '"message_class"' not in content:
+        return content
+    try:
+        outcome = json.loads(content)
+    except (ValueError, RecursionError):
+        return content
+    safe = without_message_words(outcome, tokens)
+    if safe == outcome:
+        return content  # As it was stored, to the byte.
+    # The layout in which the encoder stores it.
+    return json.dumps(safe, indent=2, sort_keys=True)
+
+
+def _check_session_row(row: dict, tokens: frozenset[str], violations: set[str]) -> dict:
+    # Before the scrub: it can take half of a credential away.
+    violations.update(auth_material_in(row))
+    if "cwd" in row:
+        row["cwd"] = None  # Clear any path stored by an earlier upload.
+    if "content" in row:
+        row["content"] = _without_message_words(row["content"], tokens)
+    cleaned = scrub(row, Counter())
+    # Refuse rather than rewriting a key or timestamp on replay.
+    for key in ("id", "session_id", "timestamp", "started_at", "ended_at"):
+        if cleaned.get(key) != row.get(key):
+            violations.add(
+                "private_identifier"
+                if key in ("id", "session_id")
+                else "private_timestamp"
+            )
+    # Before the cut: half of a JSON text can't be read decoded.
+    violations.update(privacy_violations(cleaned, tokens))
+    if cleaned.get("content"):
+        cleaned["content"] = cleaned["content"][:10_000]
+    return cleaned
 
 
 def sync_agent_sessions_to_supabase(
     session_id: Optional[str] = None,
     client: Optional[Client] = None,
-    include_all: bool = False,
     db_path: Optional[Path] = None,
 ) -> dict:
-    """
-    Sync agent sessions from encodings.db to Supabase.
-
-    Args:
-        session_id: Optional filter by session ID
-        client: Optional Supabase client
-        include_all: Sync every local session. By default only sessions that look
-            tied to Axiom Encode are synced, to avoid uploading unrelated global
-            agent transcript history.
-        db_path: Optional path to an encodings.db override.
-
-    Returns:
-        Dict with sync stats
-    """
+    """Upload checked encoder sessions. An explicit id only narrows the selection."""
     import sqlite3
 
     source_db = Path(db_path) if db_path is not None else ENCODINGS_DB
     if not source_db.exists():
         return {"total": 0, "synced": 0, "failed": 0, "error": "No encodings.db"}
 
-    if client is None:
-        client = get_supabase_client()
-
     conn = sqlite3.connect(str(source_db))
     conn.row_factory = sqlite3.Row
-
     session_columns = _sqlite_columns(conn, "sessions")
+    tokens = _upload_sensitive_tokens()
 
-    # Get sessions tied to Axiom Encode. Older hook databases may include broad
-    # global agent activity, so the default deliberately avoids syncing every row.
-    query = "SELECT * FROM sessions"
-    params = []
-    if session_id:
-        query = "SELECT * FROM sessions WHERE id = ?"
-        params.append(session_id)
-    elif not include_all:
-        filters = []
-        if "run_id" in session_columns:
-            filters.append("COALESCE(run_id, '') != ''")
-        if "axiom_encode_version" in session_columns:
-            filters.append("COALESCE(axiom_encode_version, '') != ''")
-        if "autorac_version" in session_columns:
-            filters.append("COALESCE(autorac_version, '') != ''")
-        if "cwd" in session_columns:
-            filters.append("cwd LIKE '%/axiom-encode%'")
-        query += f" WHERE {' OR '.join(filters) if filters else '0 = 1'}"
+    sessions = []
+    if "run_id" in session_columns:
+        query = "SELECT * FROM sessions WHERE run_id <> ''"
+        params = []
+        if session_id is not None:
+            query += " AND id = ?"
+            params.append(session_id)
+        sessions = [row for row in conn.execute(query, params) if row["run_id"].strip()]
 
-    sessions = conn.execute(query, params).fetchall()
+    if not sessions:
+        conn.close()
+        if session_id is not None:
+            label = _session_label(session_id, tokens)
+            print(
+                f"Skipping session {label}: no matching session with a non-empty run_id"
+            )
+        return {"total": 0, "synced": 0, "failed": 0}
+
+    if client is None:
+        client = get_supabase_client()
 
     synced = 0
     failed = 0
@@ -829,6 +901,7 @@ def sync_agent_sessions_to_supabase(
     missing_remote_columns: set[str] = set()
 
     for session in sessions:
+        label = _session_label(session["id"], tokens)
         try:
             # Get events for this session
             events = conn.execute(
@@ -846,7 +919,7 @@ def sync_agent_sessions_to_supabase(
                 "started_at": session["started_at"],
                 "ended_at": session["ended_at"],
                 "model": session["model"],
-                "cwd": session["cwd"],
+                "cwd": _row_value(session, "cwd"),
                 "event_count": session["event_count"],
                 "input_tokens": session["input_tokens"],
                 "output_tokens": session["output_tokens"],
@@ -878,15 +951,27 @@ def sync_agent_sessions_to_supabase(
                     "timestamp": e["timestamp"],
                     "event_type": e["event_type"],
                     "tool_name": e["tool_name"],
-                    "content": e["content"][:10000]
-                    if e["content"]
-                    else None,  # Truncate large content
+                    "content": e["content"] or None,
                     "metadata": json.loads(e["metadata_json"])
                     if e["metadata_json"]
                     else None,
                 }
                 for e in events
             ]
+
+            # Preflight the entire session before even the first upsert.
+            violations: set[str] = set()
+            session_data = _check_session_row(session_data, tokens, violations)
+            events_data = [
+                _check_session_row(event, tokens, violations) for event in events_data
+            ]
+            if violations:
+                failed += 1
+                print(
+                    f"WARNING: refused session {label}: {', '.join(sorted(violations))}",
+                    file=sys.stderr,
+                )
+                continue
 
             # Upsert session. Retry without the migration 007 token columns
             # only when Supabase reports an unknown column (a schema that
@@ -912,9 +997,9 @@ def sync_agent_sessions_to_supabase(
                 ).execute()
                 missing_remote_columns.update(stripped)
                 print(
-                    f"  Synced session {session['id']} without "
+                    f"  Synced session {label} without "
                     f"{'/'.join(stripped)} after Supabase rejected them: "
-                    f"{session_error}"
+                    f"{type(session_error).__name__}"
                 )
 
             # Upsert events (in batches of 100)
@@ -925,10 +1010,10 @@ def sync_agent_sessions_to_supabase(
                 ).execute()
 
             synced += 1
-            print(f"  Synced session {session['id']} ({len(events)} events)")
+            print(f"  Synced session {label} ({len(events)} events)")
 
         except Exception as e:
-            print(f"  Error syncing session {session['id']}: {e}")
+            print(f"  Error syncing session {label}: {type(e).__name__}")
             failed += 1
 
     conn.close()
@@ -1000,12 +1085,10 @@ def get_local_transcript_stats() -> dict:
 if __name__ == "__main__":  # pragma: no cover
     # CLI usage: python -m axiom_encode.supabase_sync <db_path> <data_source>
     # data_source is REQUIRED to prevent syncing fake data
-    import sys
 
     if len(sys.argv) < 2:
         print("Usage:")
         print("  python -m axiom_encode.supabase_sync runs <db_path> <data_source>")
-        print("  python -m axiom_encode.supabase_sync transcripts [session_id]")
         print("  python -m axiom_encode.supabase_sync stats")
         print("")
         print("data_source for runs must be one of:")
@@ -1028,16 +1111,6 @@ if __name__ == "__main__":  # pragma: no cover
         data_source = sys.argv[3]
         print(f"Syncing runs from {db_path} with data_source={data_source}...")
         stats = sync_all_runs(db_path, data_source)
-        print(
-            f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
-        )
-
-    elif cmd == "transcripts":
-        session_id = sys.argv[2] if len(sys.argv) > 2 else None
-        print(
-            f"Syncing transcripts{f' for session {session_id}' if session_id else ''}..."
-        )
-        stats = sync_transcripts_to_supabase(session_id)
         print(
             f"Done! {stats['synced']} synced, {stats['failed']} failed of {stats['total']} total"
         )
