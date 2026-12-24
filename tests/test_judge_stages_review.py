@@ -1,6 +1,6 @@
 """Keep the screen's documented policy claims consistent with their evidence."""
 
-import re
+import csv
 from pathlib import Path
 
 import pytest
@@ -9,44 +9,51 @@ from axiom_encode.judges import disposition, preclassifier
 
 JUDGE_STAGES = Path(__file__).parents[1] / "docs" / "judge-stages.md"
 METHODS_LOG = Path(__file__).parents[1] / "docs" / "axiom-encode-methods-log.md"
+BOARD = (
+    Path(__file__).parents[1]
+    / "benchmarks"
+    / "verifier"
+    / "boards"
+    / "synthetic_us_v1"
+    / "board.csv"
+)
 
 
 def _section(text, heading, next_heading):
     return text.split(heading, 1)[1].split(next_heading, 1)[0]
 
 
-@pytest.mark.parametrize(
-    "heading",
-    [
-        "Placeholder threshold and the evidence behind it",
-        "Live check on real generations",
-        "Cost and latency",
-    ],
-)
-def test_reported_measurements_disclose_unpublished_provenance(heading):
-    section = _section(JUDGE_STAGES.read_text(), f"### {heading}", "### ")
-    text = " ".join(section.lower().split())
-    assert "unreproduced" in text
-    assert re.search(r"raw (?:scores|data|results).*?not (?:yet )?published", text)
+def test_page_gives_no_figure_from_the_unpublished_pilot():
+    text = " ".join(JUDGE_STAGES.read_text().split())
+    assert "scores were not published" in text
+    assert "No published result supports 0.25" in text
+    # Figures of the pilot, its calibration run and its live check.
+    for figure in ("0.953", "0.603", "0.546", " of 90", " of 30", "535,243", "15,196"):
+        assert figure not in text
 
 
-def test_calibration_result_discloses_unpublished_provenance():
-    paragraphs = JUDGE_STAGES.read_text().split("\n\n")
-    paragraph = next(p for p in paragraphs if "0.546" in p)
-    assert "unreproduced" in paragraph.lower()
-    assert re.search(
-        r"raw (?:scores|data|results).*?not (?:yet )?published",
-        " ".join(paragraph.lower().split()),
+def test_page_quotes_the_published_board():
+    section = _section(
+        JUDGE_STAGES.read_text(),
+        "### Placeholder threshold and the evidence behind it",
+        "### ",
     )
-
-
-def test_synthetic_pilot_capability_claims_keep_their_scope():
-    paragraphs = [" ".join(p.split()) for p in JUDGE_STAGES.read_text().split("\n\n")]
-    capability_claims = [p for p in paragraphs if "dropped conjunct" in p]
-    assert capability_claims
-    for paragraph in capability_claims:
-        assert "unreproduced synthetic pilot" in paragraph.lower()
-    assert "the two kinds the pilot validated" not in JUDGE_STAGES.read_text()
+    with BOARD.open(newline="") as handle:
+        board = {
+            row["kind"]: row for row in csv.DictReader(handle) if row["judge"] == "jev"
+        }
+    for label, kind in (
+        ("Amount changed", "amount_changed"),
+        ("Boundary flipped", "boundary_flipped"),
+        ("Condition dropped", "conjunct_dropped"),
+    ):
+        row = board[kind]
+        assert row["pairs"] == "30"
+        assert (
+            f"| {label} | {float(row['kind_auc']):.3f} "
+            f"| {float(row['detection_at_ceiling']):.0%} |"
+        ) in section
+    assert row["model"] in section
 
 
 @pytest.mark.parametrize("path", [JUDGE_STAGES, METHODS_LOG])
@@ -58,51 +65,12 @@ def test_pilot_documentation_uses_no_local_evidence_pointers(path):
     assert "foundation mirror" not in text.lower()
 
 
-@pytest.mark.parametrize("path", [JUDGE_STAGES, METHODS_LOG])
-def test_pilot_documentation_promises_published_evidence_links(path):
-    text = path.read_text()
-    if path == METHODS_LOG:
-        text = _section(text, "### 2026-09-17:", "\n## ")
-    text = " ".join(text.lower().split())
-    assert re.search(
-        r"figures.*?linked to published evidence.*?artifacts.*?released", text
-    )
-
-
 def test_methods_log_qualifies_pilot_based_capabilities():
     entry = _section(METHODS_LOG.read_text(), "### 2026-09-17:", "\n## ")
     text = " ".join(entry.lower().split())
-    assert "unreproduced" in text
-    assert re.search(r"raw (?:scores|data|results).*?not (?:yet )?published", text)
+    assert "scores were not published" in text
+    assert "no published result supports it" in text
     assert "detects reliably" not in text
-
-
-def test_lowest_threshold_claim_agrees_with_displayed_operating_points():
-    text = JUDGE_STAGES.read_text()
-    claim = re.search(r"(\d+\.\d+) is the lowest value", text)
-    if claim is None:
-        return
-    qualifying_thresholds = []
-    for (
-        threshold,
-        clean_sent,
-        clean_total,
-        amounts,
-        amount_total,
-        boundaries,
-        boundary_total,
-    ) in re.findall(
-        r"\| (\d+\.\d+) \| (\d+) of (\d+) \| (\d+) of (\d+) \| (\d+) of (\d+) \|",
-        text,
-    ):
-        if (
-            int(clean_sent) < int(clean_total) / 2
-            and amounts == amount_total
-            and boundaries == boundary_total
-        ):
-            qualifying_thresholds.append(float(threshold))
-    assert qualifying_thresholds
-    assert float(claim.group(1)) == min(qualifying_thresholds)
 
 
 @pytest.mark.parametrize("stage", ["preclassifier", "disposition"])

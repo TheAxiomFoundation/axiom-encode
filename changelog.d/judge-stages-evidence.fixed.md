@@ -1,0 +1,1 @@
+The judge-stages page no longer gives figures from an unpublished pilot. It says that no published result supports the screen's placeholder threshold, and quotes the verifier benchmark's published board instead.
