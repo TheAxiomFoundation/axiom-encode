@@ -47,11 +47,20 @@ it; under the unit's path the excerpt check refuses it.
 A unit whose ancestors have no own text, and a unit with no other block on its
 page, get nothing at all. A heading is a label of text that is given; a heading
 alone is not given.
+
+**The unit's own heading, for the reviewer.** The encoder reads the unit's
+publisher heading in ``provision-metadata.txt`` when the corpus record shows
+that the heading is the unit's own (``start_date_evidence``). It can limit the
+unit ("... Simplified SNAP work requirements") although no block states the
+limit. ``evals.review_surrounding_context`` gives the reviewer the same heading
+in ``unit_heading``. It is no part of ``text``, so the encoder input and its
+record do not change.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -169,6 +178,9 @@ class SurroundingContext:
     unproven: tuple[UnprovenText, ...] = ()
     page_blocks: tuple[PageBlock, ...] = ()
     incomplete: IncompleteContext | None = None
+    #: The unit's own publisher heading as the encoder input shows it. Only a
+    #: review has it; empty otherwise.
+    unit_heading: str = ""
 
     def __bool__(self) -> bool:
         return self != SurroundingContext()
@@ -762,14 +774,30 @@ unit applies.
 
 
 def reviewer_guidance(context: SurroundingContext | None) -> str:
-    """The reviewer's context section; empty when there is no text to give."""
+    """The reviewer's context section; empty when there is nothing to give."""
 
-    text = context.text if context is not None else ""
-    if context is not None and context.incomplete:
+    if context is None:
+        return ""
+    return _reviewer_text_guidance(context) + _reviewer_heading_guidance(context)
+
+
+def _reviewer_heading_guidance(context: SurroundingContext) -> str:
+    if not context.unit_heading:
+        return ""
+    return f"""
+
+Publisher heading of the source slice: {json.dumps(context.unit_heading, ensure_ascii=False)}. It stands over the slice in the source document and is not part of the slice text. The encoder was shown it.
+- BLOCKING: the heading limits the program, the people or the cases that the slice covers, the RuleSpec gives the slice's effect outside that limit, and no condition, import or input carries the limit. Example: the heading names the work requirement of one program, and the RuleSpec applies the slice to every work requirement.
+- NOT blocking: the heading only names the topic of the slice, or the RuleSpec carries the limit in other words. Do not ask for a proof excerpt of the heading."""
+
+
+def _reviewer_text_guidance(context: SurroundingContext) -> str:
+    text = context.text
+    if context.incomplete:
         return f"""
 
 Surrounding context: NOT SHOWN. The source slice is one block of a manual page, and {context.incomplete.message}. Do not state that the RuleSpec carries every limit of the page. Name this gap as a non-blocking note."""
-    if context is None or not text:
+    if not text:
         return ""
     if context.page_blocks:
         what = "the other blocks of the manual page of this source slice, in page order"

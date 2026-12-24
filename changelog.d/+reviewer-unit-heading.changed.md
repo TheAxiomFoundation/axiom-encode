@@ -1,0 +1,1 @@
+The generalist reviewer gets the source unit's own publisher heading, the same text that the encoder reads in `provision-metadata.txt`, and blocks a RuleSpec that applies the unit outside a limit that the heading states. A unit whose heading is not shown to the encoder gets no new reviewer text. The encoder input does not change.

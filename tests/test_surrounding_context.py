@@ -1181,6 +1181,91 @@ def test_a_page_that_is_not_shown_is_named_to_the_model_and_the_reviewer(
     assert "Surrounding context: NOT SHOWN" in review.context_after
 
 
+LIMIT_HEADING = "Non-Compliance with Mini-Simplified Work Requirements"
+
+
+def _headed_page(heading, metadata) -> list[dict]:
+    rows = _page(SCOPE_BLOCK, UNIT_BLOCK, LATE_BLOCK)
+    rows[2] |= {"heading": heading, "metadata": metadata}
+    return rows
+
+
+def _heading_line(heading: str) -> str:
+    return f'Publisher heading of the source slice: "{heading}".'
+
+
+def test_the_reviewer_gets_the_heading_that_the_encoder_input_shows(
+    tmp_path, monkeypatch
+):
+    release = _release(
+        tmp_path, _headed_page(LIMIT_HEADING, {"title": "The page"}), MANUAL
+    )
+    path = f"{PAGE}/block-2"
+    context = evals.review_surrounding_context(path, release)
+    assert context.unit_heading == LIMIT_HEADING
+    review = evals.generalist_review_source(UNIT_BLOCK, surrounding_context=context)
+    # Known bad: neither the slice nor the other blocks state the limit.
+    assert LIMIT_HEADING not in review.text
+    assert LIMIT_HEADING not in context.text
+    assert _heading_line(LIMIT_HEADING) in review.context_after
+    assert "BLOCKING: the heading limits the program" in review.context_after
+    assert SCOPE_BLOCK in review.context_after
+
+    workspace, prompt, _result = _run(
+        tmp_path, release, path, monkeypatch, jurisdiction="us-az"
+    )
+    files = _workspace_files(workspace.root)
+    shown = json.loads(files["provision-metadata.txt"])
+    assert shown["heading"] == context.unit_heading
+    # The encoder input and its record do not change.
+    assert "Publisher heading of the source slice" not in prompt
+    record = json.loads(files["context-manifest.json"])["surrounding_context"]
+    assert record == sc.surrounding_context(path, release).manifest_payload()
+    assert LIMIT_HEADING not in json.dumps(record)
+
+
+@pytest.mark.parametrize(
+    ("heading", "metadata"),
+    [
+        # The page title over a block is not the block's own heading.
+        ("Medical expenses", {"manual": "M"}),
+        # The heading names a position.
+        ("Block 2", {"manual": "M"}),
+        # The encoder input shows no metadata, or another heading.
+        (LIMIT_HEADING, {}),
+        (LIMIT_HEADING, {"title": "The page", "heading": "Another heading"}),
+        (None, {"manual": "M"}),
+    ],
+)
+def test_the_reviewer_gets_no_heading_that_the_encoder_input_does_not_show(
+    tmp_path, heading, metadata
+):
+    release = _release(tmp_path, _headed_page(heading, metadata), MANUAL)
+    path = f"{PAGE}/block-2"
+    context = evals.review_surrounding_context(path, release)
+    assert context == sc.surrounding_context(path, release)
+    review = evals.generalist_review_source(UNIT_BLOCK, surrounding_context=context)
+    assert "Publisher heading" not in review.context_after
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        sc.SurroundingContext(unit_heading='A "quoted"\nheading'),
+        sc.SurroundingContext(
+            incomplete=sc.IncompleteContext(PAGE, 50_000), unit_heading="Alone"
+        ),
+    ],
+)
+def test_a_heading_stands_without_other_text(context):
+    """A page with one block, and a page that is too long to show."""
+
+    guidance = sc.reviewer_guidance(context)
+    [line] = [x for x in guidance.splitlines() if x.startswith("Publisher heading")]
+    assert json.dumps(context.unit_heading) in line
+    assert ("NOT SHOWN" in guidance) is (context.incomplete is not None)
+
+
 @pytest.mark.parametrize(
     ("path", "accepted"), [(f"{PAGE}/block-1", True), (f"{PAGE}/block-2", False)]
 )

@@ -11443,9 +11443,7 @@ def _evaluate_artifact_in_scope(
             source_text,
             advisory_context=advisory_context,
             surrounding_context=(
-                _surrounding_context.surrounding_context(
-                    source_citation_path, local_corpus_release
-                )
+                review_surrounding_context(source_citation_path, local_corpus_release)
                 if reviewer_runs
                 else None
             ),
@@ -11819,6 +11817,22 @@ def _evaluate_artifact_in_scope(
 
 
 GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
+
+
+def review_surrounding_context(
+    citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
+) -> _surrounding_context.SurroundingContext:
+    """The text around a unit and the unit's heading, as the encoder got them.
+
+    The heading comes from the resolver of the encoder input itself, so a
+    reviewer never judges a heading that the encoder input did not show.
+    """
+
+    context = _surrounding_context.surrounding_context(citation_path, release)
+    if citation_path is None:
+        return context
+    heading = resolve_corpus_source_unit(citation_path, release).publisher_heading
+    return replace(context, unit_heading=heading) if heading else context
 
 
 def generalist_review_source(
