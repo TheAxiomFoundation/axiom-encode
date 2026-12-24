@@ -130,10 +130,9 @@ def test_the_author_sees_the_text_and_the_claim_only(tmp_path, claims):
     folder, key = _build(tmp_path, claims)
     prompts = [(folder / p["folder"] / "prompt.txt").read_text() for p in key["author"]]
     # Two claims of one unit never stand in one packet.
-    assert [p["claims"] for p in key["author"]] == [
-        ["page-1-A", "page-2-A", "page-3-A"],
-        ["page-1-B", "page-2-B", "page-3-B"],
-    ]
+    packs = [p["claims"] for p in key["author"]]
+    assert [len({c[:6] for c in pack}) for pack in packs] == [3, 3]
+    assert sorted(c for pack in packs for c in pack) == sorted(key["claims"])
     for prompt in prompts:
         packet = prompt.split("# Packet: ")[1]
         assert "at most 100 dollars" in packet and "Scope" in packet
@@ -157,7 +156,11 @@ def test_the_mapper_sees_the_module_and_the_facts_only(claims):
 
 def test_a_module_in_the_text_of_the_author_stops_the_build(tmp_path, claims):
     case = tmp_path / "page-2.txt"
-    case.write_text(case.read_text() + "format: rulespec/v1\n")
+    whole = case.read_text()
+    case.write_text(whole.replace("net_income < 100", "net_income < 101"))
+    with pytest.raises(ContentReadError, match="shows another module"):
+        _build(tmp_path, claims)
+    case.write_text(whole + "format: rulespec/v1\n")
     with pytest.raises(ContentReadError, match="shows a module"):
         _build(tmp_path, claims)
     case.write_text("--- UNIT TEXT\nonly text\n")
@@ -191,11 +194,17 @@ def test_a_claim_that_does_not_fit_is_refused(tmp_path, claims):
 # -- answers -------------------------------------------------------------------------
 
 
+MONTH = "2026-12"
+YEAR = {"period_kind": "custom", "name": "y", "start": "2026-01-01"}
+YEAR["end"] = "2026-12-31"
+
+
 @pytest.mark.parametrize(
     "party, line, message",
     [
-        ("author", _author(quote="up to 100 dollars"), "not in the packet"),
-        ("author", _author(quote=""), "not in the packet"),
+        ("author", _author(quote="up to 100 dollars"), "not in the text"),
+        ("author", _author(quote=""), "not in the text"),
+        ("author", _author(quote="Pay ... 100"), "not in the text"),
         ("author", _author(expected=None), "one expected value"),
         ("author", _author(facts=[]), "has facts"),
         ("author", _author(month="December"), "month is"),
@@ -205,11 +214,28 @@ def test_a_claim_that_does_not_fit_is_refused(tmp_path, claims):
         ("mapper", _mapped(input=None), "go together"),
         ("mapper", _mapped(input=None, period=None), "says why"),
         ("mapper", _mapped(assumed=[{"key": "a"}]), "a key and a reason"),
+        ("mapper", _mapped(assumed=None), "assumed is a list"),
+        ("mapper", _mapped(facts_without_input="none"), "is a list"),
+        ("mapper", _mapped(period="2021-01"), "does not hold 2026-12"),
+        ("mapper", _mapped(period="2026"), "does not hold 2026-12"),
+        ("mapper", _mapped(period={**YEAR, "end": "2026-11-30"}), "does not hold"),
+        ("mapper", _mapped(period={"start": "2026-01-01"}), "does not hold"),
     ],
 )
 def test_an_answer_that_does_not_fit_is_refused(party, line, message):
+    against = CASE if party == "author" else MONTH
     with pytest.raises(ContentReadError, match=message):
-        check.parse_answers(party, json.dumps(line), 1, CASE)
+        check.parse_answers(party, json.dumps(line), [against])
+
+
+def test_an_answer_that_fits_is_taken():
+    lines = "\n".join(json.dumps(_mapped(n, period=YEAR)) for n in (1, 2))
+    assert len(check.parse_answers("mapper", lines, [MONTH, MONTH])) == 2
+    for months in ([MONTH], [MONTH] * 3):
+        with pytest.raises(ContentReadError, match="answers"):
+            check.parse_answers("mapper", lines, months)
+    undecided = _author(decided=False, expected=None, quote=None)
+    assert check.parse_answers("author", json.dumps(undecided), [CASE])
 
 
 def test_a_quote_may_leave_words_out_and_bend_its_marks():
@@ -227,8 +253,13 @@ def test_a_quote_may_leave_words_out_and_bend_its_marks():
         (True, "1", None),
         (1, True, None),
         (739.26, "739.256", True),
+        (739.256, "739.26", True),
         (739.26, "739.25", False),
+        (66.66666666666667, "66.67", True),
+        (50, "50.4", False),
         (0.23, "0.24", False),
+        (0.23, "0.234", False),
+        (0.33333333, "0.3333", True),
         (0, "-50", False),
         (100, "100.00", True),
         ("C", "c", True),
@@ -283,14 +314,19 @@ def test_an_outcome_that_rests_on_an_assumed_value_says_so(claims):
     )
     line = check.judge(claims[0], _author(), mapped, _limit_100)
     assert line["rests_on_assumed"] == ["elderly"]
+    assert line["assumed_not_tried"] == ["net_income"]
     assert line["facts_without_input"] == ["A fact."]
 
 
 def test_a_text_value_counts_only_when_the_module_knows_it(tmp_path, claims):
     module = tmp_path / "code.yaml"
-    module.write_text('"carry-over": "C"')
+    module.write_text("\"carry-over\": 'C'")
     claim = {**claims[2], "module": str(module)}
-    for expected, outcome in (("C", check.CONFIRMS), ("carry", check.NOT_TESTABLE)):
+    for expected, outcome in (
+        ("c", check.CONFIRMS),
+        ("carry", check.NOT_TESTABLE),
+        ("2026-12-01", check.CONFIRMS),
+    ):
         line = check.judge(
             claim, _author(expected=expected), _mapped(), lambda _: ("M", None)
         )
@@ -309,16 +345,23 @@ def test_the_outcome_of_a_fault():
 
 PARTY = """
 import json, re, sys
-prompt = sys.stdin.read()
-cases = len(re.findall("######## Case ", prompt))
-if "Test cases from the text" in prompt:
-    line = {line_author}
-else:
-    line = {line_mapper}
-result = "\\n".join(json.dumps({{**line, "case": n + 1}}) for n in range(cases))
+cases = re.split("######## Case ", sys.stdin.read())[1:]
+def answer(n, case):
+    if "--- FACTS" in case:
+        return {{**{mapper}, "case": n}}
+    line = {{**{author}, "case": n}}
+    if "page-4" in case:
+        line.update(decided=False, expected=None, quote=None, why="two readings")
+    return line
+result = "\\n".join(json.dumps(answer(n, c)) for n, c in enumerate(cases, 1))
 print(json.dumps({{"is_error": False, "num_turns": 1, "result": result,
       "modelUsage": {{sys.argv[-1]: {{"outputTokens": 9}}}}, "usage": {{}}}}))
 """
+COMMAND = (
+    sys.executable,
+    "-c",
+    PARTY.format(author=repr(_author()), mapper=repr(_mapped())),
+)
 
 
 def _fake_engine(_engine):
@@ -330,22 +373,50 @@ def _fake_engine(_engine):
     return run
 
 
-def test_from_the_claims_to_the_result(tmp_path, claims, monkeypatch):
-    folder, _ = _build(tmp_path, claims)
-    code = PARTY.format(line_author=repr(_author()), line_mapper=repr(_mapped()))
-    command = (sys.executable, "-c", code)
+@pytest.fixture
+def ran(tmp_path, claims, monkeypatch):
+    """A check with a fourth module whose text does not decide."""
+    module, case = tmp_path / "page-4.yaml", tmp_path / "page-4.txt"
+    module.write_text(MODULE.format(sign="<"))
+    case.write_text(CASE.format(unit="page-4", module=module.read_text()))
+    fourth = {
+        "id": "page-4-T",
+        "fault": "page-4",
+        "group": check.RIGHT_MODULES,
+        "citation": "us-xx/manual/m/page-4",
+        "module": str(module),
+        "case_file": str(case),
+        "module_sha256": sha256(module.read_bytes()),
+    }
+    folder, _ = _build(tmp_path, [*claims, {**claims[2], **fourth}])
     with pytest.raises(ContentReadError, match="has no answer yet"):
-        check.run_party(folder, check.MAPPER, model="claude-x", command=command)
+        check.run_party(folder, check.MAPPER, model="claude-x", command=COMMAND)
     for party in (check.AUTHOR, check.MAPPER):
-        counts = check.run_party(folder, party, model="claude-x", command=command)
+        counts = check.run_party(folder, party, model="claude-x", command=COMMAND)
         assert counts == {"answered": 2, "rejected": 0}
     monkeypatch.setattr(check.PolicyTree, "_git", staticmethod(lambda *words: None))
-    lines = check.run_engine(
-        folder, tmp_path, "0" * 40, tmp_path, tmp_path, runner=_fake_engine
-    )
-    assert lines[0]["before_the_edit"] == check.REFUTES
-    assert lines[0]["artifact_engine"]["outcome"] == check.CONFIRMS
-    result = check.summary(folder)
+    return folder
+
+
+def _run(folder, **over):
+    options = {"artifact_engine": folder, "runner": _fake_engine, **over}
+    return check.run_engine(folder, folder, "0" * 40, folder, **options)
+
+
+def _write(folder, lines):
+    text = "".join(json.dumps(line) + "\n" for line in lines)
+    (folder / "engine-results.jsonl").write_text(text)
+
+
+def test_from_the_claims_to_the_result(ran):
+    key = check.load_key(ran)
+    mapped = [c for p in key["mapper"] for c in p["claims"]]
+    assert "page-4-T" not in mapped and len(mapped) == 6
+    lines = _run(ran)
+    planted = [line for line in lines if line["group"] == check.PLANTED]
+    assert {line["before_the_edit"] for line in planted} == {check.REFUTES}
+    assert planted[0]["artifact_engine"]["outcome"] == check.CONFIRMS
+    result = check.summary(ran)
     assert result["planted"] == {
         "claims": 2,
         "expected": 2,
@@ -353,16 +424,144 @@ def test_from_the_claims_to_the_result(tmp_path, claims, monkeypatch):
         "confirmed": 2,
         "refuted_before_the_edit": 2,
     }
-    assert result["usable"]
-    assert result["faults"]["weekly"] == {check.CONFIRMS: 1, check.REFUTES: 1}
-    assert encodebench_cli.main(["engine-check", "report", str(folder)]) == 0
+    assert result["usable"] and result["engines_differ"] == []
+    weekly = result["groups"]["weekly"]
+    assert weekly["faults"] == {check.CONFIRMS: 1, check.REFUTES: 1}
+    assert weekly["confirmed_without_a_mark"] == 2
+    right = result["groups"][check.RIGHT_MODULES]
+    assert right["faults"] == {check.NOT_TESTABLE: 1}
+    assert "two readings" in right["not_testable"]["page-4-T"]
+    assert result["right_modules"] == {"claims": 1, "expected_alarms": 0, "alarms": 0}
+    assert encodebench_cli.main(["engine-check", "report", str(ran)]) == 0
 
-    # Planted faults that the check does not find: it is not usable.
-    path = folder / "engine-results.jsonl"
-    lines[0]["outcome"] = check.REFUTES
-    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
-    assert not check.summary(folder)["usable"]
-    assert encodebench_cli.main(["engine-check", "report", str(folder)]) == 1
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"outcome": check.REFUTES},
+        {"before_the_edit": check.CONFIRMS},
+        {"before_the_edit": check.NOT_TESTABLE},
+    ],
+)
+def test_below_the_limit_the_check_is_not_usable(ran, change):
+    lines = _run(ran)
+    next(x for x in lines if x["group"] == check.PLANTED).update(change)
+    _write(ran, lines)
+    assert not check.summary(ran)["usable"]
+    assert encodebench_cli.main(["engine-check", "report", str(ran)]) == 1
+
+
+def test_the_report_shows_marks_alarms_and_engines_that_differ(ran):
+    lines = _run(ran)
+    for line in lines:
+        if line["claim"] == "page-2-A":
+            line["facts_without_input"] = ["A fact."]
+            line["artifact_engine"] = {"outcome": check.NOT_TESTABLE}
+        if line["group"] == check.RIGHT_MODULES:
+            line["outcome"] = line["artifact_engine"]["outcome"] = check.CONFIRMS
+    _write(ran, lines)
+    result = check.summary(ran)
+    assert result["groups"]["weekly"]["confirmed_without_a_mark"] == 1
+    assert result["groups"]["weekly"]["marks"] == {"facts_without_input": 1}
+    assert result["right_modules"]["alarms"] == 1
+    assert result["engines_differ"] == ["page-2-A"]
+
+
+def test_nothing_may_change_after_the_build(ran, tmp_path, monkeypatch):
+    parent = tmp_path / "parent.yaml"
+    text = parent.read_text()
+    parent.write_text(text + "# edited\n")
+    with pytest.raises(ContentReadError, match="parent.yaml changed"):
+        _run(ran)
+    parent.write_text(text)
+    prompt = ran / "mapper-01/prompt.txt"
+    whole = prompt.read_text()
+    prompt.write_text(whole + " ")
+    with pytest.raises(ContentReadError, match="the prompt was changed"):
+        _run(ran)
+    prompt.write_text(whole)
+    monkeypatch.setattr(check, "protocol_sha256", lambda party: "0" * 64)
+    with pytest.raises(ContentReadError, match="under another brief"):
+        _run(ran)
+
+
+def test_the_claims_come_from_the_votes_of_a_read(tmp_path, monkeypatch, capsys):
+    vote = {"output": "o", "inputs": "income 1500", "by_text": "0", "by_module": "1500"}
+    vote |= {"verdict": "FAULT", "close": True}
+    right = {**vote, "verdict": "RIGHT", "close": False}
+    (tmp_path / "page-1.yaml").write_text(MODULE)
+    (tmp_path / "page-1.test.yaml").write_text(STORED_TEST)
+
+    def case(name, stream, result, votes, by, **more):
+        entry = {"stream": stream, "citation": f"us-xx/manual/m/{name}", **more}
+        entry |= {"module": str(tmp_path / "page-1.yaml"), "module_sha256": "0"}
+        return reads.CaseState(name, entry, votes, result, fault_by=by)
+
+    two = {"A": vote, "B": vote}
+    planted = {"type": "miss_estimate", "id": "miss-01"}
+    cases = [
+        case("c1", "production", reads.FAULT, two, ("A", "B")),
+        case("c2", "production", reads.RIGHT, {"A": right, "B": right}, ()),
+        case("c3", "production", reads.RIGHT, {"A": right, "B": vote, "C": right}, ()),
+        case("k1", "control", reads.OPEN, two, ("B",), **planted),
+        case("k2", "control", reads.OPEN, two, ("A",), type="attention"),
+    ]
+    state = reads.ReadState({}, {c.case_id: c for c in cases}, [], [])
+    monkeypatch.setattr(check, "read_state", lambda folder: state)
+    claims = check.claims_from_read(tmp_path, "w", tmp_path / "parents")
+    assert [c["id"] for c in claims] == ["w-c1-A", "w-c1-B", "w-k1-B"]
+    assert [c["group"] for c in claims] == ["w production"] * 2 + [check.PLANTED]
+    assert claims[2]["parent"].endswith("parents/miss-01.yaml")
+    assert claims[0]["persons"] == "income 1500"
+    assert all("by_module" not in c and "error" not in c for c in claims)
+    assert "look at w-c1-A: ['1500']" in capsys.readouterr().out
+    (drawn,) = check.claims_on_right_modules(tmp_path, "w", 1, seed=3)
+    assert (drawn["id"], drawn["group"]) == ("w-c2-T", check.RIGHT_MODULES)
+    assert drawn["output"] == "allotment_is_paid"
+    assert drawn["persons"] == 'net_income=41; period "2026-12"'
+    with pytest.raises(ContentReadError, match="only 1 right modules"):
+        check.claims_on_right_modules(tmp_path, "w", 2, seed=3)
+
+
+ENGINE = """#!{python}
+import json, sys
+args = sys.argv[1:]
+if args[0] == "compile":
+    if "--rulespec-root" in args and {alone}:
+        sys.exit("unknown compile argument `--rulespec-root`")
+    rule = {{"name": "allotment_is_paid", "entity": "Household", "dtype": "Judgment",
+            "id": "us-xx:policies/m/page-1#allotment_is_paid", "semantics": "judgment"}}
+    program = {{"derived": [rule], "parameters": [], "relations": []}}
+    open(args[args.index("--output") + 1], "w").write(json.dumps({{"program": program}}))
+else:
+    query = json.load(sys.stdin)
+    if not query["dataset"]["inputs"]:
+        sys.exit("missing input `net_income`")
+    asked = query["queries"][0]
+    name = asked.pop("outputs")[0]
+    out = {{name: {{"kind": "judgment", "outcome": "not_holds"}}}}
+    print(json.dumps({{"results": [{{**asked, "outputs": out}}]}}))
+"""
+
+
+@pytest.mark.parametrize("alone", [False, True])
+def test_the_runner_reads_the_value_of_the_engine(tmp_path, alone):
+    engine = tmp_path / "engine"
+    engine.write_text(ENGINE.format(python=sys.executable, alone=alone))
+    engine.chmod(0o755)
+    tree = tmp_path / "rulespec-us"
+    path = tree / "us-xx/policies/m/page-1.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(MODULE.format(sign="<"))
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    run = check.engine_runner(engine)
+    inputs = {"us-xx:policies/m/page-1#input.net_income": 100}
+    value = run(tree, path, "allotment_is_paid", "2026-12", inputs)
+    assert value == (False, None)
+    value, problem = run(tree, path, "allotment_is_paid", "2026-12", {})
+    assert value is None and "missing input" in problem
+    value, problem = run(tree, path, "no_such_rule", "2026-12", inputs)
+    assert value is None and "does not run" in problem
 
 
 def test_no_party_starts_while_a_key_is_set(tmp_path, claims, monkeypatch):

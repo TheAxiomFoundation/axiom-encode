@@ -4,7 +4,7 @@ You get a packet with several cases. Each case has a rule module (RuleSpec YAML)
 
 For each case write the input values that these facts give, so that the engine can compute the output. Somebody else knows which result is expected. You do not, and you must not judge if the module is right. Never choose a value because of the result that it gives.
 
-1. `period`: the month of the case, in the form that the output needs: `2026-12` for a month, `2026` for a year, or `{"period_kind": "custom", "name": "day", "start": "2026-12-01", "end": "2026-12-01"}` for a day. When the module has a test of this output, use the form of that test.
+1. `period`: a period that holds the month of the case, in the form that the output needs. For a month `"2026-12"`. For a year `{"period_kind": "custom", "name": "calendar_year", "start": "2026-01-01", "end": "2026-12-31"}`. For a day `{"period_kind": "custom", "name": "day", "start": "2026-12-01", "end": "2026-12-01"}`. When there is an example test, use its form. Never write a year alone.
 2. `input`: every input that the output needs, also through other rules of the module and of imported modules. Use the full key: `<module id>#input.<name>`, and for a list of members `<module id>#relation.<name>` with a list of objects whose keys are full input keys. The example test, when there is one, shows the form. Give no value for a rule: rules are computed. A yes or no input is `true` or `false`.
 3. Enter each fact in the input that means the same thing by its name and its description. Do not enter a fact in an input that means something else.
 4. `facts_without_input`: the facts that no input can hold, copied word by word. Leave out facts that only name the persons or the month.

@@ -55,6 +55,7 @@ from axiom_encode.harness.encodebench_engine_check import (
     MAPPER,
     build,
     claims_from_read,
+    claims_on_right_modules,
     load_claims,
     run_engine,
     run_party,
@@ -231,7 +232,12 @@ def add_content_read(sub: argparse._SubParsersAction) -> None:
 
 
 def cmd_claims(args: argparse.Namespace) -> int:
-    claims = claims_from_read(args.read, args.name, args.parents)
+    if args.right_modules:
+        claims = claims_on_right_modules(
+            args.read, args.name, args.right_modules, args.seed
+        )
+    else:
+        claims = claims_from_read(args.read, args.name, args.parents)
     with args.out.open("a", encoding="utf-8") as out:
         out.writelines(json.dumps(claim, sort_keys=True) + "\n" for claim in claims)
     print(json.dumps({"claims": len(claims)}))
@@ -244,6 +250,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         load_claims(args.claims),
         expected_planted=args.expected_planted,
         limit_planted=args.limit_planted,
+        expected_alarms=args.expected_alarms,
     )
     print(json.dumps({"claims": len(key["claims"]), "authors": len(key[AUTHOR])}))
     return 0
@@ -278,6 +285,13 @@ def add_engine_check(sub: argparse._SubParsersAction) -> None:
     claims.add_argument("read", type=Path, help="folder of a finished content read")
     claims.add_argument("--name", required=True, help="start of the claim ids")
     claims.add_argument("--parents", type=Path, help="modules before the planted edit")
+    claims.add_argument(
+        "--right-modules",
+        type=int,
+        default=0,
+        help="draw this many modules that the read called right instead",
+    )
+    claims.add_argument("--seed", type=int, default=0)
     claims.add_argument("--out", type=Path, required=True, help="is added to")
     claims.set_defaults(func=cmd_claims)
 
@@ -289,6 +303,9 @@ def add_engine_check(sub: argparse._SubParsersAction) -> None:
     )
     packets.add_argument(
         "--limit-planted", type=int, required=True, help="below it: not usable"
+    )
+    packets.add_argument(
+        "--expected-alarms", type=int, default=0, help="on the right modules"
     )
     packets.set_defaults(func=cmd_build)
 

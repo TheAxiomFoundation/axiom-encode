@@ -359,8 +359,8 @@ landing.
 
 | Step | What it does |
 |---|---|
-| `claims` | one claim per reader whose vote made the fault: the output, and the persons or values in question |
-| `build` | the packets of the blind authors; the key takes the expected number and the limit for the planted faults |
+| `claims` | one claim per reader whose vote made the fault: the output, and the persons or values in question. With `--right-modules`, one claim on each drawn module that two readers called right |
+| `build` | the packets of the blind authors; the key takes the numbers that are stated before the run |
 | `author` | a blind author per packet writes the test case. **Calls a model** |
 | `map` | a blind mapper per packet enters the facts in the inputs of the module. **Calls a model** |
 | `run` | runs each case on the validation engine, and on the artifact engine when it is given |
@@ -375,29 +375,46 @@ Who sees what:
 
 - The two claims of one fault go to different authors and different mappers.
 - The claim has the words of the reader. It can hold names of inputs, so the author is
-  told that a name or a value in it proves nothing.
-- A quote that does not stand in the packet, letter by letter, stops the answer.
-- A program compares the two values. A number may differ by half a unit of the last
-  place that the author wrote.
+  told that a name or a value in it proves nothing. `claims` names each claim that has a
+  number of the reader's result, so that a person can look at it.
+- Each part of a quote must stand in the text of its own case. Only spaces, case, dashes
+  and the form of quote marks may differ.
+- The period of the mapper must hold the month of the author.
+- A program compares the two values. Numbers agree when they are equal at the coarser of
+  their two precisions, never coarser than a cent, and at four places for a value below
+  one. A text value counts only when the module has it.
+- A module that imports one that has not landed needs it by hand: `beside` in its claim.
 
 Outcome of one case:
 
 - **engine confirms**: the module gives another value than the text case.
-- **engine refutes**: it gives the same value, so the reader was wrong.
+- **engine refutes**: it gives the same value. This case does not show the fault.
 - **not testable**, with the reason: the text does not decide, the module does not
   compute the output, the case does not run, or the values are not of one kind.
 
 A fault has the outcome of its cases that ran. When one confirms and one refutes, it is
-"cases differ". Two marks stand beside an outcome: the facts that no input can hold, and
-the assumed inputs that would turn the outcome.
+"cases differ". Three marks can stand beside an outcome, and the report counts the
+confirmed cases without one: facts that no input can hold; assumed yes or no inputs that
+would turn the outcome; other assumed inputs, which are not tried.
 
-**Proof on known answers.** The planted faults run first in the table, on the edited
-module and on the module before the edit. The edited one must confirm, the one before
-the edit must refute. Below the limit the whole check is not usable.
+**Known answers.** Two groups stand in the same packets as the other claims.
 
-**Stated before the first run (2026-12-24):** 16 claims on 8 planted edits. Expected:
-15 of 16 confirm on the edited module, and 15 of 16 refute on the module before the
-edit. Limit: 14 of 16 for each.
+- *Planted faults*: the edited module must confirm, the module before the edit must
+  refute. This shows that author and mapper enter a case correctly. For a yes or no
+  output the two are nearly one event, so the second says little about false alarms.
+  Below the limit the whole check is not usable.
+- *Right modules*: claims on modules that two readers called right without a doubt, with
+  the inputs of one stored test. A confirmed one is a false alarm, or a fault that both
+  readers missed; a person looks at each. These are easier than the close faults, so
+  the share is a lower bound of the false alarms there.
+
+**Stated before the first run (2026-12-24):**
+
+| Group | Claims | Expected | Limit |
+|---|---:|---|---|
+| Planted, edited module | 16, on 8 edits | 15 confirm | 14 |
+| Planted, module before the edit | the same 16 cases | 15 refute | 14 |
+| Right modules | 16 | at most 1 confirms | none |
 
 What it does not show: a confirmed case rests on one author's reading of the text. A
 close reading stays close. A fault that the readers missed is not found here.

@@ -13,10 +13,13 @@ one before it must not tell:
 
 ``engine confirms`` says that the module gives another value than the text case.
 ``engine refutes`` says that it gives the same value: the reader was wrong.
-``not testable`` comes with its reason. The planted faults show if the check
-finds a fault, and the same cases on the modules without the edit show if it
-stays quiet when there is none. The limits for both stand in the key before the
-first model call.
+``not testable`` comes with its reason.
+
+Two groups have a known answer. The planted faults must confirm, and the same
+cases must refute on the module before the edit: this shows that author and
+mapper enter a case correctly. Claims on modules that two readers called right
+show how often the check gives a false alarm. Their numbers stand in the key
+before the first model call.
 
 No test case of this check goes into the companion file of a module.
 """
@@ -24,10 +27,12 @@ No test case of this check goes into the companion file of a module.
 from __future__ import annotations
 
 import json
+import random
 import re
 import subprocess
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from importlib import resources
 from pathlib import Path
@@ -47,6 +52,7 @@ from axiom_encode.harness.encodebench_content_read import (
     MAX_PARALLEL,
     READER_COMMAND,
     READER_SETTINGS,
+    RIGHT,
     check_launch,
     read_state,
     run_reader,
@@ -55,6 +61,7 @@ from axiom_encode.rulespec_citation_paths import citation_rulespec_path
 
 KEY_SCHEMA = "axiom-encode/encodebench-engine-check/v1"
 PLANTED = "planted"
+RIGHT_MODULES = "right modules"
 AUTHOR, MAPPER = "author", "mapper"
 CONFIRMS, REFUTES = "engine confirms", "engine refutes"
 NOT_TESTABLE = "not testable"
@@ -83,6 +90,11 @@ _CLAIM_KEYS = {
     "output",
     "persons",
 }
+#: Fields that a person can add to a claim: the place of the module when it does
+#: not follow from the citation, and modules that it imports and that have not
+#: landed (target to file). ``parent`` is the module before a planted edit.
+_MORE_CLAIM_KEYS = {"parent", "target", "beside"}
+_CLAIM_PART = "--- PERSONS OR VALUES IN QUESTION\n"
 _MODULE_PART = re.compile(
     r"^--- MODULE\n(.*?)^(--- UNITS NEAR IT \(not part of the unit\)\n)",
     re.DOTALL | re.MULTILINE,
@@ -115,6 +127,69 @@ def protocol_sha256(party: str) -> str:
 # -- claims ----------------------------------------------------------------------
 
 
+def _claim(
+    folder: Path, name: str, case: Any, reader: str, output: str, persons: str
+) -> dict[str, Any]:
+    entry = case.entry
+    module = folder / entry["module"]  # an absolute path stays as it is
+    return {
+        "id": f"{name}-{case.case_id}-{reader}",
+        "group": entry.get("group") or f"{name} {entry['stream']}",
+        "fault": f"{name}-{case.case_id}",
+        "reader": reader,
+        "citation": entry["citation"],
+        "module": str(module.resolve()),
+        "module_sha256": entry["module_sha256"],
+        "policy_commit": entry.get("policy_commit"),
+        "case_file": str(folder / "cases" / f"{case.case_id}.txt"),
+        "output": output,
+        "persons": persons,
+    }
+
+
+def claims_on_right_modules(
+    folder: Path, name: str, count: int, seed: int
+) -> list[dict[str, Any]]:
+    """One claim per drawn module that two readers called right, not closely.
+
+    The persons are the inputs of one stored test of the module, as a reader would
+    write them. A ``confirms`` here is a false alarm, or a fault that both missed.
+    """
+    folder = Path(folder).resolve()
+    draw = random.Random(seed)
+    right = [
+        case
+        for _, case in sorted(read_state(folder).cases.items())
+        if case.entry["stream"] == "production"
+        and case.result == RIGHT
+        and set(case.votes) == {"A", "B"}
+        and not case.close
+    ]
+    draw.shuffle(right)
+    claims: list[dict[str, Any]] = []
+    for case in right:
+        module = Path(case.entry["module"])
+        tests = [t for t in _stored_tests(module) if _flat(t["input"])]
+        if not tests or len(claims) == count:
+            continue
+        test = draw.choice(tests)
+        output = draw.choice(sorted(test["output"])).rpartition("#")[2]
+        persons = ", ".join(
+            f"{key.rpartition('.')[2]}={json.dumps(value, default=str)}"
+            for key, value in test["input"].items()
+        )
+        persons += f"; period {json.dumps(test['period'], default=str)}"
+        claim = _claim(folder, name, case, "T", output, persons)
+        claims.append({**claim, "group": RIGHT_MODULES})
+    if len(claims) != count:
+        raise ContentReadError(f"only {len(claims)} right modules with a test")
+    return claims
+
+
+def _flat(values: Mapping[str, Any]) -> bool:
+    return all(isinstance(v, (bool, int, float, str)) for v in values.values())
+
+
 def claims_from_read(
     folder: Path, name: str, parents: Path | None = None
 ) -> list[dict[str, Any]]:
@@ -129,45 +204,53 @@ def claims_from_read(
         planted = entry.get("type") == "miss_estimate"
         if not (planted or (entry["stream"] != "control" and case.result == FAULT)):
             continue
-        module = Path(entry["module"])
-        if not module.is_absolute():
-            module = folder / module
         for reader in case.fault_by:
             vote = case.votes[reader]
-            claim = {
-                "id": f"{name}-{case.case_id}-{reader}",
-                "group": PLANTED
-                if planted
-                else entry.get("group") or f"{name} {entry['stream']}",
-                "fault": f"{name}-{case.case_id}",
-                "reader": reader,
-                "citation": entry["citation"],
-                "module": str(module.resolve()),
-                "module_sha256": entry["module_sha256"],
-                "policy_commit": entry.get("policy_commit"),
-                "case_file": str(folder / "cases" / f"{case.case_id}.txt"),
-                "output": vote["output"],
-                "persons": vote["inputs"],
-            }
-            if planted and parents:
-                claim["parent"] = str((Path(parents) / f"{entry['id']}.yaml").resolve())
+            claim = _claim(folder, name, case, reader, vote["output"], vote["inputs"])
+            told = _numbers(vote["by_text"]) | _numbers(vote["by_module"])
+            shared = sorted(told & _numbers(vote["inputs"]))
+            if shared:
+                # A given fact, or a result that the reader put among the inputs.
+                print(f"look at {claim['id']}: {shared} also stand in a result")
+            if planted:
+                claim["group"] = PLANTED
+                if parents:
+                    parent = Path(parents).resolve() / f"{entry['id']}.yaml"
+                    claim["parent"] = str(parent)
             claims.append(claim)
     return claims
+
+
+def _numbers(text: str) -> set[str]:
+    """The amounts in a text, without the small ones that stand everywhere."""
+    found = re.findall(r"\d[\d,]*(?:\.\d+)?", text or "")
+    return {n for n in (x.replace(",", "") for x in found) if len(n) > 2}
 
 
 def load_claims(path: Path) -> list[dict[str, Any]]:
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     claims = [json.loads(line) for line in lines if line.strip()]
     for claim in claims:
-        if set(claim) - {"parent", "target", "beside"} != _CLAIM_KEYS:
+        if set(claim) - _MORE_CLAIM_KEYS != _CLAIM_KEYS:
             raise ContentReadError(f"a claim has the keys {sorted(_CLAIM_KEYS)}")
         if sha256(Path(claim["module"]).read_bytes()) != claim["module_sha256"]:
             raise ContentReadError(f"{claim['id']}: the module has another digest")
         if claim["group"] == PLANTED and not claim.get("parent"):
             raise ContentReadError(f"{claim['id']}: a planted fault names its parent")
+        module = Path(claim["module"]).read_text(encoding="utf-8").rstrip()
+        shown = split_case(Path(claim["case_file"]).read_text(encoding="utf-8"))[1]
+        if not f"{shown.rstrip()}\n".startswith(f"{module}\n"):
+            raise ContentReadError(f"{claim['id']}: the case shows another module")
     if not claims or len({c["id"] for c in claims}) != len(claims):
         raise ContentReadError("no claims, or an id is there twice")
     return claims
+
+
+def _files(claim: Mapping[str, Any]) -> dict[str, str]:
+    """The digest of every file of a claim."""
+    names = [claim["module"], claim["case_file"], *claim.get("beside", {}).values()]
+    names += [claim["parent"]] if claim.get("parent") else []
+    return {name: sha256(Path(name).read_bytes()) for name in names}
 
 
 def target_of(claim: Mapping[str, Any]) -> str:
@@ -198,23 +281,26 @@ def author_case(claim: Mapping[str, Any]) -> str:
     if "format: rulespec" in text:
         raise ContentReadError(f"{claim['id']}: the text of the case shows a module")
     return (
-        f"{text.rstrip()}\n--- PERSONS OR VALUES IN QUESTION\n{claim['persons']}\n"
+        f"{text.rstrip()}\n{_CLAIM_PART}{claim['persons']}\n"
         f"--- QUESTION\nWhat does the text give for "
         f"`{claim['output']}` ({(rule or {}).get('entity', 'no entity')})? "
         f"Answer with {form}.\n"
     )
 
 
-def _example(claim: Mapping[str, Any]) -> str:
-    """One stored test of the module, without its expected values: only the form."""
-    module = Path(claim.get("parent") or claim["module"])
+def _stored_tests(module: Path) -> list[Mapping[str, Any]]:
+    """The stored tests with one case; one over a table has another form."""
     path = module.with_name(f"{module.stem}.test.yaml")
     if not path.is_file():
-        return "(no example)"
+        return []
     tests = yaml.safe_load(path.read_text(encoding="utf-8"))
     tests = tests.get("cases") if isinstance(tests, Mapping) else tests
-    # A test over a table has another form than the one case of this check.
-    tests = [t for t in tests if t.get("input") and not t.get("tables")]
+    return [t for t in tests if t.get("input") and not t.get("tables")]
+
+
+def _example(claim: Mapping[str, Any]) -> str:
+    """One stored test of the module, without its expected values: only the form."""
+    tests = _stored_tests(Path(claim.get("parent") or claim["module"]))
     if not tests:
         return "(no example)"
     key = f"#{claim['output']}"
@@ -239,7 +325,7 @@ def mapper_case(claim: Mapping[str, Any], answer: Mapping[str, Any]) -> str:
 
 
 def _packets(claims: Sequence[Mapping[str, Any]], sizes: Sequence[int], room: int):
-    """Claims in packets, never two of one fault or one unit together."""
+    """Claims in packets, never two of one unit together."""
     packets: list[list[int]] = []
     for number, claim in enumerate(claims):
         for packet in packets:
@@ -277,14 +363,17 @@ def build(
     *,
     expected_planted: int,
     limit_planted: int,
+    expected_alarms: int = 0,
 ) -> dict[str, Any]:
-    """The packets of the authors, and the key with the limits for planted faults."""
+    """The packets of the authors, and the key with what is stated before the run."""
     folder = check_folder(folder)
     if folder.exists() and any(folder.iterdir()):
         raise ContentReadError(f"{folder} is not empty")
     planted = sum(c["group"] == PLANTED for c in claims)
     if not 0 < limit_planted <= expected_planted <= planted:
         raise ContentReadError(f"limit <= expected <= {planted} planted claims")
+    # By digest, so that the claims with a known answer stand in every packet.
+    claims = sorted(claims, key=lambda c: sha256(c["id"]))
     cases = [author_case(c) for c in claims]
     room = PACKET_CHARACTERS - len(brief(AUTHOR))
     packets = _packets(claims, [len(c) for c in cases], room)
@@ -298,6 +387,11 @@ def build(
             "expected": expected_planted,
             "limit": limit_planted,
         },
+        "right_modules": {
+            "claims": sum(c["group"] == RIGHT_MODULES for c in claims),
+            "expected_alarms": expected_alarms,
+        },
+        "files": {k: v for c in claims for k, v in _files(c).items()},
         AUTHOR: _write_prompts(
             folder,
             AUTHOR,
@@ -326,13 +420,28 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def quote_in(quote: str, prompt: str) -> bool:
-    """Each part of the quote stands in the packet, letter by letter."""
+def quote_in(quote: str, source: str) -> bool:
+    """Each part of the quote stands in the text of the case, three words at least."""
     parts = [p for p in re.split(r"\s*(?:\.\.\.|\u2026)\s*", quote) if p.strip()]
-    return bool(parts) and all(_plain(p) in _plain(prompt) for p in parts)
+    text = _plain(source)
+    return (
+        len(" ".join(parts).split()) >= 3
+        and bool(parts)
+        and all(_plain(p) in text for p in parts)
+    )
 
 
-def _check_author(answer: dict[str, Any], prompt: str) -> None:
+def _period_holds(period: Any, month: str) -> bool:
+    if isinstance(period, str):
+        return period == month
+    try:
+        first, last = (date.fromisoformat(period[k]) for k in ("start", "end"))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return first <= last and f"{first:%Y-%m}" <= month <= f"{last:%Y-%m}"
+
+
+def _check_author(answer: dict[str, Any], source: str) -> None:
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", str(answer["month"])):
         raise ContentReadError(f"month is {answer['month']!r}")
     facts = answer["facts"]
@@ -342,28 +451,35 @@ def _check_author(answer: dict[str, Any], prompt: str) -> None:
         value = answer["expected"]
         if not isinstance(value, (bool, int, float, str)) or not facts:
             raise ContentReadError("a decided case has facts and one expected value")
-        if not quote_in(str(answer["quote"] or ""), prompt):
-            raise ContentReadError(
-                f"the quote is not in the packet: {answer['quote']!r}"
-            )
+        if not quote_in(str(answer["quote"] or ""), source):
+            raise ContentReadError(f"the quote is not in the text: {answer['quote']!r}")
     elif answer["decided"] is not False or answer["expected"] is not None:
         raise ContentReadError("decided is true, or false without an expected value")
 
 
-def _check_mapper(answer: dict[str, Any], _prompt: str) -> None:
+def _check_mapper(answer: dict[str, Any], month: str) -> None:
     if (answer["input"] is None) != (answer["period"] is None):
         raise ContentReadError("period and input go together")
     if answer["input"] is None and not answer["note"]:
         raise ContentReadError("a case without inputs says why")
     if not isinstance(answer["input"] or {}, dict):
         raise ContentReadError("input is an object")
+    if answer["input"] is not None and not _period_holds(answer["period"], month):
+        raise ContentReadError(f"{answer['period']!r} does not hold {month}")
+    for name in ("facts_without_input", "assumed"):
+        if not isinstance(answer[name], list):
+            raise ContentReadError(f"{name} is a list")
     for entry in answer["assumed"]:
-        if set(entry) != {"key", "why"}:
+        if not isinstance(entry, dict) or set(entry) != {"key", "why"}:
             raise ContentReadError("an assumed entry has a key and a reason")
 
 
-def parse_answers(party: str, text: str, cases: int, prompt: str) -> list[dict]:
-    """One JSON line per case, in order; a line that does not fit stops the packet."""
+def parse_answers(party: str, text: str, against: Sequence[str]) -> list[dict]:
+    """One JSON line per case, in order; a line that does not fit stops the packet.
+
+    ``against`` has one text per case: for an author the text of the unit and the
+    units near it, for a mapper the month of the author.
+    """
     check: Callable[[dict, str], None]
     check = _check_author if party == AUTHOR else _check_mapper
     answers = []
@@ -379,10 +495,12 @@ def parse_answers(party: str, text: str, cases: int, prompt: str) -> list[dict]:
             raise ContentReadError(f"the keys are {sorted(_ANSWER_KEYS[party])}")
         if answer["case"] != len(answers) + 1:
             raise ContentReadError(f"line {len(answers) + 1} is another case")
-        check(answer, prompt)
+        if len(answers) == len(against):
+            raise ContentReadError(f"more than {len(against)} answers")
+        check(answer, against[len(answers)])
         answers.append(answer)
-    if len(answers) != cases:
-        raise ContentReadError(f"{len(answers)} answers for {cases} cases")
+    if len(answers) != len(against):
+        raise ContentReadError(f"{len(answers)} answers for {len(against)} cases")
     return answers
 
 
@@ -399,8 +517,16 @@ def run_party(
     folder = Path(folder)
     key = load_key(folder)
     check_launch(model, parallel)
-    if party == MAPPER and MAPPER not in key:
+    _same_files(key)
+    if party == AUTHOR:
+        against = {
+            i: author_case(c).rpartition(_CLAIM_PART)[0]
+            for i, c in key["claims"].items()
+        }
+    else:
         answers = read_answers(folder, key, AUTHOR)
+        against = {i: a["month"] for i, a in answers.items()}
+    if party == MAPPER and MAPPER not in key:
         ready = [i for i in key["claims"] if answers[i]["decided"]]
         cases = {i: mapper_case(key["claims"][i], answers[i]) for i in ready}
         packets = [[i for i in p["claims"] if i in cases] for p in key[AUTHOR]]
@@ -414,7 +540,9 @@ def run_party(
             raise ContentReadError(f"{packet['folder']}: the prompt was changed")
         return run_reader(
             target,
-            lambda text: parse_answers(party, text, len(packet["claims"]), prompt),
+            lambda text: parse_answers(
+                party, text, [against[i] for i in packet["claims"]]
+            ),
             model=model,
             command=command or launch(party),
             timeout=timeout,
@@ -430,10 +558,18 @@ def run_party(
     return dict(counts)
 
 
+def _same_files(key: Mapping[str, Any]) -> None:
+    for name, digest in key["files"].items():
+        if sha256(Path(name).read_bytes()) != digest:
+            raise ContentReadError(f"{name} changed since the packets were built")
+
+
 def read_answers(folder: Path, key: Mapping[str, Any], party: str) -> dict[str, dict]:
     answers = {}
     for packet in key.get(party) or ():
         target = Path(folder) / packet["folder"]
+        if sha256((target / "prompt.txt").read_bytes()) != packet["prompt_sha256"]:
+            raise ContentReadError(f"{packet['folder']}: the prompt was changed")
         if not (target / "reader.json").is_file():
             raise ContentReadError(f"{packet['folder']} has no answer yet")
         about = json.loads((target / "reader.json").read_text(encoding="utf-8"))
@@ -561,22 +697,41 @@ def plain_value(actual: Any) -> Any:
 def same_value(expected: Any, actual: Any) -> bool | None:
     """Do the two values agree? ``None``: they are not of one kind.
 
-    A number may differ by half a unit of the last place that the author wrote.
+    Numbers agree when they are equal at the coarser of their two precisions, but
+    never coarser than a cent, and four places for a value below one (a rate).
     """
     if isinstance(expected, bool) or isinstance(actual, bool):
         both = isinstance(expected, bool) and isinstance(actual, bool)
         return expected == actual if both else None
-    try:
-        wanted = Decimal(str(expected))
-    except InvalidOperation:
+    wanted, given = _number(expected), _number(actual)
+    if wanted is None:
         return _plain(str(expected)) == _plain(str(actual))
+    if given is None:
+        return None
+    least = 4 if 0 < abs(wanted) < 1 else 2
+    places = max(min(_places(wanted), _places(given)), least)
+    return abs(given - wanted) <= Decimal(5).scaleb(-places - 1)
+
+
+def _number(value: Any) -> Decimal | None:
     try:
-        given = Decimal(str(actual))
+        number = Decimal(str(value))
     except InvalidOperation:
         return None
-    exponent = wanted.as_tuple().exponent
-    places = max(-exponent if isinstance(exponent, int) else 0, 2)
-    return abs(given - wanted) <= Decimal(5).scaleb(-places - 1)
+    return number if number.is_finite() else None
+
+
+def _places(value: Decimal) -> int:
+    exponent = value.as_tuple().exponent
+    return max(-exponent, 0) if isinstance(exponent, int) else 0
+
+
+def _knows_text(module: str, value: str) -> bool:
+    """A text value counts only when the module has it, or when it is a date."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return True
+    known = re.findall(r"\"([^\"\n]*)\"|'([^'\n]*)'", module)
+    return _plain(value) in {_plain(a or b) for a, b in known}
 
 
 def judge(
@@ -598,26 +753,26 @@ def judge(
     same = same_value(author["expected"], actual)
     if same is None:
         return {**line, "why": "the two values are not of one kind"}
-    if isinstance(actual, str) and not same and not _is_number(author["expected"]):
+    if not same and isinstance(author["expected"], str):
         module = Path(claim.get("parent") or claim["module"]).read_text("utf-8")
-        if f'"{author["expected"]}"' not in module:
+        if not _knows_text(module, author["expected"]):
             return {**line, "why": "the module has no text value of this name"}
     line["outcome"] = REFUTES if same else CONFIRMS
     line["facts_without_input"] = mapped["facts_without_input"]
-    # Does the outcome rest on a value that no fact gives?
-    turned = []
+    # Does the outcome rest on a value that no fact gives? Only a yes or no input
+    # of the case itself has one other value to try.
+    turned, not_tried = [], []
     for entry in mapped["assumed"]:
         value = mapped["input"].get(entry["key"])
-        if isinstance(value, bool):
-            other, problem = run({**mapped["input"], entry["key"]: not value})
-            if not problem and same_value(author["expected"], other) is not same:
-                turned.append(entry["key"])
+        if not isinstance(value, bool):
+            not_tried.append(entry["key"])
+            continue
+        other, problem = run({**mapped["input"], entry["key"]: not value})
+        if not problem and same_value(author["expected"], other) is not same:
+            turned.append(entry["key"])
     line["rests_on_assumed"] = turned
+    line["assumed_not_tried"] = not_tried
     return line
-
-
-def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def run_engine(
@@ -632,6 +787,7 @@ def run_engine(
     """Every claim on the engine, the planted ones also on the module before the edit."""
     folder = Path(folder)
     key = load_key(folder)
+    _same_files(key)
     authors = read_answers(folder, key, AUTHOR)
     mappers = read_answers(folder, key, MAPPER)
     tree = PolicyTree(folder, policy_repo, commit)
@@ -681,8 +837,13 @@ def fault_outcome(outcomes: Iterable[str]) -> str:
     return ran.pop() if ran else NOT_TESTABLE
 
 
+def _marks(line: Mapping[str, Any]) -> list[str]:
+    names = ("facts_without_input", "rests_on_assumed", "assumed_not_tried")
+    return [name for name in names if line.get(name)]
+
+
 def summary(folder: Path) -> dict[str, Any]:
-    """The planted faults against their limits, then each group of faults."""
+    """The groups with a known answer against their numbers, then the others."""
     folder = Path(folder)
     key = load_key(folder)
     text = (folder / "engine-results.jsonl").read_text(encoding="utf-8")
@@ -691,11 +852,23 @@ def summary(folder: Path) -> dict[str, Any]:
     found = sum(line["outcome"] == CONFIRMS for line in planted)
     quiet = sum(line["before_the_edit"] == REFUTES for line in planted)
     limit = key["planted"]["limit"]
-    faults: dict[str, dict[str, list[str]]] = {}
-    for line in lines:
-        faults.setdefault(line["group"], {}).setdefault(line["fault"], []).append(
-            line["outcome"]
-        )
+    groups: dict[str, Any] = {}
+    for group in sorted({line["group"] for line in lines}):
+        mine = [line for line in lines if line["group"] == group]
+        faults: dict[str, list[str]] = {}
+        for line in mine:
+            faults.setdefault(line["fault"], []).append(line["outcome"])
+        groups[group] = {
+            "faults": Counter(fault_outcome(o) for o in faults.values()),
+            "cases": Counter(line["outcome"] for line in mine),
+            "confirmed_without_a_mark": sum(
+                line["outcome"] == CONFIRMS and not _marks(line) for line in mine
+            ),
+            "marks": Counter(m for line in mine for m in _marks(line)),
+            "not_testable": {
+                line["claim"]: line["why"] for line in mine if "why" in line
+            },
+        }
     return {
         "planted": {
             **key["planted"],
@@ -703,12 +876,18 @@ def summary(folder: Path) -> dict[str, Any]:
             "refuted_before_the_edit": quiet,
         },
         "usable": found >= limit and quiet >= limit,
-        "faults": {
-            group: dict(Counter(fault_outcome(o) for o in cases.values()))
-            for group, cases in sorted(faults.items())
+        "right_modules": {
+            **key["right_modules"],
+            "alarms": sum(
+                line["group"] == RIGHT_MODULES and line["outcome"] == CONFIRMS
+                for line in lines
+            ),
         },
-        "claims": {
-            group: dict(Counter(x["outcome"] for x in lines if x["group"] == group))
-            for group in sorted(faults)
-        },
+        "groups": groups,
+        "engines_differ": [
+            line["claim"]
+            for line in lines
+            if line.get("artifact_engine", {}).get("outcome", line["outcome"])
+            != line["outcome"]
+        ],
     }
