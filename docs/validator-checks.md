@@ -629,7 +629,8 @@ versions), in this order (`start_basis`):
   own section number are exempt), and the `expression_date` equals
   `source_as_of`. For a statute or regulation, the headings and own text of the
   stored rows above the unit print no start word ("beginning", "begins",
-  "commencing", "starting", "effective", "operative", "takes effect", "into
+  "commencing", "commences", "starting", "starts", "effective", "operative",
+  "takes effect", "into
   force", "from", "after", "as of") with a full date, or a month with its year,
   after `source_as_of`: "Beginning October 1, 2026, the following apply:" starts the
   paragraphs under it too. Text that cannot be separated from its paragraphs, as
