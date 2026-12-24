@@ -33717,6 +33717,8 @@ def _companion_test_issues(
                 if not witness.relaxed_pair
             }
             if shape_pair_witnesses:
+                from .pair_input_names import unconnected_names_note
+
                 recognized_pairs = {
                     witness.case_pair_identity for witness in shape_pair_witnesses
                 }
@@ -33728,6 +33730,9 @@ def _companion_test_issues(
                     "source-selector relevance, active orientation, required effect, "
                     "and distinct-condition witness allocation before adding cases. "
                     "Recognized test pairs alone do not establish source coverage."
+                    + unconnected_names_note(
+                        shape_pair_witnesses, missing_exception_branches
+                    )
                 )
             missing_conditions = "; ".join(
                 f"{_branch_citation(corpus_citation_path, branch)} "
@@ -50754,10 +50759,36 @@ def _exception_witnesses_for_branch(
     )
     # Recognized but unresolved residence statements cannot escape through a
     # generic/composite semantic shortcut below.
+    from .pair_input_names import named_witnesses
+
     return (
         equality_witnesses
         | residence_witnesses
         | clause_comparison_witnesses
+        | named_witnesses(
+            {
+                witness
+                for witness in toggled_exception_selectors
+                - residence_candidates
+                - equality_candidates
+                if witness.rule_name in affecting_rules
+                and (
+                    numeric_interval is None
+                    or not _selector_targets_numeric_condition(
+                        condition_text,
+                        witness.selector_name,
+                        numeric_interval=numeric_interval,
+                    )
+                )
+            },
+            branch,
+            condition_text=condition_text,
+            requirement=requirement,
+            source_text=source_text,
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+        )
         | {
             witness
             for witness in toggled_exception_selectors
@@ -53179,8 +53210,11 @@ def _source_exception_selector_active_value(text: str, name: str) -> bool:
     failed_action = _source_selector_has_failed_action(collapsed, normalized_name)
     if failed_action:
         source_polarity = -1
-    elif explicitly_negated_action and not (
-        _selector_identifier_negation_count(normalized_name) % 2
+    elif explicitly_negated_action and (
+        not _selector_identifier_negation_count(normalized_name) % 2
+        # "is not participating in, financing or ...": the comma hides the "not"
+        # from the later verbs, which `neither_..._nor_...` names as negated.
+        or "neither" in normalized_name.split("_")
     ):
         source_polarity = -1
     elif source_polarity is None and explicitly_negated_action:
@@ -53757,7 +53791,7 @@ def _source_selector_concept_polarity(
         )
         explicit_prefix = re.search(
             r"\b(?:kein(?:e|en|em|er|es)?|fehlend\w*|ohne|mangels|"
-            r"no|without|lack(?:ing)?(?:\s+of)?|absence\s+of|nicht|not)\b"
+            r"no|without|lack(?:ing)?(?:\s+of)?|absence\s+of|nicht|not|neither|nor)\b"
             r"(?P<scope>[^.;,:]{0,80})$",
             before,
             flags=re.IGNORECASE,
@@ -53804,6 +53838,7 @@ def _selector_identifier_negation_count(normalized_name: str) -> int:
     explicit_negation_count = sum(
         token
         in {
+            "neither",
             "no",
             "non",
             "not",
