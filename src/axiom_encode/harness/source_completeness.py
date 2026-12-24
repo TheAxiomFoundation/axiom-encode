@@ -48682,7 +48682,15 @@ def _unwitnessed_exception_branches(
             list_feedback if list_feedback is not None else {},
         )
         missing = tuple(branch for branch in missing if branch not in proven)
-    return missing
+    from .exception_fact_orientation import reversed_exceptions
+
+    # Only added here, after every match and excuse above has been settled.
+    reversed_branches = reversed_exceptions(
+        candidate_witnesses, missing, principal_rules=principal_rules
+    )
+    if list_feedback is not None:
+        list_feedback.update(reversed_branches)
+    return (*missing, *reversed_branches)
 
 
 def _bare_definition_condition_outputs(

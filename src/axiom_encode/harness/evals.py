@@ -270,6 +270,7 @@ from .start_date_evidence import (
     metadata_date_fields,
     metadata_start_dates,
     publisher_heading_in_records,
+    refused_revision_dates_text,
     start_date_evidence_from_metadata,
 )
 from .validator_pipeline import (
@@ -15710,6 +15711,13 @@ Preferred principal output:
                     else None
                 ),
                 snapshot_barriers=snapshot_barriers,
+                refused_dates_note=(
+                    refused_revision_dates_text(
+                        start_date_evidence.refused_revision_dates
+                    )
+                    if start_date_evidence.refused_revision_dates
+                    else None
+                ),
                 preferred_start=(
                     start_date_evidence.preferred_metadata_start
                     or (
@@ -20867,6 +20875,7 @@ def _run_codex_prompt_eval(
     usage_payload: dict | None = None
     unexpected_accesses: list[str] = []
     error = None
+    stream_error = None
     runtime_initialization_error = None
 
     for line in (stdout_text + stderr_text).splitlines():
@@ -20905,8 +20914,12 @@ def _run_codex_prompt_eval(
                     unexpected_accesses.append(command)
         elif payload.get("type") == "turn.completed":
             usage_payload = payload.get("usage") or {}
+            # Codex reports a dropped connection as an error even when it
+            # reconnects. The turn completed, so that error did not end it.
+            stream_error = None
         elif payload.get("type") == "error":
-            error = payload.get("message") or "Codex eval error"
+            stream_error = payload.get("message") or "Codex eval error"
+    error = error or stream_error
 
     tokens = None
     if usage_payload is not None:

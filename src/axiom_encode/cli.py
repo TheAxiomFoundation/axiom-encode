@@ -572,6 +572,7 @@ from .owner_checks import (
 )
 from .owner_checks import (
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+    UNVERIFIED_OWNER_CHECK,
 )
 from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
@@ -31794,17 +31795,36 @@ def _guard_generated_change_issues(
                 roots=roots,
             )
         )
-    if manifest_issues or not protected:
+    if not protected or (manifest_issues and not all_files):
         return manifest_issues
 
+    # A full-tree result is compared between a base and a head, so a standing
+    # manifest issue must not hide the module issues. A changed-file result is
+    # not compared; its manifest issues alone refuse the change.
     issues: list[str] = []
+    unverified_owners = (
+        _unverified_manifest_claims(repo_path, surviving_manifest_paths)
+        if manifest_issues
+        else {}
+    )
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if all_files:
-                issues.append(
-                    f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
-                )
+            missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
+            if path in unverified_owners and missing not in manifest_issues:
+                # One text for every reason, so that a standing issue reads
+                # the same at the base and at the head. It starts with the
+                # manifest, as each issue that a re-pin allowance can name.
+                for owner in unverified_owners[path]:
+                    issues.append(
+                        ValidationIssue(
+                            f"{owner} could not be verified, so {path} has no "
+                            "verified manifest",
+                            check=UNVERIFIED_OWNER_CHECK,
+                        )
+                    )
+            elif all_files:
+                issues.append(missing)
             else:
                 issues.append(
                     f"{path} changed but is not listed in a changed encoder apply manifest"
@@ -31848,12 +31868,94 @@ def _guard_generated_change_issues(
         )
     )
 
-    if issues:
+    # The checks above can state one issue twice, or name a module already.
+    manifest_issues = list(dict.fromkeys(manifest_issues))
+    issues = [issue for issue in issues if issue not in manifest_issues]
+    if issues and not manifest_issues:
+        # Beside a manifest issue this would name a manifest that moved away,
+        # for the sake of a module issue that stood before.
         issues.extend(
             f"{Path(path).as_posix()} does not exist in the working tree"
             for path in missing_manifest_paths
         )
-    return issues
+    return [*manifest_issues, *issues]
+
+
+def _unverified_manifest_claims(
+    repo_path: Path, manifest_paths: Sequence[str]
+) -> dict[str, list[str]]:
+    """The manifests that name each file, read without a full verification.
+
+    The guard uses this only to word the issues of a module that no verified
+    manifest covers, never to accept one. If a signed owner manifest names the
+    file, the others are left out: it was the owner that went stale. A manifest
+    that names no possible RuleSpec file stands for the module at its own position,
+    but only if no other manifest names that module.
+    """
+
+    try:
+        verifier = _applied_encoding_manifest_verifier()
+    except SigningBrokerError:
+        verifier = None
+    signed: dict[str, list[str]] = defaultdict(list)
+    unsigned: dict[str, list[str]] = defaultdict(list)
+    positional: dict[str, list[str]] = defaultdict(list)
+    for manifest_path in sorted(manifest_paths):
+        relative = Path(manifest_path)
+        label = relative.as_posix()
+        raw, payload = b"", None
+        try:
+            raw = read_bounded_regular_file(
+                Path(repo_path),
+                Path(repo_path) / relative,
+                label="unverified encoder apply manifest",
+                max_bytes=1024 * 1024,
+            )
+            payload = json.loads(raw)
+        except (OSError, RuntimeError, ValueError, RecursionError):
+            pass
+        applied_files = (
+            payload.get("applied_files") if isinstance(payload, dict) else None
+        )
+        named = {
+            item["path"]
+            for item in (applied_files if isinstance(applied_files, list) else ())
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and _can_name_rulespec_file(item["path"])
+        }
+        if named:
+            is_signed = verifier is not None and _is_signed_owner_manifest(
+                payload,
+                _historical_apply_verifier(
+                    verifier, Path(repo_path), label, raw, payload
+                ),
+            )
+            for path in named:
+                (signed if is_signed else unsigned)[path].append(label)
+        elif relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
+            module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+            for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX):
+                positional[module.with_suffix(suffix).as_posix()].append(label)
+    return {**positional, **unsigned, **signed}
+
+
+def _can_name_rulespec_file(text: str) -> bool:
+    """A canonical relative path with the RuleSpec suffix that a file can have."""
+
+    path = Path(text)
+    try:
+        encoded = os.fsencode(text)
+    except UnicodeEncodeError:
+        return False
+    return (
+        path.suffix == RULESPEC_FILE_SUFFIX
+        and path.as_posix() == text
+        and not path.is_absolute()
+        and ".." not in path.parts
+        and b"\0" not in encoded
+        and all(len(part) <= 255 for part in encoded.split(b"/"))
+    )
 
 
 @dataclass(frozen=True)
@@ -33972,6 +34074,17 @@ def _guard_base_manifest_claim_index(
     return index, None
 
 
+def _is_signed_owner_manifest(
+    payload: dict[str, Any], verifier: SigningBroker | Ed25519PublicKey
+) -> bool:
+    """An owner counts as signed by its admitted schema and its signature."""
+
+    return (
+        _apply_manifest_schema_admitted(payload)
+        and _applied_encoding_manifest_signature_issue(payload, verifier) is None
+    )
+
+
 def _guard_single_signed_owner_issues(
     repo_path: Path, *, changed: list[str], roots: tuple[str, ...]
 ) -> list[str]:
@@ -34072,11 +34185,7 @@ def _guard_single_signed_owner_issues(
     def is_signed(path: str) -> bool:
         if path not in signed:
             payload = payloads[path]
-            signed[path] = (
-                _apply_manifest_schema_admitted(payload)
-                and _applied_encoding_manifest_signature_issue(payload, verifier)
-                is None
-            )
+            signed[path] = _is_signed_owner_manifest(payload, verifier)
         return signed[path]
 
     issues: list[str] = []
