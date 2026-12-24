@@ -133,8 +133,8 @@ JSON `fetch` as `verify_reviewed_pr`):
   `modified`. Its companion is `modified`, `added` (only when absent on
   `main`) or unchanged, and present at the head. The only other permitted path
   is the derived index `.axiom/index/provisions_to_rules.json` (`added` or
-  `modified`), exactly as the new-module lane permits it. Nothing is removed or
-  renamed. No other `.axiom` path changes (manifests, receipts, registries):
+  `modified`), exactly as the new-module lane permits it; a candidate with a
+  pin cascade may not change it. Nothing is removed or renamed. No other `.axiom` path changes (manifests, receipts, registries):
   the signing run writes those. A segment counts as `.axiom` when it folds to
   it (NFKC, case-fold, trailing dots and spaces stripped), so `.AXIOM` and
   `.axiom.` are refused too; only the exact canonical index path is exempt.
@@ -375,7 +375,8 @@ and `_manifest_primary_source_verifications` do not support today.
 module pins by a proof-import hash refuses. Switched on (with the three lane
 switches), the candidate PR may also change the modules that pin the primary,
 but only by the derived refresh of their `hash:` values; the record becomes v3
-and the transaction signs one pin-refresh manifest per pinner. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
+and the transaction signs one pin-refresh manifest per pinner. The signing
+workflow publishes them only as the receipt names them. A second switch, `PIN_REFRESH_MAY_SUPERSEDE_MANUAL_OWNER = False`, is the owner decision whether a pin refresh may supersede a pinner owner that is not a generator owner. See
 `docs/reviewed-replacement-cross-jurisdiction.md`, section 10.1.
 
 **Rollout order.** (1) Merge the encoder change with both switches off.

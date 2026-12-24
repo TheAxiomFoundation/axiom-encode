@@ -114,6 +114,10 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   switches 1, 3 and 5 as well, a replacement may also change the modules that
   pin the replaced module, but only by the derived `hash:` refresh.
 - Preconditions: switch 1.
+- Publication: the signing workflow stages and packages a cascade only through
+  `verify_publication`, which needs switches 1, 2, 3 and 5
+  (`docs/reviewed-pr-promotion.md`, "Pin cascade publication"). Known-bad
+  proof: `tests/test_reviewed_replacement_pin_cascade_publication.py`.
 - Known-bad proof: a cascade that edits an unrelated module, adds a module,
   changes a pinner beyond its `hash:` values, or misses a pinner; a pinned name
   whose rule name, entity, period or dtype changes; a pinned value that changes.
@@ -179,7 +183,8 @@ behind the same switches. `tests/test_reviewed_replacement_receipt.py`
   EncodeBench by rule kind before its merge); the hosted workflow slice that
   carries the admission record into the runtime attestation (slice 5) and one
   dry hosted run; rulespec-us pins a version with switch 1 on (and switch 2
-  when a cascade is to land).
+  when a cascade is to land, and switch 4 when a pinner of it has an owner that
+  is not generated, because its guard reads the same constants).
   - **Reviewer trust is still live and required** (checked again at turn-on):
     the writer enforces the `axiom/candidate-review` status of switch 1 (it
     rechecks the status list right before it signs and compares the digest

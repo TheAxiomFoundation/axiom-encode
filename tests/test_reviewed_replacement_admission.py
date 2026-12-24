@@ -974,6 +974,35 @@ def test_index_path_is_permitted_as_in_the_new_module_lane(on):
     assert admit(make_api(extra_head={INDEX_PATH: b"{}\n"}))["pr"] == 7
 
 
+def test_a_pin_cascade_may_not_change_the_index(on, monkeypatch):
+    """The cascade's receipt does not name the index, so its publication would
+    refuse it after signing; without a cascade the index stays permitted."""
+    from axiom_encode import reviewed_replacement_pin_cascade as pc
+    from axiom_encode import reviewed_replacement_receipt as receipt
+    from axiom_encode import reviewed_replacement_universe as universe
+
+    monkeypatch.setattr(pc, "PIN_CASCADE_ENABLED", True)
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    monkeypatch.setattr(universe, "UNIVERSE_VALIDATION_ENABLED", True)
+    assert admit(make_api(extra_head={INDEX_PATH: b"{}\n"}))["pr"] == 7
+    pinner = "us/statutes/7/2015/g.yaml"
+    refused(
+        make_api(
+            extra_both={pinner: b"rules: []\n"},
+            extra_head={pinner: b"rules: []\n# refreshed\n", INDEX_PATH: b"{}\n"},
+        ),
+        f"changes {INDEX_PATH} together with a pin cascade",
+    )
+    outside = "us/notes/7/pinner.yaml"
+    refused(
+        make_api(
+            extra_both={outside: b"rules: []\n"},
+            extra_head={outside: b"rules: []\n# refreshed\n"},
+        ),
+        f"changes {outside}, which is neither the replacement",
+    )
+
+
 # --- Scope refusals ---------------------------------------------------------------
 
 
