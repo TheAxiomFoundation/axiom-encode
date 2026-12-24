@@ -37883,8 +37883,6 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        if expanded == execution.leaf:
-            return False
         reached = _asserted_reached_rule_executions(
             rule,
             execution,
@@ -37893,12 +37891,44 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        binding_execution = replace(
-            execution,
-            leaf=expanded,
-            trace=tuple(step for _, replay in reached for step in replay.trace),
+        reached_trace = tuple(step for _, replay in reached for step in replay.trace)
+        # A condition may name a reached yes-or-no rule. Read the constants that
+        # rule compares as if the condition stated them itself.
+        reached_rules = {
+            name: expansion_rules[name]
+            for name in _reached_local_formula_dependency_names(
+                execution,
+                case,
+                principal_rules=principal_rules,
+                formula_environment=formula_environment,
+                dependency_environment=independent_environment,
+            )
+            & expansion_rules.keys()
+        }
+        expanded_trace = tuple(
+            replace(
+                step,
+                selectors=tuple(
+                    _expand_reached_formula_dependencies(
+                        selector,
+                        principal_rules=reached_rules,
+                        case=case,
+                        formula_environment=formula_environment,
+                        dependency_environment=independent_environment,
+                    )
+                    if reached_rules.keys() & set(_FORMULA_IDENTIFIER.findall(selector))
+                    else selector
+                    for selector in step.selectors
+                ),
+            )
+            for step in reached_trace
         )
-        if not matches(binding_execution):
+        traces = [reached_trace] if expanded != execution.leaf else []
+        if expanded_trace != reached_trace:
+            traces.append(expanded_trace)
+        if not any(
+            matches(replace(execution, leaf=expanded, trace=trace)) for trace in traces
+        ):
             return False
     if interval is None:
         return True
