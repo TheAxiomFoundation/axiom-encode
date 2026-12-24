@@ -283,9 +283,9 @@ finds only what its author thought of.
 **`known_bad`** is never in a rate: a set that was chosen for its failures looks
 worse at first and better later.
 
-- 15 units with a formula fault behind a reviewer yes: the 9 above with two
-  fault votes less the one that is a core unit and stays there, and 7 found
-  before that read. The one with two different faults waits for its third
+- 15 units with a formula fault behind a reviewer yes: the 8 above and the
+  open case with two different faults, less the one that is a core unit and
+  stays there, and 7 found before that read. The open case waits for its third
   reader. The 7 older ones were found under another brief, so two fresh
   readers read them again under protocol 1 before the freeze. One of them (a
   POMS unit on noncitizens) has three different votes today.
@@ -460,7 +460,7 @@ The minutes come from a simulation with 240 measured attempts. They are above
 attempts times 117 seconds, because the workers wait at the end of each run.
 
 - The core runs first. What does not fit is the end of the other part. Its
-  units stand as "not measured" and run first the next time.
+  units stand as "not measured" and run first in that part the next time.
 - The runner stops new attempts 300 seconds before the deadline by default.
   These windows set `--min-start 120`. A normal week then loses at most one
   unit, and the fifth week about two.
