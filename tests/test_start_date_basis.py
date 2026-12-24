@@ -852,14 +852,22 @@ def test_the_dates_of_a_component_row_bar_the_snapshot(
 
 
 def test_component_rows_of_the_unit_snapshot_state_nothing():
-    unit = SimpleNamespace(metadata={}, source_url=None)
+    unit = SimpleNamespace(
+        metadata={},
+        source_url=None,
+        heading=None,
+        row=SimpleNamespace(citation_path=PARENT),
+    )
 
     def child(source_as_of, expression_date):
         return SimpleNamespace(
             metadata={},
             source_url=None,
+            heading=None,
             row=SimpleNamespace(
-                source_as_of=source_as_of, expression_date=expression_date
+                citation_path=SLICE,
+                source_as_of=source_as_of,
+                expression_date=expression_date,
             ),
         )
 
@@ -884,7 +892,12 @@ def test_component_rows_of_the_unit_snapshot_state_nothing():
     unit_row = SimpleNamespace(
         metadata={},
         source_url=None,
-        row=SimpleNamespace(source_as_of="2026-06-01", expression_date="2024-10-01"),
+        heading=None,
+        row=SimpleNamespace(
+            citation_path=PARENT,
+            source_as_of="2026-06-01",
+            expression_date="2024-10-01",
+        ),
     )
     assert merged(unit_row, [], source_as_of=SNAPSHOT) == MetadataStartDates()
 
