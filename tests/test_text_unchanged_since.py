@@ -34,6 +34,7 @@ from tests.test_start_date_basis import (
 SECTION = "us/regulation/7/273/9"
 UNIT = SECTION + "/d"
 SINCE = "2017-01-01"
+OTHER = "The agency pays the allowance monthly."
 
 
 def proof(since: str = SINCE, **changes) -> dict:
@@ -61,8 +62,16 @@ def proof(since: str = SINCE, **changes) -> dict:
     return value
 
 
+def above(*children: str) -> dict:
+    """The section row: a silent lead-in before the text of its paragraphs."""
+
+    return _row(SECTION, body="\n".join(("The following rules apply:", *children)))
+
+
 def unit(tmp_path, metadata, *, body=SILENT, citation=UNIT, **row):
     rows = [{**_row(citation, body=body, metadata=metadata), **row}]
+    if citation != SECTION:
+        rows.append(above(body))
     return _candidate(tmp_path, rows, citation)[3]
 
 
@@ -317,6 +326,46 @@ def test_text_above_that_is_not_proven_decides(tmp_path):
     assert ev.unchanged_since_start(body) is None
 
 
+def _deep(tmp_path, *others):
+    """The unit (d)(3) with the rows ``others`` above it."""
+
+    path = UNIT + "/3"
+    rows = [*others, _row(path, metadata={FIELD: proof()})]
+    _release, _attestation, body, ev = _candidate(tmp_path, rows, path)
+    return ev.unchanged_since_start(body)
+
+
+def test_every_row_above_the_unit_must_be_stored_with_its_text(tmp_path):
+    section = above(f"(d) Deductions. {SILENT}")
+    paragraph = _row(UNIT, body=f"(d) Deductions. {SILENT}")
+    assert _deep(tmp_path / "both", section, paragraph) == date(2017, 1, 1)
+    assert _deep(tmp_path / "none") is None
+    assert _deep(tmp_path / "no-paragraph", section) is None
+    assert _deep(tmp_path / "no-section", paragraph) is None
+    empty = {**_row(SECTION, body=None), "body": None}
+    assert _deep(tmp_path / "empty-section", empty, paragraph) is None
+    empty = {**_row(UNIT, body=None), "body": None}
+    assert _deep(tmp_path / "empty-paragraph", section, empty) is None
+    # A heading further up than the nearest row, and a part row without text.
+    dated = {**section, "heading": "Deductions from October 1, 2026"}
+    assert _deep(tmp_path / "dated-section", dated, paragraph) is None
+    part = _row("us/regulation/7/273", body=None, heading="Households in 2026")
+    assert _deep(tmp_path / "dated-part", part, section, paragraph) is None
+
+
+def test_rows_that_cannot_be_read_prove_nothing(tmp_path, monkeypatch):
+    from axiom_encode import corpus_resolver
+
+    release = _candidate(tmp_path, [above(SILENT), _row(UNIT)], UNIT)[0]
+    assert sde._text_above_is_dateless(UNIT, release) is True
+
+    def fail(*_args, **_kwargs):
+        raise OSError("unread")
+
+    monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", fail)
+    assert sde._text_above_is_dateless(UNIT, release) is False
+
+
 def test_a_slice_of_a_stored_row_has_no_proved_date(tmp_path):
     # The text above a slice is not separated from it.
     value = proof(compared="section_without_its_notes")
@@ -328,12 +377,16 @@ def test_a_slice_of_a_stored_row_has_no_proved_date(tmp_path):
 
 def test_a_composed_text_has_no_proved_date(tmp_path):
     # A paragraph that was removed between the two rows shows in neither.
+    # The proof on the container itself does not cover that either.
     rows = [
-        {**_row(UNIT, body=None), "body": None},
-        _row(UNIT + "/1", body=PARENT_BODY, metadata={FIELD: proof()}),
-        _row(UNIT + "/2", metadata={FIELD: proof()}),
+        above(f"(1) {SILENT}", f"(2) {OTHER}"),
+        {**_row(UNIT, body=None, metadata={FIELD: proof()}), "body": None},
+        _row(UNIT + "/1", body=f"(1) {SILENT}", metadata={FIELD: proof()}),
+        _row(UNIT + "/2", body=f"(2) {OTHER}", metadata={FIELD: proof()}),
     ]
-    _release, _attestation, body, ev = _candidate(tmp_path, rows, UNIT)
+    release, attestation, body, ev = _candidate(tmp_path, rows, UNIT)
+    assert len(attestation["component_rows"]) == 2
+    assert sde._text_above_is_dateless(UNIT, release) is True
     assert ev.unchanged_since_start(body) is None
     assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
     assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == [
@@ -346,7 +399,7 @@ def test_the_prompt_does_not_offer_the_proved_date(tmp_path):
 
     from tests.test_evals import _write_test_corpus_release
 
-    rows = [_row(UNIT, metadata={FIELD: proof("2019-04-16")})]
+    rows = [above(SILENT), _row(UNIT, metadata={FIELD: proof("2019-04-16")})]
     release = _write_test_corpus_release(tmp_path, rows)
     resolved, workspace, prompt = _sliced_workspace(tmp_path, release, UNIT)
     evidence = workspace.start_date_evidence

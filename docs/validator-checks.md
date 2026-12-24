@@ -531,7 +531,9 @@ versions), in this order (`start_basis`):
   this basis. The value must be one object with exactly the known keys, a
   known comparison method and the exact eCFR addresses of the row's own
   section on that day, and its period must end on the row's `source_as_of`.
-  The text above the unit must be proven and must print no date, because a
+  Every row from the section down to the unit must be stored with its text, and
+  the text above the unit must be proven and must print no date (a bare year
+  counts, as it does in the unit text), because a
   dated lead-in ("Beginning October 1, 2026, the following apply:") dates the
   paragraphs under it. A slice of a stored row and a unit composed of several
   rows have no such date: the text above a slice is not separated from it, and

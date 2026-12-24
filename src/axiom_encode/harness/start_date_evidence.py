@@ -2532,7 +2532,9 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     text and the lead-in stood unchanged for longer. The ancestors' headings
     and own text are read (:mod:`axiom_encode.harness.surrounding_context`).
     Text that cannot be separated from its paragraphs, as for a unit that is a
-    slice of a stored row, is not proven.
+    slice of a stored row, is not proven. Every ancestor from the section down
+    must be a stored row with text: ``ancestor_texts`` reports only the text
+    that it reads, not a row that is missing.
     """
 
     from axiom_encode.corpus_resolver import (
@@ -2556,6 +2558,11 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
             )
             if (row.row.citation_path + "/").startswith(parents[-1] + "/")
         }
+        # `us/regulation/<title>/<part>/<section>` has five parts.
+        if not all(
+            path in rows and rows[path].body for path in parents if path.count("/") >= 4
+        ):
+            return False
         above = ancestor_texts(corpus_citation_path, rows)
     except Exception:  # noqa: BLE001 - an unread row is never a pass
         return False
