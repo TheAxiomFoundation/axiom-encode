@@ -45,6 +45,7 @@
     "complete-source-unit:deferral/no-rule-foreign-unit": "structure",
     "complete-source-unit:deferral/non-source-root": "structure",
     "complete-source-unit:deferral/reason-imprecise": "structure",
+    "complete-source-unit:deferral/status-with-rules": "structure",
     "complete-source-unit:effective-date/notes-unreadable": "values",
     "complete-source-unit:effective-date/start-is-as-at-date": "values",
     "complete-source-unit:effective-date/start-unsupported": "values",
