@@ -14508,9 +14508,51 @@ _DEFERRAL_GROUNDS = """(1) the branch depends on the determination of another pr
   an administrative branch by citing it in the `source:` of the rule it
   governs"""
 
+# Federal CFR units only (`us/regulation/<title>/<part>/<section>...`). Ground
+# (1) is narrowed to a provision that the branch's own sentence cites in
+# operative terms, which is what the complete-source validator credits
+# (`_reason_dependency_is_source_bound`). On runtime 0.2.2461, about 79 of 94
+# refused CFR deferrals cited a provision that the deferred branch does not
+# cite. Every other unit keeps `_DEFERRAL_GROUNDS` unchanged.
+_CFR_DEFERRAL_GROUNDS = _DEFERRAL_GROUNDS.replace(
+    """(1) the branch depends on the determination of another provision that
+  its own text cites, the cross-reference rules""",
+    """(1) the branch's own sentence cites another provision in operative
+  terms, so that the cited provision supplies a value or determination that
+  the sentence uses (for example `determined under § 273.10(e)` or `in
+  accordance with § 273.9(c)`), the cross-reference rules""",
+)
+
+_CFR_UNIT_DEFERRAL_NOTE = """- CFR unit: never defer a branch to a provision that the branch's own text
+  does not cite, also when that provision is related (for example a
+  definition, an income rule, or a work requirement elsewhere in the part). A
+  provision cited only in another branch, in the section heading, or in your
+  own knowledge of the regulation does not count. When such a branch states a
+  condition, classification, amount, or computation, encode it: declare each
+  fact it uses as a local `#input.*` named from the branch's own words, and
+  bind a principal output to the branch. A branch that states only a duty of
+  the State agency or FNS follows ground (3); do not make the duty an output.
+- CFR unit: a provision cited after `except as provided in` states an
+  exception to the branch's general rule, not a dependency of it. If copied
+  context supplies the cited provision's export, import it and use it as a
+  guard, as the cross-reference rules say. If the cited paragraph is part of
+  this unit, apply it in the general rule's formula. Otherwise encode the
+  general rule alone and do not defer it; the exception is encoded in the
+  cited provision's own module. For such a citation, this replaces in this
+  unit every deferral option of the exception rules (`defer only the final
+  affected surface`, `defer the affected executable output`, and a deferred
+  module status) and the sentence `Do not emit a formula that ignores the
+  carve-out`; still invent no local fact for the cited provision.
+- CFR unit: a provision cited after `notwithstanding` is one that this branch
+  overrides. Encode this branch without it; do not defer to it.
+"""
+
 
 def _format_branch_coverage_plan(
-    deferral_anchor: str, *, manual_or_form_unit: bool = False
+    deferral_anchor: str,
+    *,
+    manual_or_form_unit: bool = False,
+    cfr_unit: bool = False,
 ) -> str:
     """Render the complete-source encode-or-defer plan for a first attempt.
 
@@ -14531,6 +14573,8 @@ def _format_branch_coverage_plan(
   purpose, basis, or heading leaf is covered by citing it in the `source:` of
   the rule that consumes it. Return only when every listed branch is encoded.
 """
+    deferral_grounds = _CFR_DEFERRAL_GROUNDS if cfr_unit else _DEFERRAL_GROUNDS
+    cfr_unit_note = _CFR_UNIT_DEFERRAL_NOTE if cfr_unit else ""
     return f"""- Branch coverage plan: before writing YAML, list every structural branch
   marker in `./source.txt` (for example `(1)`, `(A)`, `(i)`) and decide ENCODE
   or DEFER for each one. ENCODE is the default. A condition, exception,
@@ -14546,18 +14590,21 @@ def _format_branch_coverage_plan(
   input, a missing date type, or a missing relation is not a deferral ground.
   Where the complete-source rules above ask a runtime-gap `reason` to name a
   missing input or runtime capability, that form serves only ground (3) below.
-- DEFER a branch only when {_DEFERRAL_GROUNDS}. A purpose, basis, or heading
+- DEFER a branch only when {deferral_grounds}. A purpose, basis, or heading
   leaf is covered by citing it in the `source:` of the rule that consumes it,
   not by a deferral. Write each deferred output as
   `{deferral_anchor}/<marker>/<marker>#<name>` with slash-separated markers;
   never use parentheses such as `a(1)(A)`, another jurisdiction prefix, or the
   bare module path for a branch. Return only when every listed branch is
   encoded or deferred on one of those grounds.
-"""
+{cfr_unit_note}"""
 
 
 def _format_completeness_repair_guidance(
-    deferral_anchor: str, *, manual_or_form_unit: bool = False
+    deferral_anchor: str,
+    *,
+    manual_or_form_unit: bool = False,
+    cfr_unit: bool = False,
 ) -> str:
     """Tell a repair to encode omitted branches instead of deferring them.
 
@@ -14595,9 +14642,11 @@ def _format_completeness_repair_guidance(
   or a check requires in `reason` applies only to a deferral that one of those
   grounds supports.
 """
+        deferral_grounds = _CFR_DEFERRAL_GROUNDS if cfr_unit else _DEFERRAL_GROUNDS
+        cfr_unit_note = _CFR_UNIT_DEFERRAL_NOTE if cfr_unit else ""
         deferral_rules = f"""- Keep or add a deferral only when:
-  {_DEFERRAL_GROUNDS}.
-- A deferred output path puts the branch after the module path as
+  {deferral_grounds}.
+{cfr_unit_note}- A deferred output path puts the branch after the module path as
   slash-separated markers: `{deferral_anchor}/<marker>/<marker>#<name>`.
   Never use parentheses such as `a(1)(A)`, another jurisdiction prefix, or the
   bare module path for a branch.
@@ -14628,6 +14677,7 @@ def _format_validation_retry_feedback(
     deferral_anchor: str = "<module path>",
     completeness_repair: bool = True,
     manual_or_form_unit: bool = False,
+    cfr_unit: bool = False,
 ) -> str:
     """Render bounded prior-attempt validator output as non-authority guidance.
 
@@ -14636,7 +14686,8 @@ def _format_validation_retry_feedback(
     the RuleSpec, so other runs keep the plain feedback text.
     ``manual_or_form_unit`` renders that block without deferral grounds, and
     its CHECK FIXES lines without a deferral alternative, as no deferral is
-    credited in a manual or form unit.
+    credited in a manual or form unit. ``cfr_unit`` (a federal CFR unit) uses
+    the CFR deferral grounds and note.
     """
 
     rendered_items: list[str] = []
@@ -14706,7 +14757,9 @@ def _format_validation_retry_feedback(
         for category in _COMPLETENESS_REPAIR_CATEGORIES
     ):
         completeness_repair_guidance = "\n" + _format_completeness_repair_guidance(
-            deferral_anchor, manual_or_form_unit=manual_or_form_unit
+            deferral_anchor,
+            manual_or_form_unit=manual_or_form_unit,
+            cfr_unit=cfr_unit,
         ).strip("\n")
     return (
         f"""
@@ -15757,6 +15810,7 @@ Preferred principal output:
             require_complete_source_unit and not repair_candidate_tests_only
         ),
         manual_or_form_unit=_is_manual_or_form_unit(corpus_citation_path),
+        cfr_unit=_us_cfr_unit_section_key(corpus_citation_path or "") is not None,
     )
     required_deferred_output_contract_section = (
         _format_required_deferred_output_contracts(required_deferred_output_contracts)
@@ -15841,6 +15895,9 @@ Complete-source-unit mode is enabled for this request:
             + _format_branch_coverage_plan(
                 deferral_anchor,
                 manual_or_form_unit=_is_manual_or_form_unit(corpus_citation_path),
+                cfr_unit=(
+                    _us_cfr_unit_section_key(corpus_citation_path or "") is not None
+                ),
             )
             + _manual_or_form_unit_deferral_note(corpus_citation_path)
             + """- A child-branch `source:` citation does not cover a distinct parent chapeau.
