@@ -626,6 +626,18 @@
       "why": "Two signed owners of one file leave the guard to pick one record of provenance and let a stale record survive beside the current one."
     },
     {
+      "category": "guard:owner",
+      "cause": "encoder_output",
+      "fix": "Repair the manifest that the line names through a signing lane (a fresh encode, a refresh or a retirement); never edit it by hand.",
+      "gate": "guard-generated",
+      "id": "guard:owner/unverified",
+      "requires": "In a full-tree guard run, every protected RuleSpec file has a verified owner manifest that lists it.",
+      "severity": "important",
+      "site": "axiom_encode/cli.py:_guard_generated_change_issues",
+      "title": "No verified manifest covers the file; an unverified one stands for it",
+      "why": "A base and a head result are compared. Without this line one standing manifest issue hides a file that no verified manifest covers."
+    },
+    {
       "category": "guard:waiver",
       "cause": "encoder_output",
       "fix": "Run the migration again from the protected base so that the tool writes the ledger, or remove every ledger edit that the receipt does not compute. Submit any other waiver change in a separate reviewed change.",
