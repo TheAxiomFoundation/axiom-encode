@@ -193,11 +193,11 @@ def test_an_imported_amount_stands_for_a_printed_number_only_if_the_law_sets_it(
     assert _shown(monkeypatch, *clause, law={"reported"})
 
 
-def engine_findings(root, engine, body, rules, imported, given, asserted):
+def engine_findings(root, engine, body, rules, imported, *cases):
     """The findings of the pipeline for a made-up module, with the engine named.
 
-    ``imported`` is the rule of the other module that it reads, ``given`` the facts of
-    each module, and ``asserted`` the outputs of the one case.
+    ``imported`` is the rule of the other module that it reads. Each case has the
+    facts of the two modules and the outputs that it asserts.
     """
     checkout = root.resolve() / "rulespec-ca"
     module = checkout / "ca/policies/test/consumer.yaml"
@@ -210,7 +210,7 @@ def engine_findings(root, engine, body, rules, imported, given, asserted):
             {"name": fact, **entity, "dtype": "Boolean"}
             if isinstance(value, bool)
             else {"name": fact, **AMOUNT, **entity}
-            for fact, value in given[name].items()
+            for fact, value in cases[0][name].items()
         ]
         law = {
             "format": "rulespec/v1",
@@ -218,21 +218,20 @@ def engine_findings(root, engine, body, rules, imported, given, asserted):
             **{"units": [CAD], "imports": imports, "inputs": inputs, "rules": own},
         }
         module.with_name(f"{name}.yaml").write_text(yaml.safe_dump(law))
-    case = {
-        "name": "case",
-        "period": {
-            "period_kind": "tax_year",
-            "start": "2031-01-01",
-            "end": "2031-12-31",
-        },
-        "input": {
-            f"ca:policies/test/{name}#input.{fact}": value
-            for name, facts in given.items()
-            for fact, value in facts.items()
-        },
-        "output": {f"{HERE}#{name}": value for name, value in asserted.items()},
-    }
-    module.with_suffix(".test.yaml").write_text(yaml.safe_dump([case]))
+    span = {"start": "2031-01-01", "end": "2031-12-31"}
+    suite = [
+        {
+            **{"name": f"{case}", "period": {"period_kind": "tax_year", **span}},
+            "input": {
+                f"ca:policies/test/{name}#input.{fact}": value
+                for name in ("consumer", "provider")
+                for fact, value in case[name].items()
+            },
+            "output": {f"{HERE}#{name}": v for name, v in case["output"].items()},
+        }
+        for case in cases
+    ]
+    module.with_suffix(".test.yaml").write_text(yaml.safe_dump(suite))
     release = _bind_test_corpus_release(
         checkout, root / "corpus", citation_path=LAW, body=body
     )
@@ -268,21 +267,15 @@ def engine_findings(root, engine, body, rules, imported, given, asserted):
 def test_the_cases_of_the_issue_on_the_real_engine(
     tmp_path, real_engine, words, out, line_2, provider, amounts, right
 ):
-    line = f"Line 3: {words}"
-    issues = engine_findings(
-        tmp_path,
-        real_engine,
-        f"{LINE_2} {line}",
-        [_rule("line_2", line_2, LINE_2), _rule("out", out, line)],
-        _rule(
-            "reported", provider, "The gross amount, or 5.", "ca/policy/test/provider"
-        ),
-        {
-            "consumer": {"local_amount": 7},
-            "provider": {"gross": 5} if provider == "gross" else {},
-        },
-        dict(zip(("line_2", "out"), amounts, strict=True)),
-    )
+    line, other = f"Line 3: {words}", ("5, or the gross amount.", f"{LAW[:15]}provider")
+    rules = [_rule("line_2", line_2, LINE_2), _rule("out", out, line)]
+    case = {
+        "consumer": {"local_amount": 7},
+        "provider": {"gross": 5} if provider == "gross" else {},
+        "output": dict(zip(("line_2", "out"), amounts, strict=True)),
+    }
+    world = (f"{LINE_2} {line}", rules, _rule("reported", provider, *other), case)
+    issues = engine_findings(tmp_path, real_engine, *world)
     found = [issue for issue in issues if "do not demonstrate formula branch" in issue]
     assert len(found) == (not right) and (found or not issues)
     assert right or "The engine's record of a case is not enough here." in found[0]
