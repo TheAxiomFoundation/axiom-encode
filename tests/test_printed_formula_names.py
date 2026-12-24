@@ -198,3 +198,96 @@ def test_module_with_stated_values(formula):
     expected = eval(formula, {"max": max}, environment)  # noqa: S307
     found = analyse(body, formula, [(given, expected)], marks_of(body), CONSTANTS)
     assert ("formula" in found) is (formula != RIGHT)
+
+
+FORMULA = "(amount_a + amount_b * (children - 3)) * weekly_periods"
+UNDIVIDED = PLAIN.removesuffix(" ÷ 52.")
+
+
+# An independent review found these wrong formulas passing in a first version
+# that only looked for known words of an operation beside the formula.
+@pytest.mark.parametrize(
+    "text",
+    [
+        UNDIVIDED + "\n__________\nweeks in year",
+        UNDIVIDED + "\nweeks in year.",
+        UNDIVIDED + "\n⁄ total weeks",
+        UNDIVIDED + ": total weeks",
+        UNDIVIDED + "\nx tax rate.",
+        UNDIVIDED + ", times tax rate.",
+        UNDIVIDED + "\n⋅ tax rate",
+        UNDIVIDED + "\n% of income",
+        UNDIVIDED + "\n–family credit",
+        UNDIVIDED + " — family credit",
+        UNDIVIDED + ", charged at the basic rate.",
+        UNDIVIDED + ".\nThe result is grossed up at the tax rate.",
+        UNDIVIDED + ".\nIf the result is negative, the levy is zero.",
+        UNDIVIDED + ", rounded down to the nearest dollar.",
+        UNDIVIDED + ", all squared.",
+        UNDIVIDED + "2",
+        UNDIVIDED.replace("weekly periods", "weekly\nperiods\ntotal weeks"),
+        UNDIVIDED.replace("(amount", "tax rate\n(amount"),
+        UNDIVIDED.replace("(amount", "tax rate x\n(amount"),
+        f"The levy consists of—\n(a) {PRINTED[:-5]}; and\n(b) the family credit.",
+    ],
+)
+def test_step_beside_the_formula_is_not_missed(text):
+    assert sc._whole_printed_formula(text) is None
+    assert not matches(text, FORMULA)
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        "amount A × (children − 3) × (weekly periods\ntotal weeks)",
+        "(income above threshold × (rate − 3)) × weekly periods",
+        "two weekly rates × (days − 3) × weekly periods",
+        "average weekly rate × (days − 3) × weekly periods",
+        "amount A × (days − 3) × two",
+    ],
+)
+def test_step_inside_a_name_is_not_missed(printed):
+    assert sc._whole_printed_formula(f"The levy is {printed}.") is None
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "(b) amount B is $780; or $900 if the child is under 3.",
+        "(b) amount B is $780. For a couple, it is $900.",
+        "(b) amount B is $780.\nAmount B for a couple is $900.",
+        "(b) amount B is $780.\nThe amounts are increased on 1 April each year.",
+        "(b) amount B is $780\n\nmultiplied by the index.",
+        "Until 31 March 2027—\n(b) amount B is $780.",
+        "Example: amount B is $780.",
+        "In section 9, where amount B is $780.",
+        "In the formula, amount B is $780.\nFor a couple the figure is $900.",
+    ],
+)
+def test_one_value_of_several_is_no_constant(rest):
+    def shape(source):
+        return sc._formula_has_printed_arithmetic_shape(
+            RIGHT, {"amount_b": 780}, printed_text=PLAIN, source_text=source
+        )
+
+    assert shape(PLAIN + "\nIn the formula, amount B is $780.")
+    assert not shape(PLAIN + "\n" + rest)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        "(credit_b + credit_a * (children - 3)) * weekly_periods / 52",
+        "(amount_a + amount_b * (weeks - 3)) * number_of_children / 52",
+        "(amount_a + amount_b * (periods - 3)) * children_count / 52",
+        "(x + amount_a_or_b * (children - 3)) * weekly_periods / 52",
+    ],
+)
+def test_name_that_points_to_another_place(wrong):
+    assert matches(PLAIN, "(credit_a + credit_b * (children - 3)) * periods / 52")
+    assert not matches(PLAIN, wrong)
+
+
+def test_clamp_that_the_text_asks_for_still_passes():
+    text = "The levy is (total income − amount A) × tax rate, but not below zero."
+    assert matches(text, "max(0, total_income - amount_a) * tax_rate")

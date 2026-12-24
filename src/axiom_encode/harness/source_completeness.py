@@ -39565,34 +39565,61 @@ def _is_supported_arithmetic_expression(expression: ast.expr) -> bool:
 
 
 # The reader of a printed formula whose names have several words, or that
-# divides with "÷". It takes one line (more lines only inside brackets).
+# divides with "÷". It reads only a text that it recognizes from end to end: one
+# sentence that leads to the formula, the formula on one line (more lines only
+# inside brackets), and definitions of its names. A line or a phrase that it
+# doesn't recognize may hold a step ("rounded up", the denominator of a printed
+# fraction), and then the older reader decides.
+_PRINTED_FORMULA_LEAD = re.compile(
+    r"""
+    \s*(?:\(?\d+[A-Z]*\)?\s+)?(?:\([a-z0-9]{1,4}\)\s+)?
+    (?:
+        (?:(?:Despite|Under|For)\s[^,.;:=—\n]*,?\s)?
+        [^,.;:=—\n]*?\b(?:
+            (?:(?:calculated|worked\s+out|determined|found)\s+)?
+            (?:using|by|under|with)\s+(?:the|this)\s+(?:following\s+)?
+            formula\s*[—:]?\s*
+            | (?:is|are|equals|equal\s+to)\s+
+              (?!(?:equal|calculated|worked|determined|found)\b)(?:the\s+)?
+        )
+    )?
+    """,
+    re.VERBOSE,
+)
 _PRINTED_FORMULA_TOKEN = re.compile(
     r"""
-    (?P<break>\n | (?<!\s)[.,;:](?=\s|$) | [—="“”\x00\#])
+    (?P<end>(?<!\s)[.,;](?=\s|$) | \bwhere\b)
+    | (?P<line>\s*\n\s*)
     | (?P<space>\s+)
     | (?P<number>\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\w%‰¢]|[.,]\d)
     | (?P<sign>\b(?:plus|minus|mal)\b|(?<!\S)[-–](?!\S)|[+*/×÷·•∗∙−])
     | (?P<bracket>[()])
-    | (?P<word>[A-Za-zÀ-ÖØ-öø-ɏ]+\d*(?:['’][A-Za-z]+)?)(?![\w'’])
+    | (?P<word>[A-Za-zÀ-ÖØ-öø-ɏ]+(?:['’][A-Za-z]+)?)(?![\w'’])
     | (?P<unread>.)
     """,
-    re.IGNORECASE | re.VERBOSE,
+    re.VERBOSE,
 )
-# Words that end a name. One that states a relation can stand between a
-# sentence and a number or bracket of the formula; the others can't.
-_BEFORE_PRINTED_FORMULA = frozenset(
-    "is are be equals equal to as follows formula using".split()
+_PRINTED_DEFINITIONS_LEAD = re.compile(
+    r"[.,;]?\s*(?:\(?\d+[A-Z]*\)?\s+)?(?:where|[Ii]n\s+(?:the|this)\s+formula)"
+    r"\s*[,:]?\s*—?\s*"
 )
-_AFTER_PRINTED_FORMULA = frozenset("is are where if when".split())
-_NOT_IN_PRINTED_NAME = (
-    _BEFORE_PRINTED_FORMULA
-    | _AFTER_PRINTED_FORMULA
-    | frozenset(
-        "the of in by for on at with and or that which was were then than times "
-        "less over per cent percent half twice double triple square squared "
-        "cubed root power dozen hundred thousand million billion x "
-        "not no nor but plus minus until unless from".split()
-    )
+_PRINTED_DEFINITION = re.compile(
+    r"(?:\([a-z0-9]{1,4}\)\s*|[a-z]{1,4}\s*\n\s*)?"
+    r"(?P<name>[^,.;:=—\n]+?)\s+(?:is|means)\s+"
+    r"(?:\$?(?P<value>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"|(?P<meaning>[^\d$%,.;:=—\n]+))"
+    r"\s*(?:[;.]\s*(?:and\s+)?|\Z)"
+)
+# A name with one of these words may be no name, or hold a step of its own.
+_NOT_IN_PRINTED_NAME = frozenset(
+    "is are be was were equals equal to as follows formula using the of in by for "
+    "on at with within and or that which where if when then than not no nor but "
+    "until unless from times less over plus minus mal plus moins per cent percent "
+    "half twice double triple third quarter squared square cubed root power sum "
+    "total product difference average mean maximum minimum lesser greater lower "
+    "higher excess above below exceeding beyond under after before without net "
+    "excluding including one two three four five six seven eight nine ten eleven "
+    "twelve twenty dozen hundred thousand million billion x".split()
 )
 _PRINTED_NAME_WORDS = 4
 
@@ -39615,84 +39642,63 @@ def _printed_operand_name(words: Sequence[str]) -> str | None:
     return name if name.isidentifier() and not keyword.iskeyword(name) else None
 
 
-@functools.lru_cache(maxsize=4096)
-def _whole_printed_formula(text: str) -> str | None:
-    """The one formula that a text prints, as an expression with joined names.
+def _printed_definitions(text: str, names: Iterable[str]) -> dict[str, float] | None:
+    """The values that a text of definitions gives, or ``None`` if it says more."""
 
-    ``None`` when the text prints a sign, or states an operation in words,
-    outside that formula, and when any part of it can't be read for certain.
-    A step that goes unseen here could be left out of a rule.
+    if not text.strip(" \t\n.;"):
+        return {}
+    lead = _PRINTED_DEFINITIONS_LEAD.match(text)
+    if lead is None:
+        return None
+    values: dict[str, float] = {}
+    undefined = set(names)
+    position = lead.end()
+    while position < len(text):
+        definition = _PRINTED_DEFINITION.match(text, position)
+        if definition is None:
+            return None
+        name = _printed_operand_name(definition["name"].split())
+        if name not in undefined:
+            return None
+        undefined.remove(name)
+        if definition["value"]:
+            values[name] = float(definition["value"].replace(",", ""))
+        position = definition.end()
+    return values
+
+
+@functools.lru_cache(maxsize=4096)
+def _whole_printed_formula(
+    text: str,
+) -> tuple[str, tuple[tuple[str, float], ...]] | None:
+    """The formula that is all a text prints, and the values given to its names.
+
+    The formula is an expression with joined names. ``None`` when any part of the
+    text can't be read for certain, or when the older reader reads as much.
     """
 
-    runs: list[list[re.Match[str]]] = [[]]
+    lead = _PRINTED_FORMULA_LEAD.match(text)
+    start = lead.end() if lead else 0
+    tokens: list[re.Match[str]] = []
+    end = len(text)
     depth = 0
-    for token in _PRINTED_FORMULA_TOKEN.finditer(text):
+    line_open = False
+    for token in _PRINTED_FORMULA_TOKEN.finditer(text, start):
         kind = token.lastgroup
-        if kind == "break" and not (token[0] == "\n" and depth > 0):
-            runs.append([])
-            depth = 0
-        elif kind not in {"break", "space"}:
-            runs[-1].append(token)
-            depth += {"(": 1, ")": -1}.get(token[0], 0)
-    formulas = [run for run in runs if any(t.lastgroup == "sign" for t in run)]
-    if len(formulas) != 1:
-        return None
-    tokens = formulas[0]
-    # The label of a paragraph at the start of its line.
-    if (
-        len(tokens) > 3
-        and [token[0] for token in tokens[:3:2]] == ["(", ")"]
-        and re.fullmatch(r"\d+|[a-z]{1,4}", tokens[1][0])
-        and tokens[3].lastgroup != "sign"
-    ):
-        tokens = tokens[3:]
-    if any(token.lastgroup == "unread" for token in tokens):
-        return None
-
-    # Drop the words of the sentence before and after the formula.
-    marks = [index for index, token in enumerate(tokens) if token.lastgroup != "word"]
-    first, last = marks[0], marks[-1]
-    start, end = 0, len(tokens)
-    if tokens[first].lastgroup == "sign":
-        for index in range(first):
-            if tokens[index][0].casefold() in _NOT_IN_PRINTED_NAME:
-                start = index + 1
-        before = [token[0].casefold() for token in tokens[:start]]
-        if before[-1:] == ["the"]:
-            before.pop()
-        if before and before[-1] not in _BEFORE_PRINTED_FORMULA:
+        if kind == "unread":
             return None
-    elif first:
-        if (
-            tokens[first - 1][0].casefold() not in _BEFORE_PRINTED_FORMULA
-            or tokens[first - 1].end() == tokens[first].start()
-        ):
+        if kind == "end" or (kind == "line" and depth <= 0):
+            end = token.start()
+            break
+        if kind in {"line", "space"}:
+            line_open |= kind == "line"
+            continue
+        # Two lines of words inside brackets can be a printed fraction.
+        if line_open and {kind, tokens[-1].lastgroup} <= {"word", "number"}:
             return None
-        start = first
-    if tokens[last].lastgroup == "sign":
-        for index in range(len(tokens) - 1, last, -1):
-            if tokens[index][0].casefold() in _NOT_IN_PRINTED_NAME:
-                end = index
-        if (
-            end < len(tokens)
-            and tokens[end][0].casefold() not in _AFTER_PRINTED_FORMULA
-        ):
-            return None
-    elif last + 1 < len(tokens):
-        if tokens[last + 1][0].casefold() not in _AFTER_PRINTED_FORMULA:
-            return None
-        end = last + 1
-    tokens = tokens[start:end]
-    if not tokens:
-        return None
-
-    outside = text[: tokens[0].start()] + " " + text[tokens[-1].end() :]
-    if (
-        "÷" in outside
-        or _UNREAD_OPERATION.search(outside)
-        or _formula_operation_kinds(outside)
-    ):
-        return None
+        line_open = False
+        depth += {"(": 1, ")": -1}.get(token[0], 0)
+        tokens.append(token)
 
     parts: list[str] = []
     spellings: dict[str, str] = {}
@@ -39716,77 +39722,78 @@ def _whole_printed_formula(text: str) -> str | None:
                 part = _normalized_source_arithmetic_expression(part)
                 part = part.replace("÷", "/")
             parts.append(part)
-    # A word of the sentence that reached the first or last name would hide that
-    # the formula prints the same name twice.
-    if any(
-        parts[0].casefold().endswith(f"_{name}")
-        or parts[-1].casefold().startswith(f"{name}_")
-        for name in spellings
+    # A word of the sentence that reached the first name would hide that the
+    # formula prints the same name twice.
+    if signs < 2 or any(parts[0].casefold().endswith(f"_{n}") for n in spellings):
+        return None
+    around = text[:start] + " " + text[end:]
+    if (
+        "÷" in around
+        or _UNREAD_OPERATION.search(around)
+        or _formula_operation_kinds(around)
     ):
+        return None
+    values = _printed_definitions(text[end:], spellings.values())
+    if values is None:
         return None
     expression_text = " ".join(parts)
     with contextlib.suppress(SyntaxError):
         expression = ast.parse(expression_text, mode="eval").body
-        if (
-            signs >= 2
-            and _is_supported_arithmetic_expression(expression)
-            and signs
-            == sum(isinstance(node, ast.BinOp) for node in ast.walk(expression))
+        if _is_supported_arithmetic_expression(expression) and signs == sum(
+            isinstance(node, ast.BinOp) for node in ast.walk(expression)
         ):
-            # What the older reader takes from elsewhere keeps its demand.
+            # What the older reader reads as fully, or takes from elsewhere,
+            # keeps its demand.
             largest = _largest_source_arithmetic_expression(text)
             if largest is None or (
-                largest[0] < signs
-                and tokens[0].start() <= largest[1]
-                and largest[2] <= tokens[-1].end()
+                largest[0] < signs and start <= largest[1] and largest[2] <= end
             ):
-                return expression_text
+                return expression_text, tuple(sorted(values.items()))
     return None
 
 
-def _stated_printed_values(expression: ast.expr, source_text: str) -> dict[str, float]:
-    """The printed names whose one value the source gives ("amount B is $780").
+def _linked_printed_names(
+    printed: Iterable[str], used: Iterable[str]
+) -> dict[str, str] | None:
+    """The printed name that each name of a rule points to, as far as it does.
 
-    The statement must open its clause and end with the number. A name that the
-    source describes in a second way as well has no value here.
+    ``credit_b`` points to "amount B" when no other printed name has a "B".
+    ``None`` when a name points to two, or two names to the same one.
     """
 
-    values: dict[str, float] = {}
-    for name in {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}:
-        words = r"\s+".join(map(re.escape, name.split("_")))
-        statements = re.findall(
-            rf"(?<!\w){words}\s+(?:is|are|was|means|equals|will\s+be|=)(?!\w)"
-            r"(?:\s*\$?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-            r"[^\S\n]*(?:[.;](?!\S)|\s*\Z|\n\s*(?:\n|\([a-z0-9]{1,4}\)\s)))?",
-            source_text,
-            flags=re.IGNORECASE if len(name) > 1 else 0,
+    def words(name: str) -> set[str]:
+        return {word.removesuffix("s") for word in name.casefold().split("_")}
+
+    counts = Counter(word for name in printed for word in words(name))
+    exact = {name.casefold(): name for name in printed}
+    links: dict[str, str] = {}
+    for name in used:
+        targets = (
+            {exact[name.casefold()]}
+            if name.casefold() in exact
+            else {
+                target
+                for target in printed
+                if any(counts[word] == 1 for word in words(target) & words(name))
+            }
         )
-        opened = re.findall(
-            rf"(?:^|[;:—]|\bwhere\b)\s*(?:\([a-z0-9]{{1,4}}\)\s*)*{words}\s+"
-            r"(?:is|means|equals|=)\s*\$?\d",
-            source_text,
-            flags=re.IGNORECASE | re.MULTILINE if len(name) > 1 else re.MULTILINE,
-        )
-        if (
-            statements
-            and len(opened) == len(statements)
-            and len({number.replace(",", "") for number in statements}) == 1
-            and statements[0]
-        ):
-            values[name] = float(statements[0].replace(",", ""))
-    return values
+        if len(targets) > 1 or targets & set(links.values()):
+            return None
+        if targets:
+            links[name] = targets.pop()
+    return links
 
 
-def _pinned_topology_names(topology: Any, names: set[str]) -> Any:
-    """Keep the names that the source and the rule share, so none can be swapped."""
+def _pinned_topology_names(topology: Any, links: Mapping[str, str]) -> Any:
+    """Replace each linked name by the printed one, so none can be swapped."""
 
     if not isinstance(topology, tuple):
         return topology
     if topology[0] == "variable":
-        name = str(topology[1]).casefold()
-        return ("name", name) if name in names else topology
+        linked = links.get(topology[1])
+        return topology if linked is None else ("name", linked)
     if topology[0] == "binop":
-        operands = tuple(_pinned_topology_names(item, names) for item in topology[2])
+        operands = tuple(_pinned_topology_names(item, links) for item in topology[2])
         if topology[1] in {"Add", "Mult"}:
             operands = tuple(
                 sorted(
@@ -39795,7 +39802,7 @@ def _pinned_topology_names(topology: Any, names: set[str]) -> Any:
                 )
             )
         return "binop", topology[1], operands
-    return tuple(_pinned_topology_names(item, names) for item in topology)
+    return tuple(_pinned_topology_names(item, links) for item in topology)
 
 
 def _formula_has_printed_arithmetic_shape(
@@ -39826,26 +39833,40 @@ def _formula_has_printed_arithmetic_shape(
             ),
             environment,
         )
-        expression = ast.parse(printed, mode="eval").body
-        stated = _stated_printed_values(expression, source_text)
-        printed_names, used_names = (
-            {n.id.casefold() for n in ast.walk(tree) if isinstance(n, ast.Name)}
-            for tree in (expression, ast.parse(formula.strip(), mode="eval"))
+        expression = ast.parse(printed[0], mode="eval").body
+        # A value counts only when the whole source is this formula and its
+        # definitions: other text can give a second value for some cases.
+        whole_source = _whole_printed_formula(source_text)
+        stated = (
+            whole_source[1] if whole_source and whole_source[0] == printed[0] else ()
         )
-        shared = printed_names & used_names
+        printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
+        links = _linked_printed_names(printed_names, _topology_variables(actual))
+        if links is None:
+            return False
+        actual = _canonicalize_topology_variables(_pinned_topology_names(actual, links))
+        printed_links = {name: name for name in links.values()}
         # A stated value may be a named constant or an input of the rule.
         return any(
-            _canonicalize_topology_variables(_pinned_topology_names(actual, shared))
+            actual
             == _canonicalize_topology_variables(
                 _pinned_topology_names(
                     _formula_arithmetic_topology_node(expression, dict(constants)),
-                    shared,
+                    printed_links,
                 )
             )
             for size in range(len(stated) + 1)
-            for constants in itertools.combinations(stated.items(), size)
+            for constants in itertools.combinations(stated, size)
         )
     return False
+
+
+def _topology_variables(topology: Any) -> set[str]:
+    if not isinstance(topology, tuple):
+        return set()
+    if len(topology) == 2 and topology[0] == "variable":
+        return {topology[1]}
+    return set().union(*map(_topology_variables, topology))
 
 
 def _formula_arithmetic_topology(
