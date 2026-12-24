@@ -910,7 +910,9 @@ def _land(
     if header is not None:
         lines.append(header)
     commit = subprocess.run(
-        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        ["git", "-C", str(repo), "hash-object"]
+        # Also a commit that git itself would not write.
+        + ["--literally", "-t", "commit", "-w", "--stdin"],
         input=("\n".join(lines) + message).encode(),
         check=True,
         capture_output=True,
