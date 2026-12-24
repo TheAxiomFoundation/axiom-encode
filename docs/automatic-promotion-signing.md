@@ -563,9 +563,9 @@ review-fix cycle.
      `reviewed_candidate_promotion` of the budget job must be `true` for such
      a run, because `false` skips the validation and still admits the encode
      job. Then a candidate that the present encoder refuses never reaches the
-     signing key. Its result is a filter and not evidence: the job is unprotected, and the
-     harness admission must not read it. The signing job validates again on
-     its own checkouts.
+     signing key. Its result is a filter and not evidence: the job is
+     unprotected, and the harness admission must not read it. The signing job
+     validates again on its own checkouts.
 5. The merge guard, retargeted to harness evidence (on #2286).
 
 ## Activation checklist
