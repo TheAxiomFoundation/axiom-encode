@@ -1,15 +1,21 @@
+import base64
+import functools
 import importlib.util
+import inspect
 import os
 import random
 import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 import yaml
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from axiom_encode import cli, version_provenance
 from axiom_encode.ci_parity import encoder_version_at_pin
@@ -832,11 +838,48 @@ def _publish(repo: Path) -> str:
 
 
 APP = version_provenance._BUMP_MERGE_AUTHOR.decode()
-GITHUB = version_provenance._GITHUB_COMMITTER.decode()
+GITHUB = "GitHub <noreply@github.com>"
+PERSON = "T <t@example.com>"
 
 
-def _land(repo: Path, *parents: str, author: str = APP, committer: str = GITHUB) -> str:
-    """Remake HEAD's merge with the identities of a landed bump pull request."""
+@functools.cache
+def _signing_key(name: str) -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture(autouse=True)
+def github_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both copies pin a test key in GitHub's place, so tests can sign."""
+    modulus = _signing_key("github").public_key().public_numbers().n
+    for copy in (version_provenance, provisioner):
+        monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", modulus)
+
+
+def _signature(payload: bytes, key: str) -> str:
+    """A gpgsig header over the raw commit ``payload``, in GitHub's form."""
+    hashed = b"\x04\x00\x01\x08\x00\x06\x05\x02\x00\x00\x00\x01"
+    signed = payload + hashed + b"\x04\xff" + len(hashed).to_bytes(4, "big")
+    value = _signing_key(key).sign(signed, padding.PKCS1v15(), hashes.SHA256())
+    bits = int.from_bytes(value, "big").bit_length()
+    body = hashed + b"\x00\x00" + b"\x00\x00" + bits.to_bytes(2, "big") + value
+    length = len(body) - 192
+    packet = bytes([0xC2, 192 + (length >> 8), length & 0xFF]) + body
+    armor = textwrap.wrap(base64.b64encode(packet).decode(), 64)
+    lines = ["-----BEGIN PGP SIGNATURE-----", "", *armor]
+    lines += ["=AAAA", "-----END PGP SIGNATURE-----", ""]
+    return "gpgsig " + "\n ".join(lines)
+
+
+def _land(
+    repo: Path,
+    *parents: str,
+    author: str = APP,
+    committer: str = GITHUB,
+    key: str | None = "github",
+    header: str | None = None,
+) -> str:
+    """Remake HEAD's merge as GitHub lands a bump pull request: with the App as
+    author, and signed. ``header`` replaces the signature."""
     date = _git(repo, "show", "-s", "--format=%ct", "HEAD") + " +0000"
     parents = parents or tuple(_git(repo, "show", "-s", "--format=%P", "HEAD").split())
     lines = [
@@ -845,9 +888,14 @@ def _land(repo: Path, *parents: str, author: str = APP, committer: str = GITHUB)
         f"author {author} {date}",
         f"committer {committer} {date}",
     ]
+    message = "\n\nmerge\n"
+    if header is None and key is not None:
+        header = _signature(("\n".join(lines) + message).encode(), key)
+    if header is not None:
+        lines.append(header)
     commit = subprocess.run(
         ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
-        input=("\n".join(lines) + "\n\nmerge\n").encode(),
+        input=("\n".join(lines) + message).encode(),
         check=True,
         capture_output=True,
     ).stdout.decode()
@@ -1012,27 +1060,126 @@ def test_a_private_branch_gets_no_version_from_the_bump_it_merges(
 
 
 @pytest.mark.parametrize(
-    "identities",
+    "forged",
     [
-        {"author": "T <t@example.com>"},
-        {"committer": "T <t@example.com>"},
+        {"key": None},
+        {"key": "a local key"},
+        {"author": PERSON},
         {"author": GITHUB},
-        {"committer": APP},
         {"author": APP.replace("353372766", "1")},
     ],
+    ids=["unsigned", "another-key", "person", "github", "another-id"],
 )
-def test_only_githubs_merge_of_the_apps_pull_request_is_a_landing(
-    repo: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    identities: dict[str, str],
+def test_a_merge_with_forged_fields_is_no_landing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, forged: dict[str, str]
 ):
+    """Name and e-mail of author and committer are text that anyone can set.
+    Also on origin/main and in the exact shape, only GitHub's signature on the
+    App's merge counts."""
     bump, _merge = _late_bump(repo)
-    merge = _land(repo, **identities)
+    merge = _land(repo, **forged)
     assert version_provenance._is_published(repo, merge)
     assert version_provenance._bump_landing_refusal(repo, merge) is None
     assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_private_merge_with_the_four_fields_in_its_environment_is_no_landing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    bump, landed = _late_bump(repo)
+    _git(repo, "checkout", "-qb", "private", f"{bump}^")
+    (repo / "src/axiom_encode/private.py").write_text("PRIVATE = 1\n")
+    _commit(repo, "private encoder work")
+    for role, identity in (("AUTHOR", APP), ("COMMITTER", GITHUB)):
+        name, _, email = identity.partition(" <")
+        monkeypatch.setenv(f"GIT_{role}_NAME", name)
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", email.removesuffix(">"))
+    _git(repo, "merge", "-q", "--no-ff", bump, "-m", "merge the bump")
+    merge = _publish(repo)
+    fields = _git(repo, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", merge)
+    assert fields.splitlines() == [APP, GITHUB]
+    assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+def test_a_signature_does_not_move_to_another_merge(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A private merge takes the signature of the real landing."""
+    bump, landed = _late_bump(repo)
+    raw = version_provenance._object_bytes(repo, "commit", landed).decode()
+    header = "gpgsig " + raw.split("\n\n")[0].split("\ngpgsig ")[1]
+    (repo / "src/axiom_encode/private.py").write_text("PRIVATE = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "--amend", "--no-edit")
+    _land(repo, header=header)
+    assert version_provenance.counted_from(repo, "HEAD", bump, "0.2.11") == bump
+    assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
+
+
+# The merge of #2934 on main, byte for byte, with GitHub's real signature.
+REAL_LANDING = base64.b64decode(
+    """
+dHJlZSAzNjRkODJmZWFmNDQwNzlhMzZjZTRkNzc3NmQ3ZWNjZWVlNmE4NTlhCnBhcmVudCAwY2U2
+YTE4ZDc2MzUxYTYyMGIxMDRiOTIyZWMzNzA1MzQxMjAwMmVlCnBhcmVudCA3M2UwZDZlMGFmZGU4
+M2MzMzhiMWYyMGFlNWJhMTlhZTc1OTVjZGJkCmF1dGhvciBheGlvbS1lbmNvZGVyLXZlcnNpb24t
+YnVtcFtib3RdIDwzNTMzNzI3NjYrYXhpb20tZW5jb2Rlci12ZXJzaW9uLWJ1bXBbYm90XUB1c2Vy
+cy5ub3JlcGx5LmdpdGh1Yi5jb20+IDE3OTgwOTAxNzYgKzAwMDAKY29tbWl0dGVyIEdpdEh1YiA8
+bm9yZXBseUBnaXRodWIuY29tPiAxNzk4MDkwMTc2ICswMDAwCmdwZ3NpZyAtLS0tLUJFR0lOIFBH
+UCBTSUdOQVRVUkUtLS0tLQogCiB3c0ZjQkFBQkNBQVFCUUpyTEszQUNSQzFhUTd1dTVVaGxBQUFx
+cVlRQURxSDN6eXlIODVDbHdsdWNmdFc3Mk5MCiBJV3NwQ0VxT1dGVkdpMGd6YVl4OXN2WHZTWDcv
+VjNYVjU1RDBTTVZFQzRJeW1veDU3NFJmS2lUdnMrcFEwdEdSCiB2OUNmUUZyblBrazZQTmVTWkpL
+d3VaYmJsbHhSd2hobERoUjh1UU5ubUdNeWNSWXROaWtaTVBTM2dVci9LRUpPCiB6Ym4rZXpaaVF6
+czQzaWpKdGZqcFJacFprS1BSTG8zQUFPSjlteno2dWF1ZkhXRjdLa2FCSzAxRG9VN2J0cGo2CiBH
+ZFNBVlVtN2l4WUptSnVDN1BVN21heXArR1lTSlFyOXlrUE42dlFTMHFodSt1SkZ5YTRZL1BDRlg1
+Qk8rT1FlCiBnWFVmNWtIWnd3czkwZitLbEJabFVTR2dUamlLTHE0TVY0OXBGY3k0MSsrczNaZGVQ
+VFFQSXEwVk5MTjZsNk81CiAzSVZwNERoUHlNYWJnemw0cW85eDhLZlgyWnpwd1hYWFkzMlhsclQ5
+SEgybWJTdnI0REREZU9LTVFIalpBRmxMCiBwNTJFVjJPMDNMWkVPcDQxV2ZwMFp5ZWY2cjZBQUxw
+Y0RrZTUzM0wvS1JVdjkzaHZJeENwb0haTnVzMVdLWDBYCiBTTGhEVU9kK2V0OG5aTzhjWUFSejJW
+NkZybG9KKzdMQXBNK0I0cEoxSkU0UGRzb2hoeHF1TTdqKzZQbDJGNWVNCiBwcFNxTnNZS21lTmZp
+UFVZcDJ2RTRDYjE0MWFwWDlvSjIwZ0F4Rk9ackZaQnZuRVVJMDc1UHZrbzNNSGlVLzcvCiBWYlB1
+U2dUc0VjVitkbmJ4bEVpVVllRFFrcG1ncEtUa2E2VUdSTnhIM2wwWFUrREwra2ZERXBEVEZDeTFT
+aS9mCiBkeWRRQlZsLzNRVnhKbjJlYkU2WAogPU1PQWUKIC0tLS0tRU5EIFBHUCBTSUdOQVRVUkUt
+LS0tLQogCgpNZXJnZSBwdWxsIHJlcXVlc3QgIzI5MzQgZnJvbSBUaGVBeGlvbUZvdW5kYXRpb24v
+YXV0b21hdGlvbi9lbmNvZGVyLXZlcnNpb24tMC4yLjI1MjItMmFjYzZjNTNhZjY0CgpCdW1wIGVu
+Y29kZXIgdmVyc2lvbiB0byAwLjIuMjUyMgo=
+    """
+)
+REAL_MODULUS = version_provenance._GITHUB_KEY_MODULUS
+
+
+@pytest.mark.parametrize("copy", [version_provenance, provisioner])
+def test_githubs_real_signature_verifies_and_no_changed_commit_does(
+    monkeypatch: pytest.MonkeyPatch, copy
+):
+    monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", REAL_MODULUS)
+    signed = copy._signed_by_github
+    assert signed(REAL_LANDING)
+    # Every changed byte refuses, but for the parts of the armor and the packet
+    # that no signature covers: its headers, checksum and the unhashed data.
+    header, _, message = REAL_LANDING.partition(b"\n\n")
+    start = header.index(b"gpgsig")
+    for index in [*range(start), *range(len(header) + 2, len(REAL_LANDING))]:
+        changed = bytearray(REAL_LANDING)
+        changed[index] ^= 1
+        assert not signed(bytes(changed)), index
+    lines = header[start:].split(b"\n")
+    for bad in (
+        REAL_LANDING.replace(header[start:], b"gpgsig x"),
+        REAL_LANDING.replace(header[start:], header[start:] + b"\n" + header[start:]),
+        REAL_LANDING.replace(b"gpgsig ", b"gpgsig-sha256 ", 1),
+        REAL_LANDING.replace(lines[4], lines[5]),
+        REAL_LANDING.replace(lines[5] + b"\n", b""),
+        REAL_LANDING.replace(b"\n" + header[start:], b""),
+        header[:start] + b"\n\n" + header[start:] + message,
+        b"",
+        b"\n\n",
+        bytes(range(256)),
+    ):
+        assert bad != REAL_LANDING and not signed(bad)
+    monkeypatch.setattr(copy, "_GITHUB_KEY_MODULUS", REAL_MODULUS + 2)
+    assert not signed(REAL_LANDING)
 
 
 def test_a_landing_that_main_holds_only_on_a_second_parent_does_not_count(
@@ -1050,8 +1197,11 @@ def test_a_landing_that_main_holds_only_on_a_second_parent_does_not_count(
 
 
 def test_both_copies_know_the_same_landing_identities():
-    for name in ("_BUMP_MERGE_AUTHOR", "_GITHUB_COMMITTER"):
+    for name in ("_BUMP_MERGE_AUTHOR", "_SHA256_DIGEST_INFO", "_GITHUB_KEY_MODULUS"):
         assert getattr(version_provenance, name) == getattr(provisioner, name)
+    assert REAL_MODULUS.bit_length() == 4096
+    source = inspect.getsource(version_provenance._signed_by_github)
+    assert source == inspect.getsource(provisioner._signed_by_github)
     assert APP.startswith(f"{version_provenance.BUMP_APP_LOGIN} <")
 
 

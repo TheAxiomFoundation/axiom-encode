@@ -87,6 +87,7 @@ vectors that do matter.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -2078,26 +2079,100 @@ _BUMP_MERGE_AUTHOR = (
     b"axiom-encoder-version-bump[bot] "
     b"<353372766+axiom-encoder-version-bump[bot]@users.noreply.github.com>"
 )
-_GITHUB_COMMITTER = b"GitHub <noreply@github.com>"
+# The key that signs GitHub's own commits (https://github.com/web-flow.gpg), as
+# its RSA modulus; the exponent is 65537. Fingerprint
+# 968479A1AFF927E37D1A566BB5690EEEBB952194. After a key change no merge verifies
+# and the rule is the old one, until a reviewed change pins the new key.
+_GITHUB_KEY_MODULUS = int(
+    "b237ee2f88540ce904282abd00d96d2b19d3286d3270399b28d903e97b06f206cb8bdeb356e4e987"
+    "ad6c170213ca36a508c8ecddabc3284b1a134eea8b92ca1a862c442ff5f69f284e07147d1a4633fe"
+    "823d4779d870b45a150a1226855f3adeb5a2990b5336d601e8696e04fc10a967f09b0436ad3ed270"
+    "e55908b487643da069aa960573b24c26559f0b7b2bf8320ee137ab30c99ee6a197e49290f9f94ed9"
+    "d9756eac2ce44927e0e336f694c44b268b3678201cef8f440ac5f4b7b3817ed17e62a8232178b15e"
+    "c9b646b52abd4e3b3a43ad65e021bc061e9db0b7a6bf4585ae4dc6805411afb5d4c2bd5ba39c461c"
+    "2fc55094acc511e854d26720bffd5a574d3b6b4653aaa54e7018c6cfdf3a67f607aa3970a5f2b17b"
+    "fb58003c6fe8f901504c1b1512bbb08b8256a20890b90c8ec0022515effb76f6b15991a9bffc96db"
+    "e2f782e2fbc5a1ca1551ac6b28658ad410e576be3f589280a4970f245e09b5a8b5fa807a6a4fc922"
+    "36e4b1e1dd271723a3607474ab481685a23c007e0c5b3d3110e9a748b0a1c24287eb9cbacd6b750e"
+    "7860c688e38ad1a615de38840c6028b9ab6435fdaaf39128b23d5ff65682a801f760b243edd7129d"
+    "ed620a12b9a914c1c8cbc8c9e483d0d6cd9d5305386a57c92c96b4a6f695da6ef00581409b09b3d1"
+    "66601716006040da9a7e2316829faac120722c51515137c39564ab04b01916cb",
+    16,
+)
+_SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
 def _is_the_apps_landing(
     trusted_git: Path, git_dir: Path, home: Path, commit: str
 ) -> bool:
-    """version_provenance._is_the_apps_landing: whether GitHub made this
-    commit for the bump App's pull request, by the commit's header."""
-    header = _hardened_git(
-        trusted_git, git_dir, home, "cat-file", "commit", commit
-    ).split(b"\n\n", 1)[0]
-    identities = {}
+    """version_provenance._is_the_apps_landing: whether GitHub made this merge
+    for the bump App's pull request, by its signature over the author."""
+    raw = _hardened_git(trusted_git, git_dir, home, "cat-file", "commit", commit)
+    authors = [
+        line.removeprefix(b"author ").rsplit(b" ", 2)[0]
+        for line in raw.split(b"\n\n", 1)[0].split(b"\n")
+        if line.startswith(b"author ")
+    ]
+    return authors == [_BUMP_MERGE_AUTHOR] and _signed_by_github(raw)
+
+
+def _signed_by_github(commit: bytes) -> bool:
+    """Whether GitHub's pinned key signed this raw commit object.
+
+    Reads only the form that GitHub writes: one ``gpgsig`` header with one
+    OpenPGP version 4 packet, RSA with SHA-256 over the commit without that
+    header. The RSA result must equal the complete expected padding and digest.
+    Anything else, readable or not, is not GitHub's signature.
+    """
+    header, separator, message = commit.partition(b"\n\n")
+    kept: list[bytes] = []
+    armor: list[bytes] = []
+    signatures = 0
+    target = kept
     for line in header.split(b"\n"):
-        field, _, value = line.partition(b" ")
-        if field in (b"author", b"committer"):
-            identities[field] = value.rsplit(b" ", 2)[0]
-    return identities == {
-        b"author": _BUMP_MERGE_AUTHOR,
-        b"committer": _GITHUB_COMMITTER,
-    }
+        if not line.startswith(b" "):
+            signed = line.startswith(b"gpgsig ")
+            signatures += signed
+            target = armor if signed else kept
+        target.append(line)
+    if signatures != 1 or b" " not in armor:
+        return False
+    encoded = []
+    for line in armor[armor.index(b" ") + 1 :]:
+        if line.startswith((b" =", b" -")):
+            break
+        encoded.append(line[1:])
+    try:
+        packet = base64.b64decode(b"".join(encoded), validate=True)
+    except ValueError:
+        return False
+    body = packet[3:]
+    if (
+        len(body) < 6
+        or packet[0] != 0xC2  # a signature packet with a two-byte length
+        or not 192 <= packet[1] < 224
+        or ((packet[1] - 192) << 8) + packet[2] + 192 != len(body)
+        or body[:4] != b"\x04\x00\x01\x08"  # version 4, a document, RSA, SHA-256
+    ):
+        return False
+    hashed_end = 6 + int.from_bytes(body[4:6], "big")
+    unhashed = int.from_bytes(body[hashed_end : hashed_end + 2], "big")
+    # Two bytes of the digest and the bit count precede the RSA value.
+    value = int.from_bytes(body[hashed_end + 2 + unhashed + 4 :], "big")
+    if value >= _GITHUB_KEY_MODULUS:
+        return False
+    digest = hashlib.sha256(
+        b"\n".join(kept)
+        + separator
+        + message
+        + body[:hashed_end]
+        + b"\x04\xff"
+        + hashed_end.to_bytes(4, "big")
+    ).digest()
+    suffix = b"\x00" + _SHA256_DIGEST_INFO + digest
+    size = (_GITHUB_KEY_MODULUS.bit_length() + 7) // 8
+    expected = b"\x00\x01" + b"\xff" * (size - 2 - len(suffix)) + suffix
+    return pow(value, 65537, _GITHUB_KEY_MODULUS) == int.from_bytes(expected, "big")
 
 
 def _lands_exactly_the_bump(

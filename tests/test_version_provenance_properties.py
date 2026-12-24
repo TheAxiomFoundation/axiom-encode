@@ -189,6 +189,21 @@ def test_the_arrival_is_the_oldest_commit_that_declares_the_version(
 
 # --- Generated histories ------------------------------------------------------
 
+_GITHUB = b"GitHub <noreply@github.com>"
+
+
+@pytest.fixture(autouse=True, scope="module")
+def committer_stands_for_the_signature():
+    """fast-import writes no signature here, so the committer stands for it.
+    test_version_provenance.py covers the signature itself."""
+    with pytest.MonkeyPatch.context() as patch:
+        for copy in (version_provenance, provisioner):
+            patch.setattr(
+                copy, "_signed_by_github", lambda raw: b"\ncommitter " + _GITHUB in raw
+            )
+        yield
+
+
 _BASE_DATE = 1_780_000_000
 _VERSION_POOL = ("0.2.9", "0.2.10", "0.2.11", "0.2.12", "0.2.11rc1", "0.10.0")
 _LEADING_SPACE_PATH = " src/axiom_encode/whitespace.py"
@@ -367,7 +382,7 @@ class _History:
             out += f"commit refs/heads/main\nmark :{commit.mark}\n".encode()
             person = b"T <t@example.com>"
             author = version_provenance._BUMP_MERGE_AUTHOR if commit.landing else person
-            github = version_provenance._GITHUB_COMMITTER if commit.landing else person
+            github = _GITHUB if commit.landing else person
             for field, identity in ((b"author", author), (b"committer", github)):
                 out += b"%s %s %d +0000\n" % (field, identity, commit.date)
             out += _data(f"commit {commit.mark}".encode())
