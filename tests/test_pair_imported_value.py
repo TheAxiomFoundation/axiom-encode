@@ -59,11 +59,13 @@ def _finding(formula, results=(True, False), *, provider=None, second_input=None
         LAW,
         {"character_kept": formula},
         cases,
-        imports=[
-            ("character_kept", TARGET + name, name, digest)
-            for name in (STATUS, "trust_is_domestic")
-            if name in formula
-        ],
+        imports={
+            "character_kept": [
+                {"target": TARGET + name, "output": name, "hash": digest}
+                for name in (STATUS, "trust_is_domestic")
+                if name in formula
+            ]
+        },
         context={"us:statutes/7/9998": provider},
     )
 
