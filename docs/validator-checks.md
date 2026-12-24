@@ -156,11 +156,12 @@ Rules (each has a test in `tests/test_check_enforcement.py`):
   blocks.
 - `declare_check` refuses a second declaration of a check id with another
   `enforcement`.
-- Two checks are advisory:
+- Three checks are advisory:
   `complete-source-unit:source-explicit-conditions/gates-collapsed` (issue
-  #2300) and `program:entity/cross-entity-read` (a report-only check of a
-  compiled program, `axiom-encode program-entity-reads`; no validation path
-  calls it). A test pins that list.
+  #2300), `complete-source-unit:structure/marked-labels-unread` (issue #2904)
+  and `program:entity/cross-entity-read` (a report-only check of a compiled
+  program, `axiom-encode program-entity-reads`; no validation path calls it).
+  A test pins that list.
 
 `checks.partition_by_enforcement(issues)` gives `(blocking, advisory)`. The CI
 step of the validator pipeline calls it once, where it builds its result:
@@ -857,6 +858,50 @@ household. If not, the excerpt counts as unclear, never as one about a person. T
 includes "the family scheme income of the household", since "the scheme income of the
 household" doesn't say whom a rule is for either. Rules about a family, a household
 or a tax unit read the excerpt as it stands.
+
+## Numbered subsections from the publisher's marks in New Zealand
+
+New Zealand rows print a subsection's number alone on its line. The text alone
+doesn't prove that such a number is a label, but the publisher's marks do. With
+them, `complete-source-unit:structure/branch-unencoded` asks for each part as for
+one in brackets: `(2)`, `(3)(a)`, `(3)(a)(i)`. `marked_outline` in
+`harness/publisher_spans.py` reads the parts. Only this check uses them.
+
+**What counts as an outline.** A marked number, with capitals after it for an
+inserted one, is a subsection. Marked small letters below it are its paragraphs,
+and marked small roman numerals below a paragraph are its subparagraphs. Text
+above the first label is no part. The first number is 1. An inserted label adds a
+letter to the one before it, A or B first (2, 2A, 2AA, 2B or 2, 2B, 2BA, 2C).
+
+The whole row gives no parts if one label
+
+- is repeated, leaves a gap or goes back (so 1AA before 1 gives none either),
+- shares its line with other text while another label stands alone,
+- fits two levels, such as i after paragraph h,
+- is anything else, such as a capital letter, or
+- follows an inserted label that is printed but not marked.
+
+A row with fewer than two numbered labels has no parts either: one number can be
+the row's own. If a row has two or more and gives no parts, the advisory check
+`complete-source-unit:structure/marked-labels-unread` says which label is the
+reason, and the row keeps the reading of its text.
+
+**What covers a part.** A rule's citation, a verbatim excerpt from inside the part,
+or a precise deferral. A label by itself is no excerpt. An excerpt that runs over
+two subsections counts for both, each with its share of the words; in a row with
+brackets it counts for neither. A part that only says "[Repealed]" or "[Revoked]"
+isn't asked for.
+
+**A deferral still gets a finding.** `complete-source-unit:deferral/reason-imprecise`
+reads the text without the marks. It finds no subsection (2) there and refuses
+every deferral of one, a precise one too.
+
+**German sentences.** The reader of the text takes "section 80KW" for a German
+sentence 80. With an outline, the check doesn't ask for such a sentence if it
+starts at or after the first label, where the parts cover the same words, or in a
+heading right above the first label. A line above the first label counts as a
+heading only if it has no stop, colon, semicolon or dash and no such word as "must",
+"is" or "applies". Any other sentence there keeps its demand.
 
 ## Publisher marks in New Zealand formula and condition clauses
 

@@ -24,6 +24,48 @@ _APPLICATION_HEADING = re.compile(
     r"(?:section|subpart|part|regulation|clause|schedule)s? appl(?:y|ies)[ \t]*\r?\n"
 )
 
+# Four digits are more than any provision has, and keep `int` cheap.
+_MARKED_NUMBER = re.compile(r"([1-9][0-9]{0,3})([A-Z]*)")
+_MARKED_LETTERS = re.compile(r"[a-z]+")
+_ROMAN_DIGITS = (
+    (1000, "m"),
+    (900, "cm"),
+    (500, "d"),
+    (400, "cd"),
+    (100, "c"),
+    (90, "xc"),
+    (50, "l"),
+    (40, "xl"),
+    (10, "x"),
+    (9, "ix"),
+    (5, "v"),
+    (4, "iv"),
+    (1, "i"),
+)
+
+
+@dataclass(frozen=True)
+class MarkedPart:
+    """One subsection, paragraph or subparagraph that the label marks prove.
+
+    ``start:marker_end`` is the label and ``start:end`` the whole part, up to
+    the next label of its own or a higher level, at positions in the stripped
+    body.
+    """
+
+    path: tuple[str, ...]
+    start: int
+    marker_end: int
+    end: int
+
+
+@dataclass(frozen=True)
+class MarkedOutline:
+    """All parts of a row in order, or none and the ``refusal`` that says why."""
+
+    parts: tuple[MarkedPart, ...] = ()
+    refusal: str = ""
+
 
 @dataclass(frozen=True)
 class PublisherSpans:
@@ -85,6 +127,15 @@ class PublisherSpans:
             return None
         return 0, start
 
+    def numbered_label_count(self) -> int:
+        """How many labels are a number, alone on their line or not."""
+
+        text = self.body.strip()
+        return sum(
+            _NUMBERED_LABEL.fullmatch(text, start, end) is not None
+            for start, end in self.labels
+        )
+
     def matches(self, citation_path: str, text: str) -> bool:
         if not citation_path.startswith("nz/"):
             return False
@@ -98,6 +149,158 @@ class PublisherSpans:
             reason = "body mismatch"
         logger.warning("Refused publisher_spans for %s: %s", citation_path, reason)
         return False
+
+
+def marked_outline(marks: PublisherSpans) -> MarkedOutline:
+    """The numbered subsections of a row and what is below them, from its marks.
+
+    Every label has to take the one place that the legal order leaves it: a
+    number is a subsection, small letters below it are its paragraphs, and
+    small roman numerals below a paragraph are its subparagraphs. One label
+    that is repeated, leaves a gap, shares its line with other text while
+    another label doesn't, or fits two levels refuses the whole row. One
+    number by itself proves no list, since it can be the row's own number.
+    """
+
+    text = marks.body.strip()
+    alone = [_alone_on_line(text, start, end) for start, end in marks.labels]
+    if not any(alone):
+        return MarkedOutline(refusal="no label stands alone on its line")
+    number: str | None = None
+    letter: str | None = None
+    roman: tuple[int, str] | None = None
+    placed: list[tuple[tuple[str, ...], int, int]] = []
+    # Where the latest label of each level ends, for the unmarked-label check.
+    level_ends = [0, 0, 0]
+    for (start, end), stands_alone in zip(marks.labels, alone, strict=True):
+        token = text[start:end]
+        before = (number or "", letter or "", _roman_token(roman))
+        # The refusal is shown to people and to the reviewer: keep it short.
+        shown = f"label `{token[:20]}` at character {start}"
+        if not stands_alone:
+            return MarkedOutline(refusal=f"{shown} isn't alone on its line")
+        if _MARKED_NUMBER.fullmatch(token):
+            if not _number_follows(number, token):
+                return MarkedOutline(refusal=f"{shown} is repeated or out of order")
+            number, letter, roman = token, None, None
+            path = (token,)
+        elif _MARKED_LETTERS.fullmatch(token):
+            is_letter = number is not None and (
+                token == "a" if letter is None else _suffix_follows(letter, token, "a")
+            )
+            next_roman = None if letter is None else _next_roman(roman, token)
+            if is_letter and next_roman is not None:
+                return MarkedOutline(refusal=f"{shown} can be read at two levels")
+            if is_letter:
+                letter, roman = token, None
+                path = (number, token)
+            elif next_roman is not None:
+                roman = next_roman
+                path = (number, letter, token)
+            else:
+                return MarkedOutline(refusal=f"{shown} is repeated or out of order")
+        else:
+            return MarkedOutline(
+                refusal=f"{shown} is no number, small letter or small roman numeral"
+            )
+        level = len(path) - 1
+        skipped = _skipped_insertion(before[level], token)
+        if skipped and any(
+            line.strip() == skipped
+            for line in re.split(r"[\r\n]", text[level_ends[level] : start])
+        ):
+            return MarkedOutline(refusal=f"{shown} follows an unmarked `{skipped}`")
+        placed.append((path, start, end))
+        level_ends[level] = end
+    if sum(len(path) == 1 for path, _, _ in placed) < 2:
+        return MarkedOutline(refusal="fewer than two numbered labels")
+
+    parts: list[MarkedPart] = []
+    # The nearest later label at each level or above it.
+    ends = [len(text)] * 3
+    for path, start, marker_end in reversed(placed):
+        level = len(path) - 1
+        parts.append(MarkedPart(path, start, marker_end, ends[level]))
+        ends[level:] = [start] * (3 - level)
+    return MarkedOutline(parts=tuple(reversed(parts)))
+
+
+def _alone_on_line(text: str, start: int, end: int) -> bool:
+    while start and text[start - 1] not in "\r\n":
+        start -= 1
+        if not text[start].isspace():
+            return False
+    while end < len(text) and text[end] not in "\r\n":
+        if not text[end].isspace():
+            return False
+        end += 1
+    return True
+
+
+def _suffix_follows(previous: str, token: str, first: str) -> bool:
+    """Whether inserted letters come next: B, then BA, BB, C.
+
+    An insertion adds a letter to the label that it follows. The Income Tax
+    Act 2007 starts with B (2, 2B), other Acts with A (2, 2A), so both count.
+    """
+
+    if not token:
+        return False
+    last = len(token) - 1
+    if token[:last] == previous:
+        return ord(token[last]) - ord(first) in (0, 1)
+    return (
+        len(token) <= len(previous)
+        and token[:last] == previous[:last]
+        and ord(token[last]) == ord(previous[last]) + 1
+    )
+
+
+def _number_follows(previous: str | None, token: str) -> bool:
+    if previous is None:
+        return token == "1"
+    (old, old_letters), (new, letters) = (
+        _MARKED_NUMBER.fullmatch(label).groups() for label in (previous, token)
+    )
+    if new == old:
+        return _suffix_follows(old_letters, letters, "A")
+    return not letters and int(new) == int(old) + 1
+
+
+def _roman(value: int) -> str:
+    numeral = ""
+    for size, digits in _ROMAN_DIGITS:
+        while value >= size:
+            numeral += digits
+            value -= size
+    return numeral
+
+
+def _roman_token(numeral: tuple[int, str] | None) -> str:
+    return "" if numeral is None else _roman(numeral[0]) + numeral[1]
+
+
+def _next_roman(previous: tuple[int, str] | None, token: str) -> tuple[int, str] | None:
+    """The value and inserted letters of a numeral that comes next (iia after ii)."""
+
+    if previous is None:
+        return (1, "") if token == "i" else None
+    value, letters = previous
+    if token == _roman(value + 1):
+        return value + 1, ""
+    base = _roman(value)
+    inserted = token[len(base) :]
+    if token.startswith(base) and _suffix_follows(letters, inserted, "a"):
+        return value, inserted
+    return None
+
+
+def _skipped_insertion(previous: str, token: str) -> str:
+    """The label left out between 2 and 2B: 2A."""
+
+    if previous and token[:-1] == previous and token[-1:] in ("b", "B"):
+        return previous + ("a" if token[-1] == "b" else "A")
+    return ""
 
 
 def parse_publisher_spans(

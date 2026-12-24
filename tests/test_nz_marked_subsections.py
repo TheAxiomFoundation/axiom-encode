@@ -1,0 +1,600 @@
+"""New Zealand's numbered subsections, read from the publisher's label marks.
+
+All laws and modules here are made up, but for two sentences of section ME 1 of
+the Income Tax Act 2007 that issue #2879 quotes.
+"""
+
+import random
+import re
+import time
+from collections import Counter
+
+import pytest
+import yaml
+
+from axiom_encode import checks
+from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.harness.publisher_spans import marked_outline, parse_publisher_spans
+
+NZ = "nz/statute/kites/section/8"
+TARGET = "nz:statutes/kites/section/8"
+STRUCTURE = "complete-source-unit:structure/branch-unencoded"
+UNREAD = "complete-source-unit:structure/marked-labels-unread"
+IMPRECISE = "complete-source-unit:deferral/reason-imprecise"
+
+LAW = """1
+The kite levy is calculated using the formula—
+full levy × weeks flown ÷ 52.
+2
+A pilot must carry the receipt for the kite levy on board.
+"""
+FIRST = "The kite levy is calculated using the formula"
+SECOND = "A pilot must carry the receipt for the kite levy on board."
+FILING = """1
+The kite levy is calculated using the formula.
+2
+The pilot must file a federal return copy.
+"""
+PRECISE = (
+    f"{NZ}(2) cannot be encoded until the runtime has a document-filing "
+    "capability for the required federal return copy."
+)
+LABEL_LINE = re.compile(
+    r"^[^\S\r\n]*([0-9]+[A-Z]*|[a-z]{1,5}|[A-Z])[^\S\r\n]*\r?$", re.MULTILINE
+)
+
+
+def marks_of(body, *, skip=(), extra=()):
+    """Mark every line that holds only a label, but for the ``skip``-th ones."""
+
+    spans = [
+        [match.start(1), match.end(1), "label"]
+        for index, match in enumerate(LABEL_LINE.finditer(body))
+        if index not in skip
+    ]
+    return parse_publisher_spans(sorted([*spans, *extra]), body=body, citation_path=NZ)
+
+
+def rule(*excerpts, source="", name="kite_levy"):
+    return {
+        "name": name,
+        "kind": "derived",
+        "entity": "Pilot",
+        "dtype": "Money",
+        "period": "Year",
+        "source": source,
+        "versions": [{"effective_from": "2020-01-01", "formula": "full_levy"}],
+        "metadata": {
+            "proof": {
+                "atoms": [
+                    {
+                        "path": "versions[0].formula",
+                        "kind": "formula",
+                        "source": {"corpus_citation_path": NZ, "excerpt": excerpt},
+                    }
+                    for excerpt in excerpts
+                ]
+            }
+        },
+    }
+
+
+def deferral(reason, path="2"):
+    return {"output": f"{TARGET}/{path}#receipt", "reason": reason}
+
+
+def analyze(body, rules=(), marks=None, deferred=(), citation=NZ):
+    content = yaml.safe_dump(
+        {
+            "format": "rulespec/v1",
+            "module": {"deferred_outputs": list(deferred)} if deferred else {},
+            "rules": list(rules),
+        },
+        allow_unicode=True,
+    )
+    return sc.analyze_complete_source_unit(
+        content,
+        body,
+        corpus_citation_path=citation,
+        publisher_spans=marks,
+        test_cases=[],
+        extract_numeric_occurrences=(
+            vp.extract_typed_numeric_inventory_occurrences_from_text
+        ),
+        extract_named_scalars=vp.extract_named_scalar_occurrences,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
+    )
+
+
+def found(analysis, check):
+    return [issue for issue in analysis.issues if getattr(issue, "check", "") == check]
+
+
+def asked(analysis):
+    """The parts that the structure check asks for, as `2/a`."""
+
+    return [issue.subject.branch for issue in found(analysis, STRUCTURE)]
+
+
+def paths(body, **options):
+    outline = marked_outline(marks_of(body, **options))
+    assert not outline.parts or not outline.refusal
+    return ["/".join(part.path) for part in outline.parts]
+
+
+def refusal(body, **options):
+    """Why the row has no parts, after checking what the whole check makes of it."""
+
+    marks = marks_of(body, **options)
+    outline = marked_outline(marks)
+    assert outline.parts == ()
+    before, after = _before_and_after(body, [rule("kite")], marks)
+    extra = found(after, UNREAD)
+    assert [i for i in after.issues if i not in extra] == list(before.issues)
+    assert len(extra) == 1 and outline.refusal in extra[0]
+    return outline.refusal
+
+
+def _before_and_after(body, rules, marks, deferred=()):
+    """The findings on main and those of this version, from the same marks."""
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sc, "_marked_structure", lambda *a, **k: sc._StructureReading())
+        before = analyze(body, rules, marks, deferred)
+    return before, analyze(body, rules, marks, deferred)
+
+
+# --- what the check asks for -------------------------------------------------
+
+
+def test_a_skipped_subsection_is_refused_like_a_bracketed_one():
+    bracketed = LAW.replace("1\n", "(1) ", 1).replace("\n2\n", "\n(2) ")
+    (expected,) = found(analyze(bracketed, [rule(FIRST)]), STRUCTURE)
+    (issue,) = found(analyze(LAW, [rule(FIRST)], marks_of(LAW)), STRUCTURE)
+    assert str(issue) == str(expected)
+    assert "Source branch (2) at nz/statute/kites/section/8(2)" in issue
+    assert (issue.subject.branch, issue.subject.clause) == (
+        expected.subject.branch,
+        expected.subject.clause,
+    )
+    assert (issue.expected, issue.found) == (expected.expected, expected.found)
+    # The finding that main doesn't have.
+    assert asked(analyze(LAW, [rule(FIRST)])) == []
+
+
+def test_nested_parts_read_like_bracketed_ones():
+    text = "1\nA levy is due if the kite—\na\nis red; or\nb\nhas a tail that—\ni\nis long; or\nii\nis blue.\n2\nPay it.\n"
+    bracketed = re.sub(r"(?m)^(1|2|a|b|i|ii)\n", r"(\1) ", text)
+    for rules in ([rule("Pay it.")], [rule("is long", "is blue", "is red")]):
+        expected = found(analyze(bracketed, rules), STRUCTURE)
+        issues = found(analyze(text, rules, marks_of(text)), STRUCTURE)
+        assert [i.subject.branch for i in issues] == [
+            i.subject.branch for i in expected
+        ]
+        assert [i.subject.clause for i in issues] == [
+            i.subject.clause for i in expected
+        ]
+        # Offsets and quoted labels differ, since the texts do.
+        assert [i.split("Exact parent")[0] for i in issues] == [
+            i.split("Exact parent")[0] for i in expected
+        ]
+
+
+@pytest.mark.parametrize(
+    "rules, missing",
+    [
+        ([rule(FIRST, SECOND)], []),
+        ([rule(FIRST), rule(source=f"{NZ}(2)", name="receipt")], []),
+        ([rule(SECOND)], ["1"]),
+        ([rule(FIRST, "the kite levy on board")], []),
+        # One excerpt over both, with and without the first label.
+        ([rule(LAW.strip())], []),
+        ([rule("weeks flown ÷ 52.\n2\nA pilot must")], []),
+        # An excerpt that reaches the label of (2) and no word of it.
+        ([rule("weeks flown ÷ 52.\n2")], ["2"]),
+        ([rule("1\nThe kite levy is calculated")], ["2"]),
+        # A label is no excerpt, and a quote with a label left out isn't verbatim.
+        ([rule(FIRST, "2")], ["2"]),
+        ([rule("÷ 52. A pilot must carry")], ["1", "2"]),
+        ([rule("Nothing like this.")], ["1", "2"]),
+        ([rule(source=NZ)], ["1", "2"]),
+    ],
+)
+def test_what_covers_a_part(rules, missing):
+    assert asked(analyze(LAW, rules, marks_of(LAW))) == missing
+
+
+def test_an_excerpt_over_two_subsections_counts_for_the_deepest_holders():
+    body = "1\nPay if—\na\nit is red; or\nb\nit is blue.\n2\nStop if—\na\nit rains.\n"
+    marks = marks_of(body)
+    assert asked(analyze(body, [rule("it is blue.\n2\nStop if—")], marks)) == [
+        "1",
+        "1/a",
+        "2/a",
+    ]
+    # A text that the row prints twice names no place.
+    twice = "1\nStop.\n2\nGo.\n3\nStop.\n4\nGo.\n"
+    assert asked(analyze(twice, [rule("Stop.\n2\nGo.")], marks_of(twice))) == ["3", "4"]
+    again = "1\na\nGo.\nb\nStop.\n2\na\nGo.\nb\nStop.\n"
+    assert asked(analyze(again, [rule("a\nGo.\nb\nStop.")], marks_of(again))) == [
+        "1/a",
+        "1/b",
+        "2/a",
+        "2/b",
+    ]
+
+
+def test_deferrals():
+    marks = marks_of(FILING)
+    precise = analyze(FILING, [rule(FIRST)], marks, [deferral(PRECISE)])
+    assert asked(precise) == []
+    # Main refuses every deferral of a part that it doesn't read, and #2904 lets
+    # no finding but the false sentences go. So this one stays.
+    assert len(found(precise, IMPRECISE)) == 1
+    assert "Until it is precise" not in found(precise, IMPRECISE)[0]
+    vague = analyze(FILING, [rule(FIRST)], marks, [deferral("Later.")])
+    (issue,) = found(vague, IMPRECISE)
+    assert "1 source branch that it would cover is neither encoded" in issue
+    assert issue.split("\n")[0].endswith("dependency: `2`.")
+    # The deferral of a part covers what is below it and nothing beside it.
+    body = FILING + "a\nand sign it.\n3\nStop.\n"
+    analysis = analyze(body, [rule(FIRST)], marks_of(body), [deferral(PRECISE)])
+    assert asked(analysis) == ["3"]
+    elsewhere = analyze(
+        FILING, [rule(FIRST)], marks, [deferral(PRECISE.replace("(2)", "(1)"), "1")]
+    )
+    assert asked(elsewhere) == ["2"]
+
+
+def test_a_wrapper_or_a_repealed_part_has_no_words_to_ask_for():
+    body = "1\na\nPay.\nb\nFly.\n2\n[Repealed]\n3\n[Revoked]\n4\nStop.\n"
+    assert paths(body) == ["1", "1/a", "1/b", "2", "3", "4"]
+    marks = marks_of(body)
+    assert asked(analyze(body, [], marks)) == ["1/a", "1/b", "4"]
+    live = body.replace("[Repealed]", "[Repealed] Pay again.")
+    assert "2" in asked(analyze(live, [], marks_of(live)))
+
+
+# --- the outline -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "labels, expected",
+    [
+        ("1 a i ii iii iv b 2 a", "1 1/a 1/a/i 1/a/ii 1/a/iii 1/a/iv 1/b 2 2/a"),
+        ("1 2 2A 2AA 2B 2BA 3", "1 2 2A 2AA 2B 2BA 3"),
+        ("1 2 3 3B 3C 3CB 3CC 4", "1 2 3 3B 3C 3CB 3CC 4"),
+        ("1 a ab b ba bb c 2", "1 1/a 1/ab 1/b 1/ba 1/bb 1/c 2"),
+        (
+            "1 a i ia ii iia iib iii 2",
+            "1 1/a 1/a/i 1/a/ia 1/a/ii 1/a/iia 1/a/iib 1/a/iii 2",
+        ),
+    ],
+)
+def test_levels_and_inserted_labels(labels, expected):
+    body = "".join(f"{label}\nThe kite flies.\n" for label in labels.split())
+    assert paths(body) == expected.split()
+
+
+def test_long_lists_reach_z_and_nine():
+    numbers = "".join(f"{n}\nFly.\n" for n in range(1, 121))
+    assert len(paths(numbers)) == 120
+    letters = "1\n" + "".join(f"{chr(c)}\nFly.\n" for c in range(97, 105)) + "2\nGo.\n"
+    assert paths(letters)[-2:] == ["1/h", "2"]
+
+
+def test_headings_formula_items_tables_definitions_and_history():
+    body = """Kite levy
+1
+The levy is—
+a × b ÷ c
+where—
+a
+is the full levy:
+b
+is the weeks flown:
+c
+is 52.
+Receipts
+2
+In this section,—
+kite means a thing that flies
+52
+pilot means a person.
+Compare: 1969 No 20 s 4
+Section 8(2): amended, on 1 April 2020, by section 3 of the Kites Act 2020.
+"""
+    # The formula's items and the 52 stand alone on their lines without a mark.
+    marks = marks_of(body, skip=(1, 2, 3, 5))
+    outline = marked_outline(marks)
+    assert [part.path for part in outline.parts] == [("1",), ("2",)]
+    first, second = outline.parts
+    assert body[first.start : first.marker_end] == "1"
+    assert body[first.end :].startswith("2\nIn this section")
+    assert second.end == len(body.strip())
+    # The heading above the first label is no part.
+    assert asked(analyze(body, [rule("Kite levy")], marks)) == ["1", "2"]
+    assert asked(analyze(body, [rule("The levy is—")], marks)) == ["2"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda text: text.replace("\n", "\r\n"),
+        lambda text: text.replace("\n2\n", "\n2\u00a0\n"),
+        lambda text: text.replace("\n2\n", "\n\u00a0 2 \r\n"),
+        lambda text: "\r\n \u2003" + text + "\n\n",
+        lambda text: text.replace("pilot", "kaiārahi mānu tukutuku"),
+    ],
+)
+def test_line_ends_spaces_and_macrons(change):
+    body = change(LAW)
+    marks = marks_of(body)
+    assert [part.path for part in marked_outline(marks).parts] == [("1",), ("2",)]
+    (issue,) = found(analyze(body, [rule(FIRST)], marks), STRUCTURE)
+    start, end = map(int, issue.subject.span.split(":"))
+    assert body.strip()[start:end].startswith("2")
+    second = change(SECOND).strip()
+    assert asked(analyze(body, [rule(FIRST, second)], marks)) == []
+
+
+def test_an_outline_needs_two_numbers():
+    body = "1\nThe kite flies.\na\nhigh; or\nb\nlow.\n"
+    assert marked_outline(marks_of(body)).refusal == "fewer than two numbered labels"
+    before, after = _before_and_after(body, [], marks_of(body))
+    assert before == after
+
+
+# --- the refusals ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "labels, label, why",
+    [
+        ("1 2 2 3", "2", "repeated or out of order"),
+        ("1 a a 2", "a", "repeated or out of order"),
+        ("1 a i i 2", "i", "repeated or out of order"),
+        ("1 2 4", "4", "repeated or out of order"),
+        ("2 3", "2", "repeated or out of order"),
+        ("1 a c 2", "c", "repeated or out of order"),
+        ("1 a i iii 2", "iii", "repeated or out of order"),
+        ("1 b 2", "b", "repeated or out of order"),
+        ("1 3 2", "3", "repeated or out of order"),
+        ("1 2 2C 3", "2C", "repeated or out of order"),
+        ("1 2 2BA 3", "2BA", "repeated or out of order"),
+        ("1 2 3B 4", "3B", "repeated or out of order"),
+        ("1 2B 2 3", "2B", "repeated or out of order"),
+        ("1 2 2B 2A 3", "2A", "repeated or out of order"),
+        ("1 2 2A 2A 3", "2A", "repeated or out of order"),
+        ("1AA 1 2", "1AA", "repeated or out of order"),
+        ("1 a ac b 2", "ac", "repeated or out of order"),
+        ("1 a i iic 2", "iic", "repeated or out of order"),
+        ("a 1 2", "a", "repeated or out of order"),
+        ("1 i ii 2", "i", "repeated or out of order"),
+        ("1 a b c d e f g h i 2", "i", "can be read at two levels"),
+        ("1 a A B 2", "A", "is no number, small letter or small roman numeral"),
+        ("1 02 2", "02", "is no number, small letter or small roman numeral"),
+    ],
+)
+def test_one_wrong_label_refuses_the_whole_row(labels, label, why):
+    body = "".join(f"{name}\nThe kite flies.\n" for name in labels.split())
+    reason = refusal(body)
+    assert reason.startswith(f"label `{label}` at character ")
+    assert reason.endswith(why)
+
+
+def test_a_label_on_a_shared_line_refuses_the_whole_row():
+    body = LAW + "3 The levy is due.\n"
+    at = body.index("3 The")
+    options = {"extra": [[at, at + 1, "label"]]}
+    assert refusal(body, **options).endswith("isn't alone on its line")
+    before = "1\nPay.\nSee 2\nStop.\n3\nGo.\n"
+    at = before.index("2")
+    assert refusal(before, extra=[[at, at + 1, "label"]]).endswith("on its line")
+    inline = "1 Pay.\n2 Stop.\n"
+    options = {"extra": [[0, 1, "label"], [7, 8, "label"]]}
+    assert refusal(inline, **options) == "no label stands alone on its line"
+
+
+def test_an_unmarked_inserted_label_refuses_the_whole_row():
+    body = "1\nPay.\n2\nStop.\na\nnow.\n2A\nGo.\n2B\nFly.\n"
+    assert refusal(body, skip=(3,)).endswith("follows an unmarked `2A`")
+    assert paths(body.replace("2A\n", ""))[-1] == "2B"
+    # The same line elsewhere is no such label.
+    assert paths("2A\n" + body.replace("2A\n", ""), skip=(0,))[-1] == "2B"
+
+
+def test_the_advisory_finding_does_not_block():
+    body = "1\nPay.\n2\nStop.\n4\nGo.\n"
+    analysis = analyze(body, [rule("Pay.")], marks_of(body))
+    blocking, advisory = checks.partition_by_enforcement(analysis.issues)
+    assert [issue.check for issue in advisory] == [UNREAD]
+    assert UNREAD not in {getattr(issue, "check", None) for issue in blocking}
+
+
+# --- rows that this change leaves alone --------------------------------------
+
+
+def test_rows_without_fitting_marks_and_other_countries():
+    marks = marks_of(LAW)
+    plain = analyze(LAW, [rule(FIRST)])
+    empty = parse_publisher_spans([], body=LAW, citation_path=NZ)
+    assert analyze(LAW, [rule(FIRST)], empty) == plain
+    changed = LAW.replace("board", "deck")
+    assert analyze(changed, [rule(FIRST)], marks) == analyze(changed, [rule(FIRST)])
+    for citation in ("uk/statute/kites/section/8", "de/statute/kites/8", NZ + "9"):
+        assert analyze(LAW, [rule(FIRST)], marks, citation=citation) == analyze(
+            LAW, [rule(FIRST)], citation=citation
+        )
+
+
+# --- the false German sentences ----------------------------------------------
+
+HEADING = "Relationship with section 80KW of the Tax Administration Act 1994"
+OVERRIDE = (
+    "This section is overridden by section 80KW of the Tax Administration Act 1994."
+)
+
+
+def sentences(analysis):
+    return [branch for branch in asked(analysis) if branch and "satz-" in branch]
+
+
+@pytest.mark.parametrize("above", ["", HEADING + "\n"])
+def test_both_false_sentences_of_section_me_1_go(above):
+    body = f"{above}1\nThe levy is due.\n{HEADING}\n2\n{OVERRIDE}\n"
+    marks = marks_of(body)
+    rules = [rule("The levy is due.")] if not above else []
+    before, after = _before_and_after(body, rules, marks)
+    assert sentences(before)
+    assert sentences(after) == []
+    # What the false sentence asked for by accident (#2892), (2) now asks for.
+    assert "2" in asked(after)
+    encoded = [rule("The levy is due.", OVERRIDE)]
+    assert asked(analyze(body, encoded, marks)) == []
+
+
+def test_a_false_sentence_stays_where_nothing_else_asks_for_subsection_2():
+    body = f"1\nThe levy is due.\nSee section 80KI of the Kites Act.\n2\n{SECOND}\n"
+    rules = [rule("The levy is due.")]
+    # Without marks, and with marks that give no outline, it is the only demand.
+    assert asked(analyze(body, rules)) == ["satz-80"]
+    broken = body + "2\nStop.\n"
+    assert asked(analyze(broken, rules, marks_of(broken))) == ["satz-80"]
+    assert asked(analyze(body, rules, marks_of(body))) == ["2"]
+
+
+@pytest.mark.parametrize(
+    "above",
+    [
+        "A pilot under section 80KW must pay the levy",
+        "The levy under section 80KW of the Kites Act.",
+        "For each pilot under section 80KW of the Kites Act—",
+        "Levy under section 80KW of the Kites Act\nNo person flies at night.",
+        "Section 80KW applies to a pilot",
+        "Levy under section 80KW of the Kites Act,\nbut only by day",
+    ],
+)
+def test_a_false_sentence_in_a_lead_in_stays(above):
+    body = f"{above}\n1\nThe levy is due.\n2\nStop.\n"
+    before, after = _before_and_after(body, [], marks_of(body))
+    assert sentences(before) == sentences(after) == ["satz-80"]
+
+
+def test_a_boundary_under_a_false_sentence_is_asked_for_by_itself():
+    # Main folds this demand into the finding on the false sentence.
+    body = (
+        "1\nThe levy is due.\nSee section 80KI of the Kites Act.\n"
+        "2\nA pilot pays the levy if the pilot is at least 18 years old.\n"
+    )
+    before, after = _before_and_after(body, [rule("The levy is due.")], marks_of(body))
+    gone = set(map(str, before.issues)) - set(map(str, after.issues))
+    assert all("Satz 80 " in message for message in gone)
+
+
+# --- before and after on made-up rows ----------------------------------------
+
+LINES = (
+    "The kite levy is $40.",
+    "A pilot must pay the levy if the kite is red.",
+    "This section is overridden by section 80KW of the Kites Act 1994.",
+    "The levy is a × b ÷ 52.",
+    "A pilot aged 18 or over may fly for more than 28 days.",
+    "Unless section 12B applies, the levy is rounded up to the nearest dollar.",
+    "[Repealed]",
+    "kite means a thing that flies.",
+    "7",
+)
+HEADINGS = ("Kite levy", HEADING, "When this section applies", "For a pilot,—")
+LADDERS = (
+    "1 2 3",
+    "1 a b 2 a i ii b 3",
+    "1 2 2B 2BA 3",
+    "1 a ab b 2",
+    "1 2 2 3",
+    "1 3",
+    "1 a b c d e f g h i 2",
+    "1",
+    "a b",
+    "",
+)
+
+
+def made_up_case(seed):
+    pick = random.Random(seed)
+    lines = [pick.choice(HEADINGS)] if pick.random() < 0.5 else []
+    for label in pick.choice(LADDERS).split():
+        if pick.random() < 0.2:
+            lines.append(pick.choice(HEADINGS))
+        lines.append(label)
+        lines += pick.choices(LINES, k=pick.choice((0, 1, 1, 2)))
+    end = pick.choice(("\n", "\r\n"))
+    body = end.join(lines or ["Fly."]) + end
+    labels = len(LABEL_LINE.findall(body))
+    skip = {i for i in range(labels) if pick.random() < 0.05}
+    texts = [line for line in lines if len(line) > 5]
+    rules = [
+        rule(
+            *pick.sample(texts, min(len(texts), pick.randint(0, 3))),
+            source=pick.choice(("", NZ, f"{NZ}(1)", f"{NZ}(2)(a)")),
+            name=f"rule_{index}",
+        )
+        for index in range(pick.randint(0, 2))
+    ]
+    deferred = [
+        deferral(pick.choice((PRECISE, "Later.")), pick.choice(("1", "2", "2/a")))
+        for _ in range(pick.choice((0, 0, 1)))
+    ]
+    return body, rules, marks_of(body, skip=skip), deferred
+
+
+def finding_key(issue):
+    """A finding, whether or not it also names parts that wait behind it."""
+
+    text = re.sub(r" Until it is precise, .*?: `[^\n]*`\.(?=\n|$)", "", str(issue))
+    return getattr(issue, "check", None), text
+
+
+def test_no_finding_goes_but_false_sentences():
+    seen = Counter()
+    for seed in range(400):
+        body, rules, marks, deferred = made_up_case(seed)
+        before, after = _before_and_after(body, rules, marks, deferred)
+        kept = {finding_key(issue) for issue in after.issues}
+        outline = marked_outline(marks)
+        for issue in before.issues:
+            seen["before"] += 1
+            if finding_key(issue) in kept:
+                continue
+            seen["gone"] += 1
+            assert outline.parts and issue.check == STRUCTURE
+            assert "satz-" in issue.subject.branch
+        new = {finding_key(i) for i in after.issues} - {
+            finding_key(i) for i in before.issues
+        }
+        seen["new"] += len(new)
+        seen["outlines"] += bool(outline.parts)
+        if not outline.parts:
+            assert {check for check, _ in new} <= {UNREAD}
+    assert seen["before"] > 1500 and seen["outlines"] > 60
+    assert seen["gone"] > 20 and seen["new"] > 100
+
+
+# --- time --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "1\n" + "The kite flies high. " * 5000 + "\n2\nStop.\n",
+        "".join(f"{n}\nFly.\n" for n in range(1, 5001)),
+        "1\n" + " " * 100_000 + "\n2\nStop.\n",
+    ],
+)
+def test_the_outline_is_fast(body):
+    marks = marks_of(body)
+    start = time.perf_counter()
+    outline = marked_outline(marks)
+    assert time.perf_counter() - start < 1
+    assert outline.parts
