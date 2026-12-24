@@ -174,8 +174,14 @@ def test_parts_of_a_sentence_and_paragraphs_are_not_categories(source):
     assert _categories(_module("oars", "sails", "ropes", "flags"), source) == []
 
 
-def test_the_first_member_after_a_colon_is_a_category():
-    source = "Deduct these costs: anchors, oars, or sails."
+def test_a_heading_does_not_open_a_list():
+    source = "Boat costs\n\nUnder this rule, deduct oars, sails, ropes, or flags."
+    assert _categories(_module("oars", "sails", "ropes", "flags"), source) == []
+
+
+@pytest.mark.parametrize("lead", ["Deduct these costs: ", "Deduct the cost of\n\n"])
+def test_the_first_member_after_a_colon_is_a_category(lead):
+    source = lead + "anchors, oars, or sails."
     assert _categories(_module("oars", "sails"), source) == ["anchors"]
 
 

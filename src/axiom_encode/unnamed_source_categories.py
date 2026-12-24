@@ -37,7 +37,9 @@ The rule
 
 Known misses: a list inside parentheses, a list of two, a list whose members
 are the terms of more than one formula, and a member that a description
-mentions for another reason.
+mentions for another reason. Known false findings: the lead-in after a caption
+with a colon ("Note: Under this rule, ..."), and a marked paragraph whose second
+sentence starts on a new line.
 
 The English words that the rule reads are conjunctions: "and" and "or" close a
 series, and a part that starts with "but" is not a member. There is no list of
@@ -369,7 +371,9 @@ def _run(source: str, parts: list[tuple[int, int]]) -> Iterable[list[_Member]]:
     opens = source[: parts[0][0]].rstrip()[-1:] if parts else ""
     # After a colon or a dash, or after a paragraph break inside a sentence, the
     # first part is a member; at the start of a sentence it holds the lead-in.
-    listed = opens in (":", "—") or opens.isalnum()
+    listed = opens in (":", "—") or (
+        opens.isalnum() and source[parts[0][0] : parts[0][1]].lstrip()[:1].islower()
+    )
     members = [
         _member(source, start, end, index > 0 or listed)
         for index, (start, end) in enumerate(parts)
