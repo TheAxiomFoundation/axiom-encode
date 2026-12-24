@@ -1252,7 +1252,7 @@ the signature.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and
-its binding stand in its place (see the activation preconditions above). A
+its binding stand in its place (see "Trusted review status" above). A
 pin cascade (receipt with `pin_cascade`) fails packaging, because
 publication of pinner manifests is not wired. An oracle
 comparison of old, new and reference values is not part of this lane.
