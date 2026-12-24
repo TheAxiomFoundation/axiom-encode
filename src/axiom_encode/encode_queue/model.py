@@ -998,6 +998,8 @@ def validate_attempts(document: Any) -> dict[str, Any]:
             raise QueueError(f"{item}.outcome is unknown")
         parse_time(entry["at"])
         named = entry["sources"]
+        if not all(isinstance(label, str) for label in named):
+            raise QueueError(f"{item}.sources has an element that is not a text")
         if not named or named != sorted(set(named)):
             raise QueueError(f"{item}.sources is not a sorted list of sources")
         for label in named:

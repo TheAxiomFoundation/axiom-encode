@@ -320,7 +320,10 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         metavar="LABEL",
         help="Remove a source of the published list that this publish has no "
-        "file for. Without it, a publish that leaves out a source is refused.",
+        "file for. Without it, a publish that leaves out a source is refused. "
+        "A drop excuses a lost or less blocking entry only when every source "
+        "of the entry is dropped: a drop that loses or lowers an entry that "
+        "another source still names also needs --allow-shrink.",
     )
     publish.add_argument(
         "--repair",

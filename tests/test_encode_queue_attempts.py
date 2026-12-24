@@ -344,6 +344,9 @@ def test_bad_publish_input_is_refused(store):
         (lambda d: d["attempts"][0].update(sources=["other"]), "not a listed source"),
         (lambda d: d["attempts"][0].update(sources=[]), "not a sorted list"),
         (lambda d: d["attempts"][0].update(sources=["b", "a"]), "not a sorted list"),
+        # Not a text: a QueueError, never a TypeError of the sort.
+        (lambda d: d["attempts"][0].update(sources=[{}]), "not a text"),
+        (lambda d: d["attempts"][0].update(sources=["run-1", 3]), "not a text"),
         (lambda d: d["attempts"].append(dict(d["attempts"][0])), "repeats a citation"),
         (lambda d: d["attempts"][0].update(encoder_version="-x"), "encoder version"),
         (lambda d: d["attempts"][0].update(path="/tmp/x"), "unknown fields"),
