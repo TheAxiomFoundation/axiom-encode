@@ -7,7 +7,13 @@ import yaml
 
 from axiom_encode.harness.non_computational import (
     CHECK_NON_COMPUTATIONAL_UNPROVEN,
-    is_delegation_only_module,
+    has_no_rules,
+    is_deferred_only_module,
+    is_empty_module_claim,
+    zero_rule_admission_refusal,
+)
+from axiom_encode.harness.source_completeness import (
+    CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT,
 )
 from tests.test_source_completeness_fail_closed import _analyze
 
@@ -105,10 +111,35 @@ def test_a_unit_without_branches_is_refused_too():
     assert CHECK_NON_COMPUTATIONAL_UNPROVEN.id in _checks([_record()], STATE_LAW, [])
 
 
-def test_the_record_is_no_proof_of_a_blank_page():
+def test_the_refusal_names_the_record():
+    source = STATE_LAW
+    issues = _analyze(_module([_record()], source), source, CITATION, []).issues
+    message = next(
+        str(i) for i in issues if i.check == CHECK_NON_COMPUTATIONAL_UNPROVEN.id
+    )
+    assert "`delegates`" in message
+    issues = _analyze(_module([], source), source, CITATION, []).issues
+    assert all("`delegates`" not in str(i) for i in issues)
+
+
+def test_the_record_on_a_blank_page_is_the_same_as_an_empty_module():
     page = "This page is intentionally left blank."
-    assert CHECK_NON_COMPUTATIONAL_UNPROVEN.id not in _checks([], page, [])
-    assert CHECK_NON_COMPUTATIONAL_UNPROVEN.id in _checks([_record()], page, [])
+    for rules in ([], [_record()]):
+        analysis = _analyze(_module(rules, page), page, CITATION, [])
+        assert list(analysis.issues) == []
+        assert analysis.non_computational is not None
+        assert zero_rule_admission_refusal(_module(rules, page)) is not None
+
+
+def test_a_deferral_of_another_unit_does_not_help():
+    foreign = {
+        "output": "us:regulations/20-cfr/610/4#other_unit_amount",
+        "reason": "Cannot be computed until 20 CFR 610.4 is encoded.",
+    }
+    for rules in ([], [_record()]):
+        assert CHECK_DEFERRAL_NO_RULE_FOREIGN_UNIT.id in _checks(
+            rules, STATE_LAW, [], [foreign]
+        )
 
 
 def test_the_record_does_not_cover_a_branch_beside_a_rule():
@@ -123,20 +154,41 @@ def test_a_rule_that_reads_the_state_amount_passes_with_and_without_the_record()
     assert _checks([*rules, _record()], TWO_BRANCHES, cases) == []
 
 
+def test_a_restates_record_still_covers_its_branch():
+    rules = [RATE, WEEKLY, _record("restates")]
+    assert _checks(rules, TWO_BRANCHES, [TOTAL_CASE]) == []
+
+
+def test_a_deferral_with_the_record_is_a_deferral_only_module():
+    deferral = {"module": {"deferred_outputs": [{"output": "x"}]}}
+    for rules in ([], [_record()]):
+        payload = {"format": "rulespec/v1", "rules": rules, **deferral}
+        assert is_deferred_only_module(payload)
+        assert not is_empty_module_claim(payload)
+        refusal = zero_rule_admission_refusal(yaml.safe_dump(payload))
+        assert refusal is not None and "deferred_only" in refusal
+
+
 @pytest.mark.parametrize(
-    ("payload", "expected"),
+    ("rules", "expected"),
     [
-        ({"rules": [_record()]}, True),
-        ({"rules": [_record(), _record("cites")]}, True),
-        ({"rules": [_record(), {"name": "r", "kind": "data_relation"}]}, True),
-        ({"rules": [_record(), RATE]}, False),
-        ({"rules": [_record(), WEEKLY]}, False),
-        ({"rules": [_record("restates")]}, False),
-        ({"rules": []}, False),
-        ({"rules": None}, False),
-        ({"rules": [_record()], "module": {"deferred_outputs": [{}]}}, False),
-        ([], False),
+        (None, True),
+        ([], True),
+        ([_record()], True),
+        ([_record(" Delegates ")], True),
+        ([{**_record(), "kind": "Source_Relation"}], True),
+        ([_record(), _record("cites")], False),
+        ([_record(), {"name": "r", "kind": "data_relation"}], False),
+        ([_record(), RATE], False),
+        ([_record(), WEEKLY], False),
+        ([_record(), {**WEEKLY, "kind": "derived_relation"}], False),
+        ([_record("restates")], False),
+        ([{**_record(), "kind": "derived"}], False),
+        ([{**_record(), "source_relation": "delegates"}], False),
+        (["delegates"], False),
+        ({}, False),
+        ("delegates", False),
     ],
 )
-def test_delegation_only_module(payload, expected):
-    assert is_delegation_only_module(payload) is expected
+def test_has_no_rules(rules, expected):
+    assert has_no_rules({"rules": rules}) is expected

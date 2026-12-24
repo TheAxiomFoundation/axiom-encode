@@ -108,6 +108,7 @@ from axiom_encode.harness.measurement_role_evidence import (
 from axiom_encode.harness.non_computational import (
     NonComputationalProof,
     SiblingHeadings,
+    has_no_rules,
     is_delegates_record,
     non_computational_unit_issues,
 )
@@ -13247,7 +13248,7 @@ def _no_rule_foreign_deferral_issues(
 
     module = payload.get("module")
     records = module.get("deferred_outputs") if isinstance(module, Mapping) else None
-    if not records or payload.get("rules") not in (None, []):
+    if not records or not has_no_rules(payload):
         return []
     own_targets = _own_unit_targets(corpus_citation_path)
     for record in records if isinstance(records, list) else ():
