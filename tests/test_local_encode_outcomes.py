@@ -350,7 +350,7 @@ def test_a_non_computational_status_without_its_proof_stays_unknown(
     assert result["outcome"] == runner.UNKNOWN
 
 
-def test_the_runner_reads_the_encoders_deferral_only_status(runner):
+def test_the_runner_reads_the_encoders_statuses(runner):
     from axiom_encode.harness.non_computational import (
         DEFERRED_ONLY_STATUS,
         NON_COMPUTATIONAL_STATUS,
