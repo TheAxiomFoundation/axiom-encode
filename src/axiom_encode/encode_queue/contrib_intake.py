@@ -15,17 +15,19 @@ A branch is accepted only when all of these hold (fail closed):
 - its commits beyond ``origin/main`` form one line of non-merge commits whose
   base (the merge base) is an ancestor of ``origin/main``;
 - its change set against that base is exactly one module and its companion,
-  both added, plus at most the derived index
-  (``reviewed_pr_admission._batch_scope_issue``, the admission scope rule of
-  the promotion lane, called directly), and neither path is on
-  ``origin/main``;
+  both added (``reviewed_pr_admission._batch_scope_issue``, the admission
+  scope rule of the promotion lane, called directly), both regular files
+  (mode ``100644``), and neither path is on ``origin/main``. Unlike the lane,
+  a change to the derived index is refused too: ``publish`` never makes one;
 - the module has ``module.source_verification.corpus_citation_path`` and
   ``source_sha256`` and at least one rule
   (``program_checklist.units.module_has_rules``);
 - exactly one review record names the module, and it admits these bytes
   (``candidate_review_record.unit_record_issues``: status ``passed``, the
   same citation, path and both SHA-256 values, an encoder version not newer
-  than this checkout);
+  than this checkout). The record is not signed: here it is a prefilter that
+  binds the bytes, not review evidence. The owner's own reviewers still run,
+  and no record is written to the output;
 - the record's citation is the module's own ``corpus_citation_path``, its
   RuleSpec path is the module path, and the branch name is the one that
   ``publish`` gives that citation;
@@ -33,10 +35,14 @@ A branch is accepted only when all of these hold (fail closed):
 
 A branch whose unit (key ``<short>.<module sha256[:12]>``) is already in the
 output folder, or in a ``--seen`` folder, is reported ``harvested`` and
-nothing is written: a second run is idempotent.
+nothing is written: a second run is idempotent. An error in one branch (git,
+YAML, encoding) refuses that branch only; only a failed fetch, a wrong
+origin, bad arguments or a failed write to the output stops the run.
 
-The record has the field set of the intake's own harvest, so the intake can
-import it without a change to its harvest rules. See
+The unit record has the field set of the intake's own harvest. Its ``base``
+is the ``origin/main`` commit of this run, so the owner's review builds on
+the current main; the branch's own base stays in ``intake.json``. The local
+intake must be changed to read the output folder: see
 docs/contributor-encode-queue.md, "What happens after publish".
 """
 
@@ -53,7 +59,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import yaml
 
@@ -222,8 +228,9 @@ def program_of(citation: str) -> str:
 def load_pr_bodies(path: Path) -> dict[str, list[str]]:
     """Bodies by head branch from ``gh pr list --json headRefName,body,...``.
 
-    An entry from a fork (``isCrossRepository`` true) is ignored: a candidate
-    branch is in ``rulespec-us`` itself.
+    Only an entry whose ``isCrossRepository`` is exactly false is used: a
+    candidate branch is in ``rulespec-us`` itself. An entry from a fork, or
+    one without the field, is skipped.
     """
 
     try:
@@ -234,7 +241,7 @@ def load_pr_bodies(path: Path) -> dict[str, list[str]]:
         raise IntakeError(f"{path}: not a JSON list of pull requests")
     bodies: dict[str, list[str]] = {}
     for entry in data:
-        if not isinstance(entry, dict) or entry.get("isCrossRepository") is True:
+        if not isinstance(entry, dict) or entry.get("isCrossRepository") is not False:
             continue
         name, body = entry.get("headRefName"), entry.get("body")
         if isinstance(name, str) and isinstance(body, str):
@@ -366,6 +373,10 @@ def _base(git: Git, main: str, head: str) -> str:
     if len(roots) != 1:
         raise Refused("the commits beyond origin/main are not one line")
     base = roots[0]
+    # Defensive: with one line of non-merge commits whose parent is outside
+    # the range, that parent is reachable from main and is the merge base, so
+    # this refusal cannot be reached today. It stays in case the checks above
+    # change.
     merge_base = git.raw("merge-base", main, head, check=False)
     if (
         merge_base.returncode != 0
@@ -469,6 +480,25 @@ def inspect_branch(
         return _inspect(git, branch, head, main, out, inputs)
     except Refused as refusal:
         return Outcome(branch, REFUSED, str(refusal)), None
+    except (
+        IntakeError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        yaml.YAMLError,
+        QueueError,
+    ) as error:
+        # A git or parse error of one branch refuses that branch only.
+        reason = str(error).splitlines()[0][:300] if str(error) else ""
+        return (
+            Outcome(
+                branch,
+                REFUSED,
+                f"cannot read the branch: {type(error).__name__}: {reason}",
+            ),
+            None,
+        )
 
 
 def _inspect(
@@ -481,12 +511,15 @@ def _inspect(
     base = _base(git, main, head)
 
     files = change_set(git, base, head)
+    if any(item["filename"] == INDEX_PATH for item in files):
+        # Stricter than the promotion lane on purpose: publish never changes
+        # the derived index.
+        raise Refused(f"the branch changes {INDEX_PATH}; publish never does")
     primaries = sorted(
         item["filename"]
         for item in files
         if item["filename"].endswith(".yaml")
         and not item["filename"].endswith(".test.yaml")
-        and item["filename"] != INDEX_PATH
     )
     if len(primaries) != 1:
         raise Refused(
@@ -505,6 +538,14 @@ def _inspect(
     ]
     if bad:
         raise Refused(f"the branch does not add or modify {bad[0]}")
+    for path in (module_path, unit.companion):
+        entry = git.text("ls-tree", "-z", head, "--", path).rstrip("\0")
+        mode, kind = (entry.split(None, 2) + ["", ""])[:2]
+        if (mode, kind) != ("100644", "blob"):
+            raise Refused(
+                f"{path} is not a regular file (mode {mode or 'none'}, "
+                f"{kind or 'no entry'})"
+            )
     for path in (module_path, unit.companion):
         if git.ok("cat-file", "-e", f"{main}:{path}"):
             raise Refused(f"{path} is already on origin/main")
@@ -583,7 +624,7 @@ def _inspect(
         "encoder": record["encoder"]["version"],
         "corpus_ref": corpus_ref,
         "corpus": corpus,
-        "base": base,
+        "base": main,
         "primary_sha256": module_sha256,
         "companion_sha256": companion_sha256,
         "source": None,
@@ -598,13 +639,14 @@ def _inspect(
         "branch": branch,
         "login": login,
         "head": head,
-        "base": base,
+        "branch_base": base,
         "main": main,
         "source_sha256": source_sha256,
         "review_record_sha256": hashlib.sha256(
             canonical_json(record).encode("ascii")
         ).hexdigest(),
-        "review_status": record["status"],
+        # The contributor's unsigned record: a prefilter, not review evidence.
+        "prefilter_review_status": record["status"],
     }
     payload = {
         "folder": folder,
@@ -632,6 +674,8 @@ def _write_atomic(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -669,7 +713,14 @@ def run_intake(
     remote: str = "origin",
     logins: Sequence[str] = (),
     do_fetch: bool = True,
+    emit: Callable[[Outcome], None] = lambda outcome: None,
 ) -> list[Outcome]:
+    """Inspect every branch; ``emit`` each outcome as soon as it is known.
+
+    A failed write to ``out`` stops the run (``IntakeError``): the folder is
+    shared by every branch.
+    """
+
     if do_fetch:
         fetch(git, remote)
     main = git.text("rev-parse", "--verify", f"refs/remotes/{remote}/main^{{commit}}")
@@ -677,8 +728,14 @@ def run_intake(
     for branch, head in list_branches(git, logins):
         outcome, payload = inspect_branch(git, branch, head, main, out, inputs)
         if payload is not None:
-            write_unit(payload)
+            try:
+                write_unit(payload)
+            except OSError as error:
+                raise IntakeError(
+                    f"cannot write {payload['folder']} for {branch}: {error}"
+                ) from None
         outcomes.append(outcome)
+        emit(outcome)
     return outcomes
 
 
@@ -738,9 +795,14 @@ def _parser() -> argparse.ArgumentParser:
         "--corpus",
         action="append",
         default=[],
-        help="REF=PATH: the local corpus checkout of a corpus ref (repeatable).",
+        help="REF=PATH: the local corpus checkout of a corpus ref (repeatable); "
+        "the same path as the intake's config entry for that ref.",
     )
-    parser.add_argument("--program", help="The program of every unit read in this run.")
+    parser.add_argument(
+        "--program",
+        help="The program of every unit read in this run; give it per package "
+        "(with --login). Without it, a program name in the citation, else other.",
+    )
     parser.add_argument(
         "--seen",
         action="append",
@@ -767,7 +829,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             program=args.program,
             seen=list(args.seen),
         )
-        args.out.mkdir(parents=True, exist_ok=True)
+        try:
+            args.out.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise IntakeError(f"cannot make {args.out}: {error}") from None
         outcomes = run_intake(
             Git(args.rulespec),
             args.out,
@@ -775,12 +840,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             remote=args.remote,
             logins=args.login,
             do_fetch=not args.no_fetch,
+            emit=lambda outcome: print(outcome.line(), flush=True),
         )
     except (IntakeError, KitError) as error:
         print(f"contrib-intake: cannot run: {error}", file=sys.stderr)
         return 2
-    for outcome in outcomes:
-        print(outcome.line())
     counts = {
         status: sum(1 for outcome in outcomes if outcome.status == status)
         for status in (ACCEPTED, HARVESTED, REFUSED)
