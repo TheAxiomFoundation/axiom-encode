@@ -555,6 +555,19 @@ reloads the corpus each time, so 134 programs on two trees cost
 2 × 134 × 55 s ≈ **4.1 hours** serial through the launcher, against about 2
 minutes when the corpus loads once.
 
+`.github/workflows/whole-tree-validation-timing.yml` measures the hosted
+runner: by dispatch only, for the fixed unit `us/statutes/42/1397ff/e.yaml`,
+on the runner class of the signing job, with no secret, no signature and no
+write. `scripts/time_whole_tree_validation.py` turns the validation on inside
+its own process; every committed switch stays off. Its candidate is the base
+tree with one trailing comment line in the replaced module, so **a run
+measures time, not correctness**. A real candidate with other rules can select
+more companion tests, and has changed units to recheck for determinism (the
+stand-in should have none). The report therefore gives the selected and the
+skipped tests, the units that hold the replaced module and the time per
+compile. It is a JSON artifact that keeps every finished stage if the time
+limit stops the run.
+
 ## 9. Attack analysis
 
 Each finding of the five review rounds of slices 3–4, and what makes it
