@@ -87,6 +87,10 @@ def proof_requirement_preservation_issues(
     # A generated file that does not parse is refused where it is validated.
     if _requires_proof_validation(generated_content) is not False:
         return []
+    # A module without rules has nothing to prove. Apply refuses it for that, and
+    # adding the requirement would not help.
+    if not yaml.safe_load(generated_content).get("rules"):
+        return []
     return [
         ValidationIssue(
             "Generated RuleSpec dropped `module.proof_validation.required: true`, "

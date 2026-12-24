@@ -149,6 +149,22 @@ def test_a_new_module_without_the_requirement_is_unchanged(run_encode_apply):
     assert attempt.exit_code == 0, attempt.run.outcome.get("apply_error")
 
 
+def test_a_replacement_without_rules_keeps_its_own_refusal(run_encode_apply):
+    payload = yaml.safe_load(rulespec())
+    payload["module"]["status"] = "deferred"
+    payload["module"]["deferred_outputs"] = [
+        {"output": "sample_amount", "reason": "The rate is set elsewhere."}
+    ]
+    payload["rules"] = []
+    attempt = encode(
+        run_encode_apply, rulespec(REQUIRED), yaml.safe_dump(payload, sort_keys=False)
+    )
+
+    assert attempt.exit_code == 1
+    assert attempt.run.outcome["status"] == "apply_blocked_deferred_only"
+    attempt.apply.assert_not_called()
+
+
 def test_a_generated_file_that_does_not_parse_keeps_its_own_error():
     assert proof_requirement_preservation_issues(rulespec(REQUIRED), "module: [") == []
     assert with_proof_requirement("module: [") == "module: ["
@@ -183,6 +199,13 @@ def test_legacy_replacement_reads_the_deleted_module(staged, monkeypatch, proof)
         return [(overlay_target, SimpleNamespace(all_passed=True, results={}))]
 
     monkeypatch.setattr(cli, "_validate_overlay_files", validate)
+    if proof is ABSENT:
+        # A check that runs after the validators pass is reported as well.
+        monkeypatch.setattr(
+            cli,
+            "_required_deferred_output_contract_issues",
+            lambda *a, **k: ["missing contract output"],
+        )
     ok, issues, _ = (
         cli._validate_generated_encoding_candidate_in_policy_overlay_with_release(
             result,
@@ -198,7 +221,8 @@ def test_legacy_replacement_reads_the_deleted_module(staged, monkeypatch, proof)
     )
     if proof is ABSENT:
         assert not ok and reached
-        assert len(issues) == 1 and DROPPED in issues[0]
+        assert len(issues) == 2 and DROPPED in issues[0]
+        assert "missing contract output" in issues[1]
         assert issues[0].check == "rulespec:proof-requirement-dropped"
     else:
         assert ok, issues

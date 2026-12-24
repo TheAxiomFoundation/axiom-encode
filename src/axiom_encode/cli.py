@@ -74683,7 +74683,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 validation_observer(validations)
             if all(validation.all_passed for _, validation in validations):
                 if dropped_requirement_issues:
-                    return False, dropped_requirement_issues, {}
+                    break
                 exact_relative_paths = {
                     Path(*item.path.parts[1:])
                     for dependent in (
