@@ -1,3 +1,12 @@
+## 0.2.2535
+
+- Read the constants of a yes-or-no rule that a result's condition names (#3002)
+- Check every dated version of a derived rule in new output (#2929)
+- Read the changed folders when GitHub cuts the file list (#3014)
+- Add EncodeBench reference schema v2 and the start audit (#3027)
+- Rest the judge-stages page on published figures (#3018)
+- Keep the verdict of a rejected encode whose files are over the size limit (#2994)
+
 ## 0.2.2534
 
 - Refuse a deferred module that has rules and no list of what it leaves out (#2949)
