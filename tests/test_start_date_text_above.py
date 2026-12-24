@@ -6,6 +6,7 @@ a paragraph under it cannot start on the day in July when the corpus read it.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -52,6 +53,10 @@ def refused(tmp_path, lead_in, *, heading=None, unit=UNIT, between=()):
         "Effective 2026-10-01 the following apply:",
         "From 1 October 2026 the following apply:",
         "Commencing 10/2026, the following apply:",
+        "As of October 1, 2026, the following apply:",
+        "Effective date: October 1, 2026. The following apply:",
+        "This section takes effect October 1, 2026, as follows:",
+        "This section becomes operative on October 1, 2026, as follows:",
         "Effective March 1, 2001, and beginning October 1, 2026, the following apply:",
     ],
 )
@@ -107,6 +112,12 @@ def test_rows_that_cannot_be_read_bar_the_capture_day(tmp_path, monkeypatch):
     def fail(*_args, **_kwargs):
         raise OSError("unread")
 
+    _release, _attestation, body, ev = _candidate(
+        tmp_path / "ev", [_row(SECTION), _row(UNIT)], UNIT
+    )
+    assert ev.snapshot_permitted(body)
+    unread = replace(ev, starts_above=None)
+    assert unread.snapshot_barriers(body) == ("the text above the unit was not read",)
     monkeypatch.setattr(corpus_resolver, "iter_active_local_corpus_rows", fail)
     assert sde._starts_above_after(UNIT, release, SNAPSHOT) is None
 
@@ -116,7 +127,7 @@ def test_the_refusal_names_the_text_above(tmp_path):
     rows = [_row(SECTION, body=f"{lead_in}\n(d) {SILENT}"), _row(UNIT)]
     _release, _attestation, body, ev = _candidate(tmp_path, rows, UNIT)
     assert ev.snapshot_barriers(body) == (
-        "the text above the unit starts it after the capture "
+        "the text above the unit prints a start word with a date after the capture "
         "(`Beginning October 1, 2026`)",
     )
 

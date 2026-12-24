@@ -616,11 +616,14 @@ versions), in this order (`start_basis`):
   on a US Code row the top-level `created_date`, a capture note and the row's
   own section number are exempt), and the `expression_date` equals
   `source_as_of`. For a statute or regulation, the headings and own text of the
-  stored rows above the unit print no start word ("beginning", "effective",
-  "from", "on or after") with a full date, or a month with its year, after
-  `source_as_of`: "Beginning October 1, 2026, the following apply:" starts the
+  stored rows above the unit print no start word ("beginning", "begins",
+  "commencing", "starting", "effective", "operative", "takes effect", "into
+  force", "from", "after", "as of") with a full date, or a month with its year,
+  after `source_as_of`: "Beginning October 1, 2026, the following apply:" starts the
   paragraphs under it too. Text that cannot be separated from its paragraphs, as
-  for a slice, is read whole, and unread rows bar the snapshot. An earlier or a
+  for a slice, is read whole, and rows that cannot be read bar the snapshot; a
+  parent that has no stored row says nothing. An end reads as a start here ("does
+  not apply after September 30, 2027"), which only takes the capture day away. An earlier or a
   yearly date above takes nothing away. A manual block has no stored row above
   it, so the opening text of its page is not seen (#3015).
 
