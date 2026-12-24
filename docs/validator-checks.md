@@ -1374,6 +1374,14 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+**A better named fact beside the switched one.** A fact with a one- or two-word name
+counts for a condition when one of its words occurs there. For
+`complete-source-unit:tests/exception-pair-missing` that isn't enough when the same
+formula reads another yes-or-no fact whose every word stands in the condition, more
+words than the switched fact has there, and which changes the result
+(`harness/pair_named_fact.py`). A wrong fact that shares a word still passes where the
+formula reads no such other fact.
+
 ## The heading of a tax form
 
 In the marking "Protected B when completed" on a form of the Canada Revenue

@@ -1,24 +1,39 @@
 """Build a made-up module and its cases, and return its exception-pair finding."""
 
-from __future__ import annotations
-
 import yaml
 
 from scripts.replay_us_failure_bundles import ReplayCase, replay_case
 
 CITATION = "us/statute/7/9999/a"
 MODULE = "us:statutes/7/9999/a"
+COMMON = {"entity": "Person", "period": "Year"}
 
 
-def _dtype(value):
-    return "Boolean" if isinstance(value, bool) else "Money"
+def _rule(name, versions, result, where, imports):
+    atoms = [
+        {
+            "path": f"versions[{index}].formula",
+            "source": {"corpus_citation_path": CITATION, "excerpt": quote},
+        }
+        for index, (_start, _formula, quote) in enumerate(versions)
+    ]
+    atoms += [{"path": "versions[0].formula", "import": item} for item in imports]
+    return {
+        "name": name,
+        "kind": "derived",
+        **COMMON,
+        "dtype": "Judgment" if isinstance(result, bool) else "Money",
+        "source": where,
+        "metadata": {"proof": {"atoms": atoms}},
+        "versions": [{"effective_from": s, "formula": f} for s, f, _quote in versions],
+    }
 
 
-def pair_finding(law, rules, cases, *, where=CITATION, imports=(), context=None):
+def pair_finding(law, rules, cases, *, where=CITATION, imports=None, context=None):
     """The finding or ``None``.
 
     A rule is ``name: formula`` or ``name: [(start, formula, quote), ...]``, a case
-    ``(day, facts, results)`` and an import ``(rule, target, output, hash)``.
+    ``(day, facts, results)``; ``imports`` gives each rule's imported outputs.
     """
 
     facts = {
@@ -27,54 +42,28 @@ def pair_finding(law, rules, cases, *, where=CITATION, imports=(), context=None)
     results = {
         name: value for _day, _given, out in cases for name, value in out.items()
     }
-    built = []
-    for name, versions in rules.items():
-        if isinstance(versions, str):
-            versions = [("2020-01-01", versions, law)]
-        atoms = [
-            {
-                "path": f"versions[{index}].formula",
-                "kind": "formula",
-                "source": {"corpus_citation_path": CITATION, "excerpt": quote},
-            }
-            for index, (_start, _formula, quote) in enumerate(versions)
-        ] + [
-            {
-                "path": "versions[0].formula",
-                "kind": "import",
-                "import": {"target": target, "output": output, "hash": digest},
-            }
-            for reader, target, output, digest in imports
-            if reader == name
-        ]
-        built.append(
-            {
-                "name": name,
-                "kind": "derived",
-                "entity": "Person",
-                "dtype": "Judgment" if isinstance(results[name], bool) else "Money",
-                "period": "Year",
-                "source": where,
-                "metadata": {"proof": {"atoms": atoms}},
-                "versions": [
-                    {"effective_from": start, "formula": formula}
-                    for start, formula, _quote in versions
-                ],
-            }
-        )
-    own = [name for name in facts if "#" not in name]
+    imports = imports or {}
+    rules = {
+        name: [("2020-01-01", text, law)] if isinstance(text, str) else text
+        for name, text in rules.items()
+    }
     module = {
         "format": "rulespec/v1",
-        "module": {
-            "summary": "Made-up law.",
-            "source_verification": {"corpus_citation_path": CITATION},
-        },
-        "imports": sorted({target for _rule, target, _output, _hash in imports}),
+        "module": {"source_verification": {"corpus_citation_path": CITATION}},
+        "imports": sorted({i["target"] for used in imports.values() for i in used}),
         "inputs": [
-            {"name": n, "entity": "Person", "dtype": _dtype(facts[n]), "period": "Year"}
-            for n in own
+            {
+                "name": n,
+                **COMMON,
+                "dtype": "Boolean" if isinstance(v, bool) else "Money",
+            }
+            for n, v in facts.items()
+            if "#" not in n
         ],
-        "rules": built,
+        "rules": [
+            _rule(name, versions, results[name], where, imports.get(name, ()))
+            for name, versions in rules.items()
+        ],
     }
     truth = {True: "holds", False: "not_holds"}
     tests = [
@@ -91,18 +80,11 @@ def pair_finding(law, rules, cases, *, where=CITATION, imports=(), context=None)
         }
         for index, (day, given, out) in enumerate(cases)
     ]
+    texts = [yaml.safe_dump(part, sort_keys=False) for part in (module, tests)]
+    path = "statutes/7/9999/a.yaml"
     report = replay_case(
         ReplayCase(
-            case_id="made-up",
-            run_id="made-up",
-            citation=CITATION,
-            module_path="statutes/7/9999/a.yaml",
-            candidate=yaml.safe_dump(module, sort_keys=False),
-            tests=yaml.safe_dump(tests, sort_keys=False),
-            source=law,
-            source_metadata=None,
-            policy_prefix="us",
-            context=context or {},
+            "made-up", "0", CITATION, path, *texts, law, None, "us", context or {}
         )
     )
     assert report["error"] is None
