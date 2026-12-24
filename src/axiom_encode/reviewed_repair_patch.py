@@ -1351,6 +1351,10 @@ def apply_reviewed_repair(args) -> None:
                 document.citation_path: document.body
                 for document in source_unit.amendment_documents
             },
+            # A repair is not a new encode: a start byte-equal to the signed
+            # predecessor's start of the same rule and version is carried.
+            # Every changed, added or moved start gets the full start rule.
+            repair_predecessor_rulespec=before[target.as_posix()].decode("utf-8"),
         )
         if not valid:
             raise RuntimeError(
