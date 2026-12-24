@@ -14418,7 +14418,8 @@ def _validate_reviewed_candidate_unit(
             }
             if supplemental_files:
                 raise RuntimeError(
-                    "reviewed candidate validation produced supplemental changes"
+                    "reviewed candidate validation produced supplemental changes: "
+                    + ", ".join(sorted(path.as_posix() for path in supplemental_files))
                 )
             generated_after = {
                 rulespec_relative: generated_file.read_bytes(),
@@ -16947,8 +16948,13 @@ def _review_record_replacement_inputs(
         )
     generator = admission["generator"]
     behavior_record = admission["behavior_change_record"]
-    if not isinstance(generator, dict) or not generator:
-        raise ValueError("the replacement admission has no generator")
+    from .reviewed_replacement_run import generator_problems
+
+    # The dispatch parser refuses the same generator later; refusing it here
+    # keeps a placeholder out of the review binding the record publishes.
+    generator_issues = generator_problems(generator)
+    if generator_issues:
+        raise ValueError("; ".join(generator_issues))
     if behavior_record is not None and not isinstance(behavior_record, dict):
         raise ValueError("the behaviour-change record must be an object or null")
 
@@ -42242,6 +42248,31 @@ def _require_axiom_encode_version_provenance(
             "bump was found; bump the encoder version before using --apply."
         )
 
+    # A bump that landed behind another pull request counts from its merge on
+    # main. A version below one that main declared, or changes after main first
+    # reached this version at another commit, need a bump too (axiom-encode#2051
+    # review). Both are read under the same scrubbed environment as the guard's
+    # own git calls.
+    try:
+        counted_from = _version_provenance.counted_from(
+            repo,
+            "HEAD",
+            version_commit,
+            pyproject_version,
+            environment=_read_only_git_environment(),
+        )
+        main_history_changes = _version_provenance.main_history_changes(
+            repo,
+            "HEAD",
+            counted_from,
+            pyproject_version,
+            environment=_read_only_git_environment(),
+        )
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        raise RuntimeError(
+            "Cannot apply generated RuleSpec: could not read the first-parent "
+            f"encoder version history: {exc}"
+        ) from exc
     # Deletions and both sides of a move count, and -z keeps non-ASCII names
     # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     changed_since_version = _git_nul_paths(
@@ -42251,25 +42282,9 @@ def _require_axiom_encode_version_provenance(
         "--no-renames",
         "--diff-filter=ACDMRT",
         "-z",
-        version_commit,
+        counted_from,
         "HEAD",
     )
-    # A version below one that main declared, or changes after main first
-    # reached this version at another commit (axiom-encode#2051 review), read
-    # under the same scrubbed environment as the guard's own git calls.
-    try:
-        main_history_changes = _version_provenance.main_history_changes(
-            repo,
-            "HEAD",
-            version_commit,
-            pyproject_version,
-            environment=_read_only_git_environment(),
-        )
-    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: could not read the first-parent "
-            f"encoder version history: {exc}"
-        ) from exc
     unversioned_encoder_changes = sorted(
         {
             path
@@ -42282,10 +42297,13 @@ def _require_axiom_encode_version_provenance(
         display = ", ".join(f"`{path}`" for path in unversioned_encoder_changes[:8])
         if len(unversioned_encoder_changes) > 8:
             display += f", and {len(unversioned_encoder_changes) - 8} more"
+        landed = (
+            f", landed by {counted_from[:12]}" if counted_from != version_commit else ""
+        )
         raise RuntimeError(
             "Cannot apply generated RuleSpec: encoder-affecting files changed "
             "after the latest axiom-encode version bump "
-            f"({version_commit[:12]}): {display}. Bump the encoder version "
+            f"({version_commit[:12]}{landed}): {display}. Bump the encoder version "
             "and commit that bump before using --apply."
         )
 
@@ -75114,6 +75132,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             summary_whitespace_restored,
                         )
                     return True, [], supplemental_files
+            if vars(result).get(_REVIEWED_CANDIDATE_PROMOTION_ATTR) is True:
+                # A promotion signs the reviewed bytes, so it can keep no
+                # repair. A repair round would only replace the issues that
+                # refuse the candidate by the issues of a changed module.
+                break
             target_validation = next(
                 (
                     validation

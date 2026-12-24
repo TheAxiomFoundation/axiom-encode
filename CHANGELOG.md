@@ -1,3 +1,15 @@
+## 0.2.2529
+
+- Speed up whole-tree replacement validation: owner index and affected-test selection (inactive) (#2753)
+
+## 0.2.2528
+
+- Require the trusted review status in the reviewed replacement lane (inactive) (#2750)
+- Never mark a queue module with no rules as an EncodeBench gate pass (#2955)
+- Never count a module with no rules as a pass in the program checklist (#2954)
+- Record a deferral-only encode as deferred_module and stop the kit on unknown (#2951)
+- Refuse the evidence floor when the unit's witnessed heading is dated (#2763)
+
 ## 0.2.2527
 
 - Supersede a historical-root owner manifest of the replaced module (inactive) (#2752)
