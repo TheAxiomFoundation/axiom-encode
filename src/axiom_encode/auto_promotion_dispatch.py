@@ -3,7 +3,9 @@
 The dispatcher is not trusted. It starts at most one signing run for a
 candidate that the gate would admit now; the signing run reads every fact
 again and decides with the same gate (``reviewed_pr_admission``, basis
-``harness``). A wrong dispatch costs one refused run and nothing else.
+``harness``). A wrong dispatch costs one refused run, with one exception: the
+gate has no fact for a signing run that has not opened its pull request. A
+dispatch beside such a run can cost a signature that is stale at landing.
 
 This module holds what one pass decides, with no network call of its own:
 which pull requests it inspects, the one unit of a candidate, the count of
@@ -64,17 +66,8 @@ MAX_SCANNED: Final = 30
 MAX_PULL_PAGES: Final = 5
 # Pages of the run list that one candidate may cost.
 MAX_RUN_PAGES: Final = 5
-# Every status of a run that has not ended. A run moves between them while the
-# lists are read; from ``in_progress`` it can go back to ``waiting`` (for its
-# environment), so that list is read again at the end.
-UNFINISHED: Final = (
-    "waiting",
-    "pending",
-    "requested",
-    "queued",
-    "in_progress",
-    "waiting",
-)
+# Every status of a run that has not ended.
+UNFINISHED: Final = ("waiting", "pending", "requested", "queued", "in_progress")
 ENCODER_REPOSITORY: Final = "TheAxiomFoundation/axiom-encode"
 SIGNING_WORKFLOW: Final = "targeted-signed-reencode.yml"
 TOOLCHAIN_PATH: Final = ".axiom/workflow-toolchain.toml"
@@ -83,7 +76,7 @@ PER_PAGE: Final = 100
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _REPOSITORY = re.compile(r"TheAxiomFoundation/rulespec-([a-z]{2})")
 # The country of the citation that ends the name of a signing run.
-_RUN_COUNTRY = re.compile(r".* ([a-z]{2})(?:-[a-z0-9-]+)?/[^ ]*")
+_RUN_COUNTRY = re.compile(r"[^\]]*\] ([a-z]{2})(?:-[a-z0-9-]+)?/.*")
 _BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,254}")
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _MODULE_SUFFIX: Final = ".yaml"
@@ -291,25 +284,34 @@ def unfinished_runs(fetch: Fetch, country: str) -> tuple[int, ...] | None:
 
     A run whose name does not show another country counts. A run that waits
     for a person to approve its environment has not ended. ``None`` when a
-    list has another shape or is longer than one page.
+    list has another shape, or a status holds more than one page of runs.
+
+    A run moves between the statuses, so a list for each status can miss it.
+    The newest page of all runs is one moment and is read first. The lists
+    for each status then find an older run.
     """
     found: set[int] = set()
-    for status in UNFINISHED:
+    for status in (None, *UNFINISHED):
         runs = fetch(
             f"/repos/{ENCODER_REPOSITORY}/actions/workflows/{SIGNING_WORKFLOW}/runs"
-            f"?status={status}&per_page={PER_PAGE}"
+            f"?{'' if status is None else f'status={status}&'}per_page={PER_PAGE}"
         )
         total = _field(runs, "total_count")
         entries = _field(runs, "workflow_runs")
-        if type(total) is not int or type(entries) is not list or len(entries) != total:
+        if type(total) is not int or type(entries) is not list:
+            return None
+        if len(entries) != (min(total, PER_PAGE) if status is None else total):
             return None
         for run in entries:
             run_id = _field(run, "id")
             title = _field(run, "display_title")
+            now = _field(run, "status")
             if type(run_id) is not int or type(title) is not str:
                 return None
+            if type(now) is not str:
+                return None
             named = _RUN_COUNTRY.fullmatch(title)
-            if named is None or named.group(1) == country:
+            if now != "completed" and (named is None or named.group(1) == country):
                 found.add(run_id)
     return tuple(sorted(found))
 
@@ -532,7 +534,7 @@ def run_pass(
         )
     found = candidates(pulls, repository, main_head)
     if not found:
-        return Outcome(None, (*notes, "no candidate"))
+        return Outcome(None, tuple(notes) or ("no candidate",))
     try:
         stop, landing = landing_stop(fetch, query, repository, named.group(1))
     except Exception as exc:  # noqa: BLE001 - a failed read ends the pass

@@ -182,7 +182,7 @@ def test_switch_on_with_nobody_enrolled_refuses(
     )
 
 
-def test_only_three_modules_import_the_gate() -> None:
+def test_only_the_named_modules_import_the_gate() -> None:
     """No workflow refers to the gate, and one module imports it.
 
     That module publishes nothing while nobody is enrolled

@@ -46,6 +46,7 @@ UNFINISHED = {
     f"targeted-signed-reencode.yml/runs?status={status}&per_page=100"
     for status in ("waiting", "pending", "requested", "queued", "in_progress")
 }
+ALL_RUNS = UNFINISHED["queued"].replace("status=queued&", "")
 NO_RUNS = {"total_count": 0, "workflow_runs": []}
 TOOLCHAIN = f"{ROOT}/contents/.axiom/workflow-toolchain.toml?ref={HEAD}"
 TOML = (
@@ -68,7 +69,7 @@ def live(api: dict) -> dict:  # noqa: F811
     state[FILES] = api[world.FILES]
     state[STATUSES] = [dict(api[world.STATUSES][0], created_at=SINCE)]
     state[RUNS] = NO_RUNS
-    state |= dict.fromkeys(UNFINISHED.values(), NO_RUNS)
+    state |= dict.fromkeys([ALL_RUNS, *UNFINISHED.values()], NO_RUNS)
     state[TOOLCHAIN] = {
         "encoding": "base64",
         "content": base64.b64encode(TOML).decode(),
@@ -312,7 +313,7 @@ def test_a_failed_list_read_ends_the_pass(opened_dispatcher, live) -> None:
 
 @pytest.mark.parametrize(
     "missing",
-    [FILES, STATUSES, RUNS, TOOLCHAIN, world.QUEUE, *UNFINISHED.values()],
+    [FILES, STATUSES, RUNS, TOOLCHAIN, world.QUEUE, ALL_RUNS, *UNFINISHED.values()],
 )
 def test_a_failed_read_of_a_candidate_never_dispatches(
     opened_dispatcher, live, missing
@@ -354,11 +355,14 @@ def test_a_run_of_another_citation_does_not_count(opened_dispatcher, live) -> No
     assert len(sent) == 1
 
 
-def _unfinished(*titles: object, total: object = None) -> dict:
+def _unfinished(
+    *titles: object, total: object = None, status: object = "in_progress"
+) -> dict:
     return {
         "total_count": len(titles) if total is None else total,
         "workflow_runs": [
-            {"id": 100 + n, "display_title": title} for n, title in enumerate(titles)
+            {"id": 100 + n, "display_title": title, "status": status}
+            for n, title in enumerate(titles)
         ],
     }
 
@@ -374,6 +378,7 @@ def _title(citation: str) -> str:
         _title("us/statute/7/2024/e"),
         _title("us-ks/statute/79-32-296"),
         _title("not a citation"),
+        _title("us/manual/section to/x"),
         "renamed",
     ],
 )
@@ -405,6 +410,7 @@ def test_an_unfinished_run_of_another_country_stops_nothing(
         {"total_count": 0},
         _unfinished(_title("uk/statute/x"), total=2),
         _unfinished(None),
+        _unfinished(_title("uk/statute/x"), status=None),
         {"total_count": True, "workflow_runs": [{}]},
         {"total_count": 1, "workflow_runs": [{"display_title": _title("uk/a/b")}]},
     ],
@@ -418,20 +424,41 @@ def test_unfinished_runs_that_are_not_read_stop_the_pass(
     assert "were not read" in outcome.notes[0]
 
 
-def test_a_run_that_goes_back_to_waiting_is_seen(opened_dispatcher, live) -> None:
-    """``waiting`` is read first and last; the run enters it in between."""
-    answers = [NO_RUNS, _unfinished(_title("us/statute/x"))]
-    waiting = UNFINISHED["waiting"]
-    sent: list[dict] = []
-    outcome = dispatcher.run_pass(
-        lambda path: answers.pop(0) if path == waiting else live[path],
-        sent.append,
-        query=lambda _text, _variables: world._page(),
-        repository=REPOSITORY,
-        encoder_head_versioned=True,
-        signing_encoder_version=world.VERSION,
+@pytest.mark.parametrize("status", ["queued", "waiting", "in_progress", "new one"])
+def test_a_run_that_moves_between_the_statuses_is_seen(
+    opened_dispatcher, live, status
+) -> None:
+    """No list for one status holds it; the page of all runs does."""
+    live[ALL_RUNS] = _unfinished(_title("us/statute/x"), status=status)
+    outcome, _seen, sent = run(live)
+    assert sent == [] and "unfinished signing runs (1)" in outcome.notes[0]
+
+
+def test_ended_runs_stop_nothing_and_a_full_page_is_read(
+    opened_dispatcher, live
+) -> None:
+    titles = [_title("us/statute/x")] * dispatcher.PER_PAGE
+    live[ALL_RUNS] = _unfinished(*titles, total=4000, status="completed")
+    assert len(run(live)[2]) == 1
+    live[ALL_RUNS] = _unfinished(*titles[1:], total=4000, status="completed")
+    outcome, _seen, sent = run(live)
+    assert sent == [] and "were not read" in outcome.notes[0]
+
+
+def test_the_runs_are_read_before_the_open_pull_requests(
+    opened_dispatcher, live
+) -> None:
+    """A run that ends in between has opened its pull request by then."""
+    order: list[str] = []
+
+    def query(_text: str, _variables: dict) -> object:
+        order.append("pull requests")
+        return world._page()
+
+    dispatcher.landing_stop(
+        lambda path: order.append("runs") or live[path], query, REPOSITORY, "us"
     )
-    assert sent == [] and "unfinished signing runs" in outcome.notes[0]
+    assert order == ["runs"] * 6 + ["pull requests"]
 
 
 @pytest.mark.parametrize(

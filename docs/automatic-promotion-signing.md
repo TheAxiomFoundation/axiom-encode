@@ -349,8 +349,8 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   pages). A pull request that is not on that head costs no more read. When
   one is on it, the pass reads what a new signature waits for: the
   unfinished signing runs (6 reads) and the landing state (11 GraphQL
-  requests on 2026-12-23, on a budget of their own). Then, for
-  each of the others it reads the files and the statuses (2 reads; one that
+  requests on 2026-12-23, on a budget of their own). Then, for each pull
+  request on that head, it reads the files and the statuses (2 reads; one that
   is not one new unit with exactly one trusted status, a `success`, ends
   there), then the list of earlier bot runs (1 to 5 pages; an earlier run
   ends there), the facts of the gate (`7 + 2k` with one page for each list)
@@ -363,8 +363,9 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
   same 1,000. The base commit of a pull request does not move when `main`
   moves (checked on the RuleSpec repository on 16 December: 3 of 91 open
   pull requests were on the `main` head, and the oldest still named a base
-  of July), so the first filter costs no read. Before the switches are
-  turned, a dry run against the live API must show the run list as read:
+  of July), so the first filter costs no read. Before the schedule is
+  added, a dry run against the live API must show the run list as read
+  (activation checklist, step 8):
   the pass skips every candidate when the count that GitHub states for the
   filtered list differs from the runs it lists.
   The plan is a pass every 30 minutes; the workflow has no schedule
@@ -487,7 +488,7 @@ merge queue).
 | Dispatch | an enrolled owner, by hand | a pass every 30 minutes |
 | Approval of the signing environment | a person, where the basis asks one | none |
 | Signing | about 22 minutes for four runs side by side | one run of one unit at a time |
-| Units an hour | about 11, in groups of four with no gap | at most 2 (one dispatch a pass) |
+| Units an hour | about 11, in groups of four with no gap | at most 2 (one dispatch a pass), and one for each landing |
 | Units for one `main` head | four in the batches, as one group of runs (the basis allows six in one run) | one |
 | After the signature | unchanged | unchanged |
 
@@ -498,7 +499,7 @@ unit in 30 minutes. Each landing also moves `main`, so every other
 candidate then needs a merge of `main` and its status again. For SNAP tier 1
 the grouped owner-dispatch lane with a merge train is the faster path while
 a person can dispatch. The automatic lane adds the hours when no person is
-there, at 2 units an hour at most.
+there, at 2 units an hour at most, and one unit for each landing.
 
 **What would make it shorten the SNAP path, in order of gain.**
 
@@ -511,9 +512,9 @@ there, at 2 units an hour at most.
    gain for the owner lane now.
 3. A dispatch that does not wait for a landing between candidates: sign each
    candidate of a train on the same `main` head, then land the train. The
-   gate refuses a second run for one head today, not a second candidate for
-   one `main` head; the merge-queue fact and the order of landings need a
-   design before this is turned on.
+   gate refuses that today: it signs nothing while a signed unit has not
+   landed. The merge-queue fact, the order of landings and a pin change in
+   the middle of a train need a design before this is turned on.
 
 **Recommendation for the SNAP priority.** Do not wait for this lane. Land
 the retry and the read reduction first: they shorten the owner lane now and
@@ -665,9 +666,15 @@ request does them.
    real unit.
 8. Turn the switches in one reviewed change: `AUTO_PROMOTION_ENABLED` in the
    gate, `HARNESS_ADMISSION_ENABLED` in the admission (a signing-lane
-   file, so with a version bump) and `DISPATCHER_ENABLED` in the dispatcher,
-   and add the schedule to the dispatcher workflow. Watch the first ten
-   runs.
+   file, so with a version bump) and `DISPATCHER_ENABLED` in the dispatcher.
+   The workflow has no schedule yet, and a pass by hand is a dry run unless
+   it says otherwise (with a switch off a dry run reads nothing). With one
+   candidate on the `main` head, that dry run must show the three reads that
+   no test can show: the run lists, the earlier runs of the candidate, and
+   the landing state. The last one is a GraphQL read of the RuleSpec
+   repository with the workflow token of the encoder repository; if GitHub
+   refuses it, every pass stops.
+9. Add the schedule to the dispatcher workflow. Watch the first ten runs.
 
 ## The trigger case: rulespec-us#3556
 
