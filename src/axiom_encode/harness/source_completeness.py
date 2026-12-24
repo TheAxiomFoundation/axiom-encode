@@ -54560,6 +54560,8 @@ def _boolean_selector_pair_witnesses(
 
 
 _HIDDEN_PAIR_IMPORT_LIMIT = 3
+# Pairs of cases compared for one finding, so that a large module stays fast.
+_HIDDEN_PAIR_COMPARISON_LIMIT = 50_000
 
 
 def _imported_yes_or_no_names(exports: Sequence[ResolvedImportedExport]) -> set[str]:
@@ -54567,7 +54569,13 @@ def _imported_yes_or_no_names(exports: Sequence[ResolvedImportedExport]) -> set[
     for export in exports:
         try:
             payload = yaml.safe_load(export.content)
-        except (yaml.YAMLError, ValueError, RecursionError):
+        except (
+            yaml.YAMLError,
+            ValueError,
+            RecursionError,
+            LookupError,
+            AttributeError,
+        ):
             continue
         rules = payload.get("rules") if isinstance(payload, dict) else None
         if isinstance(rules, list) and any(
@@ -54618,6 +54626,8 @@ def _hidden_pair_import_feedback(
             )
         )
 
+    compared = [0]
+
     def hiding(rule_name: str, branches: Sequence[SourceStructureBranch]) -> list[str]:
         names = sorted(
             _rule_transitive_read_names(rule_name, principal_rules) & imported
@@ -54625,6 +54635,7 @@ def _hidden_pair_import_feedback(
         if len(names) > _HIDDEN_PAIR_IMPORT_LIMIT:
             return []
         cases = asserted_by_rule[rule_name]
+        case_pairs = math.comb(len(cases), 2)
         if not names or not any(
             _normalized_case_period(left) == _normalized_case_period(right)
             and _cases_differ_by_one_input(left, right)
@@ -54638,6 +54649,9 @@ def _hidden_pair_import_feedback(
         for size in range(1, len(names) + 1):
             for subset in itertools.combinations(names, size):
                 for values in itertools.product((True, False), repeat=size):
+                    compared[0] += case_pairs
+                    if compared[0] > _HIDDEN_PAIR_COMPARISON_LIMIT:
+                        return []
                     environment = {**formula_environment, **dict(zip(subset, values))}
                     witnesses = _toggled_formula_boolean_selectors(
                         own_rules,
@@ -54675,8 +54689,11 @@ def _hidden_pair_import_feedback(
     return (
         f" {reads}. This check has no value for an import, so it can't take a pair of "
         "cases that this module already holds, and more cases of that kind won't "
-        "help. State the exception in a rule of its own that doesn't read the "
-        "import, and assert that rule in both cases."
+        "help. If the import isn't part of the exception, state the exception in a "
+        "rule of its own that doesn't read the import, and assert that rule in both "
+        "cases. That rule must have the effect that the source states: false where "
+        "the exception bars something, or an amount of zero where the source says "
+        "zero."
     )
 
 

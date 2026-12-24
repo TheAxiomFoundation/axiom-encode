@@ -266,10 +266,23 @@ def test_a_condition_that_a_named_output_owes_gets_no_note():
         "[{name: trust_is_covered, dtype: [Judgment]}]",
         "[{name: trust_is_covered, dtype: {a: 1}}]",
         "[{name: !!int abc}]",
+        "[{name: !!bool maybe}]",
+        "[{name: !!int ''}]",
+        "[{name: !!timestamp abc}]",
         "[" * 3000,
         "[",
     ],
-    ids=["date", "list-dtype", "map-dtype", "tag", "deep", "syntax"],
+    ids=[
+        "date",
+        "list-dtype",
+        "map-dtype",
+        "tag",
+        "bool",
+        "int",
+        "timestamp",
+        "deep",
+        "syntax",
+    ],
 )
 def test_an_unreadable_provider_leaves_the_finding_as_it_was(rules):
     provider = f"format: rulespec/v1\nrules: {rules}\n"
@@ -299,3 +312,33 @@ def test_cases_that_form_no_pair_are_not_run_again(monkeypatch):
     ran.clear()
     _finding([_rule(), unrelated], _pair(), local=("weather_is_fine",))
     assert ran == [{"proportion_applies", "weather_rule"}, {"proportion_applies"}]
+
+
+def test_the_named_way_round_meets_the_check_for_a_zero_amount():
+    source = (
+        "The tax is zero if the terms of the trust allocate classes of income to "
+        "beneficiaries."
+    )
+
+    def amount(name, formula):
+        return {**_judgment(name, formula, "Decimal")}
+
+    def cases(*names):
+        return [
+            {**_case({TERMS: terms}, {}), "output": dict.fromkeys(names, value)}
+            for terms, value in ((False, 10), (True, 0))
+        ]
+
+    direct = [amount("tax", f"if {GATE} and {TERMS}: 0 else: 10")]
+    finding = _finding(direct, cases("tax"), source=source)
+    assert "an amount of zero where the source says zero" in finding
+    split = [
+        amount("tax_by_terms", f"if {TERMS}: 0 else: 10"),
+        amount("tax", f"if {GATE}: tax_by_terms else: 10"),
+    ]
+    assert _finding(split, cases("tax_by_terms", "tax"), source=source) is None
+
+
+def test_a_large_module_stops_looking_for_the_import(monkeypatch):
+    monkeypatch.setattr(sc, "_HIDDEN_PAIR_COMPARISON_LIMIT", 0)
+    assert NOTE not in _finding([_rule()], _pair())
