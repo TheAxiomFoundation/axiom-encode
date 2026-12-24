@@ -86,7 +86,7 @@ def _mapped(case=1, **over):
 @pytest.fixture(autouse=True)
 def no_key(monkeypatch):
     for name in [k for k in os.environ if reads._KEY_VARIABLE.fullmatch(k)]:
-        monkeypatch.delenv(name)
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -531,9 +531,13 @@ def test_the_claims_come_from_the_votes_of_a_read(tmp_path, monkeypatch, capsys)
     (tmp_path / "page-1.yaml").write_text(MODULE)
     (tmp_path / "page-1.test.yaml").write_text(STORED_TEST)
 
-    def case(name, stream, result, votes, by, **more):
-        entry = {"stream": stream, "citation": f"us-xx/manual/m/{name}", **more}
-        entry |= {"module": str(tmp_path / "page-1.yaml"), "module_sha256": "0"}
+    def case(name, stream, result, votes, by, more=()):
+        entry = {"stream": stream, "citation": f"us-xx/manual/m/{name}"}
+        entry |= {
+            **dict(more),
+            "module": str(tmp_path / "page-1.yaml"),
+            "module_sha256": "0",
+        }
         return reads.CaseState(name, entry, votes, result, fault_by=by)
 
     two = {"A": vote, "B": vote}
@@ -543,8 +547,8 @@ def test_the_claims_come_from_the_votes_of_a_read(tmp_path, monkeypatch, capsys)
         case("c2", "production", reads.RIGHT, {"A": right, "B": right}, ()),
         case("c3", "production", reads.RIGHT, {"A": right, "B": vote, "C": right}, ()),
         case("c4", "production", reads.RIGHT, {"A": close, "B": right}, ()),
-        case("k1", "control", reads.OPEN, two, ("B",), **planted),
-        case("k2", "control", reads.OPEN, two, ("A",), type="attention"),
+        case("k1", "control", reads.OPEN, two, ("B",), planted),
+        case("k2", "control", reads.OPEN, two, ("A",), {"type": "attention"}),
     ]
     state = reads.ReadState({}, {c.case_id: c for c in cases}, [], [])
     monkeypatch.setattr(check, "read_state", lambda folder: state)
