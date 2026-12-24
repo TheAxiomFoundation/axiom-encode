@@ -121,6 +121,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     running_header_discharges,
     structural_label_discharges,
 )
+from axiom_encode.harness.nz_case_formula import read_case_formula
 from axiom_encode.harness.partnership_reporting_evidence import (
     certify_partnership_reporting,
 )
@@ -35369,27 +35370,30 @@ def _unwitnessed_formula_branches(
 ) -> tuple[SourceStructureBranch, ...]:
     """Consume each executed rule/case witness for at most one source formula."""
 
+    test_witnesses = functools.partial(
+        _formula_branch_test_witnesses,
+        printed_operations=printed_operations,
+        operand_declarations=operand_declarations,
+        certified_replacement=certified_replacement,
+        source_text=source_text,
+        represented_annual_spans=represented_annual_spans,
+        measurement_roles=measurement_roles,
+        represented_measurement_spans=represented_measurement_spans,
+        measurement_witnesses=measurement_witnesses,
+        corpus_citation_path=corpus_citation_path,
+        principal_rules=principal_rules,
+        extract_numeric_occurrences=extract_numeric_occurrences,
+        numeric_value_is_grounded=numeric_value_is_grounded,
+        formula_environment=formula_environment,
+        dependency_cache=dependency_cache,
+        execution_cache=execution_cache,
+        local_module=local_module,
+    )
     candidate_witnesses = {
-        branch: _formula_branch_test_witnesses(
+        branch: test_witnesses(
             branch,
-            printed_operations=printed_operations,
-            operand_declarations=operand_declarations,
-            certified_replacement=certified_replacement,
-            source_text=source_text,
-            represented_annual_spans=represented_annual_spans,
-            measurement_roles=measurement_roles,
-            represented_measurement_spans=represented_measurement_spans,
-            measurement_witnesses=measurement_witnesses,
-            corpus_citation_path=corpus_citation_path,
-            principal_rules=principal_rules,
             rule_names=principal_formula_clause_rules[branch],
             asserted_by_rule=asserted_by_rule,
-            extract_numeric_occurrences=extract_numeric_occurrences,
-            numeric_value_is_grounded=numeric_value_is_grounded,
-            formula_environment=formula_environment,
-            dependency_cache=dependency_cache,
-            execution_cache=execution_cache,
-            local_module=local_module,
         )
         for branch in branches
     }
@@ -35480,7 +35484,136 @@ def _unwitnessed_formula_branches(
             # A case that shows the subtraction may be used up by another sentence.
             if allocation_gaps is not None and not witnesses:
                 allocation_gaps[branch] = missing
+    if corpus_citation_path.startswith("nz/"):
+        for branch, witnesses in candidate_witnesses.items():
+            if not witnesses:
+                witnesses.update(
+                    _nz_case_formula_witnesses(
+                        branch,
+                        test_witnesses,
+                        source_text=source_text,
+                        corpus_citation_path=corpus_citation_path,
+                        principal_rules=principal_rules,
+                        asserted_by_rule=asserted_by_rule,
+                        formula_environment=formula_environment,
+                    )
+                )
     return _unmatched_evidence_obligations(candidate_witnesses)
+
+
+def _nz_case_formula_witnesses(
+    branch: SourceStructureBranch,
+    test_witnesses: Callable[..., set[tuple[str, str]]],
+    *,
+    source_text: str,
+    corpus_citation_path: str,
+    principal_rules: dict[str, dict[str, Any]],
+    asserted_by_rule: dict[str, list[dict[str, Any]]],
+    formula_environment: dict[str, Any],
+) -> set[tuple[str, str]]:
+    """Witnesses for one paragraph of a New Zealand list of cases, read by itself.
+
+    Nothing met the clause as printed, which runs on into the next paragraphs. A run
+    counts here if it passes the same check on the paragraph's own text and its formula
+    is exactly what the paragraph states (`harness/nz_case_formula.py`). The rule has to
+    give that formula because of the case: without a fact that names the case, it gives
+    another one. And the rule, or one that it reads, has to quote the computation.
+    """
+
+    reading = read_case_formula(source_text, branch.start, branch.end)
+    if reading is None:
+        return set()
+    paragraph = replace(
+        branch,
+        text=source_text[reading.start : reading.end],
+        start=reading.start,
+        end=reading.end,
+    )
+
+    def run(
+        rule: dict[str, Any], case: dict[str, Any], changed: dict[str, Any]
+    ) -> tuple[_FormulaExecution, dict[str, Any], bool] | None:
+        """One run of a rule with some facts changed, and whether it is that formula."""
+
+        inputs = {
+            key: next(
+                (changed[n] for n in _input_key_names(key) if n in changed), value
+            )
+            for key, value in (case.get("input") or {}).items()
+        }
+        case = {**case, "input": inputs}
+        dependencies = _case_dependency_environment(
+            principal_rules,
+            case,
+            formula_environment=formula_environment,
+            require_asserted_value=False,
+        )
+        dependencies |= {n: v for n, v in changed.items() if n in dependencies}
+        options = {
+            "formula_environment": formula_environment,
+            "dependency_environment": dependencies,
+        }
+        execution = _case_formula_execution(rule, case, **options)
+        values = _case_formula_identifier_environment(case, **options)
+        if execution is None or values is None:
+            return None
+        constants = {**formula_environment, **execution.constant_environment}
+        formula = _expand_reached_formula_dependencies(
+            execution.leaf, principal_rules=principal_rules, case=case, **options
+        )
+        states = reading.is_formula(
+            formula, lambda node: _known_numeric_formula_value(node, constants)
+        )
+        return execution, values, states
+
+    found: set[tuple[str, str]] = set()
+    for rule_name, cases in asserted_by_rule.items():
+        names = {rule_name, *_rule_transitive_read_names(rule_name, principal_rules)}
+        rules = [principal_rules[name] for name in names if name in principal_rules]
+        if any(len(rule.get("versions") or ()) != 1 for rule in rules):
+            # Another version can state another formula, and no case might show it.
+            continue
+        rule = principal_rules[rule_name]
+        for case in cases:
+            witnesses = test_witnesses(
+                paragraph, rule_names={rule_name}, asserted_by_rule={rule_name: [case]}
+            )
+            if (
+                not witnesses
+                or (result := run(rule, case, {})) is None
+                or not result[2]
+                or not any(
+                    _selected_principal_formula_has_exact_source_proof(
+                        read,
+                        case=case,
+                        branch=paragraph,
+                        corpus_citation_path=corpus_citation_path,
+                    )
+                    for read in rules
+                )
+            ):
+                continue
+            execution, values, _states = result
+            needed = [
+                name
+                for step in execution.trace
+                for selector in step.selectors
+                for name in _FORMULA_IDENTIFIER.findall(selector)
+                if name not in formula_environment
+                and reading.holds(name, value := values.get(name))
+                and (
+                    without := run(
+                        rule,
+                        case,
+                        {name: False if value is True else reading.at_least - 1},
+                    )
+                )
+                is not None
+                and not without[2]
+            ]
+            if reading.is_named_by(needed):
+                found |= witnesses
+    return found
 
 
 def _unmatched_evidence_obligations(
