@@ -1,0 +1,1 @@
+A reviewed-candidate promotion that fails validation is now refused with the issues of its first validation. It used to run repair rounds first and report only what the changed module failed. The bytes of a reviewed candidate can keep no repair, so no candidate is accepted or refused that was not before.

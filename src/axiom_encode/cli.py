@@ -14334,7 +14334,8 @@ def _validate_reviewed_candidate_unit(
             }
             if supplemental_files:
                 raise RuntimeError(
-                    "reviewed candidate validation produced supplemental changes"
+                    "reviewed candidate validation produced supplemental changes: "
+                    + ", ".join(sorted(path.as_posix() for path in supplemental_files))
                 )
             generated_after = {
                 rulespec_relative: generated_file.read_bytes(),
@@ -74982,6 +74983,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             summary_whitespace_restored,
                         )
                     return True, [], supplemental_files
+            if vars(result).get(_REVIEWED_CANDIDATE_PROMOTION_ATTR) is True:
+                # A promotion signs the reviewed bytes, so it can keep no
+                # repair. A repair round would only replace the issues that
+                # refuse the candidate by the issues of a changed module.
+                break
             target_validation = next(
                 (
                     validation
