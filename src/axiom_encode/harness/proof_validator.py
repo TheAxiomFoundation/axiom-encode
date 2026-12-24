@@ -753,37 +753,62 @@ def _validate_module_interpretations(
     return issues
 
 
-def _proof_requirement_issues(module: Any) -> list[str]:
-    """Refuse a written proof requirement that is not a real true or false.
+CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
+    "proof:requirement/malformed",
+    title="Proof requirement is not a real true or false",
+    requires=(
+        "`module.proof_validation`, when written, is a mapping whose `required` "
+        "is an unquoted true or false."
+    ),
+    why=(
+        "The proof checks are on only for a real true, so any other value turns "
+        "them off without an error."
+    ),
+    fix="Write `required: true` under `module.proof_validation`, without quotes.",
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/proof_validator.py:_proof_requirement_issues",
+)
 
-    Every reader of the field turns the proof checks on for exactly ``True``.
-    Any other value, such as the text ``"true"`` or ``1``, would turn them off
-    without a word.
-    """
+
+def _proof_requirement_issues(module: Any) -> list[str]:
+    """Refuse a written proof requirement that is not a real true or false."""
     if not isinstance(module, dict) or "proof_validation" not in module:
         return []
     proof_validation = module["proof_validation"]
+    field = "module.proof_validation"
     if not isinstance(proof_validation, dict):
-        return [
-            "Proof requirement malformed: `module.proof_validation` must be a "
-            f"mapping with `required: true` or `required: false`, not "
-            f"{_written_value(proof_validation)}."
-        ]
-    if not proof_validation:
+        found = _written_value(proof_validation)
+        message = (
+            f"`{field}` must be a mapping with `required: true` or "
+            f"`required: false`, not {found}."
+        )
+    elif not proof_validation:
         return []
-    if "required" not in proof_validation:
+    elif "required" not in proof_validation:
         # Such as `require: true`, or `{required:true}`, which YAML reads as one key.
-        return [
-            "Proof requirement malformed: `module.proof_validation` has no "
-            "`required` key. Write `required: true` or `required: false`."
-        ]
-    if isinstance(proof_validation["required"], bool):
+        found = None
+        message = (
+            f"`{field}` has no `required` key. Write `required: true` or "
+            "`required: false`."
+        )
+    elif isinstance(proof_validation["required"], bool):
         return []
+    else:
+        field = f"{field}.required"
+        found = _written_value(proof_validation["required"])
+        message = (
+            f"`{field}` must be an unquoted true or false, not {found}. The proof "
+            "checks are on only for true."
+        )
     return [
-        "Proof requirement malformed: `module.proof_validation.required` must be "
-        "an unquoted true or false, not "
-        f"{_written_value(proof_validation['required'])}. The proof checks are on "
-        "only for true."
+        ValidationIssue(
+            f"Proof requirement malformed: {message}",
+            check=CHECK_PROOF_REQUIREMENT_MALFORMED,
+            subject=IssueSubject(field=field),
+            expected="true or false",
+            found=found,
+        )
     ]
 
 
