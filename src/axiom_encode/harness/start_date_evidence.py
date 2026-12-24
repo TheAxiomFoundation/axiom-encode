@@ -1357,21 +1357,28 @@ def _date_parts(printed: str) -> Iterator[tuple[int | None, int | None, int | No
             )
 
 
-def _agrees_with_start(
-    text: str,
-    place: tuple[int, int],
-    start: date,
-    *,
-    only_with_year: bool = False,
-) -> bool:
+def _is_yearly_day(text: str, place: tuple[int, int]) -> bool:
+    """Whether the place is a day that comes back each year.
+
+    ``each October 1`` or ``October 1 of every year``. A day without these words
+    (``takes effect on October 1``) can be a start.
+    """
+
+    start, end = place
+    return _DAY_WITHOUT_YEAR.fullmatch(text[start:end]) is not None and bool(
+        re.search(r"\b(?:each|every)\s+\Z", text[max(0, start - 20) : start], re.I)
+        or re.match(r"\s+(?:of\s+)?(?:each|every)\s+year\b", text[end:], re.I)
+    )
+
+
+def _agrees_with_start(text: str, place: tuple[int, int], start: date) -> bool:
     """Whether nothing in the printed date at ``place`` differs from ``start``.
 
     Each part that is printed counts, and a part that is not printed does not
     differ: ``October 1`` agrees with every start on an October 1, and
     ``2008`` with every start in 2008. A fiscal year agrees with a start in
     the year before too. A bare year in the name of an Act (``Act of 2008``)
-    agrees with nothing. ``only_with_year`` leaves out the readings without a
-    year: ``October 1`` then agrees with no start in 2008, and ``Oct 08`` does.
+    agrees with nothing.
     """
 
     printed, before = text[slice(*place)], text[max(0, place[0] - 80) : place[0]]
@@ -1382,8 +1389,6 @@ def _agrees_with_start(
     fiscal = bool(_FISCAL_YEAR_BEFORE.search(before) or re.match(r"[FS]?FY", printed))
     for year, month, day in _date_parts(printed):
         if (year, month, day) == (None, None, None):
-            continue
-        if only_with_year and year is None:
             continue
         years = {start.year, start.year + 1} if fiscal else {start.year}
         if (
@@ -2876,8 +2881,8 @@ def replacement_carry_refusal(
     an amendment document or a proof text stays a barrier. A record lifts
     nothing when a printed date agrees with a start of the rule itself, in
     either module (:func:`_agrees_with_start`). One case is left out: a day
-    without a year ("adjusted each October 1"), when the record also states that
-    the rule was in force on that start.
+    of each year ("adjusted each October 1", :func:`_is_yearly_day`), when the
+    record also states that the rule was in force on that start.
 
     The unit text and the proof texts are read with the wide reader
     (:func:`carry_date_spans`).
@@ -2958,9 +2963,11 @@ def replacement_carry_refusal(
     )
     record = reviewed_date_readings.lookup(requested, text, rule_name)
     for place in places:
+        yearly = _is_yearly_day(text, place)
         for stated in sorted(starts):
-            stated_in_force = reviewed_date_readings.states_in_force(record, stated)
-            if _agrees_with_start(text, place, stated, only_with_year=stated_in_force):
+            if yearly and reviewed_date_readings.states_in_force(record, stated):
+                continue
+            if _agrees_with_start(text, place, stated):
                 return (
                     f"the reviewed date reading says that `{text[slice(*place)]}` is "
                     f"no start of `{rule_name}`, but the rule has the start `{stated}`"

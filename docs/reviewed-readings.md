@@ -120,9 +120,10 @@ A record lifts nothing when one of its dates agrees with a start of the same
 rule, in the old or the new module. Only the parts that the text prints count:
 for a start on `2008-10-01`, `October 1 of each year`, `October 2008`, `in 2008`,
 `2008-10` and `fiscal year 2009` all agree. A bare year in the name of an Act
-(`Act of 2008`, `the 2008 Act`) does not count. A day without a year
-(`adjusted each October 1`) is permitted in one case: the record also states with
-`in_force` that the rule was in force on that start. The code does not read a date in
+(`Act of 2008`, `the 2008 Act`) does not count. A day of each year
+(`each October 1`, `October 1 of every year`) is permitted in one case: the
+record also states with `in_force` that the rule was in force on that start. A
+day without these words (`takes effect on October 1`) stays refused. The code does not read a date in
 words, such as `the first day of the month after enactment`, as a calendar date.
 
 **Read the whole text yourself.** The script does not see every date. It finds

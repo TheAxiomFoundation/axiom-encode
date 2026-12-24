@@ -177,21 +177,32 @@ def test_amendment_documents_do_not_replace_the_statement(monkeypatch):
 def test_a_yearly_day_is_lifted_only_with_a_statement_for_that_start(monkeypatch):
     """7 USC 2014(c): "adjusted each October 1", in force on 1 October 2008."""
 
-    def refusals(printed, **fields):
-        text = f"The standard is adjusted {printed}."
+    def refusals(text, **fields):
         places = [(a, text[a:b]) for a, b in sde.carry_date_spans(text)]
         assert places
         use(monkeypatch, record(text=text, printed=places, **fields))
         return [message for _check, message in refused(text=text, path=UNDECIDED)]
 
-    assert refusals("each October 1", in_force=IN_FORCE) == []
-    assert len(refusals("each October 1")) == 1
     other = {**IN_FORCE, "start": "2009-10-01"}
-    assert len(refusals("each October 1", in_force=other)) == 1
-    # A printed year still counts, with the statement too.
-    for printed in ("in 2008", "on Oct 08", "for fiscal year 2009"):
-        [message] = refusals(printed, in_force=IN_FORCE)
-        assert f"the rule has the start `{START}`" in message
+    for yearly in ("each October 1", "October 1 of each year", "every October 1"):
+        text = f"The standard is adjusted {yearly} and has a cap."
+        assert refusals(text, in_force=IN_FORCE) == []
+        # Known bad: no statement, or a statement for another start.
+        assert len(refusals(text)) == len(refusals(text, in_force=other)) == 1
+    # Known bad: a day that can be the start, or a year that nobody reads.
+    for text in (
+        "This subsection takes effect on October 1.",
+        "This subsection is effective October 1.",
+        "This subsection shall apply on and after October 1.",
+        "Beginning October 1, the standard has a cap.",
+        "The standard is adjusted October 1, '08.",
+        "The standard is adjusted October 1, two thousand eight.",
+        "The standard is adjusted in 2008.",
+        "The standard is adjusted on Oct 08.",
+        "The standard is adjusted for fiscal year 2009.",
+    ):
+        [message] = refusals(text, in_force=IN_FORCE)
+        assert f"the rule has the start `{START}`" in message, text
 
 
 def test_an_act_year_bars_the_carry_but_not_the_snapshot(monkeypatch):
