@@ -1522,6 +1522,7 @@ def _hardened_git(
     home: Path,
     *args: str,
     stdin: bytes | None = None,
+    timeout: float | None = None,
 ) -> bytes:
     """Run one read-only, worktree-free Git query against a ROOT-OWNED git dir.
 
@@ -1544,8 +1545,13 @@ def _hardened_git(
             capture_output=True,
             input=stdin,
             env=_hardened_git_environment(home),
+            timeout=timeout,
         )
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ) as exc:
         stderr = getattr(exc, "stderr", b"") or b""
         detail = (
             stderr.decode("utf-8", "replace").strip()
@@ -2030,7 +2036,7 @@ def _version_counted_from(
         and _encoder_changes(trusted_git, git_dir, home, version_commit, arrival)
         and _is_the_apps_landing(trusted_git, git_dir, home, arrival)
         and _lands_exactly_the_bump(trusted_git, git_dir, home, arrival, version_commit)
-        and _is_published(trusted_git, git_dir, home, arrival)
+        and _is_published(trusted_git, home, arrival)
     ):
         return arrival
     return version_commit
@@ -2038,40 +2044,35 @@ def _version_counted_from(
 
 # The same values as in version_provenance; a test keeps them equal.
 _PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/axiom-encode"
+_PUBLISHED_READ_SECONDS = 60
 _FETCH_PUBLISHED_MAIN = (
-    "-c",
-    "http.lowSpeedLimit=1000",
-    "-c",
-    "http.lowSpeedTime=30",
     "fetch",
     "--quiet",
     "--no-tags",
     "--no-write-fetch-head",
     "--no-auto-maintenance",
+    "--filter=tree:0",
 )
 
 
-def _is_published(trusted_git: Path, git_dir: Path, home: Path, commit: str) -> bool:
+def _is_published(trusted_git: Path, home: Path, commit: str) -> bool:
     """version_provenance._is_published: whether ``commit`` is on the
-    first-parent line of main as GitHub has it now. No ref and no setting of the
-    copied repository has a part in the answer; only its objects are borrowed.
-    False when GitHub cannot be read."""
+    first-parent line of main as GitHub has it now. Nothing of the copied
+    repository is read. False when GitHub cannot be read."""
     with tempfile.TemporaryDirectory(dir=home.parent) as directory:
-        checked = Path(directory) / "checked.git"
+        empty = Path(directory) / "published.git"
         _hardened_git(
-            trusted_git, checked, home, "init", "--quiet", "--bare", "--template="
-        )
-        (checked / "objects/info/alternates").write_text(
-            f"{(git_dir / 'objects').resolve()}\n"
+            trusted_git, empty, home, "init", "--quiet", "--bare", "--template="
         )
         try:
             _hardened_git(
                 trusted_git,
-                checked,
+                empty,
                 home,
                 *_FETCH_PUBLISHED_MAIN,
                 _PUBLISHED_REPOSITORY,
                 "+refs/heads/main:refs/axiom/checked-main",
+                timeout=_PUBLISHED_READ_SECONDS,
             )
         except _HardenedGitFailure as failure:
             print(
@@ -2082,7 +2083,7 @@ def _is_published(trusted_git: Path, git_dir: Path, home: Path, commit: str) -> 
             return False
         line = _hardened_git_text(
             trusted_git,
-            checked,
+            empty,
             home,
             "rev-list",
             "--first-parent",

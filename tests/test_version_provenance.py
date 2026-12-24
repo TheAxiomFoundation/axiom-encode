@@ -1127,8 +1127,8 @@ def test_a_queue_candidate_that_never_landed_gets_no_version(
     assert _git(repo, "rev-parse", "refs/remotes/origin/main") == candidate
     assert version_provenance._is_the_apps_landing(repo, candidate)
     assert version_provenance._bump_landing_refusal(repo, candidate) is None
-    assert not version_provenance._is_published(repo, candidate)
-    assert version_provenance._is_published(repo, base)
+    assert not version_provenance._is_published(candidate)
+    assert version_provenance._is_published(base)
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
 
@@ -1147,21 +1147,29 @@ def test_the_checkouts_settings_do_not_redirect_the_read_of_main(
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
 
 
-def test_reading_main_leaves_the_checkout_as_it_is(repo: Path, github: Path):
-    """Also when GitHub's main has commits that the checkout lacks."""
-    bump, landed = _late_bump(repo)
-    ahead = repo.parent / "ahead"
-    _git(repo, "clone", "-q", str(github), str(ahead))
-    identity = ("-c", "user.name=T", "-c", "user.email=t@example.com")
-    _git(ahead, *identity, "commit", "-q", "--allow-empty", "-m", "later")
-    _git(ahead, "push", "-q", "origin", "HEAD:refs/heads/main")
-    before = _git(repo, "for-each-ref"), _git(repo, "count-objects", "-v")
-    assert version_provenance.counted_from(repo, landed, bump, "0.2.11") == landed
-    assert (_git(repo, "for-each-ref"), _git(repo, "count-objects", "-v")) == before
+def test_a_read_of_main_that_stalls_is_a_failed_read(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _late_bump(repo)
+    merge = _git(repo, "rev-parse", "HEAD")
+    wrapper = tmp_path / "stalling-git"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        'case " $* " in *" fetch "*) exec sleep 60;; esac\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    monkeypatch.setattr(version_provenance, "PUBLISHED_READ_SECONDS", 0.2)
+    monkeypatch.setattr(provisioner, "_PUBLISHED_READ_SECONDS", 0.2)
+    monkeypatch.setattr(version_provenance, "_git_binary", lambda: str(wrapper))
+    assert not version_provenance._is_published(merge)
+    assert not provisioner._is_published(wrapper, tmp_path / "home", merge)
 
 
 def test_both_copies_read_main_in_the_same_way():
     assert provisioner._FETCH_PUBLISHED_MAIN == version_provenance._FETCH_PUBLISHED_MAIN
+    seconds = provisioner._PUBLISHED_READ_SECONDS
+    assert seconds == version_provenance.PUBLISHED_READ_SECONDS
     source = Path(provisioner.__file__).read_text(), SCRIPT.read_text()
     address = 'PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/'
     assert all(text.count(address + 'axiom-encode"\n') == 1 for text in source)
@@ -1209,7 +1217,7 @@ def test_a_merge_with_forged_fields_is_no_landing(
     App's merge counts."""
     bump, _merge = _late_bump(repo)
     merge = _land(repo, **forged)
-    assert version_provenance._is_published(repo, merge)
+    assert version_provenance._is_published(merge)
     assert version_provenance._bump_landing_refusal(repo, merge) is None
     assert version_provenance.counted_from(repo, merge, bump, "0.2.11") == bump
     assert _verdicts(repo, monkeypatch, tmp_path / "home") == {True}
@@ -1592,11 +1600,13 @@ def test_cat_file_output_after_a_non_blob_is_still_read(repo: Path):
     (repo / "pyproject.toml").mkdir()
     (repo / "pyproject.toml/x").write_text("x\n")
     odd = _commit(repo, "pyproject.toml as a directory")
-    assert version_provenance._pyproject_versions(repo, [odd, first, "f" * 40]) == [
-        None,
-        "0.2.10",
-        None,
-    ]
+    _git(repo, "rm", "-rq", "pyproject.toml")
+    without = _commit(repo, "no pyproject.toml")
+    read = version_provenance._pyproject_versions
+    assert read(repo, [odd, first, without, first]) == [None, "0.2.10", None, "0.2.10"]
+    # A commit that the repository lacks is a failure, not "no version".
+    with pytest.raises(subprocess.CalledProcessError):
+        read(repo, [first, "f" * 40])
 
 
 def test_a_tree_named_pyproject_toml_declares_no_version_in_either_copy(

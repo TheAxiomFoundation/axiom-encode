@@ -127,7 +127,12 @@ def _git_binary() -> str:
     return shutil.which("git") or "git"
 
 
-def _git(repo: Path, *args: str, environment: dict[str, str] | None = None) -> str:
+def _git(
+    repo: Path,
+    *args: str,
+    environment: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> str:
     """Run git at ``repo`` under ``environment`` (default: ``_git_environment``).
 
     A caller with a stricter environment, such as the ``--apply`` guard's
@@ -139,6 +144,7 @@ def _git(repo: Path, *args: str, environment: dict[str, str] | None = None) -> s
         check=True,
         text=True,
         env=environment if environment is not None else _git_environment(),
+        timeout=timeout,
     ).stdout
 
 
@@ -565,7 +571,7 @@ def counted_from(
         return bump
     if _bump_landing_refusal(repo, arrival, environment) is not None:
         return bump
-    if not _is_published(repo, arrival, environment):
+    if not _is_published(arrival, environment):
         return bump
     return arrival
 
@@ -574,58 +580,39 @@ def counted_from(
 PUBLISHED_REPOSITORY = "https://github.com/TheAxiomFoundation/axiom-encode"
 
 
-def _is_published(
-    repo: Path, commit: str, environment: dict[str, str] | None = None
-) -> bool:
+def _is_published(commit: str, environment: dict[str, str] | None = None) -> bool:
     """Whether ``commit`` is on the first-parent line of GitHub's main.
 
     Asks GitHub, because the checkout's ``origin/main`` can name another commit:
     someone moved it, the checkout is a clone of a fork, or, on a file system
     that ignores letter case, a fetch wrote a branch named ``Main`` over it.
-    main is fetched by its full name into a new repository that only borrows
-    the checkout's objects. So no ref and no setting of the checkout has a part
-    in the answer, and the checkout does not change.
+    main's commits, without their files, are fetched by its full name into a new
+    empty repository. Nothing of the checkout is read.
 
     False when GitHub cannot be read: the rule then counts from the bump's
     commit, as it did before it knew landings. Any other git failure raises.
     """
-    objects = _git(
-        repo,
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "objects",
-        environment=environment,
-    ).removesuffix("\n")
     with tempfile.TemporaryDirectory() as directory:
-        checked = Path(directory) / "checked.git"
-        _git(
-            Path(directory),
-            "init",
-            "--quiet",
-            "--bare",
-            "--template=",
-            str(checked),
-            environment=environment,
-        )
-        (checked / "objects/info/alternates").write_text(f"{objects}\n")
+        empty = Path(directory)
+        _git(empty, "init", "--quiet", "--bare", "--template=", environment=environment)
         try:
             _git(
-                checked,
+                empty,
                 *_FETCH_PUBLISHED_MAIN,
                 PUBLISHED_REPOSITORY,
                 "+refs/heads/main:refs/axiom/checked-main",
                 environment=environment,
+                timeout=PUBLISHED_READ_SECONDS,
             )
-        except subprocess.CalledProcessError as exc:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(
                 f"could not read main from {PUBLISHED_REPOSITORY}, so the encoder "
-                f"version counts from its bump's own commit: {exc.stderr.strip()}",
+                f"version counts from its bump's own commit: {exc} {exc.stderr or ''}",
                 file=sys.stderr,
             )
             return False
         line = _git(
-            checked,
+            empty,
             "rev-list",
             "--first-parent",
             "refs/axiom/checked-main",
@@ -634,17 +621,14 @@ def _is_published(
     return commit in line.split()
 
 
-# A transfer that stalls for 30 seconds fails.
+PUBLISHED_READ_SECONDS = 60
 _FETCH_PUBLISHED_MAIN = (
-    "-c",
-    "http.lowSpeedLimit=1000",
-    "-c",
-    "http.lowSpeedTime=30",
     "fetch",
     "--quiet",
     "--no-tags",
     "--no-write-fetch-head",
     "--no-auto-maintenance",
+    "--filter=tree:0",
 )
 
 
