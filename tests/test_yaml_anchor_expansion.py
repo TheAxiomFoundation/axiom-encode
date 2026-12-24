@@ -646,6 +646,29 @@ def test_numbers_in_a_flow_list_do_not_become_one_number(tmp_path, values):
     assert yaml.safe_load(staged)[0]["input"] == yaml.safe_load(values)
 
 
+@pytest.mark.parametrize("use", ["{r0: *n }", "{r0: [*n ]}"])
+def test_an_amount_with_a_comma_becomes_the_same_number_in_each_place(tmp_path, use):
+    # The later step makes a number of an unquoted `1,234.50`, not of a quoted
+    # one, so this file goes on with its anchor, as it did before.
+    tests = (
+        "- name: first\n  period: 2026-10\n  input:\n    size: &n 1,234.50\n"
+        f"  output: {use}\n"
+    )
+    _main, staged, records = _stage(tmp_path, _table_draft(2), tests)
+    case = yaml.safe_load(staged)[0]
+    assert case["input"]["size"] == 1234.5
+    assert case["output"]["r0"] in (1234.5, [1234.5])
+    assert [r["file"] for r in records] == ["example.yaml"]
+
+
+@pytest.mark.parametrize("value", ["&n Text\u00a0", "&n |-\n      Text\u00a0"])
+def test_a_no_break_space_at_the_end_of_a_module_survives_staging(tmp_path, value):
+    draft = _table_draft(1) + f"    source: {value}\n    note: *n\n"
+    main, _tests, _records = _stage(tmp_path, draft)
+    rule = yaml.safe_load(main)["rules"][0]
+    assert rule["source"] == rule["note"] == "Text\u00a0"
+
+
 def test_blanks_at_the_end_of_a_literal_block_survive_staging(tmp_path):
     draft = _table_draft(2).replace(
         "formula: 901  # row 1", "formula: &f |-\n          901  "

@@ -168,7 +168,7 @@ from axiom_encode.toolchain import (
     load_rulespec_toolchain,
     verify_rulespec_validation_waiver_set,
 )
-from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors
+from axiom_encode.yaml_anchor_expansion import expand_yaml_anchors, same_data
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
@@ -22293,6 +22293,27 @@ def _expand_generated_yaml_anchors(content: str, *, target: Path) -> str:
     return expanded
 
 
+def _comma_step_reads_the_same(content: str, expanded: str) -> bool:
+    """Whether the thousands-separator step gives both test texts equal data.
+
+    That step works on the text: it makes a number of an unquoted ``1,234.50``
+    but not of the quoted copy that a flow collection needs. Such a file keeps
+    its anchors, which the later staging steps load as they did before. When the
+    step breaks the anchored text (``[*n1,100]``), the written-out one is used.
+    """
+    if content == expanded:
+        return True
+    try:
+        before = yaml.safe_load(_normalize_comma_numeric_literals(content))
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return True
+    try:
+        after = yaml.safe_load(_normalize_comma_numeric_literals(expanded))
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return False
+    return same_data(before, after)
+
+
 def _rulespec_rule_names(content: str) -> set[str]:
     try:
         payload = yaml.safe_load(content)
@@ -23286,7 +23307,8 @@ def _stage_companion_test_content(
             repair, phase="staging", target=test_path, before=before, after=content
         )
 
-    content = _expand_generated_yaml_anchors(content, target=test_path)
+    if _comma_step_reads_the_same(content, expand_yaml_anchors(content)):
+        content = _expand_generated_yaml_anchors(content, target=test_path)
     if single_amount_table_slice:
         run(
             "single_amount_test_slice",

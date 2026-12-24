@@ -130,6 +130,8 @@ class _Writer:
         if (
             node.style is None
             and one_line
+            # Staging trims the end of the file, no-break spaces included.
+            and written == written.rstrip()
             and not (flow and _FLOW_INDICATORS.intersection(written))
         ):
             return self._spend(written)
@@ -159,7 +161,7 @@ class _Writer:
             or body.endswith("\n")
             or any(char in _BREAKS and char != "\n" for char in body)
             # A later step trims the end of the file, blanks included.
-            or body[-1] in _BLANKS
+            or body != body.rstrip()
         ):
             return None
         lines = ["|" if node.value.endswith("\n") else "|-"]
@@ -295,18 +297,18 @@ def _edits(text: str, aliased: list[yaml.Node]) -> list[tuple[int, int, str]]:
     return sorted(edits)
 
 
-def _same_data(left: object, right: object) -> bool:
+def same_data(left: object, right: object) -> bool:
     """Equal values of equal types, with mapping keys in the same order."""
 
     if type(left) is not type(right):
         return False
     if isinstance(left, dict):
         return len(left) == len(right) and all(
-            _same_data(a, b) and _same_data(left[a], right[b])
+            same_data(a, b) and same_data(left[a], right[b])
             for a, b in zip(left, right)
         )
     if isinstance(left, (list, tuple)):
-        return len(left) == len(right) and all(map(_same_data, left, right))
+        return len(left) == len(right) and all(map(same_data, left, right))
     # `repr` tells -0.0 from 0.0 and one time zone from another, and gives
     # every NaN one text.
     return repr(left) == repr(right)
@@ -359,7 +361,7 @@ def _means_the_same(text: str, expanded: str) -> bool:
     if libyaml is None:
         # Without libyaml there is no proof for the rules engine's reader.
         return False
-    return _same_data(yaml.safe_load(text), yaml.safe_load(expanded)) and all(
+    return same_data(yaml.safe_load(text), yaml.safe_load(expanded)) and all(
         _same_tree(yaml.compose(text, Loader=loader), yaml.compose(expanded, loader))
         for loader in (yaml.SafeLoader, libyaml)
     )
