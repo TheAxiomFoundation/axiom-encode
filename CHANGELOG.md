@@ -1,3 +1,7 @@
+## 0.2.2523
+
+- Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
+
 ## 0.2.2522
 
 - Leave the ancestor unit's module out of the encode context without the probe arm (#2678)
