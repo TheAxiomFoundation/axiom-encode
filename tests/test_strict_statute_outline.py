@@ -105,6 +105,22 @@ def test_the_regression_inputs_of_2366_keep_their_reading(name):
     assert _paths(text, citation) == _general_paths(text, citation)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "attached chains",
+        "items after subclause (II), then clause (ii)",
+        "item (ii) after (hh), then clause (ii)",
+    ],
+)
+def test_the_other_inputs_of_2366_read_as_if_listed(name):
+    text, citation = us_code_levels._READ_DIFFERENTLY_IF_LISTED[name]
+    assert _paths(text, citation) != _general_paths(text, citation)
+    with us_code_levels._listing(us_code_levels._record(text, citation)):
+        listed = us_code_levels._reading(text, citation)
+    assert us_code_levels._reading(text, citation) == listed
+
+
 @pytest.mark.parametrize("name", sorted(us_code_levels._READ_THE_SAME_IF_LISTED))
 def test_the_ambiguous_inputs_of_2366_keep_their_reading(name):
     text, citation = us_code_levels._READ_THE_SAME_IF_LISTED[name]
@@ -202,6 +218,11 @@ def test_two_possible_readings_are_not_read():
 )
 def test_other_citation_paths_are_not_read(citation):
     assert _strict_paths(ISSUE_USC, citation) == []
+
+
+def test_a_body_that_starts_below_a_paragraph_is_not_read():
+    text = "(A) Up a.\n(i) one—\n(I) x;\n(II) y.\n(ii) two.\n(B) Up b."
+    assert _strict_paths(text) == []
 
 
 def test_a_lone_clause_is_not_read():

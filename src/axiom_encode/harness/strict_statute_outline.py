@@ -57,20 +57,20 @@ _CONTINUES_REFERENCE = re.compile(
     r"[ \t]*(?:[,;.)]|(?:of|or|and|through)\b|to[ \t]*\()"
 )
 _ENDS_IN_REFERENCE = re.compile(
-    r"(?:\([A-Za-z0-9]+\)|\b\d[\w.-]*)[ \t]*,(?:[ \t]*(?:and|or))?[ \t]*$"
+    r"(?:\([A-Za-z0-9]+\)|\b\d[\w.-]{0,12})[ \t]*,(?:[ \t]*(?:and|or))?[ \t]*$"
 )
 _AFTER_STOP = re.compile(r"[.!?;:—–]\s*$")
 # A label inside a line is a reference when a citation noun, a section number or
 # another label of the same reference stands right before it.
 _REFERENCE_BEFORE = re.compile(
     r"(?:\b(?:sub)?(?:section|paragraph|clause|item|title|part|chapter|division)s?"
-    r"\s+|\b\d[\w.-]*|\([A-Za-z0-9]+\))$",
+    r"\s+|\b\d[\w.-]{0,12}|\([A-Za-z0-9]+\))$",
     flags=re.IGNORECASE,
 )
 _ROMAN = re.compile(r"(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
 _SINGLE_ITEM_IS_DOUBTFUL = frozenset({"roman", "upper-roman", "item", "subitem"})
 _REFERENCE_WINDOW = 32
-_MAX_READINGS = 64
+_MAX_READINGS = 8
 
 
 class StrictOutlineLabel(NamedTuple):

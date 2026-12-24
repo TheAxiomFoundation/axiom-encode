@@ -5229,7 +5229,8 @@ def recognize_source_structure(
             sorted(branches, key=lambda branch: (branch.start, len(branch.path)))
         )
     # A listed record reads its outline with the U.S. Code levels below a
-    # clause (_US_CODE_OUTLINE_RECORDS). This is the only place they open.
+    # clause (_US_CODE_OUTLINE_RECORDS). Unlisted
+    # text gets them only from the strict reader below.
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
@@ -5837,7 +5838,9 @@ _NUMERIC_ROOT_PARENTHESIZED_LEGAL_OUTLINE_LEVELS = (
 # below a clause: subclause (I), item (aa) and subitem (AA). Each entry holds
 # the record's corpus citation path, the SHA-256 of its UTF-8 text and the
 # text's length in characters. Only a recognizer call given that path and that
-# text, each as an exact str, opens the new levels. Every other recognizer call
+# text, each as an exact str, opens the new levels in the general reader.
+# strict_statute_outline separately reads (I), (aa) and (AA) in unlisted text that
+# allows only one outline. Every other recognizer call
 # reads as it did before them while its inputs' methods return what they did: a
 # str subclass whose methods call the recognizer on a listed record can carry
 # that call's reading into its own (see _us_code_outline_listed_view). The text
