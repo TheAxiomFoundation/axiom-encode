@@ -725,6 +725,38 @@ def test_symlink_audit_memo_sees_a_file_replaced_by_a_symlink_with_restored_time
             _audit(checkout)
 
 
+@pytest.mark.parametrize("where", ["root", "nested"])
+def test_symlink_audit_memo_never_keeps_an_audit_raced_by_a_new_symlink(
+    monkeypatch, tmp_path, where
+):
+    # A concurrent writer adds a symlink after os.walk listed a directory and
+    # before the audit stamped it: the walk misses it, and its stamp already
+    # includes it. That audit must not be kept, so the next one walks again.
+    checkout = _checkout(tmp_path).parent
+    directory = checkout if where == "root" else checkout / "us" / "statutes"
+    # Age the directory, so the new entry always moves its mtime, also with a
+    # coarse filesystem clock.
+    os.utime(directory, (0, 0))
+    original = validator_pipeline.os.walk
+    planted = []
+
+    def racing_walk(top, *args, **kwargs):
+        for current, directory_names, file_names in original(top, *args, **kwargs):
+            if Path(current) == directory and not planted:
+                (directory / "link.yaml").symlink_to(tmp_path / "anywhere")
+                planted.append(directory)
+            yield current, directory_names, file_names
+
+    with validator_pipeline._symlink_audit_memo_scope():
+        monkeypatch.setattr(validator_pipeline.os, "walk", racing_walk)
+        _audit(checkout)
+        monkeypatch.setattr(validator_pipeline.os, "walk", original)
+        assert planted == [directory]
+        assert validator_pipeline._SYMLINK_AUDIT_MEMO.get() == {}
+        with pytest.raises(UnsafeRulespecContextPath, match="contains a symlink"):
+            _audit(checkout)
+
+
 def test_symlink_audit_memo_never_keeps_a_failed_audit(monkeypatch, tmp_path):
     checkout = _checkout(tmp_path).parent
     link = checkout / "us" / "link.yaml"

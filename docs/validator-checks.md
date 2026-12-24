@@ -1,5 +1,8 @@
 # Validator checks and typed issues
 
+Complete-source checks can exchange a demand at one verified source position
+for case evidence under the [reviewed readings](reviewed-readings.md) registry.
+
 Every validator issue should come from a declared check. A check states, in the
 code that runs it, what it requires, why that matters, how to fix a failure and
 where a failure usually comes from. The explanation of a failure then comes
@@ -62,11 +65,68 @@ tries and runs. Two subjects need to differ wherever two problems differ:
   the branch in the authoritative source text. Two computations (or rounding or
   exception clauses) under one paragraph share `branch` and `clause`; the span
   keeps them apart, and it does not change when the other one is repaired.
+  A printed marginal tax schedule whose own arithmetic adds up gets one formula
+  span per bracket. A rule earns those spans only as a whole. On the formula
+  version in use it quotes words that are printed nowhere else on the page and
+  have this schedule's title or a whole row in them. It is named as a tax, for
+  no taxpayers that the title doesn't name, and reads one amount,
+  `taxable_income`. It gives exactly the printed tax at every bound and every
+  number in its formulas and parameters, a cent to either side of them, and in
+  the middle of every row, and no tax on an income of -$1. Each of its versions
+  that quotes the schedule needs a case. A rule that carries two schedules has
+  to choose each one by a true or false input that is named for all the
+  taxpayers in its title. Another rule that is named as a tax and quotes the
+  schedule has to follow it too, on `taxable_income` or on another amount it
+  reads. Each row then needs an asserted case inside it. The finding says which
+  of these a quoting rule missed. A schedule whose last row runs on into more
+  words, such as `, but not more than $5,000`, keeps the ordinary reading. That
+  reading runs first on every page, and a module that it accepts stays accepted,
+  also with an advisory finding.
+- A schedule boundary needs a case at that exact income for that same schedule.
+  At a shared endpoint the row that ends there gives the result. When a
+  schedule starts on an earlier page, its first printed bound needs a case with
+  the printed base amount or, if the rule has no result there, a case at most
+  $1 above it. The rows before the page aren't asked for, but a rule that
+  gives a tax there has to stay possible: not negative, not at a higher average
+  rate than at that first bound, and not the first printed row carried downward.
 - A compile subject names the module by its path relative to the policy repo.
   When that root is a canonical jurisdiction content root (`rulespec-us/us-ky`),
   the jurisdiction is the first path part (`us-ky/statutes/1/1.yaml`), as it is
   relative to the checkout root, so the same relative path in two
   jurisdictions gets two fingerprints.
+
+## Generated YAML and review records
+
+`review-content/no-digest` blocks a generated module or companion test that
+cannot bind a review verdict: one with an alias of a list or mapping, a merge
+key, or a key that is repeated or that YAML readers can't compare. Unused
+anchors and aliases of a single value are allowed.
+
+Each affected file gets one finding per cause. It names the path with its
+jurisdiction, the one-based line and column of up to 20 places, how many more
+there are, and what to write instead. A repeated key also names the place of
+the first one. These findings come first, and the other findings of the try
+stay. No reviewer runs, so the file has no review result (`null`). A run that
+asked for no reviewers keeps its placeholder, a pass without a score.
+
+When `encode` ranks its tries, such a finding counts like any other one. A try
+that also didn't compile ranks behind the compiled tries. The next try gets the
+findings of the best-ranked try, up to the limit on feedback items, these ones
+before its others.
+
+The check runs:
+
+- in `encode`, `eval`, `eval-source` and `eval-suite`, and when a suite checks
+  a stored result again. A file that doesn't parse keeps the findings of the
+  parser and compile checks there.
+- under `encode --apply`, again on the planned module and its companion test
+  after the repairs, before the review record and the signature. Repaired
+  dependents aren't checked.
+- in `review-record create`, before a reviewer starts. A file that doesn't
+  parse is refused there too, and no record is written.
+- on the module of a tests-only repair, before the first model call.
+
+`validate` doesn't run it.
 
 ## Enforcement: blocking and advisory
 
@@ -158,14 +218,84 @@ An advisory finding is not sent back to the encoder in retry feedback.
 | | `validation_failures[]` | typed entries add `check` and `fingerprint` |
 | | `validation_issues` | `validation-issue/v2` document (below) |
 | Per try (`encoding_runs.iterations[].errors[]`, Supabase `iterations`) | `issue_document` | `validation-issue/v2` document of that try |
+| Per failed try (`encoding_runs.iterations_json`, local database only) | `untyped_messages`, `rejected_files` | the messages without a check id, and where the try's files are kept (below) |
 | Failure bundle (`issues.json`) | `typed_issues` (optional) | `validation-issue/v2` document |
 | Run log v1 (`gate.compile`, `gate.ci` findings) | `Finding.code` | the check id; `locator` and `evidence` from the issue |
 | Workflow refusals (`scripts/infra_issue.py record infra:<step>`) | `$RUNNER_TEMP/axiom-infra-issues.jsonl`, step summary, error annotation | one `validation-issue/v2` record per refusal, with `fix`; the annotation text starts with `[infra:<step>]` |
 | Any other failed pre-model or publish step of `targeted-signed-reencode.yml` | the failed step's name (jobs API, or `failed_steps` in the failure bundle) | the registry check whose `site` is `.github/workflows/targeted-signed-reencode.yml:<step name>` |
 | Every dispatch of `targeted-signed-reencode.yml` (`scripts/dispatch_record.py`) | artifact `dispatch-record-<run id>-<attempt>` (`dispatch-record.json`), and the name of the step `Upload dispatch record: ...` in job `Record dispatch` | `axiom-encode/dispatch-record/v1` (below) |
 
-Each field is absent when no issue is typed, so untyped records keep their old
-bytes.
+Each typed field is absent when no issue is typed, so untyped records keep
+their old bytes.
+
+### What a failed try leaves on this machine
+
+`encode` can run several tries, and a later try writes to the path of the
+earlier one. For each failed try, `axiom_encode.try_records` keeps two records
+in the local database, on the iteration and next to the typed document in its
+errors. A run from before this record, and a try that passed, have neither.
+
+`untyped_messages` (`axiom-encode/try-untyped-messages/v1`) holds each distinct
+validator message without a check id once, under the first gate that reported
+it: `{schema, status, total, truncated, messages: [{gate, kind, message}]}`. A
+message that opens with a `[tag]` also has a `category`. The bounds are those
+of the typed document (200 messages, 2,000 characters each, 128 KiB).
+`truncated` counts the messages left out whole. A cut message has
+`message_truncated` and `message_sha256`, as in a typed record. The typed
+document keeps its shape: in a try that has both kinds, it still lists the
+untyped messages of the issues it was built from, with `check: null`, and
+`untyped_messages` repeats them. Typed messages are not repeated. When the
+apply overlay refused the try, its messages come first, so the bounds cut the
+standalone gates' messages before those. The overlay writes `<file>:
+<validator>: ` before a message, so a finding that a standalone gate reported
+too is kept, and counted, once in each form.
+
+`rejected_files` (`axiom-encode/try-rejected-files/v1`) describes the exact
+bytes of the try's module and companion test, as the files stood when the try
+was refused. That is after the encoder's own repairs, so it can differ from
+the model's raw answer:
+`{schema, status, directory, files: [{role, source, kept_as, sha256, size}]}`.
+`directory` is `_rejected_tries/<UTC time>-<random key>/try-<n>` inside the
+output folder of the run, and `source` is where the encoder wrote the file.
+Each kept file is named `<original name>.rejected`, so no reader of `*.yaml`
+or `*.json` files takes it for a module, a companion test or a manifest. A file
+that the try did not write has `missing: true`.
+
+`status` is `kept`, `no_files` (the try wrote neither file) or `failed`, with
+an `error` on the record or on the file. A failure to keep never changes the
+encode.
+
+The encode log prints each failed try's messages, typed and untyped, before the
+next try starts: one `validation_messages try=<n> total= shown= not_shown=`
+line, then one `validation_message` line each, within the same bounds.
+
+Untyped messages can quote source text that is not public. `untyped_messages`,
+`rejected_files` and the kept files stay in the local database and the output
+folder: the Supabase payload, the run log and the live-run row do not carry
+them, and the failure bundle of `targeted-signed-reencode.yml` copies no
+`.rejected` file. In a GitHub Actions log, a `validation_message` line shows
+the text of a typed message that belongs to the try's typed document. Every
+other message shows its length and SHA-256 there. The line can show a typed
+message that no synced record holds: one that the document's own 128 KiB limit
+cut, or one from a run that never synced.
+
+Older fields and lines still carry parts of the same messages, untyped ones
+included:
+
+- **Actions log:** `apply=blocked_validation:` prints the first message of a
+  try that the apply checks refused, `compile_issue=` prints up to five
+  standalone compile messages, and `generalist_review=error` prints the start
+  of a reviewer's message.
+- **Failure bundle:** `issues.json` of the final rejected candidate holds the
+  messages of the selected try. The trace of a retry holds its whole prompt,
+  with the feedback from the try before it, and a module's `.repair.json` holds
+  up to five compile messages.
+- **Session events:** the outcome event repeats the first message and the
+  outcome record.
+- **Supabase row:** a try's error message, which is its first message under
+  `--apply`; the first 240 characters of up to 40 messages of the last try, in
+  `outcome.validation_failures`; up to 2,000 characters of joined messages in
+  `note`; and the typed document of a try that has a typed message.
 
 ### Step checks and the dispatch record
 
@@ -253,6 +383,31 @@ a record only by that digest, so a long issue keeps its check and fix when a
 `--repair-candidate-root` bundle is replayed. The workflow's repair extractor
 (`scripts/extract_repair_candidate.py`) checks `typed_issues` but writes only
 the candidate pair, so a workflow repair replay has no prior issues to re-type.
+
+## Allocation sentences
+
+For a formula clause like the last sentence of 26 USC 661(b) or 652(b), which
+leaves the split to regulations, each numeric rule quoting it on an active
+version needs a companion case. The rule, or an asserted local rule that its
+result reads, must be `a - b`, alone, in `max` with zero, or in a share that
+multiplies it, divides it or caps it with `min`. Here `b` is a positive amount
+whose name holds the item (deduction, expense, loss or disbursement, as in the
+sentence), "allocated", "allocable" or "apportioned", and the same class words
+as `a`, as in `interest_income - deductions_allocated_to_interest_income`. The
+result must not be zero, and setting `b` to zero must raise it. No other
+formula that feeds the result may read `b`; a condition may. An amount named
+for no class, or for another class, gets no credit. An imported amount or
+status counts only through a local rule that the case asserts, and a rule that
+reads `b` must be computable without the import. One form may read an import
+itself: the quoting rule, when it holds the share. The asserted share must then
+be above zero, and no `min` may already hold it. Where a `min` caps such a
+share, no import may stand outside the `min` or in its other argument. The
+check compares only the names of `a` and `b`. It doesn't compare the rule's own
+name, the total, the denominator or a cap, and it can't tell whether the split
+follows the regulations. One case for each rule is enough, so it can miss a
+later version, a `match` arm or an `else` that skips the deductions. It doesn't
+ask whether another rule reads the net amount. A clause with any other wording
+keeps the usual formula checks.
 
 ## Bounded physical allowance alternatives
 
@@ -488,6 +643,324 @@ admitted candidate into a refusal, and it adds a refusal to a candidate that
 other findings already refuse. The admission scorer has no category for this
 check, so it files the refusal as `unknown-prefix` and lists it in
 `unknown_issues`.
+
+## Start on an as-at date
+
+`complete-source-unit:effective-date/start-is-as-at-date`
+([`harness/publisher_history_notes.py`](../src/axiom_encode/harness/publisher_history_notes.py))
+refuses a rule version that starts on the row's `version_date`,
+`expression_date` or `source_as_of`. Those are dates of the whole document, or
+of the corpus's copy of it, and say nothing about when a provision began. It
+reads statute and regulation rows that carry the publisher's amendment notes in
+their metadata (`publisher_history_notes`, so far New Zealand only). Every other
+row, and every other document class, is left alone. The check runs in the
+complete-source analysis and takes the notes and the dates from the bound corpus
+release, never from the module: the source attestation has no metadata.
+
+Such a start is accepted when one of these prints the date, in any spelling that
+the check above reads:
+
+- the unit text;
+- an `effective_period` proof excerpt of the same rule, which can quote the
+  Act's commencement section;
+- a note of the row, the remark in it included ("with effect on ...");
+- a note of a row above it, such as the schedule of a clause, but not of the
+  document's own row; for a unit composed from the rows inside it, their notes;
+- a note of another row that a proof atom of the same rule cites, for example
+  the schedule that holds the rate. If that row can't be read, the start stays
+  refused. The notes on the document's own row don't count here either.
+
+A rule may also start on such a date together with a rule of the same module that
+it uses, directly or through others, if that rule's start is accepted for one of
+these reasons: `temporal-dependency-coverage` refuses a rule that starts before a
+rule it uses, and both checks read "uses" the same way. Rules that only use each
+other don't support each other.
+
+A note also gives the first day of the income year that it names (1 April 2026
+for "the 2026-27 income year") and the day after one on whose close it takes
+effect. The start is accepted, too, when it equals the row's
+`document_first_valid_date`, because the document may have commenced that day.
+
+Some notes don't count, because they change no words that a rule quotes: those on
+a heading, a list of defined terms or a compare note, and those of an editorial
+change or a renumbering. Nor does a note on a row above that names another row,
+such as another definition of the same schedule.
+
+The encoder prompt shows the notes that count as plain text and says how to read
+a start from them. It takes up to 12,000 characters of notes: first the newest one
+on each part, then older ones. If a part's newest note doesn't fit, the prompt
+names the part, and tells the drafter to stop there rather than to use the
+`0001-01-01` scaffold.
+
+The check compares dates only, and leaves these gaps:
+
+- It doesn't tell which words a note changed, or why a note prints a date. If a
+  note on subsection (2) prints the date, the check accepts it for a rule on
+  subsection (1) as well.
+- It doesn't refuse a wrong start that is no as-at date.
+- A start that only an imported module supports is refused when it is also an
+  as-at date.
+- It can only be as right as the place of the notes. A note stored on a
+  neighbouring row doesn't count for this one.
+- It takes a note on a former provision with the same number for one on this
+  provision, and an order that only extends a deadline for a change.
+- It looks for the income year alone, and doesn't notice "not applying for" or
+  "before" in front of it.
+
+`complete-source-unit:effective-date/notes-unreadable` reports a row whose notes
+don't have the documented shape: no list, a note without a text, or an amendment
+date that is no date. It names the row and the note. No start date of the unit is
+checked then, and only a repaired corpus row resolves the finding.
+
+## A list lead-in joined to its items
+
+`complete-source-unit:list/lead-in-unjoined`
+([`harness/list_lead_in_join.py`](../src/axiom_encode/harness/list_lead_in_join.py))
+reads each source list locally: a lead-in sentence that ends with a colon and
+the run of marked items (a bullet, or an enumeration such as `(1)`, `(a)`,
+`(i)` or `1.`) directly under it. An item has the run's marker kind and a
+later ordinal; a marker of another kind that opens its own sequence is nested
+in the current item; a `NOTE` block between items is skipped; an unmarked
+paragraph that is not a lead-in and is followed by the exact next
+enumerated sibling continues the item before it (after a skipped letter it
+does not); bullets of the same glyph are siblings, also after an item that
+ends with a colon; anything else ends the run. The source words read are the
+quantifier "all/each/both of the following" and the `NOTE` label. The run opens with an item that starts a sequence (ordinal 1,
+or a bullet); a marked lead-in followed by its own next sibling, such as
+`(3) ...:` then `(4)`, or a bullet lead-in followed by the same bullet, has
+no items. An item ends at a section heading printed inside its text (a
+section number such as `1111.2222` or `1111.2222.01` followed by a
+capitalized title), because a corpus row may print the next sections after
+the last item.
+
+A rule cites a lead-in or an item when one of its proof excerpts lies on that
+text in the source. An item rule is a derived rule that cites an item and
+reads something; a rule with a constant formula is not an item rule. An item
+rule is joined when it cites the lead-in or has a read path to or from a rule
+that cites the lead-in. The check refuses two shapes:
+
+- `split`: the lead-in says all, each or both of the following; a `Judgment`
+  item rule (a condition) is not joined; no derived rule reads every item
+  that the condition rules cite (directly or through the rules it reads); and
+  no rule that cites the paragraph of the lead-in is read, for each cited
+  item, by a condition rule that cites that item. Count, money, date and text
+  item rules are values, not conditions, and are left out of the split.
+- `unread-gate`: a derived Judgment that no rule reads and that is not a
+  declared or deferred output cites the lead-in, and cites no text after the
+  last item (it may cite items); an item rule is not joined, also when the
+  gate cites the same item (a citation does not apply the lead-in). It does
+  not fire when the loose item rules read one rule that cites the paragraph of
+  the lead-in, per item as above. A count or an amount item
+  rule on another entity than the gate is not loose: it may take the gate's
+  result as an aggregated input (a sum over members), which is not a formula
+  read that this check sees. Any other item rule on another entity (a
+  condition, a date, a text) is still loose.
+
+A refusal rests only on excerpts of derived rules that the source prints once.
+A repeated excerpt, a parameter's excerpt and the pieces of an excerpt with an
+ellipsis (also a leading or trailing one) count only toward a join. An excerpt
+that the source prints more than 20 times is skipped, and its rule is read
+like one with an unlocated excerpt. A gate with an excerpt that is not located,
+or one that also cites text after the last item, is not read as a gate, because
+the local reading may not reach all of its items.
+
+For `complete-source-unit:tests/exception-pair-missing`, an opening line such as
+"A person is entitled to a supplement if—" states no fact of its own, so no pair
+of cases can switch it. In a New Zealand row with publisher labels, the list below
+the line can stand for it. The line must say nothing but that a person or an
+applicant "is entitled to" or "is eligible for" something, named in up to four words
+and a word such as "payment", "card" or "support". The row must hold nothing but
+that list. One yes-or-no rule about a person, with one version, must quote the line,
+be named with all the line's words for what it gives, read one input for each item,
+and join them as the list does. An input's name holds the item's words in their
+order, "not" included. It may leave out only "a", "an" and "the", the person at the
+start, and a note in parentheses. A word with and without a final "s" counts as the
+same word. A row isn't read as such a list when an item starts with "the person"
+where the line names "P" (that is somebody else), or when an item has a sign such as
+"&" or "<", or the letter in "category A". The check compares the
+formula with the list for every combination of inputs. Each item also needs its own
+pair of cases of one period, in which every other item is met (for "and") or unmet
+(for "or"). No other derived rule may cite the row, in its `source` (also by number,
+as in "section 65(1)" or "sections 64 to 66") or in a proof atom, or read those
+inputs. The last item can introduce grounds that must not apply. The name of such a
+ground may also start with "excluded_by" or "excluded_under", or end with "applies".
+The finding names the items that still lack a pair, or says that no rule is the list
+yet.
+
+## Counts of weeks
+
+The number reader turns a printed "26 weeks" into 182 days, and it also reads
+the printed 26. So numeric recall asks a module for both numbers.
+[`week_counts.py`](../src/axiom_encode/harness/week_counts.py) lets a module that
+counts in weeks meet the 182 with its 26. For that module the 182 is read as 26 in
+numeric recall, in the paired cases that a threshold needs, and in the encode
+eval's count of source numbers. For every other module nothing changes.
+
+A module shows that it counts in weeks with a constant of 26 for which all of
+this holds. In doubt the constant doesn't count, since a module can always say
+weeks.
+
+- Its own name counts weeks: the first unit of time in it is `weeks`, as in
+  `maximum_weeks_paid` or `weeks_per_year`.
+- Its `dtype` is `Count`, `Integer`, `Decimal` or `Float`, and its `unit`, if it
+  has one, is weeks.
+- A formula uses it. A module of constants alone needs no use of them.
+- No rule that uses it is in another unit of time, by its own name or its `unit`.
+  `maximum_days_paid := maximum_weeks_paid` takes weeks for days.
+- No name beside it is in another unit, by its own name or by the `unit` that an
+  input or a rule declares, as in `days_paid <= maximum_weeks_paid`. Beside means
+  in the same condition or result. In a product or a quotient only units of time
+  count, so `credit_amount * maximum_weeks_paid` is fine.
+
+Two kinds of rule are followed. One hands the constant on, as `paid_limit :=
+maximum_weeks_paid` does: what holds for the constant holds for `paid_limit`. The
+other stands beside the constant and declares no `unit`: `period_paid :=
+days_before + days_after` is in days. The `dtype` of a rule has no say in this.
+
+The module also needs as many constants as the text has places. Each "26 weeks"
+asks for one of these constants, and every other 26 that the number reader reports
+for one more constant of 26. Otherwise a module could leave out "a child under 6"
+beside "6 weeks". Recall never asks for a 1, so other places that print 1 don't
+count.
+
+A module that names 182 as well is read in days, as before.
+
+A number of several words is one number: "twenty-six weeks" asks for 26 and 182. A
+line break ends it, so a heading "Schedule twenty" above "Six weeks" adds nothing
+to the six.
+
+A finding that asks for 182 also says that the text prints 26 weeks, and how to
+name them.
+
+Limits:
+
+- Names are trusted, and only the first unit of time in a name counts. Days under a
+  name that says none aren't noticed, such as an undeclared input `paid_so_far`,
+  `workdays_paid` or `nights_paid`. Nor are they behind a rule that multiplies or
+  divides, since `days_paid / days_per_week` makes weeks of them.
+- Nothing checks what a formula does with the weeks. `maximum_weeks_paid * 5`
+  passes, and so does a constant that a rule only shows.
+- The number reader doesn't report the words "two" and "three", so one constant of
+  2 meets both "two visits" and "two weeks".
+- "twenty-six weeks" is read as six weeks when a line break splits the number.
+- Months have no such check. The number reader takes "26 months" as 26 only, so a
+  constant of 26 days meets it.
+
+## Names that hold "family"
+
+The source scope check reads whom a rule is for from its proof excerpts. In New
+Zealand's Income Tax Act 2007, "family scheme income" and "family tax credit" are
+names. When a rule about a person cites a `nz/` path, an excerpt that is about a
+unit is read again without "family" in these two names. If it is still about a unit,
+nothing changes: "the household is eligible for the family tax credit" is about a
+household. If not, the excerpt counts as unclear, never as one about a person. That
+includes "the family scheme income of the household", since "the scheme income of the
+household" doesn't say whom a rule is for either. Rules about a family, a household
+or a tax unit read the excerpt as it stands.
+
+## Publisher marks in New Zealand formula and condition clauses
+
+A New Zealand corpus row can carry the publisher's marks for its labels and
+its references to other provisions. The number recall already leaves marked
+numbers out. The checks below read the same marks. A row without marks, and
+every other jurisdiction, is read as before. In a marked row a formula can
+satisfy more clauses than before and none fewer, but each result that a test case
+asserts still counts for one clause only. So a finding can disappear, and it can
+also move to another clause of the row.
+
+**Formula and rounding clauses.** `complete-source-unit:tests/formula-branch-unwitnessed`
+and `complete-source-unit:tests/rounding-unwitnessed` read a clause as printed
+and then, where a mark in it holds a digit, once more without the marked
+numbers. A formula that meets either reading is enough, so it need not use the
+number of a subsection or of a cited section. The second reading is stricter in
+four ways:
+
+- The sign "÷" and the words "dividing", "subtracting", "deducting",
+  "reducing", "adding" and "increasing" ask for their operation, and "dividing
+  the rate by 12" asks for a division by 12. A word counts wherever it stands in
+  the clause, so "acquiring or increasing the interest" asks for an addition too.
+- A clause that states an operation in one of the ways on a closed list has no
+  second reading, so only the printed one counts. Otherwise `a + b` would pass
+  for "a reduced by b". The list, `_UNREAD_OPERATION` in
+  `harness/source_completeness.py`, holds ways that the check doesn't read: the
+  other forms of add, subtract, deduct, reduce, increase, decrease and divide
+  ("reduced by 40", "after deduction of 40", "division of ... by"); such words as
+  "less", "over", "the total of", "made up of", "net of", "excluding",
+  "withheld", "the amount (if any) by which", "the amount of the excess", "3
+  times the", "for each", "per", "the percentage of", "a twelfth of", "calculated
+  at the rate", "equally between", "the average of" and "the lesser of"; and the
+  signs "Σ", "x" after a number, and a minus sign without a space on both sides
+  ("the levy −40"). It also holds caps and floors ("must not be more than", "not
+  exceeding", "limited to", "capped at", "up to a maximum of", "not less than",
+  "at least $40", "the amount is zero"), since nothing would tell a formula that
+  leaves one out. An operation in words that aren't on the list goes unseen, and
+  the clause keeps its second reading. The list prefers to refuse, so it also
+  takes "the reduced amount", "over 52 weeks" and "not more than 12 months
+  after". "Less" counts except in "less than" and "less ... than" (but "40 less
+  than the levy" counts), "or less" (but "80% or less of the levy" counts), "no
+  less", "not less" and "if less", and before a stop. "Over" counts except in "or
+  over" and "and over". An adjective that only names an amount ("total
+  instalments", "average cost") doesn't count, and neither does "at least" before
+  a share or a count ("at least 35% of the care").
+- A clause that divides by a number the check can't place or read whole has no
+  second reading either. The number must directly follow the first "by" after
+  "dividing" (not so in "dividing the levy by the weeks and reducing the result
+  by 40"), and the phrase must end after it or after a unit of time ("by 52
+  weeks,"). So "by 1.5%", "by 1 000", "by 2 and a half", "by 5 dozen" and "by 31
+  March" close it.
+- It is closed to a rule that a stray number touches. A number is stray if the
+  row prints it only inside its marks, and so is a 2 or 3 that the row doesn't
+  print ("half" and "twice" count as a printed 2, and 0 and 1 are never stray).
+  The whole rule counts, with every version, condition, branch and table, and so
+  does every named constant, imported or not. The number touches each rule that
+  reads the one that holds it, however many steps later, and each rule that
+  those read in turn. So `levy * 9` in a later rule closes the second reading to
+  `levy`. A rule reads the rules, constants and relations that it names. A
+  relation is also reached by its `member_relation` and its `entity`, and it
+  reads its source; one whose source the module doesn't declare counts as holding
+  a stray number. A number in the formula of an imported rule isn't seen, nor
+  one in another module that imports the rule. A right module can be refused for
+  this reason too: one that multiplies by the 12 months of a year where the row
+  cites a section KF 12, one that takes an amount from a helper rule for section
+  9 where the row cites section 9, one whose total adds a rule with such a
+  number, or one whose table has the keys 1, 2 and 3 where the row doesn't print
+  them.
+
+What still passes:
+
+- A formula with the clause's numbers and operations in the wrong order, or with
+  an extra `+ 1`, as on a clause without a label. `b - a` meets "a minus b", and
+  both `a * 365 / days` and `a * days / 365 + 1` meet "a × days ÷ 365".
+- Any formula that no stray number touches, where the clause without its marks
+  prints no number and states no operation in any words that the check knows,
+  such as "the amount calculated under sections KF 9 to KF 12". The same goes for
+  an operation in words that neither the check nor its list knows: `levy - 40`
+  passes for "the levy topped up by 40", and `levy` for "the levy, with a ceiling
+  at the fee".
+- A stray number in a second rule beside the right one that writes the formula
+  out again. Where `levy` holds the right formula, a rule `levy_due` that holds
+  the same formula `* 9` and doesn't read `levy` is not refused, as on a clause
+  without a mark. The printed reading refused it by accident.
+- A missing input: if a clause prints `a × b ÷ 365` and `a` is itself a product,
+  `a / 365` passes.
+- A label's number, where the first reading counts it as an operand: under a
+  subsection (2), `ceil(x * 2)` passes for "rounded up", as it did before.
+
+**A heading that only says when the provision applies.** In a heading such as
+"When this section applies" directly above the first numbered label, "when" is
+no condition, so by itself it asks for no positive and blocking case pair
+(`complete-source-unit:tests/exception-pair-missing`) and no output
+(`complete-source-unit:formula-output/control-without-output`). A condition
+word in the numbered text keeps its demand, and so does a text that says what
+the provision applies to ("This section applies to a person who ..."). A bare
+purpose ("This section applies for the purposes of section 4") is no limit.
+What a reader loses: where the numbered text limits the provision in other
+words, such as "A person who ... is entitled", and only the heading says
+"when", no finding asks for a case outside that limit. The same holds for a
+limit that a bare purpose hides ("applies for the purposes of calculating the
+levy for every company with more than 100 kites"). Any other heading with a
+condition word ("When not fringe benefit"), and a heading above a later
+subsection, still count as conditions.
 
 ## Keys the rules engine does not read
 
