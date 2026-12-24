@@ -6,6 +6,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -998,13 +999,16 @@ def test_preflight_refuses_a_missing_or_unreadable_attestation(
     path.parent.mkdir(parents=True)
     for text, message in (
         ("{not json", "is unreadable (JSONDecodeError)"),
-        ("[]", "has no axiom_encode object"),
+        ("[]", "is unreadable (RuntimeError)"),  # not a JSON object
         ('{"axiom_encode": "x"}', "has no axiom_encode object"),
     ):
         path.write_text(text)
         attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
         problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
         assert any(message in p for p in problems), (text, problems)
+        # The shared reader's own text ("Cannot apply generated RuleSpec") is
+        # not shown.
+        assert not any("Cannot apply" in p for p in problems), problems
     path.write_bytes(b'{"axiom_encode": "\xff"}')
     attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
     assert attestation["error"] == "is unreadable (UnicodeDecodeError)"
@@ -1016,9 +1020,8 @@ def test_a_deeply_nested_attestation_is_unreadable_not_a_traceback(
     cfg = make_cfg(tmp_path)
     path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
     path.parent.mkdir(parents=True)
-    depth = 30_000  # under the size cap, over the parser's recursion limit
+    depth = 30_000  # under the 1 MiB cap, over the parser's recursion limit
     path.write_text("[" * depth + "]" * depth)
-    assert path.stat().st_size <= kit.RUNTIME_ATTESTATION_MAX_BYTES
     attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
     assert attestation["error"] == "is unreadable (RecursionError)"
     problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
@@ -1026,26 +1029,32 @@ def test_a_deeply_nested_attestation_is_unreadable_not_a_traceback(
     assert "runtime-attestation.json is unreadable (RecursionError)" in problem
 
 
-def test_an_oversized_or_device_attestation_is_refused(tmp_path: Path) -> None:
+def test_an_oversized_fifo_or_symlinked_attestation_is_refused(
+    tmp_path: Path,
+) -> None:
+    # The shared bounded reader: a 1 MiB cap, a regular file, no final
+    # symlink (O_NOFOLLOW) and no blocking open.
     cfg = make_cfg(tmp_path)
     path = cfg.runtime_prefix / kit.RUNTIME_ATTESTATION
     path.parent.mkdir(parents=True)
-    pad = " " * kit.RUNTIME_ATTESTATION_MAX_BYTES
-    path.write_text(json.dumps(attested()) + pad)
+    path.write_text(json.dumps({"axiom_encode": attested()}) + " " * (1 << 20))
     attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
-    assert attestation["error"] == "is unreadable (larger than 64 KiB)"
+    assert attestation["error"].startswith("is unreadable (OSError: exceeds")
     problems, _ = kit.preflight(cfg, probe(runtime_attestation=attestation))
     [problem] = problems
-    assert "is unreadable (larger than 64 KiB)" in problem
+    assert "runtime-attestation.json is unreadable (OSError" in problem
+    assert "Cannot apply" not in problem
     path.unlink()
-    path.symlink_to("/dev/zero")  # never read: a read would not end
+    os.mkfifo(path)  # an open for reading would block without O_NONBLOCK
     attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
-    assert attestation["error"] == "is not a regular file"
+    assert attestation["error"] == "is unreadable (OSError: not a regular file)"
     path.unlink()
-    path.symlink_to(tmp_path / "nowhere")
-    assert kit.read_runtime_attestation(cfg.runtime_prefix)["error"] == (
-        "is not a regular file"
-    )
+    for target in (Path("/dev/zero"), tmp_path / "nowhere"):
+        path.symlink_to(target)
+        attestation = kit.read_runtime_attestation(cfg.runtime_prefix)
+        assert attestation["error"].startswith("is unreadable (OSError"), target
+        assert attestation["commit"] is None
+        path.unlink()
 
 
 def test_the_attestation_is_read_from_the_provisioners_layout(tmp_path: Path) -> None:

@@ -79,6 +79,10 @@ from axiom_encode.encode_queue.store import (
     LocalFileStore,
     QueueStore,
 )
+from axiom_encode.runtime_attestation import (
+    RUNTIME_ATTESTATION_FILENAME,
+    read_bounded_attestation_json,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RULESPEC_REPO = "TheAxiomFoundation/rulespec-us"
@@ -117,9 +121,7 @@ CONTRIBUTOR_RUNTIME_FLOOR = "0.2.2531"
 CONTRIBUTOR_RUNTIME_FLOOR_COMMIT = "1cbafb93c23502b88b3aeab088d8244b8a81314a"
 # Where the provisioner (scripts/provision_verification_supervisor.py) writes
 # the runtime's identity: ``axiom_encode.version`` and ``axiom_encode.commit``.
-RUNTIME_ATTESTATION = Path("python") / "runtime-attestation.json"
-# The provisioner's attestation is a few hundred bytes; a larger file is refused.
-RUNTIME_ATTESTATION_MAX_BYTES = 64 * 1024
+RUNTIME_ATTESTATION = Path("python") / RUNTIME_ATTESTATION_FILENAME
 MAIN_REF = "refs/remotes/origin/main"
 COMMIT_RX = re.compile(r"[0-9a-f]{40}")
 RUNTIME_FIX = (
@@ -453,8 +455,11 @@ class Probe:
 def read_runtime_attestation(runtime_prefix: Path) -> dict[str, Any]:
     """The version and build commit that the runtime's attestation records.
 
-    The file is read as data only; nothing of the runtime runs. ``error`` is
-    None when the file was read and holds an ``axiom_encode`` object.
+    The file is read as data only, with the shared bounded reader
+    (:func:`axiom_encode.runtime_attestation.read_bounded_attestation_json`:
+    no final symlink, no blocking, a regular file, a size cap); nothing of the
+    runtime runs. ``error`` is None when the file was read and holds an
+    ``axiom_encode`` object.
     """
 
     path = runtime_prefix / RUNTIME_ATTESTATION
@@ -467,25 +472,10 @@ def read_runtime_attestation(runtime_prefix: Path) -> dict[str, Any]:
     if not path.exists() and not path.is_symlink():
         found["error"] = "is missing"
         return found
-    # Not a FIFO or a device (a read of /dev/zero never ends).
-    if not path.is_file():
-        found["error"] = "is not a regular file"
-        return found
     try:
-        with path.open("rb") as stream:
-            data = stream.read(RUNTIME_ATTESTATION_MAX_BYTES + 1)
-    except OSError as error:
-        found["error"] = f"is unreadable ({type(error).__name__})"
-        return found
-    if len(data) > RUNTIME_ATTESTATION_MAX_BYTES:
-        found["error"] = (
-            f"is unreadable (larger than {RUNTIME_ATTESTATION_MAX_BYTES // 1024} KiB)"
-        )
-        return found
-    try:
-        raw = json.loads(data.decode("utf-8"))
-    except (RecursionError, ValueError) as error:  # UnicodeDecodeError included
-        found["error"] = f"is unreadable ({type(error).__name__})"
+        raw = read_bounded_attestation_json(path)
+    except (RuntimeError, RecursionError) as error:
+        found["error"] = f"is unreadable ({_unreadable_reason(error)})"
         return found
     encoder = raw.get("axiom_encode") if isinstance(raw, dict) else None
     if not isinstance(encoder, dict):
@@ -495,6 +485,16 @@ def read_runtime_attestation(runtime_prefix: Path) -> dict[str, Any]:
         value = encoder.get(key)
         found[key] = value if isinstance(value, str) else None
     return found
+
+
+def _unreadable_reason(error: BaseException) -> str:
+    """A short reason, without the reader's own message text."""
+
+    cause = error.__cause__ or error
+    reason = type(cause).__name__
+    if type(cause) is OSError and (cause.strerror or cause.args):
+        reason += f": {cause.strerror or cause.args[0]}"
+    return reason
 
 
 def commit_is_ancestor(repo: Path, older: str, newer: str) -> bool | None:
