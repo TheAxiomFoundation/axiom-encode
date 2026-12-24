@@ -327,6 +327,89 @@ def test_a_named_field_says_what_the_expression_date_is(name):
     assert ev.preferred_metadata_start == UNNAMED
 
 
+@pytest.mark.parametrize("name", sde.STATED_DATE_FIELDS)
+@pytest.mark.parametrize(
+    ("printed", "stated"),
+    [("2026-04", "2026-05-01"), ("2016-12", "2017-01-01"), ("2024-02", "2024-03-01")],
+)
+def test_a_printed_month_starts_on_the_first_day_of_the_next(name, printed, stated):
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {name: stated, f"{name}_month_only": printed}, source_as_of=SNAPSHOT
+        )
+    )
+    assert ev.stated_metadata == MetadataStartDates(
+        ((name, date.fromisoformat(stated)),)
+    )
+    assert found(module(stated), ev) == []
+
+
+@pytest.mark.parametrize("name", sde.STATED_DATE_FIELDS)
+@pytest.mark.parametrize(
+    ("printed", "stated"),
+    [
+        ("2026-04", "2026-04-01"),
+        ("2026-04", "2026-05-02"),
+        ("2026-04", "2026-06-01"),
+        ("2025-04", "2026-05-01"),
+        ("2026-4", "2026-05-01"),
+        ("2026-13", "2026-05-01"),
+        ("2026-04-01", "2026-05-01"),
+        ("9999-12", "2026-05-01"),
+        (True, "2026-05-01"),
+        (None, "2026-05-01"),
+        ("", "2026-05-01"),
+    ],
+)
+def test_a_month_marker_that_does_not_fit_its_field_supports_nothing(
+    name, printed, stated
+):
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {name: stated, f"{name}_month_only": printed}, source_as_of=SNAPSHOT
+        )
+    )
+    assert ev.stated_metadata == MetadataStartDates((), (name,))
+    assert found(module(stated), ev) == [(WITHOUT, stated)]
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+def test_a_month_marker_without_its_field_bars_the_snapshot():
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {"manual_effective_date_month_only": "2026-04"}, source_as_of=SNAPSHOT
+        )
+    )
+    assert ev.stated_metadata.unreadable_fields == ("manual_effective_date_month_only",)
+    assert found(module("2026-08-01"), ev) == [(SNAPSHOT_CHECK, "2026-08-01")]
+
+
+def test_an_effective_date_in_the_text_overrides_a_revision_month():
+    text = "Effective October 1, 2026, " + SILENT
+    ev = evidence(
+        stated_metadata=metadata_start_dates(
+            {
+                "manual_revision_date": "2026-05-01",
+                "manual_revision_date_month_only": "2026-04",
+            },
+            source_as_of=SNAPSHOT,
+        ),
+        effective_phrases=sde.effective_date_phrases(text),
+    )
+    assert found(module("2026-05-01"), ev, text=text) == [(WITHOUT, "2026-05-01")]
+
+
+def test_the_issue_says_that_an_unnamed_expression_date_is_no_start():
+    ev = evidence(expression_date=UNNAMED)
+    assert "does not say what its date is, so it is no start" in str(
+        ev.snapshot_barriers(SILENT)
+    )
+    named = dataclasses.replace(
+        ev, stated_metadata=metadata_start_dates({"effective_date": "2023-07-01"})
+    )
+    assert "does not say" not in str(named.snapshot_barriers(SILENT))
+
+
 def test_an_unnamed_expression_date_that_the_text_prints_is_printed():
     text = "Beginning July 1, 2023, " + SILENT
     assert _basis(UNNAMED, evidence(expression_date=UNNAMED), text) == "printed"

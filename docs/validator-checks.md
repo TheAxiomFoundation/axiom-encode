@@ -515,7 +515,10 @@ versions), in this order (`start_basis`):
   `effective_date`, `effective_start`; `CURRENCY_DATE_FIELDS`:
   `manual_revision_date`, `compiled_through_date`, `nmac_current_through`; a
   strict `YYYY-MM-DD` value). This list is closed: a row must say what its date
-  is. An `expression_date` alone does not (it can be a version, compile,
+  is. Where the publisher prints a month without a day, the field holds the
+  first day of the next month, and `<field>_month_only` holds the printed month
+  (`YYYY-MM`); a marker of another month, or without its field, makes the date
+  no basis. An `expression_date` alone does not (it can be a version, compile,
   approval or memo date, or a web server's file date), so it supports no start;
   apart from `source_as_of` it only bars the snapshot. A `CURRENCY_DATE_FIELDS` date is no basis
   while an `EFFECTIVE_DATE_FIELDS` field states a date, readable or not, or

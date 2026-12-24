@@ -171,6 +171,9 @@ CURRENCY_DATE_FIELDS = (
     "nmac_current_through",
 )
 STATED_DATE_FIELDS = EFFECTIVE_DATE_FIELDS + CURRENCY_DATE_FIELDS
+#: Beside a stated field: the publisher printed a month without a day. The value
+#: is that month (``2016-12``), and the field is the first day of the next one.
+MONTH_ONLY_SUFFIX = "_month_only"
 #: The one of them that says when the text was last revised.
 REVISION_DATE_FIELD = "manual_revision_date"
 # Metadata keys (at any depth) whose date records how the corpus captured the
@@ -360,6 +363,17 @@ def is_us_code_source_url(source_url: object) -> bool:
     }
 
 
+def _day_after_month(value: object) -> date | None:
+    """The first day after the month ``value`` (``YYYY-MM``), or ``None``."""
+
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+        return None
+    first = _strict_iso_date(f"{value}-01")
+    if first is None or first.year == date.max.year:
+        return None
+    return date(first.year + first.month // 12, first.month % 12 + 1, 1)
+
+
 def metadata_start_dates(
     metadata: Mapping[str, Any] | None,
     *,
@@ -371,7 +385,9 @@ def metadata_start_dates(
     """Read the stated dates of a corpus row's metadata (see the field lists).
 
     A stated field with a strict ``YYYY-MM-DD`` value is a stated date. A
-    stated field with any other value, a note field that prints a date, and
+    stated field with any other value or with a month marker
+    (:data:`MONTH_ONLY_SUFFIX`) of another month, a month marker without its
+    field, a note field that prints a date, and
     any other field whose value holds an ISO date other than ``source_as_of``
     (the argument, else the metadata's own ``source_as_of``; the keys in
     :data:`MECHANICAL_DATE_FIELDS` are skipped at every depth) are
@@ -396,10 +412,15 @@ def metadata_start_dates(
     unreadable: list[str] = []
     for name in STATED_DATE_FIELDS:
         value = metadata.get(name)
+        marker = name + MONTH_ONLY_SUFFIX
         if value is None or (isinstance(value, str) and not value.strip()):
+            if metadata.get(marker) is not None:
+                unreadable.append(marker)
             continue
         parsed = _strict_iso_date(value.strip() if isinstance(value, str) else value)
-        if parsed is None:
+        if parsed is None or (
+            marker in metadata and parsed != _day_after_month(metadata[marker])
+        ):
             unreadable.append(name)
         else:
             dates.append((name, parsed))
@@ -410,6 +431,7 @@ def metadata_start_dates(
         elif value is not None and not isinstance(value, str):
             unreadable.append(name)
     listed = set(STATED_DATE_FIELDS) | set(STATED_DATE_NOTE_FIELDS)
+    listed |= {name + MONTH_ONLY_SUFFIX for name in STATED_DATE_FIELDS}
     capture = set(MECHANICAL_DATE_FIELDS)
     if is_us_code_source_url(source_url):
         # Only the ISO date that the US Code ingest writes is a file date.
@@ -627,7 +649,10 @@ class StartDateEvidence:
             and self.source_as_of is not None
             and self.expression_date != self.source_as_of
         ):
-            barriers.append("the corpus `expression_date` differs from `source_as_of`")
+            barrier = "the corpus `expression_date` differs from `source_as_of`"
+            if self.expression_date not in self.metadata_dates:
+                barrier += " and does not say what its date is, so it is no start"
+            barriers.append(barrier)
         return tuple(barriers)
 
     def snapshot_permitted(self, source_text: str) -> bool:
@@ -3159,7 +3184,10 @@ def metadata_date_fields(evidence: StartDateEvidence) -> dict[date, list[str]]:
     fields: dict[date, list[str]] = {}
     for name, value in evidence.metadata_basis_fields:
         fields.setdefault(value, []).append(name)
-    if evidence.expression_date != evidence.source_as_of:
+    if (
+        evidence.source_as_of is not None
+        and evidence.expression_date != evidence.source_as_of
+    ):
         # It repeats a stated date; alone it is no basis.
         names = fields.get(evidence.expression_date)
         if names is not None:
