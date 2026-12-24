@@ -457,7 +457,7 @@ feature does not automatically merge it.
 
 ## Several units in one candidate
 
-**Switched on for the hosted canary.** `MULTI_UNIT_PROMOTION_ENABLED` in
+**Switched on.** `MULTI_UNIT_PROMOTION_ENABLED` in
 `src/axiom_encode/reviewed_pr_admission.py` is `True`. While it is not exactly
 `True`, everything in this section is refused and every single-unit read,
 record and error is the same as before the switch existed. The switch is a
@@ -465,12 +465,11 @@ constant on encoder main, read at call time. There is no environment variable,
 CLI flag, dispatch input or repository setting, and a change to it needs a
 code-owner review while `main` requires one (off since December 2026).
 
-The switch is on before the canary has run, because the canary cannot run in
-any other way (see "The hosted canary"). Until the canary has passed, the
-batch form is for the canary batches only. Nothing dispatches a batch by
-itself: a run is a batch only when an enrolled owner's dispatch names `units`.
-A dispatch without `units` is a single-unit promotion and reads, records and
-refuses exactly as before.
+The hosted canary ran on 2026-12-16 and passed (see "The hosted canary"), so
+the batch form is open for every candidate that meets the rules below. Nothing
+dispatches a batch by itself: a run is a batch only when an enrolled owner's
+dispatch names `units`. A dispatch without `units` is a single-unit promotion
+and reads, records and refuses exactly as before.
 
 Why: per-unit owner approval is gone (#2301). The limit that remains is
 RuleSpec CI: one head takes 3 to 4 hours, and each landing needs the newest
@@ -684,11 +683,14 @@ an import that the resolver refuses as unsafe each stop the batch.
   authenticated reads first, in a reviewed change. A run that requires
   review records ("Review record") reads once more: `35 + 4k`, 59 for 6
   units.
-- The budget is per address and per hour. A second dispatch from the same
-  address in the same hour can exhaust it; each process of the run then waits
-  once for the stated reset (at most 65 minutes) and reads its decision again,
-  and fails closed when it is refused again (see "The hourly anonymous limit"
-  above).
+- The budget is per address and per hour. Hosted runners mostly have different
+  addresses, so runs that start together do not need a gap for it: three
+  batches of four that started within four minutes on 2026-12-19 were all
+  signed, before the preflight read with the job's token. Two runs can still
+  get the same address, or another user of the address can spend its budget.
+  The preflight then waits once for the stated reset; a later process fails
+  closed (see "The hourly anonymous limit" above), and the run is dispatched
+  again.
 - The selector file is at most 4096 bytes (the root provisioner's bound). A
   batch whose selector is larger is refused.
 - Other bounds are far away: 100 changed files in one page of the pull request
@@ -706,8 +708,34 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### The hosted canary
 
-The switch went on with items 3 to 5 below open. This section is the state of
-this document's commit; the canary's result is added here when it has run.
+The switch went on for these batches; items 3 and 4 of the list below were
+open then.
+
+**Result (2026-12-16).** All units were encoder output, unedited. The batches
+are described below.
+
+| Batch | Units | Signing run | Outcome |
+|---|---|---|---|
+| 1 | 2 | 49918224615 | Signed: one manifest per unit (rulespec-us#3811, lane pull request #3822). |
+| 1 | 4 | 49929387875 | Signed: one manifest per unit (rulespec-us#3823, lane pull request #3824). |
+| 2 | 2 | 49955254584 | Refused by the early import message, which names both files. No signature, no lane pull request. |
+| 3 | 2 | 49963792077 | Refused in pass 2 (`with the other units of the batch present`). No signature, no lane pull request. |
+
+The units and manifests of both signed batches are on RuleSpec `main`. A
+single-unit promotion of the same day (run 49906569934) was signed as before.
+By 2026-12-24, 28 batch runs of 2 to 5 units had signed 111 units that landed.
+No batch of 6 has run.
+
+*Batch 3 was refused with another message than planned.* The two units each
+define the rule `cef_monthly_payment`, and the planned refusal was the
+upstream placement violation. The run used an earlier encoder, and its error
+was a numeric-recall finding on one unit. Pass 1 had accepted that unit alone;
+why the finding appeared only beside the other unit was not found. A local
+validation of the same two files on 2026-12-24, with encoder main and the
+pinned engine, gives the planned result: each unit passes alone, and each is
+refused beside the other with "Upstream placement violation: executable rule
+`cef_monthly_payment` duplicates existing RuleSpec target". A hosted repeat
+with a pair of that class is planned; the batch form does not wait for it.
 
 **Why the switch is on first.** A signing run can only be a run of `main`:
 
@@ -720,8 +748,8 @@ this document's commit; the canary's result is added here when it has run.
   allowed workflow ref.
 
 So a batch cannot be tried from another branch, and the switch has no other
-form than the constant on `main`. The canary is therefore run on `main` with
-the switch on. What limits the exposure in that window: a batch needs a
+form than the constant on `main`. The canary was therefore run on `main` with
+the switch on. What limits the exposure of a batch, then and now: it needs a
 dispatch by an enrolled owner that names `units`, the `production-signing`
 approval, and every check of this section; a signed batch is still only a
 pull request in the RuleSpec repository, which needs green CI on the signed
@@ -757,13 +785,13 @@ owner who dispatched it after the switch is off again (see "Known limit" under
 "Admission basis"); look at the recent runs of the workflow after a rollback.
 
 **State of the review's items.** Each item was named as necessary before the
-switch goes on; items 3 to 5 are open while the canary runs.
+switch goes on; items 3 to 5 were open when it did, and item 5 still is.
 
 1. **No unit passes because of another unit, and no unit is refused beside
    another.** Done: each unit is validated twice ("Each unit is validated
    twice"). The import refusal through the real resolver is the early
    message. Proven on the staging code with the real overlay and a probe
-   validator; the engine itself was not run (items 3 and 4).
+   validator, and with the engine by items 3 and 4.
 2. **Workflow packaging.** Done in `targeted-signed-reencode.yml`. For a run
    that names its units, the packaging step expects one changed manifest per
    unit at the unit's canonical position and nothing else: a manifest of an
@@ -776,17 +804,17 @@ switch goes on; items 3 to 5 are open while the canary runs.
    and body of the lane pull request and `metadata.json` (`promotion_units`)
    name every unit. A run without a unit list packages as before; it still
    ignores a manifest of another citation. Tested by running the workflow's
-   embedded code; not yet run on a hosted runner (item 3).
+   embedded code, and by the hosted runs of item 3.
 3. **A hosted canary** on real candidates: the first run with the real
-   engine. **Open.** No hosted run of a batch has been made.
-4. **The engine reads only the overlay.** **Open.** Confirm with the real
-   engine that it reads no path outside the validation overlay and the
-   closure snapshot. The two passes control the tree that the engine is
-   given, not what the engine opens. Batch 2 shows this only if its unit
-   reaches the other unit by a route the early import refusal does not read
-   (a companion key, a proof import target, a formula reference, a relation
-   target); a batch refused by the early import message does not reach the
-   engine.
+   engine. Done on 2026-12-16 (the result above).
+4. **The engine reads only the overlay.** Done with the pinned engine, by a
+   test and not by a hosted batch: `tests/test_overlay_isolation_real_engine.py`
+   removes a module from the overlay as the lane does and runs the validator's
+   own compile step. The importer is refused, also when a complete checkout is
+   named in the environment, is the working directory, or lies above or beside
+   the overlay. The engine gets its roots from `--rulespec-root` only. No
+   canary batch could show this: a unit that imports another unit is refused
+   before the engine runs.
 5. **The derived index.** **Open.** Decide whether its content must reflect
    exactly the `k` units. Today nothing in this lane checks the content of
    the index, for a batch as for a single unit.
