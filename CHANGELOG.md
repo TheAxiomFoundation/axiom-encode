@@ -1,3 +1,50 @@
+## 0.2.2529
+
+- Speed up whole-tree replacement validation: owner index and affected-test selection (inactive) (#2753)
+
+## 0.2.2528
+
+- Require the trusted review status in the reviewed replacement lane (inactive) (#2750)
+- Never mark a queue module with no rules as an EncodeBench gate pass (#2955)
+- Never count a module with no rules as a pass in the program checklist (#2954)
+- Record a deferral-only encode as deferred_module and stop the kit on unknown (#2951)
+- Refuse the evidence floor when the unit's witnessed heading is dated (#2763)
+
+## 0.2.2527
+
+- Supersede a historical-root owner manifest of the replaced module (inactive) (#2752)
+
+## 0.2.2526
+
+- Accept a start that the unit's recorded publisher heading states (#2761)
+
+## 0.2.2525
+
+- Raise the contributor runtime floor to the release with the surrounding text (after #2814) (#2911)
+- Recheck the replacement run authorization before signing (inactive) (#2708)
+
+## 0.2.2524
+
+- Automatic promotion signing: the trusted review status (reader, publisher, ledger) (#2543)
+
+## 0.2.2523
+
+- Read fractions with their dates and four more closed citation forms in numeric recall (#2909)
+
+## 0.2.2522
+
+- Leave the ancestor unit's module out of the encode context without the probe arm (#2678)
+- Give the encoder and the reviewer the text around a unit that decides how it applies (#2814)
+
+## 0.2.2521
+
+- Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
+- Automatic promotion signing: the decision rules as an inert module, with the plan (#2539)
+
+## 0.2.2520
+
+- Don't ask a formula for numbers that only name or cite something (#2897)
+
 ## 0.2.2519
 
 - Accept GitHub's stateless token format in the admission reads (#2901)

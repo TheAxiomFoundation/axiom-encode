@@ -5,10 +5,12 @@ real owner manifests on rulespec-us main (named in each fixture), not their
 bytes.
 """
 
+import ast
 import base64
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -400,9 +402,11 @@ def test_switch_not_exactly_true_refuses_every_entry_point_without_reading(
 
 
 def test_nothing_imports_the_module():
-    """Only the inactive replacement writer imports it (slice 4).
+    """Only inactive, gated code imports it.
 
-    That writer, ``cli._cmd_promote_reviewed_replacement`` with its trusted
+    The gated importers: the replacement writer (slice 4), the pin cascade,
+    the split modules and the hosted run binding (slice 5), each behind its
+    switches. The writer, ``cli._cmd_promote_reviewed_replacement`` with its trusted
     admission reader, refuses unless
     this switch and the receipt switch are both on. The receipt module only
     names it in a comment.
@@ -474,6 +478,20 @@ def test_nothing_imports_the_module():
             lane = inspect.getsource(rc._lane)
             assert lane.split("\n", 1)[1].lstrip().startswith("_require_enabled()")
             text = text.replace(lane, "")
+        elif path in (
+            root / "src" / "axiom_encode" / "runtime_attestation.py",
+            root / "scripts" / "provision_verification_supervisor.py",
+        ):
+            # Shape-only readers and writers of the attestation key
+            # ``reviewed_replacement_admission`` (replacement lane slice 5):
+            # they name the key, and never import or load this module.
+            assert _shape_only_reader_sites(text) == [], path
+            continue
+        elif path == root / "src" / "axiom_encode" / "reviewed_replacement_run.py":
+            # The slice 5 run binding imports this module only behind both
+            # switches (see ``_gated_run_binding_problems``).
+            assert _gated_run_binding_problems(text) == [], path
+            continue
         elif path.name == "reviewed_replacement_receipt.py":
             assert "import" not in "".join(
                 line
@@ -482,6 +500,374 @@ def test_nothing_imports_the_module():
             ), path
             continue
         assert "reviewed_replacement_admission" not in text, path
+
+
+_ADMISSION = "reviewed_replacement_admission"
+
+
+def _names_admission_module(value: str) -> bool:
+    # ``pkg.mod``, ``pkg/mod.py`` and ``pkg:mod`` (``pkgutil.resolve_name``).
+    return _ADMISSION in re.split(r"[./:]", value.removesuffix(".py"))
+
+
+def _admission_import_sites(text: str) -> list[int]:
+    """Lines that import or load this module, or reach it as an attribute.
+
+    An import or ``from`` import of it, any call given a string that names
+    it as a module (``importlib.import_module``, ``__import__``, a file
+    loader), and an attribute access ``.reviewed_replacement_admission``.
+    A key string in a subscript, a constant or a docstring is not a site, but
+    a string constant that holds the name is parsed as code too (a script
+    may run Python from a string), and a loader call must name its module
+    with a plain string or a ``path / "file"`` join (a name built at run
+    time could be this module). The readers name the key through their
+    constant, never as a call argument.
+    """
+    loaders = {
+        "import_module",
+        "__import__",
+        "spec_from_file_location",
+        "find_spec",
+        "resolve_name",
+        "run_module",
+        "run_path",
+    }
+
+    def plain(argument: ast.expr) -> bool:
+        if isinstance(argument, ast.Constant):
+            return isinstance(argument.value, str)
+        return (
+            isinstance(argument, ast.BinOp)
+            and isinstance(argument.op, ast.Div)
+            and isinstance(argument.right, ast.Constant)
+            and isinstance(argument.right.value, str)
+        )
+
+    sites = []
+    for node in ast.walk(ast.parse(text)):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and _ADMISSION in node.value
+            and node.value != _ADMISSION
+        ):
+            try:
+                inner = _admission_import_sites(node.value)
+            except SyntaxError:
+                # A piece of an f-string does not parse alone: an import
+                # line in it still counts.
+                inner = [
+                    line
+                    for line in node.value.splitlines()
+                    if re.match(r"\s*(from|import)\b.*" + _ADMISSION, line)
+                ]
+            if inner:
+                sites.append(node.lineno)
+        if isinstance(node, ast.Call):
+            called = node.func
+            name = (
+                called.id
+                if isinstance(called, ast.Name)
+                else called.attr
+                if isinstance(called, ast.Attribute)
+                else ""
+            )
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if name in loaders and not all(plain(argument) for argument in arguments):
+                sites.append(node.lineno)
+        if isinstance(node, ast.Import):
+            if any(_names_admission_module(alias.name) for alias in node.names):
+                sites.append(node.lineno)
+        elif isinstance(node, ast.ImportFrom):
+            if _names_admission_module(node.module or "") or any(
+                alias.name == _ADMISSION for alias in node.names
+            ):
+                sites.append(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr == _ADMISSION:
+            sites.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if any(
+                isinstance(part, ast.Constant)
+                and isinstance(part.value, str)
+                and _names_admission_module(part.value)
+                for argument in arguments
+                for part in ast.walk(argument)
+            ):
+                sites.append(node.lineno)
+    return sites
+
+
+def _admission_key_uses(text: str) -> list[int]:
+    """Lines that use the key as more than a lookup key.
+
+    A module-level constant that holds the bare name, and the bare name
+    itself, may appear only as that one assignment, a subscript key, a
+    comparison operand or the first argument of ``.get``. Any other use
+    (a join, an f-string, an alias, another call's argument) could build a
+    module name for a loader that ``_admission_import_sites`` cannot see,
+    such as an aliased ``import_module`` or ``exec``.
+    """
+    tree = ast.parse(text)
+    keys = {
+        target.id
+        for statement in tree.body
+        if isinstance(statement, (ast.Assign, ast.AnnAssign))
+        and isinstance(statement.value, ast.Constant)
+        and statement.value.value == _ADMISSION
+        for target in (
+            statement.targets
+            if isinstance(statement, ast.Assign)
+            else [statement.target]
+        )
+        if isinstance(target, ast.Name)
+    }
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    sites = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id not in keys:
+                continue
+        elif not (isinstance(node, ast.Constant) and node.value == _ADMISSION):
+            continue
+        parent = parents.get(node)
+        if (
+            isinstance(parent, (ast.Assign, ast.AnnAssign))
+            and parent in tree.body
+            and parent.value is node
+            and isinstance(node, ast.Constant)
+        ):
+            continue  # the constant's one definition
+        if isinstance(parent, ast.Subscript) and parent.slice is node:
+            continue
+        if isinstance(parent, ast.Compare):
+            continue
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Attribute)
+            and parent.func.attr == "get"
+            and parent.args
+            and parent.args[0] is node
+        ):
+            continue
+        sites.append(node.lineno)
+    return sites
+
+
+def _shape_only_reader_sites(text: str) -> list[int]:
+    return sorted({*_admission_import_sites(text), *_admission_key_uses(text)})
+
+
+def _gated_run_binding_problems(text: str) -> list[str]:
+    """Where the run binding could import this module with a switch off.
+
+    Its imports sit only in ``enabled`` (after the receipt switch has
+    returned False), ``RunSelector.replacement_selector`` (a selector exists
+    only after ``__post_init__`` called ``_require_enabled()``) and
+    ``_verify_replacement_run_once`` (called only by
+    ``verify_replacement_run``, which starts with ``_require_enabled()``).
+    """
+    tree = ast.parse(text)
+    functions = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef):
+                    functions[f"{node.name}.{item.name}"] = item
+        elif isinstance(node, ast.FunctionDef) and node in tree.body:
+            functions[node.name] = node
+    allowed = {
+        "enabled",
+        "RunSelector.replacement_selector",
+        "_verify_replacement_run_once",
+    }
+    problems = []
+    if _admission_key_uses(text):
+        problems.append("the key used as more than a lookup key")
+    # A function's body only: defaults and decorators run at import time.
+    inside = set()
+    for name, function in functions.items():
+        body_source = "\n".join(ast.unparse(item) for item in function.body)
+        if _admission_import_sites(body_source):
+            inside.add(name)
+    every = _admission_import_sites(text)
+    covered = {
+        site
+        for name in inside
+        for item in functions[name].body
+        for site in range(item.lineno, item.end_lineno + 1)
+    }
+    if any(site not in covered for site in every):
+        problems.append("an import outside a function body")
+    if not inside <= allowed:
+        problems.append(f"imports in {sorted(inside - allowed)}")
+
+    def body(name):
+        statements = functions[name].body if name in functions else []
+        if (
+            statements
+            and isinstance(statements[0], ast.Expr)
+            and isinstance(statements[0].value, ast.Constant)
+        ):
+            statements = statements[1:]
+        return statements
+
+    def starts_with_require(name):
+        statements = body(name)
+        return bool(statements) and ast.unparse(statements[0]) == "_require_enabled()"
+
+    if "enabled" in inside:
+        statements = body("enabled")
+        refusal = next(
+            (
+                index
+                for index, statement in enumerate(statements)
+                if isinstance(statement, ast.If)
+                and ast.unparse(statement.test) == "receipt.enabled() is not True"
+                and ast.unparse(statement.body[0]) == "return False"
+            ),
+            None,
+        )
+        first_import = next(
+            (
+                index
+                for index, statement in enumerate(statements)
+                if _admission_import_sites(ast.unparse(statement))
+            ),
+            None,
+        )
+        if refusal is None or first_import is None or first_import < refusal:
+            problems.append("enabled imports before the receipt switch refuses")
+    if not starts_with_require("RunSelector.__post_init__"):
+        problems.append("a selector can exist with a switch off")
+    if not starts_with_require("verify_replacement_run"):
+        problems.append("verify_replacement_run does not refuse first")
+    # Any reference, not only a call (a partial or an alias passes it on).
+    callers = {
+        name
+        for name, function in functions.items()
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == "_verify_replacement_run_once"
+    }
+    if any(
+        isinstance(node, ast.Name) and node.id == "_verify_replacement_run_once"
+        for statement in tree.body
+        if not isinstance(statement, (ast.FunctionDef, ast.ClassDef))
+        for node in ast.walk(statement)
+    ):
+        callers.add("<module>")
+    if callers - {"verify_replacement_run"}:
+        problems.append(f"_verify_replacement_run_once called by {sorted(callers)}")
+    return problems
+
+
+def _source(relative: str) -> str:
+    return (Path(rra.__file__).resolve().parents[2] / relative).read_text()
+
+
+def test_the_shape_only_readers_import_nothing_of_the_module():
+    for relative in (
+        "src/axiom_encode/runtime_attestation.py",
+        "scripts/provision_verification_supervisor.py",
+    ):
+        text = _source(relative)
+        assert _ADMISSION in text, relative
+        assert _admission_import_sites(text) == [], relative
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from axiom_encode import reviewed_replacement_admission",
+        "from . import reviewed_replacement_admission as admission",
+        "from .reviewed_replacement_admission import verify_replacement_candidate",
+        "import axiom_encode.reviewed_replacement_admission",
+        "importlib.import_module('axiom_encode.reviewed_replacement_admission')",
+        "__import__('axiom_encode.reviewed_replacement_admission')",
+        "spec_from_file_location('x', 'src/axiom_encode/reviewed_replacement_admission.py')",
+        "axiom_encode.reviewed_replacement_admission.REVIEWED_REPLACEMENT_ENABLED",
+        # Python run from a string, as the provisioner runs its child.
+        "CHILD = 'from axiom_encode import reviewed_replacement_admission'",
+        "importlib.import_module(f'axiom_encode.{REVIEWED_REPLACEMENT_ADMISSION_KEY}')",
+        "importlib.import_module('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "CHILD = f'''\\nfrom axiom_encode import reviewed_replacement_admission\\nx = {limit}\\n'''",
+        "importlib.import_module(name='axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "spec_from_file_location('x', location=package / REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "pkgutil.resolve_name('axiom_encode:reviewed_replacement_admission')",
+        "runpy.run_module('axiom_encode.reviewed_replacement_admission')",
+        # A module name built from the key for a loader the scan cannot name.
+        "im = importlib.import_module; im('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "exec(f'from axiom_encode import {REVIEWED_REPLACEMENT_ADMISSION_KEY}')",
+        "getattr(importlib, 'import_module')('axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY)",
+        "name = REVIEWED_REPLACEMENT_ADMISSION_KEY",
+        "subprocess.run(['python', '-c', CODE, 'axiom_encode.' + REVIEWED_REPLACEMENT_ADMISSION_KEY])",
+    ],
+)
+def test_a_real_import_in_a_shape_only_reader_fails_the_guard(line):
+    text = _source("src/axiom_encode/runtime_attestation.py")
+    assert _shape_only_reader_sites(text) == []
+    assert _shape_only_reader_sites(text + "\n\ndef _bad():\n    " + line + "\n")
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # An import at module level.
+        (
+            "from .reviewed_pr_admission import (",
+            "from . import reviewed_replacement_admission as eager\n"
+            "from .reviewed_pr_admission import (",
+        ),
+        # enabled() imports before the receipt switch refuses.
+        (
+            "    if receipt.enabled() is not True:\n        return False\n"
+            "    from . import reviewed_replacement_admission as admission\n",
+            "    from . import reviewed_replacement_admission as admission\n"
+            "    if receipt.enabled() is not True:\n        return False\n",
+        ),
+        # A selector without the switch check.
+        (
+            "        _require_enabled()\n        # The candidate fields",
+            "        # The candidate fields",
+        ),
+        # The binding pass reachable without verify_replacement_run's refusal.
+        (
+            "def admission_problems(admission: object) -> list[str]:\n",
+            "def admission_problems(admission: object) -> list[str]:\n"
+            "    _verify_replacement_run_once(None, None, reread_stale_run=False)\n",
+        ),
+        (
+            "def admission_problems(admission: object) -> list[str]:\n",
+            "def admission_problems(admission: object) -> list[str]:\n"
+            "    once = functools.partial(_verify_replacement_run_once)\n",
+        ),
+        # A default runs at import time, before any switch is read.
+        (
+            "    reread_stale_run: bool,\n) -> dict:\n",
+            "    reread_stale_run: bool,\n"
+            "    _eager=__import__('axiom_encode.reviewed_replacement_admission'),\n"
+            ") -> dict:\n",
+        ),
+        # An inverted receipt refusal.
+        (
+            "    if receipt.enabled() is not True:\n",
+            "    if receipt.enabled() is True:\n",
+        ),
+        # The key passed on as a module name.
+        (
+            "def admission_problems(admission: object) -> list[str]:\n",
+            "def admission_problems(admission: object) -> list[str]:\n"
+            "    name = 'axiom_encode.' + ATTESTATION_KEY\n",
+        ),
+    ],
+)
+def test_an_ungated_import_in_the_run_binding_fails_the_guard(old, new):
+    text = _source("src/axiom_encode/reviewed_replacement_run.py")
+    assert _gated_run_binding_problems(text) == []
+    assert text.count(old) == 1
+    assert _gated_run_binding_problems(text.replace(old, new))
 
 
 def test_the_document_states_the_switch():
@@ -1651,18 +2037,16 @@ def test_reviewer_partial_owner_is_refused_through_the_verifier(on):
     )
 
 
-@pytest.mark.parametrize(
-    "paths",
-    [
-        ["us-ca/policies/des/faa5/example/block.yaml"],
-        ["policies/des/faa5/example/block.yaml"],
-    ],
-)
-def test_reviewer_california_owner_at_historical_root_is_ignored(on, paths):
+def test_reviewer_california_owner_at_historical_root_is_ignored(on):
     """Round-4 reproduction (b): another jurisdiction's module at the same
-    relative path is not superseded; it is recorded, by digest, as ignored."""
+    relative path is not superseded; it is recorded, by digest, as ignored.
+    (Its relative spelling, ``policies/des/...`` without a jurisdiction, is
+    refused instead: ``test_pre_monorepo_owner_of_another_citation_refuses``.)
+    """
     manifest = deterministic_repair_v1()
-    manifest["applied_files"] = [{"path": p, "sha256": "1" * 64} for p in paths]
+    manifest["applied_files"] = [
+        {"path": "us-ca/policies/des/faa5/example/block.yaml", "sha256": "1" * 64}
+    ]
     raw = encode(manifest)
     record = admit(make_api(owners={CANONICAL: encode(manual_v1()), HISTORICAL: raw}))
     predecessor = record["predecessor"]
@@ -1734,3 +2118,221 @@ def test_companion_only_owner_is_exact(on):
     ]
     assert owner["coverage"] == "exact"
     assert owner["binds_current_bytes"] is False
+
+
+# --- A pre-monorepo owner at the historical-root position (gap D1) ------------
+#
+# Shape of .axiom/encoding-manifests/statutes/7/2014/a.json on rulespec-us
+# main: a v1 generated owner whose applied_files name the module without the
+# jurisdiction (``statutes/7/2014/a.yaml``) and whose citation is the unit.
+
+RIVAL = "us-ca/policies/des/faa5/example/block.yaml"
+ROOT_RIVAL = "policies/des/faa5/example/block.yaml"
+
+
+def pre_monorepo_v1(*, citation: str | None = CITATION, extra=()) -> dict:
+    manifest = generated_v1()
+    manifest["applied_files"] = old_files(relative=True) + [
+        {"path": path, "sha256": "1" * 64} for path in extra
+    ]
+    if citation is None:
+        del manifest["citation"]
+    else:
+        manifest["citation"] = citation
+    return manifest
+
+
+def historical_coverage(manifest, *, citation=CITATION, tree=(PATH, COMPANION)):
+    return owner_coverage(
+        encode(manifest),
+        layout="historical-root",
+        primary=PATH,
+        citation=citation,
+        tree_paths=None if tree is None else frozenset(tree),
+    )
+
+
+def test_pre_monorepo_owner_is_exact(on):
+    assert historical_coverage(pre_monorepo_v1()) == ("exact", ())
+    # Only the companion, or only the primary, as for any owner.
+    for files in ([old_files(relative=True)[0]], [old_files(relative=True)[1]]):
+        manifest = pre_monorepo_v1()
+        manifest["applied_files"] = files
+        assert historical_coverage(manifest) == ("exact", ())
+
+
+def test_pre_monorepo_owner_is_superseded_through_the_verifier(on):
+    raw = encode(pre_monorepo_v1())
+    record = admit(make_api(owners={HISTORICAL: raw}))
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["path"] == HISTORICAL
+    assert owner["layout"] == "historical-root"
+    assert owner["coverage"] == "exact"
+    assert owner["sha256"] == sha256(raw)
+    assert record["predecessor"]["ignored_at_position"] == []
+    # Beside a canonical owner, both are superseded.
+    record = admit(make_api(owners={CANONICAL: encode(manual_v1()), HISTORICAL: raw}))
+    assert [o["path"] for o in record["predecessor"]["owners"]] == sorted(
+        [CANONICAL, HISTORICAL]
+    )
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "us-az/manual/des/faa5/example/block-2",
+        "us-az:policies/des/faa5/example/block",
+        "us-ca/manual/des/faa5/example/block-1",
+        "",
+        None,
+    ],
+)
+def test_pre_monorepo_owner_of_another_citation_refuses(on, citation):
+    manifest = pre_monorepo_v1(citation=citation)
+    assert historical_coverage(manifest) == ("ambiguous", ())
+    refused(
+        make_api(owners={HISTORICAL: encode(manifest)}),
+        "not this module's owner beyond doubt: its citation",
+    )
+
+
+def test_pre_monorepo_owner_needs_a_citation_and_the_tree(on):
+    assert historical_coverage(pre_monorepo_v1(), citation=None) == ("ambiguous", ())
+    assert historical_coverage(pre_monorepo_v1(), tree=None) == ("ambiguous", ())
+
+
+@pytest.mark.parametrize("rival", [RIVAL, ROOT_RIVAL])
+def test_pre_monorepo_owner_with_two_candidate_modules_refuses(on, rival):
+    """The same relative path is also a file of another jurisdiction (or a
+    file at the repository root): the manifest may be that module's owner."""
+    assert historical_coverage(pre_monorepo_v1(), tree=(PATH, COMPANION, rival)) == (
+        "ambiguous",
+        (rival,),
+    )
+    refused(
+        make_api(
+            owners={HISTORICAL: encode(pre_monorepo_v1())}, extra_both={rival: b"x"}
+        ),
+        f"another file has the same relative path \\({rival}\\)",
+    )
+
+
+def test_pre_monorepo_owner_that_covers_another_file_refuses(on):
+    manifest = pre_monorepo_v1(extra=["policies/other.yaml"])
+    assert historical_coverage(manifest) == ("partial", (OTHER,))
+    refused(
+        make_api(owners={HISTORICAL: encode(manifest)}, extra_both={OTHER: b"OTHER"}),
+        f"also covers {OTHER}",
+    )
+
+
+def test_relative_entries_of_another_module_stay_unrelated(on):
+    manifest = pre_monorepo_v1()
+    manifest["applied_files"] = [{"path": "policies/other.yaml", "sha256": "1" * 64}]
+    assert historical_coverage(manifest) == ("unrelated", ())
+    raw = encode(manifest)
+    record = admit(make_api(owners={HISTORICAL: raw}))
+    assert record["predecessor"]["owners"] == []
+    assert [i["path"] for i in record["predecessor"]["ignored_at_position"]] == [
+        HISTORICAL
+    ]
+
+
+@pytest.mark.parametrize("layout", ["canonical", "jurisdiction"])
+def test_only_the_historical_root_layout_reads_relative_paths(on, layout):
+    """A root canonical manifest with relative paths names no path of the
+    pair, as before; a jurisdiction manifest's relative paths are its own."""
+    raw = encode(pre_monorepo_v1())
+    expected = ("unrelated", ()) if layout == "canonical" else ("exact", ())
+    assert (
+        owner_coverage(
+            raw,
+            layout=layout,
+            primary=PATH,
+            citation=CITATION,
+            tree_paths=frozenset({PATH, COMPANION}),
+        )
+        == expected
+    )
+
+
+def test_jurisdiction_directory_names_are_the_guards():
+    from axiom_encode import cli
+
+    assert rra._JURISDICTION_PART.pattern == cli._OWNER_LAYOUT_JURISDICTION.pattern
+
+
+def _covers_pair_cases():
+    owner = [p.removeprefix("us-az/") for p in (PATH, COMPANION)]
+    paths = [PATH, COMPANION, OTHER, RIVAL, *owner, "policies/other.yaml"]
+    for size in (0, 1, 2):
+        for first in range(len(paths)):
+            for second in range(first, len(paths)) if size == 2 else [first]:
+                yield [paths[first], paths[second]][:size] if size else []
+
+
+@pytest.mark.parametrize("layout", ["canonical", "jurisdiction", "historical-root"])
+def test_receipt_covers_pair_agrees_with_owner_coverage(on, layout):
+    """The receipt's persistent check refuses a manifest at an ignored owner
+    position that names the module. Admission must never record one as
+    ignored: ``unrelated`` here exactly when ``covers_pair`` is False."""
+    from axiom_encode import reviewed_replacement_receipt as receipt
+
+    position = dict(zip(rra.LAYOUTS, rra._owner_manifest_candidates(PATH)))[layout]
+    for entries in _covers_pair_cases():
+        for citation in (CITATION, "us-ca/other"):
+            manifest = {
+                "applied_files": [{"path": p} for p in entries],
+                "citation": citation,
+            }
+            raw = encode(manifest)
+            for tree in ((PATH, COMPANION), (PATH, COMPANION, RIVAL)):
+                coverage, _ = owner_coverage(
+                    raw,
+                    layout=layout,
+                    primary=PATH,
+                    citation=CITATION,
+                    tree_paths=frozenset(tree),
+                )
+                names = receipt.covers_pair(raw, path=position, primary=PATH)
+                assert (coverage == "unrelated") is (names is False), (
+                    entries,
+                    citation,
+                    tree,
+                )
+
+
+def test_admission_agrees_with_the_guards_old_layout_reader(on, tmp_path):
+    """Where the merge guard's old-layout owner check counts a historical-root
+    manifest for this module (and so refuses a change that leaves it), the
+    admission never records it as ignored: it supersedes it or refuses."""
+    from axiom_encode import cli
+
+    for path in (PATH, COMPANION):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x")
+    owner = tmp_path / HISTORICAL
+    owner.parent.mkdir(parents=True, exist_ok=True)
+    pair = {PATH, COMPANION}
+    for entries in _covers_pair_cases():
+        for citation in (CITATION, "us-ca/other"):
+            raw = encode(
+                {"applied_files": [{"path": p} for p in entries], "citation": citation}
+            )
+            owner.write_bytes(raw)
+            guard = cli._old_layout_owner_coverage(
+                tmp_path,
+                Path(HISTORICAL),
+                layout="historical-root",
+                jurisdiction="us-az",
+            )
+            coverage, _ = owner_coverage(
+                raw,
+                layout="historical-root",
+                primary=PATH,
+                citation=CITATION,
+                tree_paths=frozenset(pair),
+            )
+            if guard & pair:
+                assert coverage != "unrelated", (entries, citation)

@@ -120,7 +120,7 @@ DEFAULT_UNKNOWN_CONSECUTIVE_LIMIT = 3
 DEFAULT_UNKNOWN_TOTAL_LIMIT = 5
 # A result of one of these outcomes proves that the encoder ran to a result that the runner can read; it
 # ends a row of unknown results. Infrastructure errors, limits and timeouts do not.
-READABLE_OUTCOMES = (R.CLEAN, R.REFUSED, R.DEFERRED, INCOMPLETE)
+READABLE_OUTCOMES = (R.CLEAN, R.REFUSED, R.DEFERRED, R.NON_COMPUTATIONAL, INCOMPLETE)
 COMPLETE_WITH_UNKNOWNS = "complete_with_unknowns"
 
 # --- 0.2.1: stale policy commit warning (no network call)
@@ -1651,6 +1651,12 @@ class ParallelRunner(R.Runner):
             auth = self.auth_check("after infrastructure error")
             if not auth["ok"]:
                 return "subscription auth pre-check failed: " + "; ".join(auth["problems"]), None
+            return None, None
+        if outcome == R.CONTEXT_INCOMPLETE:
+            # The gate stopped the unit before any model call. It is final and uses no attempt. It is no proof
+            # that the login works, so the infra, pause and unknown counters stay as they are.
+            self.log(f"{citation}: {R.CONTEXT_INCOMPLETE} (no model call, no attempt used): "
+                     f"{result['outcome_detail']}")
             return None, None
         self.consecutive_infra = 0
         if outcome in READABLE_OUTCOMES:

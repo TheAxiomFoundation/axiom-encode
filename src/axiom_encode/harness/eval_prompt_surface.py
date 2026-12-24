@@ -1,5 +1,7 @@
 """Narrow, editable prompt surfaces for eval-suite tuning experiments."""
 
+import json
+from collections.abc import Sequence
 from datetime import date
 
 
@@ -182,93 +184,109 @@ How to choose `effective_from` for this unit:
 """
 
 
-def render_date_silent_scaffold_guidance(*, precedent_dates: bool = True) -> str:
-    """Return fallback guidance for date-silent source slices.
+def render_date_silent_scaffold_guidance() -> str:
+    """Return fallback guidance for a date-silent source outside the corpus.
 
-    ``precedent_dates=False`` is the form for a corpus manual unit, where a
-    date of a copied precedent is not a start date (#2212).
+    A corpus unit of a new candidate gets the start-basis rule instead
+    (:func:`render_start_basis_guidance`), where the scaffold has no basis. A
+    date of a copied precedent is never offered as a start (#2212).
     """
-    precedent_clause = (
-        ", and no copied precedent file provides a scaffold date"
-        if precedent_dates
-        else ""
-    )
-    and_metadata = "" if precedent_dates else "and "
-    return f"""
-- If `./source.txt` is silent on effective dates, {and_metadata}no supplied corpus metadata or amendment/commencement context supplies a date{precedent_clause}, you may use `effective_from: '0001-01-01'` as a neutral scaffold date solely to satisfy RuleSpec syntax.
+    return """
+- If `./source.txt` is silent on effective dates, and no supplied corpus metadata or amendment/commencement context supplies a date, you may use `effective_from: '0001-01-01'` as a neutral scaffold date solely to satisfy RuleSpec syntax.
 - This fallback never applies to behavior derived from an amending provision. Use its authenticated commencement date on the principal rule's affected version; if the principal target or applicable commencement is missing, stop with an explicit unresolved-context blocker naming the missing evidence.
 - Treat that `0001-01-01` scaffold as a harness-only fallback, not as a claim about the true legal effective date.
 - Numeric grounding rules do not apply to the `0001-01-01` tokens inside that neutral scaffold date.
 """
 
 
-def render_date_silent_start_guidance(
+def render_start_basis_guidance(
     *,
     source_as_of: date | None,
-    expression_date: date | None,
     evidence_floor: date | None,
-    preferred_start: date,
+    metadata_dates: Sequence[tuple[date, Sequence[str]]] = (),
+    publisher_heading: str | None = None,
+    heading_start: date | None = None,
+    snapshot_barriers: Sequence[str] = (),
+    preferred_start: date | None = None,
 ) -> str:
-    """Return the start-date rule for a date-silent manual unit (#2212).
+    """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
-    The dates come from the resolver attestation and are computed in code; the
-    ``complete-source-unit:effective-date/start-unsupported`` check enforces
-    the same rule for the same units.
+    The dates and the snapshot barriers are computed in code from the
+    resolver attestation, the unit's corpus row metadata, its witnessed
+    heading and its text (``start_date_evidence.StartDateEvidence``); the
+    ``complete-source-unit:effective-date/start-without-basis`` and
+    ``.../snapshot-start-with-stated-date`` checks enforce the same rule.
+    ``metadata_dates`` are ``(date, field names)`` pairs. ``heading_start``
+    is named only when the heading states it in the effective-label shape.
+    ``preferred_start`` is the metadata date to prefer, or the floor when the
+    snapshot is a basis, or ``None``.
     """
-    supported = [
-        "a date printed in `./source.txt`, or printed in the excerpt of a "
-        "proof atom that you attach to the same rule with `kind: "
-        "effective_period`, quoting supplied corpus context that states when "
-        "this rule starts (for example a change notice). A date quoted by any "
-        "other proof atom (another kind, or an atom of another rule) is not "
-        "support"
+
+    bases = [
+        "`printed`: a date printed in `./source.txt`, or printed in the "
+        "excerpt of a proof atom that you attach to the same rule with `kind: "
+        "effective_period` and `source.corpus_citation_path` set to this "
+        "unit's own corpus path, quoting its text that states when this rule "
+        "starts. Write the date exactly as printed: a date you "
+        "derive from a printed one (the day after it, the start of a printed "
+        "year or fiscal year) is not printed. A date quoted by any other "
+        "proof atom (another kind, an atom of another rule, or an atom that "
+        "cites another unit or no unit) is not support"
     ]
-    if source_as_of is not None and evidence_floor is not None:
-        supported.append(
-            f"the evidence floor `{evidence_floor.isoformat()}`: the first day "
-            "of the first full calendar month that starts on or after the "
-            f"corpus `source_as_of` (`{source_as_of.isoformat()}`)"
+    if publisher_heading is not None and heading_start is not None:
+        bases.append(
+            f"`heading`: the start date `{heading_start.isoformat()}` that the "
+            "unit's recorded publisher heading "
+            f"{json.dumps(publisher_heading, ensure_ascii=False)} (shown in "
+            "`./provision-metadata.txt`) states after its effective label"
         )
-    corpus_dates = [
-        f"`{name}` (`{value.isoformat()}`)"
-        for name, value in (
-            ("expression_date", expression_date),
-            ("source_as_of", source_as_of),
+    if metadata_dates:
+        listed = ", ".join(
+            f"`{value.isoformat()}` (`{'`, `'.join(names)}`)"
+            for value, names in metadata_dates
         )
-        if value is not None
-    ]
-    if corpus_dates:
-        supported.append("the corpus " + " or ".join(corpus_dates) + " itself")
-    supported.append("the neutral scaffold `0001-01-01`")
+        bases.append(
+            f"`metadata`: a date the corpus metadata states for this unit: {listed}"
+        )
+    if (
+        source_as_of is not None
+        and evidence_floor is not None
+        and not snapshot_barriers
+    ):
+        bases.append(
+            f"`snapshot`: the evidence floor `{evidence_floor.isoformat()}` (the "
+            "first day of the first full calendar month that starts on or after "
+            f"the corpus `source_as_of` `{source_as_of.isoformat()}`) or "
+            "`source_as_of` itself, only because the unit text, its heading and "
+            "its metadata state no date"
+        )
     numbered = "\n".join(
-        f"  {index}. {item};" for index, item in enumerate(supported, start=1)
+        f"  {index}. {item};" for index, item in enumerate(bases, start=1)
     )
-    chosen = f"`{preferred_start.isoformat()}`"
-    if evidence_floor is None:
-        preference = (
-            "Prefer a printed date. The corpus metadata gives no `source_as_of`, "
-            "so there is no evidence floor: without a printed date, use "
-            + (
-                f"the corpus `expression_date` {chosen}."
-                if expression_date is not None
-                else f"the neutral scaffold {chosen}."
-            )
+    if snapshot_barriers:
+        snapshot_note = (
+            "\n  The snapshot (`source_as_of` or the evidence floor) is not a "
+            "basis for this unit, because " + "; ".join(snapshot_barriers) + "."
         )
-    elif preferred_start == evidence_floor:
+    else:
+        snapshot_note = ""
+    if preferred_start is not None:
         preference = (
-            f"Prefer a printed date. Without one, use the evidence floor {chosen}."
+            "Prefer a printed date, then the heading's date, then a metadata "
+            f"date. Without a printed or heading date, use `{preferred_start.isoformat()}`."
         )
     else:
         preference = (
-            "Prefer a printed date. Without one, use the corpus "
-            f"`expression_date` {chosen}: it is later than the evidence floor, "
-            "so the corpus does not show this text in force before it."
+            "Prefer a printed date, then the heading's date, then a metadata "
+            "date. If no basis gives a start for a rule, do not write one: stop "
+            "with an explicit unresolved-context blocker that names the missing "
+            "start-date evidence."
         )
     return f"""
-- Start date of a date-silent unit: when `./source.txt` prints no effective date for a rule, every `effective_from` you write for that rule must be supported by evidence of this source unit. The supported dates are:
-{numbered}
+- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the snapshot floor when nothing else states a date. The bases for this unit are:
+{numbered}{snapshot_note}
   {preference}
-- A date copied from a precedent module or a sibling module is not support, also when that module encodes the same manual or program. Do not reuse a neighbour's start date.
-- The evidence floor is a proposed calendar convention, not a claimed legal commencement date. Its calculation only rounds `source_as_of` to the start of a calendar month: it does not show when the corpus first held this text, that the text stayed unchanged, or that it was not in force earlier. Do not call it an effective date or a commencement date in names, summaries or tests.
+- Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.
+- The evidence floor is a calendar convention, not a claimed legal commencement date. Its calculation only rounds `source_as_of` to the start of a calendar month. Do not call it an effective date or a commencement date in names, summaries or tests.
 - Put every companion test period on or after the start date you choose.
 """

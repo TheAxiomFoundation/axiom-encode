@@ -151,7 +151,10 @@ from axiom_encode.harness.start_date_evidence import (
     StartDateEvidence,
     date_silent_start_issues,
 )
-from axiom_encode.numeric_equality import rulespec_numeric_values_equal
+from axiom_encode.numeric_equality import (
+    proper_fraction_value,
+    rulespec_numeric_values_equal,
+)
 from axiom_encode.printed_source_rows import (
     PrintedRowStructure,
     recognize_printed_rows,
@@ -10272,7 +10275,12 @@ def analyze_complete_source_unit(
                     notes=history_notes,
                 )
                 analysis = replace(analysis, issues=(*analysis.issues, *as_at_issues))
-            if start_date_evidence is None:
+            if start_date_evidence is None or (
+                # The unit's start comes from the publisher's amendment notes,
+                # which `as_at_start_issues` reads; the prompt tells the
+                # encoder so, and these notes are no start basis (#2212).
+                history_notes is not None and start_date_evidence.basis_rule
+            ):
                 return analysis
             start_issues = date_silent_start_issues(
                 payload,
@@ -58726,7 +58734,10 @@ def _constant_rule_environment(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             formula = version["formula"]
             with contextlib.suppress(SyntaxError, ValueError):
-                value = ast.literal_eval(str(formula))
+                # `1 / 2` is the value 0.5 from its own start date, as `0.5` is.
+                value = proper_fraction_value(rule, formula)
+                if value is None:
+                    value = ast.literal_eval(str(formula))
                 if isinstance(value, (str, int, float, bool)) and not isinstance(
                     value,
                     complex,

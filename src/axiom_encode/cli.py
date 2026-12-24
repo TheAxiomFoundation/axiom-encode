@@ -123,6 +123,7 @@ from . import applied_manifest_v6 as _manifest_v6
 from . import corpus_attestation_carry as _attestation_carry
 from . import reviewed_replacement_pin_cascade as _pin_cascade
 from . import reviewed_replacement_receipt as _replacement_receipt
+from . import start_basis_manifest as _start_basis_manifest
 from . import validation_waiver_hold_restate as _hold_restate
 from . import validation_waiver_migration as _waiver_migration
 from . import validation_waiver_partition as _waiver_partition
@@ -242,6 +243,7 @@ from .generalist_review_record import (
     review_requirement_refusal,
 )
 from .harness import import_load_guard as _import_load_guard
+from .harness import surrounding_context as _surrounding_context
 from .harness.amendment_timing import amendment_timing_issues
 from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
@@ -11932,12 +11934,24 @@ def _promotion_batch_review_cwd(
         yield overlay_repo / rulespec_relative.parts[0]
 
 
+def _review_surrounding_context(
+    source_attestation: Mapping[str, object], release: LocalCorpusRelease
+) -> _surrounding_context.SurroundingContext:
+    """The text around the attested unit, as the encoder input holds it."""
+
+    requested = source_attestation.get("requested_corpus_citation_path")
+    return _surrounding_context.surrounding_context(
+        requested if isinstance(requested, str) else None, release
+    )
+
+
 def _promotion_generalist_review_record(
     *,
     source_text: str,
     cwd: Path,
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> dict[str, object]:
     """Review one promoted unit and return its required review record."""
 
@@ -11946,6 +11960,7 @@ def _promotion_generalist_review_record(
         cwd=cwd,
         applied=applied,
         rulespec_relative=rulespec_relative,
+        surrounding_context=surrounding_context,
     )
     return record
 
@@ -11957,6 +11972,7 @@ def _promotion_generalist_review(
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
     advisory_context: str = "",
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> tuple[dict[str, object], object]:
     """Review one unit; return its review record and the reviewer's result.
 
@@ -11980,6 +11996,7 @@ def _promotion_generalist_review(
         source_text=source_text,
         cwd=cwd,
         advisory_context=advisory_context,
+        surrounding_context=surrounding_context,
     )
     record = build_generalist_review_record(
         _required_generalist_review_state(review),
@@ -12007,6 +12024,7 @@ def _review_staged_rulespec_pair(
     source_text: str,
     cwd: Path,
     advisory_context: str = "",
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> ValidationResult:
     from axiom_encode.harness.evals import generalist_review_source
     from axiom_encode.harness.validator_pipeline import run_generalist_review
@@ -12020,7 +12038,9 @@ def _review_staged_rulespec_pair(
         return run_generalist_review(
             staged_file,
             review_source=generalist_review_source(
-                source_text, advisory_context=advisory_context
+                source_text,
+                advisory_context=advisory_context,
+                surrounding_context=surrounding_context,
             ),
             cwd=cwd,
         )
@@ -12564,6 +12584,9 @@ def cmd_promote_reviewed_candidate(args):
                             cwd=review_cwd,
                             applied=unit["before"],
                             rulespec_relative=unit["rulespec_relative"],
+                            surrounding_context=_review_surrounding_context(
+                                unit["source_attestation"], local_corpus_release
+                            ),
                         )
                         print(
                             "reviewed candidate generalist review: "
@@ -12610,6 +12633,14 @@ def cmd_promote_reviewed_candidate(args):
                         "source_attestation": unit["source_attestation"],
                         "validation_execution": validation_execution,
                     }
+                    _add_promotion_start_basis(
+                        payload,
+                        citation=unit["citation"],
+                        rulespec_bytes=before[unit["rulespec_relative"]],
+                        normalized_source=unit["normalized_source"],
+                        source_attestation=unit["source_attestation"],
+                        local_corpus_release=local_corpus_release,
+                    )
                     validated_policy = validation_execution.get("policy_pre_apply")
                     validated_waiver_set_sha256 = (
                         validated_policy.get("validation_waiver_set_sha256")
@@ -12893,8 +12924,17 @@ def _reviewed_replacement_universe_tools(
     )
 
 
-def _trusted_reviewed_replacement_admission() -> dict:
-    """The run-scoped reviewed replacement admission, or refuse.
+def _trusted_reviewed_replacement_admission(
+    *, with_run: bool = False
+) -> dict | tuple[dict, dict]:
+    """The run-scoped reviewed replacement admission and run admission, or refuse.
+
+    The writer member alone, or with ``with_run`` the pair. The run
+    admission (key ``reviewed_replacement_run``) is what the root
+    provisioner admitted: the protected run, its dispatcher, the reviews. It
+    names the same workflow commit, selector and record as the writer member;
+    the writer rechecks it live before signing
+    (``reviewed_replacement_run.revalidate_replacement_run``).
 
     Only the trusted runtime attestation carries it (key
     ``reviewed_replacement_admission``): the selector with the run id, the
@@ -12926,7 +12966,30 @@ def _trusted_reviewed_replacement_admission() -> dict:
         raise ValueError(
             "reviewed replacement admission is for another workflow commit"
         )
-    return live
+    run = attestation.get("reviewed_replacement_run")
+    if not isinstance(run, dict) or any(
+        run.get(key) != live[key] for key in ("workflow_commit", "selector", "record")
+    ):
+        raise ValueError(
+            "trusted runtime holds no reviewed replacement run admission for "
+            "this admission"
+        )
+    return (live, run) if with_run else live
+
+
+def _revalidate_reviewed_replacement_run(run_admission: dict) -> None:
+    """Recheck the run authorization live, or refuse before any signature."""
+
+    from .reviewed_pr_admission import AdmissionError
+    from .reviewed_replacement_run import revalidate_replacement_run
+
+    try:
+        revalidate_replacement_run(run_admission)
+    except AdmissionError as exc:
+        raise ValueError(
+            "reviewed replacement run authorization is no longer current: "
+            f"{exc}. Nothing was signed."
+        ) from exc
 
 
 def _reviewed_replacement_full_cascade(
@@ -12993,6 +13056,7 @@ def _reviewed_replacement_generalist_review(
     generator: Mapping[str, object],
     source_text: str,
     review_record_target: tuple[Path, int | None] | None,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> dict[str, object]:
     """Run the replacement-mode review of one unit; return its binding.
 
@@ -13025,6 +13089,7 @@ def _reviewed_replacement_generalist_review(
         applied={primary: new[primary], companion: new[companion]},
         rulespec_relative=primary,
         advisory_context=context,
+        surrounding_context=surrounding_context,
     )
     print(
         "reviewed replacement generalist review: "
@@ -13086,6 +13151,7 @@ def _reviewed_replacement_bound_review(
     report: Mapping[str, object],
     behavior_record: Mapping[str, object] | None,
     generator: Mapping[str, object],
+    review_status: object,
 ) -> dict[str, object]:
     """Verify a locally made replacement review; return its binding.
 
@@ -13095,15 +13161,21 @@ def _reviewed_replacement_bound_review(
     replacement-review binding of that record's embedded v2 review, and the
     binding must verify against the predecessor bytes read here from the
     protected base, the check report computed here, the generator and the
-    behaviour-change record of the admission. Anything missing, stale or
-    bound to other bytes refuses; nothing is signed.
+    behaviour-change record of the admission. The trusted review status that
+    the run admission holds (``review_status``: the one
+    ``axiom/candidate-review`` status of an enrolled publisher on the exact
+    head, read by the root provisioner and read again before the signature)
+    must name the digest of this record and this binding. Anything missing,
+    stale or bound to other bytes refuses; nothing is signed.
     """
 
+    from . import candidate_review_status as _review_status
     from . import reviewed_replacement_review as _replacement_review
     from .candidate_review_record import (
         ReviewRecordError,
         require_passed_unit_records,
     )
+    from .reviewed_replacement_run import review_status_problems
 
     def refuse(reason: str) -> RuntimeError:
         return RuntimeError(
@@ -13152,6 +13224,20 @@ def _reviewed_replacement_bound_review(
     )
     if problems:
         raise refuse("; ".join(problems))
+    # Who can edit the pull request body and write the dispatch can make a
+    # record and a binding that verify; only an enrolled publisher's status
+    # on the exact head says that the trusted review produced them.
+    if review_status_problems(review_status):
+        raise refuse("the run admission holds no trusted review status")
+    expected_status = (
+        _review_status.REPLACEMENT_DESCRIPTION_PREFIX
+        + _review_status.replacement_review_digest(record, dict(binding))
+    )
+    if review_status["description"] != expected_status:
+        raise refuse(
+            "the trusted review status names other review records or another "
+            "replacement binding"
+        )
     print(
         "reviewed replacement review record: "
         + json.dumps(
@@ -13239,7 +13325,17 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     if git_output("rev-parse", "HEAD").decode().strip() != reviewed_ref:
         raise ValueError("reviewed candidate checkout does not match its exact ref")
 
-    live = _trusted_reviewed_replacement_admission()
+    live, run_admission = _trusted_reviewed_replacement_admission(with_run=True)
+    # A provisioned run carries the replacement-review binding of a review
+    # made before the dispatch, and the trusted review status names that
+    # review's digest. Such a run verifies that review; it never makes a new
+    # one, whose digest no status can name (--require-review).
+    if runs_review and REPLACEMENT_REVIEW_BINDING_MEMBER in live:
+        raise ValueError(
+            "reviewed replacement admission carries a replacement-review "
+            "binding: verify it with --require-review-record; --require-review "
+            "would sign a review that the trusted review status does not name"
+        )
     selector_payload = live["selector"]
     if not isinstance(selector_payload, dict) or str(
         selector_payload.get("run_id")
@@ -13746,6 +13842,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         report=report,
                         behavior_record=behavior_record,
                         generator=generator,
+                        review_status=run_admission.get("review_status"),
                     )
                 else:
                     replacement_review = _reviewed_replacement_generalist_review(
@@ -13762,6 +13859,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         generator=generator,
                         source_text=normalized_source,
                         review_record_target=review_record_target,
+                        surrounding_context=_review_surrounding_context(
+                            source_attestation, local_corpus_release
+                        ),
                     )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
                 payload: dict[str, object] = {
@@ -13781,6 +13881,14 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     "source_attestation": source_attestation,
                     "validation_execution": validation_execution,
                 }
+                _add_promotion_start_basis(
+                    payload,
+                    citation=selector.citation,
+                    rulespec_bytes=new[primary],
+                    normalized_source=normalized_source,
+                    source_attestation=source_attestation,
+                    local_corpus_release=local_corpus_release,
+                )
                 validated_policy = validation_execution.get("policy_pre_apply")
                 validated_waiver_set_sha256 = (
                     validated_policy.get("validation_waiver_set_sha256")
@@ -13890,6 +13998,10 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     raise ValueError(
                         "reviewed replacement admission is no longer current"
                     )
+                # And the run authorization: the run still in progress with the
+                # same dispatcher, main still the base, the same review
+                # decision. A dismissed approval or a moved main refuses here.
+                _revalidate_reviewed_replacement_run(run_admission)
                 _sign_applied_encoding_manifest(payload, signing_broker)
                 manifest_bytes = (
                     json.dumps(payload, indent=2, sort_keys=True) + "\n"
@@ -14080,6 +14192,43 @@ def _cmd_promote_reviewed_replacement(args) -> None:
     print(f"promoted reviewed replacement {layouts[0]}")
 
 
+def _add_promotion_start_basis(
+    payload: dict[str, object],
+    *,
+    citation: str,
+    rulespec_bytes: bytes,
+    normalized_source: str,
+    source_attestation: Mapping[str, object],
+    local_corpus_release: LocalCorpusRelease,
+) -> None:
+    """Add the code-computed ``start_basis`` while its writer is on (#2212).
+
+    Off (the default) the payload is unchanged. On, a start without a basis
+    stops the promotion before any signature (``ValueError``).
+    """
+
+    if not _start_basis_manifest.writer_enabled():
+        return
+    # The requested path, as the validator reads it: a sliced unit's row is
+    # then read at the attested resolved path (`candidate_start_date_evidence`).
+    corpus_citation_path = str(
+        source_attestation.get("requested_corpus_citation_path") or ""
+    )
+    amendment_context = bool(
+        resolve_corpus_source_unit(citation, local_corpus_release).amendment_documents
+    )
+    entries = _start_basis_manifest.promotion_start_basis(
+        corpus_citation_path=corpus_citation_path,
+        rulespec_content=rulespec_bytes.decode("utf-8"),
+        source_text=normalized_source,
+        source_attestation=source_attestation,
+        local_corpus_release=local_corpus_release,
+        amendment_context=amendment_context,
+    )
+    if entries is not None:
+        payload[_start_basis_manifest.FIELD] = entries
+
+
 def _validate_reviewed_candidate_unit(
     *,
     repo_path: Path,
@@ -14240,7 +14389,8 @@ def _validate_reviewed_candidate_unit(
             }
             if supplemental_files:
                 raise RuntimeError(
-                    "reviewed candidate validation produced supplemental changes"
+                    "reviewed candidate validation produced supplemental changes: "
+                    + ", ".join(sorted(path.as_posix() for path in supplemental_files))
                 )
             generated_after = {
                 rulespec_relative: generated_file.read_bytes(),
@@ -16635,9 +16785,8 @@ def _create_review_record(args) -> int:
     calls: list[dict[str, object]] = []
     raw_output: object = None
     try:
-        source_unit = resolve_corpus_source_unit(
-            citation, load_rulespec_local_corpus_release(repo_path, corpus_path)
-        )
+        corpus_release = load_rulespec_local_corpus_release(repo_path, corpus_path)
+        source_unit = resolve_corpus_source_unit(citation, corpus_release)
         # The source text as the promotion gives it to its reviewer.
         normalized_source = source_unit.body.replace("\r\n", "\n").replace("\r", "\n")
         review_record, review = _promotion_generalist_review(
@@ -16646,6 +16795,9 @@ def _create_review_record(args) -> int:
             applied={relative: rulespec, _rulespec_test_path(relative): companion},
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
+            surrounding_context=_review_surrounding_context(
+                source_unit.source_attestation, corpus_release
+            ),
         )
         issues = review.issues if isinstance(review.issues, list) else []
         raw_output = review.raw_output
@@ -16767,8 +16919,13 @@ def _review_record_replacement_inputs(
         )
     generator = admission["generator"]
     behavior_record = admission["behavior_change_record"]
-    if not isinstance(generator, dict) or not generator:
-        raise ValueError("the replacement admission has no generator")
+    from .reviewed_replacement_run import generator_problems
+
+    # The dispatch parser refuses the same generator later; refusing it here
+    # keeps a placeholder out of the review binding the record publishes.
+    generator_issues = generator_problems(generator)
+    if generator_issues:
+        raise ValueError("; ".join(generator_issues))
     if behavior_record is not None and not isinstance(behavior_record, dict):
         raise ValueError("the behaviour-change record must be an object or null")
 
@@ -37435,6 +37592,23 @@ def _applied_manifest_exact_schema_issues(
             )
             for problem in _replacement_review_shape_problems(payload)
         )
+    if (
+        contract == "reviewed candidate promotion"
+        and not v6
+        and _start_basis_manifest.FIELD in payload
+    ):
+        # The code-computed start basis (#2212): the same contract plus the
+        # one optional field. The reader admits it; the writer is off.
+        variants = tuple(fields | {_start_basis_manifest.FIELD} for fields in variants)
+        issues.extend(
+            ValidationIssue(
+                f"{manifest_label} {problem}",
+                check=_start_basis_manifest.CHECK_START_BASIS_SHAPE,
+            )
+            for problem in _start_basis_manifest.shape_problems(
+                payload[_start_basis_manifest.FIELD]
+            )
+        )
     admitted_fields = frozenset().union(*variants)
     if not v6 and frozenset(payload) not in variants:
         if VALIDATION_WAIVER_BINDINGS_FIELD in payload and contract in {
@@ -42041,6 +42215,31 @@ def _require_axiom_encode_version_provenance(
             "bump was found; bump the encoder version before using --apply."
         )
 
+    # A bump that landed behind another pull request counts from its merge on
+    # main. A version below one that main declared, or changes after main first
+    # reached this version at another commit, need a bump too (axiom-encode#2051
+    # review). Both are read under the same scrubbed environment as the guard's
+    # own git calls.
+    try:
+        counted_from = _version_provenance.counted_from(
+            repo,
+            "HEAD",
+            version_commit,
+            pyproject_version,
+            environment=_read_only_git_environment(),
+        )
+        main_history_changes = _version_provenance.main_history_changes(
+            repo,
+            "HEAD",
+            counted_from,
+            pyproject_version,
+            environment=_read_only_git_environment(),
+        )
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        raise RuntimeError(
+            "Cannot apply generated RuleSpec: could not read the first-parent "
+            f"encoder version history: {exc}"
+        ) from exc
     # Deletions and both sides of a move count, and -z keeps non-ASCII names
     # unquoted, so no encoder change escapes the prefix test (axiom-encode#2048).
     changed_since_version = _git_nul_paths(
@@ -42050,25 +42249,9 @@ def _require_axiom_encode_version_provenance(
         "--no-renames",
         "--diff-filter=ACDMRT",
         "-z",
-        version_commit,
+        counted_from,
         "HEAD",
     )
-    # A version below one that main declared, or changes after main first
-    # reached this version at another commit (axiom-encode#2051 review), read
-    # under the same scrubbed environment as the guard's own git calls.
-    try:
-        main_history_changes = _version_provenance.main_history_changes(
-            repo,
-            "HEAD",
-            version_commit,
-            pyproject_version,
-            environment=_read_only_git_environment(),
-        )
-    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
-        raise RuntimeError(
-            "Cannot apply generated RuleSpec: could not read the first-parent "
-            f"encoder version history: {exc}"
-        ) from exc
     unversioned_encoder_changes = sorted(
         {
             path
@@ -42081,10 +42264,13 @@ def _require_axiom_encode_version_provenance(
         display = ", ".join(f"`{path}`" for path in unversioned_encoder_changes[:8])
         if len(unversioned_encoder_changes) > 8:
             display += f", and {len(unversioned_encoder_changes) - 8} more"
+        landed = (
+            f", landed by {counted_from[:12]}" if counted_from != version_commit else ""
+        )
         raise RuntimeError(
             "Cannot apply generated RuleSpec: encoder-affecting files changed "
             "after the latest axiom-encode version bump "
-            f"({version_commit[:12]}): {display}. Bump the encoder version "
+            f"({version_commit[:12]}{landed}): {display}. Bump the encoder version "
             "and commit that bump before using --apply."
         )
 
@@ -43099,6 +43285,7 @@ def _review_validated_apply_pair(
     supplemental_files: Mapping[Path, str],
     source_text: str,
     cwd: Path,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> GeneralistReviewState:
     """Review the validated pair when apply differs from standalone review."""
     if not isinstance(getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None), dict):
@@ -43122,6 +43309,7 @@ def _review_validated_apply_pair(
                 getattr(getattr(result, "metrics", None), "advisory_issues", ()),
                 source_in_prompt=True,
             ),
+            surrounding_context=surrounding_context,
         )
     except Exception as exc:
         print(f"  generalist_re_review=error:{type(exc).__name__}")
@@ -47898,9 +48086,16 @@ def _evaluate_encode_pre_encode_gate(
                 active_paths[key] = frozenset()
         return citation_path in active_paths[key]
 
+    try:
+        incomplete_context = _surrounding_context.surrounding_context(
+            source_unit.requested, corpus_release
+        ).incomplete
+    except Exception:  # noqa: BLE001 - the first try reports this failure
+        return None, None
     gate = evaluate_pre_encode_gate(
         GateSource.from_source_unit(source_unit),
         mode=mode,
+        incomplete_context=incomplete_context,
         policy_repo_path=policy_repo_path,
         replacement_target=(
             getattr(args, "replace_rulespec_path", None) is not None
@@ -51374,6 +51569,9 @@ def _run_encode_attempt(
                             supplemental_files=supplemental_files,
                             source_text=source_unit.body,
                             cwd=policy_repo_path,
+                            surrounding_context=_review_surrounding_context(
+                                source_unit.source_attestation, corpus_release
+                            ),
                         )
                     (
                         planned_review_pairs,
@@ -53165,9 +53363,10 @@ def _embedded_scalar_parameter_rule(
     source_atom: dict[str, Any],
     corpus_citation_path: str | None = None,
 ) -> dict[str, Any]:
-    effective_from = (
-        _normalized_rulespec_date(source_version.get("effective_from")) or "0001-01-01"
-    )
+    # The extracted parameter starts where its source version starts, under
+    # either start key; the scaffold only when the source states no start
+    # (the start-basis rule then refuses it).
+    effective_from = _stated_rulespec_start(source_version) or "0001-01-01"
     parameter_version: dict[str, Any] = {
         "effective_from": effective_from,
         "formula": literal,
@@ -53188,6 +53387,20 @@ def _embedded_scalar_parameter_rule(
     if unit is not None:
         parameter_rule["unit"] = unit
     return parameter_rule
+
+
+def _stated_rulespec_start(container: Mapping[str, Any]) -> str | None:
+    """The start that a version (or a rule's implicit version) states.
+
+    ``from`` is the engine's alias of ``effective_from``. A container with
+    both keys, or with neither, states no start this function can copy.
+    """
+
+    if "effective_from" in container and "from" in container:
+        return None
+    return _normalized_rulespec_date(
+        container.get("effective_from", container.get("from"))
+    )
 
 
 def _normalized_rulespec_date(value: Any) -> str | None:
@@ -55488,15 +55701,24 @@ def _negated_sum_where_predicate_rule(
 
 
 def _first_effective_from(rule: dict[str, Any]) -> str:
+    """The first start ``rule`` states, for a helper rule built from it.
+
+    Explicit versions are read in order; a rule with no versions is its own
+    implicit version. Either start key counts (``from`` is the engine's
+    alias). The scaffold only when the rule states no start: the start-basis
+    rule then refuses it.
+    """
+
     versions = rule.get("versions")
-    if isinstance(versions, list):
+    if isinstance(versions, list) and versions:
         for version in versions:
             if not isinstance(version, dict):
                 continue
-            effective_from = version.get("effective_from")
-            if isinstance(effective_from, str) and effective_from.strip():
-                return effective_from.strip()
-    return "0001-01-01"
+            start = _stated_rulespec_start(version)
+            if start is not None:
+                return start
+        return "0001-01-01"
+    return _stated_rulespec_start(rule) or "0001-01-01"
 
 
 def _source_atom_for_negated_sum_where_predicate(
@@ -73914,6 +74136,7 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate and bind the successful overlay for the signed apply transaction.
 
@@ -73940,6 +74163,11 @@ def _validate_generated_encoding_in_policy_overlay_with_release(
         apply_validation_observer=validation_observer,
         capture_companion_actuals=capture_companion_actuals,
         record_apply_snapshot=True,
+        **(
+            {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+            if repair_predecessor_rulespec is not None
+            else {}
+        ),
     )
 
 
@@ -74071,6 +74299,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
     capture_companion_actuals: bool = False,
     normalize_staging_paths: bool = False,
     record_apply_snapshot: bool = False,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Validate generated artifacts in a temporary policy-repo overlay.
 
@@ -74081,6 +74310,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
 
     ``record_apply_snapshot`` records the signed apply transaction's
     validation snapshot on success. Only the apply entry point sets it.
+
+    ``repair_predecessor_rulespec`` is the signed predecessor module of a
+    reviewed repair; only ``apply-reviewed-repair`` passes it, and only the
+    target's validation reads it (its byte-equal starts are carried).
     """
     amendment_documents = copy.deepcopy(tuple(amendment_documents))
     setattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None)
@@ -74484,6 +74717,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             require_version_coverage=(
                 vars(result).get(_MANIFEST_ONLY_REFRESH_ATTR) is not True
             ),
+            **(
+                {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+                if repair_predecessor_rulespec is not None
+                else {}
+            ),
             existing_target_oracle_contract=existing_target_oracle_contract,
             capture_companion_actuals_for=(
                 overlay_target if capture_companion_actuals else None
@@ -74807,6 +75045,11 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                             summary_whitespace_restored,
                         )
                     return True, [], supplemental_files
+            if vars(result).get(_REVIEWED_CANDIDATE_PROMOTION_ATTR) is True:
+                # A promotion signs the reviewed bytes, so it can keep no
+                # repair. A repair round would only replace the issues that
+                # refuse the candidate by the issues of a changed module.
+                break
             target_validation = next(
                 (
                     validation
@@ -75180,6 +75423,7 @@ def _run_generated_encoding_overlay_validation(
     retired_source_admission: dict[str, Any] | None = None,
     validation_observer: _ApplyOverlayObserver | None = None,
     capture_companion_actuals: bool = False,
+    repair_predecessor_rulespec: str | None = None,
 ) -> tuple[bool, list[str], dict[Path, str]]:
     """Dispatch a release-bound overlay run through the patchable test seam."""
 
@@ -75205,6 +75449,11 @@ def _run_generated_encoding_overlay_validation(
         retired_source_admission=retired_source_admission,
         **({"validation_observer": validation_observer} if validation_observer else {}),
         **({"capture_companion_actuals": True} if capture_companion_actuals else {}),
+        **(
+            {"repair_predecessor_rulespec": repair_predecessor_rulespec}
+            if repair_predecessor_rulespec is not None
+            else {}
+        ),
     )
 
 

@@ -25171,7 +25171,9 @@ rules:
 
         assert "`1998-01-01`" in prompt
         assert "`2018-01-01`" in prompt
-        assert "Prefer the earliest scaffold date" in prompt
+        # A copied date is listed but never offered as a start (#2212).
+        assert "Prefer the earliest scaffold date" not in prompt
+        assert "A date copied from a precedent or a sibling module" in prompt
 
 
 class TestCodexEvalHomeLogin:
