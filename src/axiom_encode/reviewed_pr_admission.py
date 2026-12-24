@@ -660,15 +660,28 @@ def _read_bounded(opener: urllib.request.OpenerDirector, request) -> bytes:
         return raw
 
 
+# The two token formats a read may send. The first is the older opaque one. The
+# second is the stateless installation token (``ghs_APPID_JWT``), which GitHub
+# also issues as the workflow token: only there, after ``ghs_``, are dots and
+# hyphens allowed. Its characters and its minimum of 36 are GitHub's recommended
+# pattern (changelog of 2026-05-15). GitHub gives a length of about 520 that
+# varies and states no maximum; the bound of 2,048 characters in all is ours.
+_READ_TOKEN_FORMAT = re.compile(
+    r"[A-Za-z0-9_]{20,255}|ghs_[A-Za-z0-9._-]{36,2044}", re.ASCII
+)
+
+
 def _read_token_header(token: object) -> dict[str, str]:
     """The ``Authorization`` header for a caller's read token, or none.
 
     ``None`` or an empty string means an anonymous read. Anything else must
-    look like a GitHub token; the refusal does not repeat the value.
+    look like a GitHub token; the refusal does not repeat the value. This is
+    a format check of one header value, not a proof of the token: GitHub
+    decides that.
     """
     if token is None or token == "":
         return {}
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", token):
+    if not isinstance(token, str) or not _READ_TOKEN_FORMAT.fullmatch(token):
         raise AdmissionError("the admission read token is not a GitHub token")
     return {"Authorization": f"Bearer {token}"}
 
