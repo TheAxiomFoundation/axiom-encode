@@ -269,6 +269,7 @@ def validate_rulespec_proofs(
         else ([], set())
     )
     issues = [
+        *_proof_requirement_issues(module),
         *find_plural_corpus_citation_path_issues(payload),
         *find_noncanonical_corpus_citation_path_issues(payload),
         *interpretation_yaml_issues,
@@ -750,6 +751,41 @@ def _validate_module_interpretations(
                         f"{affect_label} must name a rule defined in this module."
                     )
     return issues
+
+
+def _proof_requirement_issues(module: Any) -> list[str]:
+    """Refuse a written proof requirement that is not a real true or false.
+
+    Every reader of the field turns the proof checks on for exactly ``True``.
+    Any other value, such as the text ``"true"`` or ``1``, would turn them off
+    without a word.
+    """
+    if not isinstance(module, dict) or "proof_validation" not in module:
+        return []
+    proof_validation = module["proof_validation"]
+    if not isinstance(proof_validation, dict):
+        return [
+            "Proof requirement malformed: `module.proof_validation` must be a "
+            f"mapping with `required: true` or `required: false`, not "
+            f"{_written_value(proof_validation)}."
+        ]
+    if "required" not in proof_validation or isinstance(
+        proof_validation["required"], bool
+    ):
+        return []
+    return [
+        "Proof requirement malformed: `module.proof_validation.required` must be "
+        "an unquoted true or false, not "
+        f"{_written_value(proof_validation['required'])}. The proof checks are on "
+        "only for true."
+    ]
+
+
+def _written_value(value: Any) -> str:
+    kind = "null" if value is None else type(value).__name__
+    if value is None or isinstance(value, (dict, list)):
+        return kind
+    return f"{kind} {str(value)[:40]!r}"
 
 
 def _module_requires_proofs(module: Any) -> bool:
