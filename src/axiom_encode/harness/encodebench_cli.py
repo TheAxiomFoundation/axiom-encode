@@ -501,15 +501,18 @@ def cmd_reference(args: argparse.Namespace) -> int:
             manifest_sha256=manifest_sha,
             extra={"stored_selection": {**meta, "source_texts": len(texts or {})}},
         )
+    # A context_incomplete unit is final without a measurement: a resumed run
+    # stops at it again, so it does not make the row partial.
+    open_units = row["units"] - row["units_measured"] - row["context_incomplete"]
     if (
         row["origin"] in ("run", "kit")
-        and row["units_measured"] < row["units"]
+        and open_units
         and args.ledger
         and not args.dry_run
         and not args.allow_partial
     ):
         raise ValueError(
-            f"{row['units'] - row['units_measured']} units are not measured yet; "
+            f"{open_units} units are not measured yet; "
             "resume the run first, or pass --allow-partial (the ledger keeps one "
             "row per run id)"
         )
@@ -536,6 +539,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
             "origin",
             "run_id",
             "units_measured",
+            "context_incomplete",
             "attempts",
             "gate_passes",
             "substantive_passes",

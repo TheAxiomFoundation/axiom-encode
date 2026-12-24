@@ -107,6 +107,8 @@ One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 | Field | Meaning |
 |---|---|
 | `attempts`, `infra_attempts` | measured encoder invocations; rate or auth failures, and stops because the Codex login could not be used (not measurements) |
+| `units_measured` | units with a measured attempt; the counts below read only these |
+| `context_incomplete` | units that the pre-encode gate stopped before any model call, because the rest of the manual page is too long to show |
 | `gate_passes` | validator accepted the module |
 | `substantive_passes` | gate passes whose module has a substantive rule |
 | `reviewer_yes` | gate passes with reviewer yes |
@@ -119,6 +121,14 @@ One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 | `kit` | (kit rows) kit name, arm, run, the arm's encoder options, how they depart from the pins, freeze digest, and the encoder version that folded the row |
 | `backfill` | (rows added after the fact) date, source kit and caveats |
 
+A `context_incomplete` unit is no attempt and no failure: it is in no count
+of the row and in no pair of a comparison. The fold needs the full proof from
+the attempt's `encodings.db`: a non-zero exit, status `pre_encode_blocked`, the
+enforced `context_incomplete` finding and a recorded count of zero attempts.
+Anything less stays an error. The state is final, so the row needs no
+`--allow-partial` for it. Such a row has no site file, which needs a result for
+every unit.
+
 A stored row reads queue attempts: the unit's earliest measured first
 attempt of a run on that encoder version (an infra attempt is skipped; the
 queue numbers its retry as the next attempt, and that retry counts when
@@ -128,7 +138,8 @@ pinned engine and model, no feedback, no sibling overlay and no target
 module. A gate pass whose candidate file is gone, has no recorded digest or
 no longer hashes to it is `audit_unmeasured`. The row is marked `stored`
 and is never shown as a rerun. Its units without such an attempt are
-`missing` and drop out of the pairing. A stored attempt ran under the queue
+`missing` and drop out of the pairing. A stored `context_incomplete` stop is a
+note: its unit is `missing` too, and `stored_selection.left_out.note` counts it. A stored attempt ran under the queue
 (signing supervisor, queue settings), a run attempt under the
 verification-only wrapper; the comparison says so (`cross_origin`).
 
