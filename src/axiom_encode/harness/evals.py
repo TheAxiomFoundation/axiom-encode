@@ -172,6 +172,7 @@ from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
 from . import import_load_guard as _import_load_guard
+from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
 from .context_budget import (
     CONTEXT_INTERFACE_KIND,
@@ -1362,14 +1363,17 @@ class EvalWorkspace:
     # replaces no module that other modules read.
     importer_interface_text: str | None = None
     # `excluded-import-modules.txt`: context modules left out as import
-    # targets (`import_load_guard.py`); None unless the default-off context
-    # import guard ran and left a module out.
+    # targets (`_context_import_exclusions`); None when none was left out.
     excluded_import_text: str | None = None
+    # `surrounding-context.txt`: the own text of the units above this unit or
+    # the other blocks of its manual page (`surrounding_context.py`).
+    surrounding_context: _surrounding_context.SurroundingContext | None = None
 
 
-#: Default-off EncodeBench arm: leave ancestor-unit modules and modules that
-#: do not load out of the copied context, with a note naming them. It changes
-#: what the model reads, so it stays off until an EncodeBench run measures it.
+#: Default-off EncodeBench arm: also leave modules that do not load out of the
+#: copied context (modules whose source contains the unit are always left out).
+#: It changes what the model reads, so it stays off until an EncodeBench run
+#: measures it.
 CONTEXT_IMPORT_GUARD_ENV = "AXIOM_ENCODE_CONTEXT_IMPORT_GUARD"
 EXCLUDED_IMPORT_FILE_NAME = "excluded-import-modules.txt"
 
@@ -7466,11 +7470,15 @@ def prepare_eval_workspace(
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
     local_corpus_release: object | None = None,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
+    ``surrounding_context`` is the text around this unit that can decide how
+    it applies; an empty one leaves the workspace unchanged.
 
-    ``context_import_probe`` turns on the context import guard (see
-    `_context_import_exclusions`); without it the workspace is unchanged.
+    ``context_import_probe`` also leaves out context modules that do not load
+    (see `_context_import_exclusions`, which always leaves out a module whose
+    source contains the unit).
     """
     if producer_review_guidance is not None:
         if review_findings_paths:
@@ -7785,16 +7793,18 @@ def prepare_eval_workspace(
             )
             if path.resolve() not in cited_cfr_tests
         ]
-        if context_import_probe is not None:
-            expanded_context, excluded_imports = _context_import_exclusions(
-                expanded_context,
-                context_corpus_root,
-                target_rel,
-                probe=context_import_probe,
-                source_citation_path=(
-                    citation if _looks_like_corpus_citation_path(citation) else None
-                ),
-            )
+        # The ancestor exclusion always runs: it is decided by corpus
+        # containment alone, and the compile gate refuses every import of an
+        # ancestor module. The load probe runs only while its arm is on.
+        expanded_context, excluded_imports = _context_import_exclusions(
+            expanded_context,
+            context_corpus_root,
+            target_rel,
+            probe=context_import_probe,
+            source_citation_path=(
+                citation if _looks_like_corpus_citation_path(citation) else None
+            ),
+        )
 
         for source_path, kind in expanded_context:
             relative_target = _context_import_relative_target(
@@ -7848,6 +7858,13 @@ def prepare_eval_workspace(
             importer_interface_text
         )
         workspace_inputs.append((IMPORTER_INTERFACE_FILE_NAME, "required"))
+    if surrounding_context and surrounding_context.text:
+        (
+            workspace_root / _surrounding_context.SURROUNDING_CONTEXT_FILE_NAME
+        ).write_text(surrounding_context.text, encoding="utf-8")
+        workspace_inputs.append(
+            (_surrounding_context.SURROUNDING_CONTEXT_FILE_NAME, "required")
+        )
 
     def manifest_text(
         manifest_context: list[EvalContextFile],
@@ -7889,6 +7906,10 @@ def prepare_eval_workspace(
             manifest_payload["review_contract"] = dict(review_contract)
         if importer_interface_text is not None:
             manifest_payload["importer_interface_file"] = IMPORTER_INTERFACE_FILE_NAME
+        if surrounding_context:
+            manifest_payload["surrounding_context"] = (
+                surrounding_context.manifest_payload()
+            )
         if publisher_history_notes_text:
             manifest_payload["publisher_history_notes_file"] = history_notes_file.name
             manifest_payload["publisher_history_notes_sha256"] = hashlib.sha256(
@@ -7973,6 +7994,7 @@ def prepare_eval_workspace(
         publisher_history_notes_text=publisher_history_notes_text,
         importer_interface_text=importer_interface_text,
         excluded_import_text=excluded_import_text,
+        surrounding_context=surrounding_context,
         amendment_documents=rendered_context.amendment_documents,
         dropped_amendment_documents=rendered_context.dropped_amendment_documents,
         context_files=context_files,
@@ -10143,7 +10165,11 @@ def _select_own_cfr_section_context_files(
     the live modules at that paragraph's path, or at its nearest ancestor
     paragraph that has any, and then the section file and its live
     subdirectory modules, so the encoder can import the value instead of
-    declaring a new input. The unit's own module is never selected.
+    declaring a new input. The unit's own module is never selected. A
+    selected module whose source contains the unit (the section file, or an
+    ancestor paragraph of the unit) is later left out by
+    `_context_import_exclusions` and listed in the excluded-imports note,
+    because the compile gate refuses its import.
     """
     group = _own_cfr_section_reference_group(citation, source_text)
     if group is None:
@@ -11405,17 +11431,26 @@ def _evaluate_artifact_in_scope(
         advisory_context = advisory_review_context(
             ci_advisory_records, source_in_prompt=True
         )
-        review_source = generalist_review_source(
-            source_text, advisory_context=advisory_context
-        )
-        review_context = review_source.single_call_context()
         # The encode retry loop feeds only compile/CI findings back to the
         # model and never gates apply on the reviewer, so in that lane a
         # reviewer call on an already-rejected candidate is pure latency.
         deterministic_rejected = not compile_result.passed or not ci_result.passed
-        if skip_reviewers or (
+        reviewer_runs = not skip_reviewers and not (
             reviewers_require_deterministic_pass and deterministic_rejected
-        ):
+        )
+        review_source = generalist_review_source(
+            source_text,
+            advisory_context=advisory_context,
+            surrounding_context=(
+                _surrounding_context.surrounding_context(
+                    source_citation_path, local_corpus_release
+                )
+                if reviewer_runs
+                else None
+            ),
+        )
+        review_context = review_source.single_call_context()
+        if not reviewer_runs:
             generalist_review_result = ValidationResult(
                 validator_name="generalist-reviewer",
                 passed=True,
@@ -11786,17 +11821,22 @@ GENERALIST_REVIEW_EVIDENCE_ATTR = "_axiom_generalist_review_evidence"
 
 
 def generalist_review_source(
-    source_text: str, *, advisory_context: str = ""
+    source_text: str,
+    *,
+    advisory_context: str = "",
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> ReviewSource:
     """The source excerpt of a generalist review and the context around it.
 
     One call shows the first 4,000 characters of the excerpt between the two
     context strings; a chunked review shows each chunk of the excerpt between
     them. ``advisory_context`` is the text of advisory validator findings,
-    empty when there are none.
+    empty when there are none. ``surrounding_context`` is the text
+    around the slice, as the encoder got it; it stands outside the excerpt,
+    so it is no part of the reviewed source.
     """
 
-    context_after = ""
+    context_after = _surrounding_context.reviewer_guidance(surrounding_context)
     if re.search(
         r"\bon the first day\b|\bnext benefit week\b|\bon or after the day\b",
         source_text,
@@ -13217,6 +13257,9 @@ def _run_single_eval_once(
             axiom_rules_engine_ref=axiom_rules_engine_ref,
         ),
         local_corpus_release=corpus_release,
+        surrounding_context=_surrounding_context.surrounding_context(
+            _source_metadata_citation_path(source_metadata_payload), corpus_release
+        ),
     )
     target_ref_source = citation if is_corpus_path else source_unit.citation_path
     target_ref_prefix = _canonical_target_ref_prefix(
@@ -13813,6 +13856,10 @@ def _run_single_source_eval(
             rulespec_dependency_roots=rulespec_dependency_roots,
         ),
         local_corpus_release=local_corpus_release,
+        surrounding_context=_surrounding_context.surrounding_context(
+            _source_metadata_citation_path(source_metadata_payload),
+            local_corpus_release,
+        ),
     )
 
     relative_output = _resolve_eval_output_path(source_identifier)
@@ -15730,6 +15777,11 @@ Preferred principal output:
         if has_injected_context
         else "- Treat that source text as the only source of legal truth for this artifact."
     )
+    if workspace.surrounding_context and workspace.surrounding_context.text:
+        legal_authority_instruction += (
+            "\n- The surrounding context below is also legal evidence, for how this unit"
+            "\n  applies only."
+        )
     dated_parameter_instruction = ""
     if amendment_section or (has_injected_context and not history_notes_text):
         # An amendment note names a change and its date, but not the words that
@@ -15929,7 +15981,7 @@ Primary legal authority:
 - `./source.txt` contains the complete source text for this target source unit.
 {legal_authority_instruction}
 {corpus_source_section.rstrip()}
-{inline_source}
+{inline_source}{_surrounding_context.encoder_guidance(workspace.surrounding_context)}
 {source_metadata_section}{provision_metadata_section}{publisher_history_notes_section}{amendment_section}{context_section}{_format_excluded_import_guidance(workspace.excluded_import_text)}{missing_cited_source_section}{mandatory_review_findings_section}{required_deferred_output_contract_section}{required_test_case_contract_section}{required_import_section}
 {backend_section}
 {canonical_concept_section}{complete_source_unit_section}
@@ -20130,22 +20182,41 @@ _CONTEXT_IMPORT_GUARD_KINDS = frozenset(
 )
 
 
+def _gate_resolved_context_module(
+    source_path: Path, base: str, policy_root: Path
+) -> Path:
+    """The file that the compile gate reads for an import of ``base``.
+
+    The gate resolves an import of the active jurisdiction in the active root.
+    For a context module of another checkout that is the active root's own file
+    at the same path, when it exists.
+    """
+
+    prefix, _, relative = base.partition(":")
+    if relative and prefix == jurisdiction_prefix(policy_root):
+        own = policy_root / f"{relative}.yaml"
+        if own.is_file():
+            return own
+    return source_path
+
+
 def _context_import_exclusions(
     expanded_context: list[tuple[Path, str]],
     policy_root: Path,
     target_rel: Path | None,
     *,
-    probe: Callable[[Path], _import_load_guard.LoadProbe],
+    probe: Callable[[Path], _import_load_guard.LoadProbe] | None,
     source_citation_path: str | None = None,
 ) -> tuple[list[tuple[Path, str]], dict[str, tuple[str, list[str]]]]:
     """Leave out context modules that the target must not import.
 
     A module whose source contains this unit's source (corpus containment,
-    as in the eval refusal) and a module that does not load on the pinned
-    engine are left out with their companion tests. The exclusions map each
-    import base to the reason and its rules with entity, dtype and period, so
-    the model can declare same-name inputs. A probe that cannot decide or
-    fails keeps the module.
+    as in the eval refusal) and, with a probe, a module that does not load on
+    the pinned engine are left out with their companion tests. The exclusions
+    map each import base to the reason and its rules with entity, dtype and
+    period, so the model can declare same-name inputs. Without a probe (its
+    arm is off) only the containment exclusion runs. A probe that cannot
+    decide or fails keeps the module.
     """
 
     excluded: dict[str, tuple[str, list[str]]] = {}
@@ -20160,7 +20231,11 @@ def _context_import_exclusions(
         if not base:
             continue
         try:
-            payload = _import_load_guard.parse_module(source_path.read_text())
+            payload = _import_load_guard.parse_module(
+                _gate_resolved_context_module(
+                    source_path, base, policy_root
+                ).read_text()
+            )
         except OSError:
             continue
         target_module = (
@@ -20188,6 +20263,8 @@ def _context_import_exclusions(
                 "modules of its sub-units replace it"
             )
         else:
+            if probe is None:
+                continue
             try:
                 verdict = probe(source_path)
             except Exception:
@@ -20199,10 +20276,13 @@ def _context_import_exclusions(
                 + (verdict.detail or "load failed")
                 + ")"
             )
-        excluded[base] = (
-            reason,
-            _import_load_guard.exported_rule_descriptions(payload),
-        )
+        try:
+            descriptions = _import_load_guard.exported_rule_descriptions(payload)
+        except ValueError:
+            # A rule name that cannot become text (a huge hex integer) lists
+            # no names; the module is still left out.
+            descriptions = []
+        excluded[base] = (reason, descriptions)
         excluded_modules.add(source_path.resolve())
     if not excluded_modules:
         return expanded_context, excluded

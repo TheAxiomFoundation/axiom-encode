@@ -22,6 +22,7 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness.numeric_recall_closed_forms import (
+    RULE_AMENDMENTS_YEAR,
     RULE_PUBLIC_LAW,
     citation_and_address_spans,
 )
@@ -751,13 +752,14 @@ def test_gates_differ_from_main_by_title_numbers_only(
         float(source[start:end])
         for start, end in sc._us_cfr_section_sign_title_spans(source)
     )
-    # The later rule `citation/public-law-number` drops these on its own.
+    # Later rules, `citation/public-law-number` and
+    # `citation/amendments-act-year`, drop these on their own.
     laws = Counter(
         float(number)
         for rule, (start, end), _form in citation_and_address_spans(
             source, corpus_citation_path=MANUAL
         )
-        if rule == RULE_PUBLIC_LAW
+        if rule in {RULE_PUBLIC_LAW, RULE_AMENDMENTS_YEAR}
         for number in re.findall(r"[0-9]+", source[start:end])
     )
     titles += laws

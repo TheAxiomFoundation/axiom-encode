@@ -1,3 +1,24 @@
+## 0.2.2521
+
+- Wire a reviewed replacement through the hosted signing lane (inactive, slice 5) (#2705)
+- Automatic promotion signing: the decision rules as an inert module, with the plan (#2539)
+
+## 0.2.2520
+
+- Don't ask a formula for numbers that only name or cite something (#2897)
+
+## 0.2.2519
+
+- Accept GitHub's stateless token format in the admission reads (#2901)
+
+## 0.2.2518
+
+- Ask for no pair of cases on the lines that only name a tax form (#2885)
+
+## 0.2.2517
+
+- Release closed citation, form code, address and list-label numbers from numeric recall (#2887)
+
 ## 0.2.2516
 
 - Accept a contributor runtime between a declared floor and main's version (#2872)
