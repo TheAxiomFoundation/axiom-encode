@@ -95,6 +95,14 @@ _REFERENCE_AFTER_LABEL = re.compile(
 _REFERENCE_BEFORE_LABEL = re.compile(
     r"\b(?:(?:sub)?(?:section|paragraph|clause)s?|under)\s*\Z", flags=re.IGNORECASE
 )
+# The same for a list of labels that wrapped before its last one, as in "clause
+# (i), (ii), or" / "(iii) who is not a parent".
+_REFERENCE_LIST_BEFORE_LABEL = re.compile(
+    r"\b(?:(?:sub)?clause|(?:sub)?item)s?\s+"
+    r"(?:\([A-Za-z0-9]+\)(?:\s*,|\s+(?:and|or|to|through)\b)+\s*)*"
+    r"\((?P<label>[A-Za-z0-9]+)\)(?:\s*,|\s+(?:and|or|to|through)\b)+\s*\Z",
+    flags=re.IGNORECASE,
+)
 _ROMAN_NUMERALS = (
     (1000, "m"),
     (900, "cm"),
@@ -437,7 +445,21 @@ def _us_code_unit_items(
     )
     # The flat reader gives the unit's own marker a path beside its items'. One
     # that reads like an item's, as clause (i) and its (I), would share it.
-    return () if any(item.path == (own,) for item in items) else items
+    if any(item.path == (own,) for item in items):
+        return ()
+    previous: dict[tuple[str, ...], LeafRomanItem] = {}
+    for item in items:
+        before = previous.get(item.path[:-1])
+        if before is not None:
+            # "clause (i), or" may end item (ii). "clause (i), (ii), or" can't:
+            # no item refers to itself, so the next label belongs to that list.
+            wrapped = _REFERENCE_LIST_BEFORE_LABEL.search(
+                text, before.marker_end, item.line_start
+            )
+            if wrapped is not None and wrapped.group("label") == before.label:
+                return ()
+        previous[item.path[:-1]] = item
+    return items
 
 
 def leaf_paragraph_roman_items(

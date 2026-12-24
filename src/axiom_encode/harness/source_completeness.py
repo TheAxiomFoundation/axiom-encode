@@ -87,6 +87,7 @@ from axiom_encode.harness.imported_judgment_resolution import (
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
+    us_code_unit_chain,
 )
 from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
@@ -12965,6 +12966,19 @@ def _authoritative_source_unit_aliases(
         statute_section = section + "".join(f"({part})" for part in scope)
         aliases.extend(
             (f"{title} USC {statute_section}", f"{title} U.S.C. {statute_section}")
+        )
+    if us_code_unit_chain(canonical) is not None:
+        # A finding names an item of this unit's list as in `42 U.S.C.
+        # 1437c-1(b)(3)(A)(ii)`; the House prints that section with an en dash.
+        title, section, *scope = parts[2:]
+        levels = "".join(f"({part})" for part in scope)
+        aliases.extend(
+            f"{title} {code} {spelled}{levels}"
+            for spelled in (
+                section.replace("\u2013", "-"),
+                section.replace("-", "\u2013"),
+            )
+            for code in ("USC", "U.S.C.")
         )
     return tuple(dict.fromkeys(alias for alias in aliases if alias))
 
