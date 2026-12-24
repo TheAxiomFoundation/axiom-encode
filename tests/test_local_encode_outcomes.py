@@ -253,3 +253,108 @@ def test_the_serial_runner_moves_no_counter_on_the_stop(runner, tmp_path, monkey
         monkeypatch.setattr(Serial, name, lambda *_args, **_kwargs: None)
     assert "2 consecutive infrastructure failures" in str(Serial().run())
     assert list(done) == ["a", "b", "c"]
+
+
+_DEFERRED_ONLY_MODULE = """format: rulespec/v1
+module:
+  summary: The amount is set by the State agency.
+  deferred_outputs:
+    - name: state_amount
+      reason: the source names no value
+rules: []
+"""
+
+
+def _deferred_only(runner, tmp_path, *, final_success, write=True):
+    if write:
+        folder = tmp_path / "generated" / "rulespec-us" / "policies" / "x"
+        folder.mkdir(parents=True)
+        (folder / "block-2.yaml").write_text(_DEFERRED_ONLY_MODULE)
+    console = "  run_id=abc123\n  success=True\n  compile=yes ci=yes\n"
+    row = {
+        "outcome": {
+            "status": "standalone_deferred_only",
+            "final_success": final_success,
+            "primary_error": None,
+        }
+    }
+    return _classify(runner, tmp_path, row, exit_code=0, console=console)
+
+
+def test_a_deferral_only_encode_is_a_deferred_module(runner, tmp_path):
+    """A stored `standalone_deferred_only` result is final, never `unknown`.
+
+    `unknown` uses the unit's attempt; under one attempt per unit a
+    deferral-only module would be recorded as an unexplained failure.
+    """
+
+    result = _deferred_only(runner, tmp_path, final_success=True)
+    assert result["outcome"] == runner.DEFERRED
+    assert "standalone_deferred_only" in result["outcome_detail"]
+    state = runner.unit_state([{"outcome": result["outcome"]}], 1, 3)
+    assert state["terminal"] and state["result"] == runner.DEFERRED
+
+
+def test_a_deferral_only_status_without_its_module_stays_unknown(runner, tmp_path):
+    result = _deferred_only(runner, tmp_path, final_success=True, write=False)
+    assert result["outcome"] == runner.UNKNOWN
+
+
+def test_a_deferral_only_status_without_final_success_stays_unknown(runner, tmp_path):
+    result = _deferred_only(runner, tmp_path, final_success=False)
+    assert result["outcome"] == runner.UNKNOWN
+
+
+def test_a_deferral_only_status_on_a_module_with_rules_stays_unknown(runner, tmp_path):
+    folder = tmp_path / "generated" / "rulespec-us" / "policies" / "x"
+    folder.mkdir(parents=True)
+    (folder / "block-2.yaml").write_text(
+        _DEFERRED_ONLY_MODULE.replace("rules: []", "rules:\n  - name: a")
+    )
+    result = _deferred_only(runner, tmp_path, final_success=True, write=False)
+    assert result["outcome"] == runner.UNKNOWN
+
+
+def _non_computational(runner, tmp_path, *, gate=True, write=True):
+    if write:
+        folder = tmp_path / "generated" / "rulespec-us" / "policies" / "x"
+        folder.mkdir(parents=True)
+        (folder / "block-2.yaml").write_text("format: rulespec/v1\nrules: []\n")
+    row = {
+        "outcome": {
+            "status": "standalone_non_computational",
+            "outcome": "non_computational",
+            "final_success": False,
+            "standalone_validation_success": gate,
+            "primary_error": None,
+        }
+    }
+    console = "  run_id=abc123\n  success=False\n  compile=yes ci=yes\n"
+    return _classify(runner, tmp_path, row, exit_code=1, console=console)
+
+
+def test_a_proven_non_computational_encode_is_final_not_unknown(runner, tmp_path):
+    """The encoder exits 1 for it (not a pass) and records no validation finding."""
+
+    result = _non_computational(runner, tmp_path)
+    assert result["outcome"] == runner.NON_COMPUTATIONAL
+    state = runner.unit_state([{"outcome": result["outcome"]}], 1, 3)
+    assert state["terminal"] and state["result"] == runner.NON_COMPUTATIONAL
+
+
+@pytest.mark.parametrize(("gate", "write"), [(False, True), (True, False)])
+def test_a_non_computational_status_without_its_proof_stays_unknown(
+    runner, tmp_path, gate, write
+):
+    result = _non_computational(runner, tmp_path, gate=gate, write=write)
+    assert result["outcome"] == runner.UNKNOWN
+
+
+def test_the_runner_reads_the_encoders_statuses(runner):
+    from axiom_encode.harness.non_computational import (
+        DEFERRED_ONLY_STATUS,
+        NON_COMPUTATIONAL_STATUS,
+    )
+
+    assert runner.DEFERRED_ONLY_STATUSES == (DEFERRED_ONLY_STATUS,)
+    assert runner.NON_COMPUTATIONAL_STATUSES == (NON_COMPUTATIONAL_STATUS,)

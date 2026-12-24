@@ -644,6 +644,7 @@ def test_source_eval_runs_bind_the_release_pages(tmp_path, monkeypatch):
         amendment_request=None,
         provision_metadata=None,
         publisher_heading=None,
+        witnessed_heading=None,
         amendment_documents=(),
     )
     evals.run_source_eval(
