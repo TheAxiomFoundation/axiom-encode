@@ -453,6 +453,8 @@ class _UnboundFormulaDiagnostic:
 
     rule_names: tuple[str, ...]
     scan_capped: bool
+    # A rule was left out: the run that matches already proves its own clause.
+    shares_numbers: bool = False
 
 
 @dataclass(frozen=True)
@@ -32624,16 +32626,16 @@ def _companion_test_issues(
         )
         if not any(row.lower is None or x > row.lower for x in bracket_inputs(branch)):
             missing_formula_branches = (*missing_formula_branches, branch)
-    # A rule bound to another clause has its source. Sharing this clause's
-    # numbers is no reason to tell the encoder to quote this clause on it.
-    rules_bound_to_a_clause = set().union(*principal_formula_clause_rules.values())
+    own_clause_runs: dict[tuple[str, int], bool] = {}
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
             printed_operations=printed_operations,
             corpus_citation_path=corpus_citation_path,
             principal_rules=principal_rules,
-            bound_rule_names=rules_bound_to_a_clause,
+            bound_rule_names=principal_formula_clause_rules[branch],
+            clause_rules=principal_formula_clause_rules,
+            own_clause_runs=own_clause_runs,
             asserted_by_rule=asserted_by_rule,
             extract_numeric_occurrences=extract_numeric_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -38001,8 +38003,14 @@ def _unbound_matching_formula_rules(
     dependency_cache: dict[int, dict[str, Any]],
     execution_cache: dict[tuple[str, int], _FormulaExecution | None],
     printed_operations: _PrintedOperationContext | None = None,
+    clause_rules: Mapping[SourceStructureBranch, set[str]] | None = None,
+    own_clause_runs: dict[tuple[str, int], bool] | None = None,
 ) -> _UnboundFormulaDiagnostic:
-    """Find asserted formulas that match a clause but lack its source binding."""
+    """Find asserted formulas that match a clause but lack its source binding.
+
+    A run that already proves the rule's own clause matches here only because
+    the two clauses share their numbers, so it is no reason to name the rule.
+    """
 
     eligible_rule_names = [
         rule_name
@@ -38014,24 +38022,51 @@ def _unbound_matching_formula_rules(
         len(asserted_by_rule[rule_name]) > _UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT
         for rule_name in scanned_rule_names
     )
-    witnesses = _formula_branch_test_witnesses(
-        branch,
-        printed_operations=printed_operations,
-        source_text=printed_operations.source_text if printed_operations else "",
-        corpus_citation_path=corpus_citation_path,
-        principal_rules=principal_rules,
-        rule_names=set(scanned_rule_names),
-        asserted_by_rule=asserted_by_rule,
-        extract_numeric_occurrences=extract_numeric_occurrences,
-        numeric_value_is_grounded=numeric_value_is_grounded,
-        formula_environment=formula_environment,
-        dependency_cache=dependency_cache,
-        execution_cache=execution_cache,
-        max_cases_per_rule=_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT,
-    )
+    own_clause_runs = {} if own_clause_runs is None else own_clause_runs
+
+    def runs(clause: SourceStructureBranch, name: str, case: dict[str, Any]) -> bool:
+        return bool(
+            _formula_branch_test_witnesses(
+                clause,
+                printed_operations=printed_operations,
+                source_text=printed_operations.source_text
+                if printed_operations
+                else "",
+                corpus_citation_path=corpus_citation_path,
+                principal_rules=principal_rules,
+                rule_names={name},
+                asserted_by_rule={name: [case]},
+                extract_numeric_occurrences=extract_numeric_occurrences,
+                numeric_value_is_grounded=numeric_value_is_grounded,
+                formula_environment=formula_environment,
+                dependency_cache=dependency_cache,
+                execution_cache=execution_cache,
+            )
+        )
+
+    def proves_own_clause(name: str, case: dict[str, Any]) -> bool:
+        key = (name, id(case))
+        if key not in own_clause_runs:
+            own_clause_runs[key] = any(
+                name in names and runs(clause, name, case)
+                for clause, names in (clause_rules or {}).items()
+            )
+        return own_clause_runs[key]
+
+    named: list[str] = []
+    shares_numbers = False
+    for name in scanned_rule_names:
+        for case in asserted_by_rule[name][:_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT]:
+            if not runs(branch, name, case):
+                continue
+            if not proves_own_clause(name, case):
+                named.append(name)
+                break
+            shares_numbers = True
     return _UnboundFormulaDiagnostic(
-        rule_names=tuple(sorted({rule_name for rule_name, _witness in witnesses})),
+        rule_names=tuple(named),
         scan_capped=scan_capped,
+        shares_numbers=shares_numbers,
     )
 
 
@@ -38055,6 +38090,11 @@ def _unbound_formula_binding_feedback(
             "this computation. A citation-only proof atom, human-readable "
             "rule-level `source:`, or self-import does not distinguish one "
             "internal formula clause from another."
+        )
+    elif diagnostic.shares_numbers:
+        detail = (
+            " A rule that already proves another clause has the same numbers. It "
+            "is not the output of this clause, which needs an output of its own."
         )
     if diagnostic.scan_capped:
         detail += (

@@ -38,8 +38,7 @@ def _rule(name, dtype, formula, excerpt=None, source=ROW):
     return rule
 
 
-def _unwitnessed(rules, outputs, *, text=TEXT, **facts):
-    """Findings that no case runs a printed computation."""
+def _issues(rules, outputs, *, text=TEXT, **facts):
     facts = {**FACTS, **facts}
     content = yaml.safe_dump(
         {
@@ -57,7 +56,7 @@ def _unwitnessed(rules, outputs, *, text=TEXT, **facts):
         "input": {f"{MODULE}#input.{name}": value for name, value in facts.items()},
         "output": {f"{MODULE}#{name}": value for name, value in outputs.items()},
     }
-    issues = sc.analyze_complete_source_unit(
+    return sc.analyze_complete_source_unit(
         content,
         text,
         corpus_citation_path=ROW,
@@ -67,9 +66,13 @@ def _unwitnessed(rules, outputs, *, text=TEXT, **facts):
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
     ).issues
+
+
+def _unwitnessed(rules, outputs, **facts):
+    """Findings that no case runs a printed computation."""
     return [
         str(issue)
-        for issue in issues
+        for issue in _issues(rules, outputs, **facts)
         if getattr(issue, "check", None) == sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id
     ]
 
@@ -163,7 +166,36 @@ def test_the_repair_hint_names_no_rule_of_another_subsection():
 
     assert "base amount" in finding
     assert "`bonus`" not in finding
+    assert "already proves another clause has the same numbers" in finding
     # A rule that quotes nothing is still offered: a quote is what it lacks.
     del rules[1]["metadata"]
     findings = _unwitnessed(rules, outputs, text=TWO, other_amount=500)
     assert any("`bonus`" in finding for finding in findings)
+
+
+APART = TWO.replace(
+    "(b) If the person has a 70-day period that crosses 2",
+    "(b) If the person has a 90-day period that crosses 3",
+).replace("other amount multiplied by 0.20", "other amount multiplied by 0.30")
+
+
+def test_the_repair_hint_names_a_rule_whose_run_is_not_its_own_clause():
+    """One rule computes both clauses, quotes only (a), and the case runs (b)."""
+    formula = (
+        f"if {CROSSES}: 0.20 * base_amount else: if period_days == 90 and "
+        "tax_years_crossed == 3: 0.30 * other_amount else: 0"
+    )
+    quoted = [line[4:] for line in APART.split("\n")]
+    total = _rule("total", "Money", formula, quoted[0])
+    facts = {"other_amount": 500, "period_days": 90, "tax_years_crossed": 3}
+
+    def demanded():
+        issues = _issues([total], {"total": 150}, text=APART, **facts)
+        return [str(i) for i in issues if "[complete-source-unit:formula-output]" in i]
+
+    assert any("`total`" in finding for finding in demanded())
+    # The advice works: quoting (b) too clears the demand.
+    total["metadata"]["proof"]["atoms"] += _rule("", "", "", quoted[1])["metadata"][
+        "proof"
+    ]["atoms"]
+    assert not demanded()
