@@ -27,7 +27,9 @@ subsection (a), paragraph (1), subparagraph (A), clause (i), subclause (I),
 item (aa) and subitem (AA). So the list directly under
 ``us/statute/20/9999/z/1/E`` can only be clauses and the list under
 ``.../z/1/E/i`` only subclauses. The address must give those levels in that
-order; a shorter, longer or other address opens nothing. Three things differ
+order. A section whose paragraphs stand directly under it has no subsection, as
+in ``us/statute/38/101/4/B/i``: a number there is never a subsection, so that
+address proves the same levels. Any other address opens nothing. Three things differ
 from a regulation:
 
 - The body need not hold the unit's own marker, because the stored text of a
@@ -72,18 +74,17 @@ _RULE_SOURCE_OTHER_CITATION = re.compile(
 _LINE_MARKER = re.compile(
     r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$)"
 )
-# us/statute/<title>/<section>/<subsection>/<paragraph>/<subparagraph>[/<clause>]
+# us/statute/<title>/<section>[/<subsection>]/<paragraph>/<subparagraph>[/<clause>]
 _US_CODE_UNIT = re.compile(
     r"us/statute/(?P<title>\d+)/(?P<section>\d[0-9A-Za-z-]*)/"
-    r"(?P<subsection>([a-z])\4{0,2})/(?P<paragraph>[1-9]\d*)/"
-    r"(?P<subparagraph>([A-Z])\7?)(?:/(?P<clause>[ivxl]+))?"
+    r"(?:(?P<subsection>(?P<letter>[a-z])(?P=letter){0,2})/)?"
+    r"(?P<paragraph>[1-9]\d*)/"
+    r"(?P<subparagraph>(?P<capital>[A-Z])(?P=capital)?)(?:/(?P<clause>[ivxl]+))?"
 )
 # Any label that leads a line, with whatever follows it.
 _US_CODE_LINE_LABEL = re.compile(
     r"(?m)^(?P<indent>[^\S\r\n]*)(?P<open>\[?)\((?P<label>[A-Za-z0-9]+)\)(?P<plain>(?=\s|\Z))?"
 )
-# The place of the clause in a chain such as ``(z)(1)(E)(i)``.
-_US_CODE_CLAUSE_DEPTH = 3
 # A cross-reference that wrapped onto a new line, as in "clause" / "(iii) of
 # subparagraph (D)": the words after the label, or those before it.
 _REFERENCE_AFTER_LABEL = re.compile(
@@ -261,7 +262,8 @@ def us_code_unit_chain(corpus_citation_path: str) -> tuple[str, ...] | None:
     """Return the levels of a U.S. Code unit whose own list is roman, or ``None``.
 
     ``("z", "1", "E")`` for a subparagraph, whose list is clauses, and
-    ``("z", "1", "E", "i")`` for a clause, whose list is subclauses.
+    ``("z", "1", "E", "i")`` for a clause, whose list is subclauses. The first
+    level is absent when the section has no subsections: ``("4", "B")``.
     """
 
     if not isinstance(corpus_citation_path, str):
@@ -274,8 +276,14 @@ def us_code_unit_chain(corpus_citation_path: str) -> tuple[str, ...] | None:
         _clause, range(1, _MAX_ROMAN_ITEMS + 1)
     ):
         return None
-    chain = match.group("subsection", "paragraph", "subparagraph")
-    return chain if clause is None else (*chain, clause)
+    levels = match.group("subsection", "paragraph", "subparagraph", "clause")
+    return tuple(level for level in levels if level is not None)
+
+
+def _us_code_clause_depth(chain: tuple[str, ...]) -> int:
+    """Return the place of the clause: 3 in ``(z)(1)(E)(i)``, 2 in ``(4)(B)(i)``."""
+
+    return 2 if chain[0].isdigit() else 3
 
 
 def rule_source_us_code_chains(
@@ -304,7 +312,7 @@ def rule_source_us_code_chains(
         return ()
     levels = citation.group("levels")
     printed = re.findall(r"\(([A-Za-z0-9]+)\)", levels)
-    clause_at = _US_CODE_CLAUSE_DEPTH
+    clause_at = _us_code_clause_depth(unit_chain)
     if printed[clause_at : clause_at + 1] != [
         label.lower() for label in printed[clause_at : clause_at + 1]
     ]:
@@ -418,7 +426,9 @@ def _us_code_unit_items(
     ):
         own = markers.pop(0).group("label").lower()
     items = _read_run(
-        markers, _US_CODE_LEVELS[len(chain) - _US_CODE_CLAUSE_DEPTH :], whole=True
+        markers,
+        _US_CODE_LEVELS[len(chain) - _us_code_clause_depth(chain) :],
+        whole=True,
     )
     # The flat reader gives the unit's own marker a path beside its items'. One
     # that reads like an item's, as clause (i) and its (I), would share it.

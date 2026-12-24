@@ -15,6 +15,7 @@ import pytest
 from axiom_encode.harness.leaf_paragraph_roman import leaf_paragraph_roman_items
 from axiom_encode.harness.proof_validator import (
     _leaf_run_of_excerpt,
+    _us_code_unit_excerpt_is_in_scope,
     validate_rulespec_proofs,
 )
 from axiom_encode.harness.source_completeness import (
@@ -44,6 +45,9 @@ LABEL_ROWS = [
     (("1", "2", "3"), UNIT_E),
     (("i", "ii", "iii"), UNIT_E),
     (("I", "II", "III"), UNIT_E_I),
+    # Paragraphs directly under the section.
+    (("i", "ii", "iii"), "us/statute/38/9999/4/B"),
+    (("I", "II", "III"), "us/statute/38/9999/4/B/i"),
 ]
 
 
@@ -235,14 +239,13 @@ def _scope_refused(unit: str, text: str, source: str, excerpt: str) -> bool:
     return any("declared subsection scope" in issue for issue in result.issues)
 
 
-@pytest.mark.parametrize(("labels", "unit"), LABEL_ROWS[-2:])
+@pytest.mark.parametrize(("labels", "unit"), LABEL_ROWS[3:])
 @pytest.mark.parametrize(
     "source",
     [
         "{unit}",
         "{unit}({label})",
-        "20 U.S.C. 9999(z)",
-        "20 USC § 9999(z)(1)",
+        "{section}({top})",
         "{cited}",
         "{cited}({label})",
         "{cited}({lower})",  # as the repair hint writes it
@@ -256,6 +259,8 @@ def test_the_proof_check_admits_a_quote_of_each_item(labels, unit, source):
     for label, condition in zip(labels, CONDITIONS, strict=True):
         rule_source = source.format(
             unit=unit,
+            section=_citation(unit).partition("(")[0],
+            top=unit.split("/")[4],
             cited=_citation(unit),
             label=label,
             lower=label.lower(),
@@ -316,6 +321,21 @@ def test_a_quote_that_runs_into_another_record_has_no_item(unit, text):
     )
     assert located(evidence_text="(ii) b two.") is not None
     assert located(evidence_text="(ii) b two. Unrelated text.") is None
+
+
+@pytest.mark.parametrize("cited", ["(I)", "(ii) and (I)", "(ii), (I)", "(I)-(II)"])
+def test_a_capital_citation_is_not_the_clause_without_a_subsection_either(cited):
+    # Main's other checks give a citation that starts with a number no scope, so
+    # only this check's own answer shows.
+    unit = "us/statute/38/9999/4/B"
+    admits = functools.partial(
+        _us_code_unit_excerpt_is_in_scope,
+        source_text=_body(("i", "ii", "iii")),
+        evidence_text=f"(i) {CONDITIONS[0]}",
+        corpus_citation_path=unit,
+    )
+    assert admits(rule_source="38 U.S.C. 9999(4)(B)(i)")
+    assert not admits(rule_source=f"38 U.S.C. 9999(4)(B){cited}")
 
 
 @pytest.mark.parametrize("cited", ["(I)", "(ii) and (I)", "(ii), (I)", "(I)-(II)"])
@@ -408,7 +428,12 @@ def test_real_address_shapes_open_the_rule(unit):
         "us/statute/20/9999/z",
         "us/statute/20/9999/z/1",
         "us/statute/20/9999/z/E",  # no paragraph
-        "us/statute/20/9999/1/E",  # no subsection
+        "us/statute/20/9999/1/i",  # no subsection and no subparagraph
+        "us/statute/20/9999/1/e/i",
+        "us/statute/20/9999/E",
+        "us/statute/20/9999/E/i",
+        "us/statute/20/9999/1/2/E",
+        "us/statute/20/9999/4/B/i/I",
         "us/statute/20/9999/z/1/i",  # no subparagraph
         "us/statute/20/9999/z/1/e",  # not a subparagraph's capital
         "us/statute/20/9999/z/1/E/I",  # no clause
