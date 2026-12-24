@@ -48510,6 +48510,9 @@ def _unwitnessed_exception_branches(
         if bare_outline(source_text, corpus_citation_path=corpus_citation_path)
         else ()
     )
+    from .pair_named_fact import drop_poorly_named_pairs
+
+    better: dict[SourceStructureBranch, str] = {}
     candidate_witnesses: dict[SourceStructureBranch, set[_ExceptionWitness]] = {}
     for branch in exception_branches:
         witnesses = _exception_witnesses_for_branch(
@@ -48524,6 +48527,14 @@ def _unwitnessed_exception_branches(
             asserted_by_rule=asserted_by_rule,
             toggled_exception_selectors=toggled_exception_selectors,
             extract_numeric_occurrences=extract_numeric_occurrences,
+        )
+        witnesses = drop_poorly_named_pairs(
+            witnesses,
+            branch,
+            principal_rules=principal_rules,
+            asserted_by_rule=asserted_by_rule,
+            formula_environment=formula_environment or {},
+            notes=better,
         )
         affected_outputs = _bare_definition_condition_outputs(
             branch,
@@ -48618,6 +48629,14 @@ def _unwitnessed_exception_branches(
                 toggled_exception_selectors=row_allocation.witnesses,
                 extract_numeric_occurrences=extract_numeric_occurrences,
             )
+            witnesses = drop_poorly_named_pairs(
+                witnesses,
+                branch,
+                principal_rules=principal_rules,
+                asserted_by_rule=row_allocation.assertions,
+                formula_environment=formula_environment or {},
+                notes=better,
+            )
             resources.update(
                 (0, _original_row_pair(witness, row_allocation.originals))
                 for witness in witnesses
@@ -48682,6 +48701,11 @@ def _unwitnessed_exception_branches(
             list_feedback if list_feedback is not None else {},
         )
         missing = tuple(branch for branch in missing if branch not in proven)
+    if list_feedback is not None:
+        for branch in missing:
+            note = better.get(replace(branch, required_principal_output=None))
+            if note:
+                list_feedback[branch] = list_feedback.get(branch, "") + note
     return missing
 
 
