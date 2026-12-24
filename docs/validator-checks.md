@@ -285,7 +285,8 @@ included:
 - **Actions log:** `apply=blocked_validation:` prints the first message of a
   try that the apply checks refused, `compile_issue=` prints up to five
   standalone compile messages, and `generalist_review=error` prints the start
-  of a reviewer's message.
+  of a reviewer's message. `generalist_review=incomplete` prints why the
+  reviewer could not be shown the whole candidate.
 - **Failure bundle:** `issues.json` of the final rejected candidate holds the
   messages of the selected try. The trace of a retry holds its whole prompt,
   with the feedback from the try before it, and a module's `.repair.json` holds

@@ -292,8 +292,8 @@ def test_switch_on_reviews_the_exact_candidate_bytes_before_signing(tmp_path, ca
         (
             PASS,
             "above-the-caps",
-            "partial",
-            "review_saw_truncated_source",
+            "unavailable",
+            "reviewer_error",
         ),
     ],
 )
@@ -319,8 +319,9 @@ def test_switch_on_refuses_before_signing_unless_the_review_passed(
         f"every promoted file (--require-review) and has none: {detail}. "
         "Nothing was signed."
     )
-    # Validation ran, the reviewer ran, and nothing was signed or installed.
-    assert promotion.order == ["validate", "review"]
+    # Validation ran and nothing was signed or installed. The reviewer ran,
+    # except on a source that its calls cannot show whole.
+    assert promotion.order == ["validate"] + ["review"] * (source_body is None)
     assert promotion.signed == []
     assert not promotion.manifest.exists()
     record = _review_record(capsys.readouterr().out)
