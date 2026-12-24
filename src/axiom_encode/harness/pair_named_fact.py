@@ -5,8 +5,10 @@ words occurs there (#2862). In a law about trusts, ``trust_is_revocable`` then
 shows "if the trust is a covered trust", though the same formula reads
 ``covered_trust``, which no case switches. Words can't tell whether a name means
 the same as the condition. But when another yes-or-no fact of the same formula
-says every one of its words there, and more of them, the module itself names the
-fact that the condition turns on, and the pair has to switch that one.
+says every one of its words there, and more of them, and gives the same exception
+by itself, the module names the fact that the condition turns on, and the pair has
+to switch that one. A fact that the exception only mentions ("unless the surviving
+spouse remarries") doesn't give it.
 """
 
 from __future__ import annotations
@@ -29,39 +31,38 @@ def _found(words: Sequence[str], text: str) -> set[str]:
     }
 
 
-def _switches_too(
+def _gives_the_exception(
     rule: dict[str, Any],
     fact: str,
-    pair: Sequence[dict[str, Any]],
+    active: bool,
+    ordinary: dict[str, Any],
+    exception: dict[str, Any],
     *,
-    principal_rules: dict[str, dict[str, Any]],
+    known: dict[str, Any],
     formula_environment: dict[str, Any],
 ) -> bool:
-    """Whether the fact alone changes the result in one of the two cases."""
+    """Whether the fact alone turns the ordinary case into the exception's result."""
 
-    for case in pair:
-        dependencies = sc._case_dependency_environment(
-            principal_rules,
-            case,
-            formula_environment=formula_environment,
-            require_asserted_value=False,
-        )
-        values = []
-        for value in (False, True):
-            execution = sc._case_formula_execution_with_boolean_selector(
-                rule,
-                case,
-                selector_name=fact,
-                selector_value=value,
-                formula_environment=formula_environment,
-                dependency_environment=dependencies,
-            )
-            if execution is None:
-                break
-            values.append(sc._formula_execution_runtime_value(execution))
-        if len(values) == 2 and sc._exception_effect_changes(*values):
-            return True
-    return False
+    if known.get(fact) is active:
+        return False
+    execution = sc._case_formula_execution_with_boolean_selector(
+        rule,
+        ordinary,
+        selector_name=fact,
+        selector_value=active,
+        formula_environment=formula_environment,
+        dependency_environment={
+            name: value
+            for name, value in known.items()
+            if name not in sc._case_input_formula_environment(ordinary)
+        },
+    )
+    if execution is None:
+        return False
+    return sc._formula_runtime_values_equal(
+        sc._formula_execution_runtime_value(execution),
+        sc._test_case_asserted_output_value(exception, str(rule.get("name"))),
+    )
 
 
 def better_named_fact(
@@ -89,26 +90,33 @@ def better_named_fact(
     if len(pair) != 2:
         return None
     rule = principal_rules[witness.rule_name]
-    facts = {
-        name
-        for key, value in (pair[0].get("input") or {}).items()
-        if sc._boolean_value(value) is not None
-        for name in sc._input_key_names(key)
-    }
+    values = [
+        {
+            **(sc._case_input_formula_environment(case) or {}),
+            **sc._case_dependency_environment(
+                principal_rules,
+                case,
+                formula_environment=formula_environment,
+                require_asserted_value=False,
+            ),
+        }
+        for case in pair
+    ]
+    if values[0].get(witness.selector_name) is witness.active_value:
+        pair, values = pair[::-1], values[::-1]
     formula = sc._rule_formula_text_for_case(rule, pair[0]) or ""
-    for fact in sorted(
-        facts & sc._formula_read_names(formula) - {witness.selector_name}
-    ):
+    for fact in sorted(sc._formula_read_names(formula) - {witness.selector_name}):
         other = _words(fact)
         if (
-            other
+            isinstance(values[0].get(fact), bool)
             and found < (stated := _found(other, condition))
             and len(stated) == len(other)
-            and _switches_too(
+            and _gives_the_exception(
                 rule,
                 fact,
-                pair,
-                principal_rules=principal_rules,
+                sc._source_exception_selector_active_value(condition, fact),
+                *pair,
+                known=values[0],
                 formula_environment=formula_environment,
             )
         ):

@@ -56,12 +56,12 @@ def test_the_named_fact_counts_beside_a_pair_on_the_other():
     assert pair_finding(TRUST, rules, cases[:2])
 
 
-def _allowance(formula, switched, **others):
+def _allowance(formula, switched, law=LET, **others):
     cases = [
         ("2021", {**others, switched: value}, {"entitled": not value})
         for value in (False, True)
     ]
-    return pair_finding(LET, {"entitled": formula}, cases)
+    return pair_finding(law, {"entitled": formula}, cases)
 
 
 @pytest.mark.parametrize(
@@ -81,9 +81,36 @@ def test_a_true_name_in_other_words_still_passes(formula, others, right):
     assert (_allowance(formula, "dwelling_is_rented", **others) is None) is right
 
 
-def test_a_named_fact_that_changes_nothing_asks_for_no_pair():
-    # No pair could switch the result through it.
-    formula = (
-        "not dwelling_is_rented and (tenant_in_dwelling or not tenant_in_dwelling)"
-    )
-    assert _allowance(formula, "dwelling_is_rented", tenant_in_dwelling=False) is None
+SPOUSE = (
+    "The allowance is payable to a surviving spouse, unless the surviving spouse "
+    "remarries."
+)
+GARAGE = (
+    "A person is entitled to the allowance unless the dwelling is let to a tenant and "
+    "the dwelling has no garage."
+)
+
+
+@pytest.mark.parametrize(
+    ("law", "formula", "switched", "others"),
+    [
+        (SPOUSE, "surviving_spouse and not {0}", "spouse_has_new_marriage", {"surviving_spouse": True}),
+        (GARAGE, "not ({0} and not dwelling_has_garage)", "dwelling_is_rented", {"dwelling_has_garage": False}),
+        # No pair could switch the result through the named fact.
+        (LET, "not {0} and (tenant_in_dwelling or not tenant_in_dwelling)", "dwelling_is_rented", {"tenant_in_dwelling": False}),
+    ],
+)  # fmt: skip
+def test_a_fact_that_the_exception_only_mentions_asks_for_no_pair(
+    law, formula, switched, others
+):
+    assert _allowance(formula.format(switched), switched, law=law, **others) is None
+
+
+def test_the_named_fact_may_be_a_rule_of_its_own():
+    rules = {"covered_trust": "listed", "credit": BOTH.format("trust_is_revocable")}
+    facts = {"trust_income": 1000, "listed": False}
+    cases = [
+        ("2021", {**facts, "trust_is_revocable": value}, {"covered_trust": False, "credit": 0 if value else 50})
+        for value in (False, True)
+    ]  # fmt: skip
+    assert pair_finding(TRUST, rules, cases)
