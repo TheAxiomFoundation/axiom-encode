@@ -79,3 +79,26 @@ Check the exact source and proof, add positive and negative tests and run
 A stale binding, unreadable registry or uncertain position retains the demand.
 When a module doesn't meet an entry, today's demands stay, and one of today's
 findings says what would meet it. A module that meets today's demands passes.
+
+## Readings that need no entry
+
+`src/axiom_encode/harness/proven_readings.py` holds the few words that have one
+meaning wherever the named law uses them. They are read without an entry, and an
+entry for the same place takes precedence.
+
+* `names_a_class`: "28-percent rate gain" in a unit of title 26 of the U.S. Code.
+  26 U.S.C. 1(h)(4) defines it as a class of gain. The operand's name holds `28` or
+  `twenty_eight`, `percent`, and `gain` or `gains`. In the definition itself the
+  class is the result: the rule that has this name must give two results.
+* `names_a_class`: "taxed at a rate below 25 percent" (or another number) in "the
+  amount of taxable income taxed at a rate below 25 percent", in title 26. It is the
+  income in some brackets. The operand's name holds the number and `percent`, with
+  `below`, `bracket` or `brackets`. "Which would be taxed at a rate below" isn't
+  read: from 2018, 26 U.S.C. 1(j)(5) puts other words in its place.
+* `hypothetical`: "as if this subsection had not been enacted", or "this section",
+  in title 26. The operand's name holds `without` and `subsection` or `section`.
+  A rule that quotes the words and that another quoting rule reads need not move.
+
+Here one covering rule isn't enough. Each rule whose formula proof quotes the
+words, other than a yes-or-no rule, must show the pair. A module that names the
+number passes as before.
