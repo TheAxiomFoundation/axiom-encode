@@ -195,8 +195,10 @@ from .encode_apply_checks import (
     apply_landing_path_refusal,
     apply_plan_capture_issue,
     apply_test_rewrite_refusals,
+    proof_requirement_preservation_issues,
     review_finding_noop,
     unread_input_issue,
+    with_proof_requirement,
 )
 from .encode_timing import (
     PHASE_APPLY_REPAIR,
@@ -227,6 +229,7 @@ from .engine_binding import (
     resolve_pinned_engine_binary,
 )
 from .failure_classes import PRE_ENCODE_BLOCKED_STATUS, failure_class_payload
+from .generalist_review_chunks import REVIEW_INCOMPLETE
 from .generalist_review_record import (
     CHECK_REVIEW_CONTENT,
     EMPTY_DEFERRED_COMPANION_TEST,
@@ -569,6 +572,7 @@ from .owner_checks import (
 )
 from .owner_checks import (
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+    UNVERIFIED_OWNER_CHECK,
 )
 from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
@@ -3810,8 +3814,10 @@ def main():
     manifest_census_parser = subparsers.add_parser(
         "manifest-census",
         help=(
-            "Report model-generated vs unmanifested coverage "
-            "for a rulespec repo's rule-bearing files (provenance drift stat)"
+            "Report how many of a rulespec repo's rule-bearing files have a "
+            "verified encoder-lane owner manifest for their current bytes: a "
+            "model run, reviewed promotion, reviewed repair or legacy migration. "
+            "A file with only another verified owner counts as unmanifested"
         ),
     )
     manifest_census_parser.add_argument(
@@ -3840,7 +3846,8 @@ def main():
         "--badge",
         action="store_true",
         help=(
-            "Emit a Shields endpoint badge JSON (encoder-generated share) "
+            "Emit a Shields endpoint badge JSON (share with an encoder-lane "
+            "owner: all four owner kinds, not only model runs) "
             "instead of the full census"
         ),
     )
@@ -13528,9 +13535,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             "the canonical owner position holds a manifest of another module"
         )
     superseded = {path: raw for path, raw in census.items() if path not in ignored}
-    preservation = _source_relation_preservation_issues(
-        old[primary].decode("utf-8"), new[primary].decode("utf-8")
-    )
+    replaced_and_new = (old[primary].decode("utf-8"), new[primary].decode("utf-8"))
+    preservation = [
+        *_source_relation_preservation_issues(*replaced_and_new),
+        *proof_requirement_preservation_issues(*replaced_and_new),
+    ]
     if preservation:
         raise ValueError("; ".join(preservation))
     canonical_manifest = repo_path / layouts[0]
@@ -16381,11 +16390,21 @@ def _manifest_census(
     expected_encoder_checkout: Path | None = None,
     local_corpus_release: LocalCorpusRelease | None = None,
 ) -> dict[str, object]:
-    """Compute model-generated and unmanifested rule-file counts.
+    """Count rule files by the kind of verified manifest that owns their bytes.
 
-    A file is ``encoder`` when a signature-valid manifest with a genuine
-    encoder backend (codex/openai/claude) records its current sha256;
-    otherwise it is ``unmanifested``. Legacy and unknown manifest backends are
+    A file is ``encoder`` when a verified manifest of one of ``_OWNER_KINDS``
+    records its current sha256; otherwise it is ``unmanifested``. That word
+    includes a file whose verified owner is of no such kind, for example a
+    pin refresh or a metadata migration of a legacy owner:
+    ``unmanifested_with_other_owner`` counts those files.
+    ``owner_kinds`` splits ``encoder``: ``model_run`` (the manifest or the one
+    that it carries records a codex/openai/claude backend),
+    ``reviewed_promotion``, ``reviewed_repair``, ``legacy_migration`` and
+    ``conflicting`` (owners of different kinds record the same bytes).
+    ``encoder_pct`` is therefore not the share that a model generated;
+    ``model_run_pct`` is the share with only a model run recorded: a file with
+    a model run and an owner of another kind is ``conflicting``. Legacy and
+    unknown manifest backends are
     invalid under the v5 hard cut and never receive a compatibility census
     category. Companion ``.test.yaml`` files are counted alongside their main
     rule file.
@@ -16430,33 +16449,51 @@ def _manifest_census(
             expected_encoder_identity=expected_encoder_identity,
             path_migration_receipt_proof_cache=(path_migration_receipt_proof_cache),
         )
-    encoder = unmanifested = 0
+    unmanifested = unmanifested_with_other_owner = 0
+    owner_kinds = dict.fromkeys((*_OWNER_KINDS, _OWNER_CONFLICTING), 0)
     unmanifested_paths: list[str] = []
     for path in protected:
         current = repo_path / path
         expected_hashes = entries.get(path)
-        covered = bool(
+        kinds: set[str | None] = set()
+        if (
             expected_hashes
             and current.exists()
             and APPLIED_ENCODING_DELETED_MARKER not in expected_hashes
-            and _sha256_file(current) in expected_hashes
-        )
-        if covered and any(
-            record["is_generated"] is True for record in coverage.get(path, [])
         ):
-            encoder += 1
+            # Credit the records of the current bytes only: another manifest
+            # of the same path can hold the hash of older bytes.
+            current_sha256 = _sha256_file(current)
+            kinds = {
+                record["owner_kind"]
+                for record in coverage.get(path, [])
+                if record["sha256"] == current_sha256
+            }
+        if kinds - {None}:
+            # Owners of different kinds, an owner of no kind included, credit
+            # none of them.
+            kind = kinds.pop() if len(kinds) == 1 else _OWNER_CONFLICTING
+            owner_kinds[kind] += 1
         else:
             unmanifested += 1
+            unmanifested_with_other_owner += bool(kinds)
             unmanifested_paths.append(path)
     total = len(protected)
+    encoder = sum(owner_kinds.values())
     encoder_pct = round(100.0 * encoder / total, 1) if total else 0.0
+    model_run_pct = (
+        round(100.0 * owner_kinds[_OWNER_MODEL_RUN] / total, 1) if total else 0.0
+    )
     return {
         "repo": _repo_census_label(repo_path),
         "roots": list(roots),
         "total": total,
         "encoder": encoder,
         "unmanifested": unmanifested,
+        "unmanifested_with_other_owner": unmanifested_with_other_owner,
         "encoder_pct": encoder_pct,
+        "owner_kinds": owner_kinds,
+        "model_run_pct": model_run_pct,
         "unmanifested_paths": unmanifested_paths,
     }
 
@@ -16466,7 +16503,11 @@ def _repo_census_label(repo_path: Path) -> str:
 
 
 def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
-    """Render a Shields endpoint badge JSON for the encoder-generated share."""
+    """Render a Shields endpoint badge JSON for the share with an encoder-lane owner.
+
+    The share counts all four owner kinds, not only model runs. It leaves out
+    files with only another verified owner.
+    """
     pct = census.get("encoder_pct", 0.0)
     total = census.get("total", 0)
     if not total:
@@ -16479,7 +16520,7 @@ def _manifest_census_badge(census: dict[str, object]) -> dict[str, object]:
         color = "orange"
     return {
         "schemaVersion": 1,
-        "label": "encoder-generated",
+        "label": "encoder-lane owners",
         "message": f"{pct}% ({census.get('encoder', 0)}/{total})",
         "color": color,
     }
@@ -17091,7 +17132,7 @@ def cmd_checks(args):
 
 
 def cmd_manifest_census(args):
-    """Report model-generated / unmanifested coverage."""
+    """Report owned and unmanifested rule files by owner kind."""
     repo_path = _resolve_canonical_rulespec_checkout(
         args.repo,
         label="RuleSpec checkout",
@@ -17118,9 +17159,18 @@ def cmd_manifest_census(args):
         output = json.dumps(census, indent=2, sort_keys=True) + "\n"
     else:
         output = (
-            f"{census['repo']}: {census['encoder_pct']}% encoder-generated "
+            f"{census['repo']}: {census['encoder_pct']}% encoder-lane owners "
             f"({census['encoder']}/{census['total']}); "
-            f"unmanifested={census['unmanifested']}\n"
+            f"unmanifested={census['unmanifested']} "
+            f"({census['unmanifested_with_other_owner']} with another verified "
+            "owner)\n"
+            f"only a model run recorded: {census['model_run_pct']}% "
+            f"({census['owner_kinds'][_OWNER_MODEL_RUN]}/{census['total']})\n"
+            + "".join(
+                f"{kind.replace('_', ' ')}: {census['owner_kinds'][kind]}\n"
+                for kind in census["owner_kinds"]
+                if kind != _OWNER_MODEL_RUN
+            )
         )
     out_path = getattr(args, "out", None)
     if out_path is not None:
@@ -31745,17 +31795,36 @@ def _guard_generated_change_issues(
                 roots=roots,
             )
         )
-    if manifest_issues or not protected:
+    if not protected or (manifest_issues and not all_files):
         return manifest_issues
 
+    # A full-tree result is compared between a base and a head, so a standing
+    # manifest issue must not hide the module issues. A changed-file result is
+    # not compared; its manifest issues alone refuse the change.
     issues: list[str] = []
+    unverified_owners = (
+        _unverified_manifest_claims(repo_path, surviving_manifest_paths)
+        if manifest_issues
+        else {}
+    )
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if all_files:
-                issues.append(
-                    f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
-                )
+            missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
+            if path in unverified_owners and missing not in manifest_issues:
+                # One text for every reason, so that a standing issue reads
+                # the same at the base and at the head. It starts with the
+                # manifest, as each issue that a re-pin allowance can name.
+                for owner in unverified_owners[path]:
+                    issues.append(
+                        ValidationIssue(
+                            f"{owner} could not be verified, so {path} has no "
+                            "verified manifest",
+                            check=UNVERIFIED_OWNER_CHECK,
+                        )
+                    )
+            elif all_files:
+                issues.append(missing)
             else:
                 issues.append(
                     f"{path} changed but is not listed in a changed encoder apply manifest"
@@ -31799,12 +31868,94 @@ def _guard_generated_change_issues(
         )
     )
 
-    if issues:
+    # The checks above can state one issue twice, or name a module already.
+    manifest_issues = list(dict.fromkeys(manifest_issues))
+    issues = [issue for issue in issues if issue not in manifest_issues]
+    if issues and not manifest_issues:
+        # Beside a manifest issue this would name a manifest that moved away,
+        # for the sake of a module issue that stood before.
         issues.extend(
             f"{Path(path).as_posix()} does not exist in the working tree"
             for path in missing_manifest_paths
         )
-    return issues
+    return [*manifest_issues, *issues]
+
+
+def _unverified_manifest_claims(
+    repo_path: Path, manifest_paths: Sequence[str]
+) -> dict[str, list[str]]:
+    """The manifests that name each file, read without a full verification.
+
+    The guard uses this only to word the issues of a module that no verified
+    manifest covers, never to accept one. If a signed owner manifest names the
+    file, the others are left out: it was the owner that went stale. A manifest
+    that names no possible RuleSpec file stands for the module at its own position,
+    but only if no other manifest names that module.
+    """
+
+    try:
+        verifier = _applied_encoding_manifest_verifier()
+    except SigningBrokerError:
+        verifier = None
+    signed: dict[str, list[str]] = defaultdict(list)
+    unsigned: dict[str, list[str]] = defaultdict(list)
+    positional: dict[str, list[str]] = defaultdict(list)
+    for manifest_path in sorted(manifest_paths):
+        relative = Path(manifest_path)
+        label = relative.as_posix()
+        raw, payload = b"", None
+        try:
+            raw = read_bounded_regular_file(
+                Path(repo_path),
+                Path(repo_path) / relative,
+                label="unverified encoder apply manifest",
+                max_bytes=1024 * 1024,
+            )
+            payload = json.loads(raw)
+        except (OSError, RuntimeError, ValueError, RecursionError):
+            pass
+        applied_files = (
+            payload.get("applied_files") if isinstance(payload, dict) else None
+        )
+        named = {
+            item["path"]
+            for item in (applied_files if isinstance(applied_files, list) else ())
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and _can_name_rulespec_file(item["path"])
+        }
+        if named:
+            is_signed = verifier is not None and _is_signed_owner_manifest(
+                payload,
+                _historical_apply_verifier(
+                    verifier, Path(repo_path), label, raw, payload
+                ),
+            )
+            for path in named:
+                (signed if is_signed else unsigned)[path].append(label)
+        elif relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
+            module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+            for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX):
+                positional[module.with_suffix(suffix).as_posix()].append(label)
+    return {**positional, **unsigned, **signed}
+
+
+def _can_name_rulespec_file(text: str) -> bool:
+    """A canonical relative path with the RuleSpec suffix that a file can have."""
+
+    path = Path(text)
+    try:
+        encoded = os.fsencode(text)
+    except UnicodeEncodeError:
+        return False
+    return (
+        path.suffix == RULESPEC_FILE_SUFFIX
+        and path.as_posix() == text
+        and not path.is_absolute()
+        and ".." not in path.parts
+        and b"\0" not in encoded
+        and all(len(part) <= 255 for part in encoded.split(b"/"))
+    )
 
 
 @dataclass(frozen=True)
@@ -33923,6 +34074,17 @@ def _guard_base_manifest_claim_index(
     return index, None
 
 
+def _is_signed_owner_manifest(
+    payload: dict[str, Any], verifier: SigningBroker | Ed25519PublicKey
+) -> bool:
+    """An owner counts as signed by its admitted schema and its signature."""
+
+    return (
+        _apply_manifest_schema_admitted(payload)
+        and _applied_encoding_manifest_signature_issue(payload, verifier) is None
+    )
+
+
 def _guard_single_signed_owner_issues(
     repo_path: Path, *, changed: list[str], roots: tuple[str, ...]
 ) -> list[str]:
@@ -34023,11 +34185,7 @@ def _guard_single_signed_owner_issues(
     def is_signed(path: str) -> bool:
         if path not in signed:
             payload = payloads[path]
-            signed[path] = (
-                _apply_manifest_schema_admitted(payload)
-                and _applied_encoding_manifest_signature_issue(payload, verifier)
-                is None
-            )
+            signed[path] = _is_signed_owner_manifest(payload, verifier)
         return signed[path]
 
     issues: list[str] = []
@@ -36105,11 +36263,44 @@ def _normalized_manifest_backend(payload: dict) -> str:
     return str(payload.get("backend") or "").strip().lower()
 
 
-def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> bool:
+def _applied_manifest_counts_as_generated(payload: dict) -> bool:
     """Classify only payloads admitted by the v5 verifier, preserving lineage."""
 
+    return _applied_manifest_owner_kind(payload) is not None
+
+
+# How the owner manifest of a file says its bytes were made. Only a model run
+# records a backend; the other lanes sign reviewed or migrated bytes.
+_OWNER_MODEL_RUN = "model_run"
+_OWNER_REVIEWED_PROMOTION = "reviewed_promotion"
+_OWNER_REVIEWED_REPAIR = "reviewed_repair"
+_OWNER_LEGACY_MIGRATION = "legacy_migration"
+_OWNER_KINDS = (
+    _OWNER_REVIEWED_REPAIR,
+    _OWNER_REVIEWED_PROMOTION,
+    _OWNER_LEGACY_MIGRATION,
+    _OWNER_MODEL_RUN,
+)
+# Not a kind of one manifest: the census counts a file here when its matching
+# owners are of different kinds.
+_OWNER_CONFLICTING = "conflicting"
+_OWNER_KIND_BY_TOOL = {
+    APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL: _OWNER_LEGACY_MIGRATION,
+    APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL: _OWNER_REVIEWED_PROMOTION,
+    APPLIED_ENCODING_REVIEWED_REPAIR_TOOL: _OWNER_REVIEWED_REPAIR,
+}
+
+
+def _applied_manifest_owner_kind(payload: dict, *, depth: int = 0) -> str | None:
+    """The owner kind of a verified manifest, or None for a non-generator owner.
+
+    A path migration, a legacy replacement and a retired-source-metadata
+    migration have the kind of the manifest that they carry. So does a retained
+    legacy successor; it is a legacy migration if that manifest has no kind.
+    """
+
     if depth >= 32:
-        return False
+        return None
     tool = payload.get("tool")
     if tool == APPLIED_ENCODING_PIN_REFRESH_TOOL or _PIN_REFRESH_FIELD_NAME in payload:
         # A pin refresh is its own owner kind, never a generator owner: it
@@ -36117,9 +36308,19 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
         # retired-source-metadata and path migrations, the census) refuse
         # it; the protected-content gate reads it through
         # ``_pin_refresh_owner_satisfies_provenance``.
-        return False
+        return None
+    if tool == APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL:
+        retained = payload.get("retained_successor_manifest")
+        kind = (
+            _applied_manifest_owner_kind(retained, depth=depth + 1)
+            if isinstance(retained, dict)
+            else None
+        )
+        return kind or _OWNER_LEGACY_MIGRATION
+    if isinstance(tool, str) and tool in _OWNER_KIND_BY_TOOL:
+        return _OWNER_KIND_BY_TOOL[tool]
     if _normalized_manifest_backend(payload) in APPLIED_ENCODING_GENERATED_BACKENDS:
-        return True
+        return _OWNER_MODEL_RUN
     for expected_tool, field in (
         (APPLIED_ENCODING_PATH_MIGRATION_TOOL, "migrated_manifest"),
         (APPLIED_ENCODING_LEGACY_REPLACEMENT_TOOL, "replacement_manifest"),
@@ -36132,17 +36333,12 @@ def _applied_manifest_counts_as_generated(payload: dict, *, depth: int = 0) -> b
                     # A legacy or absent prior owner (v3 plans) is recorded
                     # lineage, never generator ownership: a v1 payload is not
                     # v5-verified, whatever backend it names.
-                    return False
+                    return None
                 prior = prior.get("manifest")
-            return isinstance(prior, dict) and _applied_manifest_counts_as_generated(
-                prior, depth=depth + 1
-            )
-    return tool in {
-        APPLIED_ENCODING_LEGACY_EXACT_DEPENDENT_TOOL,
-        APPLIED_ENCODING_LEGACY_RETAINED_SUCCESSOR_TOOL,
-        APPLIED_ENCODING_REVIEWED_CANDIDATE_TOOL,
-        APPLIED_ENCODING_REVIEWED_REPAIR_TOOL,
-    }
+            if not isinstance(prior, dict):
+                return None
+            return _applied_manifest_owner_kind(prior, depth=depth + 1)
+    return None
 
 
 def _manifest_coverage_by_file(
@@ -36164,8 +36360,9 @@ def _manifest_coverage_by_file(
     """Map each non-deleted covered file to a list of covering-manifest records.
 
     Each record is ``{"manifest": label, "backend": normalized_backend,
-    "is_generated": bool}`` where ``is_generated`` means the file is owned by
-    either a recognized encoder or an authenticated exact legacy migration.
+    "is_generated": bool, "owner_kind": kind or None, "sha256": recorded}``
+    where ``is_generated`` means the file has one of ``_OWNER_KINDS``: a model
+    run, a reviewed promotion, a reviewed repair or a legacy migration.
     Payloads come only from the canonical v5 verifier.
     """
     if expected_encoder_identity is None:
@@ -36198,7 +36395,8 @@ def _manifest_coverage_by_file(
         if issues or payload is None or root_prefix is None:
             continue
         backend = _normalized_manifest_backend(payload)
-        is_generated = _applied_manifest_counts_as_generated(payload)
+        owner_kind = _applied_manifest_owner_kind(payload)
+        is_generated = owner_kind is not None
         refresh = payload.get(_PIN_REFRESH_FIELD_NAME)
         pin_refresh_prior = (
             refresh.get("prior_owner_class")
@@ -36230,6 +36428,8 @@ def _manifest_coverage_by_file(
                     "manifest": Path(manifest_path).as_posix(),
                     "backend": backend,
                     "is_generated": is_generated,
+                    "owner_kind": owner_kind,
+                    "sha256": item.get("sha256"),
                     "pin_refresh_prior": pin_refresh_prior,
                     "metadata_migration_prior_kind": metadata_migration_prior_kind,
                 }
@@ -74552,6 +74752,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         / relative_output
     )
     existing_target_oracle_contract = None
+    # Refused after validation, so that a retry also gets the validators' findings.
+    # A dropped source_relation returns before it: that retry gets the two
+    # refusals, and the validators' findings only on the next try.
+    dropped_requirement_issues: list[str] = []
     if (
         replacement_overlay_scope
         and legacy_replacement is None
@@ -74577,6 +74781,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 target=target,
             )
         )
+        dropped_requirement_issues = [
+            retype(issue, f"{relative_output}: {issue}")
+            for issue in proof_requirement_preservation_issues(
+                existing_content, generated_content
+            )
+        ]
         preservation_issues = _source_relation_preservation_issues(
             existing_content,
             generated_content,
@@ -74584,7 +74794,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         if preservation_issues:
             return (
                 False,
-                [f"{relative_output}: {issue}" for issue in preservation_issues],
+                [
+                    *(f"{relative_output}: {issue}" for issue in preservation_issues),
+                    *dropped_requirement_issues,
+                ],
                 {},
             )
 
@@ -74698,6 +74911,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     {},
                 )
             old_content = legacy_replacement.deleted_files[0].raw.decode("utf-8")
+            dropped_requirement_issues = dropped_requirement_issues or [
+                retype(issue, f"{relative_output}: {issue}")
+                for issue in proof_requirement_preservation_issues(
+                    old_content, generated_content
+                )
+            ]
             preservation_issues = _source_relation_preservation_issues(
                 old_content,
                 output_file.read_text(),
@@ -74705,7 +74924,13 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if preservation_issues:
                 return (
                     False,
-                    [f"{relative_output}: {issue}" for issue in preservation_issues],
+                    [
+                        *(
+                            f"{relative_output}: {issue}"
+                            for issue in preservation_issues
+                        ),
+                        *dropped_requirement_issues,
+                    ],
                     {},
                 )
             try:
@@ -74717,6 +74942,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 return False, [str(exc)], {}
         overlay_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(output_file, overlay_target)
+        if dropped_requirement_issues:
+            # The candidate is refused below. Its other findings are those of the
+            # module with the requirement, which turns more checks on.
+            overlay_target.write_text(with_proof_requirement(generated_content))
         overlay_test = _rulespec_test_path(overlay_target)
         generated_companion = output_test.exists()
         if generated_companion:
@@ -74900,6 +75129,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if validation_observer is not None and not record_apply_snapshot:
                 validation_observer(validations)
             if all(validation.all_passed for _, validation in validations):
+                if dropped_requirement_issues:
+                    break
                 exact_relative_paths = {
                     Path(*item.path.parts[1:])
                     for dependent in (
@@ -75379,7 +75610,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             validations = validate_overlay()
         if validation_observer is not None:
             validation_observer(validations)
-        issues: list[str] = []
+        issues: list[str] = [*dropped_requirement_issues]
         for validated_file, validation in validations:
             if getattr(validation, "all_passed", False):
                 continue
@@ -80455,7 +80686,9 @@ def _print_eval_metrics(result) -> None:
     elif _generalist_reviewer_failed_without_score(result.metrics):
         reviewer_issues = list(result.metrics.generalist_review_issues or [])
         detail = reviewer_issues[0] if reviewer_issues else "no score returned"
-        print(f"  generalist_review=error {detail[:300]}")
+        # The calls could not show the whole candidate, so none was made.
+        state = "incomplete" if detail.startswith(f"{REVIEW_INCOMPLETE}: ") else "error"
+        print(f"  generalist_review={state} {detail[:300]}")
         print(
             "WARNING: the generalist reviewer did not produce a review; "
             "this candidate was not reviewed.",

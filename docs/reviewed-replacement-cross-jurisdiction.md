@@ -807,6 +807,11 @@ primary's owner path to list the pinner with the same digests, and checks the
 pinner's owner census at installation and that no other owner layout names
 the pinner afterwards.
 
+**Publication.** The hosted run publishes exactly the paths that the signed
+receipt names, in every jurisdiction and owner layout, and refuses any other
+change of the checkout or of the candidate (`verify_publication`; the table is
+in `docs/reviewed-pr-promotion.md`, "Pin cascade publication").
+
 **Owner class (owner decision, switched off).** A pin-refresh manifest is
 its own owner kind, never a generator owner: it re-encoded nothing. Each
 superseded owner's class (`generated`, `not-generated`, `pin-refresh`,
