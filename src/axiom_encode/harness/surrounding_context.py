@@ -712,11 +712,14 @@ _PAGE_BLOCK_USE = """\
   names the real fact (the participant is elderly or disabled), never the block
   that states it. A limit that a block states for its own item only does not
   apply to this unit.
-- Carry every such limit. One block, one sentence or one list can hold several.
-  Read the other blocks to the end and test each statement and each list item
-  on its own: when a case meets this unit's text and the item leaves that case
-  out, this unit's rule carries that limit as a condition of its own, together
-  with the conditions and exceptions that the item states."""
+- Carry every limit that applies to this unit; one block, one sentence or one
+  list can hold several. Read the other blocks to the end and test each
+  statement and each list item on its own: does it exclude a case that this
+  unit's text covers, or allow it only under a condition? If yes, this unit's
+  rule carries it as a condition of its own, with the exceptions that the item
+  states. A statement that does not mention the case excludes nothing. A duty
+  of staff, and a later calculation that uses this unit's result, are not such
+  limits."""
 
 
 def encoder_guidance(context: SurroundingContext | None) -> str:

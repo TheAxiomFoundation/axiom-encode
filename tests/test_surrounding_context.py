@@ -1092,7 +1092,7 @@ def test_the_encoder_gets_the_page_blocks_apart_from_the_source(tmp_path, monkey
 
 
 def test_the_encoder_is_told_to_carry_every_limit_of_the_page(tmp_path):
-    line = "test each statement and each list item\n  on its own"
+    line = "Carry every limit that applies to this unit"
     page = _page_context(tmp_path / "page", SCOPE_BLOCK, UNIT_BLOCK, LATE_BLOCK)
     child = _context(tmp_path / "child", _rows())
 
