@@ -1,3 +1,7 @@
+## 0.2.2520
+
+- Don't ask a formula for numbers that only name or cite something (#2897)
+
 ## 0.2.2519
 
 - Accept GitHub's stateless token format in the admission reads (#2901)
