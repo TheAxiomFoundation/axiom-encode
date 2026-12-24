@@ -1069,9 +1069,9 @@ class EncodeQueue:
         ``{"citation", "encoder_version", "outcome", "at", "source"}``, one
         per attempt that machine 1 recorded. Rows of one source for the same
         citation and version are one attempt (:func:`_merge_attempts`). As
-        with the hold list, the list keeps only the attempts of units of the
-        queue (a member of a package, or a unit with a ledger entry; by exact
-        citation) and records the digest of the members per package
+        with the hold list, the list keeps only the attempts that apply to
+        units of the queue (a member of a package, or a unit with a ledger
+        entry) and records the digest of the members per package
         (``checked``): a later seed or build stops the claims of the changed
         package until the next publish.
 
@@ -1087,6 +1087,12 @@ class EncodeQueue:
         - over a stored list that fails its check, or is missing although
           ``packages.json`` says ``attempts: required``, every publish needs
           ``repair``.
+
+        An attempt applies to its unit and to every unit above or below the
+        attempted citation (the tree rule of the corpus hold format), for
+        every outcome; the list keeps an attempt when any of those is a unit
+        of the queue. ``held_by_tree`` counts the units of the queue that only
+        the tree rule blocks.
 
         The first publish sets ``attempts: required`` in ``packages.json``;
         only ``clear`` with ``repair`` removes it. The publish changes no
@@ -1162,11 +1168,25 @@ class EncodeQueue:
                     raise QueueError(
                         f"dropped sources {unknown} are not in the published list"
                     )
+            # An attempt applies to its unit and to every unit above or
+            # below it (the tree rule), so it is kept when any of them is a
+            # unit of the queue.
+            above_members = {
+                ancestor for c in members for ancestor in model.citation_ancestors(c)
+            }
+
+            def applies(citation: str) -> bool:
+                return (
+                    citation in members
+                    or citation in above_members
+                    or any(a in members for a in model.citation_ancestors(citation))
+                )
+
             outside: dict[str, int] = dict.fromkeys(sources, 0)
             kept: list[dict[str, Any]] = []
             for key in sorted(merged):
                 entry = merged[key]
-                if entry["citation"] in members:
+                if applies(entry["citation"]):
                     kept.append(dict(entry))
                 else:
                     outside[entry["source"]] += 1
@@ -1190,7 +1210,7 @@ class EncodeQueue:
                     entry["citation"]
                     for entry in (previous or {}).get("attempts", [])
                     if entry["source"] not in drops
-                    and entry["citation"] in members
+                    and applies(entry["citation"])
                     and (entry["citation"], entry["encoder_version"], entry["source"])
                     not in new_keys
                 }
@@ -1236,6 +1256,11 @@ class EncodeQueue:
                 model.ATTEMPTS_LIST, document, volatile=("published_at", "published_by")
             )
             index = work.attempt_index()
+            # Units of the queue that only the tree rule blocks: an attempt
+            # on a unit above or below them, none on the unit itself.
+            held_by_tree = sorted(
+                c for c in members if model.attempt_by_tree(index.attempts_for(c))
+            )
             policy = {p["id"]: bool(p.get("one_attempt")) for p in work.ranked()}
             reserved, encoding = [], []
             for package in packages:
@@ -1270,6 +1295,8 @@ class EncodeQueue:
                 "attempts": len(kept),
                 "per_source": per_source,
                 "outside_queue": outside,
+                "held_by_tree": len(held_by_tree),
+                "held_by_tree_units": held_by_tree[:MAX_HELD_LISTED],
                 "reserved_attempted": reserved,
                 "encoding_attempted": encoding,
             }
@@ -2210,6 +2237,7 @@ class EncodeQueue:
             )
             members = set()
             one_attempt = bool(package.get("one_attempt"))
+            by_tree = 0
             for unit in sorted((units or {}).get("units", []), key=lambda u: u["rank"]):
                 members.add(unit["citation"])
                 entry = ledger.get(unit["citation"])
@@ -2259,6 +2287,7 @@ class EncodeQueue:
                     state = model.BLOCKED
                     entry = None
                     held_text = model.attempt_unblock(tried)
+                    by_tree += model.attempt_by_tree(tried)
                 if state == model.READY and not package_open:
                     state = model.BLOCKED
                     entry = None
@@ -2330,6 +2359,7 @@ class EncodeQueue:
                     or (stale_text if stale else ""),
                     "holds_stale": holds_stale,
                     "attempts_stale": attempts_stale,
+                    "held_by_tree": by_tree,
                     "built": units is not None,
                     "built_at": (units or {}).get("built_at"),
                     "inputs": (units or {}).get("inputs"),
@@ -2364,6 +2394,7 @@ class EncodeQueue:
                     "published_by": attempts.document["published_by"],
                     "count": len(attempts.document["attempts"]),
                     "sources": len(attempts.document["sources"]),
+                    "held_by_tree": sum(r["held_by_tree"] for r in rows),
                 }
                 if attempts.published
                 else None

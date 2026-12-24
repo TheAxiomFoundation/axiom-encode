@@ -1748,6 +1748,7 @@ def _attempted_line(attempted: dict[str, Any]) -> str:
     named = "; ".join(
         f"{a['outcome']} at {a['encoder_version'] or 'an unknown version'} "
         f"from {a['source']}"
+        + (f" on {a['citation']}" if a.get("match") == model.ATTEMPT_MATCH_TREE else "")
         for a in attempted["attempts"]
     )
     return f"{attempted['citation']} ({named})"
@@ -2162,16 +2163,34 @@ def _publish(cfg: KitConfig, args: argparse.Namespace) -> int:
         print("kit: no clean candidate with a passed generalist review in this run")
         return 0
     # A candidate on the hold list is not published: the promotion lane
-    # would sign it. The list is read now, not at the time of the run.
-    holds = EncodeQueue(open_store(cfg)).hold_index()
+    # would sign it. Nor is one whose unit (or a unit above or below it)
+    # machine 1 has as a candidate: that would be a second candidate pull
+    # request for the same text. The lists are read now, not at the time of
+    # the run.
+    queue = EncodeQueue(open_store(cfg))
+    holds = queue.hold_index()
+    attempts = queue.attempt_index()
     free = []
     for candidate in candidates:
         on = holds.holds_for(candidate.citation)
+        theirs = [
+            a
+            for a in attempts.attempts_for(candidate.citation)
+            if a["outcome"] == model.ATTEMPT_CANDIDATE
+        ]
         if on:
             line = _held_line(
                 {"citation": candidate.citation, "holds": model.hold_summary(on)}
             )
             print(f"kit: not published, on the hold list: {line}")
+        elif theirs:
+            line = _attempted_line(
+                {
+                    "citation": candidate.citation,
+                    "attempts": model.attempt_summary(theirs),
+                }
+            )
+            print(f"kit: not published, a candidate on machine 1: {line}")
         else:
             free.append(candidate)
     candidates = free

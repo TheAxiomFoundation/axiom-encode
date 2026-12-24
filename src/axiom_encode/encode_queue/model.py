@@ -993,26 +993,52 @@ def validate_attempts(document: Any) -> dict[str, Any]:
     return document
 
 
-class AttemptIndex:
-    """Machine 1's attempts of a citation, from a validated attempt document.
+# How an attempt applies to a unit: the unit itself, or a unit above or below
+# the attempted citation (the tree rule of the corpus hold format).
+ATTEMPT_MATCH_UNIT = "unit"
+ATTEMPT_MATCH_TREE = "tree"
 
-    ``None`` (no list published) blocks nothing and checks nothing.
+
+class AttemptIndex:
+    """Machine 1's attempts that apply to a citation, from a validated document.
+
+    An attempt applies to its own unit and, by the tree rule of the corpus
+    hold format, to every unit above or below the attempted citation, for
+    every outcome: the text of the units overlaps, so an encode of one is
+    an encode of the other's text (fail closed). ``None`` (no list
+    published) blocks nothing and checks nothing.
     """
 
     def __init__(self, document: dict[str, Any] | None):
         self.published = document is not None
         self.document = document or empty_attempts()
         self._by: dict[str, list[dict[str, Any]]] = {}
+        self._below: dict[str, list[dict[str, Any]]] = {}
         for entry in self.document["attempts"]:
             self._by.setdefault(entry["citation"], []).append(entry)
+            for ancestor in citation_ancestors(entry["citation"]):
+                self._below.setdefault(ancestor, []).append(entry)
 
     def attempts_for(self, citation: str) -> list[dict[str, Any]]:
-        return list(self._by.get(citation, []))
+        """Every attempt that applies to ``citation``, each a copy with
+        ``match``: ``unit`` (the unit itself) or ``tree`` (a unit above or
+        below it). The unit's own attempts come first."""
+
+        found = [{**e, "match": ATTEMPT_MATCH_UNIT} for e in self._by.get(citation, [])]
+        tree = []
+        for ancestor in citation_ancestors(citation):
+            tree += self._by.get(ancestor, [])  # the unit is below the attempt
+        tree += self._below.get(citation, [])  # the unit is above the attempt
+        tree.sort(key=lambda e: (e["citation"], e["encoder_version"], e["source"]))
+        return found + [{**e, "match": ATTEMPT_MATCH_TREE} for e in tree]
 
     def blocking(
         self, citation: str, encoder_version: str | None, *, one_attempt: bool
     ) -> list[dict[str, Any]]:
         """The attempts that keep ``citation`` from a claim by ``encoder_version``.
+
+        The attempts of a unit above or below ``citation`` count the same
+        way as its own (:meth:`attempts_for`).
 
         - ``one_attempt``: every attempt (the unit was attempted once).
         - Otherwise: a ``candidate`` or ``unknown`` attempt for every version;
@@ -1041,13 +1067,14 @@ class AttemptIndex:
 
 
 def attempt_summary(entries: list[dict[str, Any]]) -> list[dict[str, str]]:
-    return [
-        {
-            key: entry[key]
-            for key in ("citation", "encoder_version", "outcome", "at", "source")
-        }
-        for entry in entries
-    ]
+    keys = ("citation", "encoder_version", "outcome", "at", "source", "match")
+    return [{key: entry[key] for key in keys if key in entry} for entry in entries]
+
+
+def attempt_by_tree(entries: list[dict[str, Any]]) -> bool:
+    """The unit is blocked only by attempts on a unit above or below it."""
+
+    return bool(entries) and all(e.get("match") == ATTEMPT_MATCH_TREE for e in entries)
 
 
 def attempt_unblock(entries: list[dict[str, Any]]) -> str:
@@ -1055,7 +1082,13 @@ def attempt_unblock(entries: list[dict[str, Any]]) -> str:
 
     named = "; ".join(
         f"attempted on machine 1 at {e['encoder_version'] or 'an unknown version'} "
-        f"({e['outcome']}, {e['source']}, {e['at']})"
+        f"({e['outcome']}, {e['source']}, {e['at']}"
+        + (
+            f", on the overlapping unit {e['citation']}"
+            if e.get("match") == ATTEMPT_MATCH_TREE
+            else ""
+        )
+        + ")"
         for e in entries[:3]
     )
     if len(entries) > 3:

@@ -8,15 +8,17 @@ its attempt between the claim and the encode. The known-bad tests write
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 from pathlib import Path
 
 import pytest
 
-from axiom_encode.encode_queue import kit
+from axiom_encode.encode_queue import kit, model
 from axiom_encode.encode_queue.service import EncodeQueue
 from axiom_encode.encode_queue.store import LocalFileStore
 from tests import test_contributor_kit as base
+from tests.environment_assertions import hides_environment
 
 # The fixtures and helpers of the kit tests.
 _floor_at_test_version = base._floor_at_test_version
@@ -237,3 +239,47 @@ def test_the_kit_refuses_a_damaged_attempt_list(
     attempts_by_hand(tmp_path / "store", clock, [], document={"schema": "x"})
     with pytest.raises(kit.KitError, match="attempt list of machine 1 is damaged"):
         kit.Kit(make_cfg(tmp_path), queue).packages()
+
+
+def test_publish_skips_a_candidate_that_machine_1_has_as_a_candidate(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 5)]
+    candidates = [
+        kit.Candidate(
+            citation=c,
+            module=tmp_path / "m.yaml",
+            test=tmp_path / "m.test.yaml",
+            target_path=model.target_path(c),
+        )
+        for c in pa
+    ]
+    monkeypatch.setattr(kit, "reviewed_candidates", lambda run: candidates)
+    published: list[str] = []
+
+    @hides_environment
+    def publish_one(cfg, args, candidate, records, env, stamp) -> None:
+        published.append(candidate.citation)
+
+    monkeypatch.setattr(kit, "_publish_one", publish_one)
+    attempts_by_hand(
+        tmp_path / "store",
+        clock,
+        [
+            (pa[0], "candidate"),  # the same unit: a second pull request
+            (f"{pa[1]}/a", "candidate"),  # a unit below it: the same text
+            (pa[2], "refused"),  # machine 1 has no candidate: published
+        ],
+    )
+    run = tmp_path / "results" / "run-20261224T130005Z"
+    run.mkdir(parents=True)
+    args = argparse.Namespace(run=run, citation=None, push=False)
+    assert kit._publish(make_cfg(tmp_path), args) == 0
+    assert published == [pa[2], pa[3]]
+    out = capsys.readouterr().out
+    assert out.count("not published, a candidate on machine 1") == 2
+    assert f"on {pa[1]}/a" in out

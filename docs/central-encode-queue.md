@@ -517,12 +517,19 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   | `unknown` | `unknown`, `timeout`, `interrupted`, `infra_error`, `rate_limited`, and every outcome not in this table (fail closed) |
 
   `review_retry_not_run` is a note, not an attempt, and is not published.
+  `infra_error` and `rate_limited` are `unknown` on purpose: the runner
+  record does not say whether the encode reached the model, so the unit is
+  blocked (fail closed). When the owner knows that such an attempt never
+  reached the model, the owner frees the unit as below ("Free a unit").
   A record with no encoder version is published with an empty version.
   Rows of one unit, version and source are one attempt: a `candidate`
   wins, else the latest row.
 - **Source.** Each file has a label: the text before `=`, or else the name
-  of the run folder (the folder of `results.jsonl`). Files with the same
-  label are one source. The label is all the list says about a file.
+  of the run folder (the folder of `results.jsonl`). A default label that
+  comes from two different folders (for example `run-r2409` of two trials)
+  is refused, and so is a default label that is also given with `=`: give
+  each file its own `LABEL=`. Files given the same `LABEL=` are one source,
+  on purpose. The label is all the list says about a file.
 - **The same guards as the hold list.** One list, replaced as a whole, in
   one commit; no commit when nothing changed. A publish is refused when it
   leaves out a published source (`--drop-source LABEL`), when it loses a
@@ -530,9 +537,18 @@ axiom-encode queue --branch central-queue-state attempts export --format tsv \
   shrinks by more than 20 percent (`--allow-shrink`), and when it has no
   file (`--clear`). A stored list that fails its check, or a missing list
   with the marker, needs `--repair`.
-- **Only units of the queue.** The list keeps only attempts of a member of a
-  package or of a unit with a ledger entry, and records the members it was
-  filtered against (`checked`). After a seed or build, the units of the
+- **The tree rule.** An attempt applies to its own unit and to every unit
+  above or below the attempted citation (the tree rule of the corpus hold
+  format), for every outcome: the text of those units overlaps, so an
+  encode of one encodes the text of the other (fail closed). The version
+  rule below is the same for a tree match. The answer of a publish counts
+  the units of the queue that only the tree rule blocks (`held_by_tree`,
+  with the first units in `held_by_tree_units`); `status` gives the count
+  per package and in its `attempts` summary, and the `unblock` text names
+  the overlapping unit.
+- **Only units of the queue.** The list keeps only the attempts that apply
+  to a member of a package or to a unit with a ledger entry (by the tree
+  rule), and records the members it was filtered against (`checked`). After a seed or build, the units of the
   changed package are not claimed until the next publish (`attempts_stale`
   in `status`; `seed` and `build` print a warning). Publish again after
   every seed or build.
@@ -566,7 +582,37 @@ What a published attempt does:
 - An `encoding` unit is not changed: its encode started. Two encodes of one
   unit are then possible; the export below lets machine 1 avoid the unit
   before it starts.
-- A unit that leaves the attempt list is claimable again.
+- `contributor publish` does not publish a candidate when machine 1 has a
+  `candidate` attempt on the same unit or on a unit above or below it
+  (`not published, a candidate on machine 1`): that would be a second
+  candidate pull request for the same text.
+
+### Free a unit
+
+No person override frees a unit that machine 1 attempted. To free it:
+
+1. Leave its attempt out of the next `attempts publish` (edit or leave out
+   the result file, or `--drop-source` its source). The publish needs
+   `--allow-shrink`, because it loses a published attempt of a unit that is
+   still in the queue.
+2. If the unit also has a central ledger entry (a refusal or a block of the
+   queue), requeue it: `queue report CITATION --state ready --reason TEXT
+   --person P` (with `--override-one-attempt` when the package needs it).
+
+The same steps remove an `unknown` attempt from `infra_error` or
+`rate_limited` that never reached the model.
+
+### Known limits
+
+- **The export uses the exporting machine's clock.** The state branch has no
+  clock, so a `reserved` or `encoding` lease is judged live or expired with
+  the clock of the machine that exports. A wrong clock can show a live lease
+  as expired (an expired `reserved` lease is not a row) or the reverse.
+- **An encode that started is not stopped.** When machine 1 publishes an
+  attempt of a unit that is already `encoding` in the queue, the queue lets
+  that encode finish (the publish lists it under `encoding_attempted`). Two
+  encodes of the unit are then possible. Only the export, read by machine 1
+  before it starts, prevents this from machine 1's side.
 
 ### The export for machine 1
 
@@ -617,8 +663,10 @@ Nothing in machine 1's chain reads the export yet. To wire it:
 2. Add a rule to machine 1's worklist filter that reads the export like its
    list of machine-2 claims: read the `unit` column by name, skip `#` lines,
    check that the number of rows is `# rows: N`, and leave out each unit that
-   the file names (exact match). Record each skip with the class as its rule
-   (for example `central:central-refused`).
+   the file names. Apply the tree rule here too (also leave out the units
+   above and below a named unit), as the queue does for machine 1's
+   attempts. Record each skip with the class as its rule (for example
+   `central:central-refused`).
 3. Fail closed: when the file is missing, older than the chain allows, has a
    bad header or a wrong row count, select no unit and write the reason to
    the selection error log.

@@ -304,8 +304,9 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         metavar="[LABEL=]FILE",
         help="A results.jsonl of a local runner run. LABEL defaults to the name "
-        "of the run folder (the folder of results.jsonl). Files with the same "
-        "label are one source.",
+        "of the run folder (the folder of results.jsonl); a default label that "
+        "comes from two folders is refused. Files given the same LABEL= are "
+        "one source.",
     )
     publish.add_argument(
         "--clear",
@@ -675,13 +676,29 @@ def _result_files(args: argparse.Namespace) -> tuple[dict, list[dict[str, str]],
     sources: dict[str, dict[str, str]] = {}
     rows: list[dict[str, str]] = []
     read: dict[str, dict[str, int]] = {}
+    # Where each label came from: the folder (or file) of a default label,
+    # or None for a label given with LABEL=. Two folders with one default
+    # label (run-r2409 of two trials) are two runs, never one source.
+    origins: dict[str, Path | None] = {}
     for value in args.results:
         label, separator, name = value.partition("=")
+        origin: Path | None = None
         if not separator:
             name = value
             file = Path(value)
-            label = file.parent.name if file.name == "results.jsonl" else file.stem
+            if file.name == "results.jsonl":
+                label, origin = file.parent.name, file.parent.resolve()
+            else:
+                label, origin = file.stem, file.resolve()
         label = model.check_hold_source(label)
+        if label in origins and (origin is not None or origins[label] is not None):
+            if origin is None or origins[label] is None or origin != origins[label]:
+                raise QueueError(
+                    f"the label {label} comes from more than one folder; give "
+                    "each file its own label (LABEL=FILE), or the same label "
+                    "on purpose to merge them"
+                )
+        origins[label] = origin
         file_rows, counts = read_results_file(Path(name), label)
         sources[label] = {"kind": model.ATTEMPT_KIND_LOCAL}
         rows += file_rows

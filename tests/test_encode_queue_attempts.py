@@ -746,3 +746,76 @@ def test_the_export_over_a_local_store_writes_nothing(tmp_path, capsys, clock):
     assert code == 0 and result["rows"] == 4
     assert out.read_text().count("\n") == 7 + 4
     assert (store_dir / ".revision").read_text() == revision
+
+
+# ------------------------------------------------------------- the tree rule
+
+
+def test_an_attempt_blocks_the_units_above_and_below_it(store):
+    queue = make_queue(store)
+    p, q, r = base.cite("p"), base.cite("q"), base.cite("r")
+    q1 = f"{q}/1"
+    seed(queue, {"snap-us-az": [p, q, q1, r]})
+    queue.set_package_policy("snap-us-az", person="alice", one_attempt=True)
+    result = publish(
+        queue,
+        [
+            entry(f"{p}/7", "refused"),  # below p, not a member: kept for p
+            entry(q1, "blocked"),  # q1 itself, and q above it
+            entry(base.cite("z", "us-ga"), "candidate"),  # outside the queue
+        ],
+    )
+    assert result["attempts"] == 2 and result["outside_queue"] == {"run-1": 1}
+    assert result["held_by_tree"] == 2
+    assert result["held_by_tree_units"] == [p, q]
+    assert [x["citation"] for x in claim(queue, count=4)] == [r]
+    status = queue.status()
+    [package] = status["packages"]
+    assert package["held_by_tree"] == 2
+    assert status["attempts"]["held_by_tree"] == 2
+    rows = {row["citation"]: row for row in package["units"]}
+    assert "on the overlapping unit" in rows[p]["unblock"]
+    assert rows[p]["machine_attempts"][0]["match"] == "tree"
+    assert rows[q1]["machine_attempts"][0]["match"] == "unit"
+    assert "overlapping" not in rows[q1]["unblock"]
+    # The attempt of a unit below the queue is guarded like the unit's own.
+    with pytest.raises(QueueError, match="loses the published attempts"):
+        publish(queue, [entry(q1, "blocked")])
+
+
+def test_the_tree_rule_follows_the_version_rule_without_one_attempt(store):
+    queue = make_queue(store)
+    p, q = base.cite("p"), base.cite("q")
+    seed(queue, {"snap-us-az": [p, q]})
+    publish(queue, [entry(f"{p}/1", "refused", V1), entry(f"{q}/1", "unknown", V1)])
+    assert claim(queue, count=2, encoder_version=V1) == []
+    assert [x["citation"] for x in claim(queue, count=2, encoder_version=V2)] == [p]
+
+
+def test_a_default_label_from_two_folders_is_refused(tmp_path, capsys):
+    store_dir = tmp_path / "q"
+    seed(make_queue(base.LocalFileStore(store_dir)), {"snap-us-az": [A, B]})
+    one = write_results(tmp_path / "trial-a" / "run-r1", [runner_row(A, "refused")])
+    two = write_results(tmp_path / "trial-b" / "run-r1", [runner_row(B, "refused")])
+    who = ("--person", "alice")
+    code, err = run_err(
+        capsys, store_dir, "attempts", "publish", "--results", str(one), str(two), *who
+    )
+    assert code == 1 and "LABEL=FILE" in err and "run-r1" in err
+    # A default label and the same label given by hand are refused too.
+    code, err = run_err(
+        capsys, store_dir, "attempts", "publish",
+        "--results", str(one), f"run-r1={two}", *who,
+    )  # fmt: skip
+    assert code == 1 and "LABEL=FILE" in err
+    assert make_queue(base.LocalFileStore(store_dir)).attempt_list() is None
+    # The same file twice is one folder; labels by hand may repeat on purpose.
+    code, result = base.run(
+        capsys, store_dir, "attempts", "publish", "--results", str(one), str(one), *who
+    )
+    assert code == 0 and result["read"]["run-r1"]["files"] == 2
+    code, result = base.run(
+        capsys, store_dir, "attempts", "publish",
+        "--results", f"run-r1={one}", f"run-r1={two}", *who,
+    )  # fmt: skip
+    assert code == 0 and result["attempts"] == 2

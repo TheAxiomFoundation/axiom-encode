@@ -24,8 +24,9 @@ merge trains stay with the queue owner.
   list then refuses the whole queue.
 - The queue owner also publishes the attempt list of machine 1, the owner's
   local chain (`queue attempts publish`, `docs/central-encode-queue.md`,
-  "Attempts of machine 1"). A unit that machine 1 attempted is never handed
-  out. The same update rule applies: a kit older than the attempt list
+  "Attempts of machine 1"). A unit that machine 1 attempted, or a unit above
+  or below it, is never handed out, and `publish` skips a candidate that
+  machine 1 also has as a candidate. The same update rule applies: a kit older than the attempt list
   refuses the whole queue after the owner's first publish.
 
 ## Install (once)
