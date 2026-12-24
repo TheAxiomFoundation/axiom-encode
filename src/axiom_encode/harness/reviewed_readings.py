@@ -63,7 +63,8 @@ _WORD = (
     rf"(?!{_ARTICLE}|(?:are|were|be|been|have|had|do|did|shall|must|may|"
     r"might|can|could|will|would|should|and|or|but|nor|not|no|only|if|when|where|"
     r"unless|until|except|which|who|whom|whose|than|of|for|in|under|to|by|from|with|"
-    r"without|on|at|never|rarely|seldom|hardly) )[a-z-]+"
+    r"without|on|at|never|rarely|seldom|hardly|"
+    r"paid|left|made|held|got|gets|took|gave|kept|lost|sold|spent) )[a-z-]+"
 )
 # A word before the last can be a verb if it ends in "-s" ("is", "files"), and a word
 # after the first if it ends in "-ed" ("filed").
@@ -87,11 +88,11 @@ _ZERO_ONLY_IN_CONDITION = re.compile(
     r"(?:In the case of any (?:(?:taxable|calendar|fiscal) )?(?:year|month) in which|If) "
     rf"(?(same)(?={_ARTICLE}(?P=same)(?:under|is) ))"
     rf"{_ARTICLE}(?P<fact>{_NAME}) "
-    rf"(?:{_SECTION} )?is zero,(?: then)? "
+    rf"(?:(?P<cited>{_SECTION}) )?is zero,(?: then)? "
     rf"(?:{_ARTICLE}{_RESULT} (?:is|shall be) (?P<given>{_ABOVE_ZERO})|"
     r"(?:section|subsection|paragraph|subparagraph|clause|subclause)"
     rf" (?:\d+[A-Za-z]*)?{_LABELS}* shall be "
-    rf"applied by substituting “(?P<put>{_ABOVE_ZERO})” for “{_ARTICLE}(?P=fact)(?: {_SECTION})?”)\."
+    rf"applied by substituting “(?P<put>{_ABOVE_ZERO})” for “{_ARTICLE}(?P=fact)(?: (?P=cited))?”)\."
 )
 # A colon or a dash can open a list for one case alone: "In the case of a foreign trust:
 # (1) …. (2) If the base amount is zero, …".
@@ -347,13 +348,11 @@ def moves(before, after):
 
 
 def quotes(rule, version):
-    """The sources that the formula proof of one version quotes."""
+    """The sources that the formula proof of one version quotes, one by one."""
     proof = rule.get("metadata", {}).get("proof", rule.get("proof", {}))
-    return [
-        a.get("source", {})
-        for a in proof.get("atoms", [])
-        if a.get("path") == f"versions[{version}].formula"
-    ]
+    for a in proof.get("atoms", []):
+        if a.get("path") == f"versions[{version}].formula":
+            yield a.get("source", {})
 
 
 def replacement(law, rules, cases):
@@ -759,7 +758,12 @@ def evaluate(
                 }
                 bound = {n: named[n] for n in quoting(row, text, parameters)}
                 require(
-                    any(rules[n].get("dtype") == "Money" for n in quoted)
+                    len(named) == len(payload["rules"])
+                    and any(
+                        rules[n].get("dtype") == "Money"
+                        and rules[n].get("kind") != "derived_relation"
+                        for n in quoted
+                    )
                     and replacement(row["fixed_by"], bound | covering, listed)
                     and not reads_the_fact(row, covering, amounts, named | read)
                     and gives(amounts, covering, listed)

@@ -1025,6 +1025,28 @@ def another_amount(payload, cases):
         case["output"] = dict(award=4200)
 
 
+def only_a_relation(*parameters):
+    """A relation quotes the clause. No rule gives the amount."""
+
+    def edit(payload, cases):
+        payload["rules"][AWARD].update(kind="derived_relation")
+        first_version(AWARD, formula="other > 0")(payload, cases)
+        payload["rules"][STATED:] = payload["rules"][STATED:] if parameters else []
+
+    return edit
+
+
+def two_rules_of_one_name(formula):
+    """Only the last rule of a name would be looked at."""
+
+    def edit(payload, cases):
+        first = json.loads(json.dumps(payload["rules"][AWARD]))
+        first["versions"][0]["formula"] = formula
+        payload["rules"].insert(0, first)
+
+    return edit
+
+
 def reads_in_a_test(formula, *helpers):
     """A yes-or-no rule of the clause reads this. It gives no amount itself."""
 
@@ -1099,6 +1121,9 @@ def later_amount(payload, cases):
         (second_rule("stated_award", (4150, 4150)), True),
         (add_rule("net_cost > 5", name="is_costly", dtype="Judgment"), True),
         (relation_of_the_clause, True),
+        (only_a_relation(), False),
+        (only_a_relation(STATED), False),
+        (two_rules_of_one_name("net_cost"), False),
         # A yes-or-no rule can't read the fact, also not through another rule.
         (reads_in_a_test("base_amount > 0"), False),
         (reads_in_a_test("# base_amount\nnet_cost > 0"), True),
@@ -1379,8 +1404,13 @@ def fixed_row(text, **change):
     return json.dumps(row | change | dict(fixed_by=FIX | law))
 
 
+SAME_SECTION = SUBSTITUTED.replace("amount is", "amount under section 5(a) is")
+
+
 @pytest.mark.parametrize(
-    "text", [FIXED, "(b) " + FIXED, "(2A) " + FIXED, HEADED, SUBSTITUTED]
+    "text",
+    [FIXED, "(b) " + FIXED, "(2A) " + FIXED, HEADED, SUBSTITUTED, SAME_SECTION]
+    + [SAME_SECTION.replace("amount”", "amount under section 5(a)”")],
 )
 def test_a_fixed_phrase_has_the_one_form(text):
     assert rr.parse(fixed_row(text))
@@ -1404,6 +1434,10 @@ def test_a_fixed_phrase_has_the_one_form(text):
         SUBSTITUTED.replace("the base amount”", "the award for a foreign trust only”"),
         SUBSTITUTED.replace("the base amount”", "$5 only if it is foreign. No fee”"),
         SUBSTITUTED.replace("the base amount”", "the net income”"),
+        SUBSTITUTED.replace("amount is", "amount under section 5(a) is").replace(
+            "amount”", "amount under section 6(b)”"
+        ),
+        "If the trust paid base amount is zero, the award is $4,150.",
         # A second condition that no word like "if" or "and" shows.
         "If a nonresident’s base amount is zero, the award is $4,150.",
         "In the case of any foreign trust in which the base amount is zero, the award is"
@@ -1537,6 +1571,16 @@ def test_a_long_text_is_read_in_a_short_time():
         )
     assert not rr.places("a " * 50_000, "a " * 2_000 + "b")
     assert time.perf_counter() - start < 5
+
+
+def test_a_stray_atom_after_the_quote_changes_nothing(monkeypatch):
+    """As before, the search for a quote ends with the first that fits."""
+    text, payload, cases = candidate(REPLACE)
+    row = entry(text, REPLACE)
+    before = str(findings(monkeypatch, text, payload, cases, row))
+    for rule in payload["rules"]:
+        rule["metadata"]["proof"]["atoms"].append("stray")
+    assert str(findings(monkeypatch, text, payload, cases, row)) == before
 
 
 @pytest.mark.parametrize(

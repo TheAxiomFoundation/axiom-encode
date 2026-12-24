@@ -68,8 +68,9 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   Code. The check can't see a limit in another sentence, a heading, a lead-in without
   such a mark or one above "(I)", such as "This subsection applies only to a foreign
   trust." or "The preceding sentence applies only to a trust." The reviewer must read
-  the whole source for one. Without an entry such a clause keeps the pair and its demand
-  for a result of zero, which the words "is zero" ask for. Add `fixed_by` with
+  the whole source for one, and see that the words for the amount hide no condition, as
+  "income during marriage" does. Without an entry such a clause keeps the pair and its
+  demand for a result of zero, which the words "is zero" ask for. Add `fixed_by` with
   `citation_path`, `excerpt`, `from` and `to` as above, and `result`: the amount as the
   phrase prints it, such as `$4,150`. The fixing law can't have the path of the source,
   or one above or below it. One group of `operand_words` holds every word for the amount
@@ -100,7 +101,8 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   check doesn't examine those other rules: whether the rule that pays reads the rule of
   the clause, under which condition, or what it adds. Nor does it examine whether the
   law fixes the fact for everyone and every year between the dates, whether the printed
-  amount is still the law, or whom and in which years a rule gives it to. Other rules of
+  amount is still the law, or whom, for which period, in which unit and in which years a
+  rule gives it. Other rules of
   the module may cover years outside the dates, and may leave the clause out there. A
   rule that quotes no words of the phrase and cites the clause in a way that the check
   can't read, such as with a section sign, isn't bound.
@@ -108,6 +110,9 @@ rules that cite the unit. One covering rule is enough, except for `fixed_by_law`
   Some right modules keep the demand for a pair. They have one of these:
   * a rule of the clause for another amount, such as the amount of one of its items or
     of another sentence of a unit without numbered clauses;
+  * a rule for an item after the phrase that the check reads as part of the same clause,
+    such as the inflation rule of 26 USC 642(b)(2)(C)(iii)(II) for (iii)(I): it can be a
+    deferred output;
   * a version of a rule of the clause from before the dates;
   * a rule of the clause that does more than give the amount: it adds, takes a limit or a
     share, or tests a condition;
