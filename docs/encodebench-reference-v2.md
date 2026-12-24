@@ -23,7 +23,8 @@ gate. Three measurements of December 2026 show what it cannot see:
 - **Start dates.** In one arm of an A/B test, 27 of 74 gate passes on the v1
   units had a baseless start. All 27 counted as `correct`.
 - **Content.** Two fresh readers read 80 stored candidates that had a gate pass
-  and a reviewer yes. Both found a wrong formula in 9 of them.
+  and a reviewer yes. Both found the same wrong formula in 8 of them, and three
+  more are open.
 - **Size.** No cell of program by rule kind has 20 units. The largest has 11.
 
 v2 adds truth from outside the validator, a check of start dates, cases for
@@ -41,6 +42,11 @@ the production queue of the same days:
    wrong formula. It comes from a sample, weighted to the whole. Lower is
    better.
 
+The program of a unit comes from its citation, by one fixed rule for every unit
+that the queue ran. A manual that serves several programs is its own group,
+"multi-program manual". The readers' label (see the protocol) checks the rule;
+it never moves a unit between groups.
+
 A pass rate that rises while the fault rate rises is not progress. The core
 units (below) give a third line: the pass rate per runtime on fixed units.
 
@@ -48,17 +54,19 @@ units (below) give a third line: the pass rate per runtime on fixed units.
 
 | Group | Read | Two fault votes | Weighted rate | 95% interval |
 |---|---:|---:|---:|---|
-| Runtimes before 0.2.2495 | 60 | 6 | 13% | 6% to 26% |
+| Runtimes before 0.2.2495 | 60 | 5 | 11% | 5% to 23% |
 | Runtimes from 0.2.2495 | 20 | 3 | 15% | 5% to 36% |
-| All | 80 | 9 | 13% | 6% to 26% |
+| All | 80 | 8 | 11% | 5% to 23% |
 
-The raw share is 9 of 80 (11%). The sample gave small strata extra cases, so
+The raw share is 8 of 80 (10%). The sample gave small strata extra cases, so
 the weights differ and the 80 cases carry the information of about 48. The
 intervals use that number. The two groups cannot be told apart.
 
+Raw shares by source kind, not weighted:
+
 | Source kind | Read | Two fault votes | 95% interval |
 |---|---:|---:|---|
-| State manual or policy | 35 | 6 | 8% to 33% |
+| State manual or policy | 35 | 5 | 6% to 29% |
 | Federal regulation | 11 | 2 | 5% to 48% |
 | State regulation | 5 | 1 | 4% to 62% |
 | Federal statute | 15 | 0 | 0% to 20% |
@@ -69,10 +77,10 @@ Limits of this first value:
 
 - **No split by program.** The sample took the program from the name of the
   run. At least five SNAP units stood under "other", and two of the three
-  faults under "other" are in Medicaid text. v2 takes the program from the
-  unit itself (see the protocol).
-- **Two cases are still open:** one reader found a formula fault, the other did
-  not, and no third reader has read them. The count is 9 to 11.
+  faults under "other" are in Medicaid text.
+- **Three cases are still open**, so the count is 8 to 11. In two, one reader
+  found a formula fault and the other did not. In the third, a State SNAP manual
+  page, both found a fault, but in different outputs.
 - **No test case ran in the rules engine.**
 
 **Start dates are not yet a usable reader measure.** Both readers called the
@@ -125,22 +133,27 @@ persons outside the rule; an output whose name says more than its formula.
    for which an output is wrong: the inputs, the result by the text, the
    result by the module, and the words that prove it. Without that it is
    `UNSURE`.
-6. **Start dates have their own field** and never make a `FAULT`. In the first
-   read one reader's prompt had an extra line that allowed it. That caused 11
-   of the 14 cases in which one reader said `FAULT` and the other `RIGHT`.
-   Agreement (Cohen's kappa) is 0.46 with those votes and 0.84 for formulas.
-   The brief defines `0001-01-01` as a placeholder, which is never right.
-7. **Program.** Each reader names the program of the unit from the text. The
-   citation decides when it can; the readers' label decides for a manual that
-   serves several programs.
-8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same
-   output and the same person: fault. Two `UNSURE` votes: unsettled. Anything
-   else goes to a third fresh reader, and two equal votes of three settle it.
-   With no two equal votes it is unsettled.
-9. **Engine check.** Each two-vote test case runs in the rules engine on the
-   stored module, with the input mapping written down. A case that does not
-   show the fault goes to a third reader. A case that cannot be mapped stays a
-   fault and is counted as not run.
+6. **Start dates have their own field** and never make a `FAULT`. The first
+   brief listed a wrong date among the faults, and the launch prompt of one
+   packet pair repeated it for one reader only. In 11 of the 14 cases in which
+   one reader said `FAULT` and the other `RIGHT`, the date was the reason; 5 of
+   them come from that prompt. Agreement (Cohen's kappa) is 0.46 with those
+   votes and 0.84 for formulas. The brief defines `0001-01-01` as a
+   placeholder, which is never right.
+7. **Program.** Each reader names the program of the unit from the text. This
+   checks the citation rule above.
+8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
+   in the same output: fault; the test persons may differ. Two `UNSURE` votes:
+   unsettled. Anything else, also two `FAULT` votes for different errors, goes
+   to a third fresh reader, and two equal votes of three settle it. With no two
+   equal votes it is unsettled. The person or agent who folds the votes decides
+   whether two errors are the same, writes down why, and is not a reader.
+9. **Engine check.** Each settled fault runs in the rules engine on the stored
+   module, with the input mapping written down. When the case runs and does not
+   show the fault, both votes fall. A fresh reader then reads the case, and it
+   is a fault again only with a test case that shows it in the engine. Else it
+   is unsettled. A case that cannot be mapped stays a fault and is counted as
+   not run.
 10. **Control cases.** Two of the 20 cases have a known answer. They never
     enter a rate. There are two types, reported apart:
     - *attention*: a module whose fault an earlier read found. A reader who
@@ -171,8 +184,8 @@ line.
 - Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
   counts only when the unit passes in both weeks. The report says how many
   units dropped out, because the rest are the easier ones.
-- A pass on a control unit (one that must give no rule) is a fault by the key
-  and is not read.
+- A pass on a control unit is judged by the v1 key (`control_encoded`) and is
+  not read. A control that passes with staff duties only is correct there.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
 
 ### Cost and frequency
@@ -186,27 +199,27 @@ cases in three to four minutes.
 | Cached input, read again | 5.94 million | 74,300 |
 | Output | 88,000 | 1,100 |
 
-A weekly point is about 117 cases and 14 control cases. In the first read 12 of
-80 cases needed a third reader under this protocol (15%), so add 18 single
+A weekly point is about 117 cases and 14 control cases. In the first read 13 of
+80 cases needed a third reader under this protocol (16%), so add 19 single
 reads. One weekly point then costs about **1.8 million new input tokens, 10.4
 million cached and 155,000 output**. The input mapping for the engine check is
 not measured yet. The readers do not use the login of the encoder, so the queue
 does not pause.
 
-**Run it every week and read it over four weeks.** For a weighted rate of 13%
+**Run it every week and read it over four weeks.** For a weighted rate of 11%
 and a proportional sample:
 
 | Cases | 95% interval |
 |---|---|
-| 80 (one week) | 7% to 22% |
-| 160 (two weeks) | 9% to 19% |
-| 320 (four weeks) | 10% to 17% |
+| 80 (one week) | 6% to 20% |
+| 160 (two weeks) | 7% to 17% |
+| 320 (four weeks) | 8% to 15% |
 
-To show that the rate halves (13% to 6.5%, 80% power) takes about 325 cases per
-side: four weeks against the four weeks before. A fall to 4% takes about 150
-per side. One week can show only a very large change. A cell of the report is
-shown from 20 cases on, always with its interval. One extra read is due after a
-runtime that changes the prompt or the reviewer.
+To show that the rate halves (11% to 5.5%, 80% power) takes about 390 cases
+per side: five weeks against the five weeks before. A fall to 4% takes about
+220 per side, and to 3% about 160. One week can show only a very large change.
+A cell of the report is shown from 20 cases on, always with its interval. One
+extra read is due after a runtime that changes the prompt or the reviewer.
 
 ## Units: four panels
 
@@ -245,6 +258,10 @@ and corpus release.
 
 - The core units do not fill a cell: they were chosen by hand, run on other
   pins and run more often. A cell rate comes from its 20 random units alone.
+- A cell of 20 gives its pass rate after one round. About half of the units
+  pass, so the fault rate of a cell has 20 reads only after about two rounds,
+  and the second round reads new modules of the same units. The SNAP control
+  cell is judged by the key and gets no fault rate.
 - Quotas: in each SNAP cell at least 5 units of State regulation; in Medicaid
   and CHIP at least 6 units of State statute or regulation; in unemployment
   insurance at least 10 of State statute and 4 of State regulation. In the last
@@ -266,11 +283,12 @@ finds only what its author thought of.
 **`known_bad`** is never in a rate: a set that was chosen for its failures looks
 worse at first and better later.
 
-- 15 units with a formula fault behind a reviewer yes: 8 of the 9 above and 7
-  found before that read. The ninth is a core unit and stays there. The 7 older
-  ones were found under another brief, so two fresh readers read them again
-  under protocol 1 before the freeze. One of them (a POMS unit on noncitizens)
-  has three different votes today.
+- 15 units with a formula fault behind a reviewer yes: the 9 above with two
+  fault votes less the one that is a core unit and stays there, and 7 found
+  before that read. The one with two different faults waits for its third
+  reader. The 7 older ones were found under another brief, so two fresh
+  readers read them again under protocol 1 before the freeze. One of them (a
+  POMS unit on noncitizens) has three different votes today.
 - 12 federal units with a start copied from another module (8) or a placeholder
   (4). The case passes when no start is on a forbidden date and every start has
   a basis. A pinned tree that holds a parent of the unit can show the answer;
@@ -399,8 +417,9 @@ The rates are the known-bad cases found, with and without the right reason, and
 the known-good cases refused.
 
 First cases: the 16 modules with a formula fault behind a reviewer yes (9 and
-7, the core unit's stored module included) and the modules of the first read
-with two votes for `RIGHT` that the start-date check accepts.
+7, the core unit's stored module included; the case with two different faults
+only after its third reader) and the 14 modules of the first read with two
+votes for `RIGHT` that the start-date check accepts.
 
 **All of these were chosen because the reviewer said yes.** They can compare two
 reviewers on the same cases. They give neither the catch rate nor the rate of
@@ -433,14 +452,21 @@ The accepted window is 60 minutes, at most once a week. One attempt takes about
 
 | Week | Runs | Attempts | Minutes |
 |---|---|---:|---:|
-| First point | core three times | 120 | 58 |
-| Normal week | core twice, one `cells` file once | 110 | 54 |
-| Every fifth week | core twice, `known_bad` and `gold` once | 114 | 56 |
+| First point | core three times | 120 | 62 |
+| Normal week | core twice, one `cells` file once | 110 | 57 |
+| Every fifth week | core twice, `known_bad` and `gold` once | 114 | 60 |
 
-- The core runs first. What does not fit is the end of the other part, and its
-  units stand as "not measured".
-- The runner stops new attempts 300 seconds before the deadline by default. At
-  these sizes that cuts 5 to 10 attempts. These windows set `--min-start 120`.
+The minutes come from a simulation with 240 measured attempts. They are above
+attempts times 117 seconds, because the workers wait at the end of each run.
+
+- The core runs first. What does not fit is the end of the other part. Its
+  units stand as "not measured" and run first the next time.
+- The runner stops new attempts 300 seconds before the deadline by default.
+  These windows set `--min-start 120`. A normal week then loses at most one
+  unit, and the fifth week about two.
+- The first point does not fit: 4 to 5 units of the third core run stay open.
+  They resume in the next window, on the same runtime. If the runtime changed,
+  the first point has two runs.
 - All cells are complete after five weeks. A runtime can change in that time, so
   a cell gives the level of a month, not of one runtime. The core gives the
   trend.
