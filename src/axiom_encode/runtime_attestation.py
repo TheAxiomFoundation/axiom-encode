@@ -181,6 +181,15 @@ REVIEWED_REPLACEMENT_ADMISSION_MEMBERS = frozenset(
         "replacement_review_binding",
     }
 )
+# Generator evidence digests that stand for no evidence. Equal to
+# ``reviewed_replacement_run.PLACEHOLDER_EVIDENCE_SHA256`` (a test keeps them
+# equal); repeated so that this protected reader imports no lane module.
+_PLACEHOLDER_EVIDENCE_SHA256 = frozenset(
+    {
+        "0" * 64,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    }
+)
 _REPLACEMENT_SELECTOR_FIELDS = frozenset(
     {"country", "pr", "head", "citation", "rulespec_path", "branch", "actor", "run_id"}
 )
@@ -230,11 +239,17 @@ def reviewed_replacement_admission_problems(payload: dict[str, Any]) -> list[str
     if not isinstance(record, dict) or record.get("authorizes_signing") is not False:
         problems.append("the reviewed replacement record is not an admission record")
     generator = member["generator"]
-    if not isinstance(generator, dict) or set(generator) != {
-        "identity",
-        "evidence_sha256",
-    }:
+    if (
+        not isinstance(generator, dict)
+        or set(generator) != {"identity", "evidence_sha256"}
+        or not isinstance(generator["evidence_sha256"], str)
+        or re.fullmatch(r"[0-9a-f]{64}", generator["evidence_sha256"]) is None
+    ):
         problems.append("the reviewed replacement generator is malformed")
+    elif generator["evidence_sha256"] in _PLACEHOLDER_EVIDENCE_SHA256:
+        problems.append(
+            "the reviewed replacement generator evidence is a placeholder digest"
+        )
     behavior = member["behavior_change_record"]
     if behavior is not None and not isinstance(behavior, dict):
         problems.append("the reviewed replacement behaviour-change record is malformed")

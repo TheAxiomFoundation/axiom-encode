@@ -2037,6 +2037,28 @@ def test_the_local_step_refuses_an_admission_file_with_other_members(tmp_path):
         )
 
 
+def test_the_local_step_refuses_a_placeholder_generator_evidence(tmp_path):
+    run = Writer(tmp_path, "no-owner")
+    admission_file = tmp_path / "replacement-admission.json"
+    admission_file.write_text(
+        json.dumps(
+            {
+                "generator": {"identity": "codex:gpt-5", "evidence_sha256": "0" * 64},
+                "behavior_change_record": run.behavior_change_record,
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="placeholder digest"):
+        cli._review_record_replacement_inputs(
+            run.repo,
+            run.base,
+            Path(PRIMARY),
+            run.blob(run.head, PRIMARY),
+            run.blob(run.head, COMPANION),
+            admission_file,
+        )
+
+
 def test_the_real_local_step_feeds_the_hosted_writer(tmp_path, monkeypatch, tools):
     # End to end: `review-record create --replacement-base` (reviewer scripted)
     # writes the record and the binding; the hosted writer admits exactly them.
