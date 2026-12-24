@@ -1,0 +1,69 @@
+"""Readings that the words of a law prove by themselves.
+
+A reviewed reading (`reviewed_readings`) needs an entry for one place in one
+text. The words here have one meaning wherever the named law uses them, so no
+entry is needed. The rest is the same: the demand of today is swapped for cases
+that show a rule for these words using the amount that they name. A module that
+doesn't show it keeps today's demand.
+"""
+
+import re
+from itertools import islice
+
+# 26 U.S.C. 1(h)(4) defines the "28-percent rate gain", a class of gain. Its rate
+# is charged elsewhere, by "28 percent of the amount of taxable income" in
+# 1(h)(1)(F), and that number stays demanded.
+_RATE_GAIN = re.compile(
+    r"(?<![\w.,$£€-])28[-\u2010\u2011]percent\s{1,8}rate\s{1,8}gain(?![\w-])", re.I
+)
+_RATE_GAIN_NAMES = [
+    [*number, "percent", gain]
+    for number in (["28"], ["twenty", "eight"])
+    for gain in ("gain", "gains")
+]
+# Each place is shown by its own cases. A longer list keeps the demand.
+_MOST_PLACES = 20
+_DEFINES = re.compile(r"[\"”’']{1,2}\s{1,8}means\b", re.I)
+
+
+def quoting(row, text, rules):
+    """The amounts whose formula proof quotes the row's words at their place."""
+    from . import source_completeness as sc
+
+    start = row["physical_start"]
+    end = start + len(row["text"])
+    return {
+        name
+        for name, rule in rules.items()
+        if str(rule.get("dtype")).lower() not in sc._BOOLEAN_INPUT_DTYPES
+        and any(
+            cited.strip("/").casefold() == row["citation_path"].strip("/").casefold()
+            and sc._formula_proof_version_index(path) is not None
+            and any(
+                quote.start() <= start and end <= quote.end()
+                for quote in re.finditer(
+                    r"\s+".join(map(re.escape, excerpt.split())), text
+                )
+            )
+            for path, cited, excerpt in sc._rule_source_excerpt_atoms(rule)
+        )
+    }
+
+
+def rows(cite, text):
+    """One row for each such place, in the form of a reviewed entry."""
+    if not (cite or "").startswith("us/statute/26/"):
+        return
+    places = [*islice(_RATE_GAIN.finditer(text), _MOST_PLACES + 1)]
+    if len(places) > _MOST_PLACES:
+        return
+    for match in places:
+        yield {
+            "citation_path": cite,
+            "physical_start": match.start(),
+            "text": match[0],
+            "reading": "names_a_class",
+            "operand_words": _RATE_GAIN_NAMES,
+            # In its definition the class is the result, not an operand.
+            "defines": bool(_DEFINES.match(text, match.end())),
+        }

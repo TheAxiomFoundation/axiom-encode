@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from . import proven_readings
 from . import reviewed_alternative_lists as registry
 from .reviewed_alternative_lists import text_sha256
 
@@ -137,8 +138,9 @@ def load():
 
 
 def lookup(cite, text):
+    """The reviewed entries for this text, then the readings its words prove."""
     try:
-        return tuple(
+        reviewed = tuple(
             r
             for r in load()
             if cite
@@ -147,7 +149,13 @@ def lookup(cite, text):
             and text.startswith(r["text"], r["physical_start"])
         )
     except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
-        return ()
+        reviewed = ()
+    taken = [span(r) for r in reviewed]
+    return reviewed + tuple(
+        r
+        for r in proven_readings.rows(cite, text)
+        if not any(a < span(r)[1] and span(r)[0] < b for a, b in taken)
+    )
 
 
 def span(row):
@@ -344,6 +352,8 @@ def witness(
             same = sc._formula_runtime_values_equal
             if a["period"] != b["period"] or same(x, y) or left.keys() != right.keys():
                 continue
+            if row.get("defines") and fits(name, row["operand_words"]):
+                return True
             changed = {n for n in left if not same(left[n], right[n])}
             sides = (a, va, vb), (b, vb, va)
             for n in ra & rb:
@@ -475,23 +485,31 @@ def evaluate(
             # Words before the first child belong to the unit itself, as the
             # pair check reads them. A deferred child still has no owner here.
             owners = {n for n in paths if () in paths[n]}
+        groups = [owners]
+        if "reviewer" not in row:
+            owners = proven_readings.quoting(row, text, rules)
+            # Each amount that quotes the words must move with the class.
+            groups = [owners] if row["defines"] else [{n} for n in owners]
         inputs = {
             i["name"]
             for i in payload.get("inputs", [])
             if isinstance(i, dict) and i.get("name")
         }
         try:
-            if witness(
-                row,
-                {n: rules[n] for n in owners},
-                with_exports(sc, rules, bindings, inputs),
-                [c for c in cases or [] if isinstance(c, dict)],
-                inputs,
-                env,
-                elsewhere.union(*(clauses.values() if numeric([row]) else ()))
-                - set(owners),
-                totals,
-                unplaced,
+            if groups and all(
+                witness(
+                    row,
+                    {n: rules[n] for n in group},
+                    with_exports(sc, rules, bindings, inputs),
+                    [c for c in cases or [] if isinstance(c, dict)],
+                    inputs,
+                    env,
+                    elsewhere.union(*(clauses.values() if numeric([row]) else ()))
+                    - set(owners),
+                    totals,
+                    unplaced,
+                )
+                for group in groups
             ):
                 accepted.append(row)
                 continue
@@ -548,7 +566,11 @@ def explain(issues, failures):
             for i, issue in enumerate(issues)
             if getattr(issue, "check", None) in checks
         ]
-        found = [i for i in found if row["text"] in issues[i]] or found
+        # Nobody chose the place of a proven reading, so it speaks only on a
+        # finding about its own words.
+        found = [i for i in found if row["text"] in issues[i]] or (
+            found if "reviewer" in row else []
+        )
         if found:
             issues[found[0]] = sc.retype(issues[found[0]], issues[found[0]] + hint)
 
