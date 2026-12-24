@@ -14208,6 +14208,32 @@ def _replaced_module_for_starts(primary: Path, raw: bytes) -> ReplacedModule | N
     return ReplacedModule(path=primary.as_posix(), content=raw.decode("utf-8"))
 
 
+def _trial_replaced_module(
+    args: argparse.Namespace, target: "_EncodeReplacementTarget | None"
+) -> ReplacedModule | None:
+    """The module that a local replacement trial replaces at the same path.
+
+    A trial signs nothing: the promotion of its candidate checks each carried
+    start again (:func:`_replaced_module_for_starts`). An ``--apply`` encode
+    signs without a start label, so it gets none and carries no start.
+    """
+
+    if (
+        not is_replacement_trial(args)
+        or target is None
+        or target.legacy_replacement is not None
+        or target.replaced_pair is None
+    ):
+        return None
+    try:
+        content = target.replaced_pair[0].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return ReplacedModule(
+        path=Path(args.replace_rulespec_path).as_posix(), content=content
+    )
+
+
 def _add_promotion_start_basis(
     payload: dict[str, object],
     *,
@@ -48624,6 +48650,7 @@ def _run_encode_attempt(
         # never activate the accept-valid-retry-candidate generation shortcut.
         validation_retry_candidate = getattr(replacement_target, "baseline", None)
     write_replacement_trial_marker(args)
+    replaced_module = _trial_replaced_module(args, replacement_target)
     results = run_model_eval(
         citations=[args.citation],
         runner_specs=[runner],
@@ -48692,6 +48719,7 @@ def _run_encode_attempt(
             else None
         ),
         replacement_overlay_scope=replacement_target is not None,
+        **({"replaced_module": replaced_module} if replaced_module is not None else {}),
         # A candidate that is not applied here is promoted later as it stands,
         # so it is bound before validation. --apply keeps its own stamp.
         bind_source_verification=getattr(args, "apply", False) is not True,

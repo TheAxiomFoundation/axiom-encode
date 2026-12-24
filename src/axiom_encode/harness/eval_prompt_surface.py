@@ -208,6 +208,7 @@ def render_start_basis_guidance(
     heading_start: date | None = None,
     snapshot_barriers: Sequence[str] = (),
     preferred_start: date | None = None,
+    carried_starts: Sequence[tuple[str, str, date]] = (),
 ) -> str:
     """Return the start-basis rule for every corpus unit of a new candidate (#2212).
 
@@ -219,7 +220,10 @@ def render_start_basis_guidance(
     ``metadata_dates`` are ``(date, field names)`` pairs. ``heading_start``
     is named only when the heading states it in the effective-label shape.
     ``preferred_start`` is the metadata date to prefer, or the floor when the
-    snapshot is a basis, or ``None``.
+    snapshot is a basis, or ``None``. ``carried_starts`` are the starts that a
+    replacement may keep, ``(rule name, field, start)``
+    (``start_date_evidence.offered_carried_starts``); without them the text is
+    that of every other encode.
     """
 
     bases = [
@@ -260,6 +264,16 @@ def render_start_basis_guidance(
             "`source_as_of` itself, only because the unit text, its heading and "
             "its metadata state no date"
         )
+    if carried_starts:
+        listed = ", ".join(
+            f"`{name}` at `{field}`: `{value.isoformat()}`"
+            for name, field, value in carried_starts
+        )
+        bases.append(
+            "`carried`: the start that the module this encode replaces already "
+            f"writes for a rule of the same name. Only these: {listed}. Keep the "
+            "exact rule name and write that date once, at that field"
+        )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)
     )
@@ -282,11 +296,21 @@ def render_start_basis_guidance(
             "with an explicit unresolved-context blocker that names the missing "
             "start-date evidence."
         )
+    copied_exception = carried_form = ""
+    if carried_starts:
+        preference = (
+            "For a rule listed under `carried`, write its carried start when no "
+            "printed or heading date states when it starts, and do not make it "
+            "depend on a rule of this module that starts later. For every other "
+            f"rule: {preference[0].lower()}{preference[1:]}"
+        )
+        carried_form = ", or a start listed under `carried`"
+        copied_exception = " The one exception is a start listed under `carried`."
     return f"""
-- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the snapshot floor when nothing else states a date. The bases for this unit are:
+- Start date (`effective_from`) of every rule: the validator computes a basis for each start you write from this source unit's own evidence, and refuses a start without one. A start must be printed, headed, metadata-stated, or the snapshot floor when nothing else states a date{carried_form}. The bases for this unit are:
 {numbered}{snapshot_note}
   {preference}
-- Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.
+- Never write the `0001-01-01` scaffold. A date copied from a precedent, sibling or imported module is not support, also when that module encodes the same document or program: a date that equals another module's start gets no basis from that match.{copied_exception}
 - The evidence floor is a calendar convention, not a claimed legal commencement date. Its calculation only rounds `source_as_of` to the start of a calendar month. Do not call it an effective date or a commencement date in names, summaries or tests.
 - Put every companion test period on or after the start date you choose.
 """

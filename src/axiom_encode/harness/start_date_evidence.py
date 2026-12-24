@@ -380,8 +380,9 @@ class StartDateEvidence:
     checked as a new candidate's.
 
     ``replaced_module`` is the module of main that a reviewed replacement
-    replaces (the replacement promotion only, and only while the signed
-    manifest can label the start; ``None`` everywhere else). A start with no
+    replaces (the replacement promotion, only while the signed manifest can
+    label the start, and a local replacement trial, which signs nothing;
+    ``None`` everywhere else). A start with no
     basis of its own may then have the basis ``carried``
     (:func:`replacement_carry_refusal`).
     """
@@ -2651,6 +2652,40 @@ def replacement_carry_refusal(
                     f"no start of `{rule_name}`, but the rule has the start `{stated}`"
                 )
     return None
+
+
+def offered_carried_starts(
+    evidence: StartDateEvidence, source_text: str
+) -> tuple[tuple[str, str, date], ...]:
+    """The starts of the replaced module that a replacement may write again.
+
+    ``(rule name, field, start)`` per start, in the module's order: each start
+    that :func:`replacement_carry_refusal` admits for a new module equal to
+    the replaced one. The new module is checked again with its own bytes.
+    Empty without a replaced module, and for a module that cannot be read.
+    """
+
+    replaced = evidence.replaced_module
+    if replaced is None:
+        return ()
+    try:
+        stated = tuple(_stated_starts(_engine_start_payload(replaced.content)))
+    except (ValueError, yaml.YAMLError):
+        return ()
+    return tuple(
+        (item.rule_name, item.field, item.start)
+        for item in stated
+        if isinstance(item.start, date)
+        and replacement_carry_refusal(
+            evidence,
+            source_text=source_text,
+            raw_content=replaced.content,
+            rule_name=item.rule_name,
+            field=item.field,
+            start=item.start,
+        )
+        is None
+    )
 
 
 def unsupported_replacement_starts(

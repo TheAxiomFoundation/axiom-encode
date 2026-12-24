@@ -690,6 +690,14 @@ the lane gives validation no replaced module, so no start is carried.
 `carried` says where the date is from; it does not say that the source supports
 it.
 
+A local replacement trial (`encode --replace-rulespec-path --replacement-trial`)
+gives the module that it replaces to its own prompt and validation, with the
+writer on or off: it signs nothing, and the promotion checks each start again.
+The prompt then lists the starts that may be carried (`offered_carried_starts`:
+rule name, field and date), and asks for the carried start only where no printed
+or heading date states one. An `--apply` encode, a move to another path and
+every new module get neither the text nor the module.
+
 Known limits of the rule:
 
 - A date in the surrounding text (`surrounding-context.txt`: the parent's own
