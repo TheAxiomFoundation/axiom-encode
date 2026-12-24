@@ -949,10 +949,16 @@ def test_infra_issue_script_emits_the_envelope(tmp_path):
 #: refuse a run or only run after it failed. The encode step now has a registered
 #: producer-guidance routing check and is included in the coverage assertion.
 #: The retired apply step only writes fixed pins. Installation and verification
-#: can refuse the run in the checked provisioning step.
+#: can refuse the run in the checked provisioning step. The first two tries to
+#: install uv may fail and the waits only sleep: "Install uv", the third try,
+#: has the step check.
 STEP_CHECK_EXEMPT_STEPS = frozenset(
     {
         "Pin retired apply trust for the planned signing key change",
+        "Install uv, first try",
+        "Wait for the uv download host",
+        "Install uv, second try",
+        "Wait longer for the uv download host",
         "Complete signed encode checkpoints",
         "Record model-free signing transaction",
         "Record completed model-capable generation",

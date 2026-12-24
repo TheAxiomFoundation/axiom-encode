@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from axiom_encode import cli
+from axiom_encode import cli, repin_allowance
 from axiom_encode import corpus_attestation_carry as carry_module
 from axiom_encode.corpus_attestation_carry import (
     GUARD_SWITCH_ON,
@@ -38,6 +38,9 @@ from tests.release_object_fixtures import (
     TEST_RELEASE_PUBLIC_KEY,
     write_test_release_object,
 )
+from tests.test_repin_allowance import file as allowance_file
+from tests.test_repin_allowance import record as allowance_record
+from tests.test_repin_allowance import toolchain as allowance_toolchain
 
 UNIT = ("us", "statute", "2026-01-01-unit")
 SIBLING = ("us", "statute", "2026-01-02-sibling")
@@ -1431,6 +1434,12 @@ class TestGuardEndToEnd:
             if "corpus_release" in issue and "does not match" in issue
         ]
 
+    # What `--all` says about the file of a manifest that it refuses.
+    UNVERIFIED = (
+        ".axiom/encoding-manifests/us/statutes/26/1.json could not be verified, "
+        "so us/statutes/26/1.yaml has no verified manifest"
+    )
+
     def test_switch_off_keeps_the_five_identity_issues(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=False)
         report: dict = {}
@@ -1451,7 +1460,10 @@ class TestGuardEndToEnd:
         )
         assert len(self._identity(unwrapped)) == 5
         assert self._identity(issues) == []
-        assert [i for i in unwrapped if i not in issues] == self._identity(unwrapped)
+        assert [i for i in unwrapped if i not in issues] == [
+            *self._identity(unwrapped),
+            self.UNVERIFIED,
+        ]
         assert report["active"] is True
         assert report["carried"] == [".axiom/encoding-manifests/us/statutes/26/1.json"]
 
@@ -1464,6 +1476,92 @@ class TestGuardEndToEnd:
         assert issues == cli._guard_generated_change_issues(
             repo, corpus_path=corpus, base_ref=base, all_files=True
         )
+
+    @pytest.mark.parametrize(
+        "second",
+        [
+            None,
+            "{}",
+            '{"applied_files": [{"path": "us/statutes/26/2.yaml"}]}',
+            "signed-old-schema",
+        ],
+        ids=[
+            "one-file",
+            "empty-second-manifest",
+            "claiming-second-manifest",
+            "signed-old-schema-second-manifest",
+        ],
+    )
+    def test_a_staged_re_pin_allowance_can_name_every_issue(self, tmp_path, second):
+        """`--all` names the files of the stale manifest; a record can list them.
+
+        With ``second`` the manifest covers a second file, and a broken
+        manifest stands at the position of that file.
+        """
+
+        from tests.test_cli import (
+            TEST_APPLY_SIGNING_BROKER,
+            _signed_manifest_payload,
+        )
+
+        path = ".axiom/encoding-manifests/us/statutes/26/1.json"
+
+        def cover_second(repo):
+            if second is None:
+                return
+            rule = repo / "us/statutes/26/2.yaml"
+            rule.write_bytes((repo / "us/statutes/26/1.yaml").read_bytes())
+            payload = json.loads((repo / path).read_bytes())
+            del payload["signature"]
+            payload["applied_files"].append(
+                {
+                    "path": "us/statutes/26/2.yaml",
+                    "sha256": hashlib.sha256(rule.read_bytes()).hexdigest(),
+                }
+            )
+            (repo / path).write_text(json.dumps(_signed_manifest_payload(payload)))
+            broken = repo / path.replace("1.json", "2.json")
+            text = second
+            if second == "signed-old-schema":
+                old = {"schema_version": "axiom-encode/applied-rulespec/v1"}
+                old["applied_files"] = [
+                    {"path": "us/statutes/26/2.yaml", "sha256": "0" * 64}
+                ]
+                cli._sign_applied_encoding_manifest(old, TEST_APPLY_SIGNING_BROKER)
+                text = json.dumps(old)
+            broken.write_text(text)
+            broken.chmod(0o644)
+
+        repo, corpus, base = self._build(
+            tmp_path, switch=False, new_body="changed", before_base=cover_second
+        )
+        issues = [str(issue) for issue in self._guard(repo, corpus, base)]
+        # The broken manifest stands at the base too: its issue is not new.
+        issues = [i for i in issues if "2.json is not an encoder apply" not in i]
+        assert self.UNVERIFIED in issues
+        raw = (repo / path).read_bytes()
+        records = allowance_file(
+            allowance_record(
+                module="us/statutes/26/1.yaml",
+                manifest=path,
+                manifest_sha256=hashlib.sha256(raw).hexdigest(),
+                issue_fingerprints=[
+                    repin_allowance.guard_issue_fingerprint(i) for i in issues
+                ],
+            )
+        )
+        admission = repin_allowance.admit(
+            base_allowances=records,
+            head_allowances=records,
+            base_toolchain=allowance_toolchain(("release-a", "a" * 64)),
+            head_toolchain=allowance_toolchain(("release-b", "b" * 64)),
+            changed_files=sorted(repin_allowance.REPIN_PATHS),
+            added_issues=issues,
+            today=date(2026, 12, 11),
+            head_manifests={path: raw},
+            allowed_record_sha256s=[hashlib.sha256(records).hexdigest()],
+        )
+        assert admission.refused == () and set(admission.admitted) == set(issues)
 
     def test_change_beyond_the_pin_keeps_today_s_refusal(self, tmp_path):
         repo, corpus, base = self._build(tmp_path, switch=True)
@@ -1490,8 +1588,8 @@ class TestGuardEndToEnd:
         # Without the carry only release identity refuses: the guard's re-pin
         # branch accepts the transition, and the manifest carries the
         # protected-base ledger digest it was signed under.
-        assert len(unwrapped) == 5
-        assert unwrapped == self._identity(unwrapped)
+        assert len(self._identity(unwrapped)) == 5
+        assert unwrapped == [*self._identity(unwrapped), self.UNVERIFIED]
         assert issues == []
         assert report["active"] is True and report["guard_passed"] is True
         assert report["ledger_transition"] == "admitted"

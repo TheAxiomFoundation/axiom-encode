@@ -1,0 +1,1 @@
+Show the generalist reviewer the whole candidate. A test case that is larger than one part is cut at its own entries, and a module that has no other split is shown whole. When the calls still cannot show everything, the review is now incomplete and makes no call. Before, the reviewer got the start of each file and could refuse a correct module as truncated.
