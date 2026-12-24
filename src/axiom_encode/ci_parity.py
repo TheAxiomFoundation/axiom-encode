@@ -1263,6 +1263,10 @@ def _git_environment() -> dict[str, str]:
 def _git(
     repo: Path, *arguments: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
+    # Always request literal, NUL-delimited names, including index flags
+    # and porcelain status. Git otherwise quotes paths with special characters.
+    if arguments[0] in {"ls-files", "status"} and "-z" not in arguments:
+        arguments = (arguments[0], "-z", *arguments[1:])
     return subprocess.run(
         ["git", "-C", str(repo), *arguments],
         check=check,
@@ -1311,7 +1315,7 @@ def verify_dependency_checkout(
         status.returncode != 0
         or any(
             line and not (line.startswith("?? ") and line[3:] in ignored_untracked)
-            for line in status.stdout.splitlines()
+            for line in status.stdout.split("\0")
         )
         or bool(_index_flags(path))
     )
@@ -1626,7 +1630,7 @@ def _index_flags(repo: Path, *pathspec: str) -> list[str]:
         return ["<git ls-files failed>"]
     return [
         line[2:]
-        for line in listing.stdout.splitlines()
+        for line in listing.stdout.split("\0")
         if len(line) > 2 and (line[0].islower() or line[0] == "S")
     ]
 
@@ -2026,16 +2030,7 @@ def resolve_roots(repo: Path, raw: str) -> tuple[str, ...]:
 
 
 def _changed_paths(repo: Path, base_ref: str) -> tuple[str, ...]:
-    result = _git(
-        repo,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--diff-filter=ACMRTD",
-        base_ref,
-        "HEAD",
-    )
-    return tuple(line for line in result.stdout.splitlines() if line)
+    return tuple(_changed_path_list(repo, base_ref, "HEAD", "ACMRTD"))
 
 
 def select_targets(repo: Path, base_ref: str, roots: Sequence[str]) -> Selection:
@@ -2066,7 +2061,7 @@ def select_targets(repo: Path, base_ref: str, roots: Sequence[str]) -> Selection
     tests: set[Path] = set()
 
     def add(path_text: str) -> None:
-        if "/programs/" in f"/{path_text}/":
+        if re.match(r"^([a-z]{2}(-[a-z0-9_]+)*/)?programs/", path_text):
             return
         path = repo / path_text
         if path_text.endswith(".test.yaml"):
