@@ -7,6 +7,9 @@ like-for-like trend line of the encoder. The encoder track
 arms of one change; the reference set answers a different question: is the
 installed encoder getting better from one runtime to the next?
 
+The next version is designed in
+[`encodebench-reference-v2.md`](encodebench-reference-v2.md).
+
 Files:
 
 | File | Content |
@@ -16,6 +19,7 @@ Files:
 | `scripts/encodebench_reference/run_reference.py` | the runner (one runtime, resumable) |
 | `scripts/encodebench_reference/wrapper.py` | verification-only encode, logged |
 | `src/axiom_encode/harness/encodebench_reference.py` | rule kind, audit, row, comparison, ledger |
+| `src/axiom_encode/harness/encodebench_kit.py` | records and rows from an A/B kit folder |
 
 ## Frozen inputs
 
@@ -98,7 +102,7 @@ the audit marks them `control_encoded`.
 
 ## Row
 
-One row per runtime version and origin (`run` or `stored`):
+One row per run of one encoder commit. The origin is `run`, `stored` or `kit`:
 
 | Field | Meaning |
 |---|---|
@@ -111,7 +115,9 @@ One row per runtime version and origin (`run` or `stored`):
 | `audit_unmeasured` | gate passes whose module could not be read back; their `correct` is unknown |
 | `controls.refused_correctly` | control units that were refused, classified (`non_computational`, `deferred_only`), or passed with no substantive rule and no finding; an error or a timeout is not a refusal |
 | `correct` | computed units: substantive pass and no finding; control units: as `controls.refused_correctly` |
-| `comparison` | paired with the previous row: per unit, exact McNemar on gate pass and on `correct`, over units measured in both; `cross_origin` marks a stored-against-run pair |
+| `comparison` | paired with the previous row, or with the row that `--compare-to` names: per unit, exact McNemar on gate pass and on `correct`, over units measured in both; `previous` names the version, commit, origin and run id; `cross_origin` marks a pair of two origins (two runners) |
+| `kit` | (kit rows) kit name, arm, run, the arm's encoder options, how they depart from the pins, freeze digest, and the encoder version that folded the row |
+| `backfill` | (rows added after the fact) date, source kit and caveats |
 
 A stored row reads queue attempts: the unit's earliest measured first
 attempt of a run on that encoder version (an infra attempt is skipped; the
@@ -126,13 +132,26 @@ and is never shown as a rerun. Its units without such an attempt are
 (signing supervisor, queue settings), a run attempt under the
 verification-only wrapper; the comparison says so (`cross_origin`).
 
-The rows go to a JSON-lines ledger outside Git (one row per version and
-origin; a duplicate refuses; a run row with unmeasured units refuses unless
-`--allow-partial`). A complete run row can also write an
+A kit row reads one run of one arm of a local A/B kit that ran the reference
+units. The corpus, policy tree, rules engine, model, Codex binary and mode
+must be the pinned ones, or the fold refuses. An encoder option or a time
+limit of the arm is stated in `kit.pin_deviations`. A kit arm can be a draft
+that never became a runtime, so a kit row is never the automatic previous row
+and has no site file. A kit has its own runner, so a pair of a kit row and a
+run row is `cross_origin`.
+
+The rows go to a JSON-lines ledger outside Git. The key is the encoder commit
+and the run id: three runs of one encoder are three rows, the same run twice
+refuses, and one run id with two commits refuses. Rows from before this key
+stay readable. The automatic previous row is the highest earlier version: a
+run row before a stored one, then the row with the most measured units, then
+the one added last. A row with unmeasured units refuses unless `--allow-partial`;
+to replace such a row later, retire its line first. A complete run row can also write an
 `encodebench.org/run/v1` suite-run file with a `reference` block, evidence
 `local-unsigned` and the label "local run"; as on the local A/B path, this
 needs `--publish-local-unsigned`. A row with unmeasured units (a stored
-seed, an interrupted run) has no site file.
+seed, an interrupted run) has no site file. The site file's id holds the
+suite and the version only, so publish one run per version.
 
 ## Running it
 
@@ -157,6 +176,10 @@ python -m axiom_encode.harness.encodebench_cli reference \
   --queue-results <runs>/*/results.jsonl --encoder-version <version> \
   --encoder-commit <commit> --policy-repo <policy clone> --corpus <corpus clone> \
   --ledger <dir>/ledger.jsonl
+# one run of one arm of an A/B kit
+python -m axiom_encode.harness.encodebench_cli reference \
+  --kit <kit folder> --arm A --run r1 --ledger <dir>/ledger.jsonl \
+  --compare-to <run id of the row to compare with>
 ```
 
 `run --deadline <epoch seconds>` bounds the run to a window: no attempt
@@ -219,6 +242,6 @@ about 1 hour at concurrency 2, and 30 to 45 minutes at concurrency 4.
   condition or date; it cannot prove a module right. Gold cases
   (`encodebench-gold/v1`, behavioural) need a person's mapping per unit and
   can be added as v2 expectations.
-- One rep per runtime. A single unit flip is noise; read the McNemar counts,
-  and rerun a version (a new run id in a new ledger) when a decision depends
-  on a small difference.
+- One rep per row. A single unit flip is noise; read the McNemar counts, and
+  rerun a version (a new run id, a new row) when a decision depends on a
+  small difference.
