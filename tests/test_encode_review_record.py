@@ -551,7 +551,8 @@ def _replay(encode: Encode, capsys, *, outcome=(), result=()) -> None:
     calls = []
     name = "axiom_encode.cli.write_encode_review_record"
     capture = patch(name, side_effect=lambda *a, **k: calls.append((a, k)))
-    assert encode.run(extra=[capture]) == 0
+    exit_status = encode.run(extra=[capture])
+    assert exit_status == 0
     ((args, target, final, final_outcome), kwargs) = calls[0]
     for field, value in dict(result).items():
         setattr(final, field, value)
