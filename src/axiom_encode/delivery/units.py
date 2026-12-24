@@ -9,7 +9,8 @@ same program. This module is the one definition.
 A unit is the largest corpus row inside the size limits. The rows in scope are
 the rows with text at or under the cited paths. Each row gets one state:
 
-``unit``          inside the limits, no ancestor row in scope inside the limits
+``unit``          inside the limits, and no unit above it in scope is shown to
+                  hold its text
 ``covered``       a unit above it in scope is shown to hold its text
 ``split_parent``  over the limit, and its text is shown to be in the rows under
                   it in scope: they are judged in its place
@@ -42,7 +43,7 @@ few words of a short row are taken out only at the paragraph mark of that
 row. Without ``text`` nothing can be shown: every long row is ``needs_split``.
 
 A short row never leaves the total without proof (decided 2026-12-22): it is
-``covered`` only when ``text`` gives its full text and the full text of the
+``covered`` only when ``text`` gives its full text and the full text of a
 unit above it, and the text of that unit contains the text of the short row as a whole
 clause (white space runs count as one space). The match starts the unit text
 or follows ".", ";", ":" or a long dash (or ", or" / "; and" in a list), and
@@ -59,12 +60,21 @@ covered short rows with their unit. Without ``text`` every short row is a
 under it. That holds for the sections of a statute; it does not hold for a
 title page above a whole code. So a row at or over the floor is ``covered``
 only when the full text of a unit above it contains its full text, not cut
-inside a word, a number or a clause, at a place that no other row uses. A text
-that starts with a capital letter may have plain words before it, because a
-heading often stands there with no mark. Where no unit above it holds its
-text, the row is judged on its own, by the states above, and as a unit it can
-hold the rows under it. Without ``text`` nothing can be shown: each such row
-is judged on its own.
+inside a word, a number or a clause, at a place that no other row uses. The
+place must be the place of the row itself: it starts the unit text, or the
+text of the row starts with its own paragraph mark (the last part of its path,
+such as "(1)"), or that mark is the last paragraph mark before the place. A
+mark that a reference names, such as "subsection (c)", is not the mark of the
+row. Plain words between the mark and the place, a heading or a condition, are
+in the paragraph of the row, and the unit carries them. They end with a clause
+end when the text of the row starts with a small letter or a digit. Where no
+unit above it holds its text, the row is judged on its own, by the states
+above, and as a unit it can hold the rows under it. Without ``text`` nothing
+can be shown: each such row is judged on its own.
+
+Every row is held by the nearest unit above it that has a free place for it,
+so that a place in a unit further up stays free for a row that has no other.
+Curly and straight quotation marks count as the same sign.
 
 An ``act_page`` is a row that only tells how to change other text. The state
 is given by the row text alone, never by its document or path, and only when
@@ -163,8 +173,12 @@ def is_act_page(body: str) -> bool:
     return bool(sentences) and all(ACT_SENTENCE.fullmatch(part) for part in sentences)
 
 
+_STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
+
+
 def _spaced(body: str) -> str:
-    return " ".join(body.split())
+    """``body`` with single spaces and with straight quotation marks."""
+    return " ".join(body.translate(_STRAIGHT).split())
 
 
 _END_MARKS = ".;:\u2014"  # the end of a clause; a long dash ends a heading
@@ -235,6 +249,27 @@ def _clause_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | 
     return None
 
 
+# what stands before a mark that a reference names: "section 5(c)", "subsection
+# (c)", "paragraph (1) or (2)"; the mark of a paragraph never stands there
+_REFERS = re.compile(
+    rf"(?:\w|\b{_PART}\s+|{_MARK}\s+(?:and|or|through|to)\s+)(?:{_MARK})*$",
+    re.IGNORECASE,
+)
+
+
+def _own_place(lead: str, needle: str, row: str) -> bool:
+    """Whether the place after ``lead`` is in the paragraph of ``row`` itself."""
+    own = "(" + row.rsplit("/", 1)[-1] + ")"
+    if not lead.strip():
+        return True
+    if needle.startswith(own):  # the text of the row starts with its mark
+        return not _REFERS.search(lead[-80:])
+    before, mark, words = lead.rpartition(own)
+    if not mark or _REFERS.search(before[-80:]) or words.lstrip().startswith(","):
+        return False
+    return not re.search(_MARK, words)  # else it is the place of another row
+
+
 _GOES_ON = re.compile(r",(?: (?:and|or))?$")  # a row that ends inside a list
 
 
@@ -253,11 +288,16 @@ def _uncut(lead: str, needle: str, tail: str) -> bool:
 
 
 def _text_place(needle: str, hay: str, row: str, taken: list[Span]) -> Span | None:
-    """The first free place where ``needle`` stands uncut in ``hay``."""
+    """The first free place of ``row`` where ``needle`` stands uncut in ``hay``."""
     at = hay.find(needle) if needle else -1
     while at >= 0:
         end = at + len(needle)
-        if _uncut(hay[:at], needle, hay[end:]) and _free(at, end, row, taken):
+        lead = hay[:at]
+        if (
+            _uncut(lead, needle, hay[end:])
+            and _own_place(lead, needle, row)
+            and _free(at, end, row, taken)
+        ):
             return (at, end, row)
         at = hay.find(needle, at + 1)
     return None
@@ -522,10 +562,11 @@ def encode_units(
     taken: dict[str, list[Span]] = {}  # places of a unit text in use
 
     def holder_of(row: str, find: Callable[..., Span | None]) -> str | None:
-        """The highest unit above ``row`` that is shown to hold its text."""
+        """The nearest unit above ``row`` that is shown to hold its text."""
         mine = full(row)
-        above = [a for a in _ancestors(row) if result.states.get(a) == UNIT]
-        for unit in reversed(above):
+        for unit in _ancestors(row):
+            if result.states.get(unit) != UNIT:
+                continue
             theirs = full(unit)
             if mine is None or theirs is None:
                 continue
@@ -536,13 +577,10 @@ def encode_units(
                 return unit
         return None
 
-    short: list[str] = []  # short rows under a unit, judged last
+    short: list[str] = []  # judged last, when the places of long rows are known
     for row in ordered:  # a row comes after the rows above it
         if corpus.chars[row] < limits.floor:
-            if any(a in in_band for a in _ancestors(row)):
-                short.append(row)
-            else:
-                result.states[row] = ACT_PAGE if row in acts else SHORT_UNIT
+            short.append(row)
         elif holder_of(row, _text_place) is not None:
             result.states[row] = COVERED
         elif row in acts:
@@ -553,7 +591,9 @@ def encode_units(
             result.states[row] = long_row_state(row)
     for row in short:
         unit = holder_of(row, _clause_place)
-        result.states[row] = SHORT_UNIT if unit is None else COVERED
         if unit is not None:
+            result.states[row] = COVERED
             result.short_covered[row] = unit
+        else:
+            result.states[row] = ACT_PAGE if row in acts else SHORT_UNIT
     return result
