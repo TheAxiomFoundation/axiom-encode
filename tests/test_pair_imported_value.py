@@ -11,6 +11,8 @@ import json
 
 import pytest
 
+from axiom_encode.harness import pair_imported_value
+from tests import pair_cases
 from tests.pair_cases import pair_finding
 
 LAW = (
@@ -116,3 +118,93 @@ def test_an_import_that_may_differ_stays_refused(provider):
 
 def test_cases_that_differ_in_two_inputs_stay_refused():
     assert _finding(RIGHT, second_input=False)
+
+
+PERMIT = (
+    "The permit is valid unless the permit review or the renewal fee is outstanding.",
+    "This section is subject to clause 7 (Permit review) of Schedule 4.",
+    "This section is subject to clause 9 (Renewal fee) of Schedule 5.",
+)
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (0, 2, 1)])
+def test_a_new_pair_never_displaces_an_old_one(monkeypatch, order):
+    """Main accepts these; the two pointers to other provisions need no pair."""
+
+    row = "nz/statute/act/public/2025/0101/section/17"
+    monkeypatch.setattr(pair_cases, "CITATION", row)
+    monkeypatch.setattr(
+        pair_cases, "MODULE", "nz:" + row.replace("nz/statute", "statutes")
+    )
+    provider = _provider("was_issued", inputs=[{"name": "was_issued"}])
+    digest = "sha256:" + hashlib.sha256(provider.encode()).hexdigest()
+    imported = {"target": TARGET + STATUS, "output": STATUS, "hash": digest}
+    given = {"us:statutes/7/9998#input.was_issued": True}
+
+    def case(review, fee, **results):
+        facts = {**given, "has_permit_review": review, "has_renewal_fee": fee}
+        return ("2021", facts, results)
+
+    cases = [
+        case(False, False, permit_can_be_renewed=True, permit_is_valid=True),
+        case(True, False, permit_can_be_renewed=True, permit_is_valid=False),
+        case(False, True, permit_can_be_renewed=False),
+    ]
+    rules = {
+        "permit_can_be_renewed": "not has_renewal_fee",
+        "permit_is_valid": f"{STATUS} and permit_can_be_renewed and not has_permit_review",
+    }
+    finding = pair_finding(
+        " ".join(PERMIT[index] for index in order),
+        rules,
+        cases,
+        where=row,
+        imports={"permit_is_valid": [imported]},
+        context={"us:statutes/7/9998": provider},
+    )
+    assert finding is None
+
+
+def _witness(formula, *, dtype="Judgment", imports=(STATUS,), reads=(), **case):
+    """Call the check with cases whose results are "holds", then "not_holds"."""
+
+    def atom(name):
+        return {"import": {"target": "us:x#" + name, "output": name, "hash": "h"}}
+
+    rule = {
+        "name": "kept",
+        "dtype": dtype,
+        "metadata": {"proof": {"atoms": [atom(name) for name in imports]}},
+        "versions": [{"formula": formula}],
+    }
+    pair = tuple(
+        {"input": {"barred": barred}, "output": {"kept": result}, **case}
+        for barred, result in ((False, "holds"), (True, "not_holds"))
+    )
+    return pair_imported_value.pair_beside_imported_value(
+        lambda values: values,
+        rule,
+        pair,
+        ({}, {}),
+        formula_environment={},
+        principal_rules={"kept": rule, **dict.fromkeys(reads, {})},
+        imported_input_reads={
+            ("us:x#" + n, n, "h"): frozenset() for n in (STATUS, "b", "c", "d")
+        },
+    )
+
+
+def test_each_guard_refuses_on_its_own():
+    right = f"{STATUS} and not barred"
+    assert _witness(right) == {STATUS: True}
+    assert _witness(right, dtype="Money") is None
+    # The rows of a table could differ in a fact that the import reads.
+    assert _witness(right, tables={"Person": [{}]}) is None
+    assert _witness(f"{right} and ({STATUS} == true or not barred)") is None
+    assert _witness(right, reads=(STATUS,)) is None
+    three = (STATUS, "b", "c")
+    assert _witness(" and ".join((right, "b", "c")), imports=three)
+    assert _witness(" and ".join((right, "b", "c", "d")), imports=(*three, "d")) is None
+    # An import inside a comparison needs the proof too.
+    amount = f"{right} and (not barred or amount > 5)"
+    assert _witness(amount, imports=(STATUS, "amount")) is None

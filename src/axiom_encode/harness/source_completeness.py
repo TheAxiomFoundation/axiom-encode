@@ -517,7 +517,9 @@ class _ExceptionWitness:
     # source condition through `_clause_comparison_witness` alone.
     relaxed_pair: bool = False
     # Only the version of the pair's day shows it, not all versions read as one
-    # text. It's still the same pair, so it doesn't count in a comparison.
+    # text, or it rests on a settled import (`pair_imported_value`). Such a pair may
+    # add a match and never displace one. It's still the same pair, so this doesn't
+    # count in a comparison.
     one_version: bool = dataclass_field(default=False, compare=False)
 
 
@@ -54552,7 +54554,8 @@ def _boolean_selector_pair_witnesses(
                         left_dependencies=left_dependencies,
                         right_dependencies=right_dependencies,
                     )
-                    if witness is None and not allow_judgment_bridges:
+                    beside_import = witness is None and not allow_judgment_bridges
+                    if beside_import:
                         witness = pair_beside_imported_value(
                             lambda values: build(
                                 left_dependencies={**left_dependencies, **values},
@@ -54567,7 +54570,10 @@ def _boolean_selector_pair_witnesses(
                         )
                     if witness is not None:
                         toggled.add(
-                            replace(witness, one_version=switched[selector_name][1])
+                            replace(
+                                witness,
+                                one_version=beside_import or switched[selector_name][1],
+                            )
                         )
     return toggled
 

@@ -25,12 +25,14 @@ def _rule(name, versions, result, where, imports):
     }
 
 
-def pair_finding(law, rules, cases, *, where=CITATION, imports=None, context=None):
+def pair_finding(
+    law, rules, cases, *, where=CITATION, imports=None, context=None, table=False
+):
     """The finding or ``None``.
 
     A rule is ``name: formula`` or ``name: [(start, formula, quote), ...]``, a case
     ``(day, facts, results)``; a rule without a result is a parameter, and ``imports``
-    gives each rule's imported outputs.
+    gives each rule's imported outputs. ``table`` writes the cases as rows.
     """
 
     facts = {
@@ -70,6 +72,13 @@ def pair_finding(law, rules, cases, *, where=CITATION, imports=None, context=Non
         }
         case = {"name": f"case_{index}", "period": day}
         tests.append({**case, "input": inputs, "output": outputs})
+    if table:
+        # One case, with a row for each case.
+        rows = [case["input"] for case in tests]
+        lists = {
+            key: [case["output"][key] for case in tests] for key in tests[0]["output"]
+        }
+        tests = [{**tests[0], "input": {}, "tables": {"Person": rows}, "output": lists}]
     texts = [yaml.safe_dump(part, sort_keys=False) for part in (module, tests)]
     path = "statutes/7/9999/a.yaml"
     report = replay_case(
