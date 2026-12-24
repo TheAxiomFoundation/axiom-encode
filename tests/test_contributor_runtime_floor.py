@@ -118,9 +118,21 @@ def _bump(repo: Path, number: int, ahead: tuple[int, str] | None = None) -> str:
     return version
 
 
+def _merged_numbers(repo: Path) -> list[int]:
+    subjects = _git(repo, "log", "--first-parent", "--format=%s").splitlines()
+    return [
+        int(match.group(1))
+        for subject in subjects
+        if (match := floor._PULL_REQUEST.match(subject))
+    ]
+
+
 def _check(repo: Path, bodies: dict[int, str], **kwargs):
+    """``bodies`` for the pull requests a test cares about; every other merged
+    pull request (the bumps, for example) declares no effect."""
     kwargs.setdefault("landing_rule_merge", None)
-    return floor.check(repo, "HEAD", bodies=bodies, **kwargs)
+    every = {number: NONE for number in _merged_numbers(repo)} | bodies
+    return floor.check(repo, "HEAD", bodies=every, **kwargs)
 
 
 def test_a_loosen_after_the_floor_needs_a_raise_to_the_bump_that_carries_it(
@@ -249,17 +261,70 @@ def test_a_declared_contributor_floor_overrides_the_inference(
     assert (_check(repo, {1: body}).raise_to == "0.2.11") is raised
 
 
-def test_a_declared_contributor_floor_must_be_one_known_value() -> None:
-    assert floor.declared_floor("Contributor floor: `Raise`\n") == "raise"
-    for body in ("Contributor floor: maybe\n", "Contributor floor: raise\n" * 2):
-        with pytest.raises(ValueError, match="Contributor floor"):
-            floor.declared_floor(body)
+@pytest.mark.parametrize(
+    ("body", "declared", "written"),
+    [
+        ("Contributor floor: `Raise`\n", "raise", "raise"),
+        ("Contributor floor: raise (security fix)\n", "raise", "raise"),
+        ("**Contributor floor:** raise\n", "raise", "raise"),
+        ("- Contributor floor: raise\n", "raise", "raise"),
+        ("Contributor-floor: raise\n", "raise", "raise"),
+        ("Contributor floor: raise.\n", "raise", "raise"),
+        ("  * _Contributor  floor_: None\n", "none", "none"),
+        ("Contributor floor: maybe\n", "raise", "maybe"),
+        ("Contributor floor:\n", "raise", "(empty)"),
+        ("Contributor floor: none\nContributor floor: raise\n", "raise", "none, raise"),
+        ("Contributor floor: none\nContributor floor: none\n", "none", "none, none"),
+        ("No declaration.\n", None, ""),
+    ],
+)
+def test_a_contributor_floor_declaration_is_read_leniently(
+    body: str, declared: str | None, written: str
+) -> None:
+    assert floor.declared_floor(body) == (declared, written)
+
+
+def test_an_unknown_contributor_floor_value_raises_with_a_note(repo: Path) -> None:
+    _pull_request(repo, 1, ("docs.md", "docs\n"))
+    _bump(repo, 2)
+    verdict = _check(repo, {1: NONE + "Contributor floor: maybe\n"})
+    assert verdict.raise_to == "0.2.11"
+    assert "'Contributor floor: maybe' (read as raise" in floor.report(verdict)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "uv.lock",
+        "cmd/axiom-encode-signing-supervisor/main.go",
+        "go.sum",
+        "scripts/provision_verification_supervisor.py",
+    ],
+)
+def test_an_explicit_raise_counts_on_a_runtime_change_outside_the_package(
+    repo: Path, path: str
+) -> None:
+    text = (repo / path).read_text() + "# more\n" if (repo / path).exists() else "x\n"
+    _pull_request(repo, 1, (path, text))
+    _bump(repo, 2)
+    assert floor.runtime_paths([path], bump_merge=False) == [path]
+    assert _check(repo, {1: NONE}).raise_to is None
+    verdict = _check(repo, {1: NONE + "Contributor floor: raise\n"})
+    assert verdict.raise_to == "0.2.11"
+    assert verdict.changes[0].reason == "declares 'Contributor floor: raise'"
+
+
+def test_the_version_files_are_runtime_paths_except_in_a_bump_merge() -> None:
+    files = list(floor.vp.VERSION_FILES)
+    assert floor.runtime_paths(files, bump_merge=False) == files
+    assert floor.runtime_paths(files, bump_merge=True) == []
+    assert floor.runtime_paths(["CHANGELOG.md", "docs/x.md"], bump_merge=False) == []
 
 
 def test_the_pull_request_template_declares_no_contributor_floor() -> None:
     template = (ROOT / ".github/pull_request_template.md").read_text()
     assert "Contributor floor" in template
-    assert floor.declared_floor(template) is None
+    assert floor.declared_floor(template) == (None, "")
 
 
 def test_a_runtime_change_outside_a_pull_request_is_raised_for_a_person(
@@ -278,7 +343,10 @@ def test_a_missing_body_is_an_error(repo: Path) -> None:
     _pull_request(repo, 1, ("src/axiom_encode/checks.py", "CHECK = 1\n"))
     _bump(repo, 2)
     with pytest.raises(ValueError, match="#1"):
-        _check(repo, {})
+        floor.check(repo, bodies={2: NONE}, landing_rule_merge=None)
+    # The bump's body is read too: an override can stand in any merge.
+    with pytest.raises(ValueError, match="#2"):
+        floor.check(repo, bodies={1: LOOSEN}, landing_rule_merge=None)
 
 
 def test_the_command_fails_naming_the_version_and_passes_when_current(
@@ -287,7 +355,7 @@ def test_the_command_fails_naming_the_version_and_passes_when_current(
     _pull_request(repo, 1, ("src/axiom_encode/checks.py", "CHECK = 1\n"))
     _bump(repo, 2)
     bodies = tmp_path / "bodies.json"
-    bodies.write_text(json.dumps({"1": LOOSEN}))
+    bodies.write_text(json.dumps({"1": LOOSEN, "2": NONE}))
     summary = tmp_path / "summary.md"
     args = ["--repo", str(repo), "--pr-bodies", str(bodies), "--summary", str(summary)]
     assert floor.main(args) == 1
@@ -308,7 +376,7 @@ def test_warn_only_names_the_version_and_the_changes_and_succeeds(
     _bump(repo, 2)
     _pull_request(repo, 3, ("src/axiom_encode/checks.py", "CHECK = 3\n"))
     bodies = tmp_path / "bodies.json"
-    bodies.write_text(json.dumps({"1": LOOSEN, "3": TIGHTEN}))
+    bodies.write_text(json.dumps({"1": LOOSEN, "2": NONE, "3": TIGHTEN}))
     args = ["--repo", str(repo), "--pr-bodies", str(bodies), "--warn-only"]
     assert floor.main(args) == 0
     out = capsys.readouterr().out
@@ -342,6 +410,121 @@ def test_the_workflow_reports_with_a_read_only_token() -> None:
     assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
     assert '[ "$EVENT_NAME" = "push" ]' in step["run"]
     assert "warn=(--warn-only)" in step["run"]
+    assert job["continue-on-error"] == "${{ github.event_name == 'push' }}"
+    concurrency = workflow["concurrency"]
+    assert "github.run_id" in concurrency["group"]
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'workflow_dispatch' }}"
+    )
     checkout = job["steps"][0]["with"]
     assert checkout["fetch-depth"] == 0
     assert checkout["persist-credentials"] is False
+
+
+def test_one_run_applies_each_provisioners_rule_around_the_landing_rule(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(floor.vp, "_is_the_apps_landing", lambda *a, **k: True)
+    monkeypatch.setattr(floor.vp, "_is_published", lambda *a, **k: True)
+    _pull_request(repo, 1, ("src/axiom_encode/checks.py", "CHECK = 1\n"))
+    # Before the landing rule: a pull request ahead of the bump makes 0.2.11
+    # impossible to install.
+    assert _bump(repo, 2, ahead=(3, "src/axiom_encode/ahead.py")) == "0.2.11"
+    rule = _pull_request(repo, 4, ("docs.md", "the landing rule\n"))
+    _pull_request(repo, 5, ("src/axiom_encode/checks.py", "CHECK = 5\n"))
+    # After it: the same shape of bump can be installed.
+    assert _bump(repo, 6, ahead=(7, "src/axiom_encode/later.py")) == "0.2.12"
+    bodies = {1: LOOSEN, 5: TIGHTEN}
+    verdict = _check(repo, bodies, landing_rule_merge=rule)
+    assert verdict.raise_to == "0.2.12"
+    assert [r.version for r in verdict.skipped] == ["0.2.11"]
+    # Without the rule anywhere, neither version can be installed.
+    verdict = _check(repo, bodies)
+    assert verdict.raise_to is None
+    assert [c.number for c in verdict.pending] == [1, 5]
+
+
+class _Response:
+    def __init__(self, payload: dict) -> None:
+        self.payload = json.dumps(payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+    def read(self, *args) -> bytes:
+        return self.payload
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, payload: dict) -> list:
+    sent = []
+
+    def urlopen(request, timeout):
+        sent.append(json.loads(request.data))
+        return _Response(payload)
+
+    monkeypatch.setattr(floor.urllib.request, "urlopen", urlopen)
+    return sent
+
+
+def test_fetch_bodies_reads_a_null_body_as_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = {"p1": {"number": 1, "body": None}, "p2": {"number": 2, "body": "B"}}
+    sent = _answer(monkeypatch, {"data": {"repository": data}})
+    assert floor.fetch_bodies([1, 2], "o/r", "token") == {1: "", 2: "B"}
+    assert sent[0]["variables"] == {"owner": "o", "name": "r"}
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"errors": [{"message": "bad"}], "data": None}, "refused"),
+        ({"data": None}, "no pull request body"),
+        ({"data": {"repository": {"p1": None}}}, "no pull request body"),
+    ],
+)
+def test_fetch_bodies_refuses_errors_and_missing_data(
+    monkeypatch: pytest.MonkeyPatch, payload: dict, message: str
+) -> None:
+    _answer(monkeypatch, payload)
+    with pytest.raises(ValueError, match=message):
+        floor.fetch_bodies([1], "o/r", "token")
+
+
+def test_warn_only_turns_any_exception_into_a_warning_and_a_summary(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def broken(*args, **kwargs):
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr(floor, "check", broken)
+    summary = tmp_path / "summary.md"
+    args = ["--repo", str(repo), "--summary", str(summary)]
+    assert floor.main([*args, "--warn-only"]) == 0
+    assert capsys.readouterr().out.startswith(
+        "::warning::contributor runtime floor check failed: 'unexpected'"
+    )
+    assert "check failed" in summary.read_text()
+    # A manual run lets an unexpected error fail loudly.
+    with pytest.raises(KeyError):
+        floor.main(args)
+
+
+def test_warn_only_survives_a_data_null_answer_from_github(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _pull_request(repo, 1, ("src/axiom_encode/checks.py", "CHECK = 1\n"))
+    _bump(repo, 2)
+    _answer(monkeypatch, {"data": None})
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    summary = tmp_path / "summary.md"
+    args = ["--repo", str(repo), "--summary", str(summary)]
+    assert floor.main([*args, "--warn-only"]) == 0
+    assert (
+        "::warning::contributor runtime floor check failed" in capsys.readouterr().out
+    )
+    assert floor.main(args) == 2
+    assert "no pull request body" in summary.read_text()

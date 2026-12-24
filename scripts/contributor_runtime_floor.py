@@ -7,16 +7,17 @@ reads main's history and finds those changes, and the lowest version that
 carries all of them and that the provisioner can install.
 
 A merged pull request needs a raise when it changes the runtime (an encoder
-file other than the version files, ``encode_queue/`` and the local runner)
-and
+file, the version files outside a bump merge, or the signing supervisor and its
+provisioner; not ``encode_queue/`` and the local runner) and
 
 - its body declares ``Validation effect: loosen`` or ``tighten`` (a validator
   false-positive fix, or a tightened gate that signing applies), or
 - it changes the encode input: a file in ``ENCODE_INPUT_PATHS`` (the prompt
   and the workspace that the encoder reads).
 
-A body line ``Contributor floor: raise`` or ``Contributor floor: none``
-overrides that inference, for example for a security fix or a change to the
+A body line ``Contributor floor: raise`` or ``Contributor floor: none``, read
+in every pull request merge, overrides that inference (read leniently; another
+value counts as raise), for example for a security fix or a change to the
 runtime output that the local runner reads. A pull request that changes only
 the kit or the local runner needs no raise unless it declares one: both run
 from the contributor's checkout, and preflight requires that checkout to be
@@ -34,8 +35,8 @@ Exit status: 0 when the floor is current, 1 when it is behind (the report names
 the version), 2 on an error. Pull requests that no installable version carries
 yet are reported and do not fail the check: the next bump brings them. With
 ``--warn-only`` (the workflow's push to main, which must never turn main red)
-a floor that is behind or an error is one ``::warning::`` line, and the exit
-status is 0.
+a floor that is behind or any error is one ``::warning::`` line, and the exit
+status is 0. An error also goes to the job summary.
 
 It uses only the standard library and ``version_provenance``, so a workflow
 can run it with a bare ``python3``.
@@ -82,14 +83,42 @@ _FLOOR = re.compile(r'(?m)^CONTRIBUTOR_RUNTIME_FLOOR\s*=\s*"([^"]+)"\s*$')
 LANDING_RULE_MERGE = "76694ed268866274f688499cda5db470d67e5b18"
 # Run from the contributor's checkout, which preflight holds at main's version.
 CHECKOUT_PREFIXES = ("src/axiom_encode/encode_queue/", "scripts/local_encode_runner/")
-# The prompt and the workspace that the encoder reads.
+# Runtime files outside the encoder package: the signing supervisor and its
+# provisioner, which the installed runtime holds.
+EXTRA_RUNTIME_PREFIXES = (
+    "cmd/axiom-encode-signing-supervisor/",
+    "scripts/provision_verification_supervisor.py",
+    "go.mod",
+    "go.sum",
+)
+# The prompt and the workspace that the encoder reads. A heuristic: some of
+# these files also hold code that changes no encoder input, and such a change
+# counts as a raise too (an extra install), which costs less than a missed one
+# (a unit's only attempt).
 ENCODE_INPUT_PATHS = (
     "src/axiom_encode/prompts/",
+    "src/axiom_encode/packs/",
+    "src/axiom_encode/concepts/data/",
+    "src/axiom_encode/retry_feedback.py",
+    "src/axiom_encode/producer_review_guidance.py",
     "src/axiom_encode/harness/evals.py",
     "src/axiom_encode/harness/eval_prompt_surface.py",
+    "src/axiom_encode/harness/surrounding_context.py",
+    "src/axiom_encode/harness/coverage_index.py",
+    "src/axiom_encode/harness/context_budget.py",
+    "src/axiom_encode/harness/importer_interface.py",
+    "src/axiom_encode/harness/dependency_stubs.py",
+    "src/axiom_encode/harness/start_date_evidence.py",
+    "src/axiom_encode/harness/publisher_history_notes.py",
 )
-_PULL_REQUEST = re.compile(r"^Merge pull request #(\d+) from ")
-_FLOOR_LINE = re.compile(r"^\s*contributor floor\s*:\s*(\S+)\s*$", re.I | re.M)
+_PULL_REQUEST = re.compile(r"^Merge pull request #(\d+) from \S+?/(\S+)$")
+# A "Contributor floor" key, after list markers, quotes and emphasis, with any
+# hyphen, underscore or space between the words; then the value.
+_FLOOR_KEY = re.compile(
+    r"^contributor[\s\-_\u2010-\u2015\u00a0]*floor(?![A-Za-z0-9])[\s*_`]*:?[\s*_`]*(.*)$",
+    re.I,
+)
+_LINE_LEAD = re.compile(r"^(?:\s*(?:[-*+>]|\d+[.)])\s+|\s*[*_`]+|\s+)+")
 REPOSITORY = "TheAxiomFoundation/axiom-encode"
 
 
@@ -212,50 +241,71 @@ def _changed_paths(repo: Path, commit: str) -> list[str]:
     return [name for name in names if name]
 
 
-def declared_floor(body: str) -> str | None:
-    """``raise`` or ``none`` from a ``Contributor floor:`` line, or None."""
-    text = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+def declared_floor(body: str) -> tuple[str | None, str]:
+    """The ``Contributor floor`` declaration of a body: ``raise``, ``none`` or
+    None, and the words as written.
+
+    Lenient, never an error: the key may carry list markers, emphasis and a
+    hyphen; the value is its first word. A value other than raise or none
+    counts as raise, and so does a body that declares both.
+    """
+    text = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
     text = effects._FENCE_RE.sub("", text)
-    values = [value.strip("`*_").lower() for value in _FLOOR_LINE.findall(text)]
+    values = []
+    for line in text.splitlines():
+        match = _FLOOR_KEY.match(_LINE_LEAD.sub("", line, count=1))
+        if match:
+            words = match.group(1).split()
+            values.append(words[0].strip("`*_.,;:!?()[]\"'").lower() if words else "")
     if not values:
-        return None
-    if len(values) > 1 or values[0] not in ("raise", "none"):
-        raise ValueError(
-            f"'Contributor floor:' must appear once, as raise or none: {values}"
-        )
-    return values[0]
+        return None, ""
+    written = ", ".join(value or "(empty)" for value in values)
+    if all(value == "none" for value in values):
+        return "none", written
+    return "raise", written
+
+
+def runtime_paths(paths: list[str], *, bump_merge: bool) -> list[str]:
+    """The changed paths that the installed runtime holds. The version files
+    count, except in a merge of the bump App's pull request."""
+    return [
+        path
+        for path in paths
+        if (vp.is_versioned_path(path) or path.startswith(EXTRA_RUNTIME_PREFIXES))
+        and not path.startswith(CHECKOUT_PREFIXES)
+        and not (bump_merge and path in vp.VERSION_FILES)
+    ]
 
 
 def _candidates(
     repo: Path, start: str, ref: str
 ) -> list[tuple[str, int | None, list[str]]]:
-    """First-parent commits after ``start`` that change the runtime or the
-    kit or runner: ``(commit, pull request, runtime paths)``, oldest first."""
+    """Every pull request merge on the first-parent line after ``start``, and
+    every other commit there that changes the runtime: ``(commit, pull
+    request, runtime paths)``, oldest first."""
     found = []
     for commit in _git(
         repo, "rev-list", "--first-parent", "--reverse", f"{start}..{ref}"
     ).split():
-        paths = _changed_paths(repo, commit)
-        runtime = [
-            path
-            for path in paths
-            if vp.is_versioned_path(path)
-            and path not in vp.VERSION_FILES
-            and not path.startswith(CHECKOUT_PREFIXES)
-        ]
-        if not runtime and not any(p.startswith(CHECKOUT_PREFIXES) for p in paths):
-            continue
         subject = _git(repo, "log", "-1", "--format=%s", commit).strip()
         match = _PULL_REQUEST.match(subject)
-        found.append((commit, int(match.group(1)) if match else None, runtime))
+        bump_merge = bool(match) and match.group(2).startswith(vp._BUMP_BRANCH)
+        runtime = runtime_paths(_changed_paths(repo, commit), bump_merge=bump_merge)
+        if match or runtime:
+            found.append((commit, int(match.group(1)) if match else None, runtime))
     return found
 
 
 def classify(number: int | None, runtime: list[str], body: str | None) -> str | None:
     """Why this change needs a raise, or None."""
-    declared = declared_floor(body or "")
+    declared, written = declared_floor(body or "")
     if declared == "raise":
-        return "declares 'Contributor floor: raise'"
+        if written == "raise":
+            return "declares 'Contributor floor: raise'"
+        return (
+            f"declares 'Contributor floor: {written}' (read as raise: only raise "
+            "or none is known)"
+        )
     if declared == "none" or not runtime:
         return None
     if number is None:
@@ -303,7 +353,8 @@ def fetch_bodies(
             payload = json.load(response)
         if payload.get("errors"):
             raise ValueError(f"GitHub refused the query: {payload['errors']}")
-        for item in (payload["data"]["repository"] or {}).values():
+        repository_data = (payload.get("data") or {}).get("repository") or {}
+        for item in repository_data.values():
             if item:
                 bodies[int(item["number"])] = item.get("body") or ""
     missing = sorted(set(numbers) - set(bodies))
@@ -430,6 +481,16 @@ def report(verdict: Verdict) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _summarize(path: Path | None, text: str) -> None:
+    if path is None:
+        return
+    try:
+        with path.open("a", encoding="utf-8") as summary:
+            summary.write(text)
+    except OSError as exc:
+        print(f"::warning::could not write the job summary: {exc}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path, default=Path("."))
@@ -465,15 +526,19 @@ def main(argv: list[str] | None = None) -> int:
             repository=args.repository,
             token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"),
         )
-    except (ValueError, subprocess.CalledProcessError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a push to main must not turn red
+        if not args.warn_only and not isinstance(
+            exc, (ValueError, subprocess.CalledProcessError, OSError)
+        ):
+            raise
+        message = f"contributor runtime floor check failed: {exc}"
+        _summarize(args.summary, f"**{message}**\n")
         level = "warning" if args.warn_only else "error"
-        print(f"::{level}::contributor runtime floor check failed: {exc}")
+        print(f"::{level}::{message}")
         return 0 if args.warn_only else 2
     text = report(verdict)
     print(text, end="")
-    if args.summary:
-        with args.summary.open("a", encoding="utf-8") as summary:
-            summary.write(text)
+    _summarize(args.summary, text)
     if verdict.raise_to:
         names = ", ".join(
             change.name for change in verdict.changes if change not in verdict.pending
