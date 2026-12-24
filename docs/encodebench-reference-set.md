@@ -7,6 +7,9 @@ like-for-like trend line of the encoder. The encoder track
 arms of one change; the reference set answers a different question: is the
 installed encoder getting better from one runtime to the next?
 
+The next version is designed in
+[`encodebench-reference-v2.md`](encodebench-reference-v2.md).
+
 Files:
 
 | File | Content |
