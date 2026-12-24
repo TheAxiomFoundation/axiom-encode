@@ -241,6 +241,8 @@ from .proof_validator import (
     find_plural_corpus_citation_path_issues,
     find_rulespec_proof_issues,
     interpretation_source_citation_paths,
+    proof_source_evidence_texts,
+    rule_proof_atoms,
     validate_rulespec_proofs,
 )
 from .publisher_history_notes import corpus_publisher_history_notes
@@ -26004,45 +26006,42 @@ def _rule_proof_source_excerpts(rule: dict[str, Any]) -> list[str]:
     return [text for key, text in _rule_proof_source_contexts(rule) if key == "excerpt"]
 
 
-def _rule_proof_sources(rule: dict[str, Any]) -> list[dict[str, str]]:
-    metadata = rule.get("metadata")
-    if not isinstance(metadata, dict):
-        return []
-    proof = metadata.get("proof")
-    if not isinstance(proof, dict):
-        return []
-    atoms = proof.get("atoms")
-    if not isinstance(atoms, list):
-        return []
+def _rule_proof_sources(
+    rule: dict[str, Any],
+) -> list[tuple[tuple[str, ...], str | None]]:
+    """Return the evidence texts and the cited corpus path of each proof atom.
 
-    sources: list[dict[str, str]] = []
-    for atom in atoms:
-        if not isinstance(atom, dict):
-            continue
+    The atoms and their texts come from the proof validator's reader, so a
+    check reads exactly the evidence that proof validation authenticates.
+    """
+    sources: list[tuple[tuple[str, ...], str | None]] = []
+    for atom in rule_proof_atoms(rule):
         source = atom.get("source")
         if not isinstance(source, dict):
             continue
+        path = source.get("corpus_citation_path")
         sources.append(
-            {
-                key: value.strip()
-                for key in ("excerpt", "corpus_citation_path")
-                if isinstance(value := source.get(key), str) and value.strip()
-            }
+            (
+                tuple(text for _field, text in proof_source_evidence_texts(source)),
+                path.strip() if isinstance(path, str) and path.strip() else None,
+            )
         )
     return sources
 
 
 def _rule_proof_source_contexts(rule: dict[str, Any]) -> list[tuple[str, str]]:
-    return [item for source in _rule_proof_sources(rule) for item in source.items()]
+    """Pair each evidence text with ``excerpt``, whichever field holds it."""
+    contexts: list[tuple[str, str]] = []
+    for texts, path in _rule_proof_sources(rule):
+        contexts.extend(("excerpt", text) for text in texts)
+        if path is not None:
+            contexts.append(("corpus_citation_path", path))
+    return contexts
 
 
 def _rule_proof_cited_excerpts(rule: dict[str, Any]) -> list[tuple[str, str | None]]:
-    """Return each proof excerpt with the corpus path that its atom cites."""
-    return [
-        (source["excerpt"], source.get("corpus_citation_path"))
-        for source in _rule_proof_sources(rule)
-        if "excerpt" in source
-    ]
+    """Return each proof evidence text with the corpus path that its atom cites."""
+    return [(text, path) for texts, path in _rule_proof_sources(rule) for text in texts]
 
 
 def _rule_source_scope(
