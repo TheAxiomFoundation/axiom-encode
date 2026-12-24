@@ -3188,3 +3188,339 @@ def superseded_claims(
         if base and base[0] == owner["sha256"]:
             claimed.append(owner["path"])
     return claimed
+
+
+# --- Publication of a signed cascade ------------------------------------------
+#
+# The hosted run signs, commits and pushes what the writer installed. These
+# functions say which paths that may be, from the signed receipt alone, and
+# refuse a checkout that differs from it in one path or one byte. They read
+# through the caller's readers and hold no rule of their own: the shape, the
+# replay, the owner census and the read sets are the ones the guard uses.
+
+ADDED: Final = "A"
+MODIFIED: Final = "M"
+DELETED: Final = "D"
+_STATUS_WORDS: Final = {ADDED: "added", MODIFIED: "changed", DELETED: "deleted"}
+
+
+@dataclass(frozen=True)
+class Publication:
+    """The exact change set of one signed cascade, by path.
+
+    ``installed`` is what the signing run changes on the reviewed candidate:
+    owner manifests only. ``candidate`` is what the reviewed candidate changes
+    on its base: the primary, its companion and the refreshed pinners. Each
+    maps a path to ``A``, ``M`` or ``D``. ``owners`` maps each refreshed
+    pinner to the canonical owner manifest that this publication writes.
+    """
+
+    receipt_path: str
+    installed: Mapping[str, str]
+    candidate: Mapping[str, str]
+    owners: Mapping[str, str]
+
+    @property
+    def deleted(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(path for path, how in self.installed.items() if how == DELETED)
+        )
+
+
+def belongs_to_cascade(payload: Mapping[str, object]) -> bool:
+    """Whether a changed manifest is a cascade receipt or a pin refresh.
+
+    Not gated: publication asks it with the switches off too, so that a
+    cascade manifest is refused by ``verify_publication`` and never takes the
+    path of an ordinary promotion.
+    """
+    from .reviewed_replacement_receipt import BINDING_FIELD
+
+    receipt = payload.get(BINDING_FIELD)
+    return (
+        payload.get("tool") == PIN_REFRESH_TOOL
+        or PIN_REFRESH_FIELD in payload
+        or (isinstance(receipt, Mapping) and "pin_cascade" in receipt)
+    )
+
+
+def publication_set(binding: Mapping[str, object]) -> Publication:
+    """The exact paths that the receipt ``binding`` lets a publication change.
+
+    ``binding`` already passed ``reviewed_replacement_receipt.binding_issues``.
+    Refuses a receipt without a cascade, and one whose modules (the primary
+    and the pinners) write, delete or keep the same owner path twice.
+    """
+    _require_enabled()
+    from . import reviewed_replacement_receipt as receipt
+
+    record = binding.get("pin_cascade")
+    if not isinstance(record, Mapping):
+        raise PinCascadeError([_cascade_issue("the receipt holds no pin cascade")])
+    primary = str(binding["rulespec_path"])
+    predecessor = binding["predecessor"]
+    assert isinstance(predecessor, Mapping)
+    installed: dict[str, str] = {}
+    kept: set[str] = set()
+    for module, census in [(primary, predecessor)] + [
+        (item["pinner_path"], item) for item in record["owners"]
+    ]:
+        canonical = receipt.owner_layout_paths(module)[0]
+        superseded = {item["path"] for item in census["superseded_manifests"]}
+        paths = {canonical: MODIFIED if canonical in superseded else ADDED}
+        paths.update({path: DELETED for path in superseded - {canonical}})
+        if paths.keys() & installed.keys():
+            raise PinCascadeError(
+                [
+                    _cascade_issue(
+                        f"the receipt names an owner path of {module} for two modules",
+                        module=module,
+                    )
+                ]
+            )
+        installed.update(paths)
+        kept.update(item["path"] for item in census["ignored_at_position"])
+    if kept & installed.keys() or installed.keys() != receipt.install_paths(binding):
+        raise PinCascadeError(
+            [_cascade_issue("the receipt's owner paths contradict each other")]
+        )
+    new = binding["candidate"]
+    assert isinstance(new, Mapping)
+    candidate = {primary: MODIFIED}
+    old_companion = predecessor["companion_sha256"]
+    if old_companion != new["companion_sha256"]:
+        candidate[receipt.companion_path(primary)] = (
+            ADDED if old_companion is None else MODIFIED
+        )
+    candidate.update({item["path"]: MODIFIED for item in record["pinners"]})
+    return Publication(
+        receipt_path=receipt.owner_layout_paths(primary)[0],
+        installed=installed,
+        candidate=candidate,
+        owners={
+            item["pinner_path"]: receipt.owner_layout_paths(item["pinner_path"])[0]
+            for item in record["owners"]
+        },
+    )
+
+
+def _change_set_issues(
+    label: str, expected: Mapping[str, str], actual: Mapping[str, str]
+) -> list[str]:
+    """Every path whose change differs from the one the receipt names."""
+    issues = []
+    for path in sorted(expected.keys() | actual.keys()):
+        want, have = expected.get(path), actual.get(path)
+        if want == have:
+            continue
+        if want is None:
+            message = (
+                f"{label} has {path} {_STATUS_WORDS.get(have, have)}, which the "
+                "signed receipt does not name"
+            )
+        elif have is None:
+            message = (
+                f"{label} does not have {path} {_STATUS_WORDS[want]}, as the "
+                "signed receipt names it"
+            )
+        else:
+            message = (
+                f"{label} has {path} {_STATUS_WORDS.get(have, have)}, but the "
+                f"signed receipt names it {_STATUS_WORDS[want]}"
+            )
+        issues.append(_cascade_issue(message, module=path))
+    return issues
+
+
+def _published_payload(path: str, read_head: ReadBytes) -> dict:
+    """One owner manifest of the publication, as strict JSON, or refuse."""
+    from .reviewed_replacement_receipt import strict_loads
+
+    raw, faults = read_head(path)
+    if faults or raw is None:
+        raise PinCascadeError(
+            [
+                _cascade_issue(f"{path} {fault}")
+                for fault in faults or ["is not in the publication"]
+            ]
+        )
+    try:
+        payload = strict_loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise PinCascadeError(
+            [_cascade_issue(f"{path} is not strict JSON: {exc}")]
+        ) from exc
+    if not isinstance(payload, dict):
+        raise PinCascadeError([_cascade_issue(f"{path} is not a manifest")])
+    return payload
+
+
+def _published_refresh_issues(
+    entry: Mapping,
+    *,
+    manifest_path: str,
+    receipt_path: str,
+    receipt_binding: Mapping,
+    read_head: ReadBytes,
+    read_commit: Callable[[str, str], "tuple[bytes | None, list[str]]"],
+) -> list[str]:
+    """One pinner's signed pin refresh against the receipt's owner ``entry``."""
+    payload = _published_payload(manifest_path, read_head)
+    issues = pin_refresh_issues(
+        payload,
+        manifest_label=manifest_path,
+        manifest_path=manifest_path,
+        read_head=read_head,
+        read_recorded_base=read_commit,
+    )
+    if issues:
+        return issues
+    refresh = payload[PIN_REFRESH_FIELD]
+    base = str(receipt_binding["base_commit"])
+    issues.extend(
+        pin_refresh_persistent_issues(
+            refresh,
+            manifest_label=manifest_path,
+            manifest_path=manifest_path,
+            read_head=read_head,
+        )
+    )
+    issues.extend(
+        pin_refresh_base_issues(
+            refresh,
+            manifest_label=manifest_path,
+            read_base=lambda path: read_commit(base, path),
+        )
+    )
+    issues.extend(
+        pin_refresh_receipt_issues(
+            refresh,
+            manifest_label=manifest_path,
+            read_receipt_binding=lambda path: (
+                receipt_binding if path == receipt_path else None
+            ),
+        )
+    )
+    census = {key: refresh[key] for key in entry}
+    if census != entry or refresh["validator"] != receipt_binding["validator"]:
+        issues.append(
+            _refresh_issue(
+                manifest_path,
+                "pin refresh owner census or validator differs from the receipt",
+            )
+        )
+    return issues
+
+
+def verify_publication(
+    manifest_path: str,
+    *,
+    rulespec_path: str | None,
+    candidate_commit: str,
+    installed_changes: Callable[[], Mapping[str, str]],
+    candidate_changes: Callable[[str], Mapping[str, str]],
+    read_head: ReadBytes,
+    read_commit: Callable[[str, str], "tuple[bytes | None, list[str]]"],
+    is_ancestor: Callable[[str, str], bool],
+    list_tree: Callable[[str], bytes],
+) -> Publication:
+    """The publication of the cascade receipt at ``manifest_path``, or refuse.
+
+    ``installed_changes()`` is every path the checkout changes on
+    ``candidate_commit``;
+    ``candidate_changes(base)`` is every path that commit changes on the
+    receipt's base. Both must equal, path for path and status for status, the
+    set the receipt names (``publication_set``). ``rulespec_path`` is the
+    requested primary, or None when the caller has no request to compare. The
+    digests, the replay of each pinner from its base bytes, each owner census
+    and both read sets are then checked by the functions the guard uses.
+
+    It does not verify a signature: the guard does, in the same run, before
+    the changes are staged and again before they are packaged.
+    """
+    _require_enabled()
+    from . import reviewed_replacement_receipt as receipt
+
+    payload = _published_payload(manifest_path, read_head)
+    issues = receipt.binding_issues(
+        payload, manifest_label=manifest_path, manifest_path=manifest_path
+    )
+    if issues:
+        raise PinCascadeError(issues)
+    binding = payload[receipt.BINDING_FIELD]
+    publication = publication_set(binding)
+    entries = binding["pin_cascade"]["owners"]
+    if rulespec_path is not None and binding["rulespec_path"] != rulespec_path:
+        issues.append(
+            _cascade_issue(f"the receipt replaces another module than {rulespec_path}")
+        )
+    if binding["candidate_commit"] != candidate_commit:
+        issues.append(
+            _cascade_issue(
+                f"the receipt is for another candidate than {candidate_commit}"
+            )
+        )
+    for entry in entries:
+        issues.extend(
+            owner_class_issues(entry["pinner_path"], entry["superseded_manifests"])
+        )
+    issues.extend(
+        _change_set_issues(
+            "the publication", publication.installed, installed_changes()
+        )
+    )
+    if issues:
+        raise PinCascadeError(issues)
+
+    base = binding["base_commit"]
+    install = receipt.install_paths(binding)
+    issues.extend(
+        _change_set_issues(
+            "the candidate", publication.candidate, candidate_changes(base)
+        )
+    )
+    issues.extend(
+        receipt.base_issues(
+            binding,
+            manifest_label=manifest_path,
+            read_base=lambda path: read_commit(base, path),
+            recorded_base_is_ancestor=is_ancestor(base, candidate_commit),
+            installation_base_read_set=lambda: receipt.read_set(
+                list_tree(base), install
+            ),
+        )
+    )
+    issues.extend(
+        receipt.persistent_issues(
+            binding,
+            manifest_label=manifest_path,
+            manifest_path=manifest_path,
+            read_head=read_head,
+        )
+    )
+    # The checkout differs from the candidate in ``install`` only (checked
+    # above), so the candidate's tree is the head's tree outside it.
+    issues.extend(
+        receipt.installation_issues(
+            binding,
+            manifest_label=manifest_path,
+            read_head=read_head,
+            head_read_set=lambda: receipt.read_set(
+                list_tree(candidate_commit), install
+            ),
+        )
+    )
+    for entry in entries:
+        issues.extend(
+            _published_refresh_issues(
+                entry,
+                manifest_path=publication.owners[entry["pinner_path"]],
+                receipt_path=manifest_path,
+                receipt_binding=binding,
+                read_head=read_head,
+                read_commit=read_commit,
+            )
+        )
+    if issues:
+        raise PinCascadeError(issues)
+    return publication

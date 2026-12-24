@@ -73,6 +73,7 @@ REQUIRED_ENTRIES = (
     "/src/axiom_encode/reviewed_replacement_pin_cascade.py",
     "/tests/test_reviewed_replacement_pin_cascade.py",
     "/tests/test_reviewed_replacement_pin_cascade_promotion.py",
+    "/tests/test_reviewed_replacement_pin_cascade_publication.py",
     "/scripts/prepare_reviewed_pr_promotion.py",
     "/tests/test_reviewed_pr_admission.py",
     "/tests/test_content_merge_guard.py",
