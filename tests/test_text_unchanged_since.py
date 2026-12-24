@@ -511,6 +511,32 @@ def test_a_footnote_number_in_the_text_above_the_unit_decides(tmp_path):
     assert start("cited", "The following [1] apply:") is None
 
 
+CAPTURED = "2026-07-17"
+
+
+def _starts_with_and_without_the_field(tmp_path, rows, citation):
+    """The accepted ones of the proved, the captured and one other day."""
+
+    result = []
+    for name in ("with", "without"):
+        given = copy.deepcopy(rows)
+        if name == "without":
+            for row in given:
+                row["metadata"].pop(FIELD, None)
+        (tmp_path / name).mkdir(parents=True)
+        body, ev = _candidate(tmp_path / name, given, citation)[2:]
+        result.append(
+            [
+                day
+                for day in (SINCE, "2025-01-17", CAPTURED)
+                if not found(
+                    module(day, cite=citation), ev, citation=citation, text=body
+                )
+            ]
+        )
+    return tuple(result)
+
+
 def _deep(tmp_path, *others):
     """The unit (d)(3) with the rows ``others`` above it."""
 
@@ -556,8 +582,12 @@ def test_a_slice_of_a_stored_row_has_no_proved_date(tmp_path):
     value = proof(compared="section_without_its_notes")
     rows = [_row(SECTION, body=PARENT_BODY, metadata={FIELD: value})]
     _release, _attestation, body, ev = _candidate(tmp_path, rows, SECTION + "/a")
-    assert ev.stated_metadata.unreadable_fields == (FIELD,)
     assert ev.unchanged_since_start(body) is None
+    # The proof of the stored row takes the capture day from none of its slices.
+    assert _starts_with_and_without_the_field(tmp_path / "x", rows, SECTION + "/a") == (
+        [CAPTURED],
+        [CAPTURED],
+    )
 
 
 def test_a_composed_text_has_no_proved_date(tmp_path):
@@ -574,9 +604,81 @@ def test_a_composed_text_has_no_proved_date(tmp_path):
     assert sde._text_above_is_dateless(UNIT, release) is True
     assert ev.unchanged_since_start(body) is None
     assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
-    assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == [
-        (SNAPSHOT_CHECK, "2026-08-01")
-    ]
+    assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == []
+    # A row without the field takes nothing away either.
+    for index in (1, 2, 3):
+        less = copy.deepcopy(rows)
+        del less[index]["metadata"][FIELD]
+        ev = _candidate(tmp_path / f"less-{index}", less, UNIT)[3]
+        assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == []
+    # One bad field in the container or in a component bars the capture day.
+    for index in (1, 2, 3):
+        bad = copy.deepcopy(rows)
+        bad[index]["metadata"][FIELD]["note"] = "x"
+        ev = _candidate(tmp_path / str(index), bad, UNIT)[3]
+        assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == [
+            (SNAPSHOT_CHECK, "2026-08-01")
+        ]
+
+
+@pytest.mark.parametrize(
+    ("change", "with_field", "without_field"),
+    [
+        # A start by proof takes the place of the capture day.
+        ({}, [SINCE], [CAPTURED]),
+        # A dated text above gives no proved start, and the capture day stays.
+        (
+            {"lead_in": "Beginning October 1, 2025, these apply:"},
+            [CAPTURED],
+            [CAPTURED],
+        ),
+        ({"lead_in": "(c) The agency pays it."}, [CAPTURED], [CAPTURED]),
+        # What bars the capture day without the field bars it with the field.
+        ({"unit_text": SILENT + " It ends on May 1, 2027."}, [], []),
+        ({"heading": "Deductions from October 1, 2026"}, [], []),
+        ({"extra": {"commencement_date": "2027-04-01"}}, [], []),
+        (
+            {
+                "extra": {"effective_date_note": "Effective October 1, 2024."},
+                "lead_in": "Beginning October 1, 2025, these apply:",
+            },
+            [],
+            [],
+        ),
+        ({"expression_date": "2025-01-17"}, [], []),
+        # A field of another form is no proof and bars it, whatever stands above.
+        ({"field": proof(note="x")}, [], [CAPTURED]),
+        ({"field": SINCE}, [], [CAPTURED]),
+        (
+            {"field": proof(note="x"), "lead_in": "From October 1, 2025:"},
+            [],
+            [CAPTURED],
+        ),
+    ],
+)
+def test_the_field_takes_no_start_without_giving_one(
+    tmp_path, change, with_field, without_field
+):
+    text = f"(d) {change.get('unit_text', SILENT)}"
+    lead_in = change.get("lead_in", "The following rules apply:")
+    unit_row = {
+        **_row(
+            UNIT,
+            body=text,
+            heading=change.get("heading"),
+            metadata={FIELD: change.get("field", proof()), **change.get("extra", {})},
+        ),
+        **(
+            {"expression_date": change["expression_date"]}
+            if "expression_date" in change
+            else {}
+        ),
+    }
+    rows = [_row(SECTION, body=f"{lead_in}\n{text}"), unit_row]
+    assert _starts_with_and_without_the_field(tmp_path, rows, UNIT) == (
+        with_field,
+        without_field,
+    )
 
 
 def test_the_prompt_does_not_offer_the_proved_date(tmp_path):
