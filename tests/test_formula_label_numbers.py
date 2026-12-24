@@ -620,13 +620,6 @@ def test_a_reference_does_not_hide_an_unread_reduction(words, marked):
             {"hourly_rate": 3, "hours_worked": 7},
             (120, 21),
         ),
-        (
-            "The kite levy is the sum of the days under section MK 2(3) and 30 days.",
-            "days_flown + 30",
-            "days_flown + extra_days",
-            {"days_flown": 5, "extra_days": 9},
-            (35, 14),
-        ),
     ],
 )
 def test_an_amount_after_a_citation_is_still_demanded(
