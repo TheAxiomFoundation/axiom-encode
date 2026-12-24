@@ -24,7 +24,8 @@ encode attempt, when attempt records are given:
 ``not-landed``
     used instead of those six when no attempt records are given.
 ``landed-no-rule``
-    only modules with no rules cite it; not progress.
+    only modules with no rules cite it; not progress. When the latest
+    attempt passed, the unit has that ``passed-*`` state instead.
 
 A unit that a module with rules cites is then:
 
@@ -69,10 +70,13 @@ NOT_LANDED = (
     "passed-reviewer-no",
     "passed-reviewer-yes",
 )
+# Display order: ``landed-no-rule`` is not progress, so it sits before the
+# passed states.
 STATES = (
     "not-landed",
-    *NOT_LANDED,
+    *NOT_LANDED[:3],
     "landed-no-rule",
+    *NOT_LANDED[3:],
     "landed-not-in-program",
     "landed-in-program-not-read",
     "read-via-hand-written",
@@ -302,12 +306,24 @@ def unit_states(
     for citation in sorted(classes):
         status, excluded_class = classes[citation]
         modules = tuple(cites.get(citation, ()))
-        if status == "excluded":
-            states.append(UnitState(citation, status, excluded_class, None, modules))
-            continue
         no_rule = tuple((no_rule_cites or {}).get(citation, ()))
+        if status == "excluded":
+            listed = tuple(sorted(set(modules) | set(no_rule)))
+            states.append(UnitState(citation, status, excluded_class, None, listed))
+            continue
         if not modules and no_rule:
-            state = "landed-no-rule"
+            # a newer attempt that passed is real progress; a module with no
+            # rules on the ref never is
+            attempt = (
+                None
+                if attempts is None
+                else latest_attempt_state(attempts.get(citation, ()))
+            )
+            state = (
+                attempt
+                if attempt and attempt.startswith("passed-")
+                else "landed-no-rule"
+            )
             modules = no_rule
         elif not modules:
             state = (

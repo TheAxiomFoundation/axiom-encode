@@ -332,19 +332,37 @@ def test_a_module_with_no_rules_never_lands_its_unit(repo):
     artifact = _artifact([("benefit", None, [])])
     reach = walk(artifact, ["benefit"])
     clean = {"outcome": "clean_candidate", "review": "yes", "ended_utc": "2026-12-01"}
-    (state,) = unit_states(
-        {"us/regulation/5": ("encode", None)},
-        cites=cites,
-        in_program=set(),
-        reach=reach,
-        provision_read=set(),
-        attempts={"us/regulation/5": [clean]},
-        no_rule_cites=no_rule,
+    deferred = {
+        "outcome": "deferred_module",
+        "review": "yes",
+        "ended_utc": "2026-12-02",
+    }
+
+    def state_of(attempts, unit_class="encode"):
+        (state,) = unit_states(
+            {"us/regulation/5": (unit_class, None)},
+            cites=cites,
+            in_program=set(),
+            reach=reach,
+            provision_read=set(),
+            attempts=attempts,
+            no_rule_cites=no_rule,
+        )
+        return state
+
+    for attempts in (None, {}, {"us/regulation/5": [clean, deferred]}):
+        state = state_of(attempts)
+        assert (state.state, state.modules) == (
+            "landed-no-rule",
+            ("us/regulations/deferred.yaml",),
+        )
+    # a newer reviewed candidate is progress the no-rule module does not hide
+    newer = {**clean, "ended_utc": "2026-12-03"}
+    assert state_of({"us/regulation/5": [deferred, newer]}).state == (
+        "passed-reviewer-yes"
     )
-    assert (state.state, state.modules) == (
-        "landed-no-rule",
-        ("us/regulations/deferred.yaml",),
-    )
+    excluded = state_of(None, "excluded")
+    assert excluded.modules == ("us/regulations/deferred.yaml",)
 
 
 def test_cli_writes_a_v1_scorecard(repo, tmp_path):
@@ -357,6 +375,10 @@ def test_cli_writes_a_v1_scorecard(repo, tmp_path):
 
     (repo / "programs/us/p").mkdir(parents=True)
     (repo / "programs/us/p/fy.yaml").write_text("program: us/p\noutputs: [out]\n")
+    (repo / "us/regulations/deferred.yaml").write_text(
+        "module:\n  source_verification:\n    corpus_citation_path: us/regulation/5\n"
+        "  deferred_outputs:\n    - name: d\n      reason: waits\nrules: []\n"
+    )
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "program")
     artifact = tmp_path / "a.json"
@@ -371,7 +393,12 @@ def test_cli_writes_a_v1_scorecard(repo, tmp_path):
     provisions.write_text(
         "\n".join(
             json.dumps({"citation_path": c, "heading": None, "body": "Pay 5 dollars."})
-            for c in ("us/regulation/1", "us/regulation/3", "us/regulation/9")
+            for c in (
+                "us/regulation/1",
+                "us/regulation/3",
+                "us/regulation/5",
+                "us/regulation/9",
+            )
         )
         + "\n"
     )
@@ -406,7 +433,8 @@ def test_cli_writes_a_v1_scorecard(repo, tmp_path):
     assert card["reach"]["provision_backed_rules"] == 1
     assert card["have"]["by_state"] == {
         "not-landed": 1,
-        "landed-no-rule": 0,
+        # a deferred-only module on the ref: never landed progress
+        "landed-no-rule": 1,
         "landed-not-in-program": 1,
         "landed-in-program-not-read": 0,
         "read-via-hand-written": 0,
