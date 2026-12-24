@@ -35,6 +35,7 @@ import yaml
 
 from . import dated_rule_join
 from .dated_rule_join import DatedRuleJoinError
+from .yaml_serialization import safe_dump_yaml
 
 # The build's own copy of the rule, relative to a country checkout.
 CHECKOUT_RULE_PATH: Final = Path("tools") / "dated_rule_join.py"
@@ -125,7 +126,7 @@ def stage_joined_checkout(
             shutil.copyfile(source, destination)
     for target, payload in join.payloads.items():
         _module_file(root, target).write_text(
-            yaml.safe_dump(dict(payload), sort_keys=False, width=4096)
+            safe_dump_yaml(dict(payload), sort_keys=False, width=4096)
         )
     return JoinedCheckout(
         root=root,
