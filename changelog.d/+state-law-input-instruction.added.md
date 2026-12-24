@@ -1,0 +1,1 @@
+The encoder prompt tells a federal unit that names State law to write the federal rule and to read the part that State law supplies from one declared input, instead of a deferral to State law. Other units get no change.
