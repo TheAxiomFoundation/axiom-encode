@@ -889,8 +889,14 @@ reason, and the row keeps the reading of its text.
 **What covers a part.** A rule's citation, a verbatim excerpt from inside the part,
 or a precise deferral. A label by itself is no excerpt. An excerpt that runs over
 two subsections counts for both, each with its share of the words; in a row with
-brackets it counts for neither. A part that only says "[Repealed]" or "[Revoked]"
-isn't asked for.
+brackets it counts for neither. The heading of the next subsection is no share of
+the one above it. A part that only says "[Repealed]" or "[Revoked]" isn't asked
+for, with or without a heading or a note such as "Compare: ..." below it.
+
+**What still goes unseen.** As with brackets, a short quote that the row prints in
+two parts counts for the shorter one, and a quote of a heading alone counts for the
+part above it. If the publisher leaves a mark out, the text of that label belongs to
+the part before it.
 
 **A deferral still gets a finding.** `complete-source-unit:deferral/reason-imprecise`
 reads the text without the marks. It finds no subsection (2) there and refuses
@@ -899,9 +905,10 @@ every deferral of one, a precise one too.
 **German sentences.** The reader of the text takes "section 80KW" for a German
 sentence 80. With an outline, the check doesn't ask for such a sentence if it
 starts at or after the first label, where the parts cover the same words, or in a
-heading right above the first label. A line above the first label counts as a
-heading only if it has no stop, colon, semicolon or dash and no such word as "must",
-"is" or "applies". Any other sentence there keeps its demand.
+heading right above the first label. That heading has to name another section, as in
+"Relationship with section 80KW of the Tax Administration Act 1994", with no stop,
+colon, semicolon or dash and no such word as "must", "is" or "applies". Any other
+sentence above the first label keeps its demand.
 
 ## Publisher marks in New Zealand formula and condition clauses
 

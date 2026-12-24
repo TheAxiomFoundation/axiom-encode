@@ -12097,13 +12097,24 @@ class _StructureReading:
         )
 
 
-_REPEALED_MARKED_PART = re.compile(r"\([^()]+\)\s*\[(?:Repealed|Revoked)\]")
+# The publisher's notes may follow it: "Compare: ..." and "Section 8(2): repealed,
+# on ...".
+_REPEALED_MARKED_PART = re.compile(
+    r"\([^()]+\)\s*\[(?:Repealed|Revoked)\]"
+    r"(?:\s*[\r\n]\s*(?:Compare:|[^:\r\n]{1,80}: "
+    r"(?:amended|inserted|repealed|replaced|revoked|substituted), on )[^\r\n]*)*\s*"
+)
+# The one form of heading above the first label that takes a false sentence away.
+# A list of verbs can't tell a heading from "Every pilot under section 80KW pays".
+_HEADING_ON_ANOTHER_SECTION = re.compile(
+    r"(?:Application|Effect|Exclusion|Meaning|Modification|Operation|Relationship) "
+    r"(?:from|of|to|with) sections? "
+)
 # A line with one of these can state law. A heading has none of them.
 _NOT_A_HEADING_LINE = re.compile(
-    r"[.;:?!\u2012-\u2015]|[,-][^\S\n]*$|"
+    r"[.;:?!\u2012-\u2015]|[,-]\s*$|"
     r"\b(?:must|shall|may|might|can|cannot|could|will|would|should|is|are|was|"
-    r"were|be|has|have|had|do|does|did|applies|apply|means|includes|include)\b",
-    re.MULTILINE,
+    r"were|be|has|have|had|do|does|did|applies|apply|means|includes|include)\b"
 )
 
 
@@ -12183,9 +12194,32 @@ def _bracketed_part_text(branch: SourceStructureBranch) -> str:
 
 
 def _is_repealed_marked_part(branch: SourceStructureBranch) -> bool:
-    """A part that only says "[Repealed]" has nothing to encode or defer."""
+    """A part that only says "[Repealed]" has nothing to encode or defer.
 
-    return _REPEALED_MARKED_PART.fullmatch(_bracketed_part_text(branch)) is not None
+    The heading of the next subsection stands in its text and says nothing of it.
+    """
+
+    text = _bracketed_part_text(branch)
+    return any(
+        _REPEALED_MARKED_PART.fullmatch(text[:end]) is not None
+        for end in (len(text), _end_before_next_heading(text, 0, len(text)))
+    )
+
+
+def _end_before_next_heading(text: str, start: int, end: int) -> int:
+    """Where ``start:end`` ends without a last line that reads like a heading.
+
+    The heading of the next subsection stands above its label, so in the part
+    before it. The only line below a label is never taken for one.
+    """
+
+    body = text[start:end].rstrip()
+    line = max(body.rfind("\n"), body.rfind("\r")) + 1
+    before = body[:line].rstrip()
+    # NUL ends a label here: the line is then all that its paragraph says.
+    if before.endswith("\0") or _NOT_A_HEADING_LINE.search(body[line:]):
+        return end
+    return start + line
 
 
 def _is_false_sentence(
@@ -12194,8 +12228,8 @@ def _is_false_sentence(
     """Whether the marks show that a "German sentence" is none.
 
     From the first label on, the parts cover every character of the row, and
-    each part is asked for by itself. Above it, only a sentence that starts in
-    a heading goes, with nothing but headings down to the first label: other
+    each part is asked for by itself. Above it, only a sentence goes that
+    starts in the last line, if that is a heading on another section: other
     words there can state law that no part covers.
     """
 
@@ -12204,12 +12238,12 @@ def _is_false_sentence(
     first = marked.branches[0].start
     if branch.start >= first:
         return True
-    line_start = max(source_text.rfind(end, 0, branch.start) for end in "\r\n") + 1
+    above = source_text[:first].rstrip()
+    line = max(above.rfind("\n"), above.rfind("\r")) + 1
     return (
-        _NOT_A_HEADING_LINE.search(
-            "\n".join(source_text[line_start:first].splitlines())
-        )
-        is None
+        branch.start >= line
+        and _HEADING_ON_ANOTHER_SECTION.match(above, line) is not None
+        and _NOT_A_HEADING_LINE.search(above, line) is None
     )
 
 
@@ -12225,7 +12259,8 @@ def _marked_parts_of_wider_excerpts(
     """The parts of excerpts that quote a label or more than one subsection.
 
     Each subsection's share of the excerpt counts like an excerpt of its own:
-    for the deepest part that holds all of it, if it has a word beside labels.
+    for the deepest part that holds all of it, if it has a word beside labels
+    and beside the heading of the next subsection.
     An excerpt that the row prints twice names no place and counts for none.
     """
 
@@ -12261,7 +12296,15 @@ def _marked_parts_of_wider_excerpts(
         for group in subsections:
             share = max(start, group[0].start), min(end, group[0].end)
             if share[0] >= share[1] or not re.search(
-                r"\w", unlabelled[share[0] : share[1]]
+                r"\w",
+                unlabelled[
+                    share[0] : min(
+                        share[1],
+                        _end_before_next_heading(
+                            unlabelled, group[0].start, group[0].end
+                        ),
+                    )
+                ],
             ):
                 continue
             holder = max(

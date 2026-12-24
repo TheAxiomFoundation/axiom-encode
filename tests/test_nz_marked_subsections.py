@@ -235,6 +235,19 @@ def test_an_excerpt_over_two_subsections_counts_for_the_deepest_holders():
     ]
 
 
+def test_the_heading_of_the_next_subsection_covers_nothing_with_it():
+    body = f"1\nThe levy is due.\n2\n{SECOND}\nPenalties\n3\nThe fine is due.\n"
+    marks = marks_of(body)
+    wide = rule("The levy is due.", "Penalties\n3\nThe fine is due.")
+    assert asked(analyze(body, [wide], marks)) == ["2"]
+    words = rule("The levy is due.", "on board.\nPenalties\n3\nThe fine")
+    assert asked(analyze(body, [words], marks)) == []
+    # A last line that is all its label has isn't a heading.
+    short = "1\na\nred kites\nb\nblue kites\n2\nStop it now\n3\nGo.\n"
+    wide = rule("red kites", "b\nblue kites\n2\nStop it now\n3\nGo.")
+    assert asked(analyze(short, [wide], marks_of(short))) == []
+
+
 def test_a_quote_without_the_label_between_its_words_is_not_verbatim():
     body = "1\nPay if—\na\nit flies; or\nb\nit falls.\n2\nStop.\n"
     quotes = rule("it flies; or it falls.")
@@ -268,8 +281,18 @@ def test_a_wrapper_or_a_repealed_part_has_no_words_to_ask_for():
     assert paths(body) == ["1", "1/a", "1/b", "2", "3", "4"]
     marks = marks_of(body)
     assert asked(analyze(body, [], marks)) == ["1/a", "1/b", "4"]
-    live = body.replace("[Repealed]", "[Repealed] Pay again.")
-    assert "2" in asked(analyze(live, [], marks_of(live)))
+    for more in (" Pay again.", "\nPay again.", "\nA pilot must pay\nReceipts"):
+        live = body.replace("[Repealed]", "[Repealed]" + more)
+        assert "2" in asked(analyze(live, [], marks_of(live)))
+    # The next heading and the publisher's notes add nothing to ask for.
+    for more in (
+        "\nReceipts",
+        "\nCompare: 1969 No 20 s 4",
+        "\nSection 8(2): repealed, on 1 April 2020, by section 3 of the Kites Act 2020.",
+        "\nCompare: 1969 No 20 s 4\nReceipts",
+    ):
+        gone = body.replace("[Repealed]", "[Repealed]" + more)
+        assert asked(analyze(gone, [], marks_of(gone))) == ["1/a", "1/b", "4"]
 
 
 # --- the outline -------------------------------------------------------------
@@ -490,12 +513,23 @@ def test_a_false_sentence_stays_where_nothing_else_asks_for_subsection_2():
         "Levy under section 80KW of the Kites Act\nNo person flies at night.",
         "Section 80KW applies to a pilot",
         "Levy under section 80KW of the Kites Act,\nbut only by day",
+        "Every pilot under section 80KW pays the levy",
+        "The levy under section 80KW equals $5 per kite",
+        "Relationship with section 80KW of the Kites Act\nEvery pilot pays",
+        "Relationship with section 80KW of the Kites Act that must be paid",
     ],
 )
 def test_a_false_sentence_in_a_lead_in_stays(above):
     body = f"{above}\n1\nThe levy is due.\n2\nStop.\n"
     before, after = _before_and_after(body, [], marks_of(body))
     assert sentences(before) == sentences(after) == ["satz-80"]
+
+
+def test_a_sentence_above_the_heading_stays():
+    body = f"Every pilot under section 70KI pays\n{HEADING}\n1\nGo.\n2\nStop.\n"
+    before, after = _before_and_after(body, [], marks_of(body))
+    assert sentences(before) == ["satz-70", "satz-80"]
+    assert sentences(after) == ["satz-70"]
 
 
 def test_a_boundary_under_a_false_sentence_is_asked_for_by_itself():
