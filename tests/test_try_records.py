@@ -1018,6 +1018,40 @@ def test_an_over_size_rejected_file_keeps_its_verdict(
     assert not destination.exists()
 
 
+@pytest.mark.parametrize("escalation", [False, True])
+def test_an_over_size_file_is_named_without_the_emit_flag(tmp_path, capsys, escalation):
+    small = Try(module("small"), b"[]\n", (MARKER,))
+    large = Try(module("large"), _sized(b"cases: [{}, {}]\n", LIMIT + 1), (MARKER,))
+    # The last try is the one that nothing reads back.
+    tries = [small, small, small, large] if escalation else [large]
+
+    attempt = encode(tmp_path, capsys, tries, escalation_enabled=escalation)
+
+    (record,) = attempt.run.outcome["rejected_candidate_oversize"]
+    assert record["cases"] == 2
+    assert "generation_retry_blocked" not in attempt.run.outcome
+
+
+@pytest.mark.parametrize(
+    ("raw", "cases"),
+    [
+        (b"- a: [1, 2]\n- [3, [4]]\n- &x 5\n- *x\n", 4),
+        (b"other: [1, 2]\ncases:\n- {a: [1]}\nlast: [3]\n", 1),
+        (b"other: cases\nvalue: [1, 2]\n", None),
+        (b"cases: none\n", None),
+        (b"- one\n- [\n", None),
+        (b"- \xfe\n", None),
+        # Deep enough to end the process if libyaml built the nodes.
+        (b"- name:\ta\n  v: " + b"[" * 60_000 + b"]" * 60_000 + b"\n", 1),
+    ],
+)
+def test_the_cases_of_an_over_size_companion_are_counted(tmp_path, raw, cases):
+    path = tmp_path / "2.test.yaml"
+    path.write_bytes(raw)
+
+    assert cli._oversize_companion_case_count(tmp_path, path) == cases
+
+
 def test_a_rejected_pair_at_the_size_limit_is_still_emitted(tmp_path, capsys):
     destination = tmp_path / "rejected"
     args = Harness()._make_args(

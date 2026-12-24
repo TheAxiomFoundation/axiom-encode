@@ -43703,23 +43703,55 @@ def _oversize_rejected_candidate_files(
 
 
 def _oversize_companion_case_count(root: Path, test_file: Path) -> int | None:
-    """Count an over-size companion's cases, or None if it can't be read."""
+    """Count an over-size companion's cases, or None if it can't be read.
 
+    Reads parser events and builds no nodes: libyaml's node builder recurses in
+    C, so a deeply nested file would end the process.
+    """
+
+    cases: int | None = None
+    depth = 0
+    root_mapping = False
+    root_children = 0
+    list_depth = None
+    after_cases_key = False
     try:
-        payload = yaml.load(
-            read_bounded_regular_file(
-                root,
-                test_file,
-                label="over-size companion tests",
-                max_bytes=8 * VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
-            ),
-            Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+        raw = read_bounded_regular_file(
+            root,
+            test_file,
+            label="over-size companion tests",
+            max_bytes=8 * VALIDATION_RETRY_CANDIDATE_MAX_FILE_BYTES,
         )
+        for event in yaml.parse(
+            raw, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        ):
+            if isinstance(event, yaml.CollectionEndEvent):
+                depth -= 1
+                if depth + 1 == list_depth:
+                    list_depth = None
+                continue
+            if not isinstance(event, yaml.NodeEvent):
+                continue
+            starts_list = isinstance(event, yaml.SequenceStartEvent)
+            if depth == 0:
+                root_mapping = isinstance(event, yaml.MappingStartEvent)
+                if starts_list:
+                    cases, list_depth = 0, 1
+            elif depth == list_depth and cases is not None:
+                cases += 1
+            elif depth == 1 and root_mapping:
+                # Keys and values alternate.
+                if after_cases_key and starts_list:
+                    cases, list_depth = 0, 2
+                root_children += 1
+                after_cases_key = (
+                    root_children % 2 == 1 and getattr(event, "value", None) == "cases"
+                )
+            if isinstance(event, yaml.CollectionStartEvent):
+                depth += 1
     except (OSError, RecursionError, ValueError, yaml.YAMLError):
         return None
-    if isinstance(payload, dict):
-        payload = payload.get("cases")
-    return len(payload) if isinstance(payload, list) else None
+    return cases
 
 
 def _record_oversize_rejected_candidate(
@@ -43730,8 +43762,6 @@ def _record_oversize_rejected_candidate(
 ) -> None:
     """Name the over-size files of a rejected candidate beside its findings."""
 
-    if "rejected_candidate_oversize" in outcome:
-        return
     files = _oversize_rejected_candidate_files(result, output_root=output_root)
     if not files:
         return
@@ -47949,11 +47979,6 @@ def _run_encode_attempts_with_retries(
                         "Retry candidate capture failed closed before output cleanup"
                     ),
                 }
-                _record_oversize_rejected_candidate(
-                    execution.result,
-                    execution.outcome,
-                    output_root=args.output,
-                )
                 next_model = None
             else:
                 failure = _FailedEncodeAttempt(
@@ -48002,6 +48027,10 @@ def _run_encode_attempts_with_retries(
             execution.result,
             outcome,
         )
+        if final_validator_rejected:
+            _record_oversize_rejected_candidate(
+                execution.result, outcome, output_root=args.output
+            )
         if emit_destination is not None and final_validator_rejected:
             final_issues = execution.validation_issues or (
                 _encode_outcome_issue(execution.result, outcome),
@@ -48020,11 +48049,6 @@ def _run_encode_attempts_with_retries(
                     "message": "The last rejected candidate could not be captured",
                 }
                 print(f"  final_rejected_candidate_blocked={type(exc).__name__}")
-                _record_oversize_rejected_candidate(
-                    execution.result,
-                    outcome,
-                    output_root=args.output,
-                )
             else:
                 emittable = (
                     *failed_attempts,
