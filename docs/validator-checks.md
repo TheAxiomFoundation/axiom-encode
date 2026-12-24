@@ -633,9 +633,9 @@ hold:
   `printed` start: this check does not compare an own-path quote with the unit
   text, and proof validation refuses that quote.
 
-The line is also a barrier. While a page prints it, the snapshot and the
-`expression_date` (there the revision date) are no basis, and a replacement
-carries no start. This is also so when the line gives no start: two lines, a
+The line is also a barrier. While a page prints it, the snapshot, the
+`expression_date` (there the revision date) and a `manual_revision_date` of the row
+are no basis, and a replacement carries no start. This is also so when the line gives no start: two lines, a
 second start date, another form, a line in another place, a future date, or a page
 that is not whole. Another form is any block that prints `revised`, `revision`,
 `rev.` or `updated` with a date and `effective` (also `eff.`, `effect`) with a date, in any order. The

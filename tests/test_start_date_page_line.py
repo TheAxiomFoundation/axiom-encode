@@ -530,6 +530,28 @@ def test_the_expression_date_is_no_basis_on_a_page_with_the_line(tmp_path, foote
     assert checked(tmp_path / "b", rows, rules("2026-04-13")) == ("metadata", [])
 
 
+@pytest.mark.parametrize("footer", [LINE, "last revised 04/13/2026 eff. 03/01/2026"])
+def test_the_rows_revision_date_is_no_basis_on_a_page_with_the_line(tmp_path, footer):
+    dated = {"manual_revision_date": "2026-04-13"}
+    rows = page(footer, metadata=dated)
+    assert checked(tmp_path / "a", rows, rules("2026-04-13", atom())) == NO_BASIS
+    _release, _attestation, _body, evidence = _candidate(tmp_path / "b", rows, UNIT)
+    assert evidence.preferred_metadata_start is None  # the prompt names no such date
+    # Without the effective date it stays a basis.
+    rows = page(REVISED, metadata=dated)
+    assert checked(tmp_path / "c", rows, rules("2026-04-13")) == ("revision", [])
+
+
+def test_the_line_dates_the_page_also_beside_a_revision_date(tmp_path):
+    rows = page(LINE, metadata={"manual_revision_date": "2026-04-13"})
+    assert checked(tmp_path / "a", rows, rules(START, atom())) == ACCEPTED
+    # The same day: the start still needs the atom of the line.
+    line = "last revised 03/01/2026 effective 03/01/2026"
+    rows = page(line, metadata={"manual_revision_date": START})
+    assert checked(tmp_path / "b", rows, rules(START, atom(line))) == ACCEPTED
+    assert checked(tmp_path / "c", rows, rules(START)) == NO_BASIS
+
+
 def test_no_start_is_carried_on_a_page_with_the_line(tmp_path):
     _release, _attestation, body, evidence = _candidate(tmp_path, page(LINE), UNIT)
     payload = rules("2025-10-01", atom())

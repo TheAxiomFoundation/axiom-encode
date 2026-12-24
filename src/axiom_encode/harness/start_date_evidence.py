@@ -570,9 +570,13 @@ class StartDateEvidence:
         effective label or an "effective" phrase of the unit text states too
         keeps the basis that it has without the revision date. An
         ``expression_date``, of the unit or of a component row, only repeats
-        the revision date.
+        the revision date. A manual page with an effective-date line
+        (:attr:`page_line`) has none: the line dates the text, and the
+        revision date is no ``metadata`` basis there either.
         """
 
+        if self.page_line is not None:
+            return frozenset()
         dates = (self.stated_metadata or MetadataStartDates()).dates
         others: set[date | None] = {
             value
@@ -656,7 +660,8 @@ class StartDateEvidence:
         date, readable or not, or an effective-date note
         (:data:`EFFECTIVE_DATE_NOTE_FIELDS`) prints one: the effective date
         then dates the text. So does an effective date in the unit text for a
-        revision date (:attr:`overridden_revision_dates`).
+        revision date (:attr:`overridden_revision_dates`), and so does the
+        effective-date line of a manual page (:attr:`page_line`).
         """
 
         read = self.stated_metadata or MetadataStartDates()
@@ -672,6 +677,7 @@ class StartDateEvidence:
             for name, value in stated
             if not (effective and name in CURRENCY_DATE_FIELDS)
             and value not in self.overridden_revision_dates
+            and not (self.page_line is not None and name == REVISION_DATE_FIELD)
         )
 
     @property
