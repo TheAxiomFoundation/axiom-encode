@@ -1287,10 +1287,42 @@ The root provisioner still reads every object from GitHub.
 
 **Not built.** The hosted job does not pass `--require-review`: that runs the
 model reviewer in the job, which is an API send. The passed review record and
-its binding stand in its place (see "Trusted review status" above). A
-pin cascade (receipt with `pin_cascade`) fails packaging, because
-publication of pinner manifests is not wired. An oracle
+its binding stand in its place (see "Trusted review status" above). An oracle
 comparison of old, new and reference values is not part of this lane.
+
+**Pin cascade publication (inactive).** A receipt with `pin_cascade` is
+published by one check, `reviewed_replacement_pin_cascade.verify_publication`,
+which reads the checkout through
+`prepare_signed_backfill.verify_cascade_publication`. The checkpoint calls it
+before it stages the signed changes, and the packaging step calls it again on
+the committed result. It refuses unless all four switches of the cascade are
+on, also for a signed receipt. The receipt alone says what may change:
+
+| Side | Path | Change |
+| --- | --- | --- |
+| signing run, on the candidate | canonical owner of the primary and of each pinner | added, or modified when the receipt supersedes it |
+| signing run, on the candidate | every other owner that the receipt supersedes | deleted |
+| candidate, on the receipt's base | the primary and each pinner module | modified |
+| candidate, on the receipt's base | the companion of the primary | modified, added when the base has none, or unchanged |
+
+Any other added, changed or deleted path refuses, and so does a named path
+that is missing or changed in another way, a mode change or a symlink. Each
+module must have a canonical RuleSpec path. Each pinner must replay from its
+base bytes through its recorded hash rewrites, and its owner manifest must
+state the census and the rewrites of the receipt. Each rewrite must move a pin
+of the primary or of another listed pinner from the hash of that file's old
+bytes to the hash of its new bytes; every reader of a receipt, the guard
+included, checks this. A pin that was already stale on the base is recorded
+and stays as it is. The derived index
+`.axiom/index/provisions_to_rules.json` is not in the receipt by path, so a
+cascade candidate that changes it refuses at admission, and here too. The
+check verifies no signature; the guard does, before staging and again before packaging. The packaged evidence of a cascade
+lists each pin refresh and each deleted owner, and the manifest inventory has
+one item per pin refresh, without the citation of the unit.
+
+A replacement without a cascade does not take this path. The checkpoint still
+refuses such a replacement when it deletes an owner in an older layout
+("deleted manifests require exactly one receipt-linked legacy replacement").
 
 **Installer.** The provisioner takes the new flag
 `--reviewed-replacement-selector` and can write the two new attestation keys.
