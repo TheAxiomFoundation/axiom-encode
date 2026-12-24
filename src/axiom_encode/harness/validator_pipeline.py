@@ -42542,7 +42542,7 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
-        if not self.engine_record_is_evidence:
+        if not getattr(self, "engine_record_is_evidence", True):
             # The same call as for a validation that names no engine commit.
             result = self._run_rulespec_ci_impl(rules_file)
             result.details["engine_record_unused"] = unused_engine_record(

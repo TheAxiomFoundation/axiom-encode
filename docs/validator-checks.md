@@ -1079,7 +1079,8 @@ The last two do not accept the record, because the formula check asks whether th
 printed operation occurs, not whether something was added. With a record, a formula
 such as `line_2 + line_1 + 1` would pass for "Line 2 plus line 1", where without
 one it is refused. So with the option these commands give the same verdict on a
-module as without it, and a right module that needs a record stays refused.
+module as without it, and a right module that needs a record stays refused
+(#2974).
 
 `admission-score` and `promote-reviewed-candidate` accept the option once, and only
 the engine that it names:
