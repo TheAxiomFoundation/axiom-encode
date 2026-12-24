@@ -28,6 +28,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -128,6 +129,11 @@ class KitRun:
     records: list[dict[str, Any]]
     module_paths: dict[str, Path | None] = field(default_factory=dict)
     left_out: dict[str, int] = field(default_factory=dict)
+
+    def check(self) -> None:
+        """The rules of a whole file, before it is written."""
+        with tempfile.TemporaryDirectory() as folder:
+            write_records(Path(folder) / self.file_name, self.records)
 
     @property
     def file_name(self) -> str:
@@ -256,6 +262,10 @@ def _run_dirs(kit: Kit, arm: str, run: str) -> tuple[Path, Path]:
     """(run folder, folder of its infrastructure attempts)."""
     flat = kit.run_root / "arms" / arm
     if (flat / "attempts").is_dir():
+        if run != "r1":
+            # Its attempts carry no run number, so another label would give
+            # the same attempts a second run id.
+            raise KitError(f"arm {arm} has one run, r1; got {run!r}")
         return flat, kit.run_root / "attempts-infra" / arm
     return flat / run, kit.run_root / "attempts-infra" / arm / run
 
@@ -443,9 +453,14 @@ def build_kit_run(
         out.records.extend(records)
     attempts = run_dir / "attempts"
     if attempts.is_dir():
-        unknown = sorted(d.name for d in attempts.iterdir() if d.name not in slugs)
+        folders = [d for d in attempts.iterdir() if d.is_dir()]
+        unknown = sorted(d.name for d in folders if d.name not in slugs)
         if unknown:
             raise KitError(f"{arm}/{run}: attempts of units outside the list {unknown}")
+        # A folder without timing.json: the attempt still runs, or was killed.
+        unfinished = sum(not (d / "timing.json").exists() for d in folders)
+        if unfinished:
+            out.left_out["attempts-unfinished"] = unfinished
     # Attempts that the runner stopped or voided are no measurement. They are
     # counted here, so a reader sees that they exist.
     for kind in sorted(kit.run_root.glob("attempts-*")):
@@ -466,16 +481,6 @@ def write_kit_run(kit: Kit, run: KitRun, out_dir: Path) -> Path:
     """
     out_dir = Path(out_dir)
     path = out_dir / run.file_name
-    attempts = sum(r["kind"] == "attempt" for r in run.records)
-    if path.exists():
-        before = sum(r["kind"] == "attempt" for r in read_local_run(path).records)
-        if attempts < before:
-            raise KitError(
-                f"{path.name} holds {before} attempts and the kit now has "
-                f"{attempts}; the file is kept"
-            )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    write_records(path, run.records)
     index_path = out_dir / "index.json"
     index = (
         json.loads(index_path.read_text(encoding="utf-8"))
@@ -484,6 +489,19 @@ def write_kit_run(kit: Kit, run: KitRun, out_dir: Path) -> Path:
     )
     if index.get("schema") != KIT_RECORDS_SCHEMA or index.get("kit") != kit.name:
         raise KitError("index.json belongs to another kit")
+    if path.exists():
+        on_disk = read_local_run(path)
+        if on_disk.run_id != run.run_id:
+            raise KitError(f"{path.name} holds run {on_disk.run_id!r}")
+        before = sum(r["kind"] == "attempt" for r in on_disk.records)
+        attempts = sum(r["kind"] == "attempt" for r in run.records)
+        if attempts < before:
+            raise KitError(
+                f"{path.name} holds {before} attempts and the kit now has "
+                f"{attempts}; the file is kept"
+            )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_records(path, run.records)
     index["files"][run.file_name] = {
         "sha256": _sha_file(path),
         "run_id": run.run_id,

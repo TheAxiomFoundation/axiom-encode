@@ -140,7 +140,9 @@ run row is `cross_origin`.
 The rows go to a JSON-lines ledger outside Git. The key is the encoder commit
 and the run id: three runs of one encoder are three rows, the same run twice
 refuses, and one run id with two commits refuses. Rows from before this key
-stay readable. A row with unmeasured units refuses unless `--allow-partial`;
+stay readable. The automatic previous row is the highest earlier version: a
+run row before a stored one, then the row with the most measured units, then
+the one added last. A row with unmeasured units refuses unless `--allow-partial`;
 to replace such a row later, retire its line first. A complete run row can also write an
 `encodebench.org/run/v1` suite-run file with a `reference` block, evidence
 `local-unsigned` and the label "local run"; as on the local A/B path, this

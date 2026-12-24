@@ -470,6 +470,24 @@ def test_ledger_key_is_the_encoder_commit_and_the_run_id(tmp_path, reference):
     assert len(read_ledger(ledger)) == 2
 
 
+def test_the_previous_row_is_the_most_complete_run(reference):
+    empty = _outcomes(reference, set())
+    few = _outcomes(reference, set(), measured=set(reference.citations[:3]))
+    rows = [
+        _row(reference, empty, "0.2.2461", rep="-r1"),
+        _row(reference, empty, "0.2.2461", rep="-r2"),
+        _row(reference, few, "0.2.2461", rep="-r3"),
+    ]
+    new = _row(reference, empty, "0.2.2479")
+    assert previous_row(rows, new)["run_id"] == "run-0.2.2461-r2"
+    new["comparison"] = compare_rows(rows[1], new)
+    site = site_run_record(new, published="2026-12-24", publish_local_unsigned=True)
+    assert site["reference"]["comparison"]["previous"] == {
+        "version": "0.2.2461",
+        "origin": "run",
+    }
+
+
 def test_a_kit_row_is_a_previous_row_only_by_name(tmp_path, reference):
     ledger = tmp_path / "ledger.jsonl"
     empty = _outcomes(reference, set())
@@ -486,6 +504,9 @@ def test_a_kit_row_is_a_previous_row_only_by_name(tmp_path, reference):
         previous_row(rows, new, run_id="kit-0.2.2480")
     with pytest.raises(ReferenceError, match="no installed runtime"):
         site_run_record(named, published="2026-12-24", publish_local_unsigned=True)
+    new["comparison"] = compared
+    with pytest.raises(ReferenceError, match="compared with a kit arm"):
+        site_run_record(new, published="2026-12-24", publish_local_unsigned=True)
 
 
 def test_records_that_the_reader_refuses_are_not_written(tmp_path):

@@ -1761,7 +1761,8 @@ def previous_row(
     """The row to compare with: the named run, or the last earlier runtime.
 
     Without ``run_id``: the ledger row of the highest earlier encoder version
-    of the same reference, a ``run`` row before a ``stored`` one. A ``kit``
+    of the same reference, a ``run`` row before a ``stored`` one, then the row
+    with the most measured units, then the one added last. A ``kit``
     row is used only by name, because an arm can be a draft that never became
     a runtime, or can carry an option that no runtime has.
     """
@@ -1783,7 +1784,8 @@ def previous_row(
     best = max(_version_key(r["encoder"]["version"]) for r in earlier)
     candidates = [r for r in earlier if _version_key(r["encoder"]["version"]) == best]
     runs = [r for r in candidates if r["origin"] == "run"]
-    return (runs or candidates)[-1]
+    # max keeps the first of equals, so read the ledger from its end.
+    return max(reversed(runs or candidates), key=lambda r: r["units_measured"])
 
 
 def append_ledger(path: Path, row: Mapping[str, Any]) -> None:
@@ -1810,6 +1812,21 @@ def append_ledger(path: Path, row: Mapping[str, Any]) -> None:
         )
     with Path(path).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def _public_comparison(comparison: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The comparison without the local run id and commit of the other row."""
+    if comparison is None:
+        return None
+    if "kit" in comparison["origins"]:
+        raise ReferenceError(
+            "the row is compared with a kit arm; a site point compares runtimes"
+        )
+    previous = comparison["previous"]
+    return {
+        **comparison,
+        "previous": {k: previous[k] for k in ("version", "origin")},
+    }
 
 
 def site_run_record(
@@ -1872,6 +1889,6 @@ def site_run_record(
             "controls_refused_correctly": row["controls"]["refused_correctly"],
             "controls": row["controls"]["units"],
             "correct": row["correct"],
-            "comparison": row["comparison"],
+            "comparison": _public_comparison(row["comparison"]),
         },
     }

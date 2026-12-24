@@ -98,7 +98,7 @@ class KitFolder:
         (self.run_root / "freeze.json").write_text(json.dumps({"state": self.state}))
 
     def attempt(
-        self, arm="A", run=1, citation=PASSING, *, infra=None, crash=False, **timing
+        self, arm="A", run=1, citation=PASSING, *, infra=None, crash=False, timing=None
     ) -> Path:
         slug = citation.replace("/", "-")
         label = [f"r{run}"] if self.repeats else []
@@ -126,7 +126,7 @@ class KitFolder:
                     "exit_code": 1 if crash else 0,
                     "timed_out_outer": False,
                     "rate_auth_signals": ["status 429"] if infra is not None else [],
-                    **timing,
+                    **(timing or {}),
                 }
             )
         )
@@ -242,6 +242,9 @@ def test_a_kit_without_repeats_has_run_r1(tmp_path, reference):
     loaded = load_kit(kit.root)
     assert kit_runs(loaded) == [("A", "r1")]
     assert build_kit_run(loaded, "A", "r1", kit.texts()).by_status()["ok"] == 1
+    # The same attempts must not get a second run id.
+    with pytest.raises(KitError, match="one run, r1"):
+        build_kit_run(loaded, "A", "r2", kit.texts())
 
 
 def test_infra_and_stopped_attempts(kit):
@@ -249,27 +252,30 @@ def test_infra_and_stopped_attempts(kit):
     kit.attempt(infra=2)
     kit.attempt()
     (kit.run_root / "attempts-aborted" / "A" / "r1" / "x.1").mkdir(parents=True)
+    unfinished = kit.attempt(citation=EXTRA)
+    (unfinished / "timing.json").unlink()
+    (unfinished.parent / ".DS_Store").write_text("")
     run = build_kit_run(load_kit(kit.root), "A", "r1", kit.texts())
     assert run.by_status()["infra"] == 2 and run.by_status()["ok"] == 1
-    assert run.left_out == {"attempts-aborted": 1}
+    assert run.left_out == {"attempts-aborted": 1, "attempts-unfinished": 1}
 
 
 @pytest.mark.parametrize(
     "timing, message",
     [
-        ({"freeze_sha256": "0" * 64}, "freeze_sha256"),
-        ({"encoder": "0.2.2490 " + "f" * 40}, "encoder"),
-        ({"arm": "B"}, "arm"),
-        ({"run": 2}, "run"),
-        ({"citation": EXTRA}, "citation"),
-        ({"limit_s": 60.0}, "limit_s"),
+        ({"freeze_sha256": "0" * 64}, "timing.json has freeze_sha256 "),
+        ({"encoder": "0.2.2490 " + "f" * 40}, "timing.json has encoder "),
+        ({"arm": "B"}, "timing.json has arm "),
+        ({"run": 2}, "timing.json has run "),
+        ({"citation": EXTRA}, "timing.json has citation "),
+        ({"limit_s": 60.0}, "timing.json has limit_s "),
         ({"replay": True}, "replayed"),
         ({"command": ["encode"]}, "options"),
         ({"rate_auth_signals": ["status 429"]}, "status infra"),
     ],
 )
 def test_an_attempt_of_another_run_is_refused(kit, timing, message):
-    kit.attempt(**timing)
+    kit.attempt(timing=timing)
     with pytest.raises(KitError, match=message):
         build_kit_run(load_kit(kit.root), "A", "r1", kit.texts())
 
@@ -320,6 +326,36 @@ def test_a_repeat_never_loses_attempts(kit, tmp_path):
     with pytest.raises(KitError, match="the file is kept"):
         write_kit_run(loaded, build_kit_run(loaded, "A", "r1", kit.texts()), tmp_path)
     assert path.read_bytes() == first
+
+
+def test_records_of_another_kit_are_not_overwritten(tmp_path, reference):
+    out = tmp_path / "out"
+    kits = [KitFolder(tmp_path / name, reference) for name in ("one", "two")]
+    kits[1].root = kits[1].root.rename(kits[1].root.with_name("another-kit"))
+    kits[1].run_root = kits[1].root / "run"
+    kits[1].units = kits[1].root / "units.tsv"
+    kits[1].config.update(run_root=str(kits[1].run_root), units_file=str(kits[1].units))
+    kits[1].freeze()
+    built = []
+    for kit in kits:
+        kit.attempt()
+        loaded = load_kit(kit.root)
+        built.append((loaded, build_kit_run(loaded, "A", "r1", kit.texts())))
+    path = write_kit_run(*built[0], out)
+    first = path.read_bytes()
+    with pytest.raises(KitError, match="another kit"):
+        write_kit_run(*built[1], out)
+    (out / "index.json").unlink()
+    with pytest.raises(KitError, match="holds run"):
+        write_kit_run(*built[1], out)
+    assert path.read_bytes() == first
+
+
+def test_check_applies_the_rules_of_the_whole_file(kit):
+    texts = {**kit.texts(), EXTRA: _text(PASSING)}
+    run = build_kit_run(load_kit(kit.root), "A", "r1", texts)
+    with pytest.raises(ValueError, match="names two units"):
+        run.check()
 
 
 def test_unit_list_headings(tmp_path):
@@ -379,6 +415,8 @@ def test_cli_folds_each_kit_run_into_its_own_row(kit, cli, reference, tmp_path):
     assert fold("A", "r2", "--allow-partial", "--compare-to", first) == 0
     assert fold("B", "r1", "--allow-partial", "--compare-to", first) == 0
     assert fold("A", "r1", "--allow-partial") != 0  # the same run again
+    assert fold("A", "r7", "--allow-partial") != 0
+    assert fold("Z", "r1", "--allow-partial") != 0
     assert fold("A", "r2", "--caveat", "c") != 0
     rows = read_ledger(ledger)
     assert [r["run_id"][-4:] for r in rows] == ["A.r1", "A.r2", "B.r1"]

@@ -321,7 +321,9 @@ def cmd_kit_records(args: argparse.Namespace) -> int:
         raise ValueError("the kit has no attempt folder for that arm and run")
     for arm, run in runs:
         built = build_kit_run(kit, arm, run, texts, runner_name=args.runner_name)
-        if not args.check:
+        if args.check:
+            built.check()
+        else:
             write_kit_run(kit, built, args.out_dir or kit.root / "records")
         print(
             json.dumps(
@@ -343,6 +345,8 @@ def _kit_row(args: argparse.Namespace, reference, manifest_sha: str) -> dict[str
     if not (args.arm and args.run):
         raise ValueError("--kit needs --arm and --run")
     kit = load_kit(args.kit)
+    if (args.arm, args.run) not in kit_runs(kit):
+        raise ValueError(f"the kit has no run {args.run!r} of arm {args.arm!r}")
     deviations = reference_deviations(kit, args.arm, reference)
     texts = corpus_texts(kit, load_corpus_texts)
     run = build_kit_run(

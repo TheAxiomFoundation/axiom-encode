@@ -418,8 +418,8 @@ file). It needs no change in the kit: it reads `config.json`, the unit list,
 stays valid. `--check` builds and validates the records and writes nothing; it
 also works before the run and then shows that every unit has its identity.
 `suite.manifest_sha256` is the digest of the unit list. A unit without an
-attempt has a note. An attempt that the runner stopped or voided is only
-counted (`left_out`).
+attempt has a note. An attempt that the runner stopped or voided, or that
+has no `timing.json` yet, is only counted (`left_out`).
 
 The command stops when the config or the unit list differs from the freeze,
 when an attempt belongs to another freeze, arm, run or encoder or is a replay,
