@@ -85,7 +85,9 @@ def test_each_carriable_start_is_offered_with_its_place():
     )
 
 
-@pytest.mark.parametrize("start", ["0001-01-01", "1974-01-01", "2024-01-01"])
+@pytest.mark.parametrize(
+    "start", ["0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"]
+)
 def test_a_default_start_is_not_offered_beside_a_real_one(start):
     content = _module(("allowance", start), ("second_rule", "2008-10-01"))
     assert [name for name, *_ in _offered(content)] == ["second_rule"]
