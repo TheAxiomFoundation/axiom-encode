@@ -516,18 +516,28 @@ versions), in this order (`start_basis`):
   and `on or after` (`for months on or after`); or, with its capital at the start
   of the text or of a sentence, `On or after`, `As of` or `From`, also behind an
   exception without an inner comma (`Except as provided in subsection (3), on and
-  after`); or a change of an amount (`increased to $1,600 on`). Or the text prints
+  after`); or a change of an amount (`increased to $1,600 on`); or an event that
+  the rule is about and `on or after` (`made`, `purchased`, `issued`, `begun`,
+  `occurring`, `earned`, `owed`, `took place`, `placed in service`, `medical
+  assistance`, a `return`, `claim` or `application` that is `filed`), when the clause has no `who`, `whom` or `whose`;
+  or `On` that opens a sentence (also behind `Notwithstanding ...,`) with `shall`
+  or `will` in the next words; or `on` with `and on each October 1 thereafter`
+  behind the date. Or the text prints
   the date and also says `beginning after` the day before it. These take the basis
   away: the end of a rule (`repeal`, `expire`, `terminate`, `sunset`, `cease`,
   `discontinue`, `suspend`, `void`, `eliminate`, `abolish`, `inoperative`, `no
   longer`, `shall not apply`, `not be allowed`) in the clause
   before the date or in the next 120 characters of its sentence; `before`,
   `until`, `end`, `not`, `no` or `unless` after the last comma before the date;
-  and `example` in the 400 characters before it. So `lawfully residing in the
+  and `example` in the 400 characters before it. `subsection (1) does not apply to`
+  behind the date starts an exception and is no end, and `at` or `as of the end of
+  the` fiscal year is none. So `lawfully residing in the
   United States on August 22, 1996`, `until January 1, 2005`, `by September 30,
   2006` and `convictions after August 22, 1996` are no start. Known costs, right
-  starts that are refused: `sales made on or after`, a change day behind a bare
-  `on`, `shall be in effect on`, `retroactive to`, a period without a start word
+  starts that are refused: an event in other words (`leases signed on or after`),
+  `tax years ending on or after December 31, 1987` (a yearly rule that starts on that
+  day misses the tax year 1987), the day after an event day (`placed in service after
+  December 31, 2021`), a change day behind a bare `on` inside a sentence, `shall be in effect on`, `retroactive to`, a period without a start word
   (`for the period May 1, 1983, through July 31, 1984`), `from`, `as of` or `on and
   after` inside a sentence, in a list item or behind a heading, an exception with
   an inner comma, an amount without a change verb, a rule whose own text ends

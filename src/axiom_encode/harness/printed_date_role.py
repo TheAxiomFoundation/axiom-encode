@@ -51,10 +51,39 @@ _START_LEAD = re.compile(
     re.IGNORECASE,
 )
 # "For tax years that begin after December 31, 2011" starts on 1 January 2012.
+# An event that the rule itself is about: "for sales made on or after". Each
+# word stands here because two readers named it on a statute page. A person's
+# past is not one ("an alien who entered on or after"), see _PERSON. "Tax years
+# ending on or after December 31, 1987" is not one: a yearly rule that starts on
+# that day misses the tax year 1987. The day
+# after an event day is no form: "any vehicle placed in service after December
+# 31, 2023" stands in an exclusion of 26 USC 30D, beside "before January 1, 2024".
+_EVENT_LEAD = re.compile(
+    r"\b(?:made|purchased|issued|begun|occurring|earned|owed|took\s+place"
+    r"|placed\s+in\s+service|medical\s+assistance"
+    r"|(?:returns?|claims?|applications?)\b[^.,;:\u2014]{0,25}\bfiled)"
+    rf"\s+{_AFTER}(?:\s?\u2014\s*(?:\([0-9A-Za-z]{{1,5}}\)\s*)*)?\s*$",
+    re.IGNORECASE,
+)
 _DAY_BEFORE_LEAD = re.compile(
     r"\b(?:effective|beginning|commencing|starting|begins?|commences?|starts?)"
     r"\s+after\s*$",
     re.IGNORECASE,
+)
+_PERSON = re.compile(r"\b(?:who|whom|whose)\b", re.IGNORECASE)
+# "On December 1, 2021, the support amount will be": the sentence opens with the
+# day, and the next words say what then happens.
+_ON_LEAD = re.compile(
+    r"(?:(?:^|\.\)?\s)\s*(?:\([0-9A-Za-z.]{1,5}\)\s*)*(?-i:On)"
+    r"|(?:^|\.\)?\s)\s*(?:\([0-9A-Za-z.]{1,5}\)\s*)*(?-i:Notwithstanding)\b"
+    r"(?:[^,.;:\u2014]|\.(?=\d))*,\s*on)\s*$",
+    re.IGNORECASE,
+)
+_THEN = re.compile(r"^\s?,\s[^:]*\b(?:shall|will)\b", re.IGNORECASE)
+# "on October 1, 2025, and on each October 1 thereafter"
+_YEARLY_LEAD = re.compile(r"\b(?:on|as\s+of)\s*$", re.IGNORECASE)
+_YEARLY = re.compile(
+    r"^\s?,?\sand\s(?:on\s)?(?:each|every)\s(?:\w+\s){1,3}thereafter\b", re.IGNORECASE
 )
 # "shall be increased to $1,600 on January 1, 1985, to $1,700 on"
 _AMOUNT_LEAD = re.compile(
@@ -84,6 +113,15 @@ _LIMIT = re.compile(
     r"\b(?:end(?:s|ed|ing)?|before|prior\s+to|until|not|no(?!\.)|unless)\b",
     re.IGNORECASE,
 )
+# "Beginning January 1, 2014, subsection (1) of this section does not apply to"
+# starts an exception, and "as of the end of the fiscal year commencing on" ends
+# nothing.
+_EXCEPTION_STARTS = re.compile(
+    r"\b(?:subsection|paragraph|subparagraph|subdivision)(?:\s?\([0-9A-Za-z.]{1,5}\))+"
+    r"(?:\s+of\s+this\s+\w+)?\s+(?:does|do|shall)\s+not\s+apply\s+to\b",
+    re.IGNORECASE,
+)
+_AT_THE_END = re.compile(r"\b(?:as\s+of|at)\s+the\s+end\s+of\s+the\b", re.IGNORECASE)
 _EXAMPLE = re.compile(r"\bexamples?\b", re.IGNORECASE)
 _CLAUSE_END = re.compile(r"[;:\u2014\[]|[.)]\s+(?=[A-Z(])")
 _SENTENCE_END = re.compile(r"[.;](?=\s|$)")
@@ -117,7 +155,7 @@ def starts_a_rule(
     December 31, 2011" starts the period on a printed 1 January 2012.
     """
 
-    return any(_is_start(text, *span, _START_LEAD, _AMOUNT_LEAD) for span in spans) or (
+    return any(_is_start(text, *span, *_LEADS) for span in spans) or (
         bool(spans) and starts_the_next_day(text, day_before)
     )
 
@@ -132,11 +170,20 @@ def _is_start(text: str, start: int, end: int, *leads: re.Pattern[str]) -> bool:
     # The mark keeps a cut text from looking like the start of the text.
     cut = "\u2026" if start > _READ else ""
     before = cut + _SPACE.sub(" ", text[max(0, start - _READ) : start])
-    if not any(lead.search(before) for lead in leads):
-        return False
-    after = _SENTENCE_END.split(_SPACE.sub(" ", text[end : end + _READ_AFTER]))[0]
+    follows = _SPACE.sub(" ", text[end : end + _READ_AFTER])
     clause = _CLAUSE_END.split(before.rstrip(" :\u2014"))[-1]
-    last = _COMMA.split(clause.rstrip(" ,"))[-1]
+    if not (
+        any(lead.search(before) for lead in leads)
+        or leads == _LEADS
+        and (
+            (_EVENT_LEAD.search(before) and not _PERSON.search(clause))
+            or (_ON_LEAD.search(before) and _THEN.search(follows))
+            or (_YEARLY_LEAD.search(before) and _YEARLY.search(follows))
+        )
+    ):
+        return False
+    after = _EXCEPTION_STARTS.sub("applies to", _SENTENCE_END.split(follows)[0])
+    last = _AT_THE_END.sub("in the", _COMMA.split(clause.rstrip(" ,"))[-1])
     return not (
         _RULE_END.search(clause)
         or _RULE_END.search(after)
@@ -144,3 +191,6 @@ def _is_start(text: str, start: int, end: int, *leads: re.Pattern[str]) -> bool:
         or _LIMIT.search(last)
         or _EXAMPLE.search(before)
     )
+
+
+_LEADS = (_START_LEAD, _AMOUNT_LEAD)
