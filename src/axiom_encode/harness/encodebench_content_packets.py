@@ -37,6 +37,7 @@ from axiom_encode.corpus_resolver import (
     CorpusResolutionError,
     LocalCorpusRelease,
     iter_active_local_corpus_rows,
+    resolve_local_corpus_source,
 )
 from axiom_encode.harness.encodebench_facts import queue_outcome_class
 
@@ -52,6 +53,8 @@ CONTROL_TYPES = ("attention", "miss_estimate")
 PACKET_CASES = 20
 PACKET_CHARACTERS = 230_000
 CASE_CHARACTERS = 90_000
+#: A control is small, so that it fits in every packet beside the cases.
+CONTROL_CHARACTERS = 25_000
 #: Tried in order until a case fits: rows below, characters of each, units near
 #: it, characters of each, characters of an imported module, of the unit text.
 CASE_LIMITS = (
@@ -66,6 +69,7 @@ _CITATION = re.compile(
 _IMPORT = re.compile(r"^\s*-\s+[\"']?(us(?:-[a-z]{2})?:[^\s\"'#]+)", re.MULTILINE)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _NOT_A_DATE_FIELD = frozenset({"version", "source_path", "id"})
+QUEUE_RESULTS = ("passed", "not_passed", "no_rules")
 _RULE_FREE = frozenset({"deferred_module", "deferred_only", "non_computational"})
 
 
@@ -130,6 +134,7 @@ def draw(
     end_day: date,
     cases: int,
     seed: int,
+    reviewer_model: str,
     programs: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The production stream: a seeded draw from the reviewed passes of a window.
@@ -168,13 +173,20 @@ def draw(
     def stratum(citation: str) -> str:
         return f"{programs.get(citation, NO_PROGRAM)}|{source_kind(citation)}"
 
-    queue: dict[str, Counter[str]] = defaultdict(Counter)
-    for citation in ran:
-        cell = queue[stratum(citation)]
-        cell["units_ran"] += 1
-        cell["reviewed_passes"] += citation in newest
-        # Only modules without a rule: neither a pass nor a refusal.
-        cell["no_rules"] += citation in rule_free - with_rules - set(newest)
+    # The units themselves, as short digests: a unit that runs in two weeks must
+    # count once in a report over both.
+    queue: dict[str, dict[str, list[str]]] = defaultdict(
+        lambda: {name: [] for name in QUEUE_RESULTS}
+    )
+    for citation in sorted(ran):
+        if citation in newest:
+            result = "passed"
+        elif citation in rule_free - with_rules:
+            # Only modules without a rule: neither a pass nor a refusal.
+            result = "no_rules"
+        else:
+            result = "not_passed"
+        queue[stratum(citation)][result].append(sha256(citation)[:12])
     if not newest:
         raise ContentReadError("the window has no gate pass with a reviewer yes")
     rng = random.Random(seed)
@@ -192,7 +204,8 @@ def draw(
         "seed": seed,
         "population": len(order),
         "strata": dict(sorted(Counter(map(stratum, order)).items())),
-        "queue": {name: dict(cell) for name, cell in sorted(queue.items())},
+        "queue": dict(sorted(queue.items())),
+        "reviewer_model": reviewer_model,
         "cases": [
             {
                 "citation": citation,
@@ -221,6 +234,8 @@ def run_cases(
     row: Mapping[str, Any],
     records: Iterable[Mapping[str, Any]],
     run_dir: Path,
+    *,
+    reviewer_model: str,
 ) -> dict[str, Any]:
     """A stream from one run of a panel: its reviewer-yes passes on real rules.
 
@@ -242,7 +257,10 @@ def run_cases(
     cases = []
     for unit in row["per_unit"]:
         citation = unit["citation"]
-        if not unit["reviewer_yes"] or unit["kind"].endswith("_control"):
+        # The two are independent in a row: a refused module can have a reviewer yes.
+        if not (unit["gate_pass"] and unit["reviewer_yes"]):
+            continue
+        if unit["kind"].endswith("_control"):
             continue
         if citation not in last:
             raise ContentReadError(f"no record of the reviewed pass of {citation}")
@@ -267,6 +285,7 @@ def run_cases(
         "schema": STREAM_SCHEMA,
         "stream": stream,
         "reference_run_id": row["run_id"],
+        "reviewer_model": reviewer_model,
         "cases": cases,
     }
 
@@ -282,10 +301,12 @@ def load_controls(path: Path) -> list[dict[str, Any]]:
     """Control cases: JSON lines with a module whose fault is known.
 
     Keys: ``id``, ``type``, ``citation``, ``module`` (relative to the file),
-    ``module_sha256``, ``fault`` (what is wrong) and ``found_by``.
+    ``module_sha256``, ``policy_commit`` (null when the module imports nothing),
+    ``fault`` (what is wrong) and ``found_by``.
     """
     path = Path(path).expanduser()
-    keys = {"id", "type", "citation", "module", "module_sha256", "fault", "found_by"}
+    keys = {"id", "type", "citation", "module", "module_sha256", "policy_commit"}
+    keys |= {"fault", "found_by"}
     controls = []
     for number, line in enumerate(path.read_text("utf-8").splitlines(), start=1):
         if not line.strip():
@@ -386,16 +407,27 @@ def _date_fields(value: Mapping[str, Any], prefix: str = "") -> Iterable[str]:
             yield f"{prefix}{key}={item[:120]}"
 
 
-def _import_text(name: str, commit: str | None, policy_repo: Path | None) -> str | None:
-    if policy_repo is None or not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
-        return None
-    file = name.replace(":", "/", 1) + ".yaml"
+def _git(policy_repo: Path, *words: str) -> str | None:
     result = subprocess.run(
-        ["git", "-C", str(policy_repo), "show", f"{commit}:{file}"],
-        capture_output=True,
-        text=True,
+        ["git", "-C", str(policy_repo), *words], capture_output=True, text=True
     )
     return result.stdout if result.returncode == 0 else None
+
+
+def _import_texts(
+    names: Sequence[str], commit: str | None, policy_repo: Path | None
+) -> dict[str, str | None]:
+    """The imported modules in the policy tree of the encode, when it is given."""
+    if policy_repo is None or not names:
+        return dict.fromkeys(names)
+    if not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
+        raise ContentReadError("a module with imports has no policy commit")
+    if _git(policy_repo, "cat-file", "-e", f"{commit}^{{commit}}") is None:
+        raise ContentReadError(f"{policy_repo} has no commit {commit}")
+    return {
+        name: _git(policy_repo, "show", f"{commit}:{name.replace(':', '/', 1)}.yaml")
+        for name in names
+    }
 
 
 def render_case(
@@ -412,25 +444,30 @@ def render_case(
     row = corpus.row(citation)
     if row is None:
         return None, "the unit is not in the corpus release"
-    stated = re.search(r"source_sha256:\s*[\"']?([0-9a-f]{64})", module)
-    if stated and row.body and stated[1] != sha256(row.body):
-        return None, "the text of the unit changed after the encode"
     below = corpus.below(citation)
     if not row.body and not any(r.body for r in below):
         return None, "the unit has no text"
+    stated = re.search(r"source_sha256:\s*[\"']?([0-9a-f]{64})", module)
+    if stated:
+        try:
+            # Of a unit without its own text, this is the text of its rows below.
+            now = resolve_local_corpus_source(citation, corpus.release)
+        except CorpusResolutionError:
+            return None, "the text of the unit does not resolve"
+        if stated[1] not in (now.stored_body_sha256, now.resolved_text_sha256):
+            return None, "the text of the unit changed after the encode"
     own = {citation, *(r.row.citation_path for r in below)}
     parts = citation.split("/")
     parents = [corpus.row("/".join(parts[:n])) for n in range(3, len(parts))]
     named = [corpus.row(name) for name in sorted(set(_CITATION.findall(module)))]
     near = {
         r.row.citation_path: r
-        for r in (*parents, *corpus.around(citation), *named)
+        for r in (*parents, *named, *corpus.around(citation))
         if r is not None and r.row.citation_path not in own
     }
-    imports = {
-        name: _import_text(name, case.get("policy_commit"), policy_repo)
-        for name in sorted(set(_IMPORT.findall(module)))[:10]
-    }
+    imports = _import_texts(
+        sorted(set(_IMPORT.findall(module))), case.get("policy_commit"), policy_repo
+    )
     dates = [
         f"source_as_of={row.row.source_as_of}",
         f"expression_date={row.row.expression_date}",
@@ -457,6 +494,8 @@ def render_case(
             text.append(_clip(body, import_limit) if body else "(not shown)")
         text.append("--- UNITS NEAR IT (not part of the unit)")
         text += [_row_text(r, unit_limit) for r in list(near.values())[:units]]
+        if len(near) > units:
+            text.append(f"[cut here: {len(near) - units} more units]")
         rendered = "\n".join(text) + "\n"
         if len(rendered) <= CASE_CHARACTERS:
             break
@@ -486,7 +525,8 @@ def write_reader(
         [(folder / "cases" / f"{i}.txt").read_text(encoding="utf-8") for i in ids]
     )
     target = folder / "readers" / name
-    target.mkdir(parents=True)
+    # A folder that the key does not name is left from a step that was stopped.
+    target.mkdir(parents=True, exist_ok=True)
     (target / "prompt.txt").write_text(prompt, encoding="utf-8")
     key["readers"].append(
         {
@@ -498,11 +538,17 @@ def write_reader(
     )
 
 
-def _bins(sizes: Mapping[str, int], order: Sequence[str], room: int) -> list[list[str]]:
-    """Cases in packets, below the case and the character limit."""
+def _bins(
+    sizes: Mapping[str, int], order: Sequence[str], *, room: int, reserve: int = 0
+) -> list[list[str]]:
+    """Cases in packets, below the case and the character limit.
+
+    ``reserve`` characters stay free for the control cases. The brief and the
+    line above each case count too.
+    """
     packets: list[list[str]] = [[]]
     used = 0
-    limit = PACKET_CHARACTERS * room // PACKET_CASES
+    limit = PACKET_CHARACTERS - len(brief()) - 1_000 - reserve
     for case in order:
         if packets[-1] and (len(packets[-1]) >= room or used + sizes[case] > limit):
             packets.append([])
@@ -571,8 +617,18 @@ def build_packets(
     order = sorted(texts)
     rng.shuffle(order)
     sizes = {case_id: len(text) for case_id, text in texts.items()}
-    packets = _bins(sizes, order, PACKET_CASES - len(CONTROL_TYPES))
     taken = {c["citation"] for _, c in entries}
+    shown: dict[str, str] = {}
+    for control in controls:
+        text, reason = render_case(control, corpus, policy_repo)
+        if text is not None and len(text) > CONTROL_CHARACTERS:
+            reason = f"it has more than {CONTROL_CHARACTERS} characters"
+        if text is None or reason:
+            raise ContentReadError(f"control {control['id']}: {reason}")
+        shown[control["id"]] = text
+    reserve = len(CONTROL_TYPES) * max(map(len, shown.values()), default=0)
+    room = PACKET_CASES - len(CONTROL_TYPES)
+    packets = _bins(sizes, order, room=room, reserve=reserve)
     number = 0
     for kind in CONTROL_TYPES:
         pool = [c for c in controls if c["type"] == kind]
@@ -588,13 +644,10 @@ def build_packets(
                 )
             control = pool.pop()
             taken.add(control["citation"])
-            text, reason = render_case(control, corpus, policy_repo)
-            if text is None:
-                raise ContentReadError(f"control {control['id']}: {reason}")
             number += 1
             case_id = f"k{number:03}"
             key["cases"][case_id] = {"stream": "control", **control}
-            texts[case_id] = text
+            texts[case_id] = shown[control["id"]]
             packet.append(case_id)
     (folder / "cases").mkdir(parents=True, exist_ok=True)
     for case_id, text in texts.items():

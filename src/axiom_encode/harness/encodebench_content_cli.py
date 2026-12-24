@@ -66,6 +66,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
         end_day=args.end_day,
         cases=args.cases,
         seed=args.seed,
+        reviewer_model=args.reviewer_model,
         programs=programs,
     )
     _write_stream(args.out, stream)
@@ -79,6 +80,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         json.loads(args.row.read_text(encoding="utf-8")),
         [json.loads(line) for line in lines if line.strip()],
         args.run_dir,
+        reviewer_model=args.reviewer_model,
     )
     _write_stream(args.out, stream)
     return 0
@@ -129,7 +131,11 @@ def cmd_fold(args: argparse.Namespace) -> int:
         append_row(args.ledger, row)
     (args.folder / "results.jsonl").write_text(results, encoding="utf-8")
     write_json(args.folder / "row.json", row)
-    print(json.dumps(row, sort_keys=True))
+    counts = {
+        name: {k: v for k, v in block.items() if k not in ("cells", "units")}
+        for name, block in row["streams"].items()
+    }
+    print(json.dumps({**row, "streams": counts}, sort_keys=True))
     return 0
 
 
@@ -166,6 +172,11 @@ def add_content_read(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--records", type=Path, required=True)
     run.add_argument("--run-dir", type=Path, required=True)
     run.add_argument("--out", type=Path, required=True)
+    for parser in (sample, run):
+        # The records do not name it, and a reader may not be of its family.
+        parser.add_argument(
+            "--reviewer-model", required=True, help="model of the reviewer of the runs"
+        )
 
     packets = step("packets", "write the first packets and the key", cmd_packets)
     packets.add_argument("folder", type=Path)

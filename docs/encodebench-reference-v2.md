@@ -173,14 +173,15 @@ the `reference_run_id`. The block of each stream holds:
 | `fault` | two votes for the same wrong formula |
 | `fault_run` | of these, the test case ran in the engine and showed the fault |
 | `unsettled` | not in the rate, always shown |
-| `close` | right or fault, and a reader on that side calls it a close reading; it changes no verdict and no rate |
+| `close` | right or fault, and a reader whose vote decided calls it a close reading; it changes no verdict and no rate |
 | `start_wrong` | two votes for a wrong start date |
 | `weighted_rate` | the headline, with its interval and effective sample (production only) |
-| `cells` | the same counts per program and source kind, beside the units that the queue ran and passed in the same days (production only) |
+| `cells` | the same counts per program and source kind, beside the units that the queue ran in the same days, as short digests, so that a unit of two weeks counts once in the pass rate (production only) |
 | `units` | the result of each unit, for the pairs (core and cells only) |
 
 The row also holds `controls` (found of shown, by type), `protocol` (digest of the
-brief and of the launch), the reader model and the tokens.
+brief and of the launch), the reader model, and the tokens with those of refused
+answers.
 
 A **wrong formula** is any of these: a missing or extra condition, exception or
 limit; a wrong value, comparison, period or rounding; a wrong result for
@@ -277,9 +278,9 @@ one folder outside Git, because it holds modules and texts.
 | Step | What it does |
 |---|---|
 | `sample` | draws the production stream from the queue's result files, with the pass counts of the same days |
-| `run` | takes the reviewer-yes passes of one run of a panel |
+| `run` | takes the gate passes with a reviewer yes of one run of a panel |
 | `packets` | writes one prompt per reader, the same bytes for readers A and B, and the key |
-| `read` | starts a fresh reader on each open packet. **The only step that calls a model.** It refuses a model of the encoder's family |
+| `read` | starts a fresh reader on each open packet. **The only step that calls a model.** It refuses a model of the family of the encoder or its reviewer |
 | `next` | writes packets for a third reader, or for the fresh one after the engine check, and lists what each open case waits for |
 | `fold` | writes the ledger row. An open case stops it |
 | `report` | the headline table over the last four reads of one protocol and one reader model |
@@ -290,17 +291,21 @@ one folder outside Git, because it holds modules and texts.
   not run.
 - A case whose module is gone or changed, or whose text changed after the
   encode, is not read. It counts as unsettled, with its reason.
-- A packet holds at most 20 cases and 230,000 characters. A long case first
-  loses text of the units near it. A cut always says how much is missing.
-- `packets` stops when a packet has no control of each type. **No file of
+- A packet holds at most 20 cases and 230,000 characters, with the brief and the
+  control cases. A long case first loses text of the units near it; the units
+  that the module names stay longest. A cut always says how much is missing.
+- `packets` stops when a packet has no control of each type, or when a control has
+  more than 25,000 characters. **No file of
   control cases exists yet**: the planted and the attention cases are made before
   the first weekly read.
 - `sample` takes the program of a unit from a file. Until the program table
   exists (step 7) every unit is "not named".
 
 **Dry run without a reader.** The window 2026-12-17 to 2026-12-23 had 1,033
-candidates with a reviewer yes. The draw of 80 gave six packets of 11 to 16
-cases, 1.1 million characters for each of the two readers. No case was left out.
+candidates with a reviewer yes. The 80 drawn cases and 12 of a stored core run gave
+six packets of 12 to 18 cases, 1.3 million characters for each of the two
+readers. No case was left out.
+There were no control cases in it, and they need room of their own.
 
 ### Cost and frequency
 

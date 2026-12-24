@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from collections import Counter
 from datetime import date
@@ -36,6 +37,7 @@ from axiom_encode.harness.encodebench_content_read import (
 VERSION = "0.2.9999"
 RUN = "q001-example-run"
 WINDOW = {"first_day": date(2026, 12, 17), "end_day": date(2026, 12, 24)}
+WINDOW["reviewer_model"] = "gpt-6"
 
 
 def _attempt(citation, *, outcome="clean_candidate", review="yes", day=20, **over):
@@ -93,13 +95,14 @@ def test_the_population_is_the_newest_reviewed_pass_of_the_window():
     stream = draw(records, **WINDOW, cases=80, seed=1, programs={unit: "snap"})
     assert [c["module_sha256"] for c in stream["cases"]] == ["b" * 64]
     assert stream["cases"][0]["weight"] == 1
+    one, four, six, seven = (sha256(f"us/statute/7/{n}")[:12] for n in (1, 4, 6, 7))
     assert stream["queue"] == {
         "not named|federal statute": {
-            "units_ran": 3,
-            "reviewed_passes": 0,
-            "no_rules": 1,
+            "passed": [],
+            "not_passed": [four, seven],
+            "no_rules": [six],
         },
-        "snap|federal statute": {"units_ran": 1, "reviewed_passes": 1, "no_rules": 0},
+        "snap|federal statute": {"passed": [one], "not_passed": [], "no_rules": []},
     }
     with pytest.raises(ContentReadError, match="no gate pass"):
         draw(records[3:4], **WINDOW, cases=80, seed=1)
@@ -144,7 +147,9 @@ def build(tmp_path, release):
         path.write_text(text)
         return path
 
-    def make(cases=4, *, folder="read", controls=6, read_id="r1", days=(17, 24)):
+    def make(
+        cases=4, *, folder="read", controls=6, read_id="r1", days=(17, 24), note=""
+    ):
         records = []
         for n in range(1, cases + 1):
             citation = f"us-xx/statute/1-{n}"
@@ -164,7 +169,7 @@ def build(tmp_path, release):
         known = []
         for n in range(controls):
             citation = f"us-xx/statute/1-{60 - n}"
-            path = write(f"k{n}", _module(citation, "_wrong"))
+            path = write(f"k{n}", _module(citation, "_wrong") + note)
             known.append(
                 {
                     "id": f"control-{n}",
@@ -172,6 +177,7 @@ def build(tmp_path, release):
                     "citation": citation,
                     "module": str(path),
                     "module_sha256": sha256(path.read_bytes()),
+                    "policy_commit": None,
                     "fault": "the limit is 600",
                     "found_by": "planted",
                 }
@@ -303,6 +309,84 @@ def test_a_long_case_is_cut_and_says_so(build, monkeypatch):
     assert "Rule 1: a\n[cut here: 25 more characters]" in text
 
 
+def _case(tmp_path, citation, text="", **over):
+    path = tmp_path / "m.yaml"
+    path.write_text(_module(citation) + text)
+    return {
+        "citation": citation,
+        "module": str(path),
+        "module_sha256": sha256(path.read_bytes()),
+        **over,
+    }
+
+
+def test_the_units_that_the_module_names_come_before_its_neighbours(tmp_path, release):
+    names = "".join(f"# us-xx/statute/1-{n}\n" for n in range(40, 54))
+    case = _case(tmp_path, "us-xx/statute/1-5", names)
+    text, _ = packets.render_case(case, packets.CorpusView(release))
+    near = text.split("--- UNITS NEAR IT")[1]
+    assert near.count("[us-xx/statute/1-4") == 10 and "[us-xx/statute/1-51]" in near
+    # 14 named and 6 neighbours, 12 shown.
+    assert "[us-xx/statute/1-6]" not in near and "[cut here: 8 more units]" in near
+
+
+def test_imports_come_from_the_policy_tree_of_the_encode(tmp_path, release):
+    repo = tmp_path / "policy"
+
+    def git(*words):
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                *words,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    (repo / "us-xx").mkdir(parents=True)
+    (repo / "us-xx" / "limit.yaml").write_text("shared: yes\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "x")
+    view = packets.CorpusView(release)
+    unit = "us-xx/statute/1-1"
+    text = "imports:\n  - us-xx:limit#a\n  - us-xx:gone\n"
+    case = _case(tmp_path, unit, text, policy_commit=git("rev-parse", "HEAD"))
+    shown, _ = packets.render_case(case, view, repo)
+    assert "--- IMPORTED MODULE us-xx:limit\nshared: yes" in shown
+    assert "--- IMPORTED MODULE us-xx:gone\n(not shown)" in shown
+    with pytest.raises(ContentReadError, match="has no commit"):
+        packets.render_case({**case, "policy_commit": "a" * 40}, view, repo)
+    # A control without its commit would show "(not shown)" and stand out.
+    with pytest.raises(ContentReadError, match="no policy commit"):
+        packets.render_case({**case, "policy_commit": None}, view, repo)
+
+
+def test_a_packet_stays_below_its_limit_with_its_controls(build, monkeypatch):
+    # Room for the brief, two controls and about four cases.
+    folder, _ = build(1, folder="probe", controls=2)
+    size = max(p.stat().st_size for p in (folder / "cases").iterdir())
+    limit = len(brief()) + 1_000 + 6 * size + size // 2
+    monkeypatch.setattr(packets, "PACKET_CHARACTERS", limit)
+    folder, key = build(9, controls=20)
+    sizes = [
+        len((folder / "readers" / r["folder"] / "prompt.txt").read_text())
+        for r in key["readers"]
+    ]
+    assert len(sizes) >= 4 and max(sizes) <= limit
+    monkeypatch.setattr(packets, "CONTROL_CHARACTERS", 10)
+    with pytest.raises(ContentReadError, match="more than 10 characters"):
+        build(9, folder="other")
+
+
 def test_a_packet_that_shows_a_run_is_refused(tmp_path, release):
     path = tmp_path / "m.yaml"
     path.write_text(_module("us-xx/statute/1-1") + f"# {RUN}\n")
@@ -410,6 +494,19 @@ def test_a_reader_runs_once_in_an_empty_folder(build, monkeypatch):
     assert not read_state(folder).open
     with pytest.raises(ContentReadError, match="family of the encoder"):
         run_readers(folder, model="gpt-7", command=command)
+    key = json.loads((folder / "key.json").read_text())
+    key["streams"][0]["reviewer_model"] = "opus"
+    (folder / "key.json").write_text(json.dumps(key))
+    with pytest.raises(ContentReadError, match="or its reviewer"):
+        run_readers(folder, model="claude-x", command=command)
+
+
+def test_a_reader_that_does_not_end_is_rejected(build):
+    folder, _ = build(4)
+    command = (sys.executable, "-c", "import time; time.sleep(60)")
+    counts = run_readers(folder, model="claude-x", command=command, timeout=0.5)
+    assert counts == {"answered": 0, "rejected": 2}
+    assert "timed out" in (folder / "readers/p01-B/rejected-1.json").read_text()
 
 
 def test_the_real_reader_has_no_tool_and_no_setting():
@@ -493,6 +590,25 @@ def test_a_fault_that_the_engine_does_not_show_needs_a_new_one(
     assert (case.result, case.waits_for) == (result, waits)
 
 
+def test_only_the_votes_that_decide_make_a_close_case():
+    votes = {
+        r: {"verdict": F, "start": "right", "close": c}
+        for r, c in {"A": True, "B": False, "D": False}.items()
+    }
+    case = reads.CaseState("c", {}, votes)
+    engine = {("c", 1): "not_shown", ("c", 2): "shown"}
+    reads._settle(case, {("c", ("A", "B")): True}, engine)
+    assert (case.fault_by, case.close) == (("D",), False)
+
+
+def test_a_step_that_was_stopped_can_run_again(build):
+    folder, key = build(4)
+    case_id = next(i for i in key["cases"] if i.startswith("c"))
+    _answer(folder, lambda c, r: F if (c, r) == (case_id, "A") else None)
+    (folder / "readers" / "q01-C").mkdir()
+    assert next_packets(folder) == ["q01-C"]
+
+
 def test_a_whole_read(build, tmp_path):
     folder, key = build(5, controls=2)
     ids = {c["citation"]: i for i, c in key["cases"].items()}
@@ -551,7 +667,7 @@ def test_a_whole_read(build, tmp_path):
         "attention": {"shown": 2, "found": 1},
         "miss_estimate": {"shown": 2, "found": 1},
     }
-    assert row["cost"]["readers"] == 4
+    assert row["cost"]["readers"] == 4 and row["cost"]["rejected"] == 0
     assert str(tmp_path) not in json.dumps(row)
     assert "a household" not in json.dumps(row)
 
@@ -566,10 +682,14 @@ def test_a_whole_read(build, tmp_path):
         ("engine.jsonl", [_engine("c001", 3, "shown")], "does not fit"),
         ("engine.jsonl", [_engine("c001", 1, "maybe")], "does not fit"),
         ("engine.jsonl", [_engine("c001", 1, "shown")] * 2, "there twice"),
+        ("decisions.jsonl", [_same("c001", "AB")], "no FAULT of each"),
+        ("decisions.jsonl", [_same("k001", "A")], "no FAULT of each"),
+        ("engine.jsonl", [_engine("c001", 1, "shown")], "no settled fault"),
     ],
 )
 def test_a_wrong_answer_file_is_refused(build, name, lines, message):
     folder, _ = build(4)
+    _answer(folder, lambda case, reader: None)
     _add(folder, name, *lines)
     with pytest.raises(ContentReadError, match=message):
         read_state(folder)
@@ -614,13 +734,25 @@ def test_the_ledger_and_the_report(build, tmp_path, capsys):
     )
     text = capsys.readouterr().out
     assert "2 reads up to 2026-12-24" in text
-    assert "| **All** | 100% (92% to 100%) of 44 | 14% (6% to 27%) | 6 of 44 |" in text
+    # The same 22 units ran in both weeks: they count once in the pass rate, and
+    # their 44 modules count in the fault rate.
+    assert "| **All** | 100% (85% to 100%) of 22 | 14% (6% to 27%) | 6 of 44 |" in text
     assert "| not named, state statute | " in text
     assert "| attention | 0 of 8 |" in text
     # Another reader model starts a new line: the older reads do not count.
     third = {**second, "read_id": "w4", "reader_models": ["claude-y"]}
     third["read_on"] = "2026-12-31"
     assert "1 reads up to 2026-12-31" in report([first, second, third])
+
+
+def test_a_unit_counts_once_with_its_best_result():
+    weeks = [
+        {"passed": ["a"], "not_passed": ["b", "c"], "no_rules": ["d", "e"]},
+        {"passed": ["b"], "not_passed": ["a", "d"], "no_rules": []},
+    ]
+    # a and b passed, c and d did not, e has no rule.
+    assert reads._queue_rate(weeks) == "50% (15% to 85%) of 4"
+    assert reads._queue_rate([]) == "no unit"
 
 
 def test_a_small_cell_shows_no_rate(build):
@@ -645,6 +777,7 @@ def _run_files(tmp_path, run_id="reference-1", units=("1-1", "1-2")):
             {
                 "citation": citation,
                 "reviewer_yes": True,
+                "gate_pass": True,
                 "kind": "duty_control" if name == "1-9" else "computed_rule",
             }
         )
@@ -662,20 +795,28 @@ def _run_files(tmp_path, run_id="reference-1", units=("1-1", "1-2")):
 
 
 def test_a_run_gives_its_reviewed_passes_without_controls(tmp_path):
-    row, records, run_dir = _run_files(tmp_path)
+    row, records, run_dir = _run_files(tmp_path, "r", ("1-1", "1-2", "1-3"))
     row["per_unit"][1]["reviewer_yes"] = False
-    stream = run_cases("core", row, records, run_dir)
+    row["per_unit"][2]["gate_pass"] = False
+    stream = run_cases("core", row, records, run_dir, reviewer_model="gpt-6")
     assert [c["citation"] for c in stream["cases"]] == ["us-xx/statute/1-1"]
     assert Path(stream["cases"][0]["module"]).is_file()
-    assert stream["reference_run_id"] == "reference-1"
+    assert stream["reference_run_id"] == "r"
     with pytest.raises(ContentReadError, match="not of the run"):
-        run_cases("core", {**row, "run_id": "other"}, records, run_dir)
+        run_cases(
+            "core",
+            {**row, "run_id": "other"},
+            records,
+            run_dir,
+            reviewer_model="gpt-6",
+        )
 
 
 def test_core_reads_are_paired_on_the_units_of_both(tmp_path, release):
     rows = []
     for number, units in enumerate((("1-1", "1-2", "1-3"), ("1-1", "1-2")), 1):
-        stream = run_cases("core", *_run_files(tmp_path, f"reference-{number}", units))
+        files = _run_files(tmp_path, f"reference-{number}", units)
+        stream = run_cases("core", *files, reviewer_model="gpt-6")
         folder = tmp_path / f"core-{number}"
         key = build_packets(
             folder,
@@ -697,6 +838,10 @@ def test_core_reads_are_paired_on_the_units_of_both(tmp_path, release):
     text = report(rows)
     assert "Core: 0 faults of 2 cases read." in text
     assert "2 pairs, 1 better, 0 worse. 1 units have no pair" in text
+    ledger = tmp_path / "ledger.jsonl"
+    append_row(ledger, rows[0])
+    with pytest.raises(ContentReadError, match="already holds run"):
+        append_row(ledger, {**rows[0], "read_id": "again"})
 
 
 def test_the_commands_from_sample_to_fold(tmp_path, release, monkeypatch, capsys):
@@ -727,6 +872,7 @@ def test_the_commands_from_sample_to_fold(tmp_path, release, monkeypatch, capsys
 
     drawing = ("sample", "--queue-results", results, "--first-day", "2026-12-17")
     drawing += ("--end-day", "2026-12-24", "--seed", 3, "--out", sample)
+    drawing += ("--reviewer-model", "gpt-6")
     assert run(*drawing) == 0
     assert run(*drawing) == 2  # a sample is drawn once
     building = ("packets", folder, "--stream", sample, "--read-id", "w1", "--seed", 1)
