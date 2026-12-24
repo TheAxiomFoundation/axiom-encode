@@ -1,0 +1,1 @@
+Composition-module and whole-tree replacement validation now join two fiscal years of one document before they compose a program, as the rulespec-us program build does. A program that imports both years is no longer refused for duplicate rule names. A checkout whose own join rule differs from the packaged copy is refused.

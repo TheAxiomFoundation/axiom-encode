@@ -48,6 +48,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Final, Iterable, Mapping
 
+from .dated_rule_join import DatedRuleJoinError
+from .program_year_join import check_composed_program, stage_joined_checkout
+
 # --- The switch. OFF. ---------------------------------------------------------
 UNIVERSE_VALIDATION_ENABLED: Final[bool] = False
 SWITCHED_OFF: Final = "reviewed replacement whole-tree validation is switched off"
@@ -655,10 +658,19 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
     """Compose one ProgramSpec and compile it as the publishing build does."""
     _require_enabled()
     composed = work / "composed.yaml"
+    # The build joins two years of one document before it composes, and so does
+    # this; the composer, the closure and the engine then read the staged tree.
+    program_spec = tree / spec
+    try:
+        joined = stage_joined_checkout(tree, program_spec, work)
+    except DatedRuleJoinError as exc:
+        return _failure("join: ", str(exc), tree, work)
+    if joined is not None:
+        tree, program_spec = joined.root, joined.spec
     result = _run(
         [
             str(tools.composer),
-            str(tree / spec),
+            str(program_spec),
             "-o",
             str(composed),
             "--rulespec-root",
@@ -669,6 +681,11 @@ def compile_program(tools: Tools, tree: Path, spec: str, work: Path) -> UnitResu
     )
     if result.returncode != 0:
         return _failure("compose: ", result.stderr + result.stdout, tree, work)
+    if joined is not None:
+        try:
+            check_composed_program(joined, composed)
+        except DatedRuleJoinError as exc:
+            return _failure("join: ", str(exc), tree, work)
     imports = _composed_imports(composed)
     try:
         loaded = engine_closure(tree, imports)
@@ -1752,7 +1769,9 @@ def run_companion_tests(
             compiled = cli.run_rulespec_compile(
                 binary=binary,
                 program=program,
-                rulespec_roots=roots,
+                rulespec_roots=(
+                    pipeline._composed_compile_roots(program) if composition else roots
+                ),
                 output=compiled_path,
                 cwd=checkout_cwd,
                 env=env,
