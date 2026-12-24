@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,10 @@ def _fp(issues: list[str], **kwargs) -> str:
     return _outcome(issues, **kwargs)[1]
 
 
+# Expiry dates move with the clock, so no fixture date expires under the suite.
+_EXPIRES = (date.today() + timedelta(days=60)).isoformat()
+
+
 def _entry(path: str, fingerprint: str, *, pending: str | None = None) -> str:
     text = (
         f'  "{path}":\n'
@@ -95,7 +100,7 @@ def _entry(path: str, fingerprint: str, *, pending: str | None = None) -> str:
         f'      fingerprint: "{fingerprint}"\n'
         '      owner: "@owner"\n'
         '      issue: "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"\n'
-        '      expires: "2027-03-08"\n'
+        f'      expires: "{_EXPIRES}"\n'
     )
     if pending is not None:
         text += (
@@ -103,7 +108,7 @@ def _entry(path: str, fingerprint: str, *, pending: str | None = None) -> str:
             f'      fingerprint: "{pending}"\n'
             '      owner: "@owner"\n'
             '      issue: "https://github.com/TheAxiomFoundation/rulespec-us/issues/1"\n'
-            '      expires: "2027-03-08"\n'
+            f'      expires: "{_EXPIRES}"\n'
         )
     return text
 

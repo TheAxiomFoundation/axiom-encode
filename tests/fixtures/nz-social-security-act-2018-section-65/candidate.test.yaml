@@ -1,0 +1,91 @@
+- name: entitlement_enabled_with_accommodation_costs
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-04-01'
+    end: '2026-04-01'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: true
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: true
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: false
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: false
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: holds
+- name: entitlement_blocked_without_accommodation_costs
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-04-01'
+    end: '2026-04-01'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: false
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: true
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: false
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: false
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: not_holds
+- name: accommodation_costs_and_assets_requirement_met_without_exclusions
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-06-16'
+    end: '2026-06-16'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: true
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: true
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: false
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: false
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: holds
+- name: no_accommodation_costs
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-06-16'
+    end: '2026-06-16'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: false
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: true
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: false
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: false
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: not_holds
+- name: assets_requirement_not_met
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-06-16'
+    end: '2026-06-16'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: true
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: false
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: false
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: false
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: not_holds
+- name: social_housing_exclusion_blocks_entitlement
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-06-16'
+    end: '2026-06-16'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: true
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: true
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: true
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: false
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: not_holds
+- name: other_funding_exclusion_blocks_entitlement
+  period:
+    period_kind: custom
+    name: day
+    start: '2026-06-16'
+    end: '2026-06-16'
+  input:
+    nz:statutes/act/public/2018/0032/section/65#input.has_accommodation_costs: true
+    nz:statutes/act/public/2018/0032/section/65#input.meets_assets_requirement_under_section_423: true
+    nz:statutes/act/public/2018/0032/section/65#input.social_housing_exclusion_applies: false
+    nz:statutes/act/public/2018/0032/section/65#input.other_funding_exclusion_applies: true
+  output:
+    nz:statutes/act/public/2018/0032/section/65#accommodation_supplement_entitlement: not_holds

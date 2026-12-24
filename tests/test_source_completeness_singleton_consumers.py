@@ -58,7 +58,9 @@ def _reader_callsites():
 
 CALLSITES = _reader_callsites()
 EXPECTED_CONSUMERS = {
+    ("bracket_schedule_rows", "shown_incomes"): 1,
     ("floor_retained_referral_evidence", "_witnesses"): 1,
+    ("allocation_sentence", "_share_over_import_rises"): 1,
     ("actual_repayment_boundary_evidence", "_witnesses"): 1,
     ("printed_signed_format_evidence", "witnesses"): 1,
     ("actual_floor_evidence", "witnesses"): 1,
@@ -76,13 +78,16 @@ EXPECTED_CONSUMERS = {
     ("local_relation_source_evidence", "remaining_chart_witnesses"): 1,
     ("local_relation_source_evidence", "expense_group_witnesses"): 1,
     ("reporting_route_evidence", "certify_reporting_routes"): 1,
+    ("reviewed_readings", "witness"): 1,
     ("partnership_reporting_evidence", "certify_partnership_reporting"): 1,
+    ("marked_list_witness", "_shown_facts"): 1,
     ("measurement_role_evidence", "evidence"): 1,
     ("measurement_role_evidence", "_current_evidence"): 1,
     ("source_completeness", "_annual_source_evidence"): 1,
     ("source_completeness", "_annual_form_source_evidence"): 1,
     ("source_completeness", "_formula_execution_is_source_branch_witness"): 2,
     ("source_completeness", "_unasserted_reached_formula_dependency_names"): 1,
+    ("source_completeness", "_with_resolved_imported_judgments"): 1,
     ("source_completeness", "_case_dependency_environment"): 2,
     ("source_completeness", "_unconditional_nonapplicability_witnesses"): 1,
     ("source_completeness", "_source_owned_residence_text_intervention"): 2,

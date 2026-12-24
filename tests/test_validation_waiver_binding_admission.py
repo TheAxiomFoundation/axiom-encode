@@ -14,6 +14,7 @@ import copy
 import hashlib
 import json
 import re
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,7 +45,9 @@ def _clear_waiver_ledger_caches():
     cli._VALIDATION_WAIVER_LEDGER_BYTES_BY_SHA256.clear()
 
 
-EXPIRES = "2026-12-21"
+# Expiry dates move with the clock, so no fixture date expires under the suite.
+EXPIRES = (date.today() + timedelta(days=60)).isoformat()
+LATER_EXPIRES = (date.today() + timedelta(days=61)).isoformat()
 
 
 def _record(marker: str, *, state: str = "active", expires: str = EXPIRES) -> str:
@@ -212,7 +215,7 @@ def test_covered_waiver_renewal_makes_per_file_manifest_stale(frozen_repo):
     digest = _write_ledger(frozen_repo, covered="a", other="b")
     _sign(frozen_repo, _per_file_payload(frozen_repo, digest))
     _commit(frozen_repo.repo, "per-file manifest")
-    _write_ledger(frozen_repo, covered="a", other="b", covered_expires="2027-01-15")
+    _write_ledger(frozen_repo, covered="a", other="b", covered_expires=LATER_EXPIRES)
     _commit(frozen_repo.repo, "renew the covered file's waiver")
     issues = _admission_issues(frozen_repo)
     assert any(

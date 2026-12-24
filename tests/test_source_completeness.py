@@ -29060,7 +29060,7 @@ def test_formula_execution_fails_closed_on_non_boolean_guard_and_alias_conflict(
     )
 
 
-def test_match_uses_last_arm_as_runtime_fallback():
+def test_match_has_no_result_when_no_arm_covers_the_value():
     rule = {
         "versions": [
             {
@@ -29077,7 +29077,7 @@ def test_match_uses_last_arm_as_runtime_fallback():
             rule,
             {"input": {"filing_status": "unknown"}},
         )
-        == "match:1"
+        is None
     )
 
 
@@ -29092,6 +29092,8 @@ def test_bare_match_patterns_resolve_as_runtime_names(
     pattern: str,
     pattern_input: dict[str, str],
 ):
+    """Neither pattern takes the first arm, and only a final `_` is a fallback."""
+
     rule = {
         "versions": [
             {
@@ -29113,7 +29115,7 @@ def test_bare_match_patterns_resolve_as_runtime_names(
                 }
             },
         )
-        == "match:1"
+        is None
     )
 
 

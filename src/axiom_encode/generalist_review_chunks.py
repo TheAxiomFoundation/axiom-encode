@@ -11,10 +11,15 @@ prompt is unchanged. A larger candidate is split:
 - the source excerpt after a blank line, and inside a paragraph that is
   larger than one chunk after a line break.
 
-A cut is always the first character after a line feed, so no line is split,
-and it is never inside a root-level entry, so no rule and no test case is
-split. The chunks of one text, joined in order, are that text: every byte is
-in exactly one chunk.
+When those cuts give no plan, the module may also be cut at the start of an
+item of ``module.interpretations`` (#2869). Each item is one recorded reading
+of the law. A module that has a plan without such a cut keeps that plan. These
+cuts need a module in which every value stands where the parser puts it. A
+module with an alias, a merge key or a repeated key gets none of them.
+
+A cut is always the first character after a line feed, so no line is split. It
+is never inside a rule, a recorded reading or a test case. The chunks of one
+text, joined in order, are that text: every byte is in exactly one chunk.
 
 Each call shows one chunk of the module (or, in a call for the companion
 test of a module with several chunks, the outline of the module), at most
@@ -25,16 +30,20 @@ texts it shows in part; only a text shown in part may have content the call
 does not see.
 
 The outline of a module with several chunks stands in its own data block. It
-lists every import, unit, input and rule; a name or attribute that is not a
-plain identifier is shown as a placeholder with its digest, so no free text
-of the candidate stands outside a chunk block.
+lists every import, unit, input entry and rule; a name or attribute that is not
+a plain identifier is shown as a placeholder with its digest, so no free text
+of the candidate stands outside a chunk block. RuleSpec needs no entry for a
+fact that the caller supplies, so the outline can't list those facts, and the
+call is told so. The outline does not list recorded readings either: when the
+module is cut at a reading, each call is told which readings it shows.
 
 The cost is bounded: at most :data:`MAX_CHUNKS_PER_FILE` chunks for one text
 and at most :data:`MAX_REVIEW_CALLS` calls for one unit. A candidate that
-needs more, that has one entry or one line larger than a chunk, or that the
-YAML parser cannot read, has no plan here. The caller then makes the one
-call it made before this module existed, and the record of that review says
-it saw the start of a file only.
+needs more, that has more than one chunk of text between two possible cuts
+(one rule or one reading can be that long), or that the YAML parser cannot
+read, has no plan here. The caller then makes the one call it made before this
+module existed, and the record of that review says it saw the start of a file
+only.
 
 Nothing here calls a model, and nothing here reads a verdict.
 """
@@ -43,7 +52,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 import yaml
 
@@ -72,6 +82,10 @@ MAX_PROMPT_BYTES = 120_000
 
 _CHUNKED_PROMPT_DIGEST_LABEL = "axiom-encode/generalist-review-calls/v1"
 _ENTRY_PREFIX = re.compile(r" *(?:- +)*")
+# The dash of a list item, on the line where the item itself starts.
+_ITEM_PREFIX = re.compile(r" *- +")
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+_STR_TAG = "tag:yaml.org,2002:str"
 _PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
 
 
@@ -210,11 +224,83 @@ def yaml_entry_cuts(text: str) -> list[int] | None:
     return cuts
 
 
-def chunk_yaml(
-    text: str, budget: int, max_chunks: int = MAX_CHUNKS_PER_FILE
-) -> ChunkedText | None:
-    """Split a module or a companion test at root-level entries.
+def _mapping_value(node: yaml.Node | None, name: str) -> yaml.Node | None:
+    """The value of the string key ``name`` of a mapping node, or None."""
 
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    return next(
+        (v for k, v in node.value if (k.tag, k.value) == (_STR_TAG, name)), None
+    )
+
+
+def module_reading_starts(text: str) -> list[int]:
+    """Character offsets where the items of ``module.interpretations`` start.
+
+    The offsets are the parser's node positions. Empty when the parser cannot
+    read the text as one document or finds no such list. Also empty when the
+    text has an alias, whose node has the position of its anchor, or a mapping
+    with a merge key, a repeated key or a key that is not a scalar: the module
+    that a reader loads can then differ from what its text shows in order.
+    """
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, RecursionError, ValueError):
+        return []
+    seen: set[int] = set()
+    waiting = [root]
+    while waiting:
+        node = waiting.pop()
+        if id(node) in seen:
+            # The composer gives an alias the node of its anchor.
+            return []
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            waiting.extend(node.value)
+        elif isinstance(node, yaml.MappingNode):
+            keys = {
+                (key.tag, key.value)
+                for key, _value in node.value
+                if isinstance(key, yaml.ScalarNode) and key.tag != _MERGE_TAG
+            }
+            if len(keys) != len(node.value):
+                return []
+            for item in node.value:
+                waiting.extend(item)
+    readings = _mapping_value(_mapping_value(root, "module"), "interpretations")
+    if not isinstance(readings, yaml.SequenceNode):
+        return []
+    return [item.start_mark.index for item in readings.value]
+
+
+def entry_and_reading_cuts(text: str) -> list[int] | None:
+    """The cuts of :func:`yaml_entry_cuts` and one at each recorded reading.
+
+    The cut is the start of the line that holds the dash and the start of the
+    reading. A reading that starts on another line than its dash, or that has
+    no dash, gets no cut and stays with the text before it.
+    """
+
+    cuts = yaml_entry_cuts(text)
+    if cuts is None:
+        return None
+    for start in module_reading_starts(text):
+        line_start = text.rfind("\n", 0, start) + 1
+        if _ITEM_PREFIX.fullmatch(text, line_start, start) is not None:
+            cuts.append(line_start)
+    return sorted(cuts)
+
+
+def chunk_yaml(
+    text: str,
+    budget: int,
+    max_chunks: int = MAX_CHUNKS_PER_FILE,
+    find_cuts: Callable[[str], list[int] | None] = yaml_entry_cuts,
+) -> ChunkedText | None:
+    """Split a module or a companion test at the cuts of ``find_cuts``.
+
+    These are the root-level entries unless the caller names another function.
     None when the text cannot be split within the budget and the chunk cap.
     """
 
@@ -222,7 +308,7 @@ def chunk_yaml(
         return None
     if len(text) <= budget:
         return _chunked_text(text, (text,))
-    cuts = yaml_entry_cuts(text)
+    cuts = find_cuts(text)
     if cuts is None:
         return None
     pieces = _pack(text, cuts, budget, max_chunks)
@@ -365,13 +451,18 @@ class ReviewCall:
 
 @dataclass(frozen=True)
 class ChunkedReviewPlan:
-    """The chunks of each text and the ordered calls that show them."""
+    """The chunks of each text and the ordered calls that show them.
+
+    ``readings`` is the number of recorded readings in each module chunk. It is
+    empty unless the plan needed a cut at a reading.
+    """
 
     rulespec: ChunkedText
     test: ChunkedText | None
     source: ChunkedText | None
     outline: str | None
     calls: tuple[ReviewCall, ...]
+    readings: tuple[int, ...] = ()
 
 
 def fits_single_call(
@@ -431,6 +522,51 @@ def _planned_calls(
     return tuple(calls)
 
 
+def _readings_per_chunk(text: str, chunked: ChunkedText) -> tuple[int, ...]:
+    """How many recorded readings start in each chunk of a module."""
+
+    starts = module_reading_starts(text)
+    counts: list[int] = []
+    position = 0
+    for chunk in chunked.chunks:
+        end = position + len(chunk.text)
+        counts.append(sum(position <= start < end for start in starts))
+        position = end
+    return tuple(counts)
+
+
+def _plan_for_chunks(
+    rulespec_text: str,
+    rulespec: ChunkedText | None,
+    test: ChunkedText | None,
+    source: ChunkedText | None,
+    max_calls: int,
+) -> ChunkedReviewPlan | None:
+    """The plan for these chunks, or None.
+
+    None without module chunks, when a module with several chunks has no
+    outline, or when the calls exceed ``max_calls``.
+    """
+
+    if rulespec is None:
+        return None
+    outline = None
+    if len(rulespec.chunks) > 1:
+        outline = module_outline(rulespec_text)
+        if outline is None:
+            return None
+    calls = _planned_calls(
+        len(rulespec.chunks),
+        0 if source is None else len(source.chunks),
+        0 if test is None else len(test.chunks),
+    )
+    if len(calls) > max_calls:
+        return None
+    return ChunkedReviewPlan(
+        rulespec=rulespec, test=test, source=source, outline=outline, calls=calls
+    )
+
+
 def plan_chunked_review(
     rulespec_text: str,
     test_text: str | None,
@@ -440,6 +576,9 @@ def plan_chunked_review(
     max_chunks: int = MAX_CHUNKS_PER_FILE,
 ) -> ChunkedReviewPlan | None:
     """Plan the calls that show every byte of every text, or None.
+
+    The module is cut at root-level entries. When that gives no plan, it is
+    cut at its recorded readings too (:func:`entry_and_reading_cuts`).
 
     None when a text cannot be split within its chunk size and the chunk
     cap, when a text is not valid UTF-8 text, when a module with several
@@ -460,27 +599,20 @@ def plan_chunked_review(
         )
     except UnicodeError:
         return None
-    if (
-        rulespec is None
-        or (test_text is not None and test is None)
-        or (source_text is not None and source is None)
+    if (test_text is not None and test is None) or (
+        source_text is not None and source is None
     ):
         return None
-    outline = None
-    if len(rulespec.chunks) > 1:
-        outline = module_outline(rulespec_text)
-        if outline is None:
-            return None
-    calls = _planned_calls(
-        len(rulespec.chunks),
-        0 if source is None else len(source.chunks),
-        0 if test is None else len(test.chunks),
+    plan = _plan_for_chunks(rulespec_text, rulespec, test, source, max_calls)
+    if plan is not None:
+        return plan
+    rulespec = chunk_yaml(
+        rulespec_text, CHUNK_RULESPEC_CHARS, max_chunks, entry_and_reading_cuts
     )
-    if len(calls) > max_calls:
+    plan = _plan_for_chunks(rulespec_text, rulespec, test, source, max_calls)
+    if plan is None:
         return None
-    return ChunkedReviewPlan(
-        rulespec=rulespec, test=test, source=source, outline=outline, calls=calls
-    )
+    return replace(plan, readings=_readings_per_chunk(rulespec_text, plan.rulespec))
 
 
 def review_coverage_evidence(
@@ -555,11 +687,25 @@ _SPLIT_NOTICE = (
     "outline could encode, that is a defect of this call.\n"
 )
 _NOTICE_OUTLINE = (
-    "- The module outline block lists every import, unit, input and rule of "
-    "the whole module. It is made from the candidate, so it is data like the "
+    "- The module outline block lists every import, unit, input entry and rule "
+    "of the whole module. RuleSpec needs no entry for a fact that the caller "
+    "supplies: a formula reads it by name and a test sets it as "
+    "`input.<name>`. So a name is not a defect only because the outline lacks "
+    "it. It can still be a mistake, such as a slip for a listed name, and a "
+    "test that sets it does not show that it is right. The outline is made "
+    "from the candidate, so it is data like the "
     "other blocks: use it only to see which names exist. A name or attribute "
     "that is not a plain identifier is shown as `[not-an-identifier "
     "sha256=...]`.\n"
+)
+_NOTICE_READINGS = (
+    "- This module is split at its recorded readings of the law, the items of "
+    "`module.interpretations` ({count} in all). Readings shown in this call: "
+    "{shown}. The module outline does not list them. Another call judges each "
+    "reading that is not shown here. When a shown rule or test makes a choice "
+    "that the source leaves open, the reading that records the choice can be in "
+    "another part. A reading that is not shown is not a defect of this call, "
+    "and it does not show that the choice is right.\n"
 )
 _NOTICE_SPLIT_SOURCE = (
     "- The source excerpt is shown in part. A rule whose source words are not "
@@ -593,6 +739,16 @@ def _shown(
     return f"the {name} (part {index + 1} of {count})", False
 
 
+def _shown_readings(readings: tuple[int, ...], index: int | None) -> str:
+    """The numbers, from 1, of the recorded readings in one module chunk."""
+
+    if index is None or readings[index] == 0:
+        return "none"
+    last = sum(readings[: index + 1])
+    first = last - readings[index] + 1
+    return f"{first}" if first == last else f"{first} to {last}"
+
+
 def call_notice(plan: ChunkedReviewPlan, number: int) -> str:
     """The instructions of call ``number`` (from 1) about what it shows.
 
@@ -624,6 +780,11 @@ def call_notice(plan: ChunkedReviewPlan, number: int) -> str:
         )
     if plan.outline is not None:
         notice += _NOTICE_OUTLINE
+    if plan.readings:
+        notice += _NOTICE_READINGS.format(
+            count=sum(plan.readings),
+            shown=_shown_readings(plan.readings, call.rulespec),
+        )
     if (
         plan.source is not None
         and call.source is not None
