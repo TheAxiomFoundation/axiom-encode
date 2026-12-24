@@ -650,13 +650,15 @@ def test_a_unit_whose_ancestors_have_no_own_text_is_byte_identical(
 # -- the encoder input --------------------------------------------------------
 
 START_EXCEPTION = (
-    "with one exception: the start-date rule decides every `effective_from`. A date "
-    "that this text prints is no basis for a start, also when a label calls it "
-    '"effective" or "revised".'
+    "with one exception: they give no `effective_from`. Take every start from the "
+    "other instructions of this prompt. That this text prints a date is no basis "
+    'for a start, also when a label calls it "effective" or "revised"; the same '
+    "date stays valid when those instructions give it. A date that limits which "
+    "cases this unit covers is still a condition."
 )
 
 
-def test_a_page_block_gives_the_start_to_the_start_date_rule():
+def test_a_page_block_gives_no_start_date():
     page = "us-xx/manual/agency/snap"
     context = sc.SurroundingContext(
         page_blocks=(
@@ -672,7 +674,7 @@ def test_a_page_block_gives_the_start_to_the_start_date_rule():
     guidance = " ".join(sc.encoder_guidance(context).split())
     assert guidance.count(START_EXCEPTION) == 1
     assert guidance.index(START_EXCEPTION) < guidance.index("effective 09/02/2025")
-    assert "effective_from" not in sc.encoder_guidance(sc.SurroundingContext())
+    assert "not an amount, not a start date and not an `else: 0`" in guidance
 
 
 def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
@@ -689,8 +691,7 @@ def test_the_encoder_gets_the_ancestor_text_apart_from_the_source(
     assert f"--- {SECTION}/c ---" in prompt
     assert SIBLING not in prompt
     assert "The surrounding context below is also legal evidence" in prompt
-    # The start-date rule stays the only source of a start: the section, which
-    # else wins over a later rule, gives that one away.
+    # The section wins over a later rule, but not over the start-date rule.
     section = " ".join(prompt[prompt.index("Surrounding context (`./") :].split())
     assert section.count(START_EXCEPTION) == 1
     assert section.index(START_EXCEPTION) < section.index(

@@ -746,9 +746,11 @@ unit applies.
   below. Never quote it under this unit's own path: that excerpt is refused.
   Text in square brackets on a line of its own is a label, not source text.
 - For this text only, these lines decide where a later rule of this prompt says
-  otherwise, with one exception: the start-date rule decides every
-  `effective_from`. A date that this text prints is no basis for a start, also
-  when a label calls it "effective" or "revised". The quote is allowed although
+  otherwise, with one exception: they give no `effective_from`. Take every start
+  from the other instructions of this prompt. That this text prints a date is no
+  basis for a start, also when a label calls it "effective" or "revised"; the
+  same date stays valid when those instructions give it. A date that limits
+  which cases this unit covers is still a condition. The quote is allowed although
   this unit does not cite that {owner}; it supports a direction or a condition,
   not an amount, not a start date and not an `else: 0`. Do not defer a rule, and
   do not require an import, only because its direction or condition is printed
