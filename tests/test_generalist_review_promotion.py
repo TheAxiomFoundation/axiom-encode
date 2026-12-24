@@ -34,6 +34,10 @@ from axiom_encode.generalist_review_record import (
     generalist_review_record_issues,
 )
 from axiom_encode.harness import validator_pipeline
+from tests.surrounding_context_fixtures import (
+    ancestor_text_of,
+    stub_surrounding_context,
+)
 from tests.test_cli import (
     _APPLY_VALIDATION_SNAPSHOT_ATTR,
     AXIOM_ENCODE_TEST_VERSION,
@@ -163,6 +167,7 @@ class _Promotion:
             },
         }
         with ExitStack() as stack:
+            stack.enter_context(stub_surrounding_context())
             for target, kwargs in patches.items():
                 stack.enter_context(patch(target, **kwargs))
             signer = stack.enter_context(
@@ -240,6 +245,7 @@ def test_switch_on_reviews_the_exact_candidate_bytes_before_signing(tmp_path, ca
     assert promotion.rule.read_text() in prompt
     assert "\n## Companion Test File\n[]\n" in prompt
     assert "authoritative source text" in prompt
+    assert ancestor_text_of("us/statute/7/2015/f") in prompt
     record = _review_record(capsys.readouterr().out)
     assert record["schema"] == GENERALIST_REVIEW_SCHEMA
     assert (record["status"], record["required"]) == ("passed", True)

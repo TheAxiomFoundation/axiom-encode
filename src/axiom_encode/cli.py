@@ -242,6 +242,7 @@ from .generalist_review_record import (
     review_requirement_refusal,
 )
 from .harness import import_load_guard as _import_load_guard
+from .harness import surrounding_context as _surrounding_context
 from .harness.amendment_timing import amendment_timing_issues
 from .harness.dependency_stubs import UnsafeRulespecContextPath
 from .harness.encoding_db import (
@@ -11931,12 +11932,24 @@ def _promotion_batch_review_cwd(
         yield overlay_repo / rulespec_relative.parts[0]
 
 
+def _review_surrounding_context(
+    source_attestation: Mapping[str, object], release: LocalCorpusRelease
+) -> _surrounding_context.SurroundingContext:
+    """The text around the attested unit, as the encoder input holds it."""
+
+    requested = source_attestation.get("requested_corpus_citation_path")
+    return _surrounding_context.surrounding_context(
+        requested if isinstance(requested, str) else None, release
+    )
+
+
 def _promotion_generalist_review_record(
     *,
     source_text: str,
     cwd: Path,
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> dict[str, object]:
     """Review one promoted unit and return its required review record."""
 
@@ -11945,6 +11958,7 @@ def _promotion_generalist_review_record(
         cwd=cwd,
         applied=applied,
         rulespec_relative=rulespec_relative,
+        surrounding_context=surrounding_context,
     )
     return record
 
@@ -11956,6 +11970,7 @@ def _promotion_generalist_review(
     applied: Mapping[Path, bytes],
     rulespec_relative: Path,
     advisory_context: str = "",
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> tuple[dict[str, object], object]:
     """Review one unit; return its review record and the reviewer's result.
 
@@ -11979,6 +11994,7 @@ def _promotion_generalist_review(
         source_text=source_text,
         cwd=cwd,
         advisory_context=advisory_context,
+        surrounding_context=surrounding_context,
     )
     record = build_generalist_review_record(
         _required_generalist_review_state(review),
@@ -12006,6 +12022,7 @@ def _review_staged_rulespec_pair(
     source_text: str,
     cwd: Path,
     advisory_context: str = "",
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> ValidationResult:
     from axiom_encode.harness.evals import generalist_review_source
     from axiom_encode.harness.validator_pipeline import run_generalist_review
@@ -12019,7 +12036,9 @@ def _review_staged_rulespec_pair(
         return run_generalist_review(
             staged_file,
             review_source=generalist_review_source(
-                source_text, advisory_context=advisory_context
+                source_text,
+                advisory_context=advisory_context,
+                surrounding_context=surrounding_context,
             ),
             cwd=cwd,
         )
@@ -12563,6 +12582,9 @@ def cmd_promote_reviewed_candidate(args):
                             cwd=review_cwd,
                             applied=unit["before"],
                             rulespec_relative=unit["rulespec_relative"],
+                            surrounding_context=_review_surrounding_context(
+                                unit["source_attestation"], local_corpus_release
+                            ),
                         )
                         print(
                             "reviewed candidate generalist review: "
@@ -13024,6 +13046,7 @@ def _reviewed_replacement_generalist_review(
     generator: Mapping[str, object],
     source_text: str,
     review_record_target: tuple[Path, int | None] | None,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> dict[str, object]:
     """Run the replacement-mode review of one unit; return its binding.
 
@@ -13056,6 +13079,7 @@ def _reviewed_replacement_generalist_review(
         applied={primary: new[primary], companion: new[companion]},
         rulespec_relative=primary,
         advisory_context=context,
+        surrounding_context=surrounding_context,
     )
     print(
         "reviewed replacement generalist review: "
@@ -13825,6 +13849,9 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                         generator=generator,
                         source_text=normalized_source,
                         review_record_target=review_record_target,
+                        surrounding_context=_review_surrounding_context(
+                            source_attestation, local_corpus_release
+                        ),
                     )
                 axiom_encode_git = _require_clean_axiom_encode_git_provenance()
                 payload: dict[str, object] = {
@@ -16702,9 +16729,8 @@ def _create_review_record(args) -> int:
     calls: list[dict[str, object]] = []
     raw_output: object = None
     try:
-        source_unit = resolve_corpus_source_unit(
-            citation, load_rulespec_local_corpus_release(repo_path, corpus_path)
-        )
+        corpus_release = load_rulespec_local_corpus_release(repo_path, corpus_path)
+        source_unit = resolve_corpus_source_unit(citation, corpus_release)
         # The source text as the promotion gives it to its reviewer.
         normalized_source = source_unit.body.replace("\r\n", "\n").replace("\r", "\n")
         review_record, review = _promotion_generalist_review(
@@ -16713,6 +16739,9 @@ def _create_review_record(args) -> int:
             applied={relative: rulespec, _rulespec_test_path(relative): companion},
             rulespec_relative=relative,
             advisory_context="" if replacement is None else replacement["context"],
+            surrounding_context=_review_surrounding_context(
+                source_unit.source_attestation, corpus_release
+            ),
         )
         issues = review.issues if isinstance(review.issues, list) else []
         raw_output = review.raw_output
@@ -43166,6 +43195,7 @@ def _review_validated_apply_pair(
     supplemental_files: Mapping[Path, str],
     source_text: str,
     cwd: Path,
+    surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> GeneralistReviewState:
     """Review the validated pair when apply differs from standalone review."""
     if not isinstance(getattr(result, _APPLY_VALIDATION_SNAPSHOT_ATTR, None), dict):
@@ -43189,6 +43219,7 @@ def _review_validated_apply_pair(
                 getattr(getattr(result, "metrics", None), "advisory_issues", ()),
                 source_in_prompt=True,
             ),
+            surrounding_context=surrounding_context,
         )
     except Exception as exc:
         print(f"  generalist_re_review=error:{type(exc).__name__}")
@@ -47965,9 +47996,16 @@ def _evaluate_encode_pre_encode_gate(
                 active_paths[key] = frozenset()
         return citation_path in active_paths[key]
 
+    try:
+        incomplete_context = _surrounding_context.surrounding_context(
+            source_unit.requested, corpus_release
+        ).incomplete
+    except Exception:  # noqa: BLE001 - the first try reports this failure
+        return None, None
     gate = evaluate_pre_encode_gate(
         GateSource.from_source_unit(source_unit),
         mode=mode,
+        incomplete_context=incomplete_context,
         policy_repo_path=policy_repo_path,
         replacement_target=(
             getattr(args, "replace_rulespec_path", None) is not None
@@ -51469,6 +51507,9 @@ def _run_encode_attempt(
                             supplemental_files=supplemental_files,
                             source_text=source_unit.body,
                             cwd=policy_repo_path,
+                            surrounding_context=_review_surrounding_context(
+                                source_unit.source_attestation, corpus_release
+                            ),
                         )
                     (
                         planned_review_pairs,

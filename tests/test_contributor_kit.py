@@ -365,6 +365,7 @@ def lease(citation: str = "us-pa/statute/1") -> dict:
         ("refused", "report", "refused"),
         ("deferred_module", "report", "refused"),
         ("already_cited_on_main", "report", "blocked"),
+        ("context_incomplete", "report", "blocked"),
         ("timeout", "report", "blocked"),
         ("unknown", "report", "blocked"),
         ("incomplete_output", "report", "blocked"),
@@ -378,6 +379,13 @@ def test_runner_results_map_to_queue_operations(result, op, state) -> None:
     assert answer.get("state") == state
     if state == "blocked":
         assert answer["unblock"]
+
+
+def test_a_page_stop_is_not_reported_as_an_attempt() -> None:
+    answer = kit.queue_operation({"result": "context_incomplete"}, lease(), HELPER)
+    assert answer["category"] == "context_incomplete"
+    assert "before a model call" in answer["unblock"]
+    assert "attempted" not in answer["unblock"]
 
 
 def test_the_category_is_the_first_finding_id() -> None:

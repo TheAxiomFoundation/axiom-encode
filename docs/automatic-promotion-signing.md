@@ -93,40 +93,53 @@ The trusted review step (recommended form, "R2"):
    review is from before the floor) and publishes a stored result
    again for a new head with the same bytes; it does not review them again.
    An author who changes one byte gets a new review, so the ledger also
-   counts the different sets of bytes of one module path and stops at three
-   (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. The same
-   bytes may be reviewed again only when the stored review is from before
-   the encoder version floor; such a review still counts toward the three.
-   These are rules of the publisher
+   counts the different sets of bytes of one module and stops at three
+   (`MAX_REVIEWS_PER_MODULE`); a further review needs a person. One module
+   is the same path or the same citation, each in any letter case, so a
+   renamed file keeps its count. The same bytes may be reviewed again only when the
+   stored review is from before the encoder version floor; such a review
+   still counts toward the three. These are rules of the publisher
    (`candidate_review_status.plan_publication`), not of the gate. They stop
    a second trusted status, not the review itself. The publisher refuses
    only after the record is in the body, because the status must name what
    the body shows: after a refusal the machine removes that record block
-   from the body. A candidate that is closed, or whose head or base is in
-   another repository, gets no status and spends no ledger entry.
-   The readers of lists (statuses, files, reviews) ask for 100 entries a
-   page and take a shorter page as the last one, as the signing admission
-   does: completeness rests on GitHub serving the page size it was asked
-   for.
+   from the body. So the publisher first enters every review it was given
+   in the ledger (`count_reviews`), before any network read: a refusal
+   afterwards (a malformed repository or head, an account or candidate that
+   cannot be read, a new head, a closed candidate or one from a fork, a list
+   that was not read) gets no
+   status, and the review still counts. "The same bytes" means the same
+   module and companion digests at any path and citation, so the same
+   content under another name is not reviewed again. The cap groups the
+   reviews of one module as connected by a shared path or citation, also
+   through a chain of renames that changes one of them at a time. Limit: a
+   new path and a new citation together, with new bytes, start a new count
+   (the review then reads the source of another citation). The machine runs
+   the publisher for every review it makes; every record file that loads is counted, also when
+   another one does not, and a run that stopped before the count (the
+   ledger could not be read) is repeated with the same record files.
+   The status reader asks for 100 entries a page and takes a shorter page
+   as the last one, as the signing admission does for its lists:
+   completeness rests on GitHub serving the page size it was asked for.
 
-The publisher, on the review machine, for one head:
+   The publisher, on the review machine, for one head:
 
-```bash
-axiom-encode review-record create ...        # one record file for each unit
-axiom-encode review-record render ...        # the block for the pull request body
-python scripts/publish_candidate_review.py --repository TheAxiomFoundation/rulespec-us \
-  --pull-request <number> --head <head sha> --repo <checkout at the head> \
-  --ledger <ledger file outside every checkout> --record <record file>
-```
+   ```bash
+   axiom-encode review-record create ...        # one record file for each unit
+   axiom-encode review-record render ...        # the block for the pull request body
+   python scripts/publish_candidate_review.py --repository TheAxiomFoundation/rulespec-us \
+     --pull-request <number> --head <head sha> --repo <checkout at the head> \
+     --ledger <ledger file outside every checkout> --record <record file>
+   ```
 
-It refuses unless the logged-in account is enrolled (nobody is), the records
-are for the bytes committed at the head and from an encoder version at or
-above the floor, the body shows exactly these records and the head has no
-trusted status yet. The first run creates the ledger with `--new-ledger`; a
-later run with a ledger path that does not exist refuses. A failed review is published
-as `failure`, so that it stays on the head and in the ledger. The ledger is
-a plain file of the review machine: whoever can edit it can allow another
-review. It protects against a contributor, not against the machine's owner.
+   It refuses unless the logged-in account is enrolled (nobody is), the records
+   are for the bytes committed at the head and from an encoder version at or
+   above the floor, the body shows exactly these records and the head has no
+   trusted status yet. The first run creates the ledger with `--new-ledger`; a
+   later run with a ledger path that does not exist refuses. A failed review is
+   published as `failure`, so that it stays on the head and in the ledger. The ledger is
+   a plain file of the review machine: whoever can edit it can allow another
+   review. It protects against a contributor, not against the machine's owner.
 5. A floor, `REVIEW_MIN_ENCODER_VERSION`, refuses reviews older than the last
    change of the reviewer.
 
@@ -272,7 +285,7 @@ candidate PR (ready, not a fork, module + companion only, on the main head)
 | A contributor with write access forges a `passed` record | The status must be created by an enrolled publisher; the record digest must equal the status. |
 | The same record for other bytes | File digests in the record; the status is on one commit and names one records digest. |
 | A push between review and signing | The status is on the reviewed commit; a new head has none. The admission binds the exact head and revalidates three times. |
-| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module path. The cap is by module path: a renamed module starts a new count. |
+| Repeat the review until it passes | One trusted status for each head; the publisher's ledger refuses a different record for the same bytes (the stored result is published again for a new head) and a fourth set of bytes for one module (same path in any letter case, or same citation). Every review is counted before the publisher reads the candidate, so a refusal does not leave a shown review uncounted. A review is counted only when the machine runs the publisher for it. |
 | A write account floods the review context with statuses | Denial only: statuses by accounts that are not enrolled have no weight, and a list that is not completely read refuses. GitHub keeps at most 1,000 statuses for one commit and context, so a flood can also stop the publisher for that head; a new head clears it. |
 | A pull request from a fork | Head and base repository must both be the RuleSpec repository. |
 | A workflow or manifest change in the candidate | Only the module and the companion may change, and a module path must lie under a RuleSpec root of a jurisdiction: a `.yaml` file under `.github/` or at the repository root is not a module. The signing workflow runs from encoder `main`, never from the candidate. |
