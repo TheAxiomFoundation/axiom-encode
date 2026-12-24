@@ -1,4 +1,4 @@
-"""Roman items directly under the root of a leaf CFR paragraph unit.
+"""Roman items directly under the root of a leaf CFR paragraph or U.S. Code unit.
 
 A leaf unit such as ``us/regulation/7/273/4/c/3`` holds the text of paragraph
 (c)(3) only. Its body starts at its own marker ``(3)`` and holds no ``(c)``
@@ -19,13 +19,32 @@ readers make of it.
 Paths are relative to the unit, as the flat reader already gives ``(i)``:
 a roman item is ``(label,)`` and its uppercase child is ``(label, letter)``.
 
-Nothing else opens the rule: not a word in the text, not a section-level or
-statute path, and not a body that starts at another marker.
+Nothing else opens the rule for a regulation: not a word in the text, not a
+section-level path, and not a body that starts at another marker.
+
+A U.S. Code unit opens the same rule by its depth. The Code's levels are
+subsection (a), paragraph (1), subparagraph (A), clause (i), subclause (I),
+item (aa) and subitem (AA). So the list directly under
+``us/statute/20/9999/z/1/E`` can only be clauses and the list under
+``.../z/1/E/i`` only subclauses. The address must give those levels in that
+order; a shorter, longer or other address opens nothing. Three things differ
+from a regulation:
+
+- The body need not hold the unit's own marker, because the stored text of a
+  Code unit leaves it out. It may open with it.
+- Labels of the next level belong to the item before them, down to (AA).
+- Every label that leads a line must take its place: the first or the next of
+  exactly one level, at the indent of its list, in a list of two or more. One
+  that does not (skipped, repeated, attached as ``(ii)(I)``, bracketed) proves
+  the reading wrong or partial, so the whole unit keeps the other readers'
+  reading.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 # us/regulation/<title>/<part>/<section>/<paragraph letter>/<paragraph number>
@@ -51,6 +70,16 @@ _RULE_SOURCE_OTHER_CITATION = re.compile(
 _LINE_MARKER = re.compile(
     r"(?m)^(?P<indent>[ \t]*)\((?P<label>[A-Za-z0-9]+)\)(?=[ \t]|$)"
 )
+# us/statute/<title>/<section>/<subsection>/<paragraph>/<subparagraph>[/<clause>]
+_US_CODE_UNIT = re.compile(
+    r"us/statute/(?P<title>\d+)/(?P<section>\d[0-9A-Za-z-]*)/"
+    r"(?P<subsection>([a-z])\4{0,2})/(?P<paragraph>[1-9]\d*)/"
+    r"(?P<subparagraph>([A-Z])\7?)(?:/(?P<clause>[ivxl]+))?"
+)
+# Any label that leads a line, with whatever follows it.
+_US_CODE_LINE_LABEL = re.compile(
+    r"(?m)^(?P<indent>[^\S\r\n]*)(?P<open>\[?)\((?P<label>[A-Za-z0-9]+)\)(?P<plain>(?=\s|\Z))?"
+)
 _ROMAN_NUMERALS = (
     (1000, "m"),
     (900, "cm"),
@@ -71,13 +100,17 @@ _MAX_ROMAN_ITEMS = 60
 
 @dataclass(frozen=True)
 class LeafRomanItem:
-    """One roman item of the root paragraph of a leaf unit."""
+    """One item of the list under the root of a leaf unit.
+
+    ``path`` is lowercase, as every branch path; ``printed`` keeps the case.
+    """
 
     line_start: int
     marker_start: int
     marker_end: int
     label: str
     path: tuple[str, ...]
+    printed: tuple[str, ...]
 
 
 def _roman(value: int) -> str:
@@ -185,54 +218,144 @@ def rule_source_cites_only_unit_section(
     return bool(cited) and all(identity == unit for identity in cited)
 
 
-def leaf_paragraph_roman_items(
-    text: str,
-    corpus_citation_path: str,
-    *,
-    start: int = 0,
-    end: int | None = None,
-) -> tuple[LeafRomanItem, ...]:
-    """Return the roman items of a leaf unit's root paragraph in ``text[start:end]``.
+def _clause(ordinal: int) -> str:
+    return _roman(ordinal) if ordinal <= _MAX_ROMAN_ITEMS else ""
 
-    Offsets are offsets of ``text``. The result is empty unless every part of
-    the rule in the module docstring holds.
+
+def _subclause(ordinal: int) -> str:
+    return _clause(ordinal).upper()
+
+
+def _capital(ordinal: int) -> str:
+    return chr(ord("A") + ordinal - 1) if ordinal <= 26 else ""
+
+
+def _item(ordinal: int) -> str:
+    return _capital(ordinal).lower() * 2
+
+
+def _subitem(ordinal: int) -> str:
+    return _capital(ordinal) * 2
+
+
+# The label of the n-th entry of each level, from the unit's own list down.
+_Levels = tuple[Callable[[int], str], ...]
+_CFR_LEVELS: _Levels = (_clause, _capital)
+_US_CODE_LEVELS: _Levels = (_clause, _subclause, _item, _subitem)
+
+
+def us_code_unit_chain(corpus_citation_path: str) -> tuple[str, ...] | None:
+    """Return the levels of a U.S. Code unit whose own list is roman, or ``None``.
+
+    ``("z", "1", "E")`` for a subparagraph, whose list is clauses, and
+    ``("z", "1", "E", "i")`` for a clause, whose list is subclauses.
     """
 
-    chain = leaf_paragraph_unit_chain(corpus_citation_path)
-    if chain is None or not isinstance(text, str):
+    if not isinstance(corpus_citation_path, str):
+        return None
+    match = _US_CODE_UNIT.fullmatch(corpus_citation_path)
+    if match is None:
+        return None
+    clause = match.group("clause")
+    if clause is not None and clause not in map(
+        _clause, range(1, _MAX_ROMAN_ITEMS + 1)
+    ):
+        return None
+    chain = match.group("subsection", "paragraph", "subparagraph")
+    return chain if clause is None else (*chain, clause)
+
+
+def rule_source_us_code_chains(
+    rule_source: str, corpus_citation_path: str
+) -> tuple[tuple[str, ...], ...]:
+    """Return the level chains that ``rule_source`` cites in the unit's section.
+
+    Empty unless the whole of ``rule_source`` is one U.S.C. citation of that
+    section, such as ``20 U.S.C. 9999(z)(1)(E)(ii)``. A list or range may
+    follow a citation of an item of the unit's own list, as in ``(E)(i), (ii)``
+    or ``(E)(i)-(iii)``. Chains are lowercase: the depth gives the level.
+    """
+
+    unit = _US_CODE_UNIT.fullmatch(corpus_citation_path or "")
+    unit_chain = us_code_unit_chain(corpus_citation_path)
+    if unit is None or unit_chain is None or not isinstance(rule_source, str):
         return ()
-    stop = len(text) if end is None else end
-    markers = list(_LINE_MARKER.finditer(text, start, stop))
-    if len(markers) < 3:
+    citation = re.fullmatch(
+        rf"\s*{unit.group('title')}\s+U\.?\s?S\.?\s?C\.?\s*(?:§\s*)?"
+        rf"{re.escape(unit.group('section'))}\s*"
+        rf"(?P<levels>{_RULE_SOURCE_SUBSECTION_SCOPE.pattern})",
+        rule_source,
+    )
+    if citation is None:
         return ()
-    root = markers[0]
-    if text[start : root.start("label") - 1].strip() or root.group("label") != chain[1]:
-        return ()
-    items: list[LeafRomanItem] = []
-    roman_count = 0
-    child_count = 0
-    item_indent: str | None = None
-    for marker in markers[1:]:
-        label = marker.group("label")
-        if roman_count < _MAX_ROMAN_ITEMS and label == _roman(roman_count + 1):
-            if item_indent is not None and marker.group("indent") != item_indent:
-                break
-            item_indent = marker.group("indent")
-            roman_count += 1
-            child_count = 0
-            path: tuple[str, ...] = (label,)
-        elif (
-            roman_count
-            and child_count < 26
-            and label == chr(ord("A") + child_count)
-            and item_indent is not None
-            and len(marker.group("indent").expandtabs(2))
-            >= len(item_indent.expandtabs(2))
+    levels = citation.group("levels").lower()
+    first = re.match(_RULE_SOURCE_COORDINATES, levels)
+    assert first is not None
+    chain = tuple(re.findall(r"\(([a-z0-9]+)\)", first.group()))
+    rest = levels[first.end() :]
+    chains = [chain]
+    order = [_clause(ordinal) for ordinal in range(1, _MAX_ROMAN_ITEMS + 1)]
+    for gap, following in re.findall(rf"([^()]*)({_RULE_SOURCE_COORDINATES})", rest):
+        labels = re.findall(r"\(([a-z0-9]+)\)", following)
+        previous = chains[-1][-1]
+        if (
+            len(chain) != len(unit_chain) + 1
+            or len(labels) != 1
+            or labels[0] not in order
+            or previous not in order
         ):
-            child_count += 1
-            path = (_roman(roman_count), label.lower())
+            return ()
+        ordinal = order.index(labels[0])
+        if re.search(r"-|\u2013|through", gap):
+            opened = order.index(previous) + 1
+            if ordinal < opened:
+                return ()
         else:
+            opened = ordinal
+        chains.extend((*chain[:-1], x) for x in order[opened : ordinal + 1])
+    return tuple(chains)
+
+
+def _width(marker: re.Match[str]) -> int:
+    return len(marker.group("indent").expandtabs(2))
+
+
+def _read_run(
+    markers: Iterable[re.Match[str]], levels: _Levels, *, whole: bool
+) -> tuple[LeafRomanItem, ...]:
+    """Read the run of ``markers`` that starts with the first label of ``levels``.
+
+    A marker that does not take its place ends the run. With ``whole`` it
+    refuses the run instead, as does a list of one entry.
+    """
+
+    items: list[LeafRomanItem] = []
+    # The open entry of each level: its marker, its label and its ordinal.
+    active: list[tuple[re.Match[str], str, int]] = []
+    sizes: Counter[tuple[str, ...]] = Counter()
+    for marker in markers:
+        label = marker.group("label")
+        places = [
+            (depth, ordinal)
+            for depth, level in enumerate(levels[: len(active) + 1])
+            if label
+            == level(ordinal := active[depth][2] + 1 if depth < len(active) else 1)
+        ]
+        placed = len(places) == 1
+        if placed:
+            depth, ordinal = places[0]
+            if depth < len(active) and (whole or depth == 0):
+                placed = marker.group("indent") == active[depth][0].group("indent")
+            if depth:
+                placed = placed and _width(marker) >= _width(active[depth - 1][0])
+        if not placed:
+            if whole:
+                return ()
             break
+        active[depth:] = [(marker, label, ordinal)]
+        printed = tuple(entry[1] for entry in active)
+        path = tuple(part.lower() for part in printed)
+        sizes[path[:-1]] += 1
         items.append(
             LeafRomanItem(
                 marker.start(),
@@ -240,6 +363,59 @@ def leaf_paragraph_roman_items(
                 marker.end("label") + 1,
                 label,
                 path,
+                printed,
             )
         )
-    return tuple(items) if roman_count >= 2 else ()
+    if sizes[()] < 2 or (whole and min(sizes.values()) < 2):
+        return ()
+    return tuple(items)
+
+
+def _us_code_unit_items(
+    text: str, chain: tuple[str, ...], start: int, stop: int
+) -> tuple[LeafRomanItem, ...]:
+    markers = list(_US_CODE_LINE_LABEL.finditer(text, start, stop))
+    if any(m.group("open") or m.group("plain") is None for m in markers):
+        return ()
+    own = None
+    if (
+        markers
+        and markers[0].group("label") == chain[-1]
+        and not text[start : markers[0].start()].strip()
+    ):
+        own = markers.pop(0).group("label").lower()
+    items = _read_run(markers, _US_CODE_LEVELS[len(chain) - 3 :], whole=True)
+    # The flat reader gives the unit's own marker a path beside its items'. One
+    # that reads like an item's, as clause (i) and its (I), would share it.
+    return () if any(item.path == (own,) for item in items) else items
+
+
+def leaf_paragraph_roman_items(
+    text: str,
+    corpus_citation_path: str,
+    *,
+    start: int = 0,
+    end: int | None = None,
+) -> tuple[LeafRomanItem, ...]:
+    """Return the items of a leaf unit's own roman list in ``text[start:end]``.
+
+    Offsets are offsets of ``text``. The result is empty unless every part of
+    the rule in the module docstring holds.
+    """
+
+    if not isinstance(text, str):
+        return ()
+    stop = len(text) if end is None else end
+    us_code_chain = us_code_unit_chain(corpus_citation_path)
+    if us_code_chain is not None:
+        return _us_code_unit_items(text, us_code_chain, start, stop)
+    chain = leaf_paragraph_unit_chain(corpus_citation_path)
+    if chain is None:
+        return ()
+    markers = list(_LINE_MARKER.finditer(text, start, stop))
+    if len(markers) < 3:
+        return ()
+    root = markers[0]
+    if text[start : root.start("label") - 1].strip() or root.group("label") != chain[1]:
+        return ()
+    return _read_run(markers[1:], _CFR_LEVELS, whole=False)

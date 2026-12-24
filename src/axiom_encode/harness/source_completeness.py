@@ -87,6 +87,7 @@ from axiom_encode.harness.imported_judgment_resolution import (
 from axiom_encode.harness.leaf_paragraph_roman import (
     LeafRomanItem,
     leaf_paragraph_roman_items,
+    us_code_unit_chain,
 )
 from axiom_encode.harness.list_lead_in_join import list_lead_in_join_issues
 from axiom_encode.harness.manual_locator_metadata import (
@@ -5235,13 +5236,17 @@ def recognize_source_structure(
     sentence_markers = _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is None
     view = _us_code_outline_listed_view(source_text, corpus_citation_path)
     if view is None:
+        leaf_items = leaf_paragraph_roman_items(source_text, corpus_citation_path)
         return _with_display_paths(
             _recognize_source_structure(
                 source_text,
                 sentence_markers=sentence_markers,
-                leaf_roman_items=leaf_paragraph_roman_items(
-                    source_text, corpus_citation_path
-                ),
+                # A U.S. Code unit's address places every line label of its
+                # list, so labels inside the items open no outline of their own.
+                qualified_markers=()
+                if leaf_items and us_code_unit_chain(corpus_citation_path)
+                else None,
+                leaf_roman_items=leaf_items,
             )
         )
     # The view has the offsets of `source_text`, so each excerpt is taken from
@@ -5386,6 +5391,8 @@ def _recognize_source_structure(
             # (leaf_paragraph_roman). The flat marker misses (ii) and longer
             # labels and cannot nest (A); each item takes its run path, which
             # keeps the unit-relative path that (i) and (v) already get here.
+            # The address of a U.S. Code unit proves its clauses or subclauses
+            # the same way.
             leaf_item_paths = {
                 item.marker_start: item.path for item in leaf_roman_items
             }
