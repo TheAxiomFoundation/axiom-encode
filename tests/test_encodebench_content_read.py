@@ -538,7 +538,7 @@ print(json.dumps({"is_error": False, "num_turns": 2 if mode == "turns" else 1,
 @pytest.fixture(autouse=True)
 def no_key(monkeypatch):
     for name in [k for k in os.environ if reads._KEY_VARIABLE.fullmatch(k)]:
-        monkeypatch.delenv(name)
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_a_reader_runs_once_in_an_empty_folder(build, monkeypatch):

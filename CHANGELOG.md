@@ -1,3 +1,12 @@
+## 0.2.2534
+
+- Refuse a deferred module that has rules and no list of what it leaves out (#2949)
+- Make the slowest tests share their repeated parsing and analysis (#3001)
+- Publish the pin cascade of a reviewed replacement (switches off) (#2964)
+- Raise the contributor runtime floor to 0.2.2531 (start basis) (#3009)
+- Add a central hold list that every contributor machine obeys (#2993)
+- Accept a Codex answer whose connection dropped and came back (#2999)
+
 ## 0.2.2533
 
 - Refuse a rule that makes a source exception a requirement (#3003)
