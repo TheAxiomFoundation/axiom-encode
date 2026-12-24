@@ -316,7 +316,7 @@ ONLY_THE_RECORD_COULD_PASS = {
     "whole sum halved": ({"out": f"({SUM}) / 2"}, {"out": 6}),
     "one operand doubled": ({"out": "line_2 + local_amount * 2"}, {"out": 19}),
     "limit added": ({"out": f"max(0, {SUM})"}, {"out": 12}),
-    "limit reached": ({"out": f"min(10, {SUM})"}, {"out": 10}),
+    "limit reached": ({"out": f"min(line_2, {SUM})"}, {"out": 5}),
     # The fault is one line up, in a line that prints no operation.
     "line 2 less an amount": (
         {"line_2": "reported - local_amount"},
@@ -338,8 +338,6 @@ def test_a_named_engine_passes_nothing_that_is_refused_without_one(
     world.candidate.with_name("consumer.test.yaml").write_text(companion(**outputs))
     issues, reason = refused_alike(world, real_engine, engine_commit, capsys)
     # The cases run and give the expected amounts; only this check refuses.
-    if shape == "limit reached":
-        issues = [text for text in issues if "Embedded scalar literal" not in text]
     assert issues and all(FORMULA_CHECK in issue for issue in issues), issues
     assert reason == READABLE
 
