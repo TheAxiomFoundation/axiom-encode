@@ -472,6 +472,29 @@ def test_live_generate_event_carries_try_timing(tmp_path):
     assert generate.attrs["encode_loop_timing"] == loop_timing
 
 
+@pytest.mark.parametrize(
+    ("passed", "issues", "status", "reason"),
+    [
+        (True, [], "passed", None),
+        (False, ["a defect"], "failed", "reviewer_rejected"),
+        (False, [], "failed", "reviewer_rejected"),
+        (False, ["review_incomplete: a reason"], "error", "review_incomplete"),
+        (
+            False,
+            ["review_incomplete: a reason", "a defect"],
+            "failed",
+            "reviewer_rejected",
+        ),
+    ],
+)
+def test_an_incomplete_review_is_no_refusal_in_the_run_log(
+    passed, issues, status, reason
+):
+    stage = rx._review_stage(passed, issues)
+
+    assert (stage["status"], stage["reason_code"]) == (status, reason)
+
+
 def test_live_generate_event_without_timing_records_nulls(tmp_path):
     result = SimpleNamespace(success=True, output_file="/tmp/out.yaml", metrics=None)
     rx.emit_live_encode_events(result, "untimed", {}, log_dir=tmp_path)

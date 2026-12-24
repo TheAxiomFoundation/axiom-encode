@@ -32,6 +32,7 @@ from pydantic import ValidationError
 
 from .checks import ValidationIssue
 from .encode_timing import iteration_timing_payload
+from .generalist_review_chunks import REVIEW_INCOMPLETE
 from .repo_routing import is_composition_policy_repo_root
 from .run_log import (
     FUNNEL_STEPS,
@@ -131,6 +132,21 @@ def _severity_for(kind: str) -> Severity:
 # ---------------------------------------------------------------------------
 
 
+def _review_stage(passed: bool, failures: Iterable[Any]) -> dict[str, Any]:
+    """The status and reason of a review stage, from the findings that fail it.
+
+    A review that was not made, because the calls could not show the whole
+    candidate, is an error of the stage and no refusal of the candidate.
+    """
+
+    if passed:
+        return {"status": StageStatus.passed, "reason_code": None}
+    messages = [str(failure) for failure in failures]
+    if messages and all(m.startswith(REVIEW_INCOMPLETE) for m in messages):
+        return {"status": StageStatus.error, "reason_code": REVIEW_INCOMPLETE}
+    return {"status": StageStatus.failed, "reason_code": "reviewer_rejected"}
+
+
 def _gate_events_from_metrics(metrics: Any) -> list[dict[str, Any]]:
     """Map a live ``EvalArtifactMetrics`` into gate-stage event kwargs.
 
@@ -214,8 +230,10 @@ def _gate_events_from_metrics(metrics: Any) -> list[dict[str, Any]]:
         events.append(
             {
                 "stage": "gate.review",
-                "status": StageStatus.passed if review_pass else StageStatus.failed,
-                "reason_code": None if review_pass else "reviewer_rejected",
+                **_review_stage(
+                    review_pass,
+                    getattr(metrics, "generalist_review_issues", None) or [],
+                ),
                 "attrs": {
                     "score": getattr(metrics, "generalist_review_score", None),
                     "prompt_sha256": getattr(
@@ -594,10 +612,18 @@ def synthesize_backfill_events(
                                 message=str(msg),
                             )
                         )
+            # A failed review without a message gives "", which is a refusal.
+            failures = [
+                message
+                for review in review_results.reviews
+                if not getattr(review, "passed", False)
+                for message in (getattr(review, "critical_issues", None) or [""])
+            ]
+            stage = _review_stage(review_results.passed, failures)
             _event(
                 "gate.review",
-                StageStatus.passed if review_results.passed else StageStatus.failed,
-                reason_code=None if review_results.passed else "reviewer_rejected",
+                stage["status"],
+                reason_code=stage["reason_code"],
                 findings=findings,
             )
         # gate.oracle whenever a match score was recorded (independent of

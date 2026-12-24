@@ -147,6 +147,7 @@ from axiom_encode.form_numeric_structure import (
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.generalist_review_chunks import (
     MAX_PROMPT_BYTES,
+    REVIEW_INCOMPLETE,
     SINGLE_CALL_SOURCE_CHARS,
     ReviewSource,
     chunked_prompt_sha256,
@@ -45110,7 +45111,9 @@ class ValidatorPipeline:
         companion test and the source excerpt fit the single-call limits;
         that prompt is unchanged. A larger candidate is reviewed in ordered
         chunks (``generalist_review_chunks``), and passes only when every
-        call passes. A candidate with no chunk plan gets the one call.
+        call passes. When the calls cannot show the whole candidate, no call
+        is made: the result has no score and its error starts with
+        ``REVIEW_INCOMPLETE``, so it is no pass and no refusal.
         """
         start = time.time()
 
@@ -45197,7 +45200,7 @@ class ValidatorPipeline:
         if reviewer_type == GENERALIST_REVIEWER_NAME and not fits_single_call(
             rulespec_content, test_content, source_text
         ):
-            chunked = self._run_chunked_generalist_review(
+            return self._run_chunked_generalist_review(
                 rulespec_content=rulespec_content,
                 test_content=test_content,
                 review_source=review_source,
@@ -45206,8 +45209,6 @@ class ValidatorPipeline:
                 review_evidence=review_evidence,
                 start=start,
             )
-            if chunked is not None:
-                return chunked
 
         if prompt_template is not None:
             prompt = f"""{prompt_template}
@@ -45415,6 +45416,24 @@ Output ONLY valid JSON:
                 codex_fallback_kill=_REVIEWER_CLI_STARTED.codex_fallback_kill,
             )
 
+    @staticmethod
+    def _incomplete_review_result(reason: str, *, start: float) -> ValidationResult:
+        """The result of a review that could not show the whole candidate.
+
+        ``score`` is None, as for a reviewer that gave no verdict: consumers
+        read it as an unavailable review, never as a yes or a no.
+        """
+
+        error = f"{REVIEW_INCOMPLETE}: {reason}; no reviewer call was made"
+        return ValidationResult(
+            validator_name=GENERALIST_REVIEWER_NAME,
+            passed=False,
+            score=None,
+            issues=[error],
+            duration_ms=int((time.time() - start) * 1000),
+            error=error,
+        )
+
     def _run_chunked_generalist_review(
         self,
         *,
@@ -45425,11 +45444,12 @@ Output ONLY valid JSON:
         oracle_section: str,
         review_evidence: dict[str, Any],
         start: float,
-    ) -> ValidationResult | None:
+    ) -> ValidationResult:
         """Review a candidate that does not fit one call, in ordered chunks.
 
-        None when the candidate has no chunk plan (a cap is exceeded, or a
-        text cannot be split): the caller then makes its one call.
+        No call is made when the candidate has no chunk plan (a cap is
+        exceeded, or a text cannot be split) or when a prompt is above the
+        byte cap: the review is incomplete (:meth:`_incomplete_review_result`).
 
         The calls run in plan order and stop at the first call that does not
         pass. The result passes only when every planned call passed; a call
@@ -45444,7 +45464,11 @@ Output ONLY valid JSON:
             None if review_source is None else review_source.text,
         )
         if plan is None:
-            return None
+            return self._incomplete_review_result(
+                "the module, the companion test or the source excerpt cannot be "
+                "split into the calls of one review",
+                start=start,
+            )
         try:
             prompts = chunked_review_prompts(
                 plan,
@@ -45456,9 +45480,14 @@ Output ONLY valid JSON:
             if any(
                 len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES for prompt in prompts
             ):
-                return None
+                return self._incomplete_review_result(
+                    f"a call would need more than {MAX_PROMPT_BYTES} bytes",
+                    start=start,
+                )
         except UnicodeError:
-            return None
+            return self._incomplete_review_result(
+                "a text of the review is not valid UTF-8 text", start=start
+            )
         prompt_sha256s = tuple(str(_sha256_text(prompt)) for prompt in prompts)
         prompt_sha256 = chunked_prompt_sha256(prompt_sha256s)
 

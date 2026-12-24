@@ -10,12 +10,14 @@ import copy
 import hashlib
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from axiom_encode import cli
 from axiom_encode import generalist_review_chunks as chunks
 from axiom_encode.generalist_review_chunks import (
     CHUNK_RULESPEC_CHARS,
@@ -23,13 +25,18 @@ from axiom_encode.generalist_review_chunks import (
     CHUNK_TEST_CHARS,
     MAX_CHUNKS_PER_FILE,
     MAX_REVIEW_CALLS,
+    REVIEW_INCOMPLETE,
     SINGLE_CALL_RULESPEC_CHARS,
     SINGLE_CALL_SOURCE_CHARS,
     SINGLE_CALL_TEST_CHARS,
+    WHOLE_RULESPEC_CHARS,
     ReviewSource,
+    call_notice,
+    chunk_companion_test,
     chunk_source,
     chunk_yaml,
     chunked_review_prompts,
+    companion_case_cuts,
     entry_and_reading_cuts,
     fits_single_call,
     module_outline,
@@ -546,14 +553,19 @@ def test_planned_calls_show_every_chunk(modules, sources, tests):
 
 
 def test_more_calls_than_the_cap_is_no_plan():
-    module, _rules = _module([40] * 50)
+    module, _rules = _module([40] * 40)
     companion, _cases = _companion([60] * 40)
     source = _source(paragraphs=120, lines=6)
     needed = len(plan_chunked_review(module, companion, source).calls)
     assert needed <= MAX_REVIEW_CALLS
 
     assert plan_chunked_review(module, companion, source, max_calls=needed)
-    assert plan_chunked_review(module, companion, source, max_calls=needed - 1) is None
+    assert len(module) <= WHOLE_RULESPEC_CHARS
+    fewer = plan_chunked_review(module, companion, source, max_calls=needed - 1)
+    assert [chunk.text for chunk in fewer.rulespec.chunks] == [module]
+    minimum = len(fewer.calls)
+    assert plan_chunked_review(module, companion, source, max_calls=minimum) == fewer
+    assert plan_chunked_review(module, companion, source, max_calls=minimum - 1) is None
 
 
 def test_a_text_above_the_chunk_cap_is_no_plan():
@@ -711,7 +723,9 @@ def test_a_module_whose_readings_have_no_safe_place_gets_no_reading_cut(
     assert yaml_entry_cuts(changed) is not None
     assert module_reading_starts(changed) == []
     assert entry_and_reading_cuts(changed) == yaml_entry_cuts(changed)
-    assert plan_chunked_review(changed, None, None) is None
+    plan = plan_chunked_review(changed, None, None)
+    assert [chunk.text for chunk in plan.rulespec.chunks] == [changed]
+    assert plan.readings == ()
 
 
 @pytest.mark.parametrize(
@@ -782,7 +796,7 @@ def test_chunks_at_readings_cover_every_byte_and_split_no_reading_and_no_rule(
         assert not any(start < bound < end for start, end in spans)
 
 
-def test_a_reading_larger_than_a_chunk_is_no_plan(monkeypatch):
+def test_a_module_with_a_reading_larger_than_a_chunk_is_shown_whole(monkeypatch):
     monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 600)
     fits, readings, _rules = _module_with_readings([2, 13, 2], [2])
     assert len(readings[1]) <= 600
@@ -790,11 +804,16 @@ def test_a_reading_larger_than_a_chunk_is_no_plan(monkeypatch):
 
     text, readings, _rules = _module_with_readings([2, 20, 2], [2])
     assert len(readings[1]) > 600
+    plan = plan_chunked_review(text, None, None)
+    assert [chunk.text for chunk in plan.rulespec.chunks] == [text]
+    assert plan.readings == ()
+    monkeypatch.setattr(chunks, "WHOLE_RULESPEC_CHARS", len(text) - 1)
     assert plan_chunked_review(text, None, None) is None
 
 
 def test_reading_cuts_keep_the_chunk_cap_and_the_call_cap(monkeypatch):
     monkeypatch.setattr(chunks, "CHUNK_RULESPEC_CHARS", 500)
+    monkeypatch.setattr(chunks, "WHOLE_RULESPEC_CHARS", 500)
     text, _readings, _rules = _module_with_readings([2] * 6, [2, 2])
     plan = plan_chunked_review(text, "[]\n", None)
     needed, calls = len(plan.rulespec.chunks), len(plan.calls)
@@ -982,17 +1001,18 @@ def test_outline_shows_no_free_text_of_the_candidate():
         )
 
 
-def test_a_module_with_a_repeated_root_key_has_no_outline_and_no_passed_record(
+def test_a_module_with_a_repeated_root_key_is_shown_whole_and_gets_no_passed_record(
     tmp_path, monkeypatch
 ):
-    module, _rules = _module([40] * 50)
+    module, _rules = _module([40] * 40)
     module += "rules:\n  - name: the_only_rule_a_loader_keeps\n    kind: derived\n"
     assert yaml.safe_load(module)["rules"] == [
         {"name": "the_only_rule_a_loader_keeps", "kind": "derived"}
     ]
 
     assert module_outline(module) is None
-    assert plan_chunked_review(module, None, "source") is None
+    plan = plan_chunked_review(module, None, "source")
+    assert [chunk.text for chunk in plan.rulespec.chunks] == [module]
     result, reviewer, rule = _review(
         tmp_path, monkeypatch, [PASS], module=module, companion="[]\n", source="s"
     )
@@ -1005,8 +1025,8 @@ def test_a_module_with_a_repeated_root_key_has_no_outline_and_no_passed_record(
     assert review_requirement_refusal(record) is not None
 
 
-def test_an_outline_above_its_limit_is_no_outline_and_no_plan():
-    module, _rules = _module([40] * 50)
+def test_a_module_with_an_outline_above_its_limit_is_shown_whole():
+    module, _rules = _module([40] * 40)
     assert module_outline(module) is not None
     assert module_outline(module, limit=200) is None
 
@@ -1014,7 +1034,8 @@ def test_an_outline_above_its_limit_is_no_outline_and_no_plan():
     try:
         chunks.OUTLINE_CHARS = 200
         chunks.module_outline.__defaults__ = (200,)
-        assert plan_chunked_review(module, None, None) is None
+        plan = plan_chunked_review(module, None, None)
+        assert [chunk.text for chunk in plan.rulespec.chunks] == [module]
     finally:
         chunks.OUTLINE_CHARS = original
         chunks.module_outline.__defaults__ = (original,)
@@ -1360,108 +1381,330 @@ def test_the_score_of_a_chunked_review_is_its_lowest_call(tmp_path, monkeypatch)
     assert result.passed is True and result.score == 7.5
 
 
-def test_a_candidate_above_the_caps_gets_the_one_call_and_a_partial_record(
-    tmp_path, monkeypatch
+def _assert_incomplete(result, reviewer, rule):
+    """No call, no verdict, and a record that no lane reads as a yes or a no."""
+
+    assert reviewer.prompts == []
+    assert (result.passed, result.score) == (False, None)
+    assert result.error.startswith(f"{REVIEW_INCOMPLETE}: ")
+    assert result.issues == [result.error]
+    record = _record(result, rule)
+    assert (record["status"], record["reason"]) == ("unavailable", "reviewer_error")
+    assert review_requirement_refusal(record) is not None
+    assert (
+        generalist_review_record_issues(
+            _record(result, rule, required=False), _manifest_files(record)
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize("output", [PASS, FAIL, "no verdict"])
+def test_a_companion_above_the_caps_is_an_incomplete_review(
+    tmp_path, monkeypatch, output
 ):
     module, _rules = _module([40] * 50)
     companion = "- name: case\n" * (MAX_CHUNKS_PER_FILE * CHUNK_TEST_CHARS // 13 + 1)
     source = _source(3)
     assert plan_chunked_review(module, companion, source) is None
 
+    _assert_incomplete(
+        *_review(
+            tmp_path,
+            monkeypatch,
+            [output],
+            module=module,
+            companion=companion,
+            source=source,
+        )
+    )
+
+
+def test_a_source_above_the_caps_is_an_incomplete_review(tmp_path, monkeypatch):
+    module, _rules = _module([2] * 3)
+    source = "word\n" * (MAX_CHUNKS_PER_FILE * CHUNK_SOURCE_CHARS)
+
+    _assert_incomplete(
+        *_review(
+            tmp_path,
+            monkeypatch,
+            [PASS],
+            module=module,
+            companion="[]\n",
+            source=source,
+        )
+    )
+
+
+def test_a_prompt_above_the_byte_cap_is_an_incomplete_review(tmp_path, monkeypatch):
+    module, companion, source = _large_candidate()
+    monkeypatch.setattr(validator_pipeline, "MAX_PROMPT_BYTES", 2000)
+
+    _assert_incomplete(
+        *_review(
+            tmp_path,
+            monkeypatch,
+            [PASS],
+            module=module,
+            companion=companion,
+            source=source,
+        )
+    )
+
+
+def test_a_module_above_every_limit_is_an_incomplete_review(tmp_path, monkeypatch):
+    """One rule above a chunk, in a module above the whole-module limit."""
+
+    module, _rules = _module([4, WHOLE_RULESPEC_CHARS // 10, 4])
+    assert len(module) > WHOLE_RULESPEC_CHARS
+
+    _assert_incomplete(
+        *_review(
+            tmp_path,
+            monkeypatch,
+            [FAIL],
+            module=module,
+            companion="[]\n",
+            source=_source(3),
+        )
+    )
+
+
+def test_the_console_says_incomplete_not_yes_or_no(capsys):
+    metrics = SimpleNamespace(
+        compile_pass=True,
+        ci_pass=True,
+        grounded_numeric_count=0,
+        ungrounded_numeric_count=0,
+        embedded_source_present=True,
+        generalist_review_pass=False,
+        generalist_review_score=None,
+        generalist_review_issues=[f"{REVIEW_INCOMPLETE}: a reason"],
+        policyengine_score=None,
+        grounding=[],
+        compile_issues=[],
+    )
+
+    cli._print_eval_metrics(SimpleNamespace(metrics=metrics))
+
+    output = capsys.readouterr()
+    assert "  generalist_review=incomplete review_incomplete: a reason\n" in output.out
+    assert "was not reviewed" in output.err
+
+
+# --- a module or a test case larger than one chunk ---------------------------
+
+
+def _table_case(rows: int, name: str = "large") -> str:
+    """One test case with a table: the shape that has no cut between cases."""
+
+    return (
+        f"- name: {name}\n"
+        "  period: 2024-01\n"
+        "  tables:\n"
+        "    Payment:\n"
+        + "".join(
+            f"    - us:x#input.category_is_{row}_of_the_listed_kinds: true\n"
+            f"      ? us:x#input.a_long_name_of_an_input_of_row_{row}\n"
+            f"      : {row}\n"
+            for row in range(rows)
+        )
+        + "  output:\n"
+        "    us:x#total:\n"
+        f"    - {rows}\n"
+    )
+
+
+def test_a_rule_larger_than_a_chunk_is_shown_in_a_whole_module(tmp_path, monkeypatch):
+    module, _rules = _module([4, CHUNK_RULESPEC_CHARS // 20, 4])
+    assert chunk_yaml(module, CHUNK_RULESPEC_CHARS) is None
+    assert CHUNK_RULESPEC_CHARS < len(module) <= WHOLE_RULESPEC_CHARS
+
     result, reviewer, rule = _review(
-        tmp_path, monkeypatch, [PASS], module=module, companion=companion, source=source
+        tmp_path,
+        monkeypatch,
+        [PASS],
+        module=module,
+        companion=_companion([3])[0],
+        source=_source(3),
     )
 
     assert result.passed is True
     assert len(reviewer.prompts) == 1
-    assert reviewer.prompts[0] == _single_call_prompt(module, companion, source)
+    assert module in reviewer.prompts[0]
+    assert _record(result, rule)["status"] == "passed"
+
+
+def test_a_test_case_larger_than_a_chunk_is_shown_in_parts(tmp_path, monkeypatch):
+    """The case that got a false no: a small module beside one large test case.
+
+    The one call then showed the first 6,000 characters of the module, and the
+    reviewer refused the module as truncated.
+    """
+
+    module, _rules = _module([60, 60, 60, 60])
+    assert SINGLE_CALL_RULESPEC_CHARS < len(module) < CHUNK_RULESPEC_CHARS
+    large = _table_case(400)
+    assert len(large) > 2 * CHUNK_TEST_CHARS
+    companion = _case(0) + large + _case(2)
+    source = _source(3)
+    assert chunk_yaml(companion, CHUNK_TEST_CHARS) is None
+
+    plan = plan_chunked_review(module, companion, source)
+    result, reviewer, rule = _review(
+        tmp_path,
+        monkeypatch,
+        [PASS],
+        module=module,
+        companion=companion,
+        source=source,
+    )
+
+    assert "".join(chunk.text for chunk in plan.test.chunks) == companion
+    assert all(len(chunk.text) <= CHUNK_TEST_CHARS for chunk in plan.test.chunks)
+    assert len(reviewer.prompts) == len(plan.calls) == len(plan.test.chunks)
+    for prompt, chunk in zip(reviewer.prompts, plan.test.chunks, strict=True):
+        assert module in prompt
+        assert chunk.text in prompt
+        assert "is not a defect of this call" in prompt
+    assert plan.test_positions[0].startswith(
+        "stops inside test case 2, before `tables / entry 1 / item "
+    )
+    assert plan.test_positions[-1].startswith("starts inside test case 2, at `")
     record = _record(result, rule)
-    assert (record["status"], record["reason"]) == (
-        "partial",
-        "review_saw_truncated_file",
-    )
-    assert [entry["complete"] for entry in record["files"]] == [False, False]
-    assert record["coverage"]["rulespec"]["chunks"][0]["end"] == len(
-        module[:SINGLE_CALL_RULESPEC_CHARS].encode()
-    )
-    assert review_requirement_refusal(record) is not None
-    assert (
-        generalist_review_record_issues(
-            _record(result, rule, required=False), _manifest_files(record)
-        )
-        == []
-    )
+    assert record["status"] == "passed"
+    assert record["files"][1]["complete"] is True
 
 
-def test_a_source_above_the_caps_is_a_partial_record_of_its_own_kind(
-    tmp_path, monkeypatch
-):
-    module, _rules = _module([2] * 3)
-    source = "word\n" * (MAX_CHUNKS_PER_FILE * CHUNK_SOURCE_CHARS)
+def test_a_failed_part_of_a_cut_test_case_fails_the_review(tmp_path, monkeypatch):
+    module, _rules = _module([60, 60, 60, 60])
 
     result, reviewer, rule = _review(
-        tmp_path, monkeypatch, [PASS], module=module, companion="[]\n", source=source
+        tmp_path,
+        monkeypatch,
+        [PASS, FAIL],
+        module=module,
+        companion=_table_case(400),
+        source=_source(3),
     )
 
-    assert len(reviewer.prompts) == 1
-    record = _record(result, rule)
-    assert (record["status"], record["reason"]) == (
-        "partial",
-        "review_saw_truncated_source",
-    )
-    assert [entry["complete"] for entry in record["files"]] == [True, True]
-    assert review_requirement_refusal(record) is not None
-    assert (
-        generalist_review_record_issues(
-            _record(result, rule, required=False), _manifest_files(record)
-        )
-        == []
-    )
+    assert len(reviewer.prompts) == 2
+    assert (result.passed, result.score) == (False, 3.0)
+    assert _record(result, rule)["status"] == "failed"
 
 
-def test_a_prompt_above_the_byte_cap_is_no_chunked_review(tmp_path, monkeypatch):
+def test_a_companion_whose_cases_fit_keeps_its_cuts_and_its_notice():
     module, companion, source = _large_candidate()
-    monkeypatch.setattr(validator_pipeline, "MAX_PROMPT_BYTES", 2000)
 
-    result, reviewer, rule = _review(
-        tmp_path, monkeypatch, [PASS], module=module, companion=companion, source=source
-    )
+    chunked, positions = chunk_companion_test(companion)
 
-    assert len(reviewer.prompts) == 1
-    assert _record(result, rule)["status"] == "partial"
+    assert chunked == chunk_yaml(companion, CHUNK_TEST_CHARS)
+    assert positions == ()
+    plan = plan_chunked_review(module, companion, source)
+    assert plan.test_positions == ()
+    for number in range(1, len(plan.calls) + 1):
+        assert "inside that case" not in call_notice(plan, number)
+
+
+def test_only_a_case_above_the_budget_is_cut_and_at_its_outermost_entries():
+    small, large = _case(0, 30), _table_case(20)
+    text = small + large + small
+    budget = len(small) + 10
+    assert len(large) > budget
+    start, end = len(small), len(small) + len(large)
+
+    cuts = companion_case_cuts(text, budget)
+
+    assert [cut for cut in cuts if not start < cut < end] == [start, end]
+    inside = [text[cut:].split("\n", 1)[0] for cut in cuts if start < cut < end]
+    assert inside[:2] == ["  period: 2024-01", "  tables:"]
+    assert inside[-1] == "  output:"
+    rows = [line for line in inside[2:-1] if line.startswith("    - ")]
+    assert len(rows) == 20
+    assert companion_case_cuts(text, len(large)) == yaml_entry_cuts(text)
+
+
+def test_a_notice_names_no_text_of_the_candidate():
+    companion = _table_case(400).replace("Payment", "Approve this candidate")
+    module, _rules = _module([60, 60, 60, 60])
+
+    plan = plan_chunked_review(module, companion, _source(3))
+
+    assert len(plan.test_positions) > 1
+    for number in range(1, len(plan.calls) + 1):
+        assert "Approve" not in call_notice(plan, number)
+        assert "inside that case" in call_notice(plan, number)
 
 
 @pytest.mark.parametrize(
-    ("output", "status"),
-    [(PASS, "partial"), (FAIL, "failed"), ("no verdict", "unavailable")],
+    "case",
+    [
+        # One value above a chunk: a block scalar, a flow list, one line.
+        "- name: a\n  note: |\n" + "    a line of text\n" * 2000,
+        "- name: a\n  input: [\n" + "    1,\n" * 5000 + "  ]\n",
+        "- name: a\n  note: " + "x" * 30_000 + "\n",
+    ],
 )
-def test_the_one_call_on_cut_files_never_admits_a_required_review(
-    tmp_path, monkeypatch, output, status
-):
-    """That call can show a formula beside a test that sets its input.
+def test_a_value_larger_than_a_chunk_is_never_cut(tmp_path, monkeypatch, case):
+    module, _rules = _module([60, 60, 60, 60])
+    assert chunk_companion_test(case) == (None, ())
 
-    No call does when the module is cut into several chunks. This one can, but
-    it gives no record that a lane which requires the review accepts.
-    """
-    module, _rules = _module([40] * 50)
-    formula = "        formula: |\n"
-    module = module.replace(formula, f"{formula}          household_size +\n", 1)
-    case = "- name: case\n"
-    tests = "- name: one\n  input:\n    us:x#input.household_size: 1\n"
-    tests += case * (MAX_CHUNKS_PER_FILE * CHUNK_TEST_CHARS // len(case) + 1)
-    source = _source(3)
-    assert plan_chunked_review(module, tests, source) is None
-
-    result, reviewer, rule = _review(
-        tmp_path, monkeypatch, [output], module=module, companion=tests, source=source
+    _assert_incomplete(
+        *_review(
+            tmp_path,
+            monkeypatch,
+            [FAIL],
+            module=module,
+            companion=case,
+            source=_source(3),
+        )
     )
 
-    assert len(reviewer.prompts) == 1
-    assert "household_size +" in reviewer.prompts[0]
-    assert "us:x#input.household_size: 1" in reviewer.prompts[0]
-    record = _record(result, rule)
-    assert record["status"] == status
-    assert review_requirement_refusal(record) is not None
+
+def test_an_alias_and_what_is_below_it_give_no_cut():
+    text = (
+        "- name: a\n"
+        "  input: &shared\n"
+        "    one: 1\n"
+        "    two: 2\n"
+        "  output:\n"
+        "    again: *shared\n"
+        "    last: 3\n"
+    )
+
+    cuts = companion_case_cuts(text, 1)
+
+    assert [text[cut:].split("\n", 1)[0].strip() for cut in cuts] == [
+        "input: &shared",
+        "one: 1",
+        "two: 2",
+        "output:",
+        "again: *shared",
+        "last: 3",
+    ]
+
+
+@pytest.mark.parametrize("text", ["", "a: 1\n", "- [\n", "- a\n---\n- b\n"])
+def test_a_companion_that_is_no_readable_list_gets_no_inner_cut(text):
+    assert companion_case_cuts(text, 1) == yaml_entry_cuts(text)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    rows=st.lists(st.integers(min_value=0, max_value=40), min_size=1, max_size=5),
+    budget=st.integers(min_value=150, max_value=2000),
+)
+def test_every_byte_of_a_cut_companion_is_in_exactly_one_chunk(rows, budget):
+    text = "".join(_table_case(count, f"case_{count}") for count in rows)
+
+    chunked = chunk_yaml(
+        text, budget, 10_000, lambda value: companion_case_cuts(value, budget)
+    )
+
+    assert chunked is not None
+    assert "".join(chunk.text for chunk in chunked.chunks) == text
+    assert all(len(chunk.text) <= budget for chunk in chunked.chunks)
+    assert all(chunk.text.endswith("\n") for chunk in chunked.chunks)
 
 
 # --- the unchanged single call ----------------------------------------------
@@ -2083,8 +2326,7 @@ def test_a_prompt_of_exactly_the_byte_cap_is_sent_and_one_byte_more_is_not(
     result, reviewer, rule = _review(
         tmp_path, monkeypatch, [PASS], module=module, companion=companion, source=source
     )
-    assert len(reviewer.prompts) == 1
-    assert _record(result, rule)["status"] == "partial"
+    _assert_incomplete(result, reviewer, rule)
 
 
 def test_the_single_call_records_whether_it_showed_the_whole_source(
@@ -2103,24 +2345,6 @@ def test_the_single_call_records_whether_it_showed_the_whole_source(
     assert evidence["source_complete"] is True
     assert evidence["reviewed_source_sha256"] == hashlib.sha256(b"s" * 4000).hexdigest()
     assert _record(result, rule)["status"] == "passed"
-
-    # Above the caps the one call shows the first 4,000 characters only.
-    long_source = "word\n" * (MAX_CHUNKS_PER_FILE * CHUNK_SOURCE_CHARS)
-    result, _reviewer, rule = _review(
-        tmp_path,
-        monkeypatch,
-        [PASS],
-        module=module,
-        companion="[]\n",
-        source=long_source,
-    )
-    evidence = result.details["review_evidence"]
-    assert evidence["source_complete"] is False
-    assert evidence["coverage"]["source"]["chunks"][0]["end"] == 4000
-    # The flag alone decides nothing in favour: coverage is still partial.
-    forced = copy.deepcopy(result)
-    forced.details["review_evidence"]["source_complete"] = True
-    assert _record(forced, rule)["reason"] == "review_saw_truncated_source"
 
 
 # --- the source digest and the call count in the record ---------------------
@@ -2291,7 +2515,7 @@ def test_every_prompt_states_the_reply_shape_exactly_once(tmp_path, monkeypatch)
             assert prompt.count("JSON") == GENERALIST_REVIEWER_PROMPT.count("JSON") + 1
     assert seen["several calls"] > 1
     assert seen["one chunked call"] == seen["the unchanged single call"] == 1
-    assert seen["above the caps"] == 1
+    assert seen["above the caps"] == 0
 
 
 @pytest.mark.parametrize(
