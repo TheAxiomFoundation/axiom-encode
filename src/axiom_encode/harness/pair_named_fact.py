@@ -2,17 +2,21 @@
 
 A fact with a one- or two-word name counts for a condition when one of those
 words occurs there (#2862). In a law about trusts, ``trust_is_revocable`` then
-shows "if the trust is a covered trust", though the same formula reads
-``covered_trust``, which no case switches. Words can't tell whether a name means
-the same as the condition. But when another yes-or-no fact of the same formula
-says every one of its words there, and more of them, and gives the same exception
-by itself, the module names the fact that the condition turns on, and some pair has
-to switch that one. A fact that the exception only mentions ("unless the surviving
-spouse remarries") doesn't give it.
+shows "if the trust is a covered trust", though the same rule reads
+``covered_trust``, which no pair switches. Words can't tell whether a name means
+the same as the condition. But the module itself names the fact that the condition
+turns on when that fact
+
+- has every word of its name in the condition, the switched fact's words there
+  among them and more,
+- gives the same exception by itself (in "unless the surviving spouse remarries",
+  being a surviving spouse doesn't), and
+- is switched by no pair of the module.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -31,93 +35,100 @@ def _found(words: Sequence[str], text: str) -> set[str]:
     }
 
 
-def _gives_the_exception(
+def _result(
     rule: dict[str, Any],
+    case: dict[str, Any],
     fact: str,
-    active: bool,
-    ordinary: dict[str, Any],
-    exception: dict[str, Any],
+    value: bool,
     *,
-    known: dict[str, Any],
+    principal_rules: dict[str, dict[str, Any]],
     formula_environment: dict[str, Any],
-) -> bool:
-    """Whether the fact alone turns the ordinary case into the exception's result."""
+) -> Any:
+    """The rule's result in the case with one input or rule result set."""
 
-    if known.get(fact) is active:
-        return False
-    execution = sc._case_formula_execution_with_boolean_selector(
-        rule,
-        ordinary,
-        selector_name=fact,
-        selector_value=active,
+    keys = [key for key in case["input"] if fact in sc._input_key_names(key)]
+    if keys:
+        case = {**case, "input": {**case["input"], **dict.fromkeys(keys, value)}}
+    known = sc._case_dependency_environment(
+        principal_rules,
+        case,
         formula_environment=formula_environment,
-        dependency_environment={
-            name: value
-            for name, value in known.items()
-            if name not in sc._case_input_formula_environment(ordinary)
-        },
+        require_asserted_value=False,
     )
-    if execution is None:
-        return False
-    return sc._formula_runtime_values_equal(
-        sc._formula_execution_runtime_value(execution),
-        sc._test_case_asserted_output_value(exception, str(rule.get("name"))),
+    execution = sc._case_formula_execution(
+        rule,
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=known if keys else {**known, fact: value},
     )
+    return execution and sc._formula_execution_runtime_value(execution)
 
 
 def better_named_fact(
     witness: Any,
     condition_text: str,
     *,
+    switched: set[str],
     principal_rules: dict[str, dict[str, Any]],
-    asserted_cases: Sequence[Mapping[str, Any]],
+    asserted_cases: Sequence[dict[str, Any]],
     formula_environment: dict[str, Any],
 ) -> str | None:
-    """The fact beside the switched one that the condition names in full."""
+    """The unswitched fact beside the switched one that the condition names in full."""
 
     if (
         witness.numeric_transition is not None
         or witness.calendar_attainment_age is not None
     ):
         return None
-    # A result after the condition ("..., the credit is zero") names no fact.
+    # A result after the condition ("..., the credit is zero") names no fact, nor
+    # does what the condition leaves out ("a trust other than a foreign trust"). An
+    # "except" that opens the condition is its own cue.
     condition = sc._collapse_text(sc._condition_without_effect(condition_text)).lower()
+    condition = re.sub(
+        r"(?<!^)\b(?:other than|except|excluding)\b[^,.;]*", "", condition
+    )
     words = _words(witness.selector_name)
+    if len(words) > 2:
+        return None
     found = _found(words, condition)
-    if len(words) > 2 or len(found) == len(words):
-        return None
+    # Names first: working out the results takes far longer.
+    name = witness.rule_name
+    better = [
+        fact
+        for fact in sorted(sc._rule_transitive_read_names(name, principal_rules))
+        if fact not in switched
+        and (other := _words(fact))
+        and found < set(other) == _found(other, condition)
+    ]
     pair = [case for case in asserted_cases if id(case) in witness.case_pair_identity]
-    if len(pair) != 2:
+    if not better or len(pair) != 2:
         return None
-    rule = principal_rules[witness.rule_name]
-    values = [
+    shared = {
+        "principal_rules": principal_rules,
+        "formula_environment": formula_environment,
+    }
+    facts = [
         {
-            **(sc._case_input_formula_environment(case) or {}),
             **sc._case_dependency_environment(
-                principal_rules,
-                case,
-                formula_environment=formula_environment,
-                require_asserted_value=False,
+                **shared, case=case, require_asserted_value=False
             ),
+            **(sc._case_input_formula_environment(case) or {}),
         }
         for case in pair
     ]
-    if values[0].get(witness.selector_name) is witness.active_value:
-        pair, values = pair[::-1], values[::-1]
-    formula = sc._rule_formula_text_for_case(rule, pair[0]) or ""
-    for fact in sorted(sc._formula_read_names(formula) - {witness.selector_name}):
-        other = _words(fact)
-        if (
-            isinstance(values[0].get(fact), bool)
-            and found < (stated := _found(other, condition))
-            and len(stated) == len(other)
-            and _gives_the_exception(
-                rule,
-                fact,
-                sc._source_exception_selector_active_value(condition, fact),
-                *pair,
-                known=values[0],
-                formula_environment=formula_environment,
+    if facts[0].get(witness.selector_name) is witness.active_value:
+        pair, facts = pair[::-1], facts[::-1]
+    ordinary, exception = pair
+    wanted = sc._test_case_asserted_output_value(
+        exception, name, principal_rules=principal_rules
+    )
+    for fact in better:
+        active = sc._source_exception_selector_active_value(condition, fact)
+        # Off in both cases, and by itself it gives the exception's result.
+        if all(each.get(fact) is (not active) for each in facts) and (
+            sc._formula_runtime_values_equal(
+                _result(principal_rules[name], ordinary, fact, active, **shared),
+                wanted,
             )
         ):
             return fact
@@ -142,12 +153,12 @@ def drop_poorly_named_pairs(
         fact = better_named_fact(
             witness,
             condition,
+            switched=switched,
             principal_rules=principal_rules,
             asserted_cases=asserted_by_rule.get(witness.rule_name, ()),
             formula_environment=formula_environment,
         )
-        # A pair of its own shows the named fact. Another exception may mention it.
-        if fact is None or fact in switched:
+        if fact is None:
             kept.add(witness)
         elif notes is not None:
             notes[branch] = (

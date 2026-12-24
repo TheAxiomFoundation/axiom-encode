@@ -1391,10 +1391,13 @@ subsection, still count as conditions.
 **A better named fact beside the switched one.** A fact with a one- or two-word name
 counts for a condition when one of its words occurs there. For
 `complete-source-unit:tests/exception-pair-missing` that isn't enough when the same
-formula reads another yes-or-no fact whose every word stands in the condition, more
-words than the switched fact has there, which by itself gives the same exception and
-which no pair switches (`harness/pair_named_fact.py`). A wrong fact that shares a word still passes where the
-formula reads no such other fact.
+rule, or a helper that it reads, has another yes-or-no fact (`harness/pair_named_fact.py`)
+whose every word stands in the condition, the switched fact's words there among them and
+more, which by itself gives the same exception, and which no pair of the module switches.
+What follows "other than", "except" or "excluding" in the condition names no such fact.
+For "sold or let to a tenant" beside `dwelling_let_to_tenant`, a pair on the sale alone
+is refused until a pair on the letting is added. A wrong fact that shares a word still
+passes where the rule reads no better named one.
 
 ## The heading of a tax form
 

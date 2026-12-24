@@ -48514,7 +48514,11 @@ def _unwitnessed_exception_branches(
 
     well_named = functools.partial(
         drop_poorly_named_pairs,
-        switched={witness.selector_name for witness in toggled_exception_selectors},
+        switched={
+            witness.selector_name
+            for witness in toggled_exception_selectors
+            | (row_allocation.witnesses if row_allocation is not None else set())
+        },
         principal_rules=principal_rules,
         formula_environment=formula_environment or {},
         notes=list_feedback,
