@@ -37335,6 +37335,13 @@ _UNREAD_OPERATION = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# A placeholder (``_placehold_numbers``) between the verb and its "by" is no word, so
+# ``_UNREAD_OPERATION`` could miss "abated under section MK 2 and section MK 3 by".
+_REDUCTION_PAST_A_LABEL = re.compile(
+    r"\b(?:abat|adjust|diminish|discount|lower|rais|scal)(?:e[sd]?|s|ing)?\b"
+    r"[^.;]{0,200}#[^.;]{0,200}\bby\b",
+    re.IGNORECASE,
+)
 _DIVIDING = re.compile(r"\bdividing\b(?P<rest>(?:[^.;\n]|\.(?=\d))*)", re.IGNORECASE)
 _WHOLE_NUMBER_AFTER_BY = re.compile(
     r"(?P<number>\d[\d,]*(?:\.\d+)?|\.\d+)"
@@ -37503,9 +37510,9 @@ def _formula_clause_readings(
     text = reading.computation_text
     divisors = _numbers_divided_by(text)
     if (
-        # A placeholder is no word, so it could hide "abated under section MK 2 by".
         _UNREAD_OPERATION.search(text)
         or _UNREAD_OPERATION.search(text.replace("#", " "))
+        or _REDUCTION_PAST_A_LABEL.search(text)
         or divisors is None
         or not all(
             _formula_has_numeric_divisor(formula, environment, divisor)

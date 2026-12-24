@@ -1,5 +1,7 @@
 """The supplied encoder output, followed by made-up provisions."""
 
+import re
+
 import pytest
 import yaml
 
@@ -579,13 +581,23 @@ def test_a_subsection_number_is_stray_without_marks(opening):
 
 
 @pytest.mark.parametrize("marked", [False, True])
-@pytest.mark.parametrize("reference", ["section MK 2", "sections MK 2 and MK 3"])
-def test_a_reference_does_not_hide_an_unread_reduction(reference, marked):
+@pytest.mark.parametrize(
+    "words",
+    [
+        "under section MK 2",
+        "under sections MK 2 and MK 3",
+        "under section MK 2 and section MK 3",
+        "in accordance with sections MK 2 and MK 3",
+        "under section MK 2,",
+    ],
+)
+def test_a_reference_does_not_hide_an_unread_reduction(words, marked):
     body = (
         "The kite levy is calculated using the formula—\n"
-        f"full levy × weeks flown ÷ 52, abated under {reference} by the relief."
+        f"full levy × weeks flown ÷ 52, abated {words} by the relief."
     )
-    marks = marks_of(body, *reference.split(" and ")) if marked else None
+    citations = re.findall(r"(?:sections? )?MK \d", words)
+    marks = marks_of(body, *citations) if marked else None
     inputs = {"full_levy": 104, "weeks_flown": 26}
     formula = "full_levy * weeks_flown / 52"
     assert analyse(body, formula, [(inputs, 52)], marks, {}) == {"formula"}
