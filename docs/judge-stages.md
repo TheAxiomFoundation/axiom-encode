@@ -60,10 +60,11 @@ incomparable, so the event records `screen.questions_version` and
 
 The event carries `judge_stage = statutory_fidelity_screen`, `advisory =
 true` (hard-wired; the screen has no promoted form), the responding model id,
-`judge_model_family = typesafe`, token usage, and under `attrs.screen`: the policy mode and thresholds, every probability,
-latency in milliseconds, and the cascade decision. On an error the event
-carries the policy, the questions version, latency and the cascade decision,
-but no probabilities and, unless a model responded, no model id.
+`judge_model_family = typesafe`, token usage, and under `attrs.screen`: the
+policy mode and thresholds, every probability, latency in milliseconds, and the
+cascade decision. On an error the event carries the policy, the questions
+version, latency and the cascade decision, but no probabilities and, unless a
+model responded, no model id.
 
 Findings carry a kind and a probability and nothing else. System One returns
 no clause reference, no rule path and no explanation, so both locators are
@@ -91,11 +92,10 @@ should run and why:
 | Mode `cascade`, every kind below its threshold | skipped | `below_threshold` |
 
 By default only `amount_mismatch` and `boundary_direction` carry a threshold.
-The other two are recorded but never
-reported as findings or used by the cascade unless a per-kind threshold is
-configured. Cascade mode refuses a policy with no thresholds at all
-(`ScreenPolicy.__post_init__`), since that would skip the referee on every
-artifact.
+The other two are recorded but never reported as findings or used by the cascade
+unless a per-kind threshold is configured. Cascade mode refuses a policy with no
+thresholds at all (`ScreenPolicy.__post_init__`), since that would skip the
+referee on every artifact.
 
 ### Configuration
 
@@ -146,28 +146,43 @@ referee.
 The default threshold of 0.25 is a placeholder, marked as such in
 `constants.py`. It was chosen on a small internal pilot in September 2026 whose
 scores were not published, so this page gives none of its figures. No published
-result supports 0.25 or shows what a cascade would miss at that value.
+result supports 0.25 or shows what a cascade would miss there. The verifier
+benchmark (`benchmarks/verifier/`) is the authority for the real threshold, and
+has not set one yet.
 
-The [verifier benchmark's synthetic US board](../benchmarks/verifier/boards/synthetic_us_v1/board.md)
-tests the same model, `jev-1.13.0`, on clean modules and copies with one planted
-change. These are its figures for three kinds of change, 30 pairs each:
+The benchmark takes a clean module, plants one change in a copy, and asks a model
+how likely each of the two is to have that kind of defect. "Clean" means that the
+module passed the automatic checks, not that a person confirmed it. The
+[published board](../benchmarks/verifier/boards/synthetic_us_v1/board.md) tests
+`jev-1.13.0`. The screen uses `jev-latest` unless a model is set, and that may be
+a newer model. The board has these figures for the three kinds of change that
+match one of the screen's kinds, with 30 pairs of modules each:
 
-| Planted change | AUC | Found with at most 10% of clean modules flagged |
-|---|---|---|
-| Amount changed | 0.998 | 100% |
-| Boundary flipped | 0.924 | 73% |
-| Condition dropped | 0.753 | 50% |
+| Planted change | The screen's kind | AUC | Found when at most 10% of clean modules are flagged |
+|---|---|---|---|
+| Amount changed | `amount_mismatch` | 0.998 | 100% |
+| Boundary flipped, such as `>=` to `>` | `boundary_direction` | 0.924 | 73% |
+| Condition dropped | `unrepresented_clause` | 0.753 | 50% |
+
+- **AUC** is the chance that a changed module scores above a clean one: 1 is
+  perfect, and 0.5 is a coin toss.
+- **The last column** needs a cutoff: a module that scores above it is flagged.
+  The board picks a cutoff for each row afterwards, so that at most 3 of that
+  row's 30 clean modules are flagged. The three shares don't come from one
+  setting.
 
 The board can't set this screen's threshold:
 
-- The benchmark asks its own six questions
-  (`benchmarks/verifier/encodebench_verifier/judges/jev.py`), and the screen's
-  probabilities answer different ones.
-- The planted changes are synthetic. Recorded real defects are in
-  `benchmarks/verifier/real_defects_v0/`, and no published run scores this model
-  on them.
-- The model's own pass or flag verdict flagged 71% of the clean modules, so the
-  board shows it without a rank.
+- It gives no result at a cutoff of 0.25, and doesn't publish the cutoffs that
+  it picked.
+- Its questions are close to the screen's, but not the same. The amount and
+  boundary questions differ by a few words, and the question about conditions is
+  narrower. Each set is also asked alongside different questions.
+- The planted changes are synthetic. The recorded real defects in
+  `benchmarks/verifier/real_defects_v0/` include only 4 wrong amounts and 1 wrong
+  boundary. A September 2026 run on an earlier version of them is held back,
+  because many cases lacked the text that shows the defect (see "Boards" in
+  [encodebench-verifier.md](encodebench-verifier.md)).
 
 The calibration harness in `judges/calibration.py` can't set the value either:
 its labels are the outcomes of the compile and CI gates, which a reader of
@@ -176,19 +191,21 @@ provision and artifact can't see.
 ### Limits
 
 - Cascade mode is off by default. A cascade that skips the referee may miss a
-  dropped condition, the weakest of the three kinds above, and that kind carries
-  no threshold.
-- The binary choice verdict isn't used by the cascade; only the per-kind
-  probabilities are.
+  dropped condition: its kind, `unrepresented_clause`, has the weakest figures in
+  the table above and carries no threshold.
+- The cascade uses only the per-kind probabilities, not the pass or flag verdict.
+  On the benchmark's board that verdict flagged 71% of the clean modules.
 - The screen returns no location, so it cannot replace the referee's located
   findings; it can only decide whether to request them.
 
 ### Cost and latency
 
-On the same board the model's median time per case is 0.19 seconds, and a case
-costs about 0.013 cents at the price recorded in `benchmarks/verifier/pricing.json`.
+On the same board `jev-1.13.0` took a median of 0.19 seconds per case, and a case
+cost about 0.013 cents at the price recorded in `benchmarks/verifier/pricing.json`.
+Those are the benchmark's calls; the screen records its own latency and tokens in
+each event.
 
-### What the verifier track must decide
+### What the verifier benchmark must decide
 
 - Whether the cascade may skip the referee at all, given how weakly dropped
   conditions are found and any other kinds the real-defect corpus surfaces.

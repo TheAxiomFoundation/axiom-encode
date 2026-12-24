@@ -52,8 +52,9 @@ DEFAULT_JUDGE_SCREEN_MODE = JUDGE_SCREEN_MODE_ADVISORY
 # were not published, and no published result supports it. It is deliberately
 # low because a skipped referee on a real defect costs far more than a referee
 # call. The calibration harness's apply/blocked labels cannot validate a
-# fidelity judge, and the verifier benchmark (``benchmarks/verifier/``) asks the
-# model other questions, so neither can set the value yet. Override it with
+# fidelity judge. The verifier benchmark (``benchmarks/verifier/``) is the
+# authority for the real value, but its published board gives no result at this
+# or any other fixed cutoff. Override the placeholder with
 # ``AXIOM_JUDGE_SCREEN_THRESHOLD`` (or per kind with
 # ``AXIOM_JUDGE_SCREEN_THRESHOLD_<KIND>``). See ``docs/judge-stages.md``.
 DEFAULT_JUDGE_SCREEN_THRESHOLD = 0.25
