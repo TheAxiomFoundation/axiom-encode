@@ -318,8 +318,9 @@ def test_a_refused_validation_is_recorded_as_a_refusal(tmp_path):
     }
 
 
-def _rulespec_checkout(root: Path) -> str:
-    """A Git checkout with the unit and one composition with a companion test."""
+def _rulespec_checkout(root: Path, *, own_test: bool = False) -> str:
+    """A Git checkout with the unit and one composition with a companion test;
+    ``own_test`` gives the unit one too."""
     _toolchain(root, **dict.fromkeys(trial.PINS.values(), SHA))
     files = {
         trial.UNIT: "format: rulespec/v1\nrules: []\n",
@@ -327,6 +328,8 @@ def _rulespec_checkout(root: Path) -> str:
         COMPOSITION.replace(".yaml", ".test.yaml"): "[]\n",
         "programs/us/demo/fy-2026.yaml": "program: us/demo\nperiod: '2026'\n",
     }
+    if own_test:
+        files[trial.UNIT.replace(".yaml", ".test.yaml")] = "[]\n"
     for relative, text in files.items():
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         (root / relative).write_text(text)
@@ -370,15 +373,21 @@ def test_a_composer_failure_is_not_a_measurement(
 
 
 @pytest.mark.parametrize(
-    ("failing", "result", "status"),
-    [(1, "refused", 0), (2, "refused-incomplete", 1)],
+    ("failing", "own_test", "result", "status"),
+    [
+        (1, False, "refused", 0),
+        (2, False, "refused-incomplete", 1),
+        (1, True, "refused", 0),
+        # The unit's own test runs; every composition fails at once.
+        (2, True, "refused-incomplete", 1),
+    ],
 )
 def test_tests_that_fail_at_once_are_counted(
-    monkeypatch, tmp_path, failing, result, status
+    monkeypatch, tmp_path, failing, own_test, result, status
 ):
     """The real companion stage runs the composition once for each of its two
-    programs. A file error is counted, and only a stage in which every selected
-    test ended with one is not a measurement."""
+    programs. A file error is counted, and a stage in which every composition
+    ended with one is not a measurement, also when the unit's own test ran."""
     owners = ["programs/us/demo/fy-2026.yaml", "programs/us/demo/fy-2027.yaml"]
     failed = {"file_error": "boom", "file_error_sha256": SHA, "cases": {}}
     failed["file_error_stage"] = "setup"
@@ -391,25 +400,27 @@ def test_tests_that_fail_at_once_are_counted(
 
     monkeypatch.setattr(universe, "_run_tests_in_workers", run_jobs)
     served = {"modules": {COMPOSITION: owners}, "unknown_programs": []}
-    code, data = _trial_run(monkeypatch, tmp_path, served)
+    code, data = _trial_run(monkeypatch, tmp_path, served, own_test=own_test)
     assert (code, data["result"]) == (status, result)
     counts = data["counts"]
-    assert counts["companion_tests_selected"] == 2
+    assert counts["companion_tests_selected"] == 2 + own_test
     assert counts["companion_tests_refused_without_a_run"] == 0
     expected = {"setup": failing}
-    if failing == 1:
-        expected["no_file_error"] = 1
+    if good := 2 - failing + own_test:
+        expected["no_file_error"] = good
     assert counts["companion_tests_by_file_error_stage"] == {
         "base": expected,
         "candidate": expected,
     }
 
 
-def _trial_run(monkeypatch, tmp_path: Path, served: dict) -> tuple[int, dict]:
+def _trial_run(
+    monkeypatch, tmp_path: Path, served: dict, *, own_test: bool = False
+) -> tuple[int, dict]:
     """The exit status and the report of ``main`` with the real companion stage;
     ``served`` is what the composer established on both trees."""
     checkout = tmp_path / "rulespec-us"
-    commit = _rulespec_checkout(checkout)
+    commit = _rulespec_checkout(checkout, own_test=own_test)
     identity = {"commit": SHA}
     monkeypatch.setattr(universe, "validation_engine_identity", lambda _p: identity)
     monkeypatch.setattr(universe, "composer_identity", lambda _p, _c: identity)

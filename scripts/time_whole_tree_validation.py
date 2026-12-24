@@ -375,20 +375,24 @@ def write_stand_in(candidate_tree: Path, unit: str = UNIT) -> None:
 
 
 def file_error_stages(units: list[dict]) -> tuple[dict, bool]:
-    """How the selected tests ended on each tree, and whether all of them failed.
+    """How the selected tests ended on each tree, and whether all of a kind failed.
 
     A selected test (one per owner of a composition) counts on each tree it ran
     on, under the stage of its file error or under ``no_file_error``. The second
-    value is true when tests ran and none of them ended without a file error on
-    any tree.
+    value is true when tests of a kind ran and none of that kind ended without a
+    file error on any tree. The kinds are the compositions and the other
+    modules: one good test of the unit itself says nothing about a composer
+    that fails on every composition.
     """
     counts = {"base": Counter(), "candidate": Counter()}
+    ended = {"module": Counter(), "composition": Counter()}
     for unit in units:
         tests = unit.get("tests", {})
         if "skipped" in tests:
             continue
         # One record, or for a composition one record per owning program.
-        for record in [tests] if "candidate" in tests else tests.values():
+        kind = "module" if "candidate" in tests else "composition"
+        for record in [tests] if kind == "module" else tests.values():
             for tree, count in counts.items():
                 if (outcome := record[tree]) is None:
                     continue  # A test that newly compiles has no base run.
@@ -396,8 +400,8 @@ def file_error_stages(units: list[dict]) -> tuple[dict, bool]:
                 if outcome["file_error"] is not None:
                     stage = outcome["file_error_stage"] or "unknown"
                 count[stage] += 1
-    ended = Counter(counts["base"]) + counts["candidate"]
-    all_failed = bool(ended) and not ended["no_file_error"]
+                ended[kind][stage] += 1
+    all_failed = any(c and not c["no_file_error"] for c in ended.values())
     return {tree: dict(sorted(c.items())) for tree, c in counts.items()}, all_failed
 
 
