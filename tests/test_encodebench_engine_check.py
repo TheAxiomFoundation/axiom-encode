@@ -16,9 +16,16 @@ from axiom_encode.harness.encodebench_content_packets import ContentReadError, s
 
 MODULE = """format: rulespec/v1
 rules:
+  - name: income_limit
+    dtype: Money
+    period: Month
+    versions:
+      - effective_from: '2026-10-01'
+        formula: 100
   - name: allotment_is_paid
     entity: Household
     dtype: Judgment
+    period: Month
     versions:
       - effective_from: '2026-10-01'
         formula: net_income {sign} 100
@@ -36,6 +43,14 @@ STORED_TEST = """
   period: 2026-11
   tables: {Household: [{}]}
   output: {'us-xx:policies/m/page-1#allotment_is_paid': [holds]}
+- name: over_a_year
+  period: {period_kind: tax_year, start: 2026-01-01, end: 2026-12-31}
+  input: {'us-xx:policies/m/page-1#input.net_income': 77}
+  output: {'us-xx:policies/m/page-1#allotment_is_paid': holds}
+- name: a_constant
+  period: 2026-12
+  input: {'us-xx:policies/m/page-1#input.net_income': 55}
+  output: {'us-xx:policies/m/page-1#income_limit': 100}
 - name: one_case
   period: 2026-12
   input: {'us-xx:policies/m/page-1#input.net_income': 41}
@@ -150,7 +165,11 @@ def test_the_mapper_sees_the_module_and_the_facts_only(claims):
         assert hidden not in text
     # The example shows a form that this check can use, without the result.
     assert "net_income: 41" in text and "holds" not in text
-    assert "tables" not in text
+    assert "tables" not in text and "tax_year" not in text
+    # A claim that was made from this test does not show it again.
+    made_from = {**claims[0], "persons": 'net_income=41; period "2026-12"'}
+    text = check.mapper_case(made_from, answer)
+    assert "net_income: 41" not in text and "net_income: 55" in text
     assert "(no example)" in check.mapper_case(claims[2], answer)
 
 
@@ -194,7 +213,8 @@ def test_a_claim_that_does_not_fit_is_refused(tmp_path, claims):
 # -- answers -------------------------------------------------------------------------
 
 
-MONTH = "2026-12"
+MONTH = ("2026-12", "Month")
+OF_A_YEAR = ("2026-12", "Year")
 YEAR = {"period_kind": "custom", "name": "y", "start": "2026-01-01"}
 YEAR["end"] = "2026-12-31"
 
@@ -216,10 +236,10 @@ YEAR["end"] = "2026-12-31"
         ("mapper", _mapped(assumed=[{"key": "a"}]), "a key and a reason"),
         ("mapper", _mapped(assumed=None), "assumed is a list"),
         ("mapper", _mapped(facts_without_input="none"), "is a list"),
-        ("mapper", _mapped(period="2021-01"), "does not hold 2026-12"),
-        ("mapper", _mapped(period="2026"), "does not hold 2026-12"),
-        ("mapper", _mapped(period={**YEAR, "end": "2026-11-30"}), "does not hold"),
-        ("mapper", _mapped(period={"start": "2026-01-01"}), "does not hold"),
+        ("mapper", _mapped(period="2021-01"), "does not fit 2026-12"),
+        ("mapper", _mapped(period="2026"), "does not fit 2026-12"),
+        ("mapper", _mapped(period=YEAR), "does not fit 2026-12"),
+        ("mapper", _mapped(period={"start": "2026-01-01"}), "does not fit"),
     ],
 )
 def test_an_answer_that_does_not_fit_is_refused(party, line, message):
@@ -229,9 +249,15 @@ def test_an_answer_that_does_not_fit_is_refused(party, line, message):
 
 
 def test_an_answer_that_fits_is_taken():
+    day = {**YEAR, "start": "2026-12-01", "end": "2026-12-01"}
+    assert check.parse_answers("mapper", json.dumps(_mapped(period=day)), [MONTH])
+    for change in ({"end": "2026-11-30"}, {"start": "1990-01-01"}):
+        line = json.dumps(_mapped(period={**YEAR, **change}))
+        with pytest.raises(ContentReadError, match="does not fit 2026-12"):
+            check.parse_answers("mapper", line, [OF_A_YEAR])
     lines = "\n".join(json.dumps(_mapped(n, period=YEAR)) for n in (1, 2))
-    assert len(check.parse_answers("mapper", lines, [MONTH, MONTH])) == 2
-    for months in ([MONTH], [MONTH] * 3):
+    assert len(check.parse_answers("mapper", lines, [OF_A_YEAR] * 2)) == 2
+    for months in ([OF_A_YEAR], [OF_A_YEAR] * 3):
         with pytest.raises(ContentReadError, match="answers"):
             check.parse_answers("mapper", lines, months)
     undecided = _author(decided=False, expected=None, quote=None)
@@ -321,6 +347,10 @@ def test_an_outcome_that_rests_on_an_assumed_value_says_so(claims):
 def test_a_text_value_counts_only_when_the_module_knows_it(tmp_path, claims):
     module = tmp_path / "code.yaml"
     module.write_text("\"carry-over\": 'C'")
+    amount = check.judge(
+        claims[2], _author(expected="50"), _mapped(), lambda _: ("100", None)
+    )
+    assert amount["outcome"] == check.CONFIRMS
     claim = {**claims[2], "module": str(module)}
     for expected, outcome in (
         ("c", check.CONFIRMS),
@@ -459,12 +489,18 @@ def test_the_report_shows_marks_alarms_and_engines_that_differ(ran):
             line["artifact_engine"] = {"outcome": check.NOT_TESTABLE}
         if line["group"] == check.RIGHT_MODULES:
             line["outcome"] = line["artifact_engine"]["outcome"] = check.CONFIRMS
+        if line["claim"] == "page-3-A":
+            line |= {"actual": "-50"}
+            line["artifact_engine"] = {"outcome": line["outcome"], "actual": "-100"}
+        if line["claim"] == "page-3-B":
+            line |= {"actual": "50"}
+            line["artifact_engine"] = {"outcome": line["outcome"], "actual": "50.00"}
     _write(ran, lines)
     result = check.summary(ran)
     assert result["groups"]["weekly"]["confirmed_without_a_mark"] == 1
     assert result["groups"]["weekly"]["marks"] == {"facts_without_input": 1}
     assert result["right_modules"]["alarms"] == 1
-    assert result["engines_differ"] == ["page-2-A"]
+    assert sorted(result["engines_differ"]) == ["page-2-A", "page-3-A"]
 
 
 def test_nothing_may_change_after_the_build(ran, tmp_path, monkeypatch):
@@ -489,6 +525,7 @@ def test_the_claims_come_from_the_votes_of_a_read(tmp_path, monkeypatch, capsys)
     vote = {"output": "o", "inputs": "income 1500", "by_text": "0", "by_module": "1500"}
     vote |= {"verdict": "FAULT", "close": True}
     right = {**vote, "verdict": "RIGHT", "close": False}
+    close = {**right, "close": True}
     (tmp_path / "page-1.yaml").write_text(MODULE)
     (tmp_path / "page-1.test.yaml").write_text(STORED_TEST)
 
@@ -503,6 +540,7 @@ def test_the_claims_come_from_the_votes_of_a_read(tmp_path, monkeypatch, capsys)
         case("c1", "production", reads.FAULT, two, ("A", "B")),
         case("c2", "production", reads.RIGHT, {"A": right, "B": right}, ()),
         case("c3", "production", reads.RIGHT, {"A": right, "B": vote, "C": right}, ()),
+        case("c4", "production", reads.RIGHT, {"A": close, "B": right}, ()),
         case("k1", "control", reads.OPEN, two, ("B",), **planted),
         case("k2", "control", reads.OPEN, two, ("A",), type="attention"),
     ]
@@ -515,10 +553,12 @@ def test_the_claims_come_from_the_votes_of_a_read(tmp_path, monkeypatch, capsys)
     assert claims[0]["persons"] == "income 1500"
     assert all("by_module" not in c and "error" not in c for c in claims)
     assert "look at w-c1-A: ['1500']" in capsys.readouterr().out
-    (drawn,) = check.claims_on_right_modules(tmp_path, "w", 1, seed=3)
-    assert (drawn["id"], drawn["group"]) == ("w-c2-T", check.RIGHT_MODULES)
-    assert drawn["output"] == "allotment_is_paid"
-    assert drawn["persons"] == 'net_income=41; period "2026-12"'
+    for seed in range(8):
+        (drawn,) = check.claims_on_right_modules(tmp_path, "w", 1, seed=seed)
+        assert (drawn["id"], drawn["group"]) == ("w-c2-T", check.RIGHT_MODULES)
+        # Not the constant, which has no entity.
+        assert drawn["output"] == "allotment_is_paid"
+        assert drawn["persons"].startswith(("net_income=41;", "net_income=77;"))
     with pytest.raises(ContentReadError, match="only 1 right modules"):
         check.claims_on_right_modules(tmp_path, "w", 2, seed=3)
 
@@ -562,6 +602,73 @@ def test_the_runner_reads_the_value_of_the_engine(tmp_path, alone):
     assert value is None and "missing input" in problem
     value, problem = run(tree, path, "no_such_rule", "2026-12", inputs)
     assert value is None and "does not run" in problem
+
+
+# What each party answers is checked against its own case. The party here is a fake, so
+# a wrong check would let its packet through or stop it.
+
+
+def _answers(folder, party, **over):
+    answer = _author(**over) if party == check.AUTHOR else _mapped(**over)
+    words = PARTY.format(author=repr(answer), mapper=repr(answer))
+    command = (sys.executable, "-c", words)
+    return check.run_party(folder, party, model="claude-x", command=command)
+
+
+def test_the_words_of_the_reader_are_no_quote(tmp_path, claims):
+    folder, key = _build(tmp_path, claims)
+    assert "net income of 100 dollars" in claims[0]["persons"]
+    packets = len(key["author"])
+    said = _answers(folder, check.AUTHOR, quote="net income of 100 dollars")
+    assert said == {"answered": 0, "rejected": packets}
+
+
+@pytest.mark.parametrize("month", ["2026-11", "2026-12"])
+def test_the_month_comes_from_the_author(tmp_path, claims, month):
+    folder, key = _build(tmp_path, claims)
+    packets = len(key["author"])
+    assert _answers(folder, check.AUTHOR, month=month)["answered"] == packets
+    other = {"2026-11": "2026-12", "2026-12": "2026-11"}[month]
+    assert _answers(folder, check.MAPPER, period=other)["rejected"] == packets
+    # A year holds the month, but the output is monthly.
+    assert _answers(folder, check.MAPPER, period=YEAR)["rejected"] == packets
+    assert _answers(folder, check.MAPPER, period=month)["answered"] == packets
+
+
+def test_a_changed_prompt_starts_nobody(tmp_path, claims):
+    folder, _ = _build(tmp_path, claims)
+    prompt = folder / "author-01/prompt.txt"
+    prompt.write_text(prompt.read_text() + " ")
+    with pytest.raises(ContentReadError, match="author-01: the prompt was changed"):
+        _answers(folder, check.AUTHOR)
+    assert not (folder / "author-01/reader.json").exists()
+
+
+def test_another_schema_is_no_engine_check(tmp_path, claims):
+    folder, key = _build(tmp_path, claims)
+    (folder / "key.json").write_text(json.dumps({**key, "schema": "x"}))
+    with pytest.raises(ContentReadError, match="not an engine check"):
+        check.load_key(folder)
+
+
+def test_the_packets_have_a_limit_and_mix_the_groups():
+    groups = [check.PLANTED] * 10 + ["weekly"] * 30
+    made = [{"citation": f"u{n}", "id": f"c{n}"} for n in range(40)]
+    assert [len(p) for p in check._packets(made, [1] * 40, 100)] == [8] * 5
+    assert max(len(p) for p in check._packets(made, [30] * 40, 100)) == 3
+    order = check.in_packet_order(made)
+    assert [c["id"] for c in order] != [c["id"] for c in made]
+    packs = check._packets(order, [1] * 40, 100)
+    of = {c["id"]: g for c, g in zip(made, groups)}
+    with_known = [any(of[order[i]["id"]] == check.PLANTED for i in p) for p in packs]
+    assert sum(with_known) >= 4
+
+
+def test_the_place_of_a_module_can_be_named(claims):
+    assert check.target_of(claims[0]) == "us-xx/policies/m/page-1.yaml"
+    assert check.target_of({**claims[0], "target": "us-xx/a.yaml"}) == "us-xx/a.yaml"
+    named = check.mapper_case({**claims[0], "target": "us-xx/a.yaml"}, _author())
+    assert "module id: us-xx:a\n" in named
 
 
 def test_no_party_starts_while_a_key_is_set(tmp_path, claims, monkeypatch):

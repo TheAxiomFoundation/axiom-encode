@@ -12,7 +12,7 @@ one before it must not tell:
 * The **engine** runs the module on these inputs. A program compares.
 
 ``engine confirms`` says that the module gives another value than the text case.
-``engine refutes`` says that it gives the same value: the reader was wrong.
+``engine refutes`` says that it gives the same value: this case shows no fault.
 ``not testable`` comes with its reason.
 
 Two groups have a known answer. The planted faults must confirm, and the same
@@ -168,22 +168,33 @@ def claims_on_right_modules(
     draw.shuffle(right)
     claims: list[dict[str, Any]] = []
     for case in right:
-        module = Path(case.entry["module"])
-        tests = [t for t in _stored_tests(module) if _flat(t["input"])]
-        if not tests or len(claims) == count:
+        module = folder / case.entry["module"]
+        text = module.read_text(encoding="utf-8")
+        # An output without an entity is a constant: no inputs lead to it.
+        choices = [
+            (test, output)
+            for test in _stored_tests(module)
+            if _flat(test["input"])
+            for output in sorted(o.rpartition("#")[2] for o in test["output"])
+            if (_rule(text, output) or {}).get("entity")
+        ]
+        if not choices or len(claims) == count:
             continue
-        test = draw.choice(tests)
-        output = draw.choice(sorted(test["output"])).rpartition("#")[2]
-        persons = ", ".join(
-            f"{key.rpartition('.')[2]}={json.dumps(value, default=str)}"
-            for key, value in test["input"].items()
-        )
-        persons += f"; period {json.dumps(test['period'], default=str)}"
-        claim = _claim(folder, name, case, "T", output, persons)
+        test, output = draw.choice(choices)
+        claim = _claim(folder, name, case, "T", output, _persons_of(test))
         claims.append({**claim, "group": RIGHT_MODULES})
     if len(claims) != count:
         raise ContentReadError(f"only {len(claims)} right modules with a test")
     return claims
+
+
+def _persons_of(test: Mapping[str, Any]) -> str:
+    """The inputs of a stored test in the words of a claim."""
+    persons = ", ".join(
+        f"{key.rpartition('.')[2]}={json.dumps(value, default=str)}"
+        for key, value in test["input"].items()
+    )
+    return f"{persons}; period {json.dumps(test['period'], default=str)}"
 
 
 def _flat(values: Mapping[str, Any]) -> bool:
@@ -266,6 +277,11 @@ def _rule(module: str, output: str) -> Mapping[str, Any] | None:
     return None
 
 
+def _period_of(claim: Mapping[str, Any]) -> str | None:
+    rule = _rule(Path(claim["module"]).read_text(encoding="utf-8"), claim["output"])
+    return (rule or {}).get("period")
+
+
 def split_case(text: str) -> tuple[str, str]:
     """The text of a case without its module, and the module with its imports."""
     found = _MODULE_PART.search(text)
@@ -300,7 +316,13 @@ def _stored_tests(module: Path) -> list[Mapping[str, Any]]:
 
 def _example(claim: Mapping[str, Any]) -> str:
     """One stored test of the module, without its expected values: only the form."""
-    tests = _stored_tests(Path(claim.get("parent") or claim["module"]))
+    tests = [
+        test
+        for test in _stored_tests(Path(claim.get("parent") or claim["module"]))
+        # Not the test that a claim on a right module was made from.
+        if (not _flat(test["input"]) or _persons_of(test) != claim["persons"])
+        and _period_fits(test["period"], None, _period_of(claim))
+    ]
     if not tests:
         return "(no example)"
     key = f"#{claim['output']}"
@@ -341,6 +363,11 @@ def _packets(claims: Sequence[Mapping[str, Any]], sizes: Sequence[int], room: in
     return packets
 
 
+def in_packet_order(claims: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """By digest, so that the claims with a known answer stand among the others."""
+    return sorted(claims, key=lambda c: sha256(c["id"]))
+
+
 def _write_prompts(
     folder: Path, party: str, cases: Mapping[str, str], packets: Sequence[Sequence[str]]
 ) -> list[dict[str, Any]]:
@@ -372,8 +399,7 @@ def build(
     planted = sum(c["group"] == PLANTED for c in claims)
     if not 0 < limit_planted <= expected_planted <= planted:
         raise ContentReadError(f"limit <= expected <= {planted} planted claims")
-    # By digest, so that the claims with a known answer stand in every packet.
-    claims = sorted(claims, key=lambda c: sha256(c["id"]))
+    claims = in_packet_order(claims)
     cases = [author_case(c) for c in claims]
     room = PACKET_CHARACTERS - len(brief(AUTHOR))
     packets = _packets(claims, [len(c) for c in cases], room)
@@ -431,14 +457,26 @@ def quote_in(quote: str, source: str) -> bool:
     )
 
 
-def _period_holds(period: Any, month: str) -> bool:
+def _period_fits(period: Any, month: str | None, kind: str | None) -> bool:
+    """The period of a monthly output is in the month; any other one holds it.
+
+    Without a month: can the period be right for any month?
+    """
     if isinstance(period, str):
-        return period == month
+        return month in (None, period)
     try:
-        first, last = (date.fromisoformat(period[k]) for k in ("start", "end"))
+        first, last = (date.fromisoformat(str(period[k])) for k in ("start", "end"))
     except (KeyError, TypeError, ValueError):
         return False
-    return first <= last and f"{first:%Y-%m}" <= month <= f"{last:%Y-%m}"
+    month = month or f"{last:%Y-%m}"
+    if kind == "Month":
+        return first <= last and f"{first:%Y-%m}" == month == f"{last:%Y-%m}"
+    # A longer period than a year could reach another version of the rule.
+    return (
+        first <= last
+        and (last - first).days < 366
+        and f"{first:%Y-%m}" <= month <= f"{last:%Y-%m}"
+    )
 
 
 def _check_author(answer: dict[str, Any], source: str) -> None:
@@ -457,15 +495,16 @@ def _check_author(answer: dict[str, Any], source: str) -> None:
         raise ContentReadError("decided is true, or false without an expected value")
 
 
-def _check_mapper(answer: dict[str, Any], month: str) -> None:
+def _check_mapper(answer: dict[str, Any], about: tuple[str, str | None]) -> None:
+    month, kind = about
     if (answer["input"] is None) != (answer["period"] is None):
         raise ContentReadError("period and input go together")
     if answer["input"] is None and not answer["note"]:
         raise ContentReadError("a case without inputs says why")
     if not isinstance(answer["input"] or {}, dict):
         raise ContentReadError("input is an object")
-    if answer["input"] is not None and not _period_holds(answer["period"], month):
-        raise ContentReadError(f"{answer['period']!r} does not hold {month}")
+    if answer["input"] is not None and not _period_fits(answer["period"], month, kind):
+        raise ContentReadError(f"{answer['period']!r} does not fit {month}")
     for name in ("facts_without_input", "assumed"):
         if not isinstance(answer[name], list):
             raise ContentReadError(f"{name} is a list")
@@ -474,13 +513,13 @@ def _check_mapper(answer: dict[str, Any], month: str) -> None:
             raise ContentReadError("an assumed entry has a key and a reason")
 
 
-def parse_answers(party: str, text: str, against: Sequence[str]) -> list[dict]:
+def parse_answers(party: str, text: str, against: Sequence[Any]) -> list[dict]:
     """One JSON line per case, in order; a line that does not fit stops the packet.
 
     ``against`` has one text per case: for an author the text of the unit and the
-    units near it, for a mapper the month of the author.
+    units near it, for a mapper the month of the author and the period of the output.
     """
-    check: Callable[[dict, str], None]
+    check: Callable[[dict, Any], None]
     check = _check_author if party == AUTHOR else _check_mapper
     answers = []
     for line in text.splitlines():
@@ -525,7 +564,9 @@ def run_party(
         }
     else:
         answers = read_answers(folder, key, AUTHOR)
-        against = {i: a["month"] for i, a in answers.items()}
+        against = {
+            i: (a["month"], _period_of(key["claims"][i])) for i, a in answers.items()
+        }
     if party == MAPPER and MAPPER not in key:
         ready = [i for i in key["claims"] if answers[i]["decided"]]
         cases = {i: mapper_case(key["claims"][i], answers[i]) for i in ready}
@@ -753,9 +794,10 @@ def judge(
     same = same_value(author["expected"], actual)
     if same is None:
         return {**line, "why": "the two values are not of one kind"}
-    if not same and isinstance(author["expected"], str):
+    wanted = author["expected"]
+    if not same and isinstance(wanted, str) and _number(wanted) is None:
         module = Path(claim.get("parent") or claim["module"]).read_text("utf-8")
-        if not _knows_text(module, author["expected"]):
+        if not _knows_text(module, wanted):
             return {**line, "why": "the module has no text value of this name"}
     line["outcome"] = REFUTES if same else CONFIRMS
     line["facts_without_input"] = mapped["facts_without_input"]
@@ -842,6 +884,16 @@ def _marks(line: Mapping[str, Any]) -> list[str]:
     return [name for name in names if line.get(name)]
 
 
+def _engines_differ(line: Mapping[str, Any]) -> bool:
+    second = line.get("artifact_engine")
+    if not second:
+        return False
+    if second["outcome"] != line["outcome"]:
+        return True
+    both = "actual" in line and "actual" in second
+    return both and same_value(line["actual"], second["actual"]) is not True
+
+
 def summary(folder: Path) -> dict[str, Any]:
     """The groups with a known answer against their numbers, then the others."""
     folder = Path(folder)
@@ -884,10 +936,5 @@ def summary(folder: Path) -> dict[str, Any]:
             ),
         },
         "groups": groups,
-        "engines_differ": [
-            line["claim"]
-            for line in lines
-            if line.get("artifact_engine", {}).get("outcome", line["outcome"])
-            != line["outcome"]
-        ],
+        "engines_differ": [line["claim"] for line in lines if _engines_differ(line)],
     }

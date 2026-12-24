@@ -376,10 +376,11 @@ Who sees what:
 - The two claims of one fault go to different authors and different mappers.
 - The claim has the words of the reader. It can hold names of inputs, so the author is
   told that a name or a value in it proves nothing. `claims` names each claim that has a
-  number of the reader's result, so that a person can look at it.
-- Each part of a quote must stand in the text of its own case. Only spaces, case, dashes
-  and the form of quote marks may differ.
-- The period of the mapper must hold the month of the author.
+  number of the reader's result (three digits or more), so that a person can look at it.
+- A quote has three words or more, and each part of it must stand in the text of its own
+  case. Only spaces, case, dashes and the form of quote marks may differ.
+- The period of the mapper is in the month of the author when the output is monthly. In
+  other cases it holds the month and is not longer than a year.
 - A program compares the two values. Numbers agree when they are equal at the coarser of
   their two precisions, never coarser than a cent, and at four places for a value below
   one. A text value counts only when the module has it.
@@ -397,7 +398,7 @@ A fault has the outcome of its cases that ran. When one confirms and one refutes
 confirmed cases without one: facts that no input can hold; assumed yes or no inputs that
 would turn the outcome; other assumed inputs, which are not tried.
 
-**Known answers.** Two groups stand in the same packets as the other claims.
+**Known answers.** Two groups are dealt among the other claims.
 
 - *Planted faults*: the edited module must confirm, the module before the edit must
   refute. This shows that author and mapper enter a case correctly. For a yes or no
@@ -405,8 +406,8 @@ would turn the outcome; other assumed inputs, which are not tried.
   Below the limit the whole check is not usable.
 - *Right modules*: claims on modules that two readers called right without a doubt, with
   the inputs of one stored test. A confirmed one is a false alarm, or a fault that both
-  readers missed; a person looks at each. These are easier than the close faults, so
-  the share is a lower bound of the false alarms there.
+  readers missed; a person looks at each. These cases are easier than the close faults,
+  so the share is not a rate for them. Constants without an entity are not drawn.
 
 **Stated before the first run (2026-12-24):**
 
