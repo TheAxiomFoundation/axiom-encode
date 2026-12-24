@@ -558,29 +558,56 @@ def _row_count_witnesses(
 ) -> set[tuple[str, str]]:
     """Let the engine's numbers of rows stand for the counts in a formula clause.
 
-    The rule must be the product that the clause prints, and nothing more. A case
-    without a usable record, or that can't be evaluated, shows nothing.
+    The rule must be the product that the clause prints, and nothing more. Each of
+    its versions, and of the rules that it reads, needs a case of its own with a
+    usable record. A case that can't be evaluated shows nothing.
     """
-    from .printed_product import is_printed_product
+    from .printed_product import printed_product
+    from .source_completeness import _selected_rule_formula_version_index
 
     found = set()
+    rules = {rule["name"]: rule for rule in bound.policy["rules"]}
     for name in sorted(kwargs["rule_names"]):
-        rule, rules = kwargs["principal_rules"][name], bound.policy["rules"]
-        if not is_printed_product(branch.computation_text, rule, rules):
+        product = printed_product(
+            branch.computation_text, rules[name], [*rules.values()]
+        )
+        if product is None:
             continue
+        count, reached = product
+        shown, witnesses = set(), set()
         for case in kwargs["asserted_by_rule"].get(name, ()):
             with suppress(*_DECLINE):
-                found |= _row_count_case_witnesses(bound, branch, name, case, **kwargs)
+                if one := _row_count_case_witnesses(
+                    bound, branch, name, count, case, **kwargs
+                ):
+                    witnesses |= one
+                    shown |= {
+                        (n, _selected_rule_formula_version_index(rules[n], case))
+                        for n in reached
+                    }
+        if shown >= {
+            (n, index)
+            for n in reached
+            for index, _ in enumerate(rules[n].get("versions") or ())
+        }:
+            found |= witnesses
     return found if bound.fresh() else set()
 
 
 def _row_count_case_witnesses(
-    bound: _Bound, branch: Any, name: str, case: dict, *, content: str, **kwargs: Any
+    bound: _Bound,
+    branch: Any,
+    name: str,
+    count: str,
+    case: dict,
+    *,
+    content: str,
+    **kwargs: Any,
 ) -> set[tuple[str, str]]:
-    """Judge one case, whose record gives the counts and nothing else.
+    """Judge one case, whose record gives the count and nothing else.
 
-    With the recorded counts the formula must give the amount that the engine gave
-    in this case. No other factor may read a count, which could then act twice.
+    With the recorded count the formula must give the amount that the engine gave
+    in this case.
     """
     from . import source_completeness as source
     from .actual_local_relation_evidence import _wire_value
@@ -594,8 +621,12 @@ def _row_count_case_witnesses(
         citation=kwargs["corpus_citation_path"],
         principal_rules=principal_rules,
     )
-    dependencies = counts | source._case_asserted_dependency_environment(
-        principal_rules, case, formula_environment=kwargs["formula_environment"]
+    recorded = {count: counts[count]}
+    dependencies = (
+        source._case_asserted_dependency_environment(
+            principal_rules, case, formula_environment=kwargs["formula_environment"]
+        )
+        | recorded
     )
     execution = source._case_formula_execution(
         principal_rules[name],
@@ -617,7 +648,7 @@ def _row_count_case_witnesses(
             "asserted_by_rule": {name: [case]},
             "dependency_cache": {id(case): dependencies},
             "execution_cache": {(name, id(case)): execution},
-            "recorded_counts": counts,
+            "recorded_counts": recorded,
         },
     )
 

@@ -1249,47 +1249,45 @@ If the engine commit is named, the check takes the number from the engine's
 record of the same case. All of this must hold:
 
 - The file has no imports, and every test case passes in the engine.
-- The number is a rule of its own, an `Integer`. In every version its formula is
-  exactly `count_where(<relation>, <rule>)`. The relation has two slots: first the
-  entity of the row, then the entity that counts. The rule that picks the rows is
-  a `Judgment` of the row's entity.
-- The number is the number of the case's own rows for which the engine says that
-  the row rule holds.
-- A case of the same period has a row that isn't counted. Otherwise the number
-  could be the count of all rows.
-- The clause names its result, prints one product, ends with a full stop and says
-  nothing more: "The credit for a year is calculated using the formula: yearly
-  amount × days ÷ 365." The signs can also be words, such as "multiplied by" and
-  "divided by". A factor in words can't be a divisor. The words for the result and
-  for a factor hold no condition and no operation, such as "only", "after" or
-  "less", and no rounding. A heading above the number of
-  a subsection, each on a line of its own, isn't part of the clause.
-- The rule for the amount is that product in every version, without `rounding`.
-  Its name has the words for the result, apart from "amount", "for the year", "of a
-  person" and the like: `yearly_share` for "the share for the year". It has the same numbers. Each other factor has a name with all the words that
-  the clause prints for it, in the singular or the plural: `full_yearly_amount`
-  for "yearly amount", `counted_days` for "days".
-- No other factor can read the number of rows or the rows themselves, in any version
-  and in any part of its formula, whether or not a case reaches it.
+- The number is an `Integer` rule of its own, in every version exactly
+  `count_where(<relation>, <rule>)`. The relation has two slots: first the entity of
+  the row, then the entity that counts. The rule that picks the rows is a `Judgment`
+  of the row's entity.
+- The number is the number of the case's own rows for which the engine says that the
+  row rule holds. A case of the same period has a row that isn't counted. Otherwise
+  the number could be the count of all rows.
+- The clause names its result, prints one product with signs, ends with a full stop
+  and says nothing more: "The credit for a year is calculated using the formula:
+  yearly amount × days ÷ 365." A factor in words can't be a divisor.
+- The rule for the amount has no `rounding`, and in every version its formula is
+  exactly that product: each printed factor once, joined by `*` and `/`, without
+  brackets, conditions or anything else. The order, white space and comments don't
+  matter. A number has the printed digits: `365.0` isn't 365. A rule that is the
+  same number in all its versions can stand for it.
+- Exactly one factor is the count that the engine's record names, the same rule in
+  every version. No other factor reads a count or related rows, in any version and
+  in any part, whether or not a case reaches it.
+- The names of the rule and of its factors have all the words that the clause prints
+  for them. "Amount", "for the year", "of a person" and the like don't count for the
+  result: `yearly_share` fits "the share for the year".
+- Each version of the rule, and of every rule that it reads, has a case of its own
+  that asserts the amount and has such a record. If one version has none, the clause
+  stays refused. This also holds for an old version of a number like 365.
 - With the recorded number, the formula gives the amount that the engine gave.
 
-The rest is as in any other file: the case must assert the amount and each other
-local rule that the formula uses. No other check reads the number.
+The rest is as in any other file. No other check reads the number.
 
 What stays refused, even if it is right:
 
-- `len(<relation>)`. It counts all rows, and a file that drops the law's test for
-  a row would look the same.
-- A count inside a longer formula, and a later formula that uses the amount.
-- A clause with a condition, a limit, a rounding, a second amount, an explanation
-  ("where A is ...") or any other words beside the product, such as a unit after
-  the number. The letter x isn't read as a sign.
-- A factor whose words hold "from", "by", "to" or "with", as in "income from
-  employment". Such a word can also start an operation.
-- A result that is only called "the amount", and a name of the rule without the
-  words before the result, as in "a person's share" for `yearly_share`.
-- A file in which a test case has `tables`, or that uses YAML anchors. The engine's
-  record of the whole file is then closed.
+- `len(<relation>)`. It counts all rows, and a file that drops the law's test for a
+  row would look the same.
+- A count inside a longer formula, and a product of two counts.
+- A clause with signs in words ("multiplied by"), brackets in the product, a
+  condition, a limit, a rounding, a second amount or an explanation ("where A is
+  ..."), or with a comma, a unit, a percent sign or a currency sign at a number.
+- A result or factor whose words can start an operation, such as "from", "by" or
+  "less", as in "income from employment". A result that is only called "the amount".
+- A file in which a test case has `tables`, or that uses YAML anchors.
 
 What the check can't judge: whether the row rule is the test that the law gives,
 whether the rule is the amount that the clause names, and whether a factor with a

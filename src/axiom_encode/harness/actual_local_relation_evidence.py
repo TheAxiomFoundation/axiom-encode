@@ -6,16 +6,11 @@ before using these results. Plain records and historical JSON are not authority.
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from decimal import Context, Decimal, localcontext
 from typing import Any, Iterable
 
 _MAX_COEFFICIENT = (1 << 96) - 1
-_ROW_COUNT = re.compile(
-    r"(?:#[^\n]*\n\s*)*count_where\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)"
-    r"(?:\s*#[^\n]*)?"
-)
 
 
 def _exact_engine_decimal(value: Any) -> Decimal | None:
@@ -615,13 +610,29 @@ def _replay_values(
     return replayed
 
 
+def formula_tokens(formula: Any) -> list[tuple[str, str]]:
+    """The kind and the text of each token, without white space and comments."""
+    from .source_completeness import _rulespec_formula_tokens
+
+    tokens = _rulespec_formula_tokens("" if formula is None else str(formula))
+    return [token[:2] for token in tokens or () if token[0] != "EOF"]
+
+
+def _counted(formula: Any) -> tuple[str, str] | None:
+    """The relation and the row rule, if a formula only counts rows."""
+    kinds, texts = tuple(zip(*formula_tokens(formula))) or ((), ())
+    shape = ("IDENT", "LPAREN", "IDENT", "COMMA", "IDENT", "RPAREN")
+    if kinds != shape or texts[0] != "count_where":
+        return None
+    return texts[2], texts[4]
+
+
 def _counts_rows(rules: dict[str, dict], rule: dict[str, Any], version: Any) -> bool:
     """Whether a version is exactly ``count_where(relation, rule of the row)``."""
-    formula = version.get("formula") if isinstance(version, dict) else None
-    call = _ROW_COUNT.fullmatch(str(formula).strip())
-    if call is None:
+    counted = _counted(version.get("formula") if isinstance(version, dict) else None)
+    if counted is None:
         return False
-    relation, row_rule = rules.get(call[1], {}), rules.get(call[2], {})
+    relation, row_rule = (rules.get(name, {}) for name in counted)
     slots = relation.get("data_relation")
     entities = [row_rule.get("entity"), rule.get("entity")]
     return (
@@ -676,7 +687,7 @@ def recorded_row_counts(
         formula = sc._rule_formula_text_for_case(
             rules[name], {"period": period, "input": {}}
         )
-        relation, row_rule = _ROW_COUNT.fullmatch(formula.strip()).groups()
+        relation, row_rule = _counted(formula)
         relation = f"{module}#relation.{relation}"
         rows = _related_ids(
             # A case can also hold rows of another relation.
