@@ -1,8 +1,8 @@
 # EncodeBench reference v2 (design)
 
-Status: accepted design (2026-12-24). Nothing here is built or frozen yet. Reference v1
-([`encodebench-reference-set.md`](encodebench-reference-set.md)) stays as it
-is, byte for byte, and keeps its trend line.
+Status: accepted design (2026-12-24). Nothing here is built or frozen yet.
+Reference v1 ([`encodebench-reference-set.md`](encodebench-reference-set.md))
+stays as it is, byte for byte, and keeps its trend line.
 
 Words used here:
 
@@ -192,12 +192,13 @@ line.
   units dropped out, because the rest are the easier ones.
 - A pass on a control unit is judged by the v1 key (`control_encoded`) and is
   not read. A control that passes with staff duties only is correct there.
-- **Landed modules are a population of their own**, shown on their own line and
-  never mixed with the headline. Many landed before the present encoder and
-  reviewer. A seeded sample of 240 modules on main is drawn, of which 236
+- **Landed modules are a population of their own**, shown on their own line
+  and never mixed with the headline. Many landed before the present encoder
+  and reviewer. A seeded sample of 240 modules on main is drawn, of which 236
   can be read; it is not read yet. Its packets are longer, so it costs about
   four weekly points (about 7.6 million new input tokens, estimated from the
-  packet size). It is repeated once a quarter, not weekly. A sample with a minimum per stratum needs the weighted rate.
+  packet size). It is repeated once a quarter, not weekly. A sample with a
+  minimum per stratum needs the weighted rate.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
 
 ### Cost and frequency
@@ -275,52 +276,82 @@ and corpus release.
   and the second round reads new modules of the same units. The SNAP control
   cell is judged by the key and gets no fault rate.
 - The SNAP cells come only from State manual units that were never in a pool and
-  from federal units that no program reads (see "The draw"). State regulation
-  and State statute come from the other two cells: at least 6 units in Medicaid
-  and CHIP; in unemployment insurance at least 10 of State statute and 4 of
-  State regulation. In these two cells at most 5 of 20 units are controls.
+  from federal units that no program reads or needs (see "The draw"). State
+  regulation and State statute come from the other two cells: at least 6 units
+  in Medicaid and CHIP; in unemployment insurance at least 10 of State statute
+  and 4 of State regulation. In these two cells at most 5 of 20 units are
+  controls.
+- At most 5 of the 20 units of a cell come from one manual. Without this limit
+  one large State handbook would fill most of the manual part of SNAP.
 - A quota or a cell that the eligible units cannot fill is stated at the freeze
   and stays short. It is not filled with chosen or excluded units.
 - Order: SNAP, then Medicaid and CHIP, then unemployment insurance.
 - Each of the four files holds 5 units of every cell, so each week is a small
   version of the whole.
-- Two fresh readers set the class and the rule kind before any run.
 
-**The draw.** The benchmark may not take one unit that the served programs need.
-A unit is eligible when it is in the pinned corpus release, its class is
-`encode` (for controls: a class that computes nothing), no module in the pinned
-policy tree holds it, and it is on none of these lists:
+**The draw.** The benchmark may not take one unit that the served programs need,
+also when no module exists for it yet. A unit is eligible when it is in the
+pinned corpus release, no module in the pinned policy tree holds it, and it is
+on none of these lists:
 
 | List | Content |
 |---|---|
-| `tier1-read` | units that a tier 1 program file or output reads, also through imports |
+| `tier1-need` | every unit in the scope of a tier 1 program, encoded or not: the queue's tier 1 list, the scope list of the planner, the units that a program file cites or defers, and all that a program file or output reads, also through imports |
 | `arizona` | every citation under `us-az/` |
 | `second-runtime-federal-snap` | the federal SNAP list of the second runtime |
 | `pools` | units in a live pool or in a pool approved by the day of the draw |
+| `in-preparation` | units of a proposed pool or wave, units on a hold that can return to a pool, units given to a second machine |
+| `program-read` | units that any program reads (all cells) |
 | `ever-pooled` | units that were ever in a pool (SNAP cells only) |
-| `program-read` | federal units that any program reads (SNAP cells only) |
 
 - A unit that contains, or is part of, a listed unit is excluded too.
-- The queue owner writes the lists. Each states its date, its source and its
-  count. The draw refuses to start when a list is missing, empty, older than
-  the day before, or has another count than it states. There is no option to
-  skip a list.
+- The queue owner writes the lists. Each states its date, its source, the
+  corpus release and its count. The draw stops when a list is missing, empty,
+  older than the day before, or has another count than it states. There is no
+  option to skip a list.
+- **Every entry must name a row of the pinned corpus.** A list of module names,
+  or of block numbers of an older release, has a right count and matches
+  nothing. The draw turns module names into citations by one shared function,
+  prints each entry that it cannot resolve, and stops when there is one. An
+  entry is accepted as unresolved only by name, with a reason.
+- **Order.** The seed gives one random order of the eligible units per program.
+  Two fresh readers label the class and the rule kind of the units in that
+  order, until each cell is full. A unit with class `encode` goes to the cell of
+  its kind, a unit that computes nothing to the controls. Few units have a class
+  today, so the class table alone cannot fill the cells.
 - The draw writes the seed, the digest of each list, the number of eligible
-  units per cell and the drawn units. The union of the lists stands in Git
-  beside the hold-out file.
+  units per cell and manual, and the drawn units. The union of the lists stands
+  in Git beside the hold-out file.
 - **Tests.** (1) An invented corpus holds one unit of each list, a parent and a
-  child of a listed unit, and enough free units. Over many seeds the draw takes
-  none of the listed ones, and it stays short when the free units run out.
-  (2) Each kind of bad list stops the draw. (3) In CI, the frozen hold-out file
-  and the union of the lists have no unit, parent or child in common, and no
-  hold-out unit starts with `us-az/`.
-- **After the draw production comes first.** Before each weekly point the lists
-  are read again. A held-out unit that is now on a list goes back to the queue
-  the same day and leaves the panel. It is not replaced, and the cell shows its
-  smaller number. The queue skips a held-out unit only while that check is not
-  older than seven days.
+  child of a listed unit, a needed unit without a module, and enough free units.
+  Over many seeds the draw takes none of the listed ones, and it stays short
+  when the free units run out. (2) Each kind of bad list stops the draw, also
+  one in module form or with old block numbers. (3) In CI, the frozen hold-out
+  file and the union of the lists have no unit, parent or child in common, and
+  no hold-out unit starts with `us-az/`. (4) A pool that holds a held-out unit
+  is approved: the unit is released and runs.
+
+**After the draw production comes first.**
+
+- The lists are compared with the hold-out each time a pool is proposed,
+  approved or built, and before each weekly point. A held-out unit that is now
+  on a list is released before the pool starts. The queue writes a line for each
+  unit that it skips for the hold-out, and does not skip when the last
+  comparison is older than its newest pool.
+- A released unit leaves the **hold-out**, not the panel. The panel file is
+  frozen and does not change. The benchmark runs on its own pinned policy tree,
+  so it does not see a module that production lands later. The core works this
+  way today.
+- Only the `cells` units are held out. `core`, `known_bad` and `gold` hold
+  nothing out of the queue.
 - **Review date:** three months after the freeze. The hold-out ends on that day
   unless it is renewed.
+
+**The SNAP cells can stay short.** On 2026-12-24 a rough word filter found about
+2,000 State manual units with SNAP words that were never in a pool. About 1,280
+of them are in preparation for a pool, and most of the others stand in one
+State handbook. The number of eligible units is counted before the freeze. A
+cell under 20 is shown as short, with its interval.
 
 The `cells` units get no hand-written key of values and conditions. Their truth
 is the content read of their passes. A key per unit costs more reader time and
@@ -537,8 +568,8 @@ for reviewer yes**, is noise.
 4. Check cases: index, bundle command and the first cases.
 5. Reviewer replay record and its reader in `kit-records`.
 6. Input mapping and the engine scorer for stored test cases.
-7. The program table, the exclusion lists, the draw with its tests, the kind
-   labels, then the freeze.
+7. The program table, the exclusion lists, the draw with its tests and its
+   labels, the release check of the queue, then the freeze.
 
 ## Decisions (2026-12-24)
 
