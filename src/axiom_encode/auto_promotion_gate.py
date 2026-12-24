@@ -34,11 +34,33 @@ from axiom_encode.rulespec_citation_paths import RULESPEC_ATOMIC_ROOTS
 # dispatch input or repository setting turns it.
 AUTO_PROMOTION_ENABLED: Final[bool] = False
 
-# Who may publish the result of the trusted review: numeric GitHub id to
-# login, type ``User``. GitHub records the creator of a commit status and a
+
+@dataclass(frozen=True)
+class AppPublisher:
+    """An enrolled GitHub App, by the login of its bot account.
+
+    ``login`` is ``<app slug>[bot]``. An App is enrolled only in this form;
+    plain text enrols a person's account.
+    """
+
+    login: str
+
+
+# Who may publish the result of the trusted review: numeric GitHub id to the
+# enrolled account. Text is the login of a person's account (type ``User``);
+# ``AppPublisher`` is the bot account of one GitHub App (type ``Bot``). The
+# form fixes the type: a person's entry never matches a bot, and an App's
+# entry never matches a person. For an App the id is the numeric id of the bot
+# account, not the App ID. GitHub records the creator of a commit status and a
 # status cannot be edited or deleted, so the creator is the authentication of
 # the review result. EMPTY: nobody is enrolled.
-TRUSTED_REVIEW_PUBLISHERS: Final[Mapping[int, str]] = {}
+TRUSTED_REVIEW_PUBLISHERS: Final[Mapping[int, str | AppPublisher]] = {}
+
+# The account of every workflow's own ``GITHUB_TOKEN``. Never a publisher, also
+# when an entry names it: any workflow on any branch writes statuses as it.
+_ACTIONS_BOT_ID: Final = 41898282
+_ACTIONS_BOT_LOGIN: Final = "github-actions[bot]"
+_APP_LOGIN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\[bot\]")
 
 # The commit status that carries the review result, on the exact candidate
 # head commit. Its description is ``REVIEW_DESCRIPTION_PREFIX`` followed by
@@ -448,13 +470,25 @@ def _enrolled_publisher(status: CommitStatus) -> bool:
     identity = status.creator_id
     if type(identity) is not int:
         return False
-    login = TRUSTED_REVIEW_PUBLISHERS.get(identity)
+    entry = TRUSTED_REVIEW_PUBLISHERS.get(identity)
+    if type(entry) is str:
+        login, account_type = entry, "User"
+    elif type(entry) is AppPublisher:
+        login, account_type = entry.login, "Bot"
+        if (
+            not _text(login)
+            or _APP_LOGIN.fullmatch(login) is None
+            or identity == _ACTIONS_BOT_ID
+            or login == _ACTIONS_BOT_LOGIN
+        ):
+            return False
+    else:
+        return False
     return (
-        login is not None
-        and _text(status.creator_login)
+        _text(status.creator_login)
         and status.creator_login == login
         and _text(status.creator_type)
-        and status.creator_type == "User"
+        and status.creator_type == account_type
     )
 
 

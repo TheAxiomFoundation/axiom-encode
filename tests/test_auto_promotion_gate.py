@@ -1106,3 +1106,124 @@ def test_a_fact_object_without_its_fields_refuses_and_does_not_raise(
 
 def test_the_version_floor_is_a_version() -> None:
     assert gate._version(gate.REVIEW_MIN_ENCODER_VERSION) is not None
+
+
+# --- An enrolled GitHub App ----------------------------------------------------
+
+APP_ID = 990001
+APP_LOGIN = "axiom-candidate-review[bot]"
+
+
+def app_status(**changes: object) -> gate.CommitStatus:
+    identity: dict[str, object] = {
+        "creator_id": APP_ID,
+        "creator_login": APP_LOGIN,
+        "creator_type": "Bot",
+    }
+    return status(**(identity | changes))
+
+
+def test_an_enrolled_app_admits_its_own_status(
+    opened: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        gate, "TRUSTED_REVIEW_PUBLISHERS", {APP_ID: gate.AppPublisher(APP_LOGIN)}
+    )
+    assert gate.decide(facts(statuses=(app_status(),))) == gate.Decision(True, ())
+
+
+NOT_THE_APP = [
+    pytest.param(
+        {"creator_id": 990002, "creator_login": "other-app[bot]"}, id="another-app"
+    ),
+    pytest.param({"creator_id": 990002}, id="same-login-other-id"),
+    pytest.param({"creator_login": "other-app[bot]"}, id="same-id-other-login"),
+    pytest.param({"creator_login": "Axiom-Candidate-Review[bot]"}, id="letter-case"),
+    pytest.param({"creator_type": None}, id="type-missing"),
+    pytest.param({"creator_type": "User"}, id="type-user"),
+    pytest.param({"creator_type": "bot"}, id="type-letter-case"),
+    pytest.param({"creator_type": "Mannequin"}, id="type-other"),
+    pytest.param(
+        {"creator_login": "axiom-candidate-review", "creator_type": "User"},
+        id="person-with-the-same-id-and-a-look-alike-login",
+    ),
+    pytest.param(
+        {
+            "creator_id": 990003,
+            "creator_login": "axiom-candidate-review",
+            "creator_type": "User",
+        },
+        id="person-with-a-look-alike-login",
+    ),
+    pytest.param(
+        {"creator_id": 41898282, "creator_login": "github-actions[bot]"},
+        id="github-actions",
+    ),
+    pytest.param(
+        {"creator_id": None, "creator_login": None, "creator_type": None},
+        id="deleted-account",
+    ),
+    pytest.param({"creator_id": str(APP_ID)}, id="id-as-text"),
+]
+
+
+@pytest.mark.parametrize("changes", NOT_THE_APP)
+def test_no_other_account_stands_for_the_enrolled_app(
+    opened: None, monkeypatch: pytest.MonkeyPatch, changes: dict
+) -> None:
+    monkeypatch.setattr(
+        gate, "TRUSTED_REVIEW_PUBLISHERS", {APP_ID: gate.AppPublisher(APP_LOGIN)}
+    )
+    other = app_status(**changes)
+    assert gate._enrolled_publisher(other) is False
+    assert gate.decide(facts(statuses=(other,))).dispatch is False
+
+
+@pytest.mark.parametrize("login", [PUBLISHER, APP_LOGIN])
+def test_a_persons_entry_never_matches_a_bot(
+    monkeypatch: pytest.MonkeyPatch, login: str
+) -> None:
+    """Also when the entry holds a bot's login: an App needs its own form."""
+
+    monkeypatch.setattr(gate, "TRUSTED_REVIEW_PUBLISHERS", {APP_ID: login})
+    assert gate._enrolled_publisher(app_status(creator_login=login)) is False
+
+
+class _LikeApp(gate.AppPublisher):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("identity", "entry"),
+    [
+        # The token of every workflow on every branch.
+        (41898282, gate.AppPublisher("github-actions[bot]")),
+        (41898282, gate.AppPublisher(APP_LOGIN)),
+        (APP_ID, gate.AppPublisher("github-actions[bot]")),
+        # Not the login of an App's bot account.
+        (APP_ID, gate.AppPublisher("axiom-candidate-review")),
+        (APP_ID, gate.AppPublisher("[bot]")),
+        (APP_ID, gate.AppPublisher(None)),  # type: ignore[arg-type]
+        # Not one of the two forms.
+        (APP_ID, _LikeApp(APP_LOGIN)),
+        (APP_ID, (APP_LOGIN, "Bot")),
+        (APP_ID, {"login": APP_LOGIN}),
+        (APP_ID, None),
+    ],
+)
+def test_an_entry_that_cannot_be_an_app_admits_nobody(
+    monkeypatch: pytest.MonkeyPatch, identity: int, entry: object
+) -> None:
+    monkeypatch.setattr(gate, "TRUSTED_REVIEW_PUBLISHERS", {identity: entry})
+    login = getattr(entry, "login", APP_LOGIN)
+    for account_type in ("Bot", "User"):
+        assert (
+            gate._enrolled_publisher(
+                app_status(
+                    creator_id=identity,
+                    creator_login=login,
+                    creator_type=account_type,
+                )
+            )
+            is False
+        )
