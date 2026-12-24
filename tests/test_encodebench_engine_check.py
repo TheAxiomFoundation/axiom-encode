@@ -148,6 +148,8 @@ def test_the_author_sees_the_text_and_the_claim_only(tmp_path, claims):
     packs = [p["claims"] for p in key["author"]]
     assert [len({c[:6] for c in pack}) for pack in packs] == [3, 3]
     assert sorted(c for pack in packs for c in pack) == sorted(key["claims"])
+    assert list(key["claims"]) == [c["id"] for c in check.in_packet_order(claims)]
+    assert list(key["claims"]) != [c["id"] for c in claims]
     for prompt in prompts:
         packet = prompt.split("# Packet: ")[1]
         assert "at most 100 dollars" in packet and "Scope" in packet

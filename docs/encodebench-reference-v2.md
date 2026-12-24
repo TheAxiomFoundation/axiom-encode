@@ -159,8 +159,8 @@ one read the splits and 7 cases with two fault votes.
   value above.
 
 **Second read of 47 of the 240 (same day): 36% (95% interval 29% to 43%), 68 of
-186.** The packets of the first read took the neighbours of a unit in file order.
-In some files these are blocks of other pages. So 47 of the 240 modules were read
+186; corrected below to 35%.** The packets of the first read took the neighbours of a
+unit in file order. In some files these are blocks of other pages. So 47 of the 240 modules were read
 without the text beside them. They were read again, with 5 stored candidates, on
 corrected packets, by two new readers under protocol 1 (a third one for splits
 and for two different errors).
