@@ -465,11 +465,12 @@ constant on encoder main, read at call time. There is no environment variable,
 CLI flag, dispatch input or repository setting, and a change to it needs a
 code-owner review while `main` requires one (off since December 2026).
 
-The hosted canary ran on 2026-12-16 and passed (see "The hosted canary"), so
-the batch form is open for every candidate that meets the rules below. Nothing
-dispatches a batch by itself: a run is a batch only when an enrolled owner's
-dispatch names `units`. A dispatch without `units` is a single-unit promotion
-and reads, records and refuses exactly as before.
+The hosted canary ran on 2026-12-16 and passed, with the limits stated there
+(see "The hosted canary"), so the batch form is open for every candidate that
+meets the rules below. Nothing dispatches a batch by itself: a run is a batch
+only when an enrolled owner's dispatch names `units`. A dispatch without
+`units` is a single-unit promotion and reads, records and refuses exactly as
+before.
 
 Why: per-unit owner approval is gone (#2301). The limit that remains is
 RuleSpec CI: one head takes 3 to 4 hours, and each landing needs the newest
@@ -686,11 +687,12 @@ an import that the resolver refuses as unsafe each stop the batch.
 - The budget is per address and per hour. Hosted runners mostly have different
   addresses, so runs that start together do not need a gap for it: three
   batches of four that started within four minutes on 2026-12-19 were all
-  signed, before the preflight read with the job's token. Two runs can still
-  get the same address, or another user of the address can spend its budget.
-  The preflight then waits once for the stated reset; a later process fails
-  closed (see "The hourly anonymous limit" above), and the run is dispatched
-  again.
+  signed, before the preflight read with the job's token. It is not a promise:
+  a batch of four on the same day (run 50417523111) failed in the root
+  provisioner because the budget of its address was used up. One job can also
+  leave from more than one address, so the preflight's wait for the reset
+  cannot rule that out. A process after the preflight fails closed (see "The
+  hourly anonymous limit" above); dispatch such a run again.
 - The selector file is at most 4096 bytes (the root provisioner's bound). A
   batch whose selector is larger is refused.
 - Other bounds are far away: 100 changed files in one page of the pull request
@@ -708,11 +710,10 @@ an import that the resolver refuses as unsafe each stop the batch.
 
 ### The hosted canary
 
-The switch went on for these batches; items 3 and 4 of the list below were
-open then.
+The switch went on for these batches, with items 3 to 5 of the list below open.
 
-**Result (2026-12-16).** All units were encoder output, unedited. The batches
-are described below.
+**Result (evening of 2026-12-16, New York time).** The batches are described
+below.
 
 | Batch | Units | Signing run | Outcome |
 |---|---|---|---|
@@ -721,23 +722,27 @@ are described below.
 | 2 | 2 | 49955254584 | Refused by the early import message, which names both files. No signature, no lane pull request. |
 | 3 | 2 | 49963792077 | Refused in pass 2 (`with the other units of the batch present`). No signature, no lane pull request. |
 
-The units and manifests of both signed batches are on RuleSpec `main`. A
-single-unit promotion of the same day (run 49906569934) was signed as before.
-By 2026-12-24, 28 batch runs of 2 to 5 units had signed 111 units that landed.
-No batch of 6 has run.
+A single-unit promotion with the same encoder commit (run 49906569934, about
+one hour earlier) was signed as before. Where the result differs from the plan:
 
-*Batch 3 was refused with another message than planned.* The two units each
-define the rule `cef_monthly_payment`, and the planned refusal was the
-upstream placement violation. The run used an earlier encoder, and its error
-was a numeric-recall finding on one unit. Pass 1 had accepted that unit alone;
-why the finding appeared only beside the other unit was not found. A local
-validation of the same two files on 2026-12-24, with encoder main and the
-pinned engine, gives the planned result: each unit passes alone, and each is
-refused beside the other with "Upstream placement violation: executable rule
-`cef_monthly_payment` duplicates existing RuleSpec target". A hosted repeat
-with a pair of that class is planned; the batch form does not wait for it.
+- **RuleSpec CI.** A lane pull request gets no RuleSpec CI, because its base is
+  the candidate's branch and not `main`. The green CI on the signed units of
+  both batches is that of the merge train that landed them (rulespec-us#3836).
+- **Batch 3 stopped at its first unit.** So the hosted run shows only that
+  unit alone in pass 1. The other unit was validated alone locally.
+- **Batch 3 was refused with another message than planned.** The two units
+  define the same three rules, and the planned refusal was the upstream
+  placement violation. Pass 2 found it, then an automatic repair replaced the
+  duplicates with imports, and the run reported only the numeric-recall
+  finding of the changed module (#2656). A second hosted refusal test, run
+  50346702747 on 2026-12-18, was refused the same way. Since #2916 a promotion
+  stops at its first findings and reports them. No hosted run has shown that
+  message yet; a repeat is planned, and the batch form does not wait for it.
 
-**Why the switch is on first.** A signing run can only be a run of `main`:
+By 2026-12-24, 28 batch runs of 2 to 5 units had signed 111 units, and 103 of
+them were on RuleSpec `main`. No batch of 6 has been signed.
+
+**Why the switch went on first.** A signing run can only be a run of `main`:
 
 - both jobs of `targeted-signed-reencode.yml` run only when `github.ref` is
   `refs/heads/main`;
@@ -769,18 +774,18 @@ head and a merge.
    child exception). The error says `with the other units of the batch
    present`. Nothing is signed.
 
-**Pass.** Batch 1 is signed and its lane pull request is green; batches 2 and
-3 fail in the promotion step with the stated error, request no signature and
-open no pull request; and a single-unit promotion dispatched in the same
-window behaves as before.
+**Pass.** Batch 1 is signed and RuleSpec CI is green on its signed units;
+batches 2 and 3 fail in the promotion step with the stated error, request no
+signature and open no pull request; and a single-unit promotion dispatched in
+the same window behaves as before.
 
 **Stop rule and rollback.** If a batch that must be refused is signed, or
 batch 1 is refused for a reason that is not in the candidate, or a manifest
 of a batch does not verify in RuleSpec CI: dispatch no further batch, close
 the lane pull request of that run without merging, and set
 `MULTI_UNIT_PROMOTION_ENABLED` back to `False` in a reviewed change (the
-constant, the first paragraph of this section, the one test that pins the
-shipped value). A run started while the switch was on can be re-run by the
+constant and its comment, the first two paragraphs of "Several units in one
+candidate", the one test that pins the shipped value). A run started while the switch was on can be re-run by the
 owner who dispatched it after the switch is off again (see "Known limit" under
 "Admission basis"); look at the recent runs of the workflow after a rollback.
 
@@ -807,14 +812,17 @@ switch goes on; items 3 to 5 were open when it did, and item 5 still is.
    embedded code, and by the hosted runs of item 3.
 3. **A hosted canary** on real candidates: the first run with the real
    engine. Done on 2026-12-16 (the result above).
-4. **The engine reads only the overlay.** Done with the pinned engine, by a
-   test and not by a hosted batch: `tests/test_overlay_isolation_real_engine.py`
-   removes a module from the overlay as the lane does and runs the validator's
-   own compile step. The importer is refused, also when a complete checkout is
-   named in the environment, is the working directory, or lies above or beside
-   the overlay. The engine gets its roots from `--rulespec-root` only. No
-   canary batch could show this: a unit that imports another unit is refused
-   before the engine runs.
+4. **The engine reads only the overlay.** Done by a test, not by a hosted
+   batch: batch 2 used an import, so it was refused before the engine ran.
+   `tests/test_overlay_isolation_real_engine.py` removes an imported module
+   from the overlay as the lane does. The validator's own compile step then
+   refuses the importer, with a complete checkout above, beside or inside the
+   overlay; and so does the engine by itself, with a complete checkout named
+   in the environment or as its working directory. The test covers an import.
+   The other routes ("Each unit is validated twice") rest on the same fact:
+   the engine has no source of modules but its `--rulespec-root` arguments.
+   CI runs the test on the engine commit of `ci.yml`; on 2026-12-24 it was
+   also run on the commit that the signing runs use, `89571cc2a938`.
 5. **The derived index.** **Open.** Decide whether its content must reflect
    exactly the `k` units. Today nothing in this lane checks the content of
    the index, for a batch as for a single unit.

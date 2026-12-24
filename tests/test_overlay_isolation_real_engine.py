@@ -2,19 +2,23 @@
 
 A multi-unit promotion validates each unit in a temporary copy of the checkout
 from which the files of the other units are removed. That isolates a unit only
-if the engine does not find a removed file by another route: the environment,
-the working directory, a folder above it, or a checkout beside the overlay.
+if the engine does not find a removed file by another route: a checkout above
+or beside the overlay, the environment, or the working directory. The validator
+itself clears the root variables and sets the working directory, so those two
+routes are tried on the engine directly.
 """
 
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from axiom_encode import cli
 from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from tests.process_limits import HANG_TIMEOUT_SECONDS
 
 IMPORTED = Path("us-xx/policies/agency/manual/block-1.yaml")
 IMPORTER = Path("us-xx/policies/agency/manual/block-2.yaml")
@@ -55,48 +59,95 @@ def checkout(parent: Path) -> Path:
     return repo
 
 
-def compile_importer(overlay: Path, engine):
+ABSENT = "module source has no module for `us-xx:policies/agency/manual/block-1`"
+
+
+def validate_importer(overlay: Path, engine) -> tuple[bool, str]:
+    """The validator's own compile step."""
     pipeline = ValidatorPipeline(
         policy_repo_path=overlay / "us-xx",
         axiom_rules_path=engine.root,
         local_corpus_release=None,
         enable_oracles=False,
     )
-    return pipeline._run_rulespec_compile_check(overlay / IMPORTER)
+    result = pipeline._run_rulespec_compile_check(overlay / IMPORTER)
+    return result.passed, "\n".join(map(str, result.issues))
 
 
-@pytest.mark.parametrize(
-    "decoy", ["none", "environment", "working-directory", "above", "beside"]
-)
-def test_the_engine_does_not_find_a_module_that_the_overlay_lacks(
-    tmp_path, monkeypatch, real_engine, decoy
-):
+def run_engine(overlay: Path, engine, *, cwd: Path, env=()) -> tuple[bool, str]:
+    """The engine alone, with nothing of the caller's environment cleared."""
+    result = subprocess.run(
+        [
+            str(engine.binary),
+            "compile",
+            "--program",
+            str(overlay / IMPORTER),
+            "--rulespec-root",
+            str(overlay),
+            "--output",
+            str(overlay.parent / "compiled.json"),
+        ],
+        cwd=cwd,
+        env=dict(env),
+        capture_output=True,
+        text=True,
+        timeout=HANG_TIMEOUT_SECONDS,
+        check=False,
+    )
+    return result.returncode == 0, result.stderr + result.stdout
+
+
+@pytest.fixture
+def trees(tmp_path) -> tuple[Path, Path]:
+    """A complete checkout, and an equal overlay."""
     full = checkout(tmp_path / "candidate")
     overlay = tmp_path / "work" / "overlay" / "rulespec-us"
     overlay.parent.mkdir(parents=True)
     shutil.copytree(full, overlay)
+    return full, overlay
 
+
+# Relative to the folder that holds the overlay.
+DECOYS = {
+    "none": (),
+    "above": ("../rulespec-us", "../_axiom/rulespec-us"),
+    "beside": ("rulespec-us-xx", "_axiom/rulespec-us"),
+    "inside": ("rulespec-us/_axiom/rulespec-us",),
+}
+
+
+@pytest.mark.parametrize("decoy", DECOYS)
+def test_the_validator_does_not_find_a_module_that_the_overlay_lacks(
+    trees, real_engine, decoy
+):
+    full, overlay = trees
     # Control: with the module in the overlay the importer compiles, so the
-    # refusals below are about the missing module.
-    result = compile_importer(overlay, real_engine)
-    assert result.passed, result.issues
+    # refusal below is about the missing module.
+    assert validate_importer(overlay, real_engine) == (True, "")
 
     cli._isolate_promotion_batch_overlay(overlay, [IMPORTED])
-    if decoy == "environment":
-        for name in (
-            "AXIOM_RULESPEC_REPO_ROOTS",
-            "AXIOM_RULESPEC_REPO_ROOTS_EXCLUSIVE",
-        ):
-            monkeypatch.setenv(name, str(full))
-    elif decoy == "working-directory":
-        monkeypatch.chdir(full)
-    elif decoy == "above":
-        shutil.copytree(full, tmp_path / "work" / "rulespec-us")
-        shutil.copytree(full, tmp_path / "work" / "_axiom" / "rulespec-us")
-    elif decoy == "beside":
-        shutil.copytree(full, overlay.parent / "rulespec-us-xx")
-        shutil.copytree(full, overlay.parent / "_axiom" / "rulespec-us")
+    for relative in DECOYS[decoy]:
+        shutil.copytree(full, overlay.parent / relative)
 
-    result = compile_importer(overlay, real_engine)
-    assert not result.passed
-    assert "us-xx:policies/agency/manual/block-1" in result.issues[0]
+    passed, message = validate_importer(overlay, real_engine)
+    assert not passed
+    assert ABSENT in message
+
+
+def test_the_engine_takes_no_root_from_the_environment_or_working_directory(
+    trees, real_engine
+):
+    full, overlay = trees
+    passed, message = run_engine(overlay, real_engine, cwd=overlay)
+    assert passed, message
+
+    cli._isolate_promotion_batch_overlay(overlay, [IMPORTED])
+    for root in (full, full.parent):
+        named = {
+            "AXIOM_RULESPEC_REPO_ROOTS": str(root),
+            "AXIOM_RULESPEC_REPO_ROOTS_EXCLUSIVE": str(root),
+        }
+        for cwd, env in ((overlay, named), (root, {}), (root, named)):
+            passed, message = run_engine(overlay, real_engine, cwd=cwd, env=env)
+            assert not passed
+            assert ABSENT in message
