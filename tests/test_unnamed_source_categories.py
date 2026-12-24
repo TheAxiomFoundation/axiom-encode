@@ -83,10 +83,24 @@ def test_a_name_or_a_description_that_names_the_category_ends_the_finding(named)
     assert _categories(_module("oars", "sails", named), SEPARATED) == []
 
 
-def test_a_term_that_shares_a_word_only_with_the_category_names_it():
-    source = SEPARATED.replace("anchors", "heavy iron anchors of any make")
-    inputs = ("oars", "sails", "anchor_purchase_price_after_dealer_rebate")
-    assert _categories(_module(*inputs), source) == []
+@pytest.mark.parametrize(
+    ("term", "named"),
+    [
+        ("anchor_purchase_price_after_rebate", True),
+        # One word of a long name is a chance agreement.
+        ("anchor_purchase_price_after_dealer_rebate_and_fee", False),
+        # A term of another formula is no hint.
+        (None, False),
+    ],
+)
+def test_a_term_that_shares_a_word_with_the_category_can_name_it(term, named):
+    source = "(a) Oars;\n(b) Sails;\n(c) Heavy iron anchors of any make."
+    module = _module("oars", "sails", term or "wages")
+    module["inputs"].append({"name": "anchor_purchase_price_after_rebate"})
+    if term:
+        module["inputs"].pop()
+    expected = [] if named else ["Heavy iron anchors of any make"]
+    assert _categories(module, source) == expected
 
 
 def test_a_hyphen_does_not_hide_a_name():
@@ -143,15 +157,108 @@ def test_a_list_that_the_module_does_not_spread_is_not_reported():
 @pytest.mark.parametrize(
     "source",
     [
-        "Deduct, under this rule, the cost of oars, sails, or oars and sails.",
-        "Costs include, but are not limited to, oars, sails, or oars and sails.",
-        "Deduct oars, sails, which the member must show to the office each and every "
-        "month with a signed receipt from the seller, or oars and sails.",
-        "(a) Oars;\n(b) Sails;\n(c) Limits. The office applies the limit. It is annual.",
+        # The lead-in of the sentence, cut by its own commas.
+        "In the month, under this rule, deduct oars, sails, ropes, or flags.",
+        # "but" opens a remark, also between two members.
+        "Deduct oars, but not hired ones, sails, ropes, or flags.",
+        # A long clause between commas.
+        "Deduct oars, which the member must show to the office with a signed "
+        "receipt, sails, ropes, or flags.",
+        # A marked paragraph, and a marked item that opens its own list.
+        "(a) Oars;\n(b) Sails;\n(c) Ropes;\n(d) Flags;\n(e) Limits. It is annual.",
+        "(a) Oars;\n(b) Sails;\n(c) Ropes;\n(d) Flags;\n(e) Hulls of (1) iron (2) oak",
+        "(a) Oars;\n(b) Sails;\n(c) Ropes;\n(d) Flags;\n(e) Hulls: iron and oak",
     ],
 )
 def test_parts_of_a_sentence_and_paragraphs_are_not_categories(source):
-    assert _categories(_module("oars", "sails"), source) == []
+    assert _categories(_module("oars", "sails", "ropes", "flags"), source) == []
+
+
+def test_the_first_member_after_a_colon_is_a_category():
+    source = "Deduct these costs: anchors, oars, or sails."
+    assert _categories(_module("oars", "sails"), source) == ["anchors"]
+
+
+@pytest.mark.parametrize(
+    "tail", ["\nCosts are counted once.", " \n\n(a) The office pays.", ""]
+)
+def test_text_after_a_marked_list_does_not_hide_its_last_member(tail):
+    source = "(a) Oars;\n(b) Sails;\n(c) Ropes; and\n(d) Anchors." + tail
+    assert _categories(_module("oars", "sails", "ropes"), source) == ["Anchors"]
+
+
+def test_a_nested_list_is_a_series_of_its_own():
+    source = (
+        "(a) Boat costs:\n(i) oars;\n(ii) sails;\n(iii) anchors;\n(iv) ropes.\n"
+        "(b) Wages.\n(c) Rent."
+    )
+    module = _module("oars", "sails", "ropes")
+    assert _categories(module, source) == ["anchors"]
+
+
+def test_commas_inside_parentheses_do_not_split_a_member():
+    source = "Deduct: oars of hard ash wood, sails (jib, main, storm), or anchors."
+    module = _module("oars", "anchors")
+    assert _categories(module, source) == ["sails (jib, main, storm)"]
+
+
+def test_a_number_that_closes_a_parenthesis_is_not_a_marker():
+    source = "Deduct: oars, sails, ropes (Title 38, Chapter 31) or anchors."
+    module = _module("oars", "sails", "ropes")
+    assert _categories(module, source) == ["anchors"]
+
+
+@pytest.mark.parametrize(("inputs", "count"), [(2, 0), (4, 2), (3, 0)])
+def test_two_thirds_of_the_members_have_names(inputs, count):
+    names = ("oars", "sails", "ropes", "flags")[:inputs]
+    source = "Deduct: oars, sails, ropes, flags, hulls, or anchors."
+    assert len(_categories(_module(*names, "wages"), source)) == count
+
+
+def test_two_terms_have_members_of_their_own():
+    module = _module(("gear", "Oars and sails."), "wages")
+    assert _categories(module, "Deduct: oars, sails, or anchors.") == []
+
+
+def test_less_than_half_of_the_words_is_no_name():
+    source = "(a) Oars;\n(b) Sails;\n(c) Iron anchors bought new from dealers."
+    module = _module("oars", "sails")
+    module["inputs"].append({"name": "anchors_new_paid_early_cash"})
+    assert _categories(module, source) == ["Iron anchors bought new from dealers"]
+
+
+@pytest.mark.parametrize(
+    ("name", "named"),
+    [
+        # Half of the words, each printed once.
+        ("iron_anchors_bought_used", True),
+        # One word of the three in both directions.
+        ("anchors_paid_early", False),
+        # The word that agrees is printed often, so it weighs little.
+        ("iron_cost", False),
+    ],
+)
+def test_half_of_the_weight_names_a_member(name, named):
+    source = (
+        "Iron is a metal. Iron rusts. Iron sinks.\n"
+        "(a) Oars;\n(b) Sails;\n(c) Iron anchors bought new."
+    )
+    module = _module("oars", "sails", formula="oars + sails")
+    module["inputs"].append({"name": name})
+    assert _categories(module, source) == ([] if named else ["Iron anchors bought new"])
+
+
+@pytest.mark.parametrize(("name", "word"), [("fee", "fees"), ("tax", "taxes")])
+def test_a_short_plural_is_the_same_word(name, word):
+    source = f"Count: wages, tips, or {word}."
+    assert _categories(_module("wages", "tips", name), source) == []
+
+
+def test_words_with_the_same_start_are_not_the_same_word():
+    source = "Count: wages, tips, or contributions."
+    assert _categories(_module("wages", "tips", "contract"), source) == [
+        "contributions"
+    ]
 
 
 def test_an_outline_of_paragraphs_is_not_a_list():
@@ -181,6 +288,12 @@ def test_an_error_is_named_in_the_report():
 def test_a_source_past_the_bound_has_no_findings():
     long = SEPARATED + " " * report.MAX_SOURCE_CHARS
     assert _categories(_module("oars", "sails"), long) == []
+
+
+def test_a_module_past_the_work_bound_is_named_in_the_report(monkeypatch):
+    monkeypatch.setattr(report, "MAX_COMPARISONS", 5)
+    value = report.report(json.dumps(_module("oars", "sails")), SEPARATED)
+    assert value["error"] == "WorkBoundError" and value["findings"] == []
 
 
 def test_the_switch_is_off():

@@ -30,9 +30,14 @@ The rule
 4. A member of a spread series that no input, parameter, relation, import or
    deferred output of the module names is a *finding*. Not reported: a member
    that shares a word of its own with a term of the sum that names no member; a
-   marked item that is a paragraph or opens a list; in the other layouts, a
-   member before the first named one (the sentence's lead-in) and one that is
-   much longer than the named ones (a clause between commas).
+   marked item that is a paragraph or opens a list; a separated or flattened
+   phrase that is much longer than the named ones (a clause between commas); and
+   the separated parts before the first named one, when the series opens its
+   sentence (they hold the lead-in).
+
+Known misses: a list inside parentheses, a list of two, a list whose members
+are the terms of more than one formula, and a member that a description
+mentions for another reason.
 
 The English words that the rule reads are conjunctions: "and" and "or" close a
 series, and a part that starts with "but" is not a member. There is no list of
@@ -69,16 +74,21 @@ METRICS_ATTR = "unnamed_source_categories"
 
 #: A member is named when the words that agree have this share of the weight.
 NAMED_SHARE = 0.5
+#: The same for a term of the sum that names no member and shares a word.
+HINT_SHARE = 0.2
 MIN_MEMBERS = 3
 MIN_NAMED = 2
 #: The names that one sum adds must name this share of the members.
 SPREAD_SHARE = 2 / 3
-#: Bounds: a source, module or series past them has no finding.
+#: Bounds: a source, module or series past them has no finding, and a module
+#: past the comparisons has a report with the error ``WorkBoundError``.
 MAX_SOURCE_CHARS = 200_000
 MAX_NAMES = 1_000
 MAX_SERIES = 400
 MAX_MEMBERS = 200
 MAX_MEMBER_WORDS = 40
+#: Comparisons of a name with a member (about two seconds).
+MAX_COMPARISONS = 100_000
 MAX_LOGGED_FINDINGS = 50
 
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
@@ -95,6 +105,10 @@ _CLOSER = re.compile(r"^(?:and/or|and|or)\b\s*", re.IGNORECASE)
 _CAPITAL_START = re.compile(r"(?<=[a-z)])\s+(?=[A-Z][a-z])")
 _ROMAN = re.compile(r"[ivxlc]+", re.IGNORECASE)
 _ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
+
+
+class WorkBoundError(Exception):
+    """The module and its source need more comparisons than the bound."""
 
 
 @dataclass(frozen=True)
@@ -117,9 +131,9 @@ class _Member:
     words: frozenset[str]
     #: The same words with each hyphenated word as one ("postsecondary").
     joined: frozenset[str]
-    #: ``False`` for the first member of a sentence series, which carries the
-    #: words that open the sentence, and for a marked item that is a paragraph:
-    #: each can be named but is not reported.
+    #: ``False`` for the first member of a series that opens its sentence (it
+    #: carries the lead-in) and for a marked item that is a paragraph: each can
+    #: be named but is not reported.
     reported: bool = True
 
 
@@ -141,6 +155,8 @@ def _same_word(first: str, second: str) -> bool:
     if first == second:
         return True
     short, long = sorted((first, second), key=len)
+    if len(short) == 3 and long in (f"{short}s", f"{short}es"):
+        return True
     if len(short) < 4 or not short.isalpha() or not long.isalpha():
         return False
     shared = 0
@@ -154,8 +170,8 @@ def _same_word(first: str, second: str) -> bool:
 def _in(word: str, words: frozenset[str]) -> bool:
     if word in words:
         return True
-    return len(word) >= 4 and any(
-        other[:4] == word[:4] and _same_word(word, other) for other in words
+    return len(word) >= 3 and any(
+        other[:3] == word[:3] and _same_word(word, other) for other in words
     )
 
 
@@ -209,7 +225,7 @@ def _member(source: str, start: int, end: int, reported: bool = True) -> _Member
     words = _words(text)
     if not words or words[0] == "but" or len(words) > MAX_MEMBER_WORDS:
         return None
-    if not any(len(word) > 2 and word.isalpha() for word in words):
+    if not any(len(word) > 1 and word.isalpha() for word in words):
         return None
     joined = frozenset(_words(re.sub(r"(?<=\w)-(?=\w)", "", text)))
     return _Member(
@@ -220,8 +236,8 @@ def _member(source: str, start: int, end: int, reported: bool = True) -> _Member
 def _head(source: str, start: int, end: int) -> tuple[int, bool]:
     """The end of an item's own phrase, and whether the item is one phrase.
 
-    An item that goes on with another sentence, a colon or a dash is a
-    paragraph or a heading, not one category.
+    An item that goes on with another sentence on its line, a colon or a dash is
+    a paragraph or a heading, not one category.
     """
 
     ends = [match.start() for match in [_INNER_END.search(source, start, end)] if match]
@@ -230,7 +246,7 @@ def _head(source: str, start: int, end: int) -> tuple[int, bool]:
         ends.append(sentence.start())
     head = min([end, *ends])
     whole = source[head : head + 1] not in (":", "—")
-    if sentence and _words(source[sentence.end() : end]):
+    if sentence and _words(source[sentence.end() : end].partition("\n")[0]):
         whole = False
     return head, whole
 
@@ -265,8 +281,11 @@ def _marked(source: str) -> Iterable[list[_Member]]:
             following = markers[position + 1 : position + 2]
             end = following[0][0].start() if following else len(source)
             head, whole = _head(source, match.end(), end)
-            if position + 1 not in own and any(
-                number < 2 for _, ordinals in following for _, number in ordinals
+            if (
+                position + 1 not in own
+                and head == end
+                and source[match.end() : head].rstrip()[-1:] not in (".", ";", ",")
+                and any(n < 2 for _, ordinals in following for _, n in ordinals)
             ):
                 whole = False  # the item opens a list of its own
             member = _member(source, match.end(), head, whole)
@@ -348,8 +367,11 @@ def _pieces(
 
 def _run(source: str, parts: list[tuple[int, int]]) -> Iterable[list[_Member]]:
     opens = source[: parts[0][0]].rstrip()[-1:] if parts else ""
+    # After a colon or a dash, or after a paragraph break inside a sentence, the
+    # first part is a member; at the start of a sentence it holds the lead-in.
+    listed = opens in (":", "—") or opens.isalnum()
     members = [
-        _member(source, start, end, index > 0 or opens not in ("", ".", ";", ","))
+        _member(source, start, end, index > 0 or listed)
         for index, (start, end) in enumerate(parts)
     ]
     if len(parts) >= MIN_MEMBERS:
@@ -406,14 +428,19 @@ def _agreement(name: _Name, member: _Member, counts: Counter[str]) -> float:
     )
 
 
-def _hints(name: _Name, members: tuple[_Member, ...], index: int) -> bool:
+def _hints(
+    name: _Name, members: tuple[_Member, ...], index: int, counts: Counter[str]
+) -> bool:
     """Whether a name without a member of its own shares a word with this one.
 
     The word must be printed by no other member, so that a name that repeats
-    the subject of the whole series ("child support") is no hint.
+    the subject of the whole series ("child support") is no hint, and it must
+    hold some of the weight of the name.
     """
 
     member = members[index]
+    if _share(name.name_words, member.words | member.joined, counts) < HINT_SHARE:
+        return False
     return any(
         len(word) >= 4
         and _in(word, member.words | member.joined)
@@ -499,7 +526,13 @@ def unnamed_source_categories(
     added_labels = sorted(set().union(*(added for _, added in sums)))
     derived = {str(rule.get("name")) for rule in rules if rule.get("kind") == "derived"}
     found: dict[tuple[int, int], Finding] = {}
+    comparisons = 0
     for layout, members in source_series(source):
+        comparisons += len(members) * (
+            len(added_labels) + sum(len(added) for _, added in sums) // 20
+        )
+        if comparisons > MAX_COMPARISONS:
+            raise WorkBoundError
         table = {
             label: [_agreement(names[label], member, counts) for member in members]
             for label in added_labels
@@ -525,17 +558,22 @@ def unnamed_source_categories(
                 member = members[index]
                 if layout != "marked" and len(member.words) > longest + 2:
                     continue  # a clause, not a member like the others
-                if layout == "separated" and index < known[0]:
+                if (
+                    layout == "separated"
+                    and index < known[0]
+                    and not members[0].reported
+                ):
                     continue  # a part of the sentence's lead-in
                 key = (member.start, member.end)
                 if key in found or not member.reported:
                     continue
+                comparisons += len(names)
                 if any(
                     _agreement(name, member, counts) >= NAMED_SHARE
                     or (
                         label in added
                         and max(table[label]) < NAMED_SHARE
-                        and _hints(name, members, index)
+                        and _hints(name, members, index, counts)
                     )
                     for label, name in names.items()
                     if label not in derived or label in added
