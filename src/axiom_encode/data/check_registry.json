@@ -2307,6 +2307,18 @@
       "why": "The runner compares one value per output (or one per row for a row-ordered list); a mapping such as a whole table, or a null, cannot be compared and used to stop the run with an untyped error."
     },
     {
+      "category": "tests:version-coverage",
+      "cause": "encoder_output",
+      "fix": "Add a companion case whose period starts on a date inside the named version and whose `output` asserts the rule.",
+      "gate": "tests",
+      "id": "tests:version-coverage/untested",
+      "requires": "In newly generated output, each version of a derived rule with several versions is asserted by a companion case whose period starts while that version is in force.",
+      "severity": "important",
+      "site": "axiom_encode/harness/validator_pipeline.py:find_untested_derived_version_issues",
+      "title": "A dated version of a derived rule has no companion case",
+      "why": "The engine runs one version per case, the one in force on the first day of the case's period. A version that no case selects is never executed."
+    },
+    {
       "category": "validation-waivers:corpus-release-repin",
       "cause": "encoder_output",
       "fix": "Keep the protected-base entry, activate its exact pending record and drop the pending state, or remove an entry with only an active record.",

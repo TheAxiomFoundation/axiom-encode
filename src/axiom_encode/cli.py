@@ -49159,34 +49159,6 @@ def _run_encode_attempt(
                     )
                     outcome["overlay_validation_success"] = bool(can_apply)
             if not can_apply:
-                repaired_versioned_derived = (
-                    _try_repair_generated_versioned_derived_formulas_for_apply(
-                        result,
-                        output_root=args.output,
-                        issues=apply_issues,
-                    )
-                )
-                if repaired_versioned_derived:
-                    outcome["auto_repaired_versioned_derived_formulas"] = (
-                        repaired_versioned_derived
-                    )
-                    print(
-                        "  apply=auto_repaired_versioned_derived_formulas:"
-                        + ",".join(repaired_versioned_derived)
-                    )
-                    can_apply, apply_issues, supplemental_files = (
-                        _validate_generated_encoding_in_policy_overlay(
-                            result,
-                            output_root=args.output,
-                            policy_repo_path=policy_repo_path,
-                            axiom_rules_path=axiom_rules_path,
-                            validate_dependents=not bool(
-                                getattr(args, "apply_target_only", False)
-                            ),
-                        )
-                    )
-                    outcome["overlay_validation_success"] = bool(can_apply)
-            if not can_apply:
                 repaired_boolean_predicates = (
                     _try_repair_generated_boolean_comparison_predicates_for_apply(
                         result,
@@ -51538,25 +51510,6 @@ def _can_attempt_apply(result) -> bool:
         "Generated RuleSpec failed compile validation",
         "Generated RuleSpec failed CI validation",
     }
-
-
-def _try_repair_generated_versioned_derived_formulas_for_apply(
-    result,
-    *,
-    output_root: Path,
-    issues: list[str],
-) -> list[str]:
-    """Collapse simple additive versioned derived formulas before apply."""
-    if not any(_issue_mentions_versioned_derived_formula(issue) for issue in issues):
-        return []
-    try:
-        _relative_generated_output_path(result, output_root=output_root)
-    except RuntimeError:
-        return []
-
-    rules_file = Path(str(getattr(result, "output_file", "") or ""))
-    test_file = _rulespec_test_path(rules_file)
-    return _collapse_additive_versioned_derived_formulas(rules_file, test_file)
 
 
 def _try_repair_generated_boolean_comparison_predicates_for_apply(
@@ -54635,13 +54588,6 @@ def _issue_mentions_missing_source_relation_delegation(issue: str) -> bool:
 def _issue_mentions_unknown_source_relation_type(issue: str) -> bool:
     normalized = str(issue).lower()
     return "source_relation.type" in normalized and "unknown variant" in normalized
-
-
-def _issue_mentions_versioned_derived_formula(issue: str) -> bool:
-    text = str(issue)
-    return "multiple formula versions" in text and (
-        "derived variable" in text or "Versioned derived formula unsupported" in text
-    )
 
 
 def _issue_mentions_boolean_comparison_in_scalar_position(issue: str) -> bool:
@@ -74533,6 +74479,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             amendment_source_texts=amendment_source_texts,
             amendment_documents=amendment_documents,
             require_complete_source_unit=require_complete_source_unit,
+            require_version_coverage=True,
             existing_target_oracle_contract=existing_target_oracle_contract,
             capture_companion_actuals_for=(
                 overlay_target if capture_companion_actuals else None

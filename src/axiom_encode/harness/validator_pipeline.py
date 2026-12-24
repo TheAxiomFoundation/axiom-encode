@@ -255,6 +255,7 @@ from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
     _LINE_BREAK_CHARS,
     CompleteSourceUnitAnalysis,
+    _case_runtime_period_start,
     _is_us_manual_citation_path,
     _nested_outline_marker_spans,
     _qualified_parenthesized_legal_outline_markers,
@@ -351,6 +352,29 @@ CHECK_TABLE_CELL_UNEVALUABLE = declare_check(
     gate="tests",
     site=(
         "axiom_encode/harness/validator_pipeline.py:find_indexed_table_output_issues"
+    ),
+)
+CHECK_DERIVED_VERSION_UNTESTED = declare_check(
+    "tests:version-coverage/untested",
+    title="A dated version of a derived rule has no companion case",
+    requires=(
+        "In newly generated output, each version of a derived rule with several "
+        "versions is asserted by a companion case whose period starts while that "
+        "version is in force."
+    ),
+    why=(
+        "The engine runs one version per case, the one in force on the first day "
+        "of the case's period. A version that no case selects is never executed."
+    ),
+    fix=(
+        "Add a companion case whose period starts on a date inside the named "
+        "version and whose `output` asserts the rule."
+    ),
+    cause="encoder_output",
+    gate="tests",
+    site=(
+        "axiom_encode/harness/validator_pipeline.py:"
+        "find_untested_derived_version_issues"
     ),
 )
 CHECK_TEST_OUTPUT_VALUE_NOT_SCALAR = declare_check(
@@ -22600,16 +22624,6 @@ def _source_text_looks_like_table(source_text: str) -> bool:
     )
 
 
-def find_versioned_derived_formula_issues(content: str) -> list[str]:
-    """Return versioned-derived issues.
-
-    Versioned derived formulas are supported by the Axiom runtime. This hook is
-    retained so older manifests and callers can keep invoking the same
-    validation surface without special-casing the capability transition.
-    """
-    return []
-
-
 class LocalRuleUse(NamedTuple):
     """One dated version of a derived rule, and a local rule that it uses."""
 
@@ -22702,9 +22716,16 @@ def find_local_dependency_temporal_coverage_issues(content: str) -> list[str]:
             f"({_format_effective_intervals(use.used_intervals)}) "
             "do not cover that entire period. Align "
             "the derived interval, extend the dependency with "
-            "authoritative coverage, or add a later derived version."
+            "authoritative coverage, or, only when a law replaces the whole "
+            "computation from a stated date, add a derived version for that date."
         )
     return issues
+
+
+def _version_bound(version: Mapping[str, object], bound: str) -> object:
+    """A version's `from` or `to` date, under either name the engine reads."""
+
+    return version.get(f"effective_{bound}", version.get(bound))
 
 
 def _rule_effective_intervals(
@@ -22720,15 +22741,17 @@ def _rule_effective_intervals(
         if not isinstance(version, dict):
             continue
         try:
-            effective_from = date.fromisoformat(str(version["effective_from"]).strip())
-        except (KeyError, TypeError, ValueError):
+            effective_from = date.fromisoformat(
+                str(_version_bound(version, "from")).strip()
+            )
+        except ValueError:
             continue
         dated.append((index, version, effective_from))
     dated.sort(key=lambda item: (item[2], item[0]))
 
     intervals: list[tuple[int, dict[str, Any], date, date | None]] = []
     for position, (index, version, effective_from) in enumerate(dated):
-        raw_effective_to = version.get("effective_to")
+        raw_effective_to = _version_bound(version, "to")
         if raw_effective_to not in (None, ""):
             try:
                 effective_to = date.fromisoformat(str(raw_effective_to).strip())
@@ -23953,6 +23976,100 @@ def find_missing_derived_companion_output_issues(
             "value that the source text gives for the case's inputs."
         )
 
+    return issues
+
+
+def _version_index_in_force(versions: Sequence[object], day: date) -> int | None:
+    """The version the engine runs on a day: the latest one that covers it."""
+
+    in_force: list[tuple[date, int]] = []
+    for index, version in enumerate(versions):
+        if not isinstance(version, dict):
+            continue
+        end = _version_bound(version, "to")
+        try:
+            start = date.fromisoformat(str(_version_bound(version, "from")).strip())
+            ends_before = (
+                end not in (None, "") and date.fromisoformat(str(end).strip()) < day
+            )
+        except ValueError:
+            continue
+        if start <= day and not ends_before:
+            in_force.append((start, index))
+    return max(in_force)[1] if in_force else None
+
+
+def find_untested_derived_version_issues(
+    content: str,
+    cases: list[Any],
+    *,
+    rules_file: Path,
+    policy_repo_path: Path | None = None,
+) -> list[str]:
+    """Require a case for each version of a derived rule with several versions.
+
+    A rule that no case asserts at all is left to
+    ``find_missing_derived_companion_output_issues``.
+    """
+    try:
+        payload = yaml.safe_load(content)
+    except (yaml.YAMLError, ValueError):
+        return []
+    if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":
+        return []
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        return []
+
+    issues: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("kind") != "derived":
+            continue
+        versions = rule.get("versions")
+        if not isinstance(versions, list) or len(versions) < 2:
+            continue
+        target = _canonical_rulespec_file_target(
+            policy_repo_path=policy_repo_path,
+            rules_file=rules_file,
+            symbol=_rulespec_rule_name(rule),
+        )
+        asserting = [
+            case
+            for case in cases
+            if isinstance(case, dict)
+            and isinstance(case.get("output"), dict)
+            and target in case["output"]
+        ]
+        if target is None or not asserting:
+            continue
+        tested = {
+            _version_index_in_force(versions, start)
+            for case in asserting
+            # A refusal case asserts no value.
+            if "expected_refusal" not in case
+            and isinstance(start := _case_runtime_period_start(case), date)
+        }
+        for index, version in enumerate(versions):
+            if index in tested:
+                continue
+            dates = version if isinstance(version, dict) else {}
+            start, end = (_version_bound(dates, bound) for bound in ("from", "to"))
+            span = f"from {start}" if end in (None, "") else f"{start} through {end}"
+            issues.append(
+                ValidationIssue(
+                    "[tests:version-coverage] Derived rule version missing "
+                    f"companion output coverage: `{target}` version {index + 1} "
+                    f"({span}) is in force on the first day of no companion case "
+                    f"that asserts `{target}`. Add a companion case whose period "
+                    "starts inside that version and whose `output` asserts "
+                    f"`{target}` with the value that the source text gives.",
+                    check=CHECK_DERIVED_VERSION_UNTESTED,
+                    subject=IssueSubject(
+                        rule=_rulespec_rule_name(rule), field=f"versions[{index}]"
+                    ),
+                    expected="a companion case that runs this version",
+                )
+            )
     return issues
 
 
@@ -39229,6 +39346,7 @@ class ValidatorPipeline:
         policyengine_rule_hint: str | None = None,
         require_policy_proofs: bool = False,
         require_complete_source_unit: bool = False,
+        require_version_coverage: bool = False,
         enforce_repository_layout: bool = True,
         source_text: str | None = None,
         source_metadata: dict[str, object] | None = None,
@@ -39331,6 +39449,9 @@ class ValidatorPipeline:
         if not isinstance(require_complete_source_unit, bool):
             raise TypeError("require_complete_source_unit must be a boolean")
         self.require_complete_source_unit = require_complete_source_unit
+        # Only for newly generated output: most existing modules with several
+        # derived versions don't have a case for each one.
+        self.require_version_coverage = require_version_coverage
         self.enforce_repository_layout = enforce_repository_layout
         self.source_text = source_text
         if source_metadata is not None and not isinstance(source_metadata, dict):
@@ -42386,6 +42507,15 @@ class ValidatorPipeline:
                     policy_repo_path=self.policy_repo_path,
                 )
             )
+            if getattr(self, "require_version_coverage", False):
+                issues.extend(
+                    find_untested_derived_version_issues(
+                        content,
+                        payload,
+                        rules_file=rules_file,
+                        policy_repo_path=self.policy_repo_path,
+                    )
+                )
         # Static unions include facts on unselected branches. For recognized
         # strict-read IR, ordinary execution is authoritative about reached
         # missing facts. Unknown/default-bearing compiled programs (or no
@@ -42677,7 +42807,6 @@ class ValidatorPipeline:
             statement_report_error = f"{type(exc).__name__}: {exc}"[:400]
         issues.extend(refused_statement_issues)
         issues.extend(find_structured_scale_parameter_issues(content))
-        issues.extend(find_versioned_derived_formula_issues(content))
         issues.extend(find_local_dependency_temporal_coverage_issues(content))
         issues.extend(
             find_existing_target_oracle_contract_issues(

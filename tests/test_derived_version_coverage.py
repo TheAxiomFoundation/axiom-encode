@@ -1,0 +1,263 @@
+"""Each dated version of a derived rule in new output needs its own case.
+
+Every module here is made up. The engine evaluates a case with the version in
+force on the first day of the case's period.
+"""
+
+import ast
+import inspect
+import textwrap
+from pathlib import Path
+
+import pytest
+import yaml
+
+import axiom_encode.cli as cli
+from axiom_encode.harness import evals
+from axiom_encode.harness import validator_pipeline as vp
+from axiom_encode.prompts import encoder
+from tests.test_evals import (
+    _canonical_rulespec_content_root,
+    _write_test_corpus_provision,
+)
+
+TARGET = "us-co:regulations/example#fee"
+ISSUE = "[tests:version-coverage]"
+
+
+def _module(versions: str) -> str:
+    return (
+        "format: rulespec/v1\nrules:\n  - name: fee\n    kind: derived\n"
+        "    entity: Person\n    dtype: Integer\n    period: Day\n    versions:\n"
+        + textwrap.indent(textwrap.dedent(versions).strip(), "      ")
+        + "\n"
+    )
+
+
+TWO_VERSIONS = _module(
+    """
+    - effective_from: '2025-01-01'
+      effective_to: '2025-12-31'
+      formula: 1
+    - effective_from: '2026-01-01'
+      formula: 2
+    """
+)
+
+
+def _case(start, end=None, output=TARGET, **extra):
+    period = {"period_kind": "custom", "name": "spell", "start": start}
+    return {
+        "name": f"case_{start}",
+        "period": {**period, "end": end or start},
+        "input": {},
+        "output": {output: 1},
+        **extra,
+    }
+
+
+def _issues(tmp_path, module, cases):
+    repo = _canonical_rulespec_content_root(tmp_path / "rulespec-us", "us-co")
+    return vp.find_untested_derived_version_issues(
+        module,
+        cases,
+        rules_file=repo / "regulations" / "example.yaml",
+        policy_repo_path=repo,
+    )
+
+
+def test_each_version_without_a_case_is_named(tmp_path):
+    [issue] = _issues(tmp_path, TWO_VERSIONS, [_case("2025-03-01")])
+
+    assert issue.startswith(ISSUE)
+    assert f"`{TARGET}` version 2 (from 2026-01-01)" in issue
+    assert issue.check == "tests:version-coverage/untested"
+    assert evals.classify_validation_issue(issue) == "companion_coverage"
+
+    [issue] = _issues(tmp_path, TWO_VERSIONS, [_case("2026-03-01")])
+    assert "version 1 (2025-01-01 through 2025-12-31)" in issue
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        "2026-02",
+        {"period_kind": "tax_year", "start": "2026-01-01", "end": "2026-12-31"},
+    ],
+)
+def test_a_case_in_each_version_is_enough(tmp_path, period):
+    later = {**_case("2026-01-01"), "period": period}
+    assert _issues(tmp_path, TWO_VERSIONS, [_case("2025-12-31"), later]) == []
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        # The engine reads the first day only: this period still runs version 1.
+        _case("2025-12-31", "2026-12-31"),
+        # Before every version, or no date at all.
+        _case("2024-12-31"),
+        {**_case("2026-01-01"), "period": "2026"},
+        {**_case("2026-01-01"), "period": None},
+        # Another rule on a date in version 2.
+        _case("2026-03-01", output="us-co:regulations/example#other"),
+        # A refusal case asserts no value.
+        _case("2026-03-01", expected_refusal={}),
+        "not a case",
+    ],
+)
+def test_a_case_that_does_not_run_the_version_does_not_count(tmp_path, other):
+    [issue] = _issues(tmp_path, TWO_VERSIONS, [_case("2025-03-01"), other])
+    assert "version 2" in issue
+
+
+def test_the_short_date_names_are_read(tmp_path):
+    module = TWO_VERSIONS.replace("effective_from", "from")
+    module = module.replace("effective_to", "to")
+    both = [_case("2025-03-01"), _case("2026-03-01")]
+
+    assert _issues(tmp_path, module, both) == []
+    [issue] = _issues(tmp_path, module, both[:1])
+    assert "version 2 (from 2026-01-01)" in issue
+
+
+def test_a_version_with_an_unreadable_date_is_not_passed_over(tmp_path):
+    module = TWO_VERSIONS.replace("'2026-01-01'", "soon")
+    [issue] = _issues(tmp_path, module, [_case("2025-03-01"), _case("2026-03-01")])
+    assert "version 2 (from soon)" in issue
+
+
+def test_one_version_or_an_unasserted_rule_is_left_to_the_other_check(tmp_path):
+    single = _module("- effective_from: '2025-01-01'\n  formula: 1")
+    assert _issues(tmp_path, single, [_case("2025-03-01")]) == []
+    assert _issues(tmp_path, TWO_VERSIONS, []) == []
+
+
+@pytest.mark.parametrize("new_output", [True, False])
+def test_only_new_output_is_checked(tmp_path, new_output):
+    repo = _canonical_rulespec_content_root(tmp_path / "rulespec-us", "us-co")
+    flag = {"require_version_coverage": True} if new_output else {}
+    pipeline = vp.ValidatorPipeline(
+        policy_repo_path=repo,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=_write_test_corpus_provision(tmp_path / "release"),
+        **flag,
+    )
+    issues = pipeline._companion_test_payload_issues(
+        TWO_VERSIONS,
+        [_case("2025-03-01")],
+        rules_file=repo / "regulations" / "example.yaml",
+        strict_layout_checks=True,
+    )
+    assert any(str(issue).startswith(ISSUE) for issue in issues) is new_output
+
+
+def _version_coverage_arguments(function) -> list[bool]:
+    """The flag of each ValidatorPipeline that a function builds, in order."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "ValidatorPipeline"
+    ]
+    return [
+        any(
+            keyword.arg == "require_version_coverage"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is True
+            for keyword in call.keywords
+        )
+        for call in sorted(calls, key=lambda call: call.lineno)
+    ]
+
+
+def test_generation_and_apply_ask_for_the_check_and_dependents_do_not():
+    assert _version_coverage_arguments(evals._eval_validator_pipeline) == [True]
+    # The generated target, then the overlay and base copies of its dependents.
+    assert _version_coverage_arguments(
+        cli._validate_generated_encoding_candidate_in_policy_overlay_with_release
+    ) == [True, False, False]
+
+
+def test_short_date_names_give_the_same_intervals():
+    long_names = yaml.safe_load(TWO_VERSIONS)["rules"][0]
+    short_names = {
+        **long_names,
+        "versions": [
+            {key.removeprefix("effective_"): value for key, value in version.items()}
+            for version in long_names["versions"]
+        ],
+    }
+
+    def intervals(rule):
+        return [
+            (i, start, end) for i, _v, start, end in vp._rule_effective_intervals(rule)
+        ]
+
+    assert len(intervals(long_names)) == 2
+    assert intervals(short_names) == intervals(long_names)
+
+
+def test_the_temporal_check_reads_the_short_date_names():
+    module = """\
+format: rulespec/v1
+rules:
+  - name: rate
+    kind: parameter
+    versions:
+      - from: '2025-01-01'
+        to: '2025-12-31'
+        formula: 1
+  - name: fee
+    kind: derived
+    versions:
+      - from: '2025-01-01'
+        formula: rate
+"""
+    [issue] = vp.find_local_dependency_temporal_coverage_issues(module)
+    assert "2025-01-01 through 2025-12-31" in issue
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_prompts_and_the_coverage_error_agree():
+    fixture = Path(__file__).parent / "fixtures" / "openai-prompt-b314efc8.txt"
+    # The fixture is the text of the eval prompt, byte for byte.
+    for text in (encoder._FORMULA_PROTOCOL, fixture.read_text()):
+        flat = _flat(text)
+        assert "does not yet support" not in flat
+        assert (
+            "its dense mode refuses a derived rule with more than one version" in flat
+        )
+        assert "replaces the whole computation from a stated date" in flat
+        assert "a companion case for each version" in flat
+    [issue] = vp.find_local_dependency_temporal_coverage_issues(
+        "format: rulespec/v1\nrules:\n"
+        "  - {name: rate, kind: parameter, versions: [{effective_from: '2025-01-01',"
+        " effective_to: '2025-12-31', formula: 1}]}\n"
+        "  - {name: fee, kind: derived, versions: [{effective_from: '2025-01-01',"
+        " formula: rate}]}\n"
+    )
+    assert "replaces the whole computation from a stated date" in issue
+
+
+def test_the_engine_runs_the_version_that_the_check_names(tmp_path, real_engine):
+    """Explain mode picks the version by the first day of the period."""
+    repo = _canonical_rulespec_content_root(tmp_path / "rulespec-us", "us-co")
+    rules_file = repo / "regulations" / "example.yaml"
+    rules_file.parent.mkdir(parents=True)
+    rules_file.write_text(TWO_VERSIONS.replace("effective_", ""))
+    cases = [_case("2025-12-31", "2026-12-31"), _case("2026-01-01")]
+    cases[1]["output"] = {TARGET: 2}
+    rules_file.with_name("example.test.yaml").write_text(yaml.safe_dump(cases))
+    failures = cli._rulespec_companion_test_failures(
+        rules_file.with_name("example.test.yaml"),
+        root=repo,
+        axiom_rules_path=real_engine.root,
+    )
+    assert failures == []
