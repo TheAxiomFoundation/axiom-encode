@@ -340,6 +340,7 @@ from .harness.pre_encode_gate import (
 from .harness.proof_validator import (
     _UNRESOLVED_NUMERIC_ALPHA_PARENT,
     MONEY_UNITS,
+    YAML_LOAD_ERRORS,
     MoneyAtomRatchet,
     ProofValidationResult,
     _rule_source_broad_structural_chains,
@@ -7662,7 +7663,7 @@ def cmd_proof_validate(args):
     for display_path, content in money_atom_files:
         try:
             payload = yaml.safe_load(content)
-        except (yaml.YAMLError, ValueError):
+        except YAML_LOAD_ERRORS:
             continue
         identity_issues = find_noncanonical_corpus_citation_path_issues(payload)
         if identity_issues:

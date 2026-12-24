@@ -1,1 +1,1 @@
-Refuse a module whose `module.proof_validation.required` is written as anything but a real true or false, such as the text `"true"` or `1`. Such a value silently turned the proof checks off.
+Refuse a module whose `module.proof_validation` is written as anything but one `required` key with a real true or false. A value such as the text `"true"` or `1`, a mistyped key or a repeated key left the module's own proof requirement off without an error.

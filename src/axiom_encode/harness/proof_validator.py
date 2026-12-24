@@ -83,6 +83,11 @@ POLICY_RULE_KINDS = frozenset({"derived", "derived_relation", "parameter"})
 #: the cited corpus provision.
 PROOF_SOURCE_EVIDENCE_FIELDS = ("excerpt", "quote")
 _MISSING_INTERPRETATION_ID = object()
+#: The C parser gives the same nodes much faster, where PyYAML has it.
+_COMPOSE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+#: What loading raises for a document: a YAML error, or a plain Python error for
+#: an explicit tag on a value that does not fit it, such as `!!bool tru`.
+YAML_LOAD_ERRORS = (yaml.YAMLError, ValueError, KeyError, IndexError, AttributeError)
 
 
 def find_plural_corpus_citation_path_issues(payload: object) -> list[str]:
@@ -177,7 +182,7 @@ def proof_source_citation_paths(content: str) -> tuple[str, ...]:
 
     try:
         payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+    except YAML_LOAD_ERRORS:
         return ()
     if not isinstance(payload, dict):
         return ()
@@ -241,13 +246,13 @@ def validate_rulespec_proofs(
     """
     try:
         payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError) as exc:
+    except YAML_LOAD_ERRORS as exc:
         interpretation_yaml_issues = []
         with contextlib.suppress(yaml.YAMLError, ValueError):
             interpretation_yaml_issues = find_interpretation_yaml_issues(content)
         return ProofValidationResult(
             passed=False,
-            issues=interpretation_yaml_issues
+            issues=[*interpretation_yaml_issues, *_written_requirement_issues(content)]
             or [f"RuleSpec proof YAML parse failed: {exc}"],
             atoms_checked=0,
             proof_required=False,
@@ -270,6 +275,7 @@ def validate_rulespec_proofs(
     )
     issues = [
         *_proof_requirement_issues(module),
+        *_written_requirement_issues(content),
         *find_plural_corpus_citation_path_issues(payload),
         *find_noncanonical_corpus_citation_path_issues(payload),
         *interpretation_yaml_issues,
@@ -757,12 +763,12 @@ CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
     "proof:requirement/malformed",
     title="Proof requirement is not a real true or false",
     requires=(
-        "`module.proof_validation`, when written, is a mapping whose `required` "
-        "is an unquoted true or false."
+        "A non-empty `module.proof_validation` holds one key, `required`, once, "
+        "and its value is an unquoted true or false."
     ),
     why=(
-        "The proof checks are on only for a real true, so any other value turns "
-        "them off without an error."
+        "Only a real true makes a module ask for a proof on each policy rule. "
+        "Any other value left that off without an error."
     ),
     fix="Write `required: true` under `module.proof_validation`, without quotes.",
     cause="encoder_output",
@@ -771,55 +777,108 @@ CHECK_PROOF_REQUIREMENT_MALFORMED = declare_check(
 )
 
 
-def _proof_requirement_issues(module: Any) -> list[str]:
+def _proof_requirement_issue(
+    field: str, message: str, found: str | None = None
+) -> ValidationIssue:
+    return ValidationIssue(
+        f"Proof requirement malformed: `{field}` {message}",
+        check=CHECK_PROOF_REQUIREMENT_MALFORMED,
+        subject=IssueSubject(field=field),
+        expected="true or false",
+        found=found,
+    )
+
+
+def _proof_requirement_issues(module: Any) -> list[ValidationIssue]:
     """Refuse a written proof requirement that is not a real true or false."""
     if not isinstance(module, dict) or "proof_validation" not in module:
         return []
-    proof_validation = module["proof_validation"]
+    block = module["proof_validation"]
     field = "module.proof_validation"
-    if not isinstance(proof_validation, dict):
-        found = _written_value(proof_validation)
-        message = (
-            f"`{field}` must be a mapping with `required: true` or "
-            f"`required: false`, not {found}."
-        )
-    elif not proof_validation:
-        return []
-    elif "required" not in proof_validation:
+    if not isinstance(block, dict):
+        found = _written_value(block)
+        return [
+            _proof_requirement_issue(
+                field,
+                "must be a mapping with `required: true` or `required: false`, "
+                f"not {found}.",
+                found,
+            )
+        ]
+    issues = [
         # Such as `require: true`, or `{required:true}`, which YAML reads as one key.
-        found = None
-        message = (
-            f"`{field}` has no `required` key. Write `required: true` or "
-            "`required: false`."
+        _proof_requirement_issue(
+            field,
+            f"has the unknown key {_written_value(key)}. Its only key is `required`.",
+            _written_value(key),
         )
-    elif isinstance(proof_validation["required"], bool):
-        return []
-    else:
-        field = f"{field}.required"
-        found = _written_value(proof_validation["required"])
-        message = (
-            f"`{field}` must be an unquoted true or false, not {found}. The proof "
-            "checks are on only for true."
-        )
-    return [
-        ValidationIssue(
-            f"Proof requirement malformed: {message}",
-            check=CHECK_PROOF_REQUIREMENT_MALFORMED,
-            subject=IssueSubject(field=field),
-            expected="true or false",
-            found=found,
-        )
+        for key in block
+        if key != "required"
     ]
+    if "required" in block and not isinstance(block["required"], bool):
+        found = _written_value(block["required"])
+        issues.append(
+            _proof_requirement_issue(
+                f"{field}.required",
+                f"must be an unquoted true or false, not {found}.",
+                found,
+            )
+        )
+    return issues
+
+
+def _written_requirement_issues(content: str) -> list[ValidationIssue]:
+    """Refuse what loading the YAML hides: a repeated key, or a value it cannot build.
+
+    Of two equal keys the loader keeps the last, so `required: "true"` followed by
+    `required: false` looks like a real false.
+    """
+    try:
+        root = yaml.compose(content, Loader=_COMPOSE_LOADER)
+    except (yaml.YAMLError, ValueError):
+        return []
+    issues: list[ValidationIssue] = []
+    blocks = [root]
+    path = ""
+    for name in ("module", "proof_validation", "required"):
+        path = f"{path}.{name}".lstrip(".")
+        found = [
+            value
+            for block in blocks
+            if isinstance(block, yaml.MappingNode)
+            for key, value in block.value
+            if isinstance(key, yaml.ScalarNode) and key.value == name
+        ]
+        if len(found) > 1:
+            issues.append(_proof_requirement_issue(path, "is written more than once."))
+        if name == "proof_validation" and not found:
+            return []  # Nothing is required, whatever else is repeated.
+        blocks = found
+    for node in blocks:
+        if (
+            isinstance(node, yaml.ScalarNode)
+            and node.tag == "tag:yaml.org,2002:bool"
+            and node.value.lower() not in yaml.SafeLoader.bool_values
+        ):
+            found_text = _written_value(node.value)
+            issues.append(
+                _proof_requirement_issue(
+                    path, f"must be true or false, not {found_text}.", found_text
+                )
+            )
+    return issues
 
 
 def _written_value(value: Any) -> str:
+    """A short text for the value: its type and, for a scalar, at most 40 characters."""
     kind = "null" if value is None else type(value).__name__
     # Python refuses to print a very large integer, also inside a container.
-    if not isinstance(value, (str, int, float)) or (
+    if not isinstance(value, (str, int, float, date)) or (
         isinstance(value, int) and value.bit_length() > 64
     ):
         return kind
-    return f"{kind} {str(value)[:40]!r}"
+    text = str(value)
+    return f"{kind} {text[:40]!r}" + (" (cut)" if len(text) > 40 else "")
 
 
 def _module_requires_proofs(module: Any) -> bool:
@@ -5060,7 +5119,7 @@ def find_missing_money_proof_atoms(content: str) -> MoneyAtomReport:
     """
     try:
         payload = yaml.safe_load(content)
-    except (yaml.YAMLError, ValueError):
+    except YAML_LOAD_ERRORS:
         return MoneyAtomReport()
 
     if not isinstance(payload, dict) or payload.get("format") != "rulespec/v1":

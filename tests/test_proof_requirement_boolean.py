@@ -119,15 +119,94 @@ def test_a_requirement_block_that_is_no_mapping_is_an_error(value):
 def test_a_requirement_block_with_a_mistyped_key_is_an_error(value):
     result = validate_rulespec_proofs(document(f"  proof_validation: {value}"))
     assert not result.passed
-    assert "has no `required` key" in result.issues[0]
+    assert "has the unknown key" in result.issues[0]
 
 
+@pytest.mark.parametrize("key", ["Required", "require", "note"])
+def test_an_unknown_key_beside_a_real_boolean_is_an_error(key):
+    block = f'  proof_validation: {{required: false, {key}: "true"}}'
+    (issue,) = find_rulespec_proof_issues(document(block))
+    assert f"has the unknown key str '{key}'" in issue
+
+
+ONCE = "  proof_validation:\n    required: {}"
+REPEATED = {
+    "required": ONCE.format('"true"') + "\n    required: false",
+    "required-reversed": ONCE.format("false") + '\n    required: "true"',
+    "block": ONCE.format("true") + "\n  proof_validation: {}",
+    "module": ONCE.format("true") + "\nmodule:\n  summary: No requirement.",
+}
+
+
+@pytest.mark.parametrize("module", REPEATED.values(), ids=REPEATED)
+def test_a_repeated_key_is_an_error(module):
+    result = validate_rulespec_proofs(document(module))
+    assert not result.passed
+    assert any("is written more than once" in issue for issue in result.issues)
+
+
+def test_other_repeated_keys_are_left_to_the_other_checks():
+    module = "  summary: One.\n  summary: Two.\nmodule:\n  summary: Three."
+    assert validate_rulespec_proofs(document(module)).passed
+
+
+@pytest.mark.parametrize("value", ["tru", "1"])
+def test_a_tag_that_does_not_fit_the_value_names_the_field(value):
+    (issue,) = find_rulespec_proof_issues(required(f"!!bool {value}"))
+    assert issue.startswith(f"{MALFORMED}: {FIELD} must be true or false")
+    assert f"str '{value}'" in issue
+
+
+def test_a_long_value_is_cut():
+    (issue,) = find_rulespec_proof_issues(required("x" * 41))
+    assert f"str '{'x' * 40}' (cut)" in issue
+    assert "(cut)" not in find_rulespec_proof_issues(required("x" * 40))[0]
+
+
+@pytest.mark.parametrize(
+    "module", ["module:\n  summary: a", "module: [proof_validation]", ""]
+)
+def test_a_document_without_a_requirement_block_passes(module):
+    assert validate_rulespec_proofs(
+        f"format: rulespec/v1\n{module}\nrules: []\n"
+    ).passed
+
+
+@pytest.mark.parametrize(
+    ("module", "field", "found"),
+    [
+        ("  proof_validation: true", "module.proof_validation", "bool 'True'"),
+        (
+            "  proof_validation: {require: true}",
+            "module.proof_validation",
+            "str 'require'",
+        ),
+        (ONCE.format("null"), "module.proof_validation.required", "null"),
+        (ONCE.format("1.5"), "module.proof_validation.required", "float '1.5'"),
+        (
+            ONCE.format("2026-01-01"),
+            "module.proof_validation.required",
+            "date '2026-01-01'",
+        ),
+        (ONCE.format("!!bool tru"), "module.proof_validation.required", "str 'tru'"),
+        (REPEATED["block"], "module.proof_validation", None),
+    ],
+)
+def test_the_typed_issue(module, field, found):
+    (issue,) = find_rulespec_proof_issues(document(module))
+    assert issue.check == "proof:requirement/malformed"
+    assert issue.subject.field == field
+    assert issue.expected == "true or false"
+    assert issue.found == found
+
+
+@pytest.mark.parametrize("value", ['"true"', "!!bool tru"])
 @pytest.mark.parametrize("as_json", [False, True])
 def test_proof_validate_names_the_file_and_the_field(
-    tmp_path, monkeypatch, capsys, as_json
+    tmp_path, monkeypatch, capsys, as_json, value
 ):
     module = tmp_path / "module.yaml"
-    module.write_text(required('"true"'))
+    module.write_text(required(value))
     monkeypatch.setattr(
         cli, "_canonical_validation_checkout_root", Mock(return_value=tmp_path)
     )
