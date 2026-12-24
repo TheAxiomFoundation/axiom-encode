@@ -188,9 +188,10 @@ line.
   not read. A control that passes with staff duties only is correct there.
 - **Landed modules are a population of their own**, shown on their own line and
   never mixed with the headline. Many landed before the present encoder and
-  reviewer. A seeded sample of 240 modules on main is drawn and not read yet.
-  It costs about as much as two weekly points and is repeated once a quarter,
-  not weekly. A sample with a minimum per stratum needs the weighted rate.
+  reviewer. A seeded sample of 240 modules on main is drawn, of which 236
+  can be read; it is not read yet. Its packets are longer, so it costs about
+  four weekly points (about 7.6 million new input tokens, estimated from the
+  packet size). It is repeated once a quarter, not weekly. A sample with a minimum per stratum needs the weighted rate.
 - A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
 
 ### Cost and frequency
