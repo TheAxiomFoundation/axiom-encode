@@ -261,24 +261,30 @@ call is a note. An outcome not in this table is refused.
 | `incomplete_output` | added to `MODEL_OUTCOMES` by the parallel runner (validated, companion test file missing) | attempt | yes, failure at `tests` |
 | `infra_error`, `rate_limited`, `interrupted` | `NO_RESULT_OUTCOMES` (repeated) | infra | no |
 | `already_cited_on_main`, `review_retry_not_run` | `NOTE_OUTCOMES` (attempt 0, no encoder call) | note | not a fact row |
+| `context_incomplete` | final, no attempt budget: the pre-encode gate stopped before a model call | note | not a fact row |
 
 A module with no rules is never a gate pass: it is never progress, and it
-cannot land. Two dates matter when a series crosses them:
+cannot land. Two changes matter when a series crosses them:
 
-- From 2026-12-08 the gate-pass rate leaves `deferred_module` and
-  `non_computational` rows out of both counts. Reports made before then
-  (the first retro reports of 2026-12-05 and 2026-12-06) counted a queue
-  `deferred_module` attempt as a pass. Over the 37 stored retro queue runs
-  that is 132 attempts: the pooled rate is 49.6% under the old rule and
-  47.0% under the current one, and per run the change is between 0 and
-  -20.8 points (largest in small runs with many deferrals).
-- From 2026-12-24 the fact table's `gate_pass` column is also false for a
-  queue `deferred_module` or `deferred_only` row (eval-suite rows were
-  already false, `eval_board.result_gate_pass`). Rates, the ops summary and
-  the reference-set ledger do not change with it: they already left these
-  rows out. Stored fact tables keep the value they were written with; read
-  `gate_pass and not deferred_module` to compare across the date.
-| `context_incomplete` | final, no attempt budget: the pre-encode gate stopped before a model call | note | not a fact row |
+- From 2026-12-08 (bfe192cdd) the gate-pass rate, the stage shares and the
+  ops summary leave `deferred_module` and `non_computational` rows out.
+  Reports made before then counted a queue `deferred_module` attempt as a
+  pass. The stored retro fact table (2,697 queue rows in 75 runs) has 132
+  such attempts, in 37 runs. Its final retro report of 2026-12-06 shows
+  49.6% (1325/2670); under the current rule the same rows give 47.0%
+  (1193/2538), and per run the change is between 0 and -20.8 points
+  (largest in small runs with many deferrals). The ops row's
+  `tokens_per_gate_pass` goes from 175,000 to about 194,400 (+11%) on the
+  same rows. (Earlier builds of that report, of 2026-12-05 and the morning
+  of 2026-12-06, show 49.9% and 49.7% for other fact-table changes.)
+- From the merge of the change that made it (2026-12-24 or later; the
+  changelog entry names the release) the fact table's `gate_pass` column is
+  also false for a queue `deferred_module` row. A queue `deferred_only` row
+  and every eval-suite row with no rules (`eval_board.result_gate_pass`)
+  were already false. Rates, the ops summary and the reference-set ledger
+  do not change with it: they already left these rows out. Stored fact
+  tables keep the value they were written with; read
+  `gate_pass and not deferred_module` to compare across the change.
 
 Follow the local A/B process (design file first, three or more reps, paired
 arms started together, an accuracy audit of every pass that only one arm
