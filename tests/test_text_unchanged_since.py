@@ -604,6 +604,12 @@ def test_a_composed_text_has_no_proved_date(tmp_path):
     assert ev.unchanged_since_start(body) is None
     assert found(module(SINCE), ev, citation=UNIT, text=body) == [(WITHOUT, SINCE)]
     assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == []
+    # A row without the field takes nothing away either.
+    for index in (1, 2, 3):
+        less = copy.deepcopy(rows)
+        del less[index]["metadata"][FIELD]
+        ev = _candidate(tmp_path / f"less-{index}", less, UNIT)[3]
+        assert found(module("2026-08-01"), ev, citation=UNIT, text=body) == []
     # One bad field in the container or in a component bars the capture day.
     for index in (1, 2, 3):
         bad = copy.deepcopy(rows)
@@ -630,6 +636,14 @@ def test_a_composed_text_has_no_proved_date(tmp_path):
         ({"unit_text": SILENT + " It ends on May 1, 2027."}, [], []),
         ({"heading": "Deductions from October 1, 2026"}, [], []),
         ({"extra": {"commencement_date": "2027-04-01"}}, [], []),
+        (
+            {
+                "extra": {"effective_date_note": "Effective October 1, 2024."},
+                "lead_in": "Beginning October 1, 2025, these apply:",
+            },
+            [],
+            [],
+        ),
         ({"expression_date": "2025-01-17"}, ["2025-01-17"], ["2025-01-17"]),
         # A field of another form is no proof and bars it, whatever stands above.
         ({"field": proof(note="x")}, [], [CAPTURED]),
