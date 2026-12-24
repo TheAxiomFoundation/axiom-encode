@@ -991,6 +991,56 @@ levy for every company with more than 100 kites"). Any other heading with a
 condition word ("When not fringe benefit"), and a heading above a later
 subsection, still count as conditions.
 
+## The heading of a tax form
+
+In the marking "Protected B when completed" on a form of the Canada Revenue
+Agency, "when" is about the paper. A clause asks for no pair of cases
+(`complete-source-unit:tests/exception-pair-missing`) when it holds these four parts
+and nothing else:
+
+- the form's title, such as "CRA Form T2036 2025 Provincial or Territorial Foreign
+  Tax Credit", or the plain foot of the page before, such as "T2209 E (25) Page 2 of
+  5",
+- the marking "Protected A", "B" or "C" "when completed",
+- the name of a credit, and
+- "Use this form to calculate the ... credit." or "the amount". The sentence may add
+  the year of the title or foot, and "you can deduct from your federal tax" or "from
+  the income tax payable to the province or territory you resided in at the end of
+  the tax year".
+
+The words come from a short list, `_FORM_PURPOSE_CLAUSE` in
+`harness/source_completeness.py`. Any other word keeps the demand, such as "for
+residents of Ontario", "if you were married" or another year. The text must also go
+on with a capital and a small letter. If it goes on with "(a) ..." or "(for residents
+of Ontario only)", or ends there, the demand stays. In this repository, forms T2036
+and T2209 have such a clause.
+
+The clause still asks for an output
+(`complete-source-unit:formula-output/control-without-output`). An output that cites
+the form as a whole meets that, whatever it computes.
+
+Limits:
+
+- A marking without such a sentence isn't read here. On form TD1 it still asks for a
+  pair, although it states no condition.
+- No check asks how a module uses the year or "the province or territory you resided
+  in at the end of the tax year" in this clause. The year only needs a named value, as
+  any number does.
+- For pairs, such a form is now checked as if it had no marking. The false demand had
+  refused right and wrong modules alike, unless one of their pairs happened to fit the
+  heading's words. So a wrong module that no other check refuses passes now. Examples
+  are a module that leaves out "Only residents of Ontario can claim it." or "whichever
+  amount is less" in a sentence below the clause, and one that applies a condition to
+  only one of two outputs.
+- A pair that was counted for the heading is now free for another condition, even for
+  one with which it only shares a word. On form T2036, a pair about minimum tax counts
+  for "If you must pay minimum tax and you were a resident of Manitoba" though nobody
+  in it lives in Manitoba.
+- The advisory check `complete-source-unit:source-explicit-conditions/gates-collapsed`
+  still reads the marking's "when" as a condition if an output quotes this clause of
+  form T2036 as proof of its formula. Its finding also withholds the evidence for the
+  form's worksheet, which can bring back blocking findings.
+
 ## Keys the rules engine does not read
 
 Five blocking checks of the CI step
