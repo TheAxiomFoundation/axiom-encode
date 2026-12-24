@@ -186,6 +186,8 @@ def test_every_rule_is_registered():
         labels.RULE_SENTENCE_ENUMERATION,
         labels.RULE_CAPTION_LABEL,
         labels.RULE_FORM_SPLIT_TOKEN,
+        labels.RULE_LABELLED_FORM_REPEAT,
+        labels.RULE_HEADED_PAIR,
         *closed_forms.CLOSED_FORM_RULES,
     }
     assert set(closed_forms.CLOSED_FORM_RULES) == {
