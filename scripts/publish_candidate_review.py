@@ -9,7 +9,11 @@ given in the ledger first: a review that was made counts.
 
 It creates exactly one status on the exact head commit (context
 ``axiom/candidate-review``): ``success`` when every record passed, otherwise
-``failure``. The description names the digest of the records. It refuses
+``failure``. The description names the digest of the records; for a
+reviewed replacement (``--replacement-binding``, one record) the digest of
+the record and its replacement review binding (a failed replacement review
+has no binding: publish it without ``--replacement-binding``, as a
+``failure`` status that uses the head's one review). It refuses
 when the head already has a trusted status, when a record is not for the
 bytes committed at the head, when the body shows other records, and when the
 ledger says that these bytes or this module were reviewed before
@@ -87,6 +91,7 @@ def publish(
     ledger_path: Path,
     api: Api,
     new_ledger: bool = False,
+    replacement_binding_file: Path | None = None,
 ) -> dict:
     """Publish the status and return the payload. Raises on every refusal.
 
@@ -165,6 +170,7 @@ def publish(
             ledger_path=ledger_path,
             publisher=publisher,
             api=api,
+            replacement_binding_file=replacement_binding_file,
         )
     return payload
 
@@ -180,6 +186,7 @@ def _plan_and_post(
     ledger_path: Path,
     publisher: object,
     api: Api,
+    replacement_binding_file: Path | None,
 ) -> dict:
     """Read the candidate, plan, record and post. Called under the lock."""
 
@@ -210,6 +217,16 @@ def _plan_and_post(
         body_records = crr.extract_records("" if body is None else body)
     except crr.ReviewRecordError as exc:
         raise crs.PublishRefused(str(exc)) from exc
+    replacement_binding = None
+    if replacement_binding_file is not None:
+        try:
+            replacement_binding = json.loads(
+                replacement_binding_file.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError) as exc:
+            raise crs.PublishRefused(
+                "the replacement binding file is not readable JSON"
+            ) from exc
     units = []
     for record in records:
         path = record.get("rulespec_path")
@@ -238,6 +255,7 @@ def _plan_and_post(
         statuses=statuses,
         statuses_complete=complete,
         ledger=ledger,
+        replacement_binding=replacement_binding,
     )
     # The ledger first: a status that was created but not recorded could
     # be followed by a second review of the same bytes on another head.
@@ -262,6 +280,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ledger", required=True, type=Path)
     parser.add_argument("--new-ledger", action="store_true")
     parser.add_argument("--record", required=True, type=Path, action="append")
+    parser.add_argument(
+        "--replacement-binding",
+        type=Path,
+        help="The <record>.replacement-binding.json of a reviewed replacement",
+    )
     args = parser.parse_args(argv)
     try:
         payload = publish(
@@ -273,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
             ledger_path=args.ledger,
             api=gh_api,
             new_ledger=args.new_ledger,
+            replacement_binding_file=args.replacement_binding,
         )
     except Exception as exc:  # noqa: BLE001 - every failure refuses
         print(f"Review status not published: {exc}", file=sys.stderr)

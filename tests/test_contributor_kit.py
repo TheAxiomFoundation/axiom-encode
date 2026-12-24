@@ -364,6 +364,7 @@ def lease(citation: str = "us-pa/statute/1") -> dict:
         ("clean_candidate", "report", "candidate"),
         ("refused", "report", "refused"),
         ("deferred_module", "report", "refused"),
+        ("non_computational", "report", "refused"),
         ("already_cited_on_main", "report", "blocked"),
         ("context_incomplete", "report", "blocked"),
         ("timeout", "report", "blocked"),
@@ -784,6 +785,39 @@ def test_a_rate_limited_batch_stops_the_run(queue: EncodeQueue, tmp_path: Path) 
     assert len(record["batches"]) == 1
     assert "usage" in record["batches"][0]["stop"][0]
     assert state_of(queue, cite("pa", 1))["state"] == "ready"
+
+
+def test_an_unknown_result_stops_the_run_and_names_its_encode_status(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    # One unknown of five is under the slow-unit share: before, the run went on.
+    class Unknown(FakeRunner):
+        @hides_environment
+        def __call__(self, call, on_wait, every):
+            code = super().__call__(call, on_wait, every)
+            path = call.output_root / "results.jsonl"
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            for row in rows:
+                if row["outcome"] == "unknown":
+                    row["status"] = "standalone_new_status"
+                    row["outcome_detail"] = "exit 0 but proof is missing: x"
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            return code
+
+    units = [cite("pa", n) for n in range(1, 6)]
+    record = kit.Kit(
+        make_cfg(tmp_path, batch_size=5),
+        queue,
+        runner=Unknown({units[0]: "unknown"}),
+        stamp="20261211T120003Z",
+        out=lambda _: None,
+    ).run(max_batches=5)
+    batch = record["batches"][0]
+    assert len(record["batches"]) == 1
+    message = " ".join(batch["stop"])
+    assert units[0] in message
+    assert "standalone_new_status" in message
+    assert state_of(queue, units[0])["state"] == "blocked"
 
 
 def test_a_dry_run_writes_nothing_to_the_queue(
