@@ -195,8 +195,10 @@ from .encode_apply_checks import (
     apply_landing_path_refusal,
     apply_plan_capture_issue,
     apply_test_rewrite_refusals,
+    proof_requirement_preservation_issues,
     review_finding_noop,
     unread_input_issue,
+    with_proof_requirement,
 )
 from .encode_timing import (
     PHASE_APPLY_REPAIR,
@@ -570,6 +572,7 @@ from .owner_checks import (
 )
 from .owner_checks import (
     RETIRED_SOURCE_METADATA_RECEIPT_CHECK,
+    UNVERIFIED_OWNER_CHECK,
 )
 from .owner_checks import (
     SINGLE_SIGNED_OWNER_CHECK as _SINGLE_SIGNED_OWNER_CHECK,
@@ -13532,9 +13535,11 @@ def _cmd_promote_reviewed_replacement(args) -> None:
             "the canonical owner position holds a manifest of another module"
         )
     superseded = {path: raw for path, raw in census.items() if path not in ignored}
-    preservation = _source_relation_preservation_issues(
-        old[primary].decode("utf-8"), new[primary].decode("utf-8")
-    )
+    replaced_and_new = (old[primary].decode("utf-8"), new[primary].decode("utf-8"))
+    preservation = [
+        *_source_relation_preservation_issues(*replaced_and_new),
+        *proof_requirement_preservation_issues(*replaced_and_new),
+    ]
     if preservation:
         raise ValueError("; ".join(preservation))
     canonical_manifest = repo_path / layouts[0]
@@ -31790,17 +31795,36 @@ def _guard_generated_change_issues(
                 roots=roots,
             )
         )
-    if manifest_issues or not protected:
+    if not protected or (manifest_issues and not all_files):
         return manifest_issues
 
+    # A full-tree result is compared between a base and a head, so a standing
+    # manifest issue must not hide the module issues. A changed-file result is
+    # not compared; its manifest issues alone refuse the change.
     issues: list[str] = []
+    unverified_owners = (
+        _unverified_manifest_claims(repo_path, surviving_manifest_paths)
+        if manifest_issues
+        else {}
+    )
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
-            if all_files:
-                issues.append(
-                    f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
-                )
+            missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
+            if path in unverified_owners and missing not in manifest_issues:
+                # One text for every reason, so that a standing issue reads
+                # the same at the base and at the head. It starts with the
+                # manifest, as each issue that a re-pin allowance can name.
+                for owner in unverified_owners[path]:
+                    issues.append(
+                        ValidationIssue(
+                            f"{owner} could not be verified, so {path} has no "
+                            "verified manifest",
+                            check=UNVERIFIED_OWNER_CHECK,
+                        )
+                    )
+            elif all_files:
+                issues.append(missing)
             else:
                 issues.append(
                     f"{path} changed but is not listed in a changed encoder apply manifest"
@@ -31844,12 +31868,94 @@ def _guard_generated_change_issues(
         )
     )
 
-    if issues:
+    # The checks above can state one issue twice, or name a module already.
+    manifest_issues = list(dict.fromkeys(manifest_issues))
+    issues = [issue for issue in issues if issue not in manifest_issues]
+    if issues and not manifest_issues:
+        # Beside a manifest issue this would name a manifest that moved away,
+        # for the sake of a module issue that stood before.
         issues.extend(
             f"{Path(path).as_posix()} does not exist in the working tree"
             for path in missing_manifest_paths
         )
-    return issues
+    return [*manifest_issues, *issues]
+
+
+def _unverified_manifest_claims(
+    repo_path: Path, manifest_paths: Sequence[str]
+) -> dict[str, list[str]]:
+    """The manifests that name each file, read without a full verification.
+
+    The guard uses this only to word the issues of a module that no verified
+    manifest covers, never to accept one. If a signed owner manifest names the
+    file, the others are left out: it was the owner that went stale. A manifest
+    that names no possible RuleSpec file stands for the module at its own position,
+    but only if no other manifest names that module.
+    """
+
+    try:
+        verifier = _applied_encoding_manifest_verifier()
+    except SigningBrokerError:
+        verifier = None
+    signed: dict[str, list[str]] = defaultdict(list)
+    unsigned: dict[str, list[str]] = defaultdict(list)
+    positional: dict[str, list[str]] = defaultdict(list)
+    for manifest_path in sorted(manifest_paths):
+        relative = Path(manifest_path)
+        label = relative.as_posix()
+        raw, payload = b"", None
+        try:
+            raw = read_bounded_regular_file(
+                Path(repo_path),
+                Path(repo_path) / relative,
+                label="unverified encoder apply manifest",
+                max_bytes=1024 * 1024,
+            )
+            payload = json.loads(raw)
+        except (OSError, RuntimeError, ValueError, RecursionError):
+            pass
+        applied_files = (
+            payload.get("applied_files") if isinstance(payload, dict) else None
+        )
+        named = {
+            item["path"]
+            for item in (applied_files if isinstance(applied_files, list) else ())
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and _can_name_rulespec_file(item["path"])
+        }
+        if named:
+            is_signed = verifier is not None and _is_signed_owner_manifest(
+                payload,
+                _historical_apply_verifier(
+                    verifier, Path(repo_path), label, raw, payload
+                ),
+            )
+            for path in named:
+                (signed if is_signed else unsigned)[path].append(label)
+        elif relative.is_relative_to(APPLIED_ENCODING_MANIFEST_DIR):
+            module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+            for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX):
+                positional[module.with_suffix(suffix).as_posix()].append(label)
+    return {**positional, **unsigned, **signed}
+
+
+def _can_name_rulespec_file(text: str) -> bool:
+    """A canonical relative path with the RuleSpec suffix that a file can have."""
+
+    path = Path(text)
+    try:
+        encoded = os.fsencode(text)
+    except UnicodeEncodeError:
+        return False
+    return (
+        path.suffix == RULESPEC_FILE_SUFFIX
+        and path.as_posix() == text
+        and not path.is_absolute()
+        and ".." not in path.parts
+        and b"\0" not in encoded
+        and all(len(part) <= 255 for part in encoded.split(b"/"))
+    )
 
 
 @dataclass(frozen=True)
@@ -33968,6 +34074,17 @@ def _guard_base_manifest_claim_index(
     return index, None
 
 
+def _is_signed_owner_manifest(
+    payload: dict[str, Any], verifier: SigningBroker | Ed25519PublicKey
+) -> bool:
+    """An owner counts as signed by its admitted schema and its signature."""
+
+    return (
+        _apply_manifest_schema_admitted(payload)
+        and _applied_encoding_manifest_signature_issue(payload, verifier) is None
+    )
+
+
 def _guard_single_signed_owner_issues(
     repo_path: Path, *, changed: list[str], roots: tuple[str, ...]
 ) -> list[str]:
@@ -34068,11 +34185,7 @@ def _guard_single_signed_owner_issues(
     def is_signed(path: str) -> bool:
         if path not in signed:
             payload = payloads[path]
-            signed[path] = (
-                _apply_manifest_schema_admitted(payload)
-                and _applied_encoding_manifest_signature_issue(payload, verifier)
-                is None
-            )
+            signed[path] = _is_signed_owner_manifest(payload, verifier)
         return signed[path]
 
     issues: list[str] = []
@@ -74639,6 +74752,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         / relative_output
     )
     existing_target_oracle_contract = None
+    # Refused after validation, so that a retry also gets the validators' findings.
+    # A dropped source_relation returns before it: that retry gets the two
+    # refusals, and the validators' findings only on the next try.
+    dropped_requirement_issues: list[str] = []
     if (
         replacement_overlay_scope
         and legacy_replacement is None
@@ -74664,6 +74781,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 target=target,
             )
         )
+        dropped_requirement_issues = [
+            retype(issue, f"{relative_output}: {issue}")
+            for issue in proof_requirement_preservation_issues(
+                existing_content, generated_content
+            )
+        ]
         preservation_issues = _source_relation_preservation_issues(
             existing_content,
             generated_content,
@@ -74671,7 +74794,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
         if preservation_issues:
             return (
                 False,
-                [f"{relative_output}: {issue}" for issue in preservation_issues],
+                [
+                    *(f"{relative_output}: {issue}" for issue in preservation_issues),
+                    *dropped_requirement_issues,
+                ],
                 {},
             )
 
@@ -74785,6 +74911,12 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                     {},
                 )
             old_content = legacy_replacement.deleted_files[0].raw.decode("utf-8")
+            dropped_requirement_issues = dropped_requirement_issues or [
+                retype(issue, f"{relative_output}: {issue}")
+                for issue in proof_requirement_preservation_issues(
+                    old_content, generated_content
+                )
+            ]
             preservation_issues = _source_relation_preservation_issues(
                 old_content,
                 output_file.read_text(),
@@ -74792,7 +74924,13 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if preservation_issues:
                 return (
                     False,
-                    [f"{relative_output}: {issue}" for issue in preservation_issues],
+                    [
+                        *(
+                            f"{relative_output}: {issue}"
+                            for issue in preservation_issues
+                        ),
+                        *dropped_requirement_issues,
+                    ],
                     {},
                 )
             try:
@@ -74804,6 +74942,10 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
                 return False, [str(exc)], {}
         overlay_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(output_file, overlay_target)
+        if dropped_requirement_issues:
+            # The candidate is refused below. Its other findings are those of the
+            # module with the requirement, which turns more checks on.
+            overlay_target.write_text(with_proof_requirement(generated_content))
         overlay_test = _rulespec_test_path(overlay_target)
         generated_companion = output_test.exists()
         if generated_companion:
@@ -74987,6 +75129,8 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             if validation_observer is not None and not record_apply_snapshot:
                 validation_observer(validations)
             if all(validation.all_passed for _, validation in validations):
+                if dropped_requirement_issues:
+                    break
                 exact_relative_paths = {
                     Path(*item.path.parts[1:])
                     for dependent in (
@@ -75466,7 +75610,7 @@ def _validate_generated_encoding_candidate_in_policy_overlay_with_release(
             validations = validate_overlay()
         if validation_observer is not None:
             validation_observer(validations)
-        issues: list[str] = []
+        issues: list[str] = [*dropped_requirement_issues]
         for validated_file, validation in validations:
             if getattr(validation, "all_passed", False):
                 continue
