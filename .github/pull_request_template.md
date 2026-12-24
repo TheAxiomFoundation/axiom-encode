@@ -10,6 +10,10 @@ Required (#2094). One of:
 - tighten: some RuleSpec file can now fail that passed before.
 For loosen or tighten, add one line with the changed check ids, or unknown:
 Changed checks: <check-id>, <check-id>
+Optional: "Contributor floor: raise" or "Contributor floor: none" overrides
+whether the contributor runtime floor must move up after this change
+(scripts/contributor_runtime_floor.py); write raise for a security fix or a
+change to the runtime output that the local runner reads.
 -->
 
 ## Encoding linkage

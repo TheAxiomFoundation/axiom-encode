@@ -80,6 +80,7 @@
     "guard:owner/old-layout": "out_of_encoder",
     "guard:owner/rollback": "out_of_encoder",
     "guard:owner/single-signed": "out_of_encoder",
+    "guard:owner/unverified": "out_of_encoder",
     "guard:waiver/migration-transition": "out_of_encoder",
     "importer-interface/binding-dropped": "importer_interface",
     "importer-interface/name-changed": "importer_interface",

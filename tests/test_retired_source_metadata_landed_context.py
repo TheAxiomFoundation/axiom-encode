@@ -188,6 +188,27 @@ def guard(built, base: str, **kwargs) -> list[str]:
     )
 
 
+def manifest_statements(built, issues) -> set[str]:
+    """The issues without the lines that name the files of a refused manifest.
+
+    A full-tree guard adds one line for each file that a refused manifest
+    lists. Those lines must be exactly the files of the manifests that the
+    other issues name.
+    """
+
+    lines = {str(i) for i in issues if " could not be verified, so " in str(i)}
+    others = {str(i) for i in issues} - lines
+    expected = set()
+    for owner in {issue.split(" ", 1)[0] for issue in others}:
+        payload = json.loads((built.repo / owner).read_bytes())
+        expected |= {
+            f"{owner} could not be verified, so {item['path']} has no verified manifest"
+            for item in payload["applied_files"]
+        }
+    assert lines == expected
+    return others
+
+
 def migration_issues(built, issues) -> list[str]:
     """Issues about the receipt or its replay.
 
@@ -254,7 +275,9 @@ def test_a_pin_only_change_adds_no_receipt_issue(migrated, capsys):
     assert attested_issues(before) == set()
     move_pin(migrated.repo)
     second = commit(migrated.repo, "re-pin")
-    added = set(guard(migrated, migrated.landing)) - before
+    added = manifest_statements(
+        migrated, set(guard(migrated, migrated.landing)) - before
+    )
     attested = attested_issues(added)
     assert len(added) == len(attested)
     assert attested == (
@@ -320,7 +343,7 @@ def test_a_bound_corpus_row_must_be_in_the_new_release(
     (built.repo / TOOLCHAIN).write_bytes((other / TOOLCHAIN).read_bytes())
     monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: later)
     commit(built.repo, "re-pin")
-    added = set(guard(built, built.landing)) - before
+    added = manifest_statements(built, set(guard(built, built.landing)) - before)
     message = {
         "same": None,
         "body": "has another text in the new release",
@@ -456,7 +479,7 @@ def test_a_later_migration_keeps_the_bound_corpus_row(
     (built.repo / TOOLCHAIN).write_bytes((other / TOOLCHAIN).read_bytes())
     monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: later)
     commit(built.repo, "re-pin")
-    added = set(guard(built, built.landing)) - before
+    added = manifest_statements(built, set(guard(built, built.landing)) - before)
     assert len(added) == (0 if body == "same" else 1), added
     assert all("has another text in the new release" in issue for issue in added)
 
@@ -665,7 +688,9 @@ def test_a_prior_owner_is_not_checked_against_the_new_corpus_release(
     (checkout.repo / TOOLCHAIN).write_bytes((other / TOOLCHAIN).read_bytes())
     monkeypatch.setattr(cli, "load_rulespec_local_corpus_release", lambda *_: release)
     commit(checkout.repo, "re-pin to another signed release")
-    added = set(guard(checkout, checkout.landing)) - before
+    added = manifest_statements(
+        checkout, set(guard(checkout, checkout.landing)) - before
+    )
     # The receipt still replays. The text of the module's source did change,
     # and the guard says so for each attested manifest.
     assert migration_issues(checkout, added) == []

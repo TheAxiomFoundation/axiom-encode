@@ -25,6 +25,7 @@ from .board import (
 from .breakdown import PROPERTIES, BreakdownError, breakdown
 from .cases import CaseSuite, SuiteError
 from .judges import make_runner
+from .judges.referee import normalize_effort
 from .mutator import MUTATOR_VERSION, audit_planted_edit
 from .pricing import load_pricing, price_for
 from .report import ReportError, current_block, load_board, render_block, splice
@@ -34,6 +35,14 @@ from .sources import encodings_db, eval_suite, real, synthetic
 
 def _eprint(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
+
+
+def _effort(value: str) -> Optional[str]:
+    # argparse replaces a plain ValueError's text with its own.
+    try:
+        return normalize_effort(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def cmd_build_synthetic(args: argparse.Namespace) -> int:
@@ -524,6 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--effort",
+        type=_effort,
         default=None,
         help=(
             "referee effort (for example low, high, max); default is the model's "
