@@ -365,7 +365,7 @@ from axiom_encode.repo_routing import (
     canonical_rulespec_root_identity,
     monorepo_checkout_name,
 )
-from axiom_encode.signing_broker import get_signing_broker
+from axiom_encode.signing_broker import SigningBrokerError, get_signing_broker
 from axiom_encode.statute import citation_to_citation_path, parse_usc_citation
 from tests.environment_assertions import (
     environment_variable,
@@ -48131,6 +48131,303 @@ class TestGuardGenerated:
             "us/regulations/example.yaml is missing a matching .axiom/encoding-manifests manifest"
         ]
 
+    def test_all_mode_reports_module_issues_beside_a_standing_manifest_issue(
+        self, tmp_path
+    ):
+        """The table of #2796: a base and a head result can be compared."""
+
+        def module(relative):
+            self._source_backed_rule(tmp_path / relative)
+
+        def manifest(relative, text):
+            path = tmp_path / ".axiom/encoding-manifests" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o644)
+            return path
+
+        def guard(**kwargs):
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                return guard_generated_change_issues(
+                    tmp_path, corpus_path=self.corpus_path, **kwargs
+                )
+
+        missing = "{} is missing a matching .axiom/encoding-manifests manifest"
+        unverified = (
+            ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+            "so us/policies/held.yaml has no verified manifest"
+        )
+        hand = "us-az/policies/hand.yaml"
+
+        # Rows 1 and 2: modules without manifests, then one more by hand.
+        module("us/policies/plain.yaml")
+        module("us/policies/held.yaml")
+        row_1 = guard(all_files=True)
+        module(hand)
+        row_2 = guard(all_files=True)
+        assert row_1 == [
+            missing.format("us/policies/held.yaml"),
+            missing.format("us/policies/plain.yaml"),
+        ]
+        assert set(row_2) - set(row_1) == {missing.format(hand)}
+
+        # Rows 3 and 4: the same with a manifest that cannot be verified.
+        (tmp_path / hand).unlink()
+        broken = manifest(
+            "us/policies/other.json",
+            json.dumps({"applied_files": [{"path": "us/policies/held.yaml"}]}),
+        )
+        row_3 = guard(all_files=True)
+        module(hand)
+        row_4 = guard(all_files=True)
+        standing = ".axiom/encoding-manifests/us/policies/other.json is not an "
+        assert row_3 == [
+            standing + "encoder apply manifest",
+            unverified.format("other"),
+            missing.format("us/policies/plain.yaml"),
+        ]
+        assert row_3[1].check == "guard:owner/unverified"
+        assert set(row_4) - set(row_3) == {missing.format(hand)}
+        assert set(row_3) <= set(row_4)
+
+        # Another reason of the same manifest gives the module the same text.
+        broken.write_text(
+            json.dumps(
+                {
+                    "schema_version": APPLIED_ENCODING_MANIFEST_SCHEMA,
+                    "applied_files": [{"path": "us/policies/held.yaml"}],
+                }
+            )
+        )
+        reworded = guard(all_files=True)
+        assert standing + "encoder apply manifest" not in reworded
+        assert reworded[1:] == row_4[1:]
+
+        # A manifest that cannot be read names the module at its position.
+        broken.unlink()
+        manifest("us/policies/held.json", "not json")
+        assert unverified.format("held") in guard(all_files=True)
+
+        # Taking the bad manifest away does not read as a standing issue.
+        (tmp_path / ".axiom/encoding-manifests/us/policies/held.json").unlink()
+        assert missing.format("us/policies/held.yaml") in set(
+            guard(all_files=True)
+        ) - set(row_4)
+
+        # The changed-file mode still stops at its manifest issues.
+        manifest("us/policies/held.json", "not json")
+        assert guard(
+            changed_files=[hand, ".axiom/encoding-manifests/us/policies/held.json"]
+        ) == [".axiom/encoding-manifests/us/policies/held.json is not valid JSON"]
+
+    def test_all_mode_reports_overlapping_owners_beside_a_manifest_issue(
+        self, tmp_path
+    ):
+        """A verified manifest keeps its module clean beside a standing issue."""
+
+        for name in ("clean", "twice"):
+            relative = f"us/policies/{name}.yaml"
+            self._source_backed_rule(tmp_path / relative)
+            for label in (name, f"{name}_2")[: 2 if name == "twice" else 1]:
+                path = tmp_path / f".axiom/encoding-manifests/us/policies/{label}.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                payload = self._model_manifest(
+                    [{"path": relative, "sha256": _sha256_file(tmp_path / relative)}]
+                )
+                path.write_text(json.dumps(payload) + "\n")
+                path.chmod(0o644)
+        bad = tmp_path / ".axiom/encoding-manifests/us/policies/bad.json"
+        bad.write_text("not json")
+        # A companion that the verified manifest of its module does not list.
+        (tmp_path / "us/policies/clean.test.yaml").write_text("[]\n")
+        with patch.dict(
+            os.environ,
+            {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+        ):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, all_files=True
+            )
+        assert issues[0] == (
+            ".axiom/encoding-manifests/us/policies/bad.json is not valid JSON"
+        )
+        assert [issue.split(":")[0] for issue in issues[1:]] == [
+            "us/policies/clean.test.yaml is missing a matching "
+            ".axiom/encoding-manifests manifest",
+            "us/policies/twice.yaml has overlapping apply-manifest ownership",
+        ]
+
+    def test_all_mode_names_each_manifest_that_names_the_module(self, tmp_path):
+        """Taking one of several broken manifests away adds no line."""
+
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+
+        def write(name, *paths):
+            path = manifests / f"{name}.json"
+            path.write_text(json.dumps({"applied_files": [{"path": p} for p in paths]}))
+            path.chmod(0o644)
+
+        def lines():
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                issues = guard_generated_change_issues(
+                    tmp_path, corpus_path=self.corpus_path, all_files=True
+                )
+            return [i for i in issues if " is not an encoder apply" not in i]
+
+        line = (
+            ".axiom/encoding-manifests/us/policies/{}.json could not be verified, "
+            "so us/policies/held.yaml has no verified manifest"
+        )
+        write("a", relative)
+        write("z", relative, relative)
+        # The manifest at the module's position names no file. It does not
+        # count beside manifests that name the module.
+        write("held")
+        assert lines() == [line.format("a"), line.format("z")]
+        (manifests / "a.json").unlink()
+        assert lines() == [line.format("z")]
+        # Alone it stands for the module, whatever unusable paths it holds.
+        (manifests / "z.json").unlink()
+        for unusable in (
+            *("", ".", "/" + relative, "us//policies/x.yaml", relative + ".bak"),
+            *("us/policies/../policies/held.yaml", "us/policies/a\0b.yaml"),
+            *("us/policies/\ud800.yaml", f"us/policies/{'x' * 251}.yaml"),
+        ):
+            write("held", unusable)
+            assert lines() == [line.format("held")], ascii(unusable)
+        # Nor does a claim of another shape count, or stop the guard.
+        for claims in ([], "x", 5, {"path": relative}, ["x"], [{"path": 5}], [None]):
+            (manifests / "held.json").write_text(json.dumps({"applied_files": claims}))
+            assert lines() == [line.format("held")], claims
+        write("held")
+        (tmp_path / "us/policies/held.test.yaml").write_text("[]\n")
+        assert lines() == [
+            line.format("held").replace("held.yaml", "held.test.yaml"),
+            line.format("held"),
+        ]
+        # A validly signed owner that is refused stands before the others.
+        write("a", relative)
+        payload = self._model_manifest([{"path": relative, "sha256": "0" * 64}])
+        (manifests / "z.json").write_text(json.dumps(payload))
+        (manifests / "z.json").chmod(0o644)
+        (tmp_path / "us/policies/held.test.yaml").unlink()
+        assert [i for i in lines() if "could not be verified, so" in i] == [
+            line.format("z")
+        ]
+        # An admitted schema with a signature of other bytes is not signed.
+        payload["applied_files"][0]["sha256"] = "1" * 64
+        (manifests / "z.json").write_text(json.dumps(payload))
+        assert [i for i in lines() if "could not be verified, so" in i] == [
+            line.format("a"),
+            line.format("z"),
+        ]
+        # A signature under a schema that the guard no longer admits is none.
+        payload = {"schema_version": "axiom-encode/applied-rulespec/v1"}
+        payload["applied_files"] = [{"path": relative, "sha256": "0" * 64}]
+        _sign_applied_encoding_manifest(payload, TEST_APPLY_SIGNING_BROKER)
+        (manifests / "z.json").write_text(json.dumps(payload))
+        assert lines() == [line.format("a"), line.format("z")]
+
+    @pytest.mark.parametrize("broker", ["none", "broken"])
+    def test_all_mode_names_the_module_without_a_trust_root(self, tmp_path, broker):
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifest = tmp_path / ".axiom/encoding-manifests/us/policies/held.json"
+        manifest.parent.mkdir(parents=True)
+        entry = {"path": relative, "sha256": _sha256_file(tmp_path / relative)}
+        manifest.write_text(json.dumps(self._model_manifest([entry])))
+        manifest.chmod(0o644)
+        outcome = (
+            {"return_value": None}
+            if broker == "none"
+            else {"side_effect": SigningBrokerError("no broker")}
+        )
+        with patch("axiom_encode.cli._applied_encoding_manifest_verifier", **outcome):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, all_files=True
+            )
+        assert issues[-1] == (
+            ".axiom/encoding-manifests/us/policies/held.json could not be verified, "
+            f"so {relative} has no verified manifest"
+        )
+        assert len(issues) == 2
+
+    def test_all_mode_states_each_issue_of_a_replaced_owner_once(self, tmp_path):
+        relative = "us/policies/held.yaml"
+        self._source_backed_rule(tmp_path / relative)
+        manifest = tmp_path / ".axiom/encoding-manifests/us/policies/held.json"
+        manifest.parent.mkdir(parents=True)
+        entry = {"path": relative, "sha256": _sha256_file(tmp_path / relative)}
+        manifest.write_text(json.dumps(self._model_manifest([entry])) + "\n")
+        manifest.chmod(0o644)
+        _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
+        _git(tmp_path, "commit", "-m", "base")
+        base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+        manifest.write_text(json.dumps({"applied_files": [entry]}))
+        _git(tmp_path, "add", ".axiom")
+        _git(tmp_path, "commit", "-m", "replace the owner")
+        with patch.dict(
+            os.environ,
+            {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+        ):
+            issues = guard_generated_change_issues(
+                tmp_path, corpus_path=self.corpus_path, base_ref=base, all_files=True
+            )
+        assert len(issues) == len(set(issues))
+        assert len([i for i in issues if "is not an encoder apply manifest" in i]) == 1
+        assert [
+            i for i in issues if "has no verified manifest" in i or "missing" in i
+        ] == [f"{relative} is missing a matching .axiom/encoding-manifests manifest"]
+
+    def test_all_mode_accepts_a_moved_manifest_beside_standing_issues(self, tmp_path):
+        self._source_backed_rule(tmp_path / "us/policies/plain.yaml")
+        moved = "us/policies/moved.yaml"
+        self._source_backed_rule(tmp_path / moved)
+        manifests = tmp_path / ".axiom/encoding-manifests/us/policies"
+        manifests.mkdir(parents=True)
+        payload = self._model_manifest(
+            [{"path": moved, "sha256": _sha256_file(tmp_path / moved)}]
+        )
+        (manifests / "alias.json").write_text(json.dumps(payload) + "\n")
+        (manifests / "bad.json").write_text("{}\n")
+        for path in manifests.iterdir():
+            path.chmod(0o644)
+        _git(tmp_path, "add", ".axiom", "us", "known-validation-gaps.yaml")
+        _git(tmp_path, "commit", "-m", "base")
+        base = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+
+        def guard():
+            with patch.dict(
+                os.environ,
+                {APPLIED_ENCODING_SIGNING_PUBLIC_KEY_ENV: TEST_APPLY_PUBLIC_KEY_B64},
+            ):
+                return guard_generated_change_issues(
+                    tmp_path,
+                    corpus_path=self.corpus_path,
+                    base_ref=base,
+                    all_files=True,
+                )
+
+        before = guard()
+        assert before == [
+            ".axiom/encoding-manifests/us/policies/bad.json is not an "
+            "encoder apply manifest",
+            "us/policies/plain.yaml is missing a matching "
+            ".axiom/encoding-manifests manifest",
+        ]
+        (manifests / "alias.json").rename(manifests / "moved.json")
+        _git(tmp_path, "add", "-A", ".axiom")
+        _git(tmp_path, "commit", "-m", "move the manifest")
+        assert guard() == before
+
     def test_all_mode_rejects_empty_rulespec_corpus(self, tmp_path):
         issues = guard_generated_change_issues(
             tmp_path,
@@ -57435,7 +57732,7 @@ rules: []
 
         badge = json.loads(capsys.readouterr().out)
         assert badge["schemaVersion"] == 1
-        assert badge["label"] == "encoder-generated"
+        assert badge["label"] == "encoder-lane owners"
         assert badge["message"].startswith("100.0%")
         assert badge["color"] == "brightgreen"
 

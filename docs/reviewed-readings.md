@@ -83,13 +83,16 @@ findings says what would meet it. A module that meets today's demands passes.
 ## Reviewed date readings
 
 `src/axiom_encode/harness/data/reviewed_date_readings.jsonl` is a separate file
-with one use. A reviewed replacement may keep the start of the replaced module
+with two uses. First, a reviewed replacement may keep the start of the replaced module
 only while the source states no date
 ([start basis](validator-checks.md)). A text can print a date that starts
 nothing, such as the year in the name of an Act, or words such as `effective for
 the month` that start no rule. A record says so for one rule
 and one exact text, and then the printed dates are no barrier. It gives no start
-and no basis, and it has no effect on a new module.
+and no basis, and it has no effect on a new module. Second, a record can state
+that the rule was in force on a date (`in_force`). The start `2008-10-01` needs
+this statement, also when the text prints no date. The code checks only that the
+statement is there: the reviewer must read the source for it.
 
 Run `uv run python scripts/reviewed_date_reading_digest.py SOURCE.txt`. It prints
 the digest and each printed date with its offset, as the check finds them. Add
@@ -117,7 +120,10 @@ A record lifts nothing when one of its dates agrees with a start of the same
 rule, in the old or the new module. Only the parts that the text prints count:
 for a start on `2008-10-01`, `October 1 of each year`, `October 2008`, `in 2008`,
 `2008-10` and `fiscal year 2009` all agree. A bare year in the name of an Act
-(`Act of 2008`, `the 2008 Act`) does not count. The code does not read a date in
+(`Act of 2008`, `the 2008 Act`) does not count. A day of each year
+(`each October 1`, `October 1 of every year`) is permitted in one case: the
+record also states with `in_force` that the rule was in force on that start. A
+day without these words (`takes effect on October 1`) stays refused. The code does not read a date in
 words, such as `the first day of the month after enactment`, as a calendar date.
 
 **Read the whole text yourself.** The script does not see every date. It finds

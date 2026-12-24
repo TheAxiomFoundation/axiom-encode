@@ -446,10 +446,26 @@ def test_guard_admits_only_the_landing_change_and_never_generator_ownership(
     )
     # On the base the manual v1 owner is not an admitted manifest at all.
     assert base_issues == [
-        f"{owner_path(PRIMARY).as_posix()} is not an encoder apply manifest"
+        f"{owner_path(PRIMARY).as_posix()} is not an encoder apply manifest",
+        f"{IMPORTER} is missing a matching .axiom/encoding-manifests manifest",
+        *(
+            f"{owner_path(PRIMARY).as_posix()} could not be verified, so {path} "
+            "has no verified manifest"
+            for path in (COMPANION, PRIMARY)
+        ),
     ]
     report = migrate(checkout, capsys)
     assert guard(checkout, changed(report)) == []
+    # The census keeps these files apart: signed, but by no encoder-lane owner.
+    census = cli._manifest_census(
+        checkout.repo,
+        roots=tuple(sorted(cli.RULESPEC_ATOMIC_MODULE_ROOTS)),
+        local_corpus_release=cli.load_rulespec_local_corpus_release(
+            checkout.repo, checkout.args.corpus_path
+        ),
+    )
+    assert (census["total"], census["encoder"]) == (3, 0)
+    assert census["unmanifested"] == census["unmanifested_with_other_owner"] == 3
     # Without the receipt in the change set nothing is admitted.
     partial = [path for path in changed(report) if path != report["receipt_path"]]
     assert guard(checkout, partial)

@@ -1,3 +1,8 @@
+## 0.2.2531
+
+- Make the local runner's changed-file oracle check fail when nothing matches (#2889)
+- Reread only the PR and refs in the replacement writer's re-verifications (read budget, inactive) (#2751)
+
 ## 0.2.2530
 
 - Require a code-computed start basis for every new candidate (#2212, strict A) (#2764)
