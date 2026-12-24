@@ -283,6 +283,8 @@ from .source_statement_checks import (
 )
 from .start_date_evidence import (
     StartDateEvidence,
+    corpus_publisher_heading,
+    is_manual_citation,
     start_date_evidence_from_metadata,
 )
 
@@ -39833,8 +39835,16 @@ class ValidatorPipeline:
             self.amendment_documents or self.amendment_source_texts
         )
         if self.source_metadata is not None:
-            return start_date_evidence_from_metadata(
+            evidence = start_date_evidence_from_metadata(
                 self.source_metadata, amendment_context=amendment_context
+            )
+            attestation = (
+                self.source_metadata.get("source_attestation")
+                if isinstance(self.source_metadata, Mapping)
+                else None
+            )
+            return self._with_publisher_heading(
+                evidence, corpus_citation_path, attestation
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -39849,10 +39859,38 @@ class ValidatorPipeline:
                 ("the bound corpus release does not resolve the citation",),
                 amendment_context,
             )
-        return start_date_evidence_from_metadata(
-            {"source_attestation": attestation},
-            amendment_context=amendment_context,
+        return self._with_publisher_heading(
+            start_date_evidence_from_metadata(
+                {"source_attestation": attestation},
+                amendment_context=amendment_context,
+            ),
+            corpus_citation_path,
+            attestation,
         )
+
+    def _with_publisher_heading(
+        self,
+        evidence: StartDateEvidence,
+        corpus_citation_path: str,
+        attestation: object,
+    ) -> StartDateEvidence:
+        """Add the unit's recorded publisher heading from the bound release.
+
+        Only for a manual unit (the scope of the check), and only for the row
+        the attestation resolved for this citation in this release: a heading
+        of any other row or release is never this unit's evidence.
+        """
+
+        if not is_manual_citation(corpus_citation_path):
+            return evidence
+        heading = corpus_publisher_heading(
+            corpus_citation_path,
+            self.local_corpus_release,
+            attestation=attestation,
+        )
+        if heading is None:
+            return evidence
+        return dataclass_replace(evidence, publisher_heading=heading)
 
     def _complete_source_unit_deferred_outputs(
         self,
