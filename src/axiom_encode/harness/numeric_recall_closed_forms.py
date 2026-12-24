@@ -35,9 +35,11 @@ Rules (registered in ``numeric_recall_structural_labels``):
     ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
     section number (``300x-21``).
 ``citation/us-code-title``
-    ``<title> U.S.C. chapter <n>`` or ``<title> United States Code section <n>``
-    (also ``subchapter``, ``part``, their plurals and a comma before them): the
-    title, a number from 1 to 54. The number behind the word is not touched.
+    ``<title> U.S.C. chapter <n>`` (also ``part``, ``section`` and their
+    plurals) or ``<title> United States Code section <n>`` (also ``U.S.
+    Code``; singular words only, because ``3 United States Code sections`` counts
+    sections): the title, a number from 1 to 54, one space before the name. The
+    number behind the word is not touched.
 ``citation/federal-guidance-number``
     ``Admin. Notice A-<n>-<n>`` and ``Policy Memo <n>-<n>-<n>``, with ``No.`` or
     ``#``. A number of two parts (``Administrative Notice 97-44``, ``Policy Memo
@@ -52,9 +54,10 @@ Rules (registered in ``numeric_recall_structural_labels``):
     ``_AMENDMENTS_LAWS`` lists (``Social Security Amendments of 1983``): the
     year.
 ``citation/lower-case-act-year``
-    ``<name> act of <year>`` in lower case, as some state codes print it, for the
-    federal laws that ``_LOWER_CASE_ACTS`` lists (``the trade act of 1974``): the
-    year. The capitalized form is read elsewhere.
+    ``the <name> act of <year>`` in lower case, as some state codes print it, for
+    the federal laws that ``_LOWER_CASE_ACTS`` lists (``the trade act of 1974``):
+    the year. No blank line stands inside the name. The capitalized form is read
+    elsewhere.
 ``citation/revenue-code-sections``
     ``Internal Revenue Codes <n> and <n>``: the sections of the list, of three
     or four digits, when the citation ends behind them.
@@ -231,10 +234,15 @@ _US_CODE_SECTION = re.compile(
     r"(?:(?:U\.S\.|United\s+States)\s+Code,?\s+)?Title\s+[1-9][0-9]?(?![\w-])"
 )
 
+# One space or one line break: a tab, a run of spaces and a blank line can part
+# two cells or paragraphs.
+_ONE_GAP = r"(?: | ?\n ?)"
 _US_CODE_TITLE = re.compile(
-    r"(?<![\w.,/–-])(?P<title>[1-9]|[1-4][0-9]|5[0-4])[ \t]+"
-    r"(?:U\.[ \t]?S\.[ \t]?C\.|(?:U\.S\.|United\s+States)\s+Code),?\s+"
-    r"(?:chapters?|subchapters?|parts?|sections?)\s+[1-9][0-9]{0,4}(?![0-9])"
+    r"(?<!\w)(?P<title>[1-9]|[1-4][0-9]|5[0-4]) "
+    rf"(?:U\. ?S\. ?C\.,?{_ONE_GAP}(?:chapter|part|section)s?"
+    rf"|(?:U\.S\.|United{_ONE_GAP}States){_ONE_GAP}Code,?{_ONE_GAP}"
+    rf"(?:chapter|part|section)){_ONE_GAP}[1-9]"
+    r"[0-9]{0,4}(?![0-9])"
 )
 
 
@@ -299,15 +307,24 @@ _AMENDMENTS_YEAR = re.compile(
 )
 # Federal laws that a state code prints in lower case. The list is closed: "a
 # person who may act of 1974" and an unknown act keep their number.
-_LOWER_CASE_ACTS = (
-    r"(?:american\s+recovery\s+and\s+reinvestment|automotive\s+products\s+trade"
-    r"|employee\s+retirement\s+income\s+security|fair\s+labor\s+standards"
-    r"|food\s+stamp|railroad\s+retirement|supplemental\s+appropriations"
-    r"|trade(?:\s+expansion)?|unemployment\s+compensation\s+extension"
-    r"|workforce\s+investment)"
+_LOWER_CASE_ACTS = "|".join(
+    name.replace(" ", _ONE_GAP)
+    for name in (
+        "american recovery and reinvestment",
+        "automotive products trade",
+        "employee retirement income security",
+        "fair labor standards",
+        "federal supplemental appropriations",
+        "food stamp",
+        "railroad retirement",
+        "trade",
+        "trade expansion",
+        "unemployment compensation extension",
+        "workforce investment",
+    )
 )
 _LOWER_CASE_ACT_YEAR = re.compile(
-    rf"(?<![\w.-]){_LOWER_CASE_ACTS}\s+act\s+of\s+"
+    rf"(?<!\w)[Tt]he{_ONE_GAP}(?:{_LOWER_CASE_ACTS}){_ONE_GAP}act{_ONE_GAP}of{_ONE_GAP}"
     r"(?P<number>(?:19|20)[0-9]{2})(?![\w–-])"
 )
 _REVENUE_CODE_SECTION = r"[1-9][0-9]{2,3}[A-Z]?"
