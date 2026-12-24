@@ -32,7 +32,7 @@ from tests.test_start_date_basis import (
 
 UNIT_ROW = "us-zz/statute/7/2014"
 MODULE_PATH = "us-zz/statutes/7/2014/a.yaml"
-OLD = date(2008, 10, 1)
+OLD = date(2009, 10, 1)
 
 
 def _module(*rules: tuple[str, str], excerpt: str | None = None) -> str:
@@ -78,7 +78,7 @@ def _offered(content: str, *, path: str = REPLACED_PATH, source=SILENT, **fields
 
 
 def test_each_carriable_start_is_offered_with_its_place():
-    content = _module(("allowance", "2008-10-01"), ("second_rule", "2015-07-01"))
+    content = _module(("allowance", "2009-10-01"), ("second_rule", "2015-07-01"))
     assert _offered(content) == (
         ("allowance", "versions[0].effective_from", OLD, None),
         ("second_rule", "versions[0].effective_from", date(2015, 7, 1), None),
@@ -89,7 +89,7 @@ def test_each_carriable_start_is_offered_with_its_place():
     "start", ["0001-01-01", "1974-01-01", "1990-01-01", "2024-01-01"]
 )
 def test_a_default_start_is_not_offered_beside_a_real_one(start):
-    content = _module(("allowance", start), ("second_rule", "2008-10-01"))
+    content = _module(("allowance", start), ("second_rule", "2009-10-01"))
     assert [name for name, *_ in _offered(content)] == ["second_rule"]
 
 
@@ -103,41 +103,48 @@ def test_a_rule_is_offered_all_its_starts_or_none():
     """A start is carried only beside every other start of its rule: a part of
     them would offer a start that the check then refuses."""
     assert [
-        start for *_, start, _ in _offered(_versions("2008-10-01", "2015-07-01"))
+        start for *_, start, _ in _offered(_versions("2009-10-01", "2015-07-01"))
     ] == [
         OLD,
         date(2015, 7, 1),
     ]
-    assert _offered(_versions("0001-01-01", "2008-10-01")) == ()
-    assert _offered(_versions("2008-10-01", "2024-01-01", "2025-07-01")) == ()
+    assert _offered(_versions("0001-01-01", "2009-10-01")) == ()
+    assert _offered(_versions("2009-10-01", "2024-01-01", "2025-07-01")) == ()
     # A first version without a start key leaves a gap.
-    gap = yaml.safe_load(_versions("2008-10-01", "2015-07-01"))
+    gap = yaml.safe_load(_versions("2009-10-01", "2015-07-01"))
     del gap["rules"][0]["versions"][0]["effective_from"]
     assert _offered(yaml.safe_dump(gap, sort_keys=False)) == ()
 
 
+def test_the_default_date_of_2008_is_offered_to_the_decided_modules_only():
+    """Every other module needs a reviewed statement that the rule was in force."""
+    content = _module(("allowance", "2008-10-01"))
+    assert _offered(content) == ()
+    assert _offered(content, path="us/statutes/7/2017/a.yaml")
+
+
 def test_an_old_end_is_offered_with_its_start():
     """The check refuses a replacement that drops the end, so the text names it."""
-    ended = yaml.safe_load(_versions("2008-10-01", "2015-07-01"))
+    ended = yaml.safe_load(_versions("2009-10-01", "2015-07-01"))
     ended["rules"][0]["versions"][0]["effective_to"] = "2012-09-30"
     offered = _offered(yaml.safe_dump(ended, sort_keys=False))
     assert [end for *_, end in offered] == [date(2012, 9, 30), None]
     text = _guidance(carried_starts=offered)
-    assert "`2008-10-01` with `effective_to: 2012-09-30`, `allowance` at" in text
+    assert "`2009-10-01` with `effective_to: 2012-09-30`, `allowance` at" in text
     assert "write a listed `effective_to` unchanged" in text
     ended["rules"][0]["versions"][0]["effective_to"] = "September 2012"
     assert _offered(yaml.safe_dump(ended, sort_keys=False)) == ()
 
 
 def test_another_start_key_is_not_offered():
-    assert _offered(_versions("2008-10-01", field="from")) == ()
+    assert _offered(_versions("2009-10-01", field="from")) == ()
 
 
 def test_a_trial_with_amendment_documents_is_refused_a_default_start():
     """The trial refuses what the promotion refuses, before the review."""
     payload = yaml.safe_load(_versions("2024-01-01"))
     fields = {"unit_citation_paths": (REGULATION_UNIT,), "amendment_context": True}
-    module = sde.ReplacedModule(REPLACED_PATH, _versions("2008-10-01"))
+    module = sde.ReplacedModule(REPLACED_PATH, _versions("2009-10-01"))
     assert found(payload, evidence(**fields), citation=REGULATION_UNIT) == []
     assert found(
         payload, evidence(replaced_module=module, **fields), citation=REGULATION_UNIT
@@ -148,27 +155,27 @@ def test_a_trial_with_amendment_documents_is_refused_a_default_start():
     ("content", "options"),
     [
         (
-            _module(("allowance", "2008-10-01")),
+            _module(("allowance", "2009-10-01")),
             {"source": SILENT + " This rule takes effect on October 1, 2024."},
         ),
         (
-            _module(("allowance", "2008-10-01")),
+            _module(("allowance", "2009-10-01")),
             {
                 "stated_metadata": sde.MetadataStartDates(
                     dates=(("effective_date", date(2024, 10, 1)),)
                 )
             },
         ),
-        (_module(("allowance", "2008-10-01")), {"amendment_context": True}),
+        (_module(("allowance", "2009-10-01")), {"amendment_context": True}),
         (
-            _module(("allowance", "2008-10-01")),
+            _module(("allowance", "2009-10-01")),
             {"unit_citation_paths": ("us-zz/manual/agency/page/block-1",)},
         ),
         (
-            _module(("allowance", "2008-10-01"), excerpt="from October 1, 2024"),
+            _module(("allowance", "2009-10-01"), excerpt="from October 1, 2024"),
             {},
         ),
-        (_module(("allowance", "2008-10-01"), ("allowance", "2008-10-01")), {}),
+        (_module(("allowance", "2009-10-01"), ("allowance", "2009-10-01")), {}),
         ("rules: [", {}),
         ("- not a module\n", {}),
     ],
@@ -192,7 +199,7 @@ def test_no_replaced_module_offers_nothing():
 
 
 def test_a_doubtful_module_is_offered_nothing(monkeypatch):
-    content = _module(("allowance", "2008-10-01"))
+    content = _module(("allowance", "2009-10-01"))
     assert _offered(content)
     monkeypatch.setattr(sde, "doubtful_start_modules", lambda: {REPLACED_PATH})
     assert _offered(content) == ()
@@ -217,7 +224,7 @@ def test_the_text_names_each_offered_start_and_the_preference():
         carried_starts=(("allowance", "versions[0].effective_from", OLD, None),)
     )
     assert "add none where none is listed" in text
-    assert "Only these: `allowance` at `versions[0].effective_from`: `2008-10-01`." in (
+    assert "Only these: `allowance` at `versions[0].effective_from`: `2009-10-01`." in (
         text
     )
     assert "For a rule listed under `carried`, write its carried start" in text
@@ -237,7 +244,7 @@ def test_the_prompt_and_the_validation_read_the_same_replaced_module(
     same encode admits; without a replaced module neither knows it."""
 
     release = _write_test_corpus_release(tmp_path, [_row(UNIT_ROW, body=PARENT_BODY)])
-    content = _module(("allowance", "2008-10-01"))
+    content = _module(("allowance", "2009-10-01"))
     replaced = sde.ReplacedModule(MODULE_PATH, content) if replacement else None
     with evals._replaced_module_scope(replaced):
         unit, workspace, prompt = _sliced_workspace(tmp_path, release, SLICE)
