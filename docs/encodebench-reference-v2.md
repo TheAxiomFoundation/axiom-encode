@@ -332,6 +332,8 @@ first point. That is 80 attempts, about 39 minutes at concurrency 4. The 88
   month, not of one runtime. The core gives the trend.
 - `known_bad` and `gold` (35 units) run once per month, about 17 minutes, in
   place of that week's `cells` part. There is never more than one window a week.
+- The first point has three core runs (120 attempts, about 58 minutes) and no
+  other part.
 
 Run-to-run noise on the core: 12 of 40 units change between runs of one arm.
 With two runs per point a difference below about 8 percentage points is noise.
