@@ -2547,6 +2547,9 @@ def test_the_budget_of_a_read_on_another_thread_is_not_logged(api, monkeypatch, 
 # when the step variable is set in the process environment.
 
 TOKEN = "ghs_" + "T" * 36
+# Synthetic, in the shape of GitHub's stateless installation token
+# (``ghs_APPID_JWT``, about 520 characters, two dots); not a token.
+STATELESS_TOKEN = "ghs_1234567_" + ".".join(["h" * 36, "p-_" * 100, "s-_" * 57])
 
 
 class _HeaderWorld:
@@ -2682,8 +2685,46 @@ def test_no_token_reads_exactly_as_before(api, monkeypatch, empty):
 
 @pytest.mark.parametrize(
     "bad",
-    ["short", "ghs_" + "T" * 30 + " x", "ghs_" + "T" * 30 + "\n", "T" * 256, 12345],
-    ids=["short", "space", "newline", "long", "not-text"],
+    [
+        "short",
+        "ghs_" + "T" * 30 + " x",
+        "ghs_" + "T" * 30 + "\n",
+        "T" * 256,
+        12345,
+        STATELESS_TOKEN + "\n",
+        STATELESS_TOKEN + "\r\nX-Other: 1",
+        STATELESS_TOKEN + "\x00",
+        STATELESS_TOKEN + " x",
+        STATELESS_TOKEN + "\u00e9",
+        STATELESS_TOKEN.removeprefix("ghs_"),
+        "ghp_" + STATELESS_TOKEN.removeprefix("ghs_"),
+        "x" + STATELESS_TOKEN,
+        "ghs_",
+        "ghs_" + "T" * 17 + "." + "T" * 17,
+        STATELESS_TOKEN + "=",
+        STATELESS_TOKEN + ":",
+        "ghs_" + "T" * 2045,
+    ],
+    ids=[
+        "short",
+        "space",
+        "newline",
+        "long",
+        "not-text",
+        "stateless-newline",
+        "stateless-header-injection",
+        "stateless-nul",
+        "stateless-space",
+        "stateless-not-ascii",
+        "dots-without-prefix",
+        "dots-with-another-prefix",
+        "text-before-prefix",
+        "prefix-only",
+        "stateless-one-short",
+        "stateless-equals",
+        "stateless-colon",
+        "stateless-too-long",
+    ],
 )
 def test_a_value_that_is_not_a_token_is_refused_without_repeating_it(
     api, monkeypatch, bad
@@ -2695,6 +2736,20 @@ def test_a_value_that_is_not_a_token_is_refused_without_repeating_it(
     with pytest.raises(AdmissionError):
         admission_module.github_json_single_read(RUN, token=bad)
     assert world.requests == []
+
+
+@pytest.mark.parametrize(
+    "token",
+    [TOKEN, STATELESS_TOKEN, "ghs_" + "T" * 2044],
+    ids=["opaque", "stateless", "stateless-longest"],
+)
+def test_each_github_token_format_is_sent_unchanged(api, monkeypatch, token):
+    world = _HeaderWorld(api, monkeypatch)
+    verify_reviewed_pr(SELECTOR, read_token=token)
+    assert world.headers() == {f"Bearer {token}"}
+    world.requests.clear()
+    admission_module.github_json_single_read(PR, token=token)
+    assert world.requests == [(PR, f"Bearer {token}")]
 
 
 def test_a_token_needs_the_default_reader(api):
