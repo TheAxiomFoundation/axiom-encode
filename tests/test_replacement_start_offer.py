@@ -91,6 +91,41 @@ def test_a_default_start_is_not_offered_beside_a_real_one(start):
     assert [name for name, *_ in _offered(content)] == ["second_rule"]
 
 
+def _versions(*starts: str, field: str = "effective_from") -> str:
+    versions = [{field: start, "formula": "pays"} for start in starts]
+    rule = {"name": "allowance", "kind": "derived", "versions": versions}
+    return yaml.safe_dump({"format": "rulespec/v1", "rules": [rule]}, sort_keys=False)
+
+
+def test_a_later_version_is_offered_only_with_every_earlier_one():
+    """A start is carried at its own version. Offered alone, the second start
+    has no place: the first version would need a later date before it."""
+    assert [start for *_, start in _offered(_versions("2008-10-01", "2015-07-01"))] == [
+        OLD,
+        date(2015, 7, 1),
+    ]
+    assert _offered(_versions("0001-01-01", "2008-10-01")) == ()
+    assert [
+        start
+        for *_, start in _offered(_versions("2008-10-01", "2024-01-01", "2025-07-01"))
+    ] == [OLD]
+
+
+def test_another_start_key_is_not_offered():
+    assert _offered(_versions("2008-10-01", field="from")) == ()
+
+
+def test_a_trial_with_amendment_documents_is_refused_a_default_start():
+    """The trial refuses what the promotion refuses, before the review."""
+    payload = yaml.safe_load(_versions("2024-01-01"))
+    fields = {"unit_citation_paths": (REGULATION_UNIT,), "amendment_context": True}
+    module = sde.ReplacedModule(REPLACED_PATH, _versions("2008-10-01"))
+    assert found(payload, evidence(**fields), citation=REGULATION_UNIT) == []
+    assert found(
+        payload, evidence(replaced_module=module, **fields), citation=REGULATION_UNIT
+    )
+
+
 @pytest.mark.parametrize(
     ("content", "options"),
     [

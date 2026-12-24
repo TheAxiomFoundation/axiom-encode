@@ -272,7 +272,8 @@ def render_start_basis_guidance(
         bases.append(
             "`carried`: the start that the module this encode replaces already "
             f"writes for a rule of the same name. Only these: {listed}. Keep the "
-            "exact rule name and write that date once, at that field"
+            "exact rule name, write that date once, at that field, and give the "
+            "rule no `effective_period` proof atom that quotes a date"
         )
     numbered = "\n".join(
         f"  {index}. {item};" for index, item in enumerate(bases, start=1)
@@ -300,8 +301,9 @@ def render_start_basis_guidance(
     if carried_starts:
         preference = (
             "For a rule listed under `carried`, write its carried start when no "
-            "printed or heading date states when it starts, and do not make it "
-            "depend on a rule of this module that starts later. For every other "
+            "printed or heading date states when it starts. Such a rule must not "
+            "depend on a rule of this module that starts later: if it needs one, "
+            "give it the start of every other rule instead. For every other "
             f"rule: {preference[0].lower()}{preference[1:]}"
         )
         carried_form = ", or a start listed under `carried`"

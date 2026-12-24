@@ -39258,8 +39258,8 @@ class ValidatorPipeline:
         self.repair_predecessor_rulespec = repair_predecessor_rulespec
         # The module that a reviewed replacement replaces: a start that the
         # silent source does not support may be carried under the same rule
-        # name. Only the replacement promotion sets it, and never beside a
-        # repair predecessor.
+        # name. Only the replacement promotion and a local replacement trial
+        # set it, and never beside a repair predecessor.
         if replaced_module is not None and not isinstance(
             replaced_module, ReplacedModule
         ):

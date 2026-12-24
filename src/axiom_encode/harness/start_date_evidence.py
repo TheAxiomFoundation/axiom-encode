@@ -2654,6 +2654,9 @@ def replacement_carry_refusal(
     return None
 
 
+_VERSION_START_FIELD = re.compile(r"versions\[\d+\]\.effective_from")
+
+
 def offered_carried_starts(
     evidence: StartDateEvidence, source_text: str
 ) -> tuple[tuple[str, str, date], ...]:
@@ -2661,8 +2664,12 @@ def offered_carried_starts(
 
     ``(rule name, field, start)`` per start, in the module's order: each start
     that :func:`replacement_carry_refusal` admits for a new module equal to
-    the replaced one. The new module is checked again with its own bytes.
-    Empty without a replaced module, and for a module that cannot be read.
+    the replaced one. The new module is checked again with its own bytes. A
+    start is carried only at its own version, so a rule is offered its starts
+    only up to the first one that is refused: a later version without the
+    earlier one has no place. Only the form ``versions[N].effective_from`` is
+    offered, the form that the prompt asks for. Empty without a replaced
+    module, and for a module that cannot be read.
     """
 
     replaced = evidence.replaced_module
@@ -2672,20 +2679,28 @@ def offered_carried_starts(
         stated = tuple(_stated_starts(_engine_start_payload(replaced.content)))
     except (ValueError, yaml.YAMLError):
         return ()
-    return tuple(
-        (item.rule_name, item.field, item.start)
-        for item in stated
-        if isinstance(item.start, date)
-        and replacement_carry_refusal(
-            evidence,
-            source_text=source_text,
-            raw_content=replaced.content,
-            rule_name=item.rule_name,
-            field=item.field,
-            start=item.start,
-        )
-        is None
-    )
+    offered: list[tuple[str, str, date]] = []
+    closed: set[int] = set()
+    for item in stated:
+        if item.rule_index in closed:
+            continue
+        if (
+            not isinstance(item.start, date)
+            or not _VERSION_START_FIELD.fullmatch(item.field)
+            or replacement_carry_refusal(
+                evidence,
+                source_text=source_text,
+                raw_content=replaced.content,
+                rule_name=item.rule_name,
+                field=item.field,
+                start=item.start,
+            )
+            is not None
+        ):
+            closed.add(item.rule_index)
+            continue
+        offered.append((item.rule_name, item.field, item.start))
+    return tuple(offered)
 
 
 def unsupported_replacement_starts(
