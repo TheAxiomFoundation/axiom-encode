@@ -112,13 +112,14 @@ ENCODE_INPUT_PATHS = (
     "src/axiom_encode/harness/publisher_history_notes.py",
 )
 _PULL_REQUEST = re.compile(r"^Merge pull request #(\d+) from \S+?/(\S+)$")
-# A "Contributor floor" key, after list markers, quotes and emphasis, with any
-# hyphen, underscore or space between the words; then the value.
+# A "Contributor floor" key, after headings, list markers, quotes and
+# emphasis, with any hyphen, underscore or space between the words; then the
+# value.
 _FLOOR_KEY = re.compile(
     r"^contributor[\s\-_\u2010-\u2015\u00a0]*floor(?![A-Za-z0-9])[\s*_`]*:?[\s*_`]*(.*)$",
     re.I,
 )
-_LINE_LEAD = re.compile(r"^(?:\s*(?:[-*+>]|\d+[.)])\s+|\s*[*_`]+|\s+)+")
+_LINE_LEAD = re.compile(r"^(?:\s*(?:#{1,6}|[-*+>]|\d+[.)])\s+|\s*[*_`]+|\s+)+")
 REPOSITORY = "TheAxiomFoundation/axiom-encode"
 
 

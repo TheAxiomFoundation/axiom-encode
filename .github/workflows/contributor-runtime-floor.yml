@@ -38,9 +38,8 @@ jobs:
     name: Check the contributor runtime floor
     if: github.repository == 'TheAxiomFoundation/axiom-encode'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # A second guard: on a push the job never fails, whatever the step does.
-    continue-on-error: ${{ github.event_name == 'push' }}
+    # A backstop; the check step has its own, shorter timeout.
+    timeout-minutes: 15
     steps:
       - name: Checkout axiom-encode
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -49,6 +48,12 @@ jobs:
           persist-credentials: false
 
       - name: Check the floor against main's history
+        # On a push, the script's --warn-only guard and this step-level guard
+        # cover the script and its timeout: neither fails the job or its
+        # check run. A checkout or runner failure can still show red; that is
+        # accepted.
+        continue-on-error: ${{ github.event_name == 'push' }}
+        timeout-minutes: 10
         env:
           # Reads pull request bodies (GraphQL); read-only for this repository.
           GITHUB_TOKEN: ${{ github.token }}

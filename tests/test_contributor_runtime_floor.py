@@ -268,6 +268,7 @@ def test_a_declared_contributor_floor_overrides_the_inference(
         ("Contributor floor: raise (security fix)\n", "raise", "raise"),
         ("**Contributor floor:** raise\n", "raise", "raise"),
         ("- Contributor floor: raise\n", "raise", "raise"),
+        ("## Contributor floor: raise\n", "raise", "raise"),
         ("Contributor-floor: raise\n", "raise", "raise"),
         ("Contributor floor: raise.\n", "raise", "raise"),
         ("  * _Contributor  floor_: None\n", "none", "none"),
@@ -410,7 +411,9 @@ def test_the_workflow_reports_with_a_read_only_token() -> None:
     assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
     assert '[ "$EVENT_NAME" = "push" ]' in step["run"]
     assert "warn=(--warn-only)" in step["run"]
-    assert job["continue-on-error"] == "${{ github.event_name == 'push' }}"
+    assert "continue-on-error" not in job
+    assert job["timeout-minutes"] > step["timeout-minutes"]
+    assert step["continue-on-error"] == "${{ github.event_name == 'push' }}"
     concurrency = workflow["concurrency"]
     assert "github.run_id" in concurrency["group"]
     assert concurrency["cancel-in-progress"] == (
