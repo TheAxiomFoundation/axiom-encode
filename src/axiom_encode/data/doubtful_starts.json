@@ -1,0 +1,298 @@
+{
+  "schema": "axiom-encode/doubtful-starts/v1",
+  "modules": {
+    "us-al/regulations/660-4/2/05/block-1.yaml": [
+      "0001-01-01"
+    ],
+    "us-az/policies/des/faa5/dependent-care-expense/block-4.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/dependent-care-expense/block-5.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/dependent-care-expense/block-6.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/na-eligibility-and-benefit-determination/block-10.yaml": [
+      "0001-01-01"
+    ],
+    "us-az/policies/des/faa5/na-eligibility-and-benefit-determination/block-3.yaml": [
+      "0001-01-01"
+    ],
+    "us-az/policies/des/faa5/na-eligibility-and-benefit-determination/block-4.yaml": [
+      "0001-01-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-10.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-11.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-12.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-13.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-14.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-15.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-16.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-17.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-18.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-19.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-20.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-21.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-22.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-5.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-6.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-7.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-8.yaml": [
+      "2026-08-01"
+    ],
+    "us-az/policies/des/faa5/shelter-expenses-and-deduction/block-9.yaml": [
+      "2026-08-01"
+    ],
+    "us-co/regulations/9-ccr-2503-6/3.600.32.yaml": [
+      "0001-01-01"
+    ],
+    "us-de/regulations/title-16/4000-financial-responsibility/4002/4.yaml": [
+      "0001-01-01"
+    ],
+    "us-de/regulations/title-16/4000-financial-responsibility/4003/2.yaml": [
+      "0001-01-01"
+    ],
+    "us-ma/regulations/dta/106-cmr/703/703/820.yaml": [
+      "0001-01-01"
+    ],
+    "us-ma/regulations/dta/106-cmr/706/706/130.yaml": [
+      "0001-01-01"
+    ],
+    "us-ma/regulations/dta/106-cmr/706/706/240.yaml": [
+      "0001-01-01"
+    ],
+    "us-ma/regulations/dta/106-cmr/706/706/360.yaml": [
+      "0001-01-01"
+    ],
+    "us-ma/regulations/dta/106-cmr/706/706/710.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-106.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-125.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-130.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-171.yaml": [
+      "0001-01-01",
+      "2024-12-20"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-182.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-190.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-193.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-198.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-202.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-205.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-207.yaml": [
+      "0001-01-01"
+    ],
+    "us-me/regulations/dhhs/ofi/chapter-301/block-55.yaml": [
+      "0001-01-01"
+    ],
+    "us-nd/statutes/57/57-38-01/14.yaml": [
+      "0001-01-01"
+    ],
+    "us-nd/statutes/57/57-38-05.yaml": [
+      "0001-01-01"
+    ],
+    "us-nd/statutes/57/57-38-07/2.yaml": [
+      "0001-01-01"
+    ],
+    "us-nd/statutes/57/57-38-44.yaml": [
+      "0001-01-01"
+    ],
+    "us-nd/statutes/57/57-38-46.yaml": [
+      "0001-01-01"
+    ],
+    "us-nj/regulations/njac-10-87/10-87-2/15.yaml": [
+      "0001-01-01"
+    ],
+    "us-nj/regulations/njac-10-87/10-87-4/12.yaml": [
+      "0001-01-01"
+    ],
+    "us/policies/ssa/poms/si/00501.060/block-3.yaml": [
+      "0001-01-01",
+      "1996-08-01",
+      "1999-12-01"
+    ],
+    "us/policies/ssa/poms/si/00501.154/block-2.yaml": [
+      "0001-01-01"
+    ],
+    "us/policies/ssa/poms/si/00501.154/block-9.yaml": [
+      "0001-01-01",
+      "2026-10-01"
+    ],
+    "us/policies/ssa/poms/si/00501.420/block-8.yaml": [
+      "0001-01-01"
+    ],
+    "us/policies/ssa/poms/si/00502.111/block-27.yaml": [
+      "0001-01-01"
+    ],
+    "us/policies/ssa/poms/si/02005.001/block-15.yaml": [
+      "0001-01-01"
+    ],
+    "us/regulations/42-cfr/435/1011.yaml": [
+      "2014-01-01"
+    ],
+    "us/regulations/42-cfr/457/1005.yaml": [
+      "0001-01-01"
+    ],
+    "us/regulations/42-cfr/457/1100.yaml": [
+      "0001-01-01"
+    ],
+    "us/regulations/42-cfr/457/1190.yaml": [
+      "0001-01-01"
+    ],
+    "us/statutes/42/1382/c/1.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382/c/9.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382/e/2.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/1.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/10.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/11.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/12.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/14.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/19.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/24.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/25.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/6.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382a/b/7.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1382c/f/4.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397bb/b/5.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397cc/a/4.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397cc/e/2.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397dd/c/3.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397dd/d/1.yaml": [
+      "2005-10-01"
+    ],
+    "us/statutes/42/1397dd/d/4.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397dd/j/4.yaml": [
+      "2006-09-30"
+    ],
+    "us/statutes/42/1397dd/m/12.yaml": [
+      "2020-10-01"
+    ],
+    "us/statutes/42/1397ee/c/4.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397ee/c/5.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397ee/h/8.yaml": [
+      "2026-01-01"
+    ],
+    "us/statutes/42/1397ff/e.yaml": [
+      "2024-01-01"
+    ],
+    "us/statutes/42/1397jj/a/11.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397jj/a/14.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397jj/a/15.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397jj/a/27.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397jj/a/6.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397ll/b/7.yaml": [
+      "1974-01-01"
+    ],
+    "us/statutes/42/1397mm/g.yaml": [
+      "2008-10-01",
+      "2015-10-01",
+      "2017-10-01",
+      "2023-10-01",
+      "2027-10-01"
+    ]
+  }
+}

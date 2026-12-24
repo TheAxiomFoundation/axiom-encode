@@ -95,10 +95,13 @@ module (no attestation supplied) keeps the narrow manual-only rule above.
 from __future__ import annotations
 
 import calendar
+import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
+from functools import lru_cache
+from importlib import resources
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -324,6 +327,15 @@ def metadata_start_dates(
 
 
 @dataclass(frozen=True)
+class ReplacedModule:
+    """The module on main that a reviewed replacement replaces."""
+
+    # The checkout-relative path, with the jurisdiction directory.
+    path: str
+    content: str
+
+
+@dataclass(frozen=True)
 class StartDateEvidence:
     """The unit's corpus metadata dates, ``source_as_of`` and ``expression_date``.
 
@@ -356,7 +368,7 @@ class StartDateEvidence:
     (:func:`carried_start_sites`). Every changed, added or moved start is
     checked as a new candidate's.
 
-    ``replaced_rulespec`` is the module of main that a reviewed replacement
+    ``replaced_module`` is the module of main that a reviewed replacement
     replaces (the replacement promotion only, and only while the signed
     manifest can label the start; ``None`` everywhere else). A start with no
     basis of its own may then have the basis ``carried``
@@ -373,7 +385,7 @@ class StartDateEvidence:
     row_heading: str | None = None
     unit_citation_paths: tuple[str, ...] = ()
     predecessor_rulespec: str | None = None
-    replaced_rulespec: str | None = None
+    replaced_module: ReplacedModule | None = None
 
     @property
     def metadata_basis_fields(self) -> tuple[tuple[str, date], ...]:
@@ -1718,8 +1730,9 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "index and label, version and start key, in files where no two rules "
         "share a label. A reviewed replacement may keep the replaced module's "
         "start of the one rule with the same name, at the same version and "
-        "start key, only while the source states no date and the signed "
-        "manifest labels the start `carried`."
+        "start key, only while the source states no date, the module is not "
+        "on the list of doubtful starts and the signed manifest labels the "
+        "start `carried`."
     ),
     why=(
         "A start with no basis in the unit's own evidence is a scaffold, a "
@@ -2124,6 +2137,27 @@ def carried_start_sites(
     )
 
 
+@lru_cache(maxsize=1)
+def doubtful_start_modules() -> frozenset[str]:
+    """Landed modules whose stated start is known to have no support.
+
+    ``data/doubtful_starts.json``: modules that landed with a scaffold or a
+    default date (``0001-01-01``, ``1974-01-01``, ``2024-01-01``), or with a
+    start that the page of the unit contradicts. A replacement never carries
+    a start of these modules. A file that cannot be read raises: nothing is
+    carried without the list.
+    """
+
+    payload = json.loads(
+        resources.files("axiom_encode")
+        .joinpath("data/doubtful_starts.json")
+        .read_text(encoding="utf-8")
+    )
+    if payload.get("schema") != "axiom-encode/doubtful-starts/v1":
+        raise ValueError("unknown schema of the list of doubtful starts")
+    return frozenset(payload["modules"])
+
+
 def _named_starts(content: str) -> dict[tuple[str, str], str] | None:
     """``(rule name, field) -> start date`` of the named rules of a module.
 
@@ -2168,14 +2202,19 @@ def replacement_carry_refusal(
     text of the rule prints a date, and (3) the replaced module writes the
     same date for the one rule with the same name, at the same version and
     start key. A changed name, a moved date and a repeated name carry nothing.
+    Neither does a module on the list of doubtful starts
+    (:func:`doubtful_start_modules`): its replacement needs a basis.
     """
 
-    if evidence.replaced_rulespec is None:
+    replaced = evidence.replaced_module
+    if replaced is None:
         return "no replaced module was given"
     if not isinstance(start, date):
         return "it is not a readable date"
     if start == SCAFFOLD_START:
         return "the `0001-01-01` scaffold is no date"
+    if replaced.path in doubtful_start_modules():
+        return "the replaced module is on the list of doubtful starts"
     barriers = list(evidence.snapshot_barriers(source_text))
     if evidence.amendment_context:
         barriers.append("the unit has amendment or commencement documents")
@@ -2183,7 +2222,7 @@ def replacement_carry_refusal(
         barriers.append(f"an `{START_DATE_PROOF_KIND}` proof text prints a date")
     if barriers:
         return "the source is not silent on dates (" + "; ".join(barriers) + ")"
-    before = _named_starts(evidence.replaced_rulespec)
+    before = _named_starts(replaced.content)
     after = _named_starts(raw_content)
     if before is None or after is None:
         return (
@@ -2724,7 +2763,7 @@ def module_start_bases(
 
     Starts are read as the engine reads them (:func:`_stated_starts`); a
     start that is not a readable date has no basis. In a reviewed replacement
-    (``evidence.replaced_rulespec``) a start with no basis of its own may be
+    (``evidence.replaced_module``) a start with no basis of its own may be
     ``carried`` (:func:`replacement_carry_refusal`); that reads the module
     text, so without ``raw_content`` nothing is carried.
     """
@@ -2759,7 +2798,7 @@ def module_start_bases(
             )
         if (
             basis is None
-            and evidence.replaced_rulespec is not None
+            and evidence.replaced_module is not None
             and raw_content is not None
         ):
             carry_refusal = replacement_carry_refusal(

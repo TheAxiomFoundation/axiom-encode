@@ -3,8 +3,9 @@
 A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
-(``printed``, ``heading``, ``metadata`` or ``snapshot``). Code computes the
-basis from the unit's corpus evidence
+(``printed``, ``heading``, ``metadata`` or ``snapshot``; in the manifest of a
+reviewed replacement also ``carried``, the start of the replaced module). Code
+computes the basis from the unit's corpus evidence
 (:func:`axiom_encode.harness.start_date_evidence.start_basis`); the model
 never writes it, and the module bytes do not carry it. A reader of a landed
 module can then tell a floor date from a printed one.
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import Any, Final
 
@@ -31,7 +33,10 @@ from axiom_encode.harness.publisher_history_notes import (
     corpus_publisher_history_notes,
 )
 from axiom_encode.harness.start_date_evidence import (
+    REPLACEMENT_START_BASES,
     START_BASES,
+    START_BASIS_CARRIED,
+    ReplacedModule,
     StartDateEvidence,
     candidate_start_date_evidence,
     module_start_bases,
@@ -60,7 +65,8 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
         "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
-        "(`printed`, `heading`, `metadata` or `snapshot`), one per stated "
+        "(`printed`, `heading`, `metadata` or `snapshot`; `carried` only in "
+        "the manifest of a reviewed replacement), one per stated "
         "start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
@@ -82,8 +88,14 @@ def writer_enabled() -> bool:
     return START_BASIS_WRITER_ENABLED is True
 
 
-def shape_problems(value: object) -> list[str]:
-    """What is malformed in a ``start_basis`` value; empty when it is sound."""
+def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
+    """What is malformed in a ``start_basis`` value; empty when it is sound.
+
+    ``replacement`` is true only for a manifest with a reviewed-replacement
+    receipt: no other manifest may name the basis ``carried``.
+    """
+
+    admitted = REPLACEMENT_START_BASES if replacement else START_BASES
 
     if not isinstance(value, list) or not value:
         return [f"{FIELD} must be a non-empty list"]
@@ -111,9 +123,23 @@ def shape_problems(value: object) -> list[str]:
         start = entry["effective_from"]
         if not _is_calendar_date(start):
             problems.append(f"{where}.effective_from must be a YYYY-MM-DD date")
-        if entry["basis"] not in START_BASES:
-            problems.append(f"{where}.basis must be one of {list(START_BASES)}")
+        if entry["basis"] not in admitted:
+            problems.append(f"{where}.basis must be one of {list(admitted)}")
     return problems
+
+
+def carried_start_lines(entries: object) -> list[str]:
+    """One run-log line per ``carried`` start of a manifest's ``start_basis``."""
+
+    if not isinstance(entries, list):
+        return []
+    return [
+        f"carried start: `{entry['rule']}` {entry['field']} = "
+        f"{entry['effective_from']} is kept from the replaced module; the "
+        "source states no date"
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("basis") == START_BASIS_CARRIED
+    ]
 
 
 def _is_calendar_date(value: object) -> bool:
@@ -134,6 +160,7 @@ def promotion_start_basis(
     source_attestation: Mapping[str, Any],
     local_corpus_release: object,
     amendment_context: bool = False,
+    replaced_module: ReplacedModule | None = None,
 ) -> list[dict[str, str]] | None:
     """The ``start_basis`` entries of a promoted module, or ``None``.
 
@@ -141,7 +168,8 @@ def promotion_start_basis(
     ``None`` for a unit with amendment context or with the publisher's
     amendment notes on its row (both out of the rule). Raises
     ``ValueError`` when a start has no basis: such a module is not signed
-    with a label.
+    with a label. ``replaced_module`` is the module that a reviewed
+    replacement replaces; only then can a start be ``carried``.
     """
 
     if amendment_context:
@@ -151,10 +179,13 @@ def promotion_start_basis(
         is not None
     ):
         return None
-    evidence: StartDateEvidence = candidate_start_date_evidence(
-        corpus_citation_path,
-        {"source_attestation": dict(source_attestation)},
-        local_corpus_release,
+    evidence: StartDateEvidence = replace(
+        candidate_start_date_evidence(
+            corpus_citation_path,
+            {"source_attestation": dict(source_attestation)},
+            local_corpus_release,
+        ),
+        replaced_module=replaced_module,
     )
     payload = yaml.safe_load(rulespec_content)
     if not isinstance(payload, Mapping):

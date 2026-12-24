@@ -282,6 +282,7 @@ from .source_statement_checks import (
     source_statement_checks_refuse,
 )
 from .start_date_evidence import (
+    ReplacedModule,
     StartDateEvidence,
     candidate_start_date_evidence,
     corpus_publisher_heading,
@@ -39244,6 +39245,7 @@ class ValidatorPipeline:
         importer_interface_record: RemovalRecord | None = None,
         importer_interface_record_error: str | None = None,
         repair_predecessor_rulespec: str | None = None,
+        replaced_module: ReplacedModule | None = None,
     ):
         self.policy_repo_path = Path(policy_repo_path)
         # The signed predecessor module of a reviewed repair: its byte-equal
@@ -39254,6 +39256,17 @@ class ValidatorPipeline:
         ):
             raise TypeError("repair_predecessor_rulespec must be text")
         self.repair_predecessor_rulespec = repair_predecessor_rulespec
+        # The module that a reviewed replacement replaces: a start that the
+        # silent source does not support may be carried under the same rule
+        # name. Only the replacement promotion sets it, and never beside a
+        # repair predecessor.
+        if replaced_module is not None and not isinstance(
+            replaced_module, ReplacedModule
+        ):
+            raise TypeError("replaced_module must be a ReplacedModule")
+        if replaced_module is not None and repair_predecessor_rulespec is not None:
+            raise ValueError("a replacement has no repair predecessor")
+        self.replaced_module = replaced_module
         self.execution_overlay_origin = execution_overlay_origin
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
@@ -39859,6 +39872,7 @@ class ValidatorPipeline:
                     amendment_context=amendment_context,
                 ),
                 predecessor_rulespec=self.repair_predecessor_rulespec,
+                replaced_module=self.replaced_module,
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
