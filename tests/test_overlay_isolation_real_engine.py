@@ -75,7 +75,7 @@ def validate_importer(overlay: Path, engine) -> tuple[bool, str]:
 
 
 def run_engine(overlay: Path, engine, *, cwd: Path, env=()) -> tuple[bool, str]:
-    """The engine alone, with nothing of the caller's environment cleared."""
+    """The engine alone, with exactly the given environment."""
     result = subprocess.run(
         [
             str(engine.binary),

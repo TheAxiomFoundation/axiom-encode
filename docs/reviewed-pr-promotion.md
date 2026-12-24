@@ -685,8 +685,8 @@ an import that the resolver refuses as unsafe each stop the batch.
   review records ("Review record") reads once more: `35 + 4k`, 59 for 6
   units.
 - The budget is per address and per hour. Hosted runners mostly have different
-  addresses, so runs that start together do not need a gap for it: three
-  batches of four that started within four minutes on 2026-12-19 were all
+  addresses, so runs that start together mostly need no gap for it: three
+  batches of four that started within four minutes on 2026-12-19 (UTC) were all
   signed, before the preflight read with the job's token. It is not a promise:
   a batch of four on the same day (run 50417523111) failed in the root
   provisioner because the budget of its address was used up. One job can also
@@ -728,13 +728,17 @@ one hour earlier) was signed as before. Where the result differs from the plan:
 - **RuleSpec CI.** A lane pull request gets no RuleSpec CI, because its base is
   the candidate's branch and not `main`. The green CI on the signed units of
   both batches is that of the merge train that landed them (rulespec-us#3836).
+  The plan asked for a green lane pull request, which cannot exist; the
+  criterion under "Pass" is corrected.
+- **Batch 1 ran twice,** with 2 and with 4 units.
 - **Batch 3 stopped at its first unit.** So the hosted run shows only that
-  unit alone in pass 1. The other unit was validated alone locally.
+  unit alone in pass 1. The other unit was validated alone only locally, on
+  2026-12-24, with the `validate` command of a later encoder.
 - **Batch 3 was refused with another message than planned.** The two units
   define the same three rules, and the planned refusal was the upstream
   placement violation. Pass 2 found it, then an automatic repair replaced the
   duplicates with imports, and the run reported only the numeric-recall
-  finding of the changed module (#2656). A second hosted refusal test, run
+  findings of the changed module (#2656). A second hosted refusal test, run
   50346702747 on 2026-12-18, was refused the same way. Since #2916 a promotion
   stops at its first findings and reports them. No hosted run has shown that
   message yet; a repeat is planned, and the batch form does not wait for it.
@@ -779,15 +783,16 @@ batches 2 and 3 fail in the promotion step with the stated error, request no
 signature and open no pull request; and a single-unit promotion dispatched in
 the same window behaves as before.
 
-**Stop rule and rollback.** If a batch that must be refused is signed, or
-batch 1 is refused for a reason that is not in the candidate, or a manifest
-of a batch does not verify in RuleSpec CI: dispatch no further batch, close
-the lane pull request of that run without merging, and set
+**Stop rule and rollback.** If a batch that must be refused is signed, or batch
+1 is refused for a reason that is not in the candidate, or a manifest of a
+batch does not verify in RuleSpec CI: dispatch no further batch, close the lane
+pull request of that run without merging, and set
 `MULTI_UNIT_PROMOTION_ENABLED` back to `False` in a reviewed change (the
 constant and its comment, the first two paragraphs of "Several units in one
-candidate", the one test that pins the shipped value). A run started while the switch was on can be re-run by the
-owner who dispatched it after the switch is off again (see "Known limit" under
-"Admission basis"); look at the recent runs of the workflow after a rollback.
+candidate", the one test that pins the shipped value). A run started while the
+switch was on can be re-run by the owner who dispatched it after the switch is
+off again (see "Known limit" under "Admission basis"); look at the recent runs
+of the workflow after a rollback.
 
 **State of the review's items.** Each item was named as necessary before the
 switch goes on; items 3 to 5 were open when it did, and item 5 still is.
@@ -819,8 +824,10 @@ switch goes on; items 3 to 5 were open when it did, and item 5 still is.
    refuses the importer, with a complete checkout above, beside or inside the
    overlay; and so does the engine by itself, with a complete checkout named
    in the environment or as its working directory. The test covers an import.
-   The other routes ("Each unit is validated twice") rest on the same fact:
-   the engine has no source of modules but its `--rulespec-root` arguments.
+   For the engine, the other routes ("Each unit is validated twice") rest on
+   the same fact: it has no source of modules but its `--rulespec-root`
+   arguments. `tests/test_multi_unit_promotion_isolation.py` tests those
+   routes on the overlay with a probe validator.
    CI runs the test on the engine commit of `ci.yml`; on 2026-12-24 it was
    also run on the commit that the signing runs use, `89571cc2a938`.
 5. **The derived index.** **Open.** Decide whether its content must reflect
