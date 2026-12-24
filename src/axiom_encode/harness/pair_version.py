@@ -84,7 +84,6 @@ def _ended_since(
     environment: dict[str, Any],
 ) -> str | None:
     """The day on which the rule no longer shows the pair's effect."""
-
     name = witness.rule_name
     period = _last_period(principal_rules[name], branch_text)
     if len(pair) != 2 or period is None:
@@ -138,7 +137,6 @@ def _with_old_limits(
     texts: Sequence[dict[str, str]], case: dict[str, Any], environment: dict[str, Any]
 ) -> dict[str, str]:
     """The new formulas with the old limits, which the old amounts lie beside."""
-
     known = sc._formula_environment_for_case(environment, case)
     result = {}
     for name, new in texts[1].items():
@@ -157,7 +155,6 @@ def _effect(
     environment: dict[str, Any],
 ) -> str | None:
     """How the result moves from the first case to the second; ``None`` if unknown."""
-
     values = []
     for case in pair:
         known = sc._case_dependency_environment(
