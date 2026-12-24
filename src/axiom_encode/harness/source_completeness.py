@@ -54553,7 +54553,7 @@ def _boolean_selector_pair_witnesses(
 def _imported_condition_note(
     principal_rules: Mapping[str, dict[str, Any]], imports: Any, own_names: set[str]
 ) -> str:
-    """Name imported values that conditions read, as a possible reason only."""
+    """Name imported values that a condition or a plain result reads, as a possible reason."""
 
     imported = {
         item.rsplit("#", 1)[1].strip()
@@ -54569,7 +54569,7 @@ def _imported_condition_note(
     if not names:
         return ""
     return (
-        " Conditions here read values imported from another module: "
+        " Rules here read values imported from another module: "
         + ", ".join(f"`{name}`" for name in names)
         + ". A test case can't set such a value directly, so a pair of cases that "
         "depends on one may not be counted, which may be the reason here."

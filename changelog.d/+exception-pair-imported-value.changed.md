@@ -1,1 +1,1 @@
-When the exception-pair check finds a condition without a pair of cases and a rule's condition reads imported values, the finding now names those values as a possible reason. What is refused does not change.
+When the exception-pair check finds a condition without a pair of cases and a rule reads imported values in a condition or as a plain result, the finding now names those values as a possible reason. What is refused does not change.

@@ -1,4 +1,4 @@
-"""The exception-pair finding names imported values that conditions read (#2835).
+"""The exception-pair finding names imported values that rules read (#2835).
 
 A test case can't set another module's output, so a pair of cases that depends on
 one may not be counted. The finding says so as a possible reason. Whether there is a
@@ -26,7 +26,7 @@ SOURCE = (
 )
 GATE = "trust_is_covered"
 TERMS = "trust_terms_allocate_classes_of_income_to_beneficiaries"
-NOTE = " Conditions here read values imported from another module: "
+NOTE = " Rules here read values imported from another module: "
 
 
 def _judgment(name, formula, **fields):
@@ -132,7 +132,14 @@ def test_every_imported_value_of_a_condition_is_named_in_order():
     )
 
 
-def test_an_import_that_no_condition_reads_is_not_named():
+def test_an_import_that_is_only_a_result_is_named():
+    exports = [_judgment("imported_tax", "fact", dtype="Money")]
+    rule = _judgment("tax", f"if {TERMS}: 0 else: imported_tax", dtype="Money")
+    finding = _finding([rule], _pair("tax")[:1], exports=exports)
+    assert f"{NOTE}`imported_tax`." in finding
+
+
+def test_an_import_that_no_rule_reads_is_not_named():
     exports = [_judgment("trust_is_old", "fact"), _judgment(GATE, "fact")]
     finding = _finding([_rule()], _pair(), exports=exports)
     assert "trust_is_old" not in finding
