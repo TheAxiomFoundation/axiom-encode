@@ -38024,49 +38024,47 @@ def _unbound_matching_formula_rules(
     )
     own_clause_runs = {} if own_clause_runs is None else own_clause_runs
 
-    def runs(clause: SourceStructureBranch, name: str, case: dict[str, Any]) -> bool:
-        return bool(
-            _formula_branch_test_witnesses(
-                clause,
-                printed_operations=printed_operations,
-                source_text=printed_operations.source_text
-                if printed_operations
-                else "",
-                corpus_citation_path=corpus_citation_path,
-                principal_rules=principal_rules,
-                rule_names={name},
-                asserted_by_rule={name: [case]},
-                extract_numeric_occurrences=extract_numeric_occurrences,
-                numeric_value_is_grounded=numeric_value_is_grounded,
-                formula_environment=formula_environment,
-                dependency_cache=dependency_cache,
-                execution_cache=execution_cache,
-            )
+    def witnesses(
+        clause: SourceStructureBranch,
+        names: Sequence[str],
+        cases_by_rule: dict[str, list[dict[str, Any]]] = asserted_by_rule,
+    ) -> set[str]:
+        found = _formula_branch_test_witnesses(
+            clause,
+            printed_operations=printed_operations,
+            source_text=printed_operations.source_text if printed_operations else "",
+            corpus_citation_path=corpus_citation_path,
+            principal_rules=principal_rules,
+            rule_names=set(names),
+            asserted_by_rule=cases_by_rule,
+            extract_numeric_occurrences=extract_numeric_occurrences,
+            numeric_value_is_grounded=numeric_value_is_grounded,
+            formula_environment=formula_environment,
+            dependency_cache=dependency_cache,
+            execution_cache=execution_cache,
+            max_cases_per_rule=_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT,
         )
+        return {rule_name for rule_name, _witness in found}
 
-    def proves_own_clause(name: str, case: dict[str, Any]) -> bool:
-        key = (name, id(case))
-        if key not in own_clause_runs:
-            own_clause_runs[key] = any(
-                name in names and runs(clause, name, case)
-                for clause, names in (clause_rules or {}).items()
-            )
-        return own_clause_runs[key]
-
-    named: list[str] = []
-    shares_numbers = False
-    for name in scanned_rule_names:
+    def only_shares_numbers(name: str) -> bool:
+        own = [c for c, names in (clause_rules or {}).items() if name in names]
         for case in asserted_by_rule[name][:_UNBOUND_FORMULA_DIAGNOSTIC_CASE_LIMIT]:
-            if not runs(branch, name, case):
+            run = {name: [case]}
+            if not own or not witnesses(branch, [name], run):
                 continue
-            if not proves_own_clause(name, case):
-                named.append(name)
-                break
-            shares_numbers = True
+            key = (name, id(case))
+            if key not in own_clause_runs:
+                own_clause_runs[key] = any(witnesses(c, [name], run) for c in own)
+            if not own_clause_runs[key]:
+                return False
+        return bool(own)
+
+    matched = witnesses(branch, scanned_rule_names)
+    left_out = {name for name in matched if only_shares_numbers(name)}
     return _UnboundFormulaDiagnostic(
-        rule_names=tuple(named),
+        rule_names=tuple(sorted(matched - left_out)),
         scan_capped=scan_capped,
-        shares_numbers=shares_numbers,
+        shares_numbers=bool(left_out),
     )
 
 
