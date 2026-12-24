@@ -227,7 +227,185 @@ def _parser() -> argparse.ArgumentParser:
         help="Requeue a unit that got a gate verdict in a one-attempt package; "
         "recorded as an override.",
     )
+
+    holds = commands.add_parser(
+        "holds", help="The hold list: units that must not be claimed now."
+    )
+    hold_commands = holds.add_subparsers(dest="holds_command", required=True)
+    publish = hold_commands.add_parser(
+        "publish",
+        help="Replace the hold list with the rows of local hold files (one "
+        "commit; no commit when nothing changed).",
+    )
+    publish.add_argument(
+        "--queue-file",
+        action="append",
+        default=[],
+        metavar="[LABEL=]FILE",
+        help="A queue hold file. LABEL defaults to the file name without its "
+        "extension.",
+    )
+    publish.add_argument(
+        "--signing-file",
+        action="append",
+        default=[],
+        metavar="[LABEL=]FILE",
+        help="A signing hold file.",
+    )
+    publish.add_argument(
+        "--clear",
+        action="store_true",
+        help="Publish an empty list (with no file): every hold is removed.",
+    )
+    person(publish)
+    show = hold_commands.add_parser("show", help="Show the published hold list.")
+    show.add_argument("--json", action="store_true")
     return parser
+
+
+# ------------------------------------------------------------------ holds
+
+# A corpus hold file: `# rows: N` and other `#` lines, then this header. Each
+# row names a corpus row; it holds that row, the units below it and the units
+# above it (match "tree").
+CORPUS_HOLD_HEADER = ["citation_path", "hold", "class"]
+# A signing hold file: leading `#` lines, then this header. Each row names one
+# unit (match "unit"). The reason and date columns are not published.
+UNIT_HOLD_HEADER = ["unit", "class", "reason", "date"]
+
+
+def read_hold_file(path: Path, label: str) -> tuple[str, list[dict[str, str]]]:
+    """The match and the rows of one hold file. Any bad line refuses the file.
+
+    Two formats (see the two headers above). Only the citation and a short
+    class are read; free-text reasons and dates stay on the owner's machine.
+    """
+
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise QueueError(f"hold file {label} cannot be read: {error}") from None
+    comments = [line for line in lines if line.startswith("#")]
+    body = [line for line in lines if line.strip() and not line.startswith("#")]
+    if not body:
+        raise QueueError(f"hold file {label} has no header")
+    header = body[0].split("\t")
+    rows: list[dict[str, str]] = []
+    if header == CORPUS_HOLD_HEADER:
+        match = model.HOLD_MATCH_TREE
+        counts = [c[len("# rows: ") :] for c in comments if c.startswith("# rows: ")]
+        if counts != [str(len(body) - 1)]:
+            raise QueueError(
+                f"hold file {label}: the `# rows: N` line says {counts}, "
+                f"{len(body) - 1} rows were read"
+            )
+        for number, line in enumerate(body[1:], start=1):
+            fields = line.split("\t")
+            if len(fields) != 3 or not all(f.strip() for f in fields):
+                raise QueueError(f"hold file {label}: bad row {number}")
+            rows.append(
+                {
+                    "citation": fields[0],
+                    "class": f"{fields[1].strip()}:{fields[2].strip()}",
+                    "source": label,
+                }
+            )
+    elif header == UNIT_HOLD_HEADER:
+        match = model.HOLD_MATCH_UNIT
+        for number, line in enumerate(body[1:], start=1):
+            fields = line.split("\t")
+            if len(fields) != 4 or not fields[0].strip() or not fields[1].strip():
+                raise QueueError(f"hold file {label}: bad row {number}")
+            rows.append(
+                {"citation": fields[0], "class": fields[1].strip(), "source": label}
+            )
+    else:
+        raise QueueError(
+            f"hold file {label}: unknown header {header[:4]}; expected "
+            f"{CORPUS_HOLD_HEADER} or {UNIT_HOLD_HEADER}"
+        )
+    for number, row in enumerate(rows, start=1):
+        try:
+            model.check_citation(row["citation"])
+            model.check_hold_class(row["class"], "class")
+        except QueueError as error:
+            raise QueueError(f"hold file {label}: row {number}: {error}") from None
+    return match, rows
+
+
+def _hold_files(args: argparse.Namespace) -> tuple[dict, list[dict[str, str]]]:
+    sources: dict[str, dict[str, str]] = {}
+    rows: list[dict[str, str]] = []
+    given = [(model.HOLD_QUEUE, value) for value in args.queue_file] + [
+        (model.HOLD_SIGNING, value) for value in args.signing_file
+    ]
+    if not given and not args.clear:
+        raise QueueError(
+            "give a hold file (--queue-file, --signing-file), or --clear to "
+            "remove every hold"
+        )
+    if given and args.clear:
+        raise QueueError("--clear publishes an empty list; give no file with it")
+    for kind, value in given:
+        label, separator, name = value.partition("=")
+        if not separator:
+            name, label = value, Path(value).name.rsplit(".", 1)[0]
+        label = model.check_hold_source(label)
+        if label in sources:
+            raise QueueError(f"two hold files have the label {label}")
+        match, file_rows = read_hold_file(Path(name), label)
+        sources[label] = {"kind": kind, "match": match}
+        rows += file_rows
+    return sources, rows
+
+
+def _publish_holds(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
+    sources, rows = _hold_files(args)
+    result = queue.publish_holds(sources, rows, person=args.person)
+    read = {label: 0 for label in sources}
+    for row in rows:
+        read[row["source"]] += 1
+    return {**result, "rows_read": read}
+
+
+def _holds_text(document: dict[str, Any] | None) -> str:
+    if document is None:
+        return "No hold list is published."
+    lines = [
+        f"Hold list published at {document['published_at']} by "
+        f"{document['published_by']}: {len(document['holds'])} holds on units "
+        "of the queue"
+    ]
+    for label, source in sorted(document["sources"].items()):
+        count = sum(1 for h in document["holds"] if h["source"] == label)
+        lines.append(
+            f"  {label}: {source['kind']} holds, match {source['match']}, {count}"
+        )
+    for hold in document["holds"]:
+        kind = document["sources"][hold["source"]]["kind"]
+        lines.append(
+            f"  {kind:<8} {hold['citation']}  {hold['class']}  ({hold['source']})"
+        )
+    return "\n".join(lines)
+
+
+def _with_holds_warning(queue: EncodeQueue, result: dict[str, Any]) -> dict[str, Any]:
+    warnings = _holds_warning(queue)
+    for warning in warnings:
+        print(f"queue: warning: {warning}", file=sys.stderr)
+    return {**result, "warnings": [*result.get("warnings", []), *warnings]}
+
+
+def _holds_warning(queue: EncodeQueue) -> list[str]:
+    """After a seed or build: the packages whose claims wait for a publish."""
+
+    stale = [p["id"] for p in queue.status()["packages"] if p.get("holds_stale")]
+    if not stale:
+        return []
+    return [
+        f"the hold list was published for other members of {stale}; their "
+        "units are not claimed until you publish it again (queue holds publish)"
+    ]
 
 
 def _gh_login() -> str | None:
@@ -566,6 +744,12 @@ def _seed(queue: EncodeQueue, args: argparse.Namespace) -> dict[str, Any]:
 
 def _status_text(status: dict[str, Any]) -> str:
     lines = [f"Central encode queue at {status['at']} (revision {status['revision']})"]
+    holds = status.get("holds")
+    if holds:
+        lines.append(
+            f"Hold list: {holds['count']} holds, published {holds['published_at']} "
+            f"by {holds['published_by']} (queue holds show)"
+        )
     lines.append("")
     lines.append("Encoding now:")
     if not status["active"]:
@@ -650,9 +834,16 @@ def _run(args: argparse.Namespace) -> Any:
             one_attempt=args.one_attempt,
         )
     if command == "seed":
-        return _seed(queue, args)
+        return _with_holds_warning(queue, _seed(queue, args))
     if command == "build":
-        return _build(queue, args)
+        return _with_holds_warning(queue, _build(queue, args))
+    if command == "holds":
+        if args.holds_command == "publish":
+            return _publish_holds(queue, args)
+        document = queue.hold_list()
+        if args.json:
+            return {"holds": document}
+        return _holds_text(document)
     if command == "assigned-citations":
         citations = sorted(
             {

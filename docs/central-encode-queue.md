@@ -96,6 +96,7 @@ A worker that got no answer (a timeout) sends the same request again:
 | `packages.json` | The priority list: id, program, jurisdiction, rank, status, what unblocks it, who added it | `add`, `move`, `package` |
 | `units/<package>.json` | The derived units of one package, with build inputs (corpus ref, RuleSpec ref, bundle date) and document counts | `build` only |
 | `ledger/<package>.json` | One entry per unit of the package that is not simply `ready`: lease, owner, outcome, attempts, refused versions | `claim`, `heartbeat`, `release`, `report`, `build` |
+| `lists/holds.json` | The hold list: units that must not be claimed, encoded or published now (see "Holds") | `holds publish` only |
 
 A backend stores the documents with one revision for all of them. Every
 write is a compare-and-swap on that revision: read, decide, commit only if
@@ -292,6 +293,9 @@ assigned-citations [--format lines|json]
 seed     --package ID --worklist FILE --rulespec DIR [--open-prs FILE] --person P
 build    --corpus DIR --rulespec DIR [--open-prs FILE] [--package ID ...] --person P
 status   [--json] [--encoder-version V]
+holds publish [--queue-file [LABEL=]FILE ...] [--signing-file [LABEL=]FILE ...]
+         [--clear] --person P
+holds show [--json]
 claim    --machine M --person P [--count N] [--package ID] [--lease-seconds S]
          [--request-id ID]
 heartbeat --machine M --person P --lease CITATION=LEASE_ID [--lease ...] [--encoding]
@@ -346,6 +350,72 @@ An operation of `apply` is the command with its options as fields:
   `candidate`, and keeps every earlier member that has a ledger entry, so a
   new list cannot erase an attempt. `build` skips a seeded package unless it
   is named with `--package`.
+
+## Holds
+
+The queue owner keeps holds: units that must not be encoded or signed now,
+for example corpus rows whose text is not the text of the source, or results
+with a start date that has no basis. The owner's hold files are on the
+owner's machine. `holds publish` copies them into the queue, so that every
+machine that claims from the queue obeys them.
+
+```text
+axiom-encode queue --repo OWNER/NAME --branch central-queue-state holds publish \
+  --queue-file corpus-holds.tsv --signing-file start-dates=signing-holds.tsv \
+  --person <login>
+axiom-encode queue ... holds show [--json]
+```
+
+- **One list, replaced as a whole.** Each publish writes the whole list in one
+  commit. Publish all the hold files every time: a file that is left out
+  removes its holds. A publish that changes nothing writes nothing
+  (`"changed": false`). `--clear` (with no file) removes every hold.
+- **Two file formats**, read by their header. Any bad line, an unknown header,
+  or a `# rows: N` line that is not the number of rows refuses the whole
+  publish; the queue is then unchanged.
+
+  | Header | Other lines | Match |
+  | --- | --- | --- |
+  | `citation_path`, `hold`, `class` (tab-separated) | `#` comments; exactly one `# rows: N` | `tree`: the row, every unit below it (its text comes from the row) and every unit above it (a parent takes the text of its children) |
+  | `unit`, `class`, `reason`, `date` (tab-separated) | `#` comments | `unit`: the named unit only |
+
+  Only the citation and a short class are published (`hold:class` for the
+  first format). The reason and date columns stay on the owner's machine.
+- **Kind.** `--queue-file` gives kind `queue`, `--signing-file` kind
+  `signing`. The queue treats both kinds the same; the kind says which list
+  of the owner a hold came from.
+- **Source.** Each file has a label: the text before `=`, or the file name
+  without its extension. The label is all the list says about the file, never
+  a path.
+- **Only units of the queue.** The owner's files hold tens of thousands of
+  rows for every jurisdiction (about 9 MB as a queue document), and every
+  claim reads the list. So the list keeps only the rows that apply to a unit
+  of the queue: a member of a package, or a unit with a ledger entry. The
+  answer counts the rows it left out (`outside_queue`).
+- **A seed or build after a publish.** The list records the members it was
+  filtered against (`checked`, a digest per package). When a seed or build
+  changes the members of a package, a new unit may be held by a row that the
+  publish left out. So the units of that package are not claimed until the
+  owner publishes again: a claim with `--package` is refused, `status` shows
+  the package as blocked with that reason (`holds_stale`), and `seed` and
+  `build` print a warning. Publish again after every seed or build.
+- With no published list, nothing is held and nothing is checked.
+
+What a hold does:
+
+| When | What happens to a held unit |
+| --- | --- |
+| Claim, and a dry-run preview | Never leased. The answer lists it under `held` with its holds; `status` shows it `blocked` and names the hold |
+| A publish while the unit is `reserved` (claimed, not started) | In the same commit the unit is `blocked` with category `queue-hold` and an `unblock` text that names the hold. `attempts` does not change. The lease ends: the owner's heartbeat and release are refused ("Stop this unit"); a report of the same block is answered as a repeat |
+| The heartbeat that marks a `reserved` unit `encoding` | The same block, if the unit is held by then (for example a list written by hand): the answer is `"ok": false, "held": true` |
+| The unit is `encoding` | Nothing changes: the encode started. Its result is reported as usual. The publish lists it under `encoding_held` |
+| A hold is removed (the next publish) | A unit that only a hold blocked is ready again, with no attempt spent: its ledger entry goes, or keeps earlier attempts, refused versions and requeues. A unit that another hold still names stays blocked |
+
+A unit blocked by a hold is not an attempt: under `one_attempt` a person can
+requeue it with no `--override-one-attempt`, and a seed or build may drop it.
+No ledger field is new, so the ledger schema stays at v2; the list has its own
+schema, `axiom-encode/central-queue/holds/v1`, checked like every other
+document.
 
 The contributor encode kit (`axiom-encode contributor`,
 `docs/contributor-encode-queue.md`) is the first worker that uses the queue;

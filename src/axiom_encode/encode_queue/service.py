@@ -44,6 +44,19 @@ MAX_COMMIT_ATTEMPTS = 20
 MAX_BATCH_OPERATIONS = 200
 
 _Decision = tuple[str, Any]
+# Published lists and their validators. A second list (for example the
+# one-attempt exchange with the owner's runner) adds a line here.
+_LIST_VALIDATORS: dict[str, Callable[[Any], dict[str, Any]]] = {
+    model.HOLDS_LIST: model.validate_holds,
+}
+# Held units listed in one claim answer, at most.
+MAX_HELD_LISTED = 40
+_STALE_HOLDS = (
+    "the hold list was published before the last seed or build of package "
+    "{package}, so a new unit may be held without being listed; its units are "
+    "not claimed until the queue owner publishes the hold list again "
+    "(queue holds publish)"
+)
 
 
 class _Work:
@@ -102,6 +115,54 @@ class _Work:
             self.docs[path] = document
         return self.docs[path]
 
+    def published_list(self, name: str) -> dict[str, Any] | None:
+        """A published list (``lists/<name>.json``), validated, or ``None``."""
+
+        path = model.list_doc(name)
+        if path not in self.docs:
+            document = self.snapshot.read(path)
+            if document is not None:
+                _LIST_VALIDATORS[name](document)
+            self.docs[path] = document
+        return self.docs[path]
+
+    def readable_list(self, name: str) -> dict[str, Any] | None:
+        """The list, or ``None`` when it is missing or fails its check."""
+
+        try:
+            return self.published_list(name)
+        except QueueError:
+            return None
+
+    def replace_list(
+        self, name: str, document: dict[str, Any], *, volatile: tuple[str, ...]
+    ) -> bool:
+        """Put ``document`` in place of the list ``name``. ``False``: no change.
+
+        Two documents that differ only in the ``volatile`` fields (the time
+        and the person of the publish) are the same list: nothing is written.
+        A stored list that fails its check is replaced: a publish repairs it.
+        """
+
+        _LIST_VALIDATORS[name](document)
+        previous = self.readable_list(name)
+
+        def kept(doc: dict[str, Any]) -> dict[str, Any]:
+            return {k: v for k, v in doc.items() if k not in volatile}
+
+        if previous is not None and kept(previous) == kept(document):
+            return False
+        self.docs[model.list_doc(name)] = document
+        self.touch(model.list_doc(name))
+        return True
+
+    def hold_index(self) -> model.HoldIndex:
+        document = self.published_list(model.HOLDS_LIST)
+        cached = getattr(self, "_hold_index", None)
+        if cached is None or cached[0] is not document:
+            self._hold_index = (document, model.HoldIndex(document))
+        return self._hold_index[1]
+
     def touch(self, path: str) -> None:
         self.dirty.add(path)
 
@@ -135,6 +196,63 @@ _OP_FIELDS = {
 }  # fmt: skip
 
 
+def _hold_block_only(entry: dict[str, Any]) -> bool:
+    """A unit that a hold blocked, with nothing else to remember."""
+
+    return (
+        entry["state"] == model.BLOCKED
+        and entry.get("category") == model.HOLD_CATEGORY
+        and entry["attempts"] == 0
+        and not entry.get("refused_versions")
+        and not entry.get("requeues")
+    )
+
+
+def _hold_blocked(
+    entry: dict[str, Any], holds: list[dict[str, Any]], now: datetime
+) -> dict[str, Any]:
+    """The ledger entry of a unit that a hold blocked after its claim.
+
+    The lease ends (``closed_lease_id``), so its owner's repeated report of
+    the same block is answered and any other use of the lease is refused.
+    ``attempts`` does not change: the encode never started.
+    """
+
+    blocked: dict[str, Any] = {
+        "state": model.BLOCKED,
+        "attempts": entry["attempts"],
+        "category": model.HOLD_CATEGORY,
+        "unblock": model.hold_unblock(holds),
+        "updated_at": model.format_time(now),
+    }
+    if entry.get("lease_id"):
+        blocked["closed_lease_id"] = entry["lease_id"]
+    for key in ("owner", "encoder_version", "refused_versions", "requeues"):
+        if entry.get(key):
+            blocked[key] = entry[key]
+    return blocked
+
+
+def _hold_freed(entry: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """The entry of a hold-blocked unit after its hold was removed.
+
+    ``None`` (no entry, plain ``ready``) when there is nothing to remember.
+    Else ``ready`` with the earlier attempts, refused versions and requeues.
+    """
+
+    if _hold_block_only(entry):
+        return None
+    freed: dict[str, Any] = {
+        "state": model.READY,
+        "attempts": entry["attempts"],
+        "updated_at": model.format_time(now),
+    }
+    for key in ("refused_versions", "requeues"):
+        if entry.get(key):
+            freed[key] = entry[key]
+    return freed
+
+
 def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
     """A ledger entry that a membership change must not erase."""
 
@@ -146,6 +264,8 @@ def _remembers(entry: dict[str, Any] | None, now: Any) -> bool:
         return True  # an expired encode: maybe attempted
     if entry.get("requeues"):
         return True  # the audit of a requeue is never erased
+    if _hold_block_only(entry):
+        return False  # a hold blocked the unit before any attempt
     return entry["attempts"] > 0 or entry["state"] not in (
         model.READY,
         model.RESERVED,
@@ -546,6 +666,183 @@ class EncodeQueue:
             "full checkout that has both commits."
         )
 
+    # ----------------------------------------------------------------- holds
+
+    def publish_holds(
+        self,
+        sources: dict[str, dict[str, str]],
+        rows: list[dict[str, str]],
+        *,
+        person: str,
+    ) -> dict[str, Any]:
+        """Replace the hold list with ``rows``, in one commit.
+
+        ``sources`` maps a source label to its ``kind`` and ``match``;
+        ``rows`` are ``{"citation", "class", "source"}``. The list keeps only
+        the rows that apply to a unit of the queue (a member of a package, or
+        a unit with a ledger entry): the owner's hold files hold tens of
+        thousands of rows for every jurisdiction, and every claim reads the
+        list. It records, per package, the digest of the members it was
+        filtered against (``checked``); a later seed or build that changes
+        the members stops the claims of that package until the next publish.
+
+        In the same commit:
+
+        - a unit under a ``reserved`` lease (live or expired) that is held
+          now is blocked (category ``queue-hold``, ``attempts`` unchanged),
+          and its lease ends;
+        - a unit that a hold blocked and that no hold names any more is
+          ready again (its earlier attempts and requeues stay);
+        - a unit that is ``encoding`` is left alone (its encode started); it
+          is listed in ``encoding_held``.
+
+        A hold that was already published keeps its ``added_at`` and
+        ``added_by``. When nothing changes, nothing is written
+        (``"changed": false``).
+        """
+
+        model.check_person(person)
+        for label, source in sources.items():
+            model.check_hold_source(label)
+            if source.get("kind") not in model.HOLD_KINDS:
+                raise QueueError(
+                    f"source {label}: kind must be one of {model.HOLD_KINDS}"
+                )
+            if source.get("match") not in model.HOLD_MATCHES:
+                raise QueueError(
+                    f"source {label}: match must be one of {model.HOLD_MATCHES}"
+                )
+        keyed: dict[tuple[str, str], str] = {}
+        for row in rows:
+            if row.get("source") not in sources:
+                raise QueueError(
+                    f"hold row of an unknown source: {row.get('source')!r}"
+                )
+            model.check_citation(row.get("citation"))
+            hold_class = model.check_hold_class(row.get("class"), "hold class")
+            key = (row["citation"], row["source"])
+            if key in keyed:
+                raise QueueError(
+                    f"source {row['source']} lists {row['citation']} twice"
+                )
+            keyed[key] = hold_class
+
+        def decide(work: _Work) -> _Decision:
+            now = work.now
+            packages = [p["id"] for p in work.ranked()]
+            members: set[str] = set()
+            checked: dict[str, str] = {}
+            for package in packages:
+                units = work.units(package)
+                if units is not None:
+                    checked[package] = model.units_digest(units)
+                    members.update(u["citation"] for u in units["units"])
+                members.update(work.ledger(package)["units"])
+            above: set[str] = set()  # every ancestor of a member, and itself
+            for citation in members:
+                above.add(citation)
+                above.update(model.citation_ancestors(citation))
+            previous = work.readable_list(model.HOLDS_LIST)
+            earlier = {
+                (h["citation"], h["source"]): h
+                for h in (previous or {}).get("holds", [])
+            }
+            kept: list[dict[str, Any]] = []
+            outside: dict[str, int] = dict.fromkeys(sources, 0)
+            for (citation, label), hold_class in sorted(keyed.items()):
+                if sources[label]["match"] == model.HOLD_MATCH_TREE:
+                    applies = citation in above or any(
+                        a in members for a in model.citation_ancestors(citation)
+                    )
+                else:
+                    applies = citation in members
+                if not applies:
+                    outside[label] += 1
+                    continue
+                entry = {
+                    "citation": citation,
+                    "class": hold_class,
+                    "source": label,
+                    "added_at": model.format_time(now),
+                    "added_by": person,
+                }
+                old = earlier.get((citation, label))
+                if old is not None and old["class"] == hold_class:
+                    entry["added_at"] = old["added_at"]
+                    entry["added_by"] = old["added_by"]
+                kept.append(entry)
+            if len(kept) > model.MAX_HOLDS:
+                raise QueueError(
+                    f"{len(kept)} holds apply to units of the queue; at most "
+                    f"{model.MAX_HOLDS}"
+                )
+            document = {
+                "schema": model.HOLDS_SCHEMA,
+                "published_at": model.format_time(now),
+                "published_by": person,
+                "sources": {k: dict(v) for k, v in sorted(sources.items())},
+                "checked": checked,
+                "holds": kept,
+            }
+            changed = work.replace_list(
+                model.HOLDS_LIST, document, volatile=("published_at", "published_by")
+            )
+            index = work.hold_index()
+            blocked, freed, encoding = [], [], []
+            for package in packages:
+                ledger = work.ledger(package)
+                for citation in sorted(ledger["units"]):
+                    entry = ledger["units"][citation]
+                    on = index.holds_for(citation)
+                    if entry["state"] == model.RESERVED and on:
+                        ledger["units"][citation] = _hold_blocked(entry, on, now)
+                        blocked.append(citation)
+                    elif (
+                        entry["state"] == model.BLOCKED
+                        and entry.get("category") == model.HOLD_CATEGORY
+                        and not on
+                    ):
+                        after = _hold_freed(entry, now)
+                        if after is None:
+                            del ledger["units"][citation]
+                        else:
+                            ledger["units"][citation] = after
+                        freed.append(citation)
+                    elif (
+                        entry["state"] == model.ENCODING
+                        and on
+                        and model.lease_is_live(entry, now)
+                    ):
+                        encoding.append(citation)
+                        continue
+                    else:
+                        continue
+                    work.touch(model.ledger_doc(package))
+            result = {
+                "changed": changed or bool(blocked or freed),
+                "holds": len(kept),
+                "outside_queue": outside,
+                "blocked": blocked,
+                "freed": freed,
+                "encoding_held": encoding,
+            }
+            return (
+                f"queue: publish holds, {len(kept)} on units of the queue ({person})",
+                result,
+            )
+
+        return self._transact(decide)
+
+    def hold_list(self) -> dict[str, Any] | None:
+        """The published hold list (validated), or ``None``."""
+
+        return _Work(self._store.snapshot()).published_list(model.HOLDS_LIST)
+
+    def hold_index(self) -> model.HoldIndex:
+        """The holds now, for a check right before an encode starts."""
+
+        return model.HoldIndex(self.hold_list())
+
     # ------------------------------------------------------ worker operations
 
     def apply(self, operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -635,9 +932,12 @@ class EncodeQueue:
         Order: package rank, then unit rank. Skipped: packages that are not
         active, units with a live lease, a candidate, an outcome, or a block.
         Also skipped: a unit with a live lease in the ledger of another
-        package. The result can be shorter than ``count``, or empty. The
-        same ``request_id`` returns the same units while their leases are
-        held. A caller that can send the claim again passes its own id.
+        package, a unit on the hold list, and every unit of a package whose
+        members changed since the hold list was published (refused when
+        ``package`` names it). The result can be shorter than ``count``, or
+        empty. The same ``request_id`` returns the same units while their
+        leases are held. A caller that can send the claim again passes its
+        own id.
         """
 
         return self._one(
@@ -662,6 +962,7 @@ class EncodeQueue:
         count: int,
         packages: list[str],
         lease_seconds: int = model.DEFAULT_LEASE_SECONDS,
+        held: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """The units that ``claim`` would give now, package by package. No write.
 
@@ -669,7 +970,8 @@ class EncodeQueue:
         until ``count`` units) runs on one snapshot and is thrown away: the
         queue is not committed, no lease exists, and the ``lease_id`` of each
         answer is a placeholder that no other operation accepts. A dry run
-        uses it, so that it never claims on the live queue.
+        uses it, so that it never claims on the live queue. The held units
+        that the claim passes over are added to ``held``, when given.
         """
 
         work = _Work(self._store.snapshot())
@@ -693,6 +995,8 @@ class EncodeQueue:
                 },
             )
             claimed += [{**x, "preview": True} for x in answer["claimed"]]
+            if held is not None:
+                held += answer["held"]
         return claimed
 
     def _claim(self, work: _Work, op: dict[str, Any]) -> dict[str, Any]:
@@ -749,12 +1053,18 @@ class EncodeQueue:
         ]
         if held:
             return {"claimed": held, "request_id": request_id, "repeated": True}
+        holds = work.hold_index()
+        on_hold: list[dict[str, Any]] = []
         claimed: list[dict[str, Any]] = []
         for package in packages:
             if len(claimed) == count:
                 break
             units = work.units(package)
             if units is None or units.get("blocked"):
+                continue
+            if holds.stale(package, units):
+                if only is not None:
+                    raise QueueError(_STALE_HOLDS.format(package=package))
                 continue
             ledger = work.ledger(package)
             for unit in sorted(units["units"], key=lambda u: u["rank"]):
@@ -773,6 +1083,17 @@ class EncodeQueue:
                     continue
                 if citation in leases:
                     continue  # a live lease in the ledger of another package
+                on = holds.holds_for(citation)
+                if on:
+                    if len(on_hold) < MAX_HELD_LISTED:
+                        on_hold.append(
+                            {
+                                "citation": citation,
+                                "package": package,
+                                "holds": model.hold_summary(on),
+                            }
+                        )
+                    continue  # never hand out a held unit
                 try:
                     model.target_path(citation)
                 except QueueError:
@@ -800,7 +1121,12 @@ class EncodeQueue:
                 leases[citation] = (package, entry)
                 work.touch(model.ledger_doc(package))
                 claimed.append(answer(citation, package, entry))
-        return {"claimed": claimed, "request_id": request_id, "repeated": False}
+        return {
+            "claimed": claimed,
+            "request_id": request_id,
+            "repeated": False,
+            "held": on_hold,
+        }
 
     # ---------------------------------------------------------------- leases
 
@@ -863,6 +1189,9 @@ class EncodeQueue:
         package: stop it and release it. A superseded lease is never
         extended; it runs to the end it has.
         With ``encoding`` the units move from reserved to encoding.
+        A ``reserved`` unit that is on the hold list is blocked instead
+        (:data:`model.HOLD_CATEGORY`, no attempt) and its lease ends:
+        ``{"ok": false, "held": true, ...}``.
         """
 
         return self._one(
@@ -889,6 +1218,21 @@ class EncodeQueue:
             except QueueError as error:
                 results[str(citation)] = {"ok": False, "error": str(error)}
                 continue
+            if entry["state"] == model.RESERVED:
+                # A unit that was held after its claim never starts: the
+                # hold blocks it and frees the lease, with no attempt. An
+                # ``encoding`` unit already started; its result is reported.
+                on = work.hold_index().holds_for(citation)
+                if on:
+                    ledger["units"][citation] = _hold_blocked(entry, on, now)
+                    work.touch(model.ledger_doc(ledger["package"]))
+                    results[citation] = {
+                        "ok": False,
+                        "held": True,
+                        "error": f"{citation} is on the hold list: "
+                        f"{model.hold_unblock(on)}. Stop this unit.",
+                    }
+                    continue
             seconds = entry["lease_seconds"]
             remaining = (
                 model.parse_time(entry["lease_expires_at"]) - now
@@ -937,7 +1281,8 @@ class EncodeQueue:
             or (entry.get("state") == model.READY and entry["attempts"] == 0)
             or (
                 entry.get("state") == model.BLOCKED
-                and entry.get("category") == "limit-before-verdict"
+                and entry.get("category")
+                in ("limit-before-verdict", model.HOLD_CATEGORY)
             )
         )
         if policy.get("one_attempt") and not free and not override:
@@ -1218,14 +1563,18 @@ class EncodeQueue:
         rows = []
         active = []
         leases = self._live_leases(work)
+        holds = work.hold_index()
         for package in work.ranked():
             units = work.units(package["id"])
             ledger = work.ledger(package["id"])["units"]
             counts = dict.fromkeys(model.STATES, 0)
             unit_rows = []
-            package_open = package["status"] == model.PACKAGE_ACTIVE and not (
-                units or {}
-            ).get("blocked")
+            stale = holds.stale(package["id"], units)
+            package_open = (
+                package["status"] == model.PACKAGE_ACTIVE
+                and not (units or {}).get("blocked")
+                and not stale
+            )
             members = set()
             one_attempt = bool(package.get("one_attempt"))
             for unit in sorted((units or {}).get("units", []), key=lambda u: u["rank"]):
@@ -1262,11 +1611,20 @@ class EncodeQueue:
                         }
                     )
                     continue
+                on = holds.holds_for(unit["citation"])
+                held_text = ""
+                if state == model.READY and on:
+                    # Never claimed while held: shown as blocked by the hold.
+                    state = model.BLOCKED
+                    entry = None
+                    held_text = model.hold_unblock(on)
                 if state == model.READY and not package_open:
                     state = model.BLOCKED
                     entry = None
                 counts[state] += 1
                 row = {"citation": unit["citation"], "state": state}
+                if on:
+                    row["holds"] = model.hold_summary(on)
                 if state in model.ACTIVE_LEASE_STATES and entry:
                     row.update(
                         owner=entry["owner"],
@@ -1282,9 +1640,11 @@ class EncodeQueue:
                     )
                 elif state == model.BLOCKED:
                     row["unblock"] = (
-                        model.blocked_reason(entry, one_attempt=one_attempt)
+                        held_text
+                        or model.blocked_reason(entry, one_attempt=one_attempt)
                         or package.get("unblock")
                         or (units or {}).get("blocked")
+                        or (_STALE_HOLDS.format(package=package["id"]) if stale else "")
                         or f"package is {package['status']}"
                     )
                 elif entry:
@@ -1324,7 +1684,8 @@ class EncodeQueue:
                     "one_attempt": one_attempt,
                     "unblock": package.get("unblock")
                     or (units or {}).get("blocked")
-                    or "",
+                    or (_STALE_HOLDS.format(package=package["id"]) if stale else ""),
+                    "holds_stale": stale,
                     "built": units is not None,
                     "built_at": (units or {}).get("built_at"),
                     "inputs": (units or {}).get("inputs"),
@@ -1339,4 +1700,14 @@ class EncodeQueue:
             "at": model.format_time(now),
             "active": active,
             "packages": rows,
+            "holds": (
+                {
+                    "published_at": holds.document["published_at"],
+                    "published_by": holds.document["published_by"],
+                    "count": len(holds.document["holds"]),
+                    "sources": holds.document["sources"],
+                }
+                if holds.published
+                else None
+            ),
         }

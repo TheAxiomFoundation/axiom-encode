@@ -1929,3 +1929,412 @@ def test_cli_claim_names_its_request_id_when_it_gets_no_answer(
     argv = ["--store-dir", str(tmp_path), "claim", "--request-id", "mine-0001", *me]
     assert run_queue(argv) == 1
     assert "--request-id" not in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------- holds
+
+
+def publish(
+    queue: EncodeQueue,
+    citations: list[str],
+    *,
+    source: str = "corpus-holds",
+    kind: str = model.HOLD_QUEUE,
+    match: str = model.HOLD_MATCH_UNIT,
+    person: str = "alice",
+) -> dict:
+    rows = [{"citation": c, "class": "text-lost", "source": source} for c in citations]
+    return queue.publish_holds(
+        {source: {"kind": kind, "match": match}}, rows, person=person
+    )
+
+
+def test_publishing_holds_is_one_commit_and_idempotent(store, clock):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    before = store.snapshot().revision
+    outside = cite("z", "us-ga")
+    result = publish(queue, [B, outside])
+    assert result["changed"] is True and result["holds"] == 1
+    assert result["outside_queue"] == {"corpus-holds": 1}
+    after = store.snapshot().revision
+    assert after != before
+    [hold] = queue.hold_list()["holds"]
+    assert (hold["citation"], hold["added_by"]) == (B, "alice")
+    # The same list again, later and by another person: nothing is written,
+    # and the hold keeps the time and the person that added it.
+    clock.advance(3600)
+    again = publish(queue, [B, outside], person="bob")
+    assert again["changed"] is False
+    assert store.snapshot().revision == after
+    assert queue.hold_list()["holds"] == [hold]
+    # A changed list replaces the whole list in one commit.
+    publish(queue, [C])
+    assert [h["citation"] for h in queue.hold_list()["holds"]] == [C]
+
+
+def test_a_held_unit_is_never_claimed_and_a_preview_names_it(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    publish(queue, [A])
+    held: list[dict] = []
+    preview = queue.preview_claim(
+        machine="m1",
+        person="alice",
+        encoder_version=V1,
+        count=3,
+        packages=["snap-us-az"],
+        held=held,
+    )
+    assert [x["citation"] for x in preview] == [B, C]
+    assert [x["citation"] for x in held] == [A]
+    assert held[0]["holds"][0]["source"] == "corpus-holds"
+    [answer] = queue.apply(
+        [
+            {
+                "op": "claim",
+                "count": 3,
+                "encoder_version": V1,
+                "machine": "m1",
+                "person": "alice",
+            }
+        ]
+    )
+    assert [x["citation"] for x in answer["claimed"]] == [B, C]
+    assert [x["citation"] for x in answer["held"]] == [A]
+    row = queue.status()["packages"][0]["units"][0]
+    assert row["state"] == "blocked" and "corpus-holds" in row["unblock"]
+    assert claim(queue, count=3) == []
+
+
+def test_a_tree_hold_holds_the_row_and_the_units_below_and_above(store):
+    queue = make_queue(store)
+    doc = "us-az/manual/des/doc"
+    units = [doc, f"{doc}/p2/i", f"{doc}/p3", f"{doc}/p2"]
+    seed(queue, {"snap-us-az": units})
+    publish(queue, [f"{doc}/p2"], match=model.HOLD_MATCH_TREE)
+    assert [x["citation"] for x in claim(queue, count=4)] == [f"{doc}/p3"]
+    # A row above or below a member is published; an unrelated row is not.
+    result = publish(
+        queue,
+        [f"{doc}/p2/i/a", "us-az/manual/des", "us-az/manual/other/x"],
+        match=model.HOLD_MATCH_TREE,
+    )
+    assert (result["holds"], result["outside_queue"]) == (2, {"corpus-holds": 1})
+    # A unit hold names one unit only.
+    index = model.HoldIndex(
+        model.validate_holds(
+            {
+                **queue.hold_list(),
+                "sources": {"one": {"kind": "signing", "match": "unit"}},
+                "holds": [
+                    {
+                        "citation": f"{doc}/p2",
+                        "class": "x",
+                        "source": "one",
+                        "added_at": model.format_time(START),
+                        "added_by": "alice",
+                    }
+                ],
+            }
+        )
+    )
+    assert [bool(index.holds_for(c)) for c in units] == [False, False, False, True]
+
+
+def test_a_hold_after_the_claim_blocks_the_unit_and_frees_the_lease(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    queue.set_package_policy("snap-us-az", person="alice", one_attempt=True)
+    [lease] = claim(queue)
+    result = publish(queue, [A])
+    assert result["blocked"] == [A]
+    entry = ledger(queue)[A]
+    assert entry["state"] == "blocked" and entry["attempts"] == 0
+    assert entry["category"] == model.HOLD_CATEGORY
+    assert "corpus-holds" in entry["unblock"]
+    # The lease is gone: no heartbeat, no encode.
+    beat = queue.heartbeat(
+        {A: lease["lease_id"]}, machine="m1", person="alice", encoding=True
+    )
+    assert beat[A]["ok"] is False and "Stop this unit" in beat[A]["error"]
+    # The kit's own block of the same unit is answered as a repeat.
+    repeat = queue.report(
+        A,
+        "blocked",
+        lease_id=lease["lease_id"],
+        machine="m1",
+        person="alice",
+        category=model.HOLD_CATEGORY,
+        unblock="held",
+    )
+    assert repeat["repeated"] is True
+    assert [x["citation"] for x in claim(queue, count=2)] == [B]
+
+
+def test_a_reserved_unit_on_a_hand_written_list_is_blocked_at_its_heartbeat(
+    store,
+):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B]})
+    leases = {x["citation"]: x["lease_id"] for x in claim(queue, count=2)}
+    # Anyone with write access can write the list with no sweep of leases.
+    snapshot = store.snapshot()
+    units = snapshot.read(model.units_doc("snap-us-az"))
+    store.commit(
+        snapshot.revision,
+        {
+            model.list_doc(model.HOLDS_LIST): {
+                "schema": model.HOLDS_SCHEMA,
+                "published_at": model.format_time(START),
+                "published_by": "alice",
+                "sources": {"by-hand": {"kind": "signing", "match": "unit"}},
+                "checked": {"snap-us-az": model.units_digest(units)},
+                "holds": [
+                    {
+                        "citation": A,
+                        "class": "no start date",
+                        "source": "by-hand",
+                        "added_at": model.format_time(START),
+                        "added_by": "alice",
+                    }
+                ],
+            }
+        },
+        "hold by hand",
+    )
+    beat = queue.heartbeat(leases, machine="m1", person="alice", encoding=True)
+    assert beat[A]["ok"] is False and beat[A]["held"] is True
+    assert beat[B]["ok"] is True
+    entry = ledger(queue)[A]
+    assert (entry["state"], entry["attempts"]) == ("blocked", 0)
+    assert ledger(queue)[B]["state"] == "encoding"
+
+
+def test_removing_a_hold_makes_the_unit_claimable_again(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    queue.set_package_policy("snap-us-az", person="alice", one_attempt=True)
+    claimed = {x["citation"]: x for x in claim(queue, count=3)}
+    # B was refused once before its hold; C is held by two sources.
+    queue.report(
+        B,
+        "refused",
+        lease_id=claimed[B]["lease_id"],
+        machine="m1",
+        person="alice",
+        category="ci:x",
+    )
+    queue.report(B, "ready", person="bob", reason="test", override_one_attempt=True)
+    queue.set_package_policy("snap-us-az", person="alice", one_attempt=False)
+    [again] = claim(queue, request_id="request-b-0002")
+    assert again["citation"] == B
+    rows = [
+        {"citation": c, "class": "text-lost", "source": "one"} for c in (A, B, C)
+    ] + [{"citation": C, "class": "start-date", "source": "two"}]
+    sources = {
+        "one": {"kind": "queue", "match": "unit"},
+        "two": {"kind": "signing", "match": "unit"},
+    }
+    result = queue.publish_holds(sources, rows, person="alice")
+    assert sorted(result["blocked"]) == [A, B, C]
+    # Source one is removed; C stays held by source two.
+    result = queue.publish_holds({"two": sources["two"]}, rows[3:], person="alice")
+    assert sorted(result["freed"]) == [A, B]
+    entries = ledger(queue)
+    assert A not in entries  # nothing to remember: plain ready
+    assert entries[B]["state"] == "ready" and entries[B]["requeues"]
+    assert entries[C]["state"] == "blocked"
+    assert {
+        x["citation"] for x in claim(queue, count=3, request_id="request-r-0003")
+    } == {
+        A,
+        B,
+    }
+    # The hold of C goes: C is ready, with no attempt spent.
+    queue.publish_holds({}, [], person="alice")
+    [last] = claim(queue, request_id="request-c-0004")
+    assert last["citation"] == C
+
+
+def test_an_encoding_unit_is_left_alone_by_a_publish(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    [lease] = claim(queue)
+    queue.heartbeat({A: lease["lease_id"]}, machine="m1", person="alice", encoding=True)
+    result = publish(queue, [A])
+    assert result["encoding_held"] == [A] and result["blocked"] == []
+    assert ledger(queue)[A]["state"] == "encoding"
+    answer = queue.report(
+        A, "candidate", lease_id=lease["lease_id"], machine="m1", person="alice"
+    )
+    assert answer["state"] == "candidate"
+    row = queue.status()["packages"][0]["units"][0]
+    assert row["state"] == "candidate" and row["holds"][0]["citation"] == A
+
+
+def test_a_seed_after_a_publish_stops_claims_until_the_next_publish(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, [])
+    queue.apply_build(
+        {"snap-us-az": units_document("snap-us-az", [A, B])}, person="alice"
+    )
+    with pytest.raises(QueueError, match="publishes the hold list again"):
+        claim(queue, package="snap-us-az")
+    assert claim(queue) == []
+    package = queue.status()["packages"][0]
+    assert package["holds_stale"] is True
+    assert {u["state"] for u in package["units"]} == {"blocked"}
+    publish(queue, [B])
+    assert [x["citation"] for x in claim(queue, count=2)] == [A]
+
+
+def test_with_no_published_list_nothing_is_held(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    assert queue.hold_list() is None
+    assert queue.status()["holds"] is None
+    assert [x["citation"] for x in claim(queue)] == [A]
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda d: d.update(extra=1), "unknown fields"),
+        (lambda d: d["sources"]["s"].update(kind="later"), "kind is unknown"),
+        (lambda d: d["holds"][0].update(source="other"), "not a listed source"),
+        (lambda d: d["holds"].append(dict(d["holds"][0])), "repeats a citation"),
+        (lambda d: d["holds"][0].update(citation="us-az/x/../y"), "invalid citation"),
+        (lambda d: d["checked"].update({"snap-us-az": "x"}), "not a SHA-256"),
+    ],
+)
+def test_an_edited_hold_list_is_refused(github, mutate, message):
+    queue = make_queue(github_store(github))
+    seed(queue, {"snap-us-az": [A]})
+    publish(queue, [A], source="s")
+    document = github.document("lists/holds.json")
+    mutate(document)
+    github.put("lists/holds.json", json.dumps(document))
+    with pytest.raises(QueueError, match=message):
+        claim(queue)
+
+
+def test_a_hold_block_needs_no_override_and_a_build_may_drop_it(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A, B, C]})
+    queue.set_package_policy("snap-us-az", person="alice", one_attempt=True)
+    claim(queue, count=2)
+    publish(queue, [A, B])
+    # Not an attempt: a person requeues it with no override.
+    answer = queue.report(B, "ready", person="bob", reason="hold was wrong")
+    assert answer["requeue"]["override"] is False
+    # Never attempted: a build that leaves A out is accepted.
+    queue.apply_build(
+        {"snap-us-az": units_document("snap-us-az", [B, C])}, person="alice"
+    )
+    assert A not in ledger(queue)
+
+
+def test_publish_refuses_bad_rows_and_sources(store):
+    queue = make_queue(store)
+    seed(queue, {"snap-us-az": [A]})
+    good = {"s": {"kind": "queue", "match": "unit"}}
+    row = {"citation": A, "class": "x", "source": "s"}
+    for sources, rows, message in (
+        ({"s": {"kind": "later", "match": "unit"}}, [row], "kind must be"),
+        ({"s": {"kind": "queue", "match": "all"}}, [row], "match must be"),
+        ({"/tmp/s": good["s"]}, [], "invalid hold source label"),
+        (good, [{**row, "source": "t"}], "unknown source"),
+        (good, [row, row], "twice"),
+        (good, [{**row, "class": ""}], "class is required"),
+        (good, [{**row, "citation": "x"}], "invalid citation"),
+    ):
+        with pytest.raises(QueueError, match=message):
+            queue.publish_holds(sources, rows, person="alice")
+    assert queue.hold_list() is None
+
+
+CORPUS_HOLDS = (
+    "# test rows\n# rows: 2\ncitation_path\thold\tclass\n"
+    "us-az/manual/des/b\tcorpus-text-loss\ttable-lost\n"
+    "us-ga/manual/x/y\tcorpus-text-loss\ttext-lost\n"
+)
+SIGNING_HOLDS = (
+    "# test rows\nunit\tclass\treason\tdate\n"
+    "us-az/manual/des/c\tno start date\tfree text that stays local\t2026-12-21\n"
+)
+
+
+def test_cli_publishes_and_shows_hold_files(tmp_path, capsys):
+    store_dir = tmp_path / "q"
+    queue = make_queue(LocalFileStore(store_dir))
+    seed(queue, {"snap-us-az": [A, B, C]})
+    corpus = tmp_path / "corpus-holds.tsv"
+    corpus.write_text(CORPUS_HOLDS)
+    signing = tmp_path / "signing.tsv"
+    signing.write_text(SIGNING_HOLDS)
+    argv = (
+        "holds", "publish", "--queue-file", str(corpus),
+        "--signing-file", f"start-dates={signing}", "--person", "alice",
+    )  # fmt: skip
+    code, result = run(capsys, store_dir, *argv)
+    assert code == 0 and result["changed"] is True and result["holds"] == 2
+    assert result["rows_read"] == {"corpus-holds": 2, "start-dates": 1}
+    assert result["outside_queue"] == {"corpus-holds": 1, "start-dates": 0}
+    document = queue.hold_list()
+    assert document["sources"] == {
+        "corpus-holds": {"kind": "queue", "match": "tree"},
+        "start-dates": {"kind": "signing", "match": "unit"},
+    }
+    assert {h["class"] for h in document["holds"]} == {
+        "corpus-text-loss:table-lost",
+        "no start date",
+    }
+    assert "free text" not in json.dumps(document)  # reasons stay local
+    code, again = run(capsys, store_dir, *argv)
+    assert (code, again["changed"]) == (0, False)
+    code, text = run(capsys, store_dir, "holds", "show")
+    assert code == 0 and B in text and "start-dates" in text
+    code, shown = run(capsys, store_dir, "holds", "show", "--json")
+    assert shown["holds"] == document
+    code, text = run(capsys, store_dir, "status")
+    assert "Hold list: 2 holds" in text
+
+    bad = tmp_path / "bad.tsv"
+    for content in (
+        CORPUS_HOLDS.replace("# rows: 2", "# rows: 3"),
+        CORPUS_HOLDS.replace("table-lost\n", "\n"),
+        "citation\tclass\n",
+        SIGNING_HOLDS.replace("us-az/manual/des/c", "us-az/../c"),
+    ):
+        bad.write_text(content)
+        argv = ("holds", "publish", "--queue-file", str(bad), "--person", "alice")
+        assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
+        assert capsys.readouterr().err.startswith("queue: refused: hold file bad")
+    for argv in (
+        ("holds", "publish", "--person", "alice"),
+        ("holds", "publish", "--clear", "--queue-file", str(corpus), "--person", "a"),
+        (
+            "holds", "publish", "--queue-file", str(corpus),
+            "--signing-file", f"corpus-holds={signing}", "--person", "alice",
+        ),
+    ):  # fmt: skip
+        assert run_queue(["--store-dir", str(store_dir), *argv]) == 1
+        capsys.readouterr()
+    assert queue.hold_list() == document
+    code, cleared = run(
+        capsys, store_dir, "holds", "publish", "--clear", "--person", "alice"
+    )
+    assert code == 0 and cleared["holds"] == 0
+
+
+def test_a_publish_repairs_a_damaged_hold_list(github):
+    queue = make_queue(github_store(github))
+    seed(queue, {"snap-us-az": [A, B]})
+    publish(queue, [A])
+    github.put("lists/holds.json", json.dumps({"schema": "other"}))
+    with pytest.raises(QueueError, match="holds.json"):
+        claim(queue)
+    assert publish(queue, [A])["changed"] is True
+    assert [x["citation"] for x in claim(queue, count=2)] == [B]

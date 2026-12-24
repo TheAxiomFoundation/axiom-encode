@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
+import hashlib
 import json
 import shutil
 import subprocess
@@ -1855,3 +1857,265 @@ def test_the_real_encode_parser_names_every_flag_the_runner_passes(
     assert (
         runner.missing_encode_flags(_sample_encode_command(runner), result.stdout) == []
     )
+
+
+# ------------------------------------------------------------------ holds
+
+
+def hold_by_hand(
+    store_root: Path,
+    clock: Clock,
+    citations: list[str],
+    *,
+    source: str = "by-hand",
+    document: dict | None = None,
+) -> None:
+    """Write the hold list straight into the store, as any writer can.
+
+    No queue code runs: no lease is swept, so only the kit's own checks
+    stand between the hold and the encode.
+    """
+
+    store = LocalFileStore(store_root, clock=clock)
+    snapshot = store.snapshot()
+    checked = {}
+    for path in snapshot.paths():
+        if path.startswith("units/"):
+            units = snapshot.read(path)
+            members = sorted(u["citation"] for u in units["units"])
+            checked[units["package"]] = hashlib.sha256(
+                "\n".join(members).encode()
+            ).hexdigest()
+    stamp = START.strftime("%Y-%m-%dT%H:%M:%SZ")
+    document = document or {
+        "schema": "axiom-encode/central-queue/holds/v1",
+        "published_at": stamp,
+        "published_by": "owner",
+        "sources": {source: {"kind": "queue", "match": "unit"}},
+        "checked": checked,
+        "holds": [
+            {
+                "citation": c,
+                "class": "corpus-text-loss:text-lost",
+                "source": source,
+                "added_at": stamp,
+                "added_by": "owner",
+            }
+            for c in citations
+        ],
+    }
+    store.commit(snapshot.revision, {"lists/holds.json": document}, "hold")
+
+
+def ledger_entry(tmp_path: Path, clock: Clock, package: str, citation: str) -> dict:
+    snapshot = LocalFileStore(tmp_path / "store", clock=clock).snapshot()
+    return snapshot.read(f"ledger/{package}.json")["units"][citation]
+
+
+def test_a_unit_held_after_its_claim_is_not_encoded(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    """Known-bad case: a hold that arrives between the claim and the encode.
+
+    The screen runs after the claim, so its pull request listing is the
+    moment the hold lands. Before this change the held unit went to the
+    runner and, under one attempt, spent its only attempt.
+    """
+
+    pa = [cite("pa", n) for n in range(1, 5)]
+
+    def hold_after_claim() -> dict:
+        assert ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[0])["state"] == (
+            "reserved"
+        )
+        hold_by_hand(tmp_path / "store", clock, [pa[0]])
+        return {}
+
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120000Z",
+        out=lines.append,
+        open_prs=hold_after_claim,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert pa[0] not in only.split(",")
+    assert only.split(",") == pa[1:]
+    entry = ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[0])
+    assert (entry["state"], entry["attempts"]) == ("blocked", 0)
+    assert entry["category"] == model.HOLD_CATEGORY
+    assert "by-hand" in entry["unblock"]
+    [batch] = record["batches"]
+    assert [x["citation"] for x in batch["held"]] == [pa[0]]
+    assert batch["outcomes"]["held"] == 1
+    assert any("held, not encoded" in line and pa[0] in line for line in lines)
+    # While the hold stands, no machine claims the unit again.
+    other = {"machine": "contrib-2", "person": "helper"}
+    assert pa[0] not in {u["citation"] for u in claim(queue, other, count=40)}
+
+
+def test_a_hold_published_after_the_claim_frees_the_lease_with_no_attempt(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 5)]
+
+    def publish_after_claim() -> dict:
+        result = queue.publish_holds(
+            {"corpus-holds": {"kind": "queue", "match": "tree"}},
+            [{"citation": pa[1], "class": "text-lost", "source": "corpus-holds"}],
+            person="owner",
+        )
+        assert result["blocked"] == [pa[1]]
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120001Z",
+        out=lambda _: None,
+        open_prs=publish_after_claim,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert pa[1] not in only.split(",")
+    assert record["batches"][0]["outcomes"]["held"] == 1
+    row = state_of(queue, pa[1])
+    assert row["state"] == "blocked" and "corpus-holds" in row["unblock"]
+    assert ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[1])["attempts"] == 0
+    # The hold is removed: the unit is claimable again, its attempt unspent.
+    queue.publish_holds({}, [], person="owner")
+    assert pa[1] in {u["citation"] for u in claim(queue, HELPER, count=40)}
+
+
+def test_the_queue_refuses_to_start_a_held_unit_without_the_kit_check(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The heartbeat that marks the units ``encoding`` is the second guard."""
+
+    pa = [cite("pa", n) for n in range(1, 5)]
+    monkeypatch.setattr(kit.Kit, "recheck_holds", lambda self, leases: (leases, []))
+
+    def hold_after_claim() -> dict:
+        hold_by_hand(tmp_path / "store", clock, [pa[2]])
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120002Z",
+        out=lambda _: None,
+        open_prs=hold_after_claim,
+    ).run(max_batches=1)
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert pa[2] not in only.split(",")
+    assert record["batches"][0]["outcomes"]["held"] == 1
+    entry = ledger_entry(tmp_path, clock, "income_tax-us-pa", pa[2])
+    assert (entry["state"], entry["attempts"]) == ("blocked", 0)
+
+
+def test_a_hold_list_that_cannot_be_read_releases_the_batch(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    def damage_after_claim() -> dict:
+        hold_by_hand(tmp_path / "store", clock, [], document={"schema": "other"})
+        return {}
+
+    runner = FakeRunner({})
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120003Z",
+        out=lambda _: None,
+        open_prs=damage_after_claim,
+    ).run(max_batches=3)
+    assert runner.calls == []
+    [batch] = record["batches"]
+    assert "hold list cannot be read" in batch["stop"][0]
+    entry = ledger_entry(tmp_path, clock, "income_tax-us-pa", cite("pa", 1))
+    assert (entry["state"], entry["attempts"]) == ("ready", 0)
+
+
+def test_a_dry_run_names_a_held_unit_and_writes_nothing(
+    queue: EncodeQueue, tmp_path: Path, clock: Clock
+) -> None:
+    queue.publish_holds(
+        {"corpus-holds": {"kind": "queue", "match": "unit"}},
+        [{"citation": cite("pa", 1), "class": "text-lost", "source": "corpus-holds"}],
+        person="owner",
+    )
+    store = LocalFileStore(tmp_path / "store", clock=clock)
+    before = store.snapshot().revision
+    runner = FakeRunner({})
+    lines: list[str] = []
+    record = kit.Kit(
+        make_cfg(tmp_path),
+        queue,
+        runner=runner,
+        stamp="20261224T120004Z",
+        out=lines.append,
+    ).run(dry_run=True)
+    assert store.snapshot().revision == before
+    only = runner.calls[0].argv[runner.calls[0].argv.index("--only") + 1]
+    assert only.split(",") == [cite("pa", n) for n in range(2, 6)]
+    [batch] = record["batches"]
+    assert [x["citation"] for x in batch["held"]] == [cite("pa", 1)]
+    assert any("held, not previewed" in line for line in lines)
+
+
+def test_the_kit_refuses_a_package_whose_holds_were_not_republished(
+    queue: EncodeQueue, tmp_path: Path
+) -> None:
+    queue.publish_holds({}, [], person="owner")
+    seeded(queue, "income_tax-us-pa", [cite("pa", n) for n in range(1, 8)])
+    with pytest.raises(kit.KitError, match="queue holds publish"):
+        kit.Kit(make_cfg(tmp_path), queue).packages()
+    queue.publish_holds({}, [], person="owner")
+    assert kit.Kit(make_cfg(tmp_path), queue).packages()
+
+
+def test_publish_skips_a_candidate_on_the_hold_list(
+    queue: EncodeQueue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pa = [cite("pa", n) for n in range(1, 3)]
+    candidates = [
+        kit.Candidate(
+            citation=c,
+            module=tmp_path / "m.yaml",
+            test=tmp_path / "m.test.yaml",
+            target_path=model.target_path(c),
+        )
+        for c in pa
+    ]
+    monkeypatch.setattr(kit, "reviewed_candidates", lambda run: candidates)
+    published: list[str] = []
+    monkeypatch.setattr(
+        kit,
+        "_publish_one",
+        lambda cfg, args, candidate, records, env, stamp: published.append(
+            candidate.citation
+        ),
+    )
+    queue.publish_holds(
+        {"start-dates": {"kind": "signing", "match": "unit"}},
+        [{"citation": pa[0], "class": "no start date", "source": "start-dates"}],
+        person="owner",
+    )
+    run = tmp_path / "results" / "run-20261224T120005Z"
+    run.mkdir(parents=True)
+    args = argparse.Namespace(run=run, citation=None, push=False)
+    assert kit._publish(make_cfg(tmp_path), args) == 0
+    assert published == [pa[1]]
+    assert "on the hold list" in capsys.readouterr().out

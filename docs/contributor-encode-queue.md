@@ -17,6 +17,9 @@ merge trains stay with the queue owner.
   are requeued freely; a unit with a gate verdict needs
   `--override-one-attempt`, recorded as an override. A unit on RuleSpec main
   or in an open pull request is never handed out.
+- The queue owner publishes a hold list (`queue holds publish`,
+  `docs/central-encode-queue.md`, "Holds"). A held unit is never handed out.
+  `queue holds show` prints the list.
 
 ## Install (once)
 
@@ -140,6 +143,22 @@ battery is low. Then each batch (one unit per worker) is claimed, screened
 (open PR or module on main: not encoded), run with `scripts/local_encode_runner/`
 and reported. Results go to `results_root`; a summary prints at the end.
 
+Holds:
+
+- `run` also refuses to start when the owner seeded or built one of your
+  packages after the last publish of the hold list. Ask the owner to publish
+  it again (`queue holds publish`).
+- The kit reads the hold list again after the claim, right before the units
+  are marked `encoding`. A unit that was held since its claim is not encoded:
+  it is reported `blocked` with category `queue-hold`, and the kit prints
+  `held, not encoded: <unit> (<hold>)`. That is not an attempt. The unit is
+  claimable again when the owner removes the hold and publishes the list.
+  The run record (`kit-run.json`) lists such units under `held`, and the
+  batch outcomes count them as `held`.
+- If the hold list cannot be read, the kit releases the batch and stops.
+- `run --dry-run` prints `held, not previewed: <unit> (<hold>)` for each held
+  unit that a claim passes over.
+
 ## When a batch stops
 
 - **Usage, rate or auth limit.** Before the encoder started a run: the unit
@@ -162,7 +181,9 @@ and reported. Results go to `results_root`; a summary prints at the end.
 uv run axiom-encode contributor publish --run <results>/run-<stamp>
 ```
 
-Per clean candidate with a passed review: a branch `contrib/<login>/<unit>`
+A candidate that is on the hold list now is not published; the kit prints
+`not published, on the hold list`. Per other clean candidate with a passed
+review: a branch `contrib/<login>/<unit>`
 on the newest main with only the module and test (origin must be
 `TheAxiomFoundation/rulespec-us`), the review record for the PR body (one
 reviewer call), and the push and draft-PR commands (`--push` runs them). For
