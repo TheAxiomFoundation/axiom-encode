@@ -44,8 +44,9 @@ from axiom_encode.corpus_resolver import (
 OPTION = "--write-candidate-review-record"
 
 # A path below a directory that belongs to one machine or one person.
-_LOCAL_PATH = re.compile(r"(?<![\w.])/(?:Users|home|root|private|tmp|var)/\S")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.\w")
+_LOCAL_PATH = re.compile(r"(?<![\w.])/(?:Users|Volumes|home|root|private|tmp|var)/\S")
+# With a top-level domain of letters: ``package@1.2.3`` is a version.
+_EMAIL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])")
 
 
 def requested_record_file(args: Any) -> Path | None:
@@ -69,29 +70,41 @@ def check_encode_review_record_request(args: Any) -> None:
         raise ValueError(f"encode {OPTION} cannot be used with --skip-reviewers")
 
 
-def _local_detail(
-    text: str, findings: Iterable[str], local_paths: Iterable[Path]
-) -> str | None:
-    """Name the kind of machine or personal detail in a record, if any.
+def _texts(value: object) -> Iterable[str]:
+    """Every text in a JSON value, as it reads before it is escaped."""
 
-    ``text`` is the record file; ``findings`` are the reviewer's texts in it.
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from _texts(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _texts(item)
+
+
+def _local_detail(texts: Iterable[str], local_paths: Iterable[Path]) -> str | None:
+    """Name the kind of machine or personal detail in ``texts``, if any.
+
+    The login name counts only in a path or before an ``@``: a name such as
+    "max" is also an ordinary word.
     """
 
-    if _LOCAL_PATH.search(text) or any(
-        len(path.parts) > 1 and str(path) in text for path in local_paths
-    ):
-        return "a machine-local path"
-    if _EMAIL.search(text):
-        return "an e-mail address"
     try:
-        login = getpass.getuser()
+        login = re.escape(getpass.getuser())
     except (ImportError, KeyError, OSError):
         login = ""
-    # Only what the reviewer wrote: a login such as "axiom" is also a word of
-    # the record's own fixed text.
-    name = re.compile(rf"(?<!\w){re.escape(login)}(?!\w)", flags=re.IGNORECASE)
-    if login and any(name.search(finding) for finding in findings):
-        return "the login name"
+    name = re.compile(
+        rf"(?<![\w.])[~/](?:[\w.+-]+/)*{login}(?!\w)|(?<!\w){login}@\w", re.IGNORECASE
+    )
+    paths = [str(path) for path in local_paths if len(path.parts) > 1]
+    for text in texts:
+        if _LOCAL_PATH.search(text) or any(path in text for path in paths):
+            return "a machine-local path"
+        if _EMAIL.search(text):
+            return "an e-mail address"
+        if login and name.search(text):
+            return "the login name"
     return None
 
 
@@ -156,8 +169,7 @@ def encode_review_record_text(
         raise ReviewRecordError(
             "the module or its companion test changed after the review"
         )
-    findings = [finding["text"] for finding in record["findings"]]
-    detail = _local_detail(text, findings, local_paths)
+    detail = _local_detail(_texts(record), local_paths)
     if detail is not None:
         raise ReviewRecordError(f"the reviewer's findings hold {detail}")
     return text

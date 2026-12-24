@@ -13,6 +13,7 @@ import copy
 import getpass
 import hashlib
 import json
+import re
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
@@ -580,41 +581,61 @@ def test_a_candidate_that_no_reviewer_read_leaves_no_record(tmp_path, capsys):
     _not_written(capsys, encode, "no reviewer ran on the final candidate")
 
 
+def _finding(text: str) -> str:
+    reply = {"score": 9.0, "passed": True, "blocking_issues": []}
+    return json.dumps({**reply, "non_blocking_issues": [text]})
+
+
 @pytest.mark.parametrize(
     "finding,reason",
     [
         ("See /Users/someone/checkout/f.yaml.", "a machine-local path"),
-        ("See {root}/f.yaml.", "a machine-local path"),
+        # In the JSON text a letter or a digit stands before these two paths.
+        ("See:\n/Users/someone/checkout/f.yaml", "a machine-local path"),
+        ("dash\u2014/Users/someone/x", "a machine-local path"),
+        ("See /Volumes/disk/x.", "a machine-local path"),
         ("Ask someone@example.org.", "an e-mail address"),
-        ("Written by {login}.", "the login name"),
+        ("See /data/{login}/f.yaml.", "the login name"),
+        ("Ask {login}@workstation.", "the login name"),
     ],
 )
 def test_a_finding_with_a_local_detail_leaves_no_record(
     tmp_path, capsys, finding, reason
 ):
     encode = Encode(tmp_path)
-    text = finding.format(root=tmp_path, login=getpass.getuser())
-    reply = {"score": 9.0, "passed": True, "blocking_issues": []}
-    reply["non_blocking_issues"] = [text]
-    assert encode.run(json.dumps(reply)) == 0
-    _not_written(capsys, encode, reason)
+    assert encode.run(_finding(finding.format(login=getpass.getuser()))) == 0
+    _not_written(capsys, encode, f"findings hold {reason}")
 
 
-def test_a_path_of_this_run_is_local_in_any_directory():
-    """The directories of the run count also outside the usual places."""
+@pytest.mark.parametrize(
+    "name", ["output", "policy_repo_path", "corpus_path", "axiom_rules_path", "home"]
+)
+def test_the_directories_of_the_run_are_local_wherever_they_are(tmp_path, capsys, name):
+    """Also when no usual start of a local path gives them away."""
 
-    text = '{"text": "See /opt/work/rulespec-us/f.yaml."}'
-    assert err._local_detail(text, [], []) is None
-    found = err._local_detail(text, [], [Path("/opt/work/rulespec-us")])
-    assert found == "a machine-local path"
+    encode = Encode(tmp_path / "e")
+    home = tmp_path / "h"
+    path = home if name == "home" else getattr(encode.args, name)
+    extra = [
+        patch.object(err, "_LOCAL_PATH", re.compile(r"(?!)")),
+        patch.object(err.getpass, "getuser", return_value="nobody-here"),
+        patch.object(err.Path, "home", return_value=home),
+    ]
+    assert encode.run(_finding(f"See {path}/f.yaml."), extra=extra) == 0
+    _not_written(capsys, encode, "findings hold a machine-local path")
 
 
-@pytest.mark.parametrize("login", ["runner", "root", "axiom"])
-def test_the_fixed_text_of_a_record_is_not_a_login_name(tmp_path, capsys, login):
-    """A common login name does not refuse every record of that machine."""
+@pytest.mark.parametrize("login", ["max", "will", "admin", "axiom", "root"])
+def test_ordinary_words_are_no_local_detail(tmp_path, capsys, login):
+    """A login name that is a word, and a version pin, refuse nothing."""
 
     encode = Encode(tmp_path)
-    assert encode.run(CLEAN, extra=[patch("getpass.getuser", return_value=login)]) == 0
+    text = (
+        "The min/max benefit will need an admin check at the root; "
+        "policyengine-us@1.2.3 differs, see us:statutes/7/2015@2026-01.x."
+    )
+    login_name = patch("getpass.getuser", return_value=login)
+    assert encode.run(_finding(text), extra=[login_name]) == 0
     assert said(capsys) == _written(encode)
 
 
