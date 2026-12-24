@@ -3,7 +3,7 @@
 A reviewed replacement may keep the start of the replaced module only while
 the source states no date. A text can print a date that starts nothing, such
 as the year in the name of an Act. The code cannot tell the two apart, so a
-person or a second model reads the text. A record holds that reading for one
+person reads the text. A record holds that reading for one
 rule and one exact text: every date that the text prints, at its offset, with
 the reason why it is no start of the rule.
 
@@ -51,6 +51,11 @@ def parse(raw):
             end = start + len(text)
             registry._one_line(item["reason"], "reason")
         readings.check_review(row)
+        # As in the registry of alternative lists: a person answers for it.
+        readings.require(
+            row["reviewer"] == registry.PENDING_REVIEWER
+            or registry._GITHUB_LOGIN.fullmatch(row["reviewer"])
+        )
         key = (row["citation_path"], row["source_text_sha256"], row["rule"])
         readings.require(key not in records)
         records[key] = row
@@ -69,26 +74,29 @@ def load():
     )
 
 
-def lookup(citation_paths, text, rule):
-    """The reviewed records of this rule and this exact text.
+def lookup(citation_path, text, rule):
+    """The reviewed record of this rule and this exact text, or ``None``.
 
-    ``citation_paths`` are the unit's requested and resolved corpus paths. A
-    pending review is no review. A file that cannot be read has no records.
+    ``citation_path`` is the unit's requested corpus path. A pending review is
+    no review. A file that cannot be read has no records.
     """
 
     try:
-        return tuple(
-            row
-            for row in load()
-            if row["citation_path"] in citation_paths
-            and row["source_text_sha256"] == registry.text_sha256(text)
-            and row["rule"] == rule
-            and "pending" not in row["reviewer"].casefold()
+        return next(
+            (
+                row
+                for row in load()
+                if row["citation_path"] == citation_path
+                and row["source_text_sha256"] == registry.text_sha256(text)
+                and row["rule"] == rule
+                and row["reviewer"] != registry.PENDING_REVIEWER
+            ),
+            None,
         )
     except Exception:
         # Fail closed on any load error, a RecursionError from a hostile line
         # included.
-        return ()
+        return None
 
 
 def recorded_dates(row):

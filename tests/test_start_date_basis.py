@@ -2056,7 +2056,8 @@ def test_the_carried_basis_is_named_only_where_the_source_gives_none():
         yaml.safe_load(text),
         SILENT,
         evidence=evidence(
-            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR)
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
         ),
         raw_content=text,
     )
@@ -2129,7 +2130,9 @@ def test_a_source_that_states_a_date_bars_the_carried_start(fields):
     source = fields.pop("source")
     refusal = sde.replacement_carry_refusal(
         evidence(
-            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR), **fields
+            replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+            unit_citation_paths=(REGULATION_UNIT,),
+            **fields,
         ),
         source_text=source,
         raw_content=PREDECESSOR,
@@ -2148,7 +2151,10 @@ def test_a_dated_proof_text_bars_the_carried_start():
         "field": "versions[0].effective_from",
         "start": date(2025, 10, 1),
     }
-    ev = evidence(replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR))
+    ev = evidence(
+        replaced_module=sde.ReplacedModule(REPLACED_PATH, PREDECESSOR),
+        unit_citation_paths=(REGULATION_UNIT,),
+    )
     assert sde.replacement_carry_refusal(ev, **arguments) is None
     assert "proof text prints a date" in str(
         sde.replacement_carry_refusal(
@@ -2160,7 +2166,7 @@ def test_a_dated_proof_text_bars_the_carried_start():
 def test_the_carry_needs_a_replaced_module_and_the_start_in_the_new_one():
     def refusal(raw_content, replaced):
         return sde.replacement_carry_refusal(
-            evidence(replaced_module=replaced),
+            evidence(replaced_module=replaced, unit_citation_paths=(REGULATION_UNIT,)),
             source_text=SILENT,
             raw_content=raw_content,
             rule_name="exemption_applies",
@@ -2262,6 +2268,31 @@ def test_only_a_replacement_manifest_may_name_a_carried_start():
     assert sbm.shape_problems([dict(entry, basis="scaffold")], replacement=True)
 
 
+@pytest.mark.parametrize("receipt_on", [True, False])
+def test_the_reader_admits_a_carried_start_only_beside_a_receipt(
+    tmp_path, monkeypatch, receipt_on
+):
+    from axiom_encode import cli
+    from axiom_encode import reviewed_replacement_receipt as receipt
+    from tests.test_reviewed_replacement_receipt import Replacement
+
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", True)
+    payload = Replacement(tmp_path, "v1-manual").payload()
+    payload[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried")]
+    monkeypatch.setattr(receipt, "REVIEWED_REPLACEMENT_RECEIPT_ENABLED", receipt_on)
+
+    def issues():
+        return cli._applied_manifest_exact_schema_issues(payload, manifest_label="m")
+
+    def basis_is_refused():
+        return any("start_basis[0].basis" in str(issue) for issue in issues())
+
+    assert (issues() == []) is receipt_on
+    assert basis_is_refused() is not receipt_on
+    del payload[receipt.BINDING_FIELD]
+    assert basis_is_refused()
+
+
 def test_verifier_refuses_a_carried_start_on_a_new_module(signed_promotion):
     repo, _model, promotion, expected = signed_promotion
     promotion[sbm.FIELD] = [dict(GOOD_ENTRY, basis="carried")]
@@ -2284,6 +2315,14 @@ def test_the_writer_signs_and_logs_a_carried_start(tmp_path, monkeypatch):
     )[sbm.FIELD]
     assert [entry["basis"] for entry in entries] == ["carried"] * 3
     assert log.getvalue().count("carried start: ") == 3
+    assert "formula of the rule changed" not in log.getvalue()
+    # The log names the start whose formula is not the replaced module's.
+    log = io.StringIO()
+    monkeypatch.setattr("sys.stderr", log)
+    old = PREDECESSOR.replace("formula: exempt", "formula: is_exempt")
+    _write(monkeypatch, *unit, sde.ReplacedModule(REPLACED_PATH, old))
+    [changed] = [line for line in log.getvalue().splitlines() if "changed" in line]
+    assert "`exemption_applies` versions[0].effective_from = 2025-10-01" in changed
     assert sbm.shape_problems(entries, replacement=True) == []
     # The writer of a new module gets no replaced module.
     with pytest.raises(ValueError, match="has no start basis"):

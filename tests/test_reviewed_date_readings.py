@@ -62,7 +62,7 @@ def record(text=TEXT, printed=PRINTED, **change):
             for start, found in printed
         ],
         "author": "Model A",
-        "reviewer": "Model B",
+        "reviewer": "@reviewer-b",
         "reviewed_at": "2026-12-24",
         "review_evidence": "docs/validator-checks.md",
         **change,
@@ -112,10 +112,20 @@ def test_a_full_record_carries_the_start(monkeypatch):
     assert_unread()
     use(monkeypatch, record())
     assert refused() == []
-    # Outer whitespace is not part of the text; the resolved path also names it.
+    # Outer whitespace is not part of the text.
     assert refused(text=f"\n  {TEXT}\n") == []
+
+
+def test_a_record_names_the_requested_unit_only(monkeypatch):
+    # The stored section is no name for one of its paragraphs: a sibling with
+    # the same words resolves to the same section.
     use(monkeypatch, record(citation_path=PARENT))
-    assert refused() == []
+    assert_unread()
+    use(monkeypatch, record())
+    assert_unread(unit_citation_paths=("us/statute/7/9012/k", PARENT))
+    assert_unread(unit_citation_paths=(PARENT, CITE))
+    [(_check, message)] = refused(unit_citation_paths=())
+    assert "requested corpus path" in message
 
 
 def test_the_writer_signs_the_start_of_a_full_record(tmp_path, monkeypatch):
@@ -171,8 +181,6 @@ def test_a_pending_review_lifts_nothing(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     use(monkeypatch, record(reviewer="pending-owner-review", reviewed_at=None))
     assert len(rdr.load()) == 1
-    assert_unread()
-    use(monkeypatch, record(reviewer="Pending review by the owner"))
     assert_unread()
     # A run that requires the review refuses the whole file.
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
@@ -246,6 +254,94 @@ def test_a_doubtful_module_or_a_scaffold_is_not_carried(monkeypatch):
     assert "scaffold" in message
 
 
+@pytest.mark.parametrize("path", ["us/statutes/42/1397jj/c/1.yaml", PATH])
+@pytest.mark.parametrize("start", ["1974-01-01", "2024-01-01"])
+def test_a_default_date_of_earlier_encodes_is_never_carried(monkeypatch, start, path):
+    # 42 USC 1397jj(c)(1) is a law of 1997 that landed with 1974-01-01. It is
+    # not on the list of modules, so the date itself must be refused.
+    assert path not in sde.doubtful_start_modules()
+
+    def assert_default(**arguments):
+        [(check, message)] = refused(start=start, path=path, **arguments)
+        assert check == WITHOUT
+        assert f"earlier encodes wrote `{start}` by default" in message
+
+    assert_default(text="The member gets an annuity.")
+    assert_default()
+    use(monkeypatch, record())
+    assert refused(path=path) == []
+    assert_default()
+
+
+def test_a_manual_unit_carries_nothing(monkeypatch):
+    manual = "us-zz/manual/agency/page-9"
+    use(monkeypatch, record(citation_path=manual))
+    for text in ("The member gets an annuity.", TEXT):
+        [(check, message)] = refused(text=text, unit_citation_paths=(manual,))
+        assert check == WITHOUT
+        assert "manual unit" in message
+
+
+def test_a_later_validate_refuses_a_carried_start_only_in_a_manual_unit():
+    """Why a manual unit carries nothing: `validate` has no replaced module."""
+
+    def later(citation, text="The member gets an annuity."):
+        return [
+            issue.check
+            for issue in sde.date_silent_start_issues(
+                yaml.safe_load(module()),
+                text,
+                corpus_citation_path=citation,
+                evidence=evidence(basis_rule=False, stated_metadata=None),
+                raw_content=module(),
+            )
+        ]
+
+    assert later("us-zz/manual/agency/page-9") == [sde.CHECK_START_UNSUPPORTED.id]
+    for citation in (CITE, "us/regulation/7/9012", "us-zz/policy/agency/page-9"):
+        assert later(citation) == later(citation, TEXT) == []
+
+
+def _refusal_with_record(monkeypatch, printed, new, old):
+    text = f"The pension of the plan ({printed}) ended."
+    use(monkeypatch, record(text, [(text.index(printed), printed)]))
+    return sde.replacement_carry_refusal(
+        evidence(
+            unit_citation_paths=(CITE,),
+            replaced_module=sde.ReplacedModule(PATH, old),
+        ),
+        source_text=text,
+        raw_content=new,
+        rule_name=RULE,
+        field="versions[0].effective_from",
+        start=date.fromisoformat(START),
+    )
+
+
+@pytest.mark.parametrize(
+    ("printed", "start"),
+    [
+        ("October 1, 2008", START),
+        ("October 2008", START),
+        ("10/1/2008-9/30/2009", START),
+        # The start of the second version.
+        ("March 5, 2011", "2011-03-05"),
+    ],
+)
+def test_a_record_that_denies_a_start_of_the_rule_lifts_nothing(
+    monkeypatch, printed, start
+):
+    two = module() + module("2011-03-05").partition("versions:\n")[2]
+    for new, old in ((two, two), (two, module()), (module(), two)):
+        message = _refusal_with_record(monkeypatch, printed, new, old)
+        assert f"the rule has the start `{start}`" in message
+
+
+def test_a_printed_start_of_another_rule_does_not_matter(monkeypatch):
+    other = module() + module("2011-03-05", "other_rule").partition("rules:\n")[2]
+    assert _refusal_with_record(monkeypatch, "March 5, 2011", other, other) is None
+
+
 def test_a_new_module_gets_nothing_from_a_record(monkeypatch):
     use(monkeypatch, record())
     [(check, message)] = refused(replaced=False)
@@ -285,10 +381,13 @@ def test_the_committed_file_loads():
         {"dates": [{"physical_start": 1, "text": "1974", "reason": " "}]},
         {"printed": PRINTED[::-1]},
         {"printed": [PRINTED[0], PRINTED[0]]},
-        {"reviewer": "model a"},
+        {"author": "@Reviewer-B"},
+        {"reviewer": "Model B"},
+        {"reviewer": "pending review"},
         {"reviewed_at": None},
         {"reviewed_at": "2999-01-01"},
         {"review_evidence": "missing.md"},
+        {"review_evidence": " "},
         {"review_evidence": "docs/../docs/validator-checks.md"},
     ],
 )
@@ -325,6 +424,18 @@ def test_the_places_of_the_printed_dates(text, places):
     found = [text[start:end] for start, end in sde.printed_date_spans(text)]
     assert found == places
     assert bool(found) == sde.text_prints_any_date(text)
+
+
+def test_the_known_gaps_of_the_date_reader():
+    """docs/reviewed-readings.md tells the reviewer to read these himself."""
+
+    for text, place in (
+        ("(October 1, 2008-2010)", "October 1"),
+        ("effective October 1, 2008-2010", "October 1, 2008"),
+    ):
+        assert [text[a:b] for a, b in sde.printed_date_spans(text)] == [place]
+    for text in ("in 1994-95", "in 2008/2009"):
+        assert sde.printed_date_spans(text) == ()
 
 
 def _strings(value):

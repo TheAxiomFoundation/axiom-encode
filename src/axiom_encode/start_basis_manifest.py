@@ -128,18 +128,42 @@ def shape_problems(value: object, *, replacement: bool = False) -> list[str]:
     return problems
 
 
-def carried_start_lines(entries: object) -> list[str]:
-    """One run-log line per ``carried`` start of a manifest's ``start_basis``."""
+def _formula(content: str, rule_name: str, field: str) -> object:
+    """What the engine computes from the version (or the rule) with this start."""
 
-    if not isinstance(entries, list):
-        return []
-    return [
-        f"carried start: `{entry['rule']}` {entry['field']} = "
-        f"{entry['effective_from']} is kept from the replaced module; the "
-        "source states no start of the rule"
-        for entry in entries
-        if isinstance(entry, dict) and entry.get("basis") == START_BASIS_CARRIED
+    [rule] = [
+        rule
+        for rule in yaml.safe_load(content)["rules"]
+        if rule.get("name") == rule_name
     ]
+    version = re.match(r"versions\[(\d+)\]", field)
+    holder = rule["versions"][int(version[1])] if version else rule
+    return holder.get("formula"), holder.get("values")
+
+
+def carried_start_lines(
+    entries: list[dict[str, str]], *, rulespec_content: str, replaced_content: str
+) -> list[str]:
+    """One run-log line per ``carried`` start of a manifest's ``start_basis``.
+
+    The line says when the formula or the values at that start changed: the
+    date is then kept for a new content.
+    """
+
+    lines = []
+    for entry in entries:
+        if entry["basis"] != START_BASIS_CARRIED:
+            continue
+        rule, field = entry["rule"], entry["field"]
+        changed = _formula(rulespec_content, rule, field) != _formula(
+            replaced_content, rule, field
+        )
+        lines.append(
+            f"carried start: `{rule}` {field} = {entry['effective_from']} is kept "
+            "from the replaced module; the source states no start of the rule"
+            + ("; the formula of the rule changed" if changed else "")
+        )
+    return lines
 
 
 def _is_calendar_date(value: object) -> bool:

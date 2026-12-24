@@ -116,6 +116,9 @@ from axiom_encode.harness.proof_validator import (
 from axiom_encode.harness.reviewed_alternative_lists import scanned_source_text
 
 SCAFFOLD_START = date(1, 1, 1)
+# The dates that earlier encodes wrote when they had none. A replacement never
+# carries one of them (:func:`replacement_carry_refusal`).
+DEFAULT_STARTS = frozenset({date(1974, 1, 1), date(2024, 1, 1)})
 MANUAL_DOCUMENT_CLASS = "manual"
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1807,9 +1810,11 @@ CHECK_START_WITHOUT_BASIS = declare_check(
         "index and label, version and start key, in files where no two rules "
         "share a label. A reviewed replacement may keep the replaced module's "
         "start of the one rule with the same name, at the same version and "
-        "start key, only while the source states no date, the module is not "
-        "on the list of doubtful starts and the signed manifest labels the "
-        "start `carried`. A date that only the unit text prints does not "
+        "start key, only while the source states no date, the unit is no "
+        "manual unit, the date is not `1974-01-01` or `2024-01-01` (which "
+        "earlier encodes wrote by default), the module is not on the list of "
+        "modules known to have an unsupported start and the signed manifest "
+        "labels the start `carried`. A date that only the unit text prints does not "
         "count when a reviewed date reading of this rule and this exact text "
         "says of every printed date why it is no start of the rule."
     ),
@@ -2218,12 +2223,14 @@ def carried_start_sites(
 
 @lru_cache(maxsize=1)
 def doubtful_start_modules() -> frozenset[str]:
-    """Landed modules whose stated start is known to have no support.
+    """Landed modules known to have a start without support.
 
-    ``data/doubtful_starts.json``: modules that landed with a scaffold or a
-    default date (``0001-01-01``, ``1974-01-01``, ``2024-01-01``), or with a
-    start that the page of the unit contradicts. A replacement never carries
-    a start of these modules. A file that cannot be read raises: nothing is
+    ``data/doubtful_starts.json``: modules found in reviews, such as Arizona
+    pages whose modules start on the date of the page capture. A replacement
+    never carries a start of these modules. The list is not complete: a module
+    that is not on it was not shown to have a good start. So the dates that
+    encodes wrote by default do not depend on it (:data:`SCAFFOLD_START`,
+    :data:`DEFAULT_STARTS`). A file that cannot be read raises: nothing is
     carried without the list.
     """
 
@@ -2261,26 +2268,46 @@ def _named_starts(content: str) -> dict[tuple[str, str], str] | None:
     }
 
 
-def _printed_dates_are_read(
-    evidence: StartDateEvidence, source_text: str, rule_name: str
-) -> bool:
-    """Whether one reviewed record covers every date that the text prints.
+def _reviewed_printed_dates(
+    requested: str, source_text: str, rule_name: str
+) -> frozenset[str] | None:
+    """The printed dates that a reviewed record says start nothing, or ``None``.
 
-    The record is for this rule and this exact text
+    The record is for this rule and this exact text of the requested unit
     (:mod:`reviewed_date_readings`). Its dates must be exactly the places
     that the detector of the barrier finds (:func:`printed_date_spans`).
     """
 
     text = scanned_source_text(source_text)
-    records = reviewed_date_readings.lookup(
-        evidence.unit_citation_paths, text, rule_name
-    )
-    if not records:
-        return False
+    record = reviewed_date_readings.lookup(requested, text, rule_name)
+    if record is None:
+        return None
+    recorded = reviewed_date_readings.recorded_dates(record)
     printed = {(start, text[start:end]) for start, end in printed_date_spans(text)}
-    return any(
-        reviewed_date_readings.recorded_dates(record) == printed for record in records
-    )
+    if recorded != printed:
+        return None
+    return frozenset(found for _start, found in recorded)
+
+
+def _is_a_start_of(printed: str, content: str, rule_name: str) -> date | None:
+    """The start of the named rule that a recorded printed date equals.
+
+    A month with a year equals the first of that month, and each side of a
+    range counts.
+    """
+
+    for stated in _stated_starts(_engine_start_payload(content)):
+        if (
+            stated.rule_name == rule_name
+            and isinstance(stated.start, date)
+            and any(
+                # A bare month needs a word in front to be read as a date.
+                text_prints_date(f"effective {part}", stated.start)
+                for part in (printed, *printed.split("-"))
+            )
+        ):
+            return stated.start
+    return None
 
 
 def replacement_carry_refusal(
@@ -2303,14 +2330,20 @@ def replacement_carry_refusal(
     text of the rule prints a date, and (3) the replaced module writes the
     same date for the one rule with the same name, at the same version and
     start key. A changed name, a moved date and a repeated name carry nothing.
-    Neither does a module on the list of doubtful starts
-    (:func:`doubtful_start_modules`): its replacement needs a basis.
+    Neither does a default date of earlier encodes (:data:`DEFAULT_STARTS`), in
+    any module, nor a module on the list of known unsupported starts
+    (:func:`doubtful_start_modules`), nor a manual unit: a later ``validate
+    --require-complete-source-unit`` has no attestation and no replaced module,
+    and it refuses such a start in a manual unit that prints no date
+    (:data:`CHECK_START_UNSUPPORTED`). A replacement then needs a basis.
 
     One barrier of (2) can be lifted, by a second decision of the same day:
     a date that the unit text prints, when a reviewed record says of every
     printed date that it is no start of this rule
-    (:func:`_printed_dates_are_read`). A date in the heading, the metadata,
-    an amendment document or a proof text stays a barrier.
+    (:func:`_reviewed_printed_dates`). A date in the heading, the metadata,
+    an amendment document or a proof text stays a barrier. A record that calls
+    a start of the rule itself, in either module, no start is wrong, and it
+    lifts nothing.
     """
 
     replaced = evidence.replaced_module
@@ -2320,12 +2353,24 @@ def replacement_carry_refusal(
         return "it is not a readable date"
     if start == SCAFFOLD_START:
         return "the `0001-01-01` scaffold is no date"
+    if start in DEFAULT_STARTS:
+        return f"earlier encodes wrote `{start}` by default"
+    if not evidence.unit_citation_paths:
+        return "the requested corpus path of the unit is not known"
+    requested = evidence.unit_citation_paths[0]
+    if is_manual_citation(requested):
+        return (
+            "the unit is a manual unit, where a later complete-source check "
+            "of the landed module refuses a start without support"
+        )
     if replaced.path in doubtful_start_modules():
         return "the replaced module is on the list of doubtful starts"
     barriers = list(evidence.snapshot_barriers(source_text))
+    reviewed: frozenset[str] | None = frozenset()
     if TEXT_PRINTS_A_DATE in barriers:
         barriers.remove(TEXT_PRINTS_A_DATE)
-        if not _printed_dates_are_read(evidence, source_text, rule_name):
+        reviewed = _reviewed_printed_dates(requested, source_text, rule_name)
+        if reviewed is None:
             barriers.append(
                 f"{TEXT_PRINTS_A_DATE}, and no reviewed date reading of this "
                 "rule covers every printed date"
@@ -2352,6 +2397,14 @@ def replacement_carry_refusal(
             f"the replaced module does not write this date for `{rule_name}` "
             f"at `{field}`"
         )
+    for printed in sorted(reviewed or ()):
+        for content in (replaced.content, raw_content):
+            stated = _is_a_start_of(printed, content, rule_name)
+            if stated is not None:
+                return (
+                    f"the reviewed date reading says that `{printed}` is no start "
+                    f"of `{rule_name}`, but the rule has the start `{stated}`"
+                )
     return None
 
 

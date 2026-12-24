@@ -14246,8 +14246,13 @@ def _add_promotion_start_basis(
     )
     if entries is not None:
         payload[_start_basis_manifest.FIELD] = entries
-        for line in _start_basis_manifest.carried_start_lines(entries):
-            print(line, file=sys.stderr)
+        if replaced_module is not None:
+            for line in _start_basis_manifest.carried_start_lines(
+                entries,
+                rulespec_content=rulespec_bytes.decode("utf-8"),
+                replaced_content=replaced_module.content,
+            ):
+                print(line, file=sys.stderr)
 
 
 def _validate_reviewed_candidate_unit(
@@ -37618,6 +37623,9 @@ def _applied_manifest_exact_schema_issues(
         # The code-computed start basis (#2212): the same contract plus the
         # one optional field. The reader admits it; the writer is off.
         variants = tuple(fields | {_start_basis_manifest.FIELD} for fields in variants)
+        replacement = False
+        if _replacement_receipt.enabled():
+            replacement = _replacement_receipt.BINDING_FIELD in payload
         issues.extend(
             ValidationIssue(
                 f"{manifest_label} {problem}",
@@ -37625,8 +37633,7 @@ def _applied_manifest_exact_schema_issues(
             )
             for problem in _start_basis_manifest.shape_problems(
                 payload[_start_basis_manifest.FIELD],
-                replacement=_replacement_receipt.enabled()
-                and _replacement_receipt.BINDING_FIELD in payload,
+                replacement=replacement,
             )
         )
     admitted_fields = frozenset().union(*variants)

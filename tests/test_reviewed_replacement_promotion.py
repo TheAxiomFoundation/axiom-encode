@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -30,7 +30,12 @@ from axiom_encode import reviewed_replacement_run as run_binding
 from axiom_encode import reviewed_replacement_universe as universe
 from axiom_encode.generalist_review_record import review_evidence_digests
 from axiom_encode.reviewed_pr_admission import AdmissionError
-from tests.environment_assertions import Names, environment_variable, hides_environment
+from tests.environment_assertions import (
+    Names,
+    environment_variable,
+    hides_environment,
+    raising,
+)
 from tests.generalist_review_fixtures import whole_review_coverage
 from tests.surrounding_context_fixtures import (
     ancestor_text_of,
@@ -761,6 +766,52 @@ def test_replacement_supersedes_every_owner(tmp_path, monkeypatch, situation, to
             roots=tuple(sorted(cli.RULESPEC_ATOMIC_MODULE_ROOTS)),
         )
         == []
+    )
+
+
+@pytest.mark.parametrize("writer_on", [True, False])
+def test_the_replaced_module_reaches_validation_and_the_start_writer(
+    tmp_path, monkeypatch, writer_on
+):
+    """Its base bytes, and only while the manifest can label a carried start.
+
+    Whole-tree validation is stubbed, so this needs no engine. The run stops
+    in the writer, or at the receipt when the writer is off.
+    """
+
+    from axiom_encode import start_basis_manifest
+    from axiom_encode.harness.start_date_evidence import ReplacedModule
+
+    class Stop(Exception):
+        pass
+
+    run = Writer(tmp_path, "v1-manual")
+    run.tools = SimpleNamespace(identities={})
+    seen = {}
+    validate = run._validate
+
+    def validated(result, **kwargs):
+        seen["validation"] = vars(result).get(cli._REPLACED_MODULE_ATTR)
+        return validate(result, **kwargs)
+
+    writer = Mock(side_effect=raising(Stop))
+    monkeypatch.setattr(run, "_validate", validated)
+    monkeypatch.setattr(receipt, "build_binding", Mock(side_effect=raising(Stop)))
+    monkeypatch.setattr(start_basis_manifest, "START_BASIS_WRITER_ENABLED", writer_on)
+    monkeypatch.setattr(start_basis_manifest, "promotion_start_basis", writer)
+    monkeypatch.setattr(
+        universe, "validate_replacement", lambda *_a, **_k: {"passed": True}
+    )
+    monkeypatch.setattr(universe, "binding_field", lambda *_a, **_k: {})
+    with pytest.raises(Stop):
+        run.run(monkeypatch)
+    if writer_on:
+        seen["writer"] = writer.call_args.kwargs["replaced_module"]
+    assert writer.called is writer_on
+    base = ReplacedModule(PRIMARY, run.blob(run.base, PRIMARY).decode())
+    assert base.content != run.blob(run.head, PRIMARY).decode()
+    assert seen == (
+        {"validation": base, "writer": base} if writer_on else {"validation": None}
     )
 
 

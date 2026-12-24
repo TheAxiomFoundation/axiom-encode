@@ -96,17 +96,25 @@ one JSON object on one line:
 
 | Field | Meaning |
 |---|---|
-| `citation_path` | The corpus citation path of the unit, as requested or as resolved to its stored row. |
+| `citation_path` | The requested corpus citation path of the unit. For a paragraph that is cut from a stored section, this is the path of the paragraph, not of the section. |
 | `source_text_sha256` | The digest of the unit text without outer whitespace. |
 | `rule` | The name of the one rule that the reading is about. |
 | `dates` | Every printed date in source order: `physical_start`, `text` (verbatim) and `reason`, one line that says why this date is no start of the rule. |
-| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above, but `reviewer` is a GitHub login (`@name`): a person answers for the reading. |
 
 The dates of a record must be exactly the places that the script prints. A date
 that the record misses, a second occurrence of the same date included, leaves
 the barrier in place. So does a date in the heading, the corpus metadata, an
 amendment document or a start-date proof text: no record covers those. A
-module on the list of doubtful starts carries nothing, with or without a record.
+manual unit, a module on the list of known unsupported starts, and the default
+dates `1974-01-01` and `2024-01-01` carry nothing, with or without a record. A
+record that names a date on which the same rule starts, in the old or the new
+module, contradicts the module and lifts nothing.
+
+**Read the whole text yourself.** The script does not see every date. In
+`October 1, 2008-2010` it finds one place, and never the second year. In
+`1994-95` and `2008/2009` it finds nothing. If such a form can be a start of the
+rule, do not approve the record.
 
 A pending review lifts nothing, also in a local run. A malformed line switches
 off the whole file. Run `uv run pytest tests/test_reviewed_date_readings.py`
