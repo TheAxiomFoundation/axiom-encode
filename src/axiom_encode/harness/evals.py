@@ -171,6 +171,7 @@ from axiom_encode.toolchain import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from ..replacement_check import _load_yaml as load_replacement_record_yaml
+from ..yaml_anchor_limit import OversizedDraftError, check_written_out_size
 from . import import_load_guard as _import_load_guard
 from . import surrounding_context as _surrounding_context
 from .amendment_timing import amendment_timing_issues
@@ -12109,6 +12110,8 @@ def _evaluate_generated_artifact_with_repairs(
             return metrics
         if repair_log is not None:
             repair_log.extend(repairs)
+        # Staging could not measure a module that did not parse before.
+        check_written_out_size(rulespec_file.read_text(), rulespec_file.name)
 
 
 def _quoted_source_scalar_repairs(repairs: Sequence[str]) -> list[str]:
@@ -12907,6 +12910,7 @@ def _run_prompt_eval_with_empty_artifact_retry(
 ) -> tuple[EvalPromptResponse, bool, int, frozenset[Path]]:
     """Run an eval within the execution-identity-bound artifact attempt limit."""
 
+    retry_count = 0
     _resume_eval_case_budget()
     try:
         if (
@@ -12958,7 +12962,6 @@ def _run_prompt_eval_with_empty_artifact_retry(
             include_tests=include_tests,
             repair_candidate_tests_only=repair_candidate is not None,
         )
-        retry_count = 0
         for _attempt in range(1, _EMPTY_ARTIFACT_MAX_ATTEMPTS):
             if response.workspace_artifacts is not None:
                 # The retry may exit naturally and read live workspace files.
@@ -13009,6 +13012,13 @@ def _run_prompt_eval_with_empty_artifact_retry(
             ):
                 break
         return response, wrote_artifact, retry_count, frozenset(materialized_paths)
+    except OversizedDraftError as exc:
+        # Nothing stays on disk, so no later step loads the draft.
+        _clear_eval_target_artifacts(output_file, artifact_root)
+        response.error = (
+            f"{exc} Last error: {response.error}" if response.error else str(exc)
+        )
+        return response, False, retry_count, frozenset()
     finally:
         _pause_eval_case_budget()
 
@@ -22464,6 +22474,7 @@ def _normalize_main_eval_content(
     source_text: str | None = None,
 ) -> str:
     """Normalize generated main artifacts according to their format."""
+    check_written_out_size(_clean_generated_file_content(content), target_path.name)
     with _pipeline_repair_scope():
         return _normalize_main_eval_content_steps(
             content,
@@ -23518,6 +23529,9 @@ def _stage_companion_test_content(
     stripped_test_output_names: set[str],
 ) -> str:
     """Run the staging steps on a companion test file and record each change."""
+
+    # The steps read the text after the comma step, which can make it parse.
+    check_written_out_size(_normalize_comma_numeric_literals(content), test_path.name)
 
     def run(repair: str, step: Callable[[str], str]) -> None:
         nonlocal content
@@ -24667,6 +24681,7 @@ def _materialize_tests_only_repair_artifact(
         bundled_test = candidate_files.get(expected_test_path.name)
         if bundled_test is not None:
             test_content = bundled_test
+    check_written_out_size(test_content, expected_test_path.name)
     if test_content is None:
         return False
     model_test_content = test_content
