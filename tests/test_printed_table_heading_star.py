@@ -75,7 +75,7 @@ def _states(text: str) -> bool:
         f"{HEADINGS} {_rows()}",
         f"Appendix A SNAP Income Limits {TABLE}",
         f"{TABLE} Page 5.",
-        f"{TABLE} Effective October 1, 2025 {TABLE}",
+        f"{TABLE} Effective October 1, 2025",
         TABLE.replace("member $349 $457 $541 $131", "person +$349 +$457 +$541 +$131"),
         # The start of the page in the issue.
         "Household Size Maximum Net Monthly Income (100% FPIG) 130% FPIG Maximum "
@@ -162,6 +162,16 @@ STAR = "Income* 160% FPIG"
         "Each additional member $349 $131",
         "Household Size Maximum Net Monthly Income Maximum Gross Monthly Income* "
         "160% FPIG Maximum Thrifty Food Plan 1 $911 $187 2 $1,207 $353",
+        # An amount that is also printed elsewhere: the check asks for a number
+        # once, so a module could leave one of the two out.
+        TABLE.replace("$911", "$0"),
+        TABLE.replace("$911", "$3"),
+        TABLE.replace("$911", "$1,187"),
+        TABLE.replace("$911", "$130"),
+        TABLE.replace("$911", "$1.60"),
+        TABLE.replace("member $349", "member $457"),
+        f"{TABLE} Page 911",
+        f"{TABLE} {TABLE}",
         # More percentages than printed columns.
         TABLE.replace("(100% FPIG)", "(100% FPIG) 165% FPIG"),
         # The columns are all printed under one reading of the labels only.
@@ -342,6 +352,12 @@ def test_the_amounts_for_each_further_member_are_asked_for():
 ONCE = "(household_size - largest_tabulated_household_size) * "
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="These checks ask for each printed number, not for its place or its "
+    "use, also in a table without a star.",
+)
+@pytest.mark.parametrize("source", [TABLE, TABLE.replace("*", "")])
 @pytest.mark.parametrize(
     ("module", "cases"),
     [
@@ -351,12 +367,8 @@ ONCE = "(household_size - largest_tabulated_household_size) * "
     ],
     ids=["swapped columns", "further amount added once"],
 )
-def test_wrong_uses_of_the_amounts_are_read_as_without_a_star(module, cases):
-    # These checks ask for each printed number, not for its place or its use.
-    # That gap is the same for a table without a star. The test states it, so
-    # that a change that closes it is seen.
-    assert _issues(module, cases, TABLE.replace("*", "")) == []
-    assert _issues(module, cases) == []
+def test_a_wrong_use_of_the_amounts_is_refused(module, cases, source):
+    assert _issues(module, cases, source) != []
 
 
 @pytest.mark.parametrize(
@@ -375,9 +387,10 @@ def test_a_calculation_beside_the_table_keeps_its_demand(sentence):
     }
 
 
-def test_a_long_run_of_labels_is_read_in_one_pass():
-    text = "Household Size" + " Maximum Gross Monthly Income* 160% FPIG" * 2000
-    assert sc._proven_printed_size_tables(text) == frozenset()
+def test_a_table_has_at_most_twenty_labels():
+    label = " Maximum Gross Monthly Income* 160% FPIG"
+    assert sc._PRINTED_SIZE_TABLE.search("Household Size" + label * 20 + " 1 $1")
+    assert not sc._PRINTED_SIZE_TABLE.search("Household Size" + label * 21 + " 1 $1")
 
 
 def test_the_prompt_index_reads_the_page_as_the_check_does():

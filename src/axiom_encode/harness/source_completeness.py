@@ -9595,8 +9595,8 @@ def _worksheet_referral_typography_spans(
 # Maximum Gross Monthly Income* 160% FPIG Maximum Thrifty Food Plan 1 $973 ...`.
 # The labels are a closed list, so that a heading that states how a column is
 # worked out, or names one that is not printed, is never read as a label. A
-# label takes the percentage behind it for good, which also keeps the search
-# linear.
+# label takes the percentage behind it for good, so labels without rows are given
+# up at once. At most 20 labels and sizes up to 99 are read.
 _PRINTED_SIZE_TABLE_PERCENTAGE = r"\d{1,3}(?:\.\d+)?%\s+FPIG"
 _PRINTED_SIZE_TABLE_LABEL = (
     r"(?:Maximum\s+(?:Net|Gross)\s+Monthly\s+Income\*?"
@@ -9669,6 +9669,31 @@ def _is_complete_printed_size_table(table: re.Match[str]) -> bool:
     )
 
 
+def _each_printed_amount_is_asked_for(unit_source_text: str) -> bool:
+    """Whether each dollar amount differs from every other number of the unit.
+
+    Numeric recall asks for a number once, however often it is printed. Of two
+    equal numbers, such as an amount in two columns or `$3` and the size 3, a
+    module could leave one out.
+    """
+
+    amounts: list[Decimal] = []
+    others: set[Decimal] = set()
+    for number in re.finditer(
+        r"(?P<dollar>\$)?(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)(?P<percent>%)?",
+        unit_source_text,
+    ):
+        value = Decimal(number["value"].replace(",", ""))
+        if number["dollar"]:
+            amounts.append(value)
+        else:
+            others.add(value)
+            if number["percent"]:
+                others.add(value / 100)
+    # Recall does not ask for a zero.
+    return 0 not in amounts and len(set(amounts) - others) == len(amounts)
+
+
 def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
     """The tables of a unit that holds only printed tables and their titles.
 
@@ -9683,7 +9708,9 @@ def _proven_printed_size_tables(unit_source_text: str) -> frozenset[str]:
     rest = list(unit_source_text)
     for table in tables:
         rest[table.start() : table.end()] = " " * len(table[0])
-    if not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch("".join(rest)):
+    if not _PRINTED_SIZE_TABLE_PAGE_TITLE.fullmatch(
+        "".join(rest)
+    ) or not _each_printed_amount_is_asked_for(unit_source_text):
         return frozenset()
     return frozenset(table[0] for table in tables)
 
