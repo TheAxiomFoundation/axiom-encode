@@ -32624,13 +32624,16 @@ def _companion_test_issues(
         )
         if not any(row.lower is None or x > row.lower for x in bracket_inputs(branch)):
             missing_formula_branches = (*missing_formula_branches, branch)
+    # A rule bound to another clause has its source. Sharing this clause's
+    # numbers is no reason to tell the encoder to quote this clause on it.
+    rules_bound_to_a_clause = set().union(*principal_formula_clause_rules.values())
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
             printed_operations=printed_operations,
             corpus_citation_path=corpus_citation_path,
             principal_rules=principal_rules,
-            bound_rule_names=principal_formula_clause_rules[branch],
+            bound_rule_names=rules_bound_to_a_clause,
             asserted_by_rule=asserted_by_rule,
             extract_numeric_occurrences=extract_numeric_occurrences,
             numeric_value_is_grounded=numeric_value_is_grounded,
@@ -37657,6 +37660,62 @@ def _rules_without_stray_numbers(
     return frozenset(rules) - refused
 
 
+def _condition_rule_trace(
+    execution: _FormulaExecution,
+    rules: Mapping[str, dict[str, Any]],
+    *,
+    case: dict[str, Any],
+    formula_environment: dict[str, Any],
+    dependency_environment: dict[str, Any],
+) -> tuple[_FormulaTraceStep, ...]:
+    """Add the tests of each yes-or-no rule that decides a reached condition.
+
+    A rule decides a condition when the opposite value of the rule alone would
+    turn the condition. One that is only named beside another true test, or is
+    never evaluated, says nothing about how the case got its result.
+    """
+
+    environment = _case_formula_identifier_environment(
+        case,
+        formula_environment=formula_environment,
+        dependency_environment=dependency_environment,
+    )
+    if environment is None:
+        return execution.trace
+    trace = list(execution.trace)
+    pending = [selector for step in trace for selector in step.selectors]
+    seen: set[str] = set()
+    while pending:
+        condition = pending.pop()
+        value = _evaluate_formula_selector(condition, environment)
+        names = set(_FORMULA_IDENTIFIER.findall(condition)) & rules.keys() - seen
+        for name in sorted(names):
+            held = environment.get(name)
+            if not isinstance(value, bool) or not isinstance(held, bool):
+                continue
+            turned = _evaluate_formula_selector(
+                condition, {**environment, name: not held}
+            )
+            if turned is not (not value):
+                continue
+            replay = _case_formula_execution(
+                rules[name],
+                case,
+                formula_environment=formula_environment,
+                dependency_environment=dependency_environment,
+            )
+            if replay is None:
+                continue
+            seen.add(name)
+            steps = (
+                *replay.trace,
+                _FormulaTraceStep("condition-rule", (replay.leaf,), 0),
+            )
+            trace.extend(steps)
+            pending.extend(selector for step in steps for selector in step.selectors)
+    return tuple(trace)
+
+
 def _formula_execution_is_source_branch_witness(
     execution: _FormulaExecution | None,
     branch: SourceStructureBranch,
@@ -37891,41 +37950,18 @@ def _formula_execution_is_source_branch_witness(
             formula_environment=formula_environment,
             dependency_environment=independent_environment,
         )
-        reached_trace = tuple(step for _, replay in reached for step in replay.trace)
-        # A condition may name a reached yes-or-no rule. Read the constants that
-        # rule compares as if the condition stated them itself.
-        reached_rules = {
-            name: expansion_rules[name]
-            for name in _reached_local_formula_dependency_names(
-                execution,
-                case,
-                principal_rules=principal_rules,
-                formula_environment=formula_environment,
-                dependency_environment=independent_environment,
-            )
-            & expansion_rules.keys()
-        }
-        expanded_trace = tuple(
-            replace(
-                step,
-                selectors=tuple(
-                    _expand_reached_formula_dependencies(
-                        selector,
-                        principal_rules=reached_rules,
-                        case=case,
-                        formula_environment=formula_environment,
-                        dependency_environment=independent_environment,
-                    )
-                    if reached_rules.keys() & set(_FORMULA_IDENTIFIER.findall(selector))
-                    else selector
-                    for selector in step.selectors
-                ),
-            )
-            for step in reached_trace
+        traces = []
+        if expanded != execution.leaf:
+            traces.append(tuple(step for _, replay in reached for step in replay.trace))
+        condition_trace = _condition_rule_trace(
+            execution,
+            corroborated_rules,
+            case=case,
+            formula_environment=formula_environment,
+            dependency_environment=independent_environment,
         )
-        traces = [reached_trace] if expanded != execution.leaf else []
-        if expanded_trace != reached_trace:
-            traces.append(expanded_trace)
+        if condition_trace != execution.trace:
+            traces.append(condition_trace)
         if not any(
             matches(replace(execution, leaf=expanded, trace=trace)) for trace in traces
         ):
