@@ -215,7 +215,9 @@ def encode_review_record_text(
                 raise
             withheld = "they do not form a valid record"
         else:
-            withheld = _local_detail(_texts(record), local_paths)
+            # Also the uncut findings: a cut can leave the first half of an
+            # address or a path, which is not found in the record itself.
+            withheld = _local_detail(_texts([record, review.issues]), local_paths)
     if withheld is not None:
         if status == STATUS_PASSED:
             raise ReviewRecordError(

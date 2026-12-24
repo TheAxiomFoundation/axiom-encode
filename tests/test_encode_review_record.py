@@ -769,6 +769,38 @@ def test_a_failed_review_stays_known_when_its_findings_are_withheld(
         crs._ledger_step(ledger, passed)
 
 
+@pytest.mark.parametrize("passed", [False, True], ids=["failed", "passed"])
+@pytest.mark.parametrize(
+    "detail,withheld",
+    [
+        ("secretname@example.org", "an e-mail address"),
+        ("/Users/secretname/checkout/f.yaml", "a machine-local path"),
+    ],
+    ids=["e-mail", "path"],
+)
+def test_a_local_detail_across_the_cut_of_a_finding_is_found(
+    tmp_path, capsys, detail, withheld, passed
+):
+    """A finding text is cut at 1,000 characters; the rest is not in a record."""
+
+    encode = Encode(tmp_path)
+    # The cut leaves "secretname" of the address and "/Use" of the path.
+    kept = 10 if "@" in detail else 4
+    text = "x" * (crr.DEFAULT_MAX_FINDING_CHARS - kept - 1) + " " + detail
+    reply = {"score": 9.0 if passed else 3.0, "passed": passed}
+    reply["blocking_issues"] = [] if passed else [text]
+    reply["non_blocking_issues"] = [text] if passed else []
+    assert encode.run(json.dumps(reply)) == 0
+    if passed:
+        reason = f"findings cannot be recorded: {withheld}"
+        _not_written(capsys, encode, reason, "passed")
+        return
+    assert said(capsys) == _written(encode, "error")
+    record = crr.load_record_file_text(encode.file.read_text())
+    assert record["error"].endswith(f"findings are withheld: {withheld}")
+    assert record["findings"] == [] and "secret" not in encode.file.read_text()
+
+
 def test_a_failed_review_that_forms_no_record_stays_known(tmp_path, capsys):
     encode = Encode(tmp_path)
     refusal = crr.ReviewRecordError("a reason that quotes a finding")
@@ -813,11 +845,14 @@ def test_the_line_counts_the_advisory_findings_of_the_review(tmp_path, capsys):
 # --- A write that fails ---------------------------------------------------------
 
 
-def test_a_write_failure_is_visible_and_changes_nothing(tmp_path, capsys):
+@pytest.mark.parametrize("review,status", [(PASS, "passed"), (FAIL, "failed")])
+def test_a_write_failure_is_visible_and_changes_nothing(
+    tmp_path, capsys, review, status
+):
     encode = Encode(tmp_path)
     full = patch.object(err, "write_record_files", side_effect=OSError("disk full"))
-    assert encode.run(extra=[full]) == 0
-    _not_written(capsys, encode, "OSError: disk full", "passed")
+    assert encode.run(review, extra=[full]) == 0
+    _not_written(capsys, encode, "OSError: disk full", status)
 
 
 @pytest.mark.parametrize("name", ["record.json", "record.json.raw.txt"])

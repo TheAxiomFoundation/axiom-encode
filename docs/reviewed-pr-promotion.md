@@ -969,6 +969,13 @@ model call, changes no prompt, and never changes the result of the encode.
 | `unbound` | A review ran, but the module can have no record (for example zero rules). | No. |
 | `none` | No reviewer ran on the final candidate. | No. |
 
+The line can also say `not_written` with a status that has a verdict. For
+`passed`, the candidate is not clean, or the findings cannot be recorded (a
+local detail, or more than 64 findings). For any verdict, the module or its
+companion test changed after the review, or the write failed. The field
+`reason` says which. Nothing can be handed over then: a runner treats a
+`not_written status=failed` as a review that did not pass.
+
 **A second review of the same bytes.** Only the publisher refuses one: a later
 record for the same bytes is refused by `scripts/publish_candidate_review.py`,
 and only when the first record was given to it. The check of the signing run
@@ -1005,7 +1012,8 @@ Limits and conditions:
   body holds two.
 - No finding text with a machine-local path, an e-mail address, or the login
   name in a path or before an `@` is written: a passed review with such a
-  finding leaves no record, any other an `error` record. A login name alone in
+  finding leaves no record, any other an `error` record. The whole finding is
+  searched, also the part that the record cuts off. A login name alone in
   a sentence is not found and is written, because it can be an ordinary word.
   The raw output is not searched: keep it local.
 - The file must not exist, its directory must, and it must be outside the
