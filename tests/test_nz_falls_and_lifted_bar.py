@@ -15,8 +15,7 @@ OTHERS = ("us/statute/26/32", "ca/statute/x/1", "uk/statute/x/1", "de/statute/x/
 PAIR = "complete-source-unit:tests/exception-pair-missing"
 
 FALLS = "the tax year in which the relationship period falls"
-LEVY = f"The kite levy is the yearly levy (divided by 52) for {FALLS}."
-CLASS = "A pilot who falls within the junior class is entitled to a grant of $50."
+LEVY = f"The kite levy for a pilot is the yearly rate (divided by 52) for {FALLS}."
 BAR = (
     "The formula in subsection (2) should not be used to calculate an amount of levy "
     "except for the purposes of determining the amount of the levy for the single day."
@@ -24,10 +23,18 @@ BAR = (
 FACT = "determining_amount_for_single_day"
 
 
-def cues(text, citation=NZ):
-    with sc._condition_cue_scope(citation):
-        found = sc._source_exception_or_applicability_matches(text)
-    return [cue.group() for cue in found]
+def asks_for_a_pair(text, citation=NZ):
+    """Whether "falls" makes the check ask for a pair of cases."""
+
+    branches = sc.recognize_source_structure(text, corpus_citation_path=citation)
+    asked = sc._source_exception_branches(
+        text,
+        branches=branches,
+        active_branches=branches,
+        deferred_paths=set(),
+        corpus_citation_path=citation,
+    )
+    return any("falls" in branch.text for branch in asked)
 
 
 def direction(text, citation=NZ):
@@ -95,135 +102,148 @@ def findings(text, rules, cases, inputs, citation=NZ):
 @pytest.mark.parametrize(
     "text",
     [
-        FALLS,
-        f"{FALLS}; and",
-        f"The levy is the rate for {FALLS}.",
-        "the week in which that day falls.",
-        "The tax year\nin which the relationship period\nfalls;",
+        LEVY,
+        f"The levy is the rate for {FALLS}; and",
+        f"Rate of levy\n2\nThe levy means the average income of {FALLS}.",
+        f"The levy is the amount of tax for\u2014\ni\n{FALLS}; and\nii\nthe year after.",
     ],
 )
-def test_a_verb_that_names_a_time_is_no_condition(text):
-    assert cues(text) == []
+def test_a_verb_that_dates_an_amount_is_no_condition(text):
+    assert not asks_for_a_pair(text)
     # Every other country reads as before: only the UK leaves the verb out.
     for citation in OTHERS:
-        assert cues(text, citation) == ([] if citation.startswith("uk") else ["falls"])
+        assert asks_for_a_pair(text, citation) is not citation.startswith("uk/")
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "Der Betrag steigt, falls der Antrag gestellt wird.",
-        "the pilot's income falls below $160.",
-        CLASS,
-        "The levy isn't due for a week in which a holiday falls.",
-        "any week in which the pay day falls.",
-        "the week in which the pilot's income falls.",
-        "the week in which the relationship period falls below 30 days.",
-        # What follows can state a condition without a word for one.
-        f"The grant is for {FALLS}, to a pilot in the junior class.",
-        f"The grant is for {FALLS}:\nb\nfor a pilot in the junior class, $50.",
-        f"{FALLS} and the pilot is resident.",
-        "the tax year in which the relationship period falls due.",
-        "The tax year. In which the relationship period falls.",
+        "The levy is the rate for the day, falls der Antrag gestellt wird.",
+        "A pilot who falls within the junior class is entitled to a grant.",
+        "The levy is due if the pilot's income falls below $160.",
+        # The time itself is the condition.
+        f"The pilot isn't entitled to a grant for {FALLS}.",
+        f"A levy is payable for {FALLS}.",
+        f"The levy is $5 for {FALLS}.",
+        f"The levy is only the rate for {FALLS}.",
+        f"The grant is not payable, except for {FALLS}.",
+        "The levy is the rate for a week in which a holiday falls.",
+        "The levy is the rate for the week in which the pilot's birthday falls.",
+        # The income drops.
+        "The levy is the rate for the month in which the income for the month falls.",
+        # What stands before or behind it can state a condition.
+        f"The pilot being resident, the levy is the rate for {FALLS}.",
+        f"The levy of a pilot who is resident is the rate for {FALLS}.",
+        f"The levy is the rate for {FALLS}, to a pilot in the junior class.",
+        f"The levy is the rate for {FALLS}:\nb\nfor a junior pilot, $50.",
+        f"The levy is the rate for {FALLS}\nb\nfor a junior pilot, $50.",
+        f"The levy is the rate for {FALLS} and the pilot is resident.",
+        "The levy is the rate for the tax year in which the period falls due.",
     ],
 )
 def test_any_other_falls_keeps_its_demand(text):
-    assert cues(text) == ["falls"]
+    assert asks_for_a_pair(text)
 
 
 @pytest.mark.parametrize(
     "formula, amount, missing",
     [
-        ("yearly_levy / weeks", 10, []),
-        ("yearly_levy", 520, ["formula-branch-unwitnessed"]),
-        ("yearly_levy * weeks", 27040, ["formula-branch-unwitnessed"]),
+        ("yearly_rate / weeks", 10, []),
+        ("yearly_rate", 520, ["formula-branch-unwitnessed"]),
+        ("yearly_rate * weeks", 27040, ["formula-branch-unwitnessed"]),
     ],
 )
 def test_the_levy_needs_no_pair_and_still_needs_its_formula(formula, amount, missing):
     rules = [("weeks", "Integer", "52", {}), ("kite_levy", "Money", formula, {})]
-    cases = [({"yearly_levy": 520}, {"kite_levy": amount})]
-    inputs = {"yearly_levy": "Money"}
+    cases = [({"yearly_rate": 520}, {"kite_levy": amount})]
+    inputs = {"yearly_rate": "Money"}
     missing = [f"complete-source-unit:tests/{check}" for check in missing]
     assert findings(LEVY, rules, cases, inputs) == missing
-    # Without the change no module passed.
     assert PAIR in findings(LEVY, rules, cases, inputs, "us/statute/kites/8")
-
-
-@pytest.mark.parametrize("reads_the_class", [True, False])
-def test_a_module_that_ignores_the_class_is_still_refused(reads_the_class):
-    formula = "if in_junior_class: grant_rate else: 0" if reads_the_class else "50"
-    cases = [
-        ({"in_junior_class": junior}, {"grant": 50 if junior or formula == "50" else 0})
-        for junior in (True, False)
-    ]
-    rules = [("grant_rate", "Integer", "50", {}), ("grant", "Money", formula, {})]
-    found = findings(CLASS, rules, cases, {"in_junior_class": "Boolean"})
-    assert found == ([] if reads_the_class else [PAIR])
-
-
-def test_the_named_time_does_not_hide_the_exception_before_it():
-    text = f"The formula isn't used, except to work out the levy for {FALLS}."
-    with sc._condition_cue_scope(NZ):
-        assert sc._source_exception_condition_text(text).startswith("except to work")
-    with sc._condition_cue_scope("uk/statute/x/1"):
-        assert sc._source_exception_condition_text(text) == "falls."
 
 
 # --- "should not be used ... except" ----------------------------------------
 
 
 def judged(name, formula, *, text=BAR, citation=NZ, description=""):
-    """Whether a Judgment that reads the exception's fact passes."""
+    """Whether a Judgment that reads one fact, or "not" that fact, passes."""
 
-    truth = {FACT: (True, False), f"not {FACT}": (False, True)}[formula]
+    fact = formula.removeprefix("not ")
     cases = [
-        ({FACT: given}, {name: "holds" if value else "not_holds"})
-        for given, value in zip((True, False), truth, strict=True)
+        ({fact: given}, {name: "holds" if given is (formula == fact) else "not_holds"})
+        for given in (True, False)
     ]
     rules = [(name, "Judgment", formula, {"description": description})]
-    found = findings(text, rules, cases, {FACT: "Boolean"}, citation)
+    found = findings(text, rules, cases, {fact: "Boolean"}, citation)
     assert found in ([], [PAIR])
     return not found
 
 
 @pytest.mark.parametrize(
-    "name",
-    [
-        "formula_may_be_used",
-        "formula_used",
-        "subsection_2_formula_applies",
-        "formula_available_for_single_day",
-    ],
+    "start", ["", "However, ", "For the purposes of this section, "]
 )
-def test_the_exception_lets_the_formula_be_used(name):
-    assert judged(name, FACT)
-    assert not judged(name, f"not {FACT}")
+@pytest.mark.parametrize(
+    "name", ["formula_may_be_used", "formula_used", "subsection_2_formula_applies"]
+)
+def test_the_exception_lets_the_formula_be_used(name, start):
+    text = start + (BAR if not start else BAR.replace("The", "the", 1))
+    may = "Whether the formula in subsection (2) may be used under this section."
+    for description in ("", may):
+        assert judged(name, FACT, text=text, description=description)
+        assert not judged(name, f"not {FACT}", text=text, description=description)
     # Read backwards, as it was and as other countries still are.
-    assert not judged(name, FACT, citation="us/statute/kites/8")
-    assert judged(name, f"not {FACT}", citation="us/statute/kites/8")
+    assert not judged(name, FACT, text=text, citation="us/statute/kites/8")
+    assert judged(name, f"not {FACT}", text=text, citation="us/statute/kites/8")
+
+
+HEADED = f"Restriction on use\n{BAR}"
+KITE = "The kite must not be used, except for {}."
 
 
 @pytest.mark.parametrize(
-    "name, description",
+    "text, name, fact, description",
     [
-        ("formula_must_not_be_used", ""),
-        ("formula_use_prohibited", ""),
-        ("formula_use_ceases", ""),
-        ("formula_does_not_apply", ""),
-        ("other_method_used", ""),
-        ("subsection_3_formula_used", ""),
-        ("levy_state", ""),
-        ("formula_used", "The formula must not be used."),
+        # The output can state the bar, or what applies instead.
+        (BAR, "formula_must_not_be_used", FACT, ""),
+        (BAR, "formula_use_prohibited", FACT, ""),
+        (BAR, "formula_use_ceases", FACT, ""),
+        (BAR, "formula_is_excluded", FACT, ""),
+        (BAR, "other_formula_used", FACT, ""),
+        (BAR, "subsection_3_formula_used", FACT, ""),
+        (BAR, "levy_state", FACT, ""),
+        (BAR, "formula_used", FACT, "The formula must not be used."),
+        (BAR, "formula_used", FACT, "True when the formula must not be used."),
+        (BAR, "formula_used", FACT, "May be used, as the bar does not apply."),
+        (HEADED, "restriction_applies", FACT, ""),
+        (BAR, "single_day_applies", FACT, ""),
+        (
+            "The daily rate must not be used to work out the weekly rate, except for a "
+            "display.",
+            "weekly_rate_applies",
+            "display",
+            "",
+        ),
+        # The fact or the exception is in negative words.
+        (KITE.format("a non-resident pilot"), "kite_used", "pilot_is_non_resident", ""),
+        (KITE.format("a non-resident pilot"), "kite_used", "pilot_is_resident", ""),
+        (KITE.format("a missing record"), "kite_used", "record_is_missing", ""),
+        (KITE.format("a paid levy"), "kite_used", "levy_unpaid", ""),
+        # The bar has a limit of its own, or the exception two parts.
+        (
+            "The kite must not be used on a Sunday, except for a race.",
+            "kite_used",
+            "race",
+            "",
+        ),
+        (KITE.format("a race or a display"), "kite_used", "race", ""),
     ],
 )
-def test_an_output_that_may_state_the_bar_keeps_its_reading(name, description):
-    assert judged(name, f"not {FACT}", description=description)
-    assert not judged(name, FACT, description=description)
-
-
-def test_a_negative_name_that_the_check_knows_is_read_the_right_way():
-    assert judged("formula_is_excluded", f"not {FACT}")
-    assert not judged("formula_is_excluded", FACT)
+def test_a_doubtful_output_or_fact_keeps_its_reading(text, name, fact, description):
+    options = {"text": text, "description": description}
+    for formula in (fact, f"not {fact}"):
+        assert judged(name, formula, **options) == judged(
+            name, formula, **options, citation="us/statute/kites/8"
+        )
 
 
 @pytest.mark.parametrize("amount", ["7", "0"])
@@ -238,6 +258,7 @@ def test_a_module_that_ignores_the_exception_is_refused(amount):
 def test_each_verb_of_the_issue_is_read_as_a_bar(verb, cue):
     text = f"and\nb\nthe formula {verb} not be used to work out a levy, {cue};"
     assert direction(text) == "enable"
+    assert "enable, where the output's name says" in f"[{direction(text)}]"
     assert {direction(text, citation) for citation in OTHERS} == {"exclude"}
 
 
@@ -252,7 +273,6 @@ def test_each_verb_of_the_issue_is_read_as_a_bar(verb, cue):
         "The formula must not be used, except for a display if the pilot is resident.",
         "The formula must not be used, except as provided in subsection (3).",
         "The formula must not be used, except that a pilot may use it on Sundays.",
-        "The formula must not be used to find who is entitled, except on Sundays.",
         "The levy must be paid, except on Sundays.",
     ],
 )

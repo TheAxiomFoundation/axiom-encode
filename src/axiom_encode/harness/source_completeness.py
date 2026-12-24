@@ -46139,6 +46139,10 @@ def _source_exception_branches(
             deferred_paths=deferred_paths,
         ):
             continue
+        if corpus_citation_path.startswith("nz/") and _nz_falls_dates_an_amount(
+            source_text, match
+        ):
+            continue
         clause = next(
             (
                 (start, end, text)
@@ -46306,31 +46310,41 @@ def _condition_cues_read_uk_text() -> bool:
     return namespace == "uk" or namespace.startswith("uk-")
 
 
-# "the tax year in which the relationship period falls" says which year is meant.
-# Both nouns are definite and name a time, and "falls" ends the sentence or the list
-# item, so no condition can hide in the words or behind them.
-_NAMED_TIME_NOUN = r"(?:time|day|date|week|fortnight|month|quarter|year|period)"
-_NAMED_TIME_BEFORE_FALLS = re.compile(
-    rf"\bthe\s+(?:[^\W\d_]+\s+){{0,3}}{_NAMED_TIME_NOUN}\s+"
-    r"(?:in|on|during|within)\s+which\s+"
-    rf"(?:the|that|this)\s+(?:[^\W\d_]+\s+){{0,4}}{_NAMED_TIME_NOUN}\s+\Z",
+# "The levy is the rate for the tax year in which the relationship period falls." says
+# what an amount is, and "falls" only which year's amount it takes. In "not entitled to a
+# grant for the week in which the holiday period falls" the same words are the condition.
+# So the sentence must be this one, without a word that can limit it.
+_NZ_PLAIN_WORD = (
+    r"(?!(?:not|no|never|only|if|unless|when|where|except|other|than|entitled|eligible|"
+    r"payable|paid|due|charged|granted|liable|must|may|shall|can|cannot|who|whose|which|"
+    r"that|and|or|but|per|within|until|before|after)\b)[\w()$'\u2019-]+\s+"
+)
+_NZ_TIME = (
+    r"(?:(?!(?:for|of|in|on|to|by|from|with)\b)[^\W\d_]+\s+){0,2}"
+    r"(?:time|day|date|week|fortnight|month|quarter|year|period)\s+"
+)
+_NZ_AMOUNT_OF_A_TIME = re.compile(
+    rf"\s*(?:{_NZ_PLAIN_WORD})+(?:is|means|equals)\s+the\s+(?:{_NZ_PLAIN_WORD}){{0,6}}"
+    rf"(?:rate|amount|income|value|average|total)\s+(?:of\s+(?:{_NZ_PLAIN_WORD}){{1,4}})?"
+    rf"(?:\([^()]*\)\s+)?(?:for|of|in)\s+the\s+{_NZ_TIME}(?:in|on|during)\s+which\s+"
+    rf"the\s+{_NZ_TIME}",
     flags=re.IGNORECASE,
 )
-_NAMED_TIME_AFTER_FALLS = re.compile(r"\s*(?:[.;]|\Z)")
+_NZ_LABEL_LINE = re.compile(r"^[^\S\n]*(?:\d+[A-Z]*|[a-z]{1,4})[^\S\n]*$", re.MULTILINE)
 
 
-def _is_nz_verb_that_names_a_time(match: re.Match[str]) -> bool:
-    """Whether "falls" only says which time a New Zealand text means."""
+def _nz_falls_dates_an_amount(source_text: str, match: re.Match[str]) -> bool:
+    """Whether "falls" only says which time's amount a definition takes."""
 
-    return (
-        match.group(0).lower() == "falls"
-        and _CONDITION_CUE_CITATION_PATH.get().startswith("nz/")
-        and _NAMED_TIME_AFTER_FALLS.match(match.string, match.end()) is not None
-        and _NAMED_TIME_BEFORE_FALLS.search(
-            match.string, max(0, match.start() - 200), match.start()
-        )
-        is not None
-    )
+    if (
+        match.group(0).lower() != "falls"
+        or re.compile(r"\s*[.;]").match(source_text, match.end()) is None
+    ):
+        return False
+    sentence = re.split(r"[.;:]\s", source_text[: match.start()])[-1]
+    # A dash and a label open the list of times: "is the rate for—", "i".
+    sentence = _NZ_LABEL_LINE.sub(" ", sentence).replace("\u2014", " ")
+    return _NZ_AMOUNT_OF_A_TIME.fullmatch(sentence) is not None
 
 
 def _is_english_verb_falls(match: re.Match[str]) -> bool:
@@ -46338,16 +46352,9 @@ def _is_english_verb_falls(match: re.Match[str]) -> bool:
 
     "falls" joins a condition to a rule only in German. Other corpora keep the
     cue, and so does text with no citation path, since nothing says its language.
-
-    In New Zealand only a verb that names a time is excluded (``the tax year in
-    which the relationship period falls.``). "falls below $160" and "a person who
-    falls within the class" state conditions, and the cue is what asks for their
-    pair of cases, so they keep it.
     """
 
-    return match.group(0).lower() == "falls" and (
-        _condition_cues_read_uk_text() or _is_nz_verb_that_names_a_time(match)
-    )
+    return match.group(0).lower() == "falls" and _condition_cues_read_uk_text()
 
 
 @functools.lru_cache(maxsize=4096)
@@ -52247,7 +52254,6 @@ def _source_exception_condition_text(text: str) -> str:
                 flags=re.IGNORECASE,
             )
             if not _inside_spans(marker.start() + cue.start(), non_conditional_spans)
-            and not _is_nz_verb_that_names_a_time(cue)
         ),
         None,
     )
@@ -52411,75 +52417,96 @@ _BARE_REFERENCE_LEAD = re.compile(
 class _LiftedBar(str):
     """ "enable", where the exception lifts a bar on using something.
 
-    An output can state the use ("formula_may_be_used") or the bar itself
-    ("formula_must_not_be_used"), and the name alone often doesn't tell. So only an
-    output that says in the sentence's own ``words`` that the thing is used is read as
-    enabled. For any other the exception goes on excluding, as it did before.
+    An output can state the use ("formula_may_be_used"), the bar itself or what applies
+    instead, and a fact can state the exception or its opposite. Only an output whose
+    name says that the barred thing is used is read as enabled, and only by a fact in
+    plain words. For any other the exception goes on excluding, as before.
     """
 
-    words: frozenset[str] = frozenset()
+    subject: tuple[str, ...] = ()
 
-    def is_stated_by(self, rule: Mapping[str, Any] | None, name: str) -> bool:
-        said = re.findall(r"[a-z]+|\d+", name.casefold())
-        described = _described_output_clause(str((rule or {}).get("description") or ""))
+    def __format__(self, spec: str) -> str:
+        return "enable, where the output's name says that it is used"
+
+    def is_stated_by(
+        self, witness: _ExceptionWitness, rule: Mapping[str, Any] | None
+    ) -> bool:
+        from .exception_fact_orientation import _UNSURE
+
+        said = _bar_words(witness.rule_name)
+        described = str((rule or {}).get("description") or "")
         return (
-            not _WORDS_FOR_USE.isdisjoint(said)
-            and self.words.issuperset(said)
-            and not _SAYS_NOT_USED.search(" ".join([*said, described]))
+            witness.active_value is True
+            and _UNSURE.search(witness.selector_name.replace("_", " ")) is None
+            # "The daily formula in subsection (2)": a formula, and maybe which.
+            and self.subject[0] in said
+            and not _WORDS_FOR_USE.isdisjoint(said)
+            and _WORDS_FOR_USE.union(self.subject, _WORDS_AROUND_USE).issuperset(said)
+            and _SAYS_NOT_USED.search(described) is None
         )
 
 
-_WORDS_FOR_USE = frozenset(
-    "use used uses using apply applies applied available allowed permitted".split()
-)
-_WORDS_AROUND_USE = frozenset("may can is are be to for in of on by the a an".split())
+_WORDS_FOR_USE = frozenset("use used using apply applie applied allowed".split())
+_WORDS_AROUND_USE = frozenset("may can is are be to for in of the a an".split())
 _SAYS_NOT_USED = re.compile(
-    r"\b(?:no|not|nor|never|neither|none|non|without|cannot|un\w+|dis\w+|"
-    r"inapplicable|invalid|void|prohibit\w*|barr?(?:ed|s)?|bann?(?:ed|s)?|forbid\w*|"
-    r"exclu\w*|except\w*|exempt\w*|den(?:y|ied|ies|ial)|reject\w*|refus\w*|"
-    r"stop\w*|ceas\w*|end(?:s|ed)?|other|another|instead|otherwise)\b",
+    r"\b(?:no|not|nor|never|neither|none|non|without|cannot|false|unused|unavailable|"
+    r"dis(?:allow|appl|regard)\w*|inapplicable|invalid|void|prohibit\w*|barr?(?:ed|s)?|"
+    r"bann?(?:ed|s)?|forbid\w*|restrict\w*|limit\w*|exclu\w*|except\w*|unless|"
+    r"den(?:y|ied|ies|ial)|reject\w*|refus\w*|stop\w*|ceas\w*|other\w*|instead)\b",
     flags=re.IGNORECASE,
 )
-# One plain sentence: "the formula in subsection (2) should not be used to calculate
-# an amount, except ...". With a second verb, as in "a kite that must not be used after
-# dark costs $5, except ...", the exception can belong to that one.
-_NOT_IN_PLAIN_BAR = (
-    r"(?!\b(?:that|which|who|whom|whose|where|when|whenever|whether|if|unless|because|"
-    r"although|while|until|except)\b)"
-)
+# "The formula in subsection (2) should not be used to calculate an amount, except ...":
+# one plain subject, at most a purpose, and one plain exception. A day, a person or a
+# number would limit the bar itself, and a second verb could own the exception.
 _NZ_BAR_ON_USE = re.compile(
-    r"(?:\A|[.;:\u2014]|,\s*(?:and|but|or|however)\b)"
-    rf"(?:{_NOT_IN_PLAIN_BAR}[^.;:,\u2014])+\b(?:should|must|may|shall)\s+not\s+be\s+used\b"
-    rf"(?:(?!\b(?:and|or|but|nor)\b){_NOT_IN_PLAIN_BAR}[^.;:,\u2014])*"
-    r",?\s*\b(?P<cue>unless|except(?!\s+(?:that|as)\b))\b",
+    r"(?:\A|[.;:,\u2014\n])\s*(?:(?:and|but|or)\s+)?"
+    r"(?P<subject>(?:(?!(?:that|which|who|whom|whose|where|when|if|unless|except|and|or)\b)"
+    r"[\w()'\u2019-]+[^\S\n]+)+?)"
+    r"(?:should|must|may|shall)\s+not\s+be\s+used"
+    r"(?:\s+to(?:\s+(?!(?:and|or|but|nor|that|which|who|whom|whose|where|when|whether|if|"
+    r"unless|except|on|by|after|before|during|while|until|within|outside|more|less|than)"
+    r"\b)[^\W\d_][\w'\u2019-]*)+)?"
+    r"\s*,?\s+(?P<cue>unless|except(?!\s+(?:that|as)\b))\b"
+    r"(?P<exception>(?:(?!\b(?:and|or|but)\b)[^.;:,])+)[.;:]?\s*",
     flags=re.IGNORECASE,
 )
 
 
-def _nz_lifted_bar(collapsed: str) -> _LiftedBar | None:
+def _bar_words(text: str) -> list[str]:
+    return [
+        word.removesuffix("s") if len(word) > 3 else word
+        for word in re.findall(r"[a-z]+|\d+", text.casefold())
+    ]
+
+
+def _nz_lifted_bar(text: str) -> _LiftedBar | None:
     """Read "the formula should not be used ..., except ..." in New Zealand law.
 
-    The exception must be the clause's only condition. "Except if" and "except
-    when" are one.
+    The exception must be the clause's only condition ("except if" is one), in words
+    that don't leave open whether a fact or its opposite brings it about.
     """
+
+    from .exception_fact_orientation import _UNSURE
 
     if not _CONDITION_CUE_CITATION_PATH.get().startswith("nz/"):
         return None
-    bar = _NZ_BAR_ON_USE.search(collapsed)
-    if bar is None or _source_positive_effect_matches(collapsed[: bar.end()]):
+    bar = _NZ_BAR_ON_USE.search(text)
+    if bar is None or bar.end() != len(text) or _UNSURE.search(bar["exception"]):
         return None
-    cue, *others = _source_exception_or_applicability_matches(collapsed) or (None,)
+    cue, *others = _source_exception_or_applicability_matches(text) or (None,)
     if (
         cue is None
         or cue.start() != bar.start("cue")
-        or any(collapsed[cue.end() : other.start()].strip() for other in others)
+        or any(text[cue.end() : other.start()].strip() for other in others)
+        or _source_positive_effect_matches(text[: cue.start()])
     ):
         return None
     lifted = _LiftedBar("enable")
-    lifted.words = _WORDS_FOR_USE.union(
-        _WORDS_AROUND_USE, re.findall(r"[a-z]+|\d+", collapsed.casefold())
-    )
-    return lifted
+    # The noun first: the last word before "in", "of" and the like.
+    noun, *rest = re.split(r"\b(?:in|of|for|to|under|on)\b", bar["subject"], maxsplit=1)
+    words = _bar_words(noun)
+    lifted.subject = (*words[::-1], *_bar_words(" ".join(rest)))
+    return lifted if words else None
 
 
 def _source_exception_effect_requirement(text: str) -> str:
@@ -52491,7 +52518,7 @@ def _source_exception_effect_requirement(text: str) -> str:
         return requirement
     lead = _BARE_REFERENCE_LEAD.match(collapsed)
     if lead is None:
-        return _nz_lifted_bar(collapsed) or requirement
+        return _nz_lifted_bar(text) or requirement
     remainder = collapsed[lead.end() :]
     if _EXCEPTION_LANGUAGE.search(remainder) or re.search(
         r"\b(?:other than|do not apply)\b", remainder, flags=re.IGNORECASE
@@ -53990,17 +54017,15 @@ def _exception_witness_satisfies_requirement(
     *,
     rule: Mapping[str, Any] | None = None,
 ) -> bool:
+    if isinstance(requirement, _LiftedBar):
+        if requirement.is_stated_by(witness, rule):
+            return not (witness.boolean_effect and witness.blocks)
+        requirement = "exclude"
     negative_output = _rule_has_negative_output_semantics(
         rule,
         fallback_name=witness.rule_name,
     )
     effective_blocks = witness.blocks != negative_output
-    if (
-        isinstance(requirement, _LiftedBar)
-        and not negative_output
-        and not requirement.is_stated_by(rule, witness.rule_name)
-    ):
-        requirement = "exclude"
     if requirement == "zero":
         return witness.zeroes
     if requirement == "enable":

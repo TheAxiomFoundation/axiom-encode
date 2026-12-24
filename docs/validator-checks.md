@@ -1394,22 +1394,25 @@ subsection, still count as conditions.
 condition. It reads two phrases of New Zealand law in their own sense. Every other
 country is read as before.
 
-- **"The tax year in which the relationship period falls"** names a year. The check took
-  "falls" for the German word for "if" and asked for a pair that no module can give. Now
-  the verb is left out where both nouns are definite and name a time (such as a year, a
-  period, a week or a day), and a full stop, a semicolon or the end of the text follows.
-  Any other "falls" keeps its demand, since it can state the condition: "income falls
-  below $160", "a pilot who falls within the class", "a week in which a holiday falls".
-- **"The formula should not be used to calculate an amount, except for X"** lets the
-  formula be used for X, so the exception enables. The same holds for "must", "may" and
-  "shall not be used", and for "unless". It must be one plain sentence whose only
-  condition is the exception. The output must say that the thing is used: its name has a
-  word such as "used", "applies" or "allowed", and otherwise only words of the sentence,
-  as in `formula_may_be_used`. Any other output can stand for the bar itself, as
-  `formula_must_not_be_used` does, so its pair is judged as before.
+- **"The levy is the rate for the tax year in which the relationship period falls."** The
+  check took "falls" for the German word for "if" and asked for a pair, though the
+  sentence only says which year's rate it takes. Now it asks for none there. The sentence
+  must say that something is, means or equals the rate, amount, income, value, average or
+  total of a time, and hold no word that can limit it. Any other "falls" keeps its demand,
+  since it can be the condition: "income falls below $160", "not entitled to a grant for
+  the week in which the holiday period falls".
+- **"The formula should not be used to calculate an amount, except for X."** The exception
+  lets the formula be used for X, so it enables. The same holds for "must", "may" and
+  "shall not be used", and for "unless". This reading counts only for a yes-or-no output
+  whose name says that the barred thing is used, such as `formula_may_be_used`, and only
+  for a fact in plain words, such as `determining_amount_for_single_day`. An output such
+  as `formula_must_not_be_used` can stand for the bar, and a fact such as
+  `pilot_is_non_resident` for the opposite, so any other pair is judged as before. The
+  clause must be one plain sentence: a bar on a day or in a place, or an exception of two
+  parts, is read as before too.
 
-The direction counts only for a yes-or-no output. An amount passes in both directions, as
-it does for every other exception.
+An amount passes in both directions, as it does for every other exception. One right output
+answers the clause, so a second output that ignores the exception isn't refused by it.
 
 ## The heading of a tax form
 
