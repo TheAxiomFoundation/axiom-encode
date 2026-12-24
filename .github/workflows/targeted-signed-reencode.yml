@@ -738,9 +738,13 @@ jobs:
           RULESPEC_CHECKOUT: rulespec-${{ inputs.country }}
         run: |
           set -euo pipefail
+          # A reviewed replacement (docs/reviewed-pr-promotion.md, "Reviewed
+          # replacement (inactive)") writes its own selector file and the
+          # output replacement=true; no other run writes that output.
           axiom-encode/.venv/bin/python axiom-encode/scripts/prepare_reviewed_pr_promotion.py prepare \
             --repo "$RULESPEC_CHECKOUT" \
-            --selector "$RUNNER_TEMP/reviewed-pr-selector.json"
+            --selector "$RUNNER_TEMP/reviewed-pr-selector.json" \
+            --replacement-selector "$RUNNER_TEMP/reviewed-replacement-selector.json"
 
       # The review record switch (docs/reviewed-pr-promotion.md, "Review
       # record"): the wrapper key "require_review_record": true of a promotion
@@ -2240,6 +2244,13 @@ jobs:
           RETIRED_APPLY_SHA256: ${{ steps.retired_apply.outputs.retired_apply_sha256 }}
           RETIRED_APPLY_ROOTS: ${{ steps.retired_apply.outputs.retired_apply_roots }}
           LIVE_PR_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.enabled }}
+          LIVE_REPLACEMENT_ADMISSION: ${{ steps.reviewed_pr_admission.outputs.replacement }}
+          RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          REPLACE_RULESPEC_PATH: ${{ inputs.replace_rulespec_path }}
+          CITATION: ${{ inputs.citation }}
+          COUNTRY: ${{ inputs.country }}
+          ATOMIC_SOURCE_JSON_FILE: ${{ steps.source_bundle_input.outputs.path }}
+          ATOMIC_SOURCE_JSON_SHA256: ${{ steps.source_bundle_input.outputs.sha256 }}
           PROGRAM_ENGINE_ENABLED: ${{ steps.program_engine_request.outputs.enabled }}
           PROGRAM_ENGINE_REF: ${{ steps.program_engine.outputs.ref }}
         run: |
@@ -2255,7 +2266,13 @@ jobs:
           test -z "$(find /opt -maxdepth 0 -perm /022)"
           sudo rm -rf /opt/axiom-verification
           reviewed_pr_args=()
-          if [ "$LIVE_PR_ADMISSION" = "true" ]; then
+          # A reviewed replacement passes its own selector instead of the
+          # new-module selector, and needs the program engine.
+          if [ "${LIVE_REPLACEMENT_ADMISSION:-false}" = "true" ]; then
+            test "$LIVE_PR_ADMISSION" = "true"
+            test "$PROGRAM_ENGINE_ENABLED" = "true"
+            reviewed_pr_args+=(--reviewed-replacement-selector "$RUNNER_TEMP/reviewed-replacement-selector.json")
+          elif [ "$LIVE_PR_ADMISSION" = "true" ]; then
             reviewed_pr_args+=(--reviewed-pr-selector "$RUNNER_TEMP/reviewed-pr-selector.json")
           fi
           # Exactly the parse step's output, read with the same comparison as
@@ -2293,6 +2310,64 @@ jobs:
             sudo chown -R 0:0 /opt/axiom-compose-verification
             sudo chmod -R go-w /opt/axiom-compose-verification
             /opt/axiom-compose-verification/axiom-compose --help > /dev/null
+          fi
+          # The protected runtime's own reader of the replacement members:
+          # one bounded read, the six writer members and the run admission
+          # in agreement. They must name this run and candidate, and carry
+          # exactly the request of this dispatch (the selector file crossed
+          # the runner's own temporary directory). Whole-tree validation
+          # needs the composer too.
+          if [ "${LIVE_REPLACEMENT_ADMISSION:-false}" = "true" ]; then
+            test -x /opt/axiom-compose-verification/axiom-compose
+            AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
+              /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import hashlib
+          import os
+          import sys
+          from pathlib import Path
+
+          from axiom_encode.prepare_signed_backfill import split_atomic_source_input
+          from axiom_encode.runtime_attestation import (
+              load_reviewed_replacement_admission,
+          )
+
+          source_input = Path(os.environ["ATOMIC_SOURCE_JSON_FILE"]).read_bytes()
+          if (
+              hashlib.sha256(source_input).hexdigest()
+              != os.environ["ATOMIC_SOURCE_JSON_SHA256"]
+          ):
+              sys.exit("the expanded source bundle input differs from its digest")
+          member = load_reviewed_replacement_admission()
+          selector = member["selector"]
+          wrapper = split_atomic_source_input(source_input.decode("utf-8"))
+          attested = (
+              str(selector["run_id"]),
+              selector["country"],
+              selector["pr"],
+              selector["head"],
+              selector["rulespec_path"],
+              selector["citation"],
+              {
+                  "generator": member["generator"],
+                  "behavior_change_record": member["behavior_change_record"],
+                  "review_binding": member["replacement_review_binding"],
+              },
+          )
+          dispatched = (
+              os.environ.get("GITHUB_RUN_ID"),
+              os.environ.get("COUNTRY"),
+              wrapper.get("rulespec_pr"),
+              os.environ.get("RULESPEC_REF"),
+              os.environ.get("REPLACE_RULESPEC_PATH"),
+              os.environ.get("CITATION"),
+              wrapper.get("promotion_replacement"),
+          )
+          if attested != dispatched:
+              sys.exit(
+                  "reviewed replacement admission differs from this run's "
+                  "dispatch or candidate"
+              )
+          PY
           fi
 
       - name: Verify the attested program engine
@@ -2747,6 +2822,7 @@ jobs:
           COUNTRY: ${{ inputs.country }}
           REVIEW_FINDING: ${{ inputs.review_finding }}
           REVIEW_RECORD_REQUIRED: ${{ steps.review_record_switch.outputs.required }}
+          REVIEWED_REPLACEMENT: ${{ steps.reviewed_pr_admission.outputs.replacement }}
           REPAIR_CANDIDATE_PATH: ${{ steps.repair_candidate.outputs.path }}
           REPAIR_CANDIDATE_ROOT: ${{ steps.repair_candidate.outputs.root }}
           REPAIR_CANDIDATE_RULESPEC_SHA256: ${{ steps.repair_candidate.outputs.rulespec_sha256 }}
@@ -3594,6 +3670,20 @@ jobs:
               promotion_args+=(--require-review-record \
                 "$RUNNER_TEMP/promotion-review-records/candidate-review-records.json")
             fi
+            # A reviewed replacement (docs/reviewed-pr-promotion.md,
+            # "Reviewed replacement (inactive)"): the wrapper key
+            # "replacement", parsed here with the wrapper's own parser, must
+            # agree with the preflight's output. The writer then reads its
+            # admission from the trusted runtime attestation only, and needs
+            # the composer for whole-tree validation and a review record.
+            reviewed_replacement="$(jq -r \
+              'has("promotion_replacement")' <<< "$atomic_source_payload")"
+            test "$reviewed_replacement" = "${REVIEWED_REPLACEMENT:-false}"
+            if [ "$reviewed_replacement" = "true" ]; then
+              test "$review_record_required" = "true"
+              test -x /opt/axiom-compose-verification/axiom-compose
+              promotion_args+=(--replace)
+            fi
             queue_operation command "${promotion_args[@]}"
             # A multi-unit promotion (docs/reviewed-pr-promotion.md, "Several
             # units in one candidate") names every unit in its one commit.
@@ -4118,6 +4208,7 @@ jobs:
         env:
           RULESPEC_CHECKOUT: ${{ github.workspace }}/rulespec-${{ inputs.country }}
           RULESPEC_REF: ${{ inputs.rulespec_ref }}
+          REVIEWED_REPLACEMENT: ${{ steps.reviewed_pr_admission.outputs.replacement }}
           PRESERVE_REPAIR_COMPANION: ${{ steps.repair_candidate.outputs.preserve_companion }}
           REVIEW_FINDING: ${{ inputs.review_finding }}
           CITATION: ${{ inputs.citation }}
@@ -4125,6 +4216,46 @@ jobs:
           REPAIR_CANDIDATE_TESTS_SHA256: ${{ steps.repair_candidate.outputs.tests_sha256 }}
         run: |
           set -euo pipefail
+          # A reviewed replacement is judged against its reviewed base commit,
+          # as the receiving repository's pull request guard judges it: its
+          # receipt records the predecessor's digests, and the candidate head
+          # ($RULESPEC_REF) already holds the new bytes. The base comes from
+          # the root-owned runtime attestation, never from the receipt that
+          # is under test. Every other run keeps the dispatched ref.
+          guard_base_ref="$RULESPEC_REF"
+          if [ "${REVIEWED_REPLACEMENT:-false}" = "true" ]; then
+            guard_base_ref="$(AXIOM_ENCODE_TRUSTED_RUNTIME=1 \
+              /opt/axiom-verification/python/bin/python -I - <<'PY'
+          import os
+          import re
+          import sys
+
+          from axiom_encode.runtime_attestation import (
+              load_reviewed_replacement_admission,
+          )
+
+          record = load_reviewed_replacement_admission()["record"]
+          base = record.get("base_commit")
+          if (
+              record.get("candidate_commit") != os.environ["RULESPEC_REF"]
+              or not isinstance(base, str)
+              or re.fullmatch(r"[0-9a-f]{40}", base) is None
+              or base == os.environ["RULESPEC_REF"]
+          ):
+              sys.exit(
+                  "reviewed replacement admission names no reviewed base for "
+                  "this candidate"
+              )
+          print(base)
+          PY
+            )"
+            if ! git -C "$RULESPEC_CHECKOUT" merge-base --is-ancestor \
+              "$guard_base_ref" "$RULESPEC_REF"; then
+              echo "the reviewed base is not an ancestor of the candidate" >&2
+              /opt/axiom-verification/python/bin/python -I -m axiom_encode.infra_checks record infra:verify-generated-provenance "the reviewed base is not an ancestor of the candidate" || true
+              exit 1
+            fi
+          fi
           guidance_guard_args=()
           case "$REVIEW_FINDING" in
             axiom-producer-review-guidance-ref:v1:*)
@@ -4149,7 +4280,7 @@ jobs:
             --repo "$RULESPEC_CHECKOUT" \
             --corpus-path "$GITHUB_WORKSPACE/axiom-corpus" \
             --expected-encoder-checkout "$GITHUB_WORKSPACE/axiom-encode" \
-            --base-ref "$RULESPEC_REF" \
+            --base-ref "$guard_base_ref" \
             "${preservation_args[@]}" \
             --json "${guidance_guard_args[@]}" > "$RUNNER_TEMP/guard-generated.json"
           guard_status="$?"
@@ -4478,11 +4609,18 @@ jobs:
           # The citations of a multi-unit promotion, or None. The wrapper's
           # own parser reads them, so a list it refuses stops the step.
           promotion_unit_citations = None
+          # The request of a reviewed replacement, or None; read with the
+          # wrapper's own parser, which refuses the key while the lane is off.
+          promotion_replacement = None
           if isinstance(atomic_source_raw, dict) and atomic_source_raw.get("schema") == "axiom-encode/reviewed-pr-promotion/v1":
               if "units" in atomic_source_raw:
                   promotion_unit_citations = split_atomic_source_input(
                       os.environ["ATOMIC_SOURCE_JSON"]
                   )["promotion_units"]
+              if "replacement" in atomic_source_raw:
+                  promotion_replacement = split_atomic_source_input(
+                      os.environ["ATOMIC_SOURCE_JSON"]
+                  )["promotion_replacement"]
               atomic_source_raw = atomic_source_raw["transaction"]
           atomic_source = immutable_atomic_source_contract(
               os.environ.get("ATOMIC_SOURCE_JSON") or "[]"
@@ -5648,6 +5786,58 @@ jobs:
                           "reviewed candidate promotion evidence does not bind "
                           "the requested RuleSpec ref"
                       )
+                  # A new-module promotion carries no replacement receipt. A
+                  # reviewed replacement (docs/reviewed-pr-promotion.md,
+                  # "Reviewed replacement (inactive)") writes the canonical
+                  # owner and deletes exactly the other owners its signed
+                  # receipt supersedes; nothing else is deleted.
+                  replacement_receipt = applied_manifest.get("reviewed_replacement")
+                  if reviewed_candidate_promotion and promotion_replacement is None:
+                      if "reviewed_replacement" in applied_manifest:
+                          raise SystemExit(
+                              "a new-module promotion carries a replacement receipt"
+                          )
+                  elif reviewed_candidate_promotion:
+                      canonical_owner = (
+                          Path(".axiom/encoding-manifests")
+                          / normalized_replacement_path
+                      ).with_suffix(".json")
+                      predecessor = (
+                          replacement_receipt.get("predecessor")
+                          if isinstance(replacement_receipt, dict)
+                          else None
+                      )
+                      superseded = (
+                          predecessor.get("superseded_manifests")
+                          if isinstance(predecessor, dict)
+                          else None
+                      )
+                      if (
+                          not isinstance(superseded, list)
+                          or not all(
+                              isinstance(item, dict)
+                              and isinstance(item.get("path"), str)
+                              for item in superseded
+                          )
+                          or replacement_receipt.get("rulespec_path")
+                          != normalized_replacement_path
+                          or replacement_receipt.get("candidate_commit")
+                          != os.environ["RULESPEC_REF"]
+                          # The pin cascade writes pinner manifests too; its
+                          # publication is not wired, so it fails closed.
+                          or "pin_cascade" in replacement_receipt
+                          or relative_path != canonical_owner
+                          or manifest_paths != {canonical_owner}
+                          or set(deleted_paths) != deleted_manifest_paths
+                          or deleted_manifest_paths
+                          != {
+                              Path(item["path"]) for item in superseded
+                          } - {canonical_owner}
+                      ):
+                          raise SystemExit(
+                              "reviewed replacement manifest, receipt or deleted "
+                              "owners differ from the requested replacement"
+                          )
                   destination.write_text(
                       json.dumps(
                           {
