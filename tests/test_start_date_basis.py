@@ -1298,6 +1298,8 @@ def test_a_line_break_or_a_range_does_not_hide_an_effective_date():
     )
     assert phrases("Effective 03/01/2022-09/30/2022") == ("Effective 03/01/2022",)
     assert phrases("effective" + " " * 200_000 + "x") == ()
+    # A long s is no "s" of a month name.
+    assert phrases("effective \u017fept 1, 2026") == ()
 
 
 def test_the_issue_does_not_offer_a_refused_revision_date_that_the_page_prints():

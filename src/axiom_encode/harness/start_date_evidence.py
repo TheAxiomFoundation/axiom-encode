@@ -900,7 +900,7 @@ _EFFECTIVE_FULL_DATE = re.compile(
     r"|(?P<num_month>\d{1,2})[/-](?P<num_day>\d{1,2})[/-]"
     r"(?P<num_year>(?:19|20)\d\d|\d\d)"
     r"|(?P<iso_year>(?:19|20)\d\d)-(?P<iso_month>\d\d)-(?P<iso_day>\d\d))(?!\d)",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _DAY_WITHOUT_YEAR = re.compile(
     rf"\b{_MONTH_NAME}\s+{_MONTH_DAY}(?!\w|[-/.]\d)"
