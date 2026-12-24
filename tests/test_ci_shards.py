@@ -522,6 +522,7 @@ def test_this_sessions_real_tests_split_without_loss(request):
 # A refreshed table that splits another function fails the test below until the
 # function is checked and listed.
 REVIEWED_SPLITS = {
+    "tests/test_local_expense_group_execution.py::test_whole_group",
     "tests/test_source_path_evidence.py"
     "::test_actual_analyzer_bad_evidence_retains_monetary_findings",
     "tests/test_worksheet_operation_evidence.py"
