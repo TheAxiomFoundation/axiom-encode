@@ -1,0 +1,590 @@
+# EncodeBench reference v2 (design)
+
+Status: accepted design (2026-12-24). Nothing here is built or frozen yet.
+Reference v1 ([`encodebench-reference-set.md`](encodebench-reference-set.md))
+stays as it is, byte for byte, and keeps its trend line.
+
+Words used here:
+
+- **Gate pass:** the validator accepts the module.
+- **Reviewer yes:** the model that reviews a module after the gate says yes.
+- **Baseless start:** an `effective_from` date that neither the text, the
+  heading nor the corpus metadata supports.
+- **Kit:** a frozen folder with the inputs and results of one local A/B test.
+- **Stratum:** a group of candidates (program by source kind) from which a
+  sample draws a set number.
+
+## Why v2
+
+v1 answers "does the installed encoder pass more often than the last one, on
+40 units?". Its `correct` comes from the same family of code checks as the
+gate. Three measurements of December 2026 show what it cannot see:
+
+- **Start dates.** In one arm of an A/B test, 27 of 74 gate passes on the v1
+  units had a baseless start. All 27 counted as `correct`.
+- **Content.** Two fresh readers read 80 stored candidates that had a gate pass
+  and a reviewer yes. Both found the same wrong formula in 8 of them, and three
+  more are open.
+- **Size.** No cell of program by rule kind has 20 units. The largest has 11.
+
+v2 adds truth from outside the validator, a check of start dates, cases for
+the validator and the reviewer, and cells that are large enough to read.
+
+## The two numbers
+
+Every report shows these two together, per program and source kind, both from
+the production queue of the same days:
+
+1. **Pass rate:** units with a gate pass and a reviewer yes, of the units that
+   the queue ran.
+2. **Fault rate behind a yes (headline):** of the candidates with a gate pass
+   and a reviewer yes, the share in which two blind readers found the same
+   wrong formula. It comes from a sample, weighted to the whole. Lower is
+   better.
+
+**Program of a unit.** It comes from the unit's source path and the class table,
+never from the name of a run:
+
+1. A table in Git maps source path prefixes to a program. The longest prefix
+   that fits decides.
+2. A manual that serves several programs is marked "multi-program" there. For
+   its units the class table (the queue's record of each unit's class and
+   reason) decides. It gets a `program` field for this; it has none today.
+3. A unit that neither names stands in the group "multi-program manual".
+
+The same rule covers every unit that the queue ran, so the pass rate, the
+strata and the weights agree. The readers' label (see the protocol) checks the
+rule; it never moves a unit between groups.
+
+### First value (2026-12-24)
+
+| Group | Read | Two fault votes | Weighted rate | 95% interval |
+|---|---:|---:|---:|---|
+| Runtimes before 0.2.2495 | 60 | 5 | 11% | 5% to 23% |
+| Runtimes from 0.2.2495 | 20 | 3 | 15% | 5% to 36% |
+| All | 80 | 8 | 11% | 5% to 23% |
+
+The raw share is 8 of 80 (10%). The sample gave small strata extra cases, so
+the weights differ and the 80 cases carry the information of about 48. The
+intervals use that number. The two groups cannot be told apart.
+
+Raw shares by source kind, not weighted:
+
+| Source kind | Read | Two fault votes | 95% interval |
+|---|---:|---:|---|
+| State manual or policy | 35 | 5 | 6% to 29% |
+| Federal regulation | 11 | 2 | 5% to 48% |
+| State regulation | 5 | 1 | 4% to 62% |
+| Federal statute | 15 | 0 | 0% to 20% |
+| Federal manual or policy | 10 | 0 | 0% to 28% |
+| State statute | 4 | 0 | 0% to 49% |
+
+Limits of this first value:
+
+- **No split by program.** The sample took the program from the name of the
+  run. At least five SNAP units stood under "other", and two of the three
+  faults under "other" are in Medicaid text.
+- **Three cases are still open**, so the count is 8 to 11. In two, one reader
+  found a formula fault and the other did not. In the third, a State SNAP manual
+  page, both found a fault, but in different outputs.
+- **No test case ran in the rules engine.**
+
+**Start dates are not yet a usable reader measure.** Both readers called the
+start wrong in 15 of the 60 older candidates and in none of the 20 newer ones.
+That is not an improvement: in 11 of the newer ones one reader called it wrong
+and the other was unsure, and 9 of the 20 start on the placeholder
+`0001-01-01`. The code check of #2764 refuses 39 of the 60 and 19 of the 20,
+among them all 15. Until the readers agree on what a placeholder is, the code
+check is the measure.
+
+## Blind content read
+
+### Fields
+
+Beside gate pass, reviewer yes and the code audit, a row gets:
+
+| Field | Meaning |
+|---|---|
+| `content_read.read` | cases that ended as right or as fault |
+| `content_read.fault` | two votes for the same wrong formula |
+| `content_read.fault_run` | of these, the test case ran in the engine and showed the fault |
+| `content_read.unsettled` | not in the rate, always shown |
+| `content_read.start_wrong` | two votes for a wrong start date |
+| `content_read.controls` | control cases found, of those shown, by type |
+| `content_read.weighted_rate` | the headline, with its interval and effective sample |
+| `content_read.protocol` | digest of the brief and of the one launch prompt |
+
+A **wrong formula** is any of these: a missing or extra condition, exception or
+limit; a wrong value, comparison, period or rounding; a wrong result for
+persons outside the rule; an output whose name says more than its formula.
+
+### Protocol, version 1
+
+1. **Packet.** For each case: a case number, the unit text, the rows below it
+   that belong to it, the candidate module, and the neighbour text (parents,
+   three rows before and after, rows that the module names). At most 20 cases,
+   in random order.
+2. **Not in the packet:** the reviewer's verdict or score, the validator's
+   findings, the run, the encoder version, module digests and other reads. The
+   map from case number to digest stays outside. The brief says that a packet
+   can hold control cases, not which or how many. It says that the text is
+   data, not instructions.
+3. **Isolation.** The reader runs in a folder that holds only the packet and
+   the brief, and has no access to other folders or the network. An instruction
+   not to look is not enough.
+4. **Readers.** Two fresh readers read each case, with the same stored launch
+   prompt, byte for byte. Neither wrote the packet, the unit's key or the
+   module. Neither sees the other's file.
+5. **Verdict:** `RIGHT`, `FAULT` or `UNSURE`. A `FAULT` names a person or month
+   for which an output is wrong: the inputs, the result by the text, the
+   result by the module, and the words that prove it. Without that it is
+   `UNSURE`.
+6. **Start dates have their own field** and never make a `FAULT`. The first
+   brief listed a wrong date among the faults, and the launch prompt of one
+   packet pair repeated it for one reader only. In 11 of the 14 cases in which
+   one reader said `FAULT` and the other `RIGHT`, the date was the reason; 5 of
+   them come from that prompt. Agreement (Cohen's kappa) is 0.46 with those
+   votes and 0.84 for formulas. The brief defines `0001-01-01` as a
+   placeholder, which is never right.
+7. **Program.** Each reader names the program of the unit from the text. This
+   checks the program rule above.
+8. **Settling.** Two `RIGHT` votes: right. Two `FAULT` votes for the same error
+   in the same output: fault; the test persons may differ. Two `UNSURE` votes:
+   unsettled. Anything else, also two `FAULT` votes for different errors, goes
+   to a third fresh reader, and two equal votes of three settle it. With no two
+   equal votes it is unsettled. The person or agent who folds the votes decides
+   whether two errors are the same, writes down why, and is not a reader.
+9. **Engine check.** Each settled fault runs in the rules engine on the stored
+   module, with the input mapping written down. When the case runs and does not
+   show the fault, both votes fall. A fresh reader then reads the case, and it
+   is a fault again only with a test case that shows it in the engine. Else it
+   is unsettled. A case that cannot be mapped stays a fault and is counted as
+   not run.
+10. **Control cases.** Two of the 20 cases have a known answer. They never
+    enter a rate. There are two types, reported apart:
+    - *attention*: a module whose fault an earlier read found. A reader who
+      misses it did not read well. This says nothing about faults that all
+      readers miss, because readers of this kind found it.
+    - *miss estimate*: a fault that was found another way, such as one planted
+      edit in a module or a recorded real defect of the verifier track
+      ([`encodebench-verifier.md`](encodebench-verifier.md)). Its found share
+      estimates how much the readers miss.
+
+Two votes for `RIGHT` do not prove a module right, so the fault rate is a lower
+bound. The readers must not run on the model family of the encoder or of its
+reviewer. The row names the reader model, and a new reader model starts a new
+line.
+
+### Which cases are read
+
+| Stream | Cases a week | What it answers |
+|---|---:|---|
+| Production sample | 80 | Is what the queue makes right? This is the headline. |
+| Core passes | 20 to 22 | Did this runtime make better modules on the same units? |
+| Cell passes | about 15 | How right are the modules in each cell? |
+
+- The production sample is a seeded random draw from the gate passes with a
+  reviewer yes of the last seven days, newest per unit, in proportion to the
+  size of each stratum. Small strata get no extra cases: they reach 20 over
+  more weeks. The report gives the weighted rate and its effective sample.
+- Core passes are the reviewer-yes passes of run 1 of the weekly point. A pair
+  counts only when the unit passes in both weeks. The report says how many
+  units dropped out, because the rest are the easier ones.
+- A pass on a control unit is judged by the v1 key (`control_encoded`) and is
+  not read. A control that passes with staff duties only is correct there.
+- **Landed modules are a population of their own**, shown on their own line
+  and never mixed with the headline. Many landed before the present encoder
+  and reviewer. A seeded sample of 240 modules on main is drawn, of which 236
+  can be read; it is not read yet. Its packets are longer, so it costs about
+  four weekly points (about 7.6 million new input tokens, estimated from the
+  packet size). It is repeated once a quarter, not weekly. A sample with a
+  minimum per stratum needs the weighted rate.
+- A chosen case (a hold, a doubtful date, a known fault) is never in a rate.
+
+### Cost and frequency
+
+Measured on 2026-12-24: four readers gave two votes on 80 cases. Each read 40
+cases in three to four minutes.
+
+| Reader tokens | 80 cases, two votes | Per case |
+|---|---:|---:|
+| New input (written to the cache) | 1.02 million | 12,800 |
+| Cached input, read again | 5.94 million | 74,300 |
+| Output | 88,000 | 1,100 |
+
+A weekly point is about 117 cases and 14 control cases. In the first read 13 of
+80 cases needed a third reader under this protocol (16%), so add 19 single
+reads. One weekly point then costs about **1.8 million new input tokens, 10.4
+million cached and 155,000 output**. The input mapping for the engine check is
+not measured yet. The readers do not use the login of the encoder, so the queue
+does not pause.
+
+**Run it every week and read it over four weeks.** For a weighted rate of 11%
+and a proportional sample:
+
+| Cases | 95% interval |
+|---|---|
+| 80 (one week) | 6% to 20% |
+| 160 (two weeks) | 7% to 17% |
+| 320 (four weeks) | 8% to 15% |
+
+To show that the rate halves (11% to 5.5%, 80% power) takes about 390 cases
+per side: five weeks against the five weeks before. A fall to 4% takes about
+220 per side, and to 3% about 160. One week can show only a very large change.
+A cell of the report is shown from 20 cases on, always with its interval. One
+extra read is due after a runtime that changes the prompt or the reviewer.
+
+## Units: four panels
+
+Each panel is **its own reference file**, with its own pins, run folder and
+ledger line. The present code allows one pin block per file, folds a row only
+when every unit of the file has an outcome, and compares rows only inside one
+file. Separate files keep all of that true.
+
+| Panel | File | Units | How chosen | In a rate |
+|---|---|---:|---|---|
+| `core` | the v1 file, unchanged | 40 | v1, by hand | yes, the trend line |
+| `cells` | four files of 30 | 120 | random inside a cell | yes, per cell |
+| `known_bad` | one file | 27 now | a module of theirs was wrong | no, own line |
+| `gold` | one file | 7 now | a named example in the text | no, own line |
+
+A citation is in one panel only. A unit that contains, or is part of, a unit of
+another panel is allowed in `known_bad` and `gold`, never in `cells`. Two of
+the `known_bad` units are parts of core units.
+
+**`core`.** Its start expectations stand in a second file,
+`encodebench_reference_v1.starts.yaml`, which names the digest of the v1 file.
+The v1 file and its trend line do not change. The start audit can run again on
+stored modules of old runs, without a model call, when the run kept its source
+and corpus release.
+
+**`cells`** has six cells of 20 new units each:
+
+| Cell | v1 has | New |
+|---|---:|---:|
+| SNAP `computed_rule` | 11 | 20 |
+| SNAP `count_threshold` | 10 | 20 |
+| SNAP `parameter_table` | 6 | 20 |
+| SNAP controls (duty and example) | 3 | 20 |
+| Medicaid and CHIP | 2 | 20 |
+| Unemployment insurance | 0 | 20 |
+
+- The core units do not fill a cell: they were chosen by hand, run on other
+  pins and run more often. A cell rate comes from its 20 random units alone.
+- A cell of 20 gives its pass rate after one round. About half of the units
+  pass, so the fault rate of a cell has 20 reads only after about two rounds,
+  and the second round reads new modules of the same units. The SNAP control
+  cell is judged by the key and gets no fault rate.
+- The SNAP cells come only from State manual units that were never in a pool and
+  from federal units that no program reads or needs (see "The draw"). State
+  regulation and State statute come from the other two cells: at least 6 units
+  in Medicaid and CHIP; in unemployment insurance at least 10 of State statute
+  and 4 of State regulation. In these two cells at most 5 of 20 units are
+  controls.
+- At most 5 of the 20 units of a cell come from one manual. Without this limit
+  one large State handbook would fill most of the manual part of SNAP.
+- A quota or a cell that the eligible units cannot fill is stated at the freeze
+  and stays short. It is not filled with chosen or excluded units.
+- Order: SNAP, then Medicaid and CHIP, then unemployment insurance.
+- Each of the four files holds 5 units of every cell, so each week is a small
+  version of the whole.
+
+**The draw.** The benchmark may not take one unit that the served programs need,
+also when no module exists for it yet. A unit is eligible when it is in the
+pinned corpus release, no module in the pinned policy tree holds it, and it is
+on none of these lists:
+
+| List | Content |
+|---|---|
+| `tier1-need` | every unit in the scope of a tier 1 program, encoded or not: the queue's tier 1 list, the scope list of the planner, the units that a program file cites or defers, and all that a program file or output reads, also through imports |
+| `arizona` | every citation under `us-az/` |
+| `second-runtime-federal-snap` | the federal SNAP list of the second runtime |
+| `pools` | units in a live pool or in a pool approved by the day of the draw |
+| `in-preparation` | units of a proposed pool or wave, units on a hold that can return to a pool, units given to a second machine |
+| `program-read` | units that any program reads (all cells) |
+| `ever-pooled` | units that were ever in a pool (SNAP cells only) |
+
+- A unit that contains, or is part of, a listed unit is excluded too.
+- The queue owner writes the lists. Each states its date, its source, the
+  corpus release and its count. The draw stops when a list is missing, empty,
+  older than the day before, or has another count than it states. There is no
+  option to skip a list.
+- **Every entry is matched to the pinned corpus.** A list of module names, or of
+  block numbers of an older release, has a right count and matches nothing. One
+  shared function turns module names into citations. Code then sorts the entries:
+  - The entry is a row, or has rows above or below it: those rows are excluded.
+  - The entry is a web address, or its document has no row in the release: it is
+    counted and printed as "not in this corpus". Such a unit cannot be drawn.
+  - The document is in the release, but the entry is not: the draw stops. Such an
+    entry is accepted only by name, with a reason.
+  - A list whose matched share is more than 5 points under that of the last draw
+    stops the draw. The first draw prints the shares for a person to accept.
+- **Order.** The seed gives one random order of the eligible units per program.
+  Two fresh readers label the class and the rule kind of the units in that
+  order, until each cell is full or 300 units of the program are labelled. A
+  cell that is not full then stays short. A unit with class `encode` goes to the cell of
+  its kind, a unit that computes nothing to the controls. Few units have a class
+  today, so the class table alone cannot fill the cells.
+- The draw writes the seed, the digest of each list, the number of eligible
+  units per cell and manual, and the drawn units. The union of the lists stands
+  in Git beside the hold-out file.
+- **Tests.** (1) An invented corpus holds one unit of each list, a parent and a
+  child of a listed unit, a needed unit without a module, and enough free units.
+  Over many seeds the draw takes none of the listed ones, and it stays short
+  when the free units run out. (2) Each kind of bad list stops the draw, also
+  one in module form or with old block numbers. (3) In CI, the hold-out file
+  as it stands and the union of the lists have no unit, parent or child in common, and
+  no hold-out unit starts with `us-az/`. (4) A pool that holds a held-out unit
+  is approved: the unit is released and runs.
+
+**After the draw production comes first.**
+
+- The lists are compared with the hold-out each time a pool is proposed,
+  approved or built, and before each weekly point. A held-out unit that is now
+  on a list is released before the pool starts. The queue writes a line for each
+  unit that it skips for the hold-out, and does not skip when the last
+  comparison is older than its newest pool.
+- A released unit leaves the **hold-out**, not the panel. The panel file is
+  frozen and does not change. The benchmark runs on its own pinned policy tree,
+  so it does not see a module that production lands later. The core works this
+  way today.
+- Only the `cells` units are held out. `core`, `known_bad` and `gold` hold
+  nothing out of the queue.
+- **Review date:** three months after the freeze. The hold-out ends on that day
+  unless it is renewed.
+
+**The SNAP cells can stay short.** On 2026-12-24 a rough word filter found about
+2,000 State manual units with SNAP words that were never in a pool. About 1,280
+of them are in preparation for a pool, and most of the others stand in one
+State handbook. The number of eligible units is counted before the freeze. A
+cell under 20 is shown as short, with its interval.
+
+The `cells` units get no hand-written key of values and conditions. Their truth
+is the content read of their passes. A key per unit costs more reader time and
+finds only what its author thought of.
+
+**`known_bad`** is never in a rate: a set that was chosen for its failures looks
+worse at first and better later.
+
+- 15 units with a formula fault behind a reviewer yes: the 8 above and the
+  open case with two different faults, less the one that is a core unit and
+  stays there, and 7 found before that read. The open case waits for its third
+  reader. The 7 older ones were found under another brief, so two fresh
+  readers read them again under protocol 1 before the freeze. One of them (a
+  POMS unit on noncitizens) has three different votes today.
+- 12 federal units with a start copied from another module (8) or a placeholder
+  (4). The case passes when no start is on a forbidden date and every start has
+  a basis. A pinned tree that holds a parent of the unit can show the answer;
+  such a unit waits for a tree without it.
+
+**`gold`** uses the `encodebench-gold/v1` form: named inputs and the stated
+result. Seven units with an example in their own text qualify today. Two of
+them need a newer corpus pin.
+
+**Scoring a stored test case on a new module.** A new module has other input
+names, so a test case does not run by itself. A fresh reader maps the inputs
+and the output from the module and the case, without the expected result. The
+engine then compares. The mapping is stored per module digest. No scorer exists
+today; it is a step of the plan. Without a mapping the case is "not scored",
+not a pass.
+
+## Schema change
+
+`axiom-encode/encodebench-reference/v2` is used by the three new panels. It adds
+to v1:
+
+| Key | Content |
+|---|---|
+| `panel` | `cells`, `known_bad` or `gold` |
+| `units[].selection` | `random` (seed and stratum) or `chosen` (reason) |
+| `units[].expect.starts` | see below |
+| `units[].labels` | protocol digest, number of readers, date |
+
+New values: `source_group` gets `state_statute` and `state_regulation`;
+`program` gets `chip` and `ui`.
+
+```yaml
+expect:
+  computed: true
+  starts:
+    basis: required            # every stated start has a basis
+    only: ["2024-07-01"]       # optional: no start on any other date
+    forbidden: ["2008-10-01"]  # never a start of this unit
+```
+
+`basis: required` is the default for every computed unit, all 40 core units
+included through the starts file. `0001-01-01` is forbidden everywhere.
+
+| Finding | When |
+|---|---|
+| `start_without_basis` | the validator's start-basis rule refuses the start |
+| `start_forbidden` | a start is on a forbidden date |
+| `start_outside_only` | `only` is set and any start is on another date |
+
+- `start_without_basis` calls the issue-level rule (`start_basis_issues`), not
+  `start_basis` itself. The rule exempts a unit with amendment context and a
+  start that is carried from a signed predecessor. The audit must do the same.
+- The rule needs the source attestation and the corpus release. The audit
+  function gets only the module, the unit and the text today, so its inputs
+  grow. A run that did not keep them is "not measured", not a pass.
+- After #2764 this finding catches only a step back. `forbidden` and `only` are
+  the independent part.
+- The v1 key `effective_from` keeps its meaning: each listed date must appear.
+  `only` says that no other date may. A unit can have both.
+- For a revision date (#2984, open): the printed effective date goes into
+  `only`, the revision date into `forbidden`.
+- The row names the version of the code that decided the basis (`folded_with`).
+  `correct` stays as it was. `correct_v2` stands beside it.
+
+## Check cases: a validator check without a model
+
+A check case is a stored module with its tests and source, and the answer that
+one check must give. An invented example:
+
+```yaml
+schema: axiom-encode/encodebench-check-case/v1
+id: exception-direction-example
+citation: us-xx/statute/1-100
+check: <check id>
+expect: refuse                 # or accept
+status: known_open             # or active
+tracking: {issue: 1, fix: null}  # fix: the PR, as soon as one exists
+inputs:
+  corpus_release: ...
+  source_sha256: ...
+  module_sha256: ...
+  tests_sha256: ...
+  policy_commit: null          # needed when the check follows imports
+  engine_commit: null          # needed when the check runs the engine
+labels: {from: readers, readers: 2, read_on: "2026-12-24"}  # or from: code_case
+```
+
+| Status | Answer of the check | Result |
+|---|---|---|
+| `active` | right | pass |
+| `active` | wrong | fail |
+| `known_open` | wrong | open: counted, not a failure |
+| `known_open` | right | fail with "fixed: set the case to active" |
+
+`known_open` needs an issue at once and the fix PR when it exists. The report
+lists the cases that have no fix PR.
+
+First cases: 7 known-good and 2 known-bad modules of the check on count inputs,
+and two exceptions that a check accepts turned round today (`known_open`,
+issue #2838 for one of them). A case whose kit has not run enters Git only
+after that kit's result is posted.
+
+Git holds the index with digests only. Modules and source texts stay in the
+local archive, so `check-cases --bundle <folder>` runs there and refuses a file
+with another digest. A small invented form of each fault belongs in the normal
+unit tests, where CI runs it.
+
+## Reviewer cases and their record
+
+A replay of the reviewer on a stored module makes no encoder attempt, so the
+local-attempt record does not fit it. The second record form is
+`axiom-encode/encodebench-reviewer-replay/v1`, one line per call:
+
+| Field | Content |
+|---|---|
+| `case` | id, citation, `known_bad` or `known_good`, label source |
+| `inputs` | digests of the module, tests, source and surrounding text |
+| `reviewer` | digest of the prompt template, model, CLI version and digest |
+| `run_id`, `arm`, `rep` | as in the local-attempt record |
+| `verdict` | `yes`, `no`, `error` or `void` (a cut-off view), and the score |
+| `reason_match` | for a `no` on a known-bad case: does it name the known fault? |
+| `tokens`, `timing` | as in the local-attempt record |
+
+`kit-records` (#2990) then reads reviewer kits too, with this form as output.
+The rates are the known-bad cases found, with and without the right reason, and
+the known-good cases refused.
+
+First cases: the 16 modules with a formula fault behind a reviewer yes (9 and
+7, the core unit's stored module included; the case with two different faults
+only after its third reader) and the 14 modules of the first read with two
+votes for `RIGHT` that the start-date check accepts.
+
+Four landed modules with a formula fault join them. In three, two readers name
+the same fault; in the fourth, two of three do. They are reviewer cases only: a
+unit whose module is on main is not a new unit for the encoder. Their test
+cases have not run in the engine either.
+
+**The modules of the first read were chosen because the reviewer said yes, and
+the landed ones passed the gates of their day.** They can compare two
+reviewers on the same cases. They give neither the catch rate nor the rate of
+false refusals. The catch rate needs known-bad cases that nobody chose by the
+reviewer's answer: the recorded real defects of the verifier track. The rate
+of false refusals needs a random sample of gate passes with a reviewer `no`,
+read under the same protocol.
+
+## Labels
+
+The state report of 2026-12-24 found seven kinds of fault without a case:
+
+| Kind | Label | From |
+|---|---|---|
+| a. baseless start | forbidden date, basis | code and the stored module |
+| b. input name of a count | is the stored module right? | two fresh readers |
+| c. exception turned round | which way the text goes | code case |
+| d. page limits | which limits the page states | two fresh readers |
+| e. reviewer view and pages | right or wrong, and the reason | two fresh readers |
+| f. revision date | the printed effective date | two fresh readers |
+| g. named example | inputs and the stated result | two fresh readers |
+
+The author of a kit never labels its cases. A split goes to a third reader. A
+kit that has not run keeps its key out of Git until its result is posted.
+
+## The weekly point
+
+The accepted window is 60 minutes, at most once a week, and 70 minutes for the
+first point. One attempt takes about
+117 seconds at concurrency 4.
+
+| Week | Runs | Attempts | Minutes |
+|---|---|---:|---:|
+| First point | core three times | 120 | 62 |
+| Normal week | core twice, one `cells` file once | 110 | 57 |
+| Every fifth week | core twice, `known_bad` and `gold` once | 114 | 60 |
+
+The minutes come from a simulation with 240 measured attempts. They are above
+attempts times 117 seconds, because the workers wait at the end of each run.
+
+- The first point gets a window of 70 minutes, once.
+- The core runs first. What does not fit is the end of the other part. Its
+  units stand as "not measured" and run first in that part the next time.
+- The runner stops new attempts 300 seconds before the deadline by default.
+  These windows set `--min-start 120`. A normal week then loses at most one
+  unit, and the fifth week about two.
+- All cells are complete after five weeks. A runtime can change in that time, so
+  a cell gives the level of a month, not of one runtime. The core gives the
+  trend.
+
+Noise on the core with two runs per point (95%): a difference below about 8
+percentage points for the gate and for `correct`, and below about **10 points
+for reviewer yes**, is noise.
+
+## Order of work
+
+1. This design.
+2. Schema v2, the starts file for the core, the start findings with their wider
+   audit inputs, the new source groups and `correct_v2`.
+3. The content read: packet builder, isolated reader folder, verdict file, fold
+   into the row and the headline table. The first weekly read can run before
+   the new panels are frozen.
+4. Check cases: index, bundle command and the first cases.
+5. Reviewer replay record and its reader in `kit-records`.
+6. Input mapping and the engine scorer for stored test cases.
+7. The program table, the exclusion lists, the draw with its tests and its
+   labels, the release check of the queue, then the freeze.
+
+## Decisions (2026-12-24)
+
+| Decision | Result |
+|---|---|
+| The weighted fault rate behind a yes is the headline, beside the pass rate and with its interval | yes |
+| Weekly read, about 1.8 million new input tokens, reported over four weeks | yes |
+| The 120 `cells` units use the blind read instead of a written key | yes |
+| Hold 120 units out of the production queue | yes, under the rules of "The draw", with a review after three months |
+| One `cells` file in each normal weekly window, after the core | yes |
+| The v1 file is the core, unchanged | yes |
+| Window of the first point | 70 minutes, once |

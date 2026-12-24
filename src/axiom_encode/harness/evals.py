@@ -207,9 +207,9 @@ from .eval_evidence import (
 )
 from .eval_prompt_surface import (
     render_date_silent_scaffold_guidance,
-    render_date_silent_start_guidance,
     render_publisher_history_notes_section,
     render_single_amount_row_guidance,
+    render_start_basis_guidance,
     render_uk_legislation_guidance,
 )
 from .importer_interface import (
@@ -261,9 +261,16 @@ from .source_completeness import (
     recognize_source_structure,
 )
 from .start_date_evidence import (
+    MetadataStartDates,
+    StartDateEvidence,
+    candidate_start_date_evidence,
+    citation_document_class,
     heading_effective_date,
     is_manual_citation,
+    metadata_date_fields,
+    metadata_start_dates,
     publisher_heading_in_records,
+    refused_revision_dates_text,
     start_date_evidence_from_metadata,
 )
 from .validator_pipeline import (
@@ -1323,6 +1330,16 @@ class EvalWorkspace:
     # start-date check refuses the evidence floor, so the start rule does not
     # offer the floor either.
     witnessed_heading: str | None = None
+    # What the unit's corpus row metadata states about its date
+    # (`start_date_evidence.metadata_start_dates`), or None without provision
+    # metadata; the start-basis rule names it when no candidate evidence is
+    # built (no bound release).
+    stated_metadata: MetadataStartDates | None = None
+    # The start-date evidence of the new candidate, built from the attested
+    # row of the bound release exactly as the validator builds it
+    # (`start_date_evidence.candidate_start_date_evidence`); None without a
+    # release or an attestation.
+    start_date_evidence: StartDateEvidence | None = None
     publisher_history_notes_text: str | None = None
     amendment_documents: tuple["CorpusAmendmentDocument", ...] = ()
     dropped_amendment_documents: tuple[dict[str, object], ...] = ()
@@ -7453,6 +7470,7 @@ def prepare_eval_workspace(
     review_contract: Mapping[str, object] | None = None,
     producer_review_guidance: ProducerReviewGuidance | None = None,
     context_import_probe: Callable[[Path], _import_load_guard.LoadProbe] | None = None,
+    local_corpus_release: object | None = None,
     surrounding_context: _surrounding_context.SurroundingContext | None = None,
 ) -> EvalWorkspace:
     """Create an isolated workspace bundle for a single eval.
@@ -7963,6 +7981,16 @@ def prepare_eval_workspace(
         ),
         witnessed_heading=(
             witnessed_heading if witnessed_heading is not None else publisher_heading
+        ),
+        stated_metadata=(
+            None
+            if provision_metadata is None
+            else metadata_start_dates(provision_metadata)
+        ),
+        start_date_evidence=_workspace_start_date_evidence(
+            source_metadata,
+            local_corpus_release,
+            amendment_context=bool(amendment_documents),
         ),
         publisher_history_notes_text=publisher_history_notes_text,
         importer_interface_text=importer_interface_text,
@@ -13270,6 +13298,7 @@ def _run_single_eval_once(
             rulespec_dependency_roots=rulespec_dependency_roots,
             axiom_rules_engine_ref=axiom_rules_engine_ref,
         ),
+        local_corpus_release=corpus_release,
         surrounding_context=_surrounding_context.surrounding_context(
             _source_metadata_citation_path(source_metadata_payload), corpus_release
         ),
@@ -13868,6 +13897,7 @@ def _run_single_source_eval(
             local_corpus_release=local_corpus_release,
             rulespec_dependency_roots=rulespec_dependency_roots,
         ),
+        local_corpus_release=local_corpus_release,
         surrounding_context=_surrounding_context.surrounding_context(
             _source_metadata_citation_path(source_metadata_payload),
             local_corpus_release,
@@ -15055,15 +15085,18 @@ def _build_rulespec_eval_prompt(
             "inline source and any inline context copies in this prompt.\n"
         )
     scaffold_dates = _collect_scaffold_dates(workspace, context_files)
-    # The start-date rule for a date-silent unit (#2212) covers corpus manual
-    # units without amendment context only, the scope of its check. Every
-    # other prompt keeps the earlier text byte for byte.
-    manual_start_date_rule = (
-        is_manual_citation(corpus_citation_path or citation)
+    # The start-basis rule (#2212) covers every corpus unit of a new candidate
+    # (the resolver attestation is supplied) without amendment context, the
+    # scope of its check, in every document class. A unit whose row carries the
+    # publisher's amendment notes takes its start from them instead.
+    start_basis_rule = (
+        workspace.source_metadata is not None
+        and citation_document_class(corpus_citation_path) is not None
         and not workspace.amendment_documents
+        and not workspace.publisher_history_notes_text
     )
     # A unit whose row carries the publisher's amendment notes takes its start
-    # from them; every other prompt keeps the earlier text byte for byte.
+    # from them; every other corpus unit gets the start-basis text (#2212).
     history_notes_text = (
         workspace.publisher_history_notes_text
         if include_corpus_context_injection
@@ -15075,16 +15108,15 @@ def _build_rulespec_eval_prompt(
             "These dates belong to the copied files. A date copied from a "
             "precedent or a sibling module is not evidence of this source "
             "unit's own start date: do not write one into `effective_from` "
-            "because a neighbouring module carries it. When `./source.txt` "
-            "prints no effective date, follow the "
+            "because a neighbouring module carries it."
             + (
-                "start-date rule for a date-silent unit."
-                if manual_start_date_rule
-                else "publisher's amendment notes."
+                " Follow the start-date rule for this unit."
+                if start_basis_rule
+                else " When `./source.txt` prints no effective date, follow the "
+                "publisher's amendment notes."
+                if history_notes_text
+                else ""
             )
-            if manual_start_date_rule or history_notes_text
-            else "Prefer the earliest scaffold date that is relevant to the "
-            "copied precedent when `./source.txt` lacks its own effective date."
         )
         scaffold_dates_section = f"""
 Temporal scaffold dates visible in copied context:
@@ -15601,15 +15633,15 @@ Return ONLY raw RuleSpec YAML for `{target_file_name}`. Do not include fences or
                 rulespec_context_files,
             )
         )
-        # The start-date rule for a date-silent manual unit (#2212) puts every
-        # companion period on or after the chosen start, which can follow the
-        # example oracle periods. So can a start from the publisher's amendment
-        # notes. Other prompts keep the earlier text.
+        # The start-basis rule (#2212) puts every companion period on or
+        # after the chosen start, which can follow the example oracle periods.
+        # So can a start from the publisher's amendment notes. Other prompts
+        # keep the earlier text.
         oracle_period_start_note = (
-            "\n  When the start-date rule for a date-silent unit applies, it "
+            "\n  When the start-date rule for this unit applies, it "
             "comes first: keep every such period on or after the start date "
             "you choose, also when that start is later than these examples."
-            if manual_start_date_rule
+            if start_basis_rule
             else "\n  The start from the publisher's amendment notes comes first: "
             "keep every such period on or after it, also when it is later than "
             "these examples."
@@ -15693,31 +15725,65 @@ Preferred principal output:
         guidance_parts.append(render_rate_only_source_boundary_guidance())
     if _is_single_amount_table_slice(source_text):
         guidance_parts.append(render_single_amount_row_guidance())
-    if manual_start_date_rule:
-        if not re.search(r"\b\d{4}-\d{2}-\d{2}\b", source_text):
-            guidance_parts.append(
-                render_date_silent_scaffold_guidance(precedent_dates=False)
-            )
-        start_date_evidence = replace(
+    if start_basis_rule:
+        # The heading channel is the check's: a witnessed heading of a manual
+        # unit (`ValidatorPipeline._with_publisher_heading`).
+        manual_unit = is_manual_citation(corpus_citation_path)
+        start_date_evidence = workspace.start_date_evidence or replace(
             start_date_evidence_from_metadata(workspace.source_metadata),
-            publisher_heading=workspace.witnessed_heading,
+            publisher_heading=workspace.witnessed_heading if manual_unit else None,
+            basis_rule=True,
+            stated_metadata=workspace.stated_metadata,
         )
+        snapshot_barriers = start_date_evidence.snapshot_barriers(source_text)
         guidance_parts.append(
-            render_date_silent_start_guidance(
+            render_start_basis_guidance(
                 source_as_of=start_date_evidence.source_as_of,
-                expression_date=start_date_evidence.expression_date,
                 evidence_floor=start_date_evidence.evidence_floor,
-                preferred_start=start_date_evidence.preferred_start,
-                # Named only when the heading states a start in the
-                # effective-label shape, the same condition as the check.
-                publisher_heading=workspace.publisher_heading,
-                heading_start=heading_effective_date(workspace.publisher_heading),
-                floor_barred_by_heading=start_date_evidence.floor_barred_by_heading,
+                metadata_dates=sorted(
+                    metadata_date_fields(start_date_evidence).items()
+                ),
+                # Named only when the file shows the heading and the heading
+                # states a start in the effective-label shape.
+                publisher_heading=workspace.publisher_heading if manual_unit else None,
+                heading_start=(
+                    heading_effective_date(workspace.publisher_heading)
+                    if manual_unit
+                    else None
+                ),
+                snapshot_barriers=snapshot_barriers,
+                refused_dates_note=(
+                    refused_revision_dates_text(
+                        start_date_evidence.refused_revision_dates
+                    )
+                    if start_date_evidence.refused_revision_dates
+                    else None
+                ),
+                preferred_start=(
+                    start_date_evidence.preferred_metadata_start
+                    or (
+                        start_date_evidence.evidence_floor
+                        if not snapshot_barriers
+                        else None
+                    )
+                ),
             )
         )
     elif (
+        workspace.source_metadata is not None
+        and citation_document_class(corpus_citation_path) is not None
+        # The publisher's amendment notes keep the scaffold for a start that
+        # no note gives.
+        and not workspace.publisher_history_notes_text
+    ):
+        # A corpus unit with amendment context: the commencement guidance
+        # dates the text, and the scaffold never has a basis.
+        guidance_parts.append(
+            "- Never write the `0001-01-01` scaffold as a start date: it has "
+            "no basis in this unit's evidence, and the validator refuses it."
+        )
+    elif (
         not re.search(r"\b\d{4}-\d{2}-\d{2}\b", source_text)
-        and not scaffold_dates
         and not workspace.amendment_documents
         and not history_notes_text
     ):
@@ -16862,6 +16928,32 @@ Do not respond with summaries, markdown prose, or file-write confirmations.
     return _PromptWithCacheBoundary(
         stable_prefix + dynamic_suffix,
         cache_prefix_length=len(stable_prefix),
+    )
+
+
+def _workspace_start_date_evidence(
+    source_metadata: Mapping[str, object] | None,
+    local_corpus_release: object | None,
+    *,
+    amendment_context: bool,
+) -> StartDateEvidence | None:
+    """The validator's start-date evidence for this workspace, or ``None``."""
+
+    if local_corpus_release is None or not isinstance(source_metadata, Mapping):
+        return None
+    attestation = source_metadata.get("source_attestation")
+    requested = (
+        attestation.get("requested_corpus_citation_path")
+        if isinstance(attestation, Mapping)
+        else None
+    )
+    if not isinstance(requested, str) or not requested.strip():
+        return None
+    return candidate_start_date_evidence(
+        requested.strip(),
+        source_metadata,
+        local_corpus_release,
+        amendment_context=amendment_context,
     )
 
 
