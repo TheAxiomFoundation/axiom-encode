@@ -2037,18 +2037,16 @@ def test_reviewer_partial_owner_is_refused_through_the_verifier(on):
     )
 
 
-@pytest.mark.parametrize(
-    "paths",
-    [
-        ["us-ca/policies/des/faa5/example/block.yaml"],
-        ["policies/des/faa5/example/block.yaml"],
-    ],
-)
-def test_reviewer_california_owner_at_historical_root_is_ignored(on, paths):
+def test_reviewer_california_owner_at_historical_root_is_ignored(on):
     """Round-4 reproduction (b): another jurisdiction's module at the same
-    relative path is not superseded; it is recorded, by digest, as ignored."""
+    relative path is not superseded; it is recorded, by digest, as ignored.
+    (Its relative spelling, ``policies/des/...`` without a jurisdiction, is
+    refused instead: ``test_pre_monorepo_owner_of_another_citation_refuses``.)
+    """
     manifest = deterministic_repair_v1()
-    manifest["applied_files"] = [{"path": p, "sha256": "1" * 64} for p in paths]
+    manifest["applied_files"] = [
+        {"path": "us-ca/policies/des/faa5/example/block.yaml", "sha256": "1" * 64}
+    ]
     raw = encode(manifest)
     record = admit(make_api(owners={CANONICAL: encode(manual_v1()), HISTORICAL: raw}))
     predecessor = record["predecessor"]
@@ -2120,3 +2118,221 @@ def test_companion_only_owner_is_exact(on):
     ]
     assert owner["coverage"] == "exact"
     assert owner["binds_current_bytes"] is False
+
+
+# --- A pre-monorepo owner at the historical-root position (gap D1) ------------
+#
+# Shape of .axiom/encoding-manifests/statutes/7/2014/a.json on rulespec-us
+# main: a v1 generated owner whose applied_files name the module without the
+# jurisdiction (``statutes/7/2014/a.yaml``) and whose citation is the unit.
+
+RIVAL = "us-ca/policies/des/faa5/example/block.yaml"
+ROOT_RIVAL = "policies/des/faa5/example/block.yaml"
+
+
+def pre_monorepo_v1(*, citation: str | None = CITATION, extra=()) -> dict:
+    manifest = generated_v1()
+    manifest["applied_files"] = old_files(relative=True) + [
+        {"path": path, "sha256": "1" * 64} for path in extra
+    ]
+    if citation is None:
+        del manifest["citation"]
+    else:
+        manifest["citation"] = citation
+    return manifest
+
+
+def historical_coverage(manifest, *, citation=CITATION, tree=(PATH, COMPANION)):
+    return owner_coverage(
+        encode(manifest),
+        layout="historical-root",
+        primary=PATH,
+        citation=citation,
+        tree_paths=None if tree is None else frozenset(tree),
+    )
+
+
+def test_pre_monorepo_owner_is_exact(on):
+    assert historical_coverage(pre_monorepo_v1()) == ("exact", ())
+    # Only the companion, or only the primary, as for any owner.
+    for files in ([old_files(relative=True)[0]], [old_files(relative=True)[1]]):
+        manifest = pre_monorepo_v1()
+        manifest["applied_files"] = files
+        assert historical_coverage(manifest) == ("exact", ())
+
+
+def test_pre_monorepo_owner_is_superseded_through_the_verifier(on):
+    raw = encode(pre_monorepo_v1())
+    record = admit(make_api(owners={HISTORICAL: raw}))
+    (owner,) = record["predecessor"]["owners"]
+    assert owner["path"] == HISTORICAL
+    assert owner["layout"] == "historical-root"
+    assert owner["coverage"] == "exact"
+    assert owner["sha256"] == sha256(raw)
+    assert record["predecessor"]["ignored_at_position"] == []
+    # Beside a canonical owner, both are superseded.
+    record = admit(make_api(owners={CANONICAL: encode(manual_v1()), HISTORICAL: raw}))
+    assert [o["path"] for o in record["predecessor"]["owners"]] == sorted(
+        [CANONICAL, HISTORICAL]
+    )
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "us-az/manual/des/faa5/example/block-2",
+        "us-az:policies/des/faa5/example/block",
+        "us-ca/manual/des/faa5/example/block-1",
+        "",
+        None,
+    ],
+)
+def test_pre_monorepo_owner_of_another_citation_refuses(on, citation):
+    manifest = pre_monorepo_v1(citation=citation)
+    assert historical_coverage(manifest) == ("ambiguous", ())
+    refused(
+        make_api(owners={HISTORICAL: encode(manifest)}),
+        "not this module's owner beyond doubt: its citation",
+    )
+
+
+def test_pre_monorepo_owner_needs_a_citation_and_the_tree(on):
+    assert historical_coverage(pre_monorepo_v1(), citation=None) == ("ambiguous", ())
+    assert historical_coverage(pre_monorepo_v1(), tree=None) == ("ambiguous", ())
+
+
+@pytest.mark.parametrize("rival", [RIVAL, ROOT_RIVAL])
+def test_pre_monorepo_owner_with_two_candidate_modules_refuses(on, rival):
+    """The same relative path is also a file of another jurisdiction (or a
+    file at the repository root): the manifest may be that module's owner."""
+    assert historical_coverage(pre_monorepo_v1(), tree=(PATH, COMPANION, rival)) == (
+        "ambiguous",
+        (rival,),
+    )
+    refused(
+        make_api(
+            owners={HISTORICAL: encode(pre_monorepo_v1())}, extra_both={rival: b"x"}
+        ),
+        f"another file has the same relative path \\({rival}\\)",
+    )
+
+
+def test_pre_monorepo_owner_that_covers_another_file_refuses(on):
+    manifest = pre_monorepo_v1(extra=["policies/other.yaml"])
+    assert historical_coverage(manifest) == ("partial", (OTHER,))
+    refused(
+        make_api(owners={HISTORICAL: encode(manifest)}, extra_both={OTHER: b"OTHER"}),
+        f"also covers {OTHER}",
+    )
+
+
+def test_relative_entries_of_another_module_stay_unrelated(on):
+    manifest = pre_monorepo_v1()
+    manifest["applied_files"] = [{"path": "policies/other.yaml", "sha256": "1" * 64}]
+    assert historical_coverage(manifest) == ("unrelated", ())
+    raw = encode(manifest)
+    record = admit(make_api(owners={HISTORICAL: raw}))
+    assert record["predecessor"]["owners"] == []
+    assert [i["path"] for i in record["predecessor"]["ignored_at_position"]] == [
+        HISTORICAL
+    ]
+
+
+@pytest.mark.parametrize("layout", ["canonical", "jurisdiction"])
+def test_only_the_historical_root_layout_reads_relative_paths(on, layout):
+    """A root canonical manifest with relative paths names no path of the
+    pair, as before; a jurisdiction manifest's relative paths are its own."""
+    raw = encode(pre_monorepo_v1())
+    expected = ("unrelated", ()) if layout == "canonical" else ("exact", ())
+    assert (
+        owner_coverage(
+            raw,
+            layout=layout,
+            primary=PATH,
+            citation=CITATION,
+            tree_paths=frozenset({PATH, COMPANION}),
+        )
+        == expected
+    )
+
+
+def test_jurisdiction_directory_names_are_the_guards():
+    from axiom_encode import cli
+
+    assert rra._JURISDICTION_PART.pattern == cli._OWNER_LAYOUT_JURISDICTION.pattern
+
+
+def _covers_pair_cases():
+    owner = [p.removeprefix("us-az/") for p in (PATH, COMPANION)]
+    paths = [PATH, COMPANION, OTHER, RIVAL, *owner, "policies/other.yaml"]
+    for size in (0, 1, 2):
+        for first in range(len(paths)):
+            for second in range(first, len(paths)) if size == 2 else [first]:
+                yield [paths[first], paths[second]][:size] if size else []
+
+
+@pytest.mark.parametrize("layout", ["canonical", "jurisdiction", "historical-root"])
+def test_receipt_covers_pair_agrees_with_owner_coverage(on, layout):
+    """The receipt's persistent check refuses a manifest at an ignored owner
+    position that names the module. Admission must never record one as
+    ignored: ``unrelated`` here exactly when ``covers_pair`` is False."""
+    from axiom_encode import reviewed_replacement_receipt as receipt
+
+    position = dict(zip(rra.LAYOUTS, rra._owner_manifest_candidates(PATH)))[layout]
+    for entries in _covers_pair_cases():
+        for citation in (CITATION, "us-ca/other"):
+            manifest = {
+                "applied_files": [{"path": p} for p in entries],
+                "citation": citation,
+            }
+            raw = encode(manifest)
+            for tree in ((PATH, COMPANION), (PATH, COMPANION, RIVAL)):
+                coverage, _ = owner_coverage(
+                    raw,
+                    layout=layout,
+                    primary=PATH,
+                    citation=CITATION,
+                    tree_paths=frozenset(tree),
+                )
+                names = receipt.covers_pair(raw, path=position, primary=PATH)
+                assert (coverage == "unrelated") is (names is False), (
+                    entries,
+                    citation,
+                    tree,
+                )
+
+
+def test_admission_agrees_with_the_guards_old_layout_reader(on, tmp_path):
+    """Where the merge guard's old-layout owner check counts a historical-root
+    manifest for this module (and so refuses a change that leaves it), the
+    admission never records it as ignored: it supersedes it or refuses."""
+    from axiom_encode import cli
+
+    for path in (PATH, COMPANION):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x")
+    owner = tmp_path / HISTORICAL
+    owner.parent.mkdir(parents=True, exist_ok=True)
+    pair = {PATH, COMPANION}
+    for entries in _covers_pair_cases():
+        for citation in (CITATION, "us-ca/other"):
+            raw = encode(
+                {"applied_files": [{"path": p} for p in entries], "citation": citation}
+            )
+            owner.write_bytes(raw)
+            guard = cli._old_layout_owner_coverage(
+                tmp_path,
+                Path(HISTORICAL),
+                layout="historical-root",
+                jurisdiction="us-az",
+            )
+            coverage, _ = owner_coverage(
+                raw,
+                layout="historical-root",
+                primary=PATH,
+                citation=CITATION,
+                tree_paths=frozenset(pair),
+            )
+            if guard & pair:
+                assert coverage != "unrelated", (entries, citation)
