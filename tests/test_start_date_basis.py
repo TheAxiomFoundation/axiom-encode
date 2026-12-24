@@ -1268,6 +1268,10 @@ def test_only_an_effective_date_field_takes_the_basis_from_an_expression_date():
     assert _basis(PAGE_REVISED, unreadable) is None
     assert unreadable.preferred_metadata_start is None
     assert unreadable.overridden_expression_dates == frozenset({PAGE_REVISED})
+    # Also when the unreadable value names the same day: only the same
+    # readable date keeps the basis.
+    same_day = _page_evidence({"manual_effective_date": "February 17, 2026"})
+    assert _basis(PAGE_REVISED, same_day) is None
     # A free-text note can print any date, and a revision date is no
     # effective date: neither takes the basis away.
     for metadata in (

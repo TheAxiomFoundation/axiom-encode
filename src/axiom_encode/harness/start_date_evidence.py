@@ -1728,7 +1728,8 @@ _BASIS_REQUIRES = (
     "(`metadata`; a revision or current-through date is no basis while an "
     "effective-date field states a date, readable or not, or an "
     "effective-date note prints one, and an `expression_date` is none while "
-    "an effective-date field states another date), or is `source_as_of` or the evidence "
+    "an effective-date field states a date, readable or not, that is not the "
+    "same readable date), or is `source_as_of` or the evidence "
     "floor while the unit text, the heading recorded on its row and the "
     "metadata state no date (`snapshot`)"
 )
@@ -2847,7 +2848,8 @@ def start_basis_issues(
             }
             reason = (
                 f"{where}: the corpus `expression_date`, which is no basis while "
-                "an effective-date field of the metadata states another date: "
+                "an effective-date field of the metadata states a date, readable "
+                "or not, that is not the same readable date: "
                 "the effective date says from when the text applies"
                 if revised
                 else f"{where}: a revision or current-through date of the corpus "
