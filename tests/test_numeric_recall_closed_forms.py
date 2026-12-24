@@ -473,6 +473,68 @@ def test_a_number_beside_a_federal_citation_stays(source, kept):
     assert {abs(value) for value in demanded} >= kept
 
 
+AZ = "us-zz/statute/23/23-9791"
+
+
+@pytest.mark.parametrize(
+    ("source", "rule"),
+    [
+        (
+            "Compensation pursuant to 5 U.S.C. chapter 85, payable to a claimant.",
+            forms.RULE_US_CODE_TITLE,
+        ),
+        (
+            "Compensation pursuant to 5 United States Code, chapter 85, is paid.",
+            forms.RULE_US_CODE_TITLE,
+        ),
+        (
+            "The definition of wages under 26 United States Code section 3306(b).",
+            forms.RULE_US_CODE_TITLE,
+        ),
+        (
+            "Benefits under the railroad retirement act of 1974 or the like.",
+            forms.RULE_LOWER_CASE_ACT_YEAR,
+        ),
+        (
+            "The trade expansion act of 1962, the automotive products\n"
+            "trade act of 1965, and other laws.",
+            forms.RULE_LOWER_CASE_ACT_YEAR,
+        ),
+    ],
+)
+def test_a_state_code_citation_of_federal_law_leaves_recall(source, rule):
+    assert _demanded(source, AZ) == set()
+    assert rule in _rules(source, AZ)
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"),
+    [
+        # The same number as an amount keeps its demand.
+        ("Pursuant to 5 U.S.C. chapter 85. The fee is 5 dollars.", {5.0}),
+        ("The trade act of 1974 applies. The limit is 1974 dollars.", {1974.0}),
+        # No whole citation: no chapter or section, no title of the Code.
+        ("The 5 U.S.C. forms are due.", {5.0}),
+        ("The 5 United States Code books are due.", {5.0}),
+        ("The 5 state code chapter 85 forms are due.", {5.0}),
+        ("The 60 U.S.C. chapter 85 forms are due.", {60.0}),
+        # A bound number before the citation.
+        ("A fee of $5 U.S.C. chapter 85 applies.", {5.0}),
+        ("From 10-20 U.S.C. chapter 85 applies.", {20.0}),
+        # A unit word after the citation.
+        ("Under 5 U.S.C. chapter 85 dollars are paid.", {5.0}),
+        ("Under the trade act of 1974 dollars are paid.", {1974.0}),
+        # No listed law, no year.
+        ("A person who may act of 1974 applies.", {1974.0}),
+        ("The local budget act of 1974 applies.", {1974.0}),
+        ("The trade act of 2500 applies.", {2500.0}),
+        ("The horse-trade act of 1974 applies.", {1974.0}),
+    ],
+)
+def test_a_number_that_is_no_state_code_citation_stays(source, kept):
+    assert {abs(value) for value in _demanded(source, AZ)} >= kept
+
+
 # -- the Virginia form code -----------------------------------------------------
 
 

@@ -34,6 +34,10 @@ Rules (registered in ``numeric_recall_structural_labels``):
 ``citation/us-code-hyphen-section``
     ``Section <n><letters>-<n> et seq. of [the] [U.S. Code] Title <n>``: the
     section number (``300x-21``).
+``citation/us-code-title``
+    ``<title> U.S.C. chapter <n>`` or ``<title> United States Code section <n>``
+    (also ``subchapter``, ``part``, their plurals and a comma before them): the
+    title, a number from 1 to 54. The number behind the word is not touched.
 ``citation/federal-guidance-number``
     ``Admin. Notice A-<n>-<n>`` and ``Policy Memo <n>-<n>-<n>``, with ``No.`` or
     ``#``. A number of two parts (``Administrative Notice 97-44``, ``Policy Memo
@@ -47,6 +51,10 @@ Rules (registered in ``numeric_recall_structural_labels``):
     and the amendments laws without ``Act`` in their name that
     ``_AMENDMENTS_LAWS`` lists (``Social Security Amendments of 1983``): the
     year.
+``citation/lower-case-act-year``
+    ``<name> act of <year>`` in lower case, as some state codes print it, for the
+    federal laws that ``_LOWER_CASE_ACTS`` lists (``the trade act of 1974``): the
+    year. The capitalized form is read elsewhere.
 ``citation/revenue-code-sections``
     ``Internal Revenue Codes <n> and <n>``: the sections of the list, of three
     or four digits, when the citation ends behind them.
@@ -75,8 +83,10 @@ RULE_ENGLISH_ARTICLE = "unit-reading/english-article-an"
 RULE_PARAGRAPH_RUN = "list-ordinal/paragraph-run"
 RULE_PUBLIC_LAW = "citation/public-law-number"
 RULE_US_CODE_SECTION = "citation/us-code-hyphen-section"
+RULE_US_CODE_TITLE = "citation/us-code-title"
 RULE_FEDERAL_GUIDANCE = "citation/federal-guidance-number"
 RULE_AMENDMENTS_YEAR = "citation/amendments-act-year"
+RULE_LOWER_CASE_ACT_YEAR = "citation/lower-case-act-year"
 RULE_REVENUE_CODE = "citation/revenue-code-sections"
 RULE_CFR_LIST = "citation/cfr-part-list"
 RULE_VIRGINIA_FORM = "form-code/virginia-full"
@@ -88,8 +98,10 @@ CLOSED_FORM_RULES = {
     RULE_PARAGRAPH_RUN: "a label of a consecutive run whose labels open paragraphs",
     RULE_PUBLIC_LAW: "the number of a Public Law citation",
     RULE_US_CODE_SECTION: "the hyphenated section of a whole U.S. Code citation",
+    RULE_US_CODE_TITLE: "the title of a U.S. Code citation of a chapter or section",
     RULE_FEDERAL_GUIDANCE: "the number of an administrative notice or policy memo",
     RULE_AMENDMENTS_YEAR: "the year in the name of an amendments act",
+    RULE_LOWER_CASE_ACT_YEAR: "the year in the lower-case name of a federal act",
     RULE_REVENUE_CODE: "a section of a list after `Internal Revenue Codes`",
     RULE_CFR_LIST: "a further section of a parenthesized CFR citation list",
     RULE_VIRGINIA_FORM: "a complete form code of the Virginia department",
@@ -219,6 +231,12 @@ _US_CODE_SECTION = re.compile(
     r"(?:(?:U\.S\.|United\s+States)\s+Code,?\s+)?Title\s+[1-9][0-9]?(?![\w-])"
 )
 
+_US_CODE_TITLE = re.compile(
+    r"(?<![\w.,/–-])(?P<title>[1-9]|[1-4][0-9]|5[0-4])[ \t]+"
+    r"(?:U\.[ \t]?S\.[ \t]?C\.|(?:U\.S\.|United\s+States)\s+Code),?\s+"
+    r"(?:chapters?|subchapters?|parts?|sections?)\s+[1-9][0-9]{0,4}(?![0-9])"
+)
+
 
 # What may stand after a citation whose number alone does not prove it: the end
 # of the text, a closing mark, or a word that goes on with the citation. A unit
@@ -278,6 +296,19 @@ _AMENDMENTS_YEAR = re.compile(
     rf"(?<![\w.])(?:{_ACT_NAME_WORD}[ \t]+(?:and[ \t]+)?{_ACT_NAME_WORD}[ \t]+Act"
     rf"|{_AMENDMENTS_LAWS})"
     r"[ \t]+[Aa]mendments[ \t]+of[ \t]+(?P<number>(?:19|20)[0-9]{2})(?![\w–-])"
+)
+# Federal laws that a state code prints in lower case. The list is closed: "a
+# person who may act of 1974" and an unknown act keep their number.
+_LOWER_CASE_ACTS = (
+    r"(?:american\s+recovery\s+and\s+reinvestment|automotive\s+products\s+trade"
+    r"|employee\s+retirement\s+income\s+security|fair\s+labor\s+standards"
+    r"|food\s+stamp|railroad\s+retirement|supplemental\s+appropriations"
+    r"|trade(?:\s+expansion)?|unemployment\s+compensation\s+extension"
+    r"|workforce\s+investment)"
+)
+_LOWER_CASE_ACT_YEAR = re.compile(
+    rf"(?<![\w.-]){_LOWER_CASE_ACTS}\s+act\s+of\s+"
+    r"(?P<number>(?:19|20)[0-9]{2})(?![\w–-])"
 )
 _REVENUE_CODE_SECTION = r"[1-9][0-9]{2,3}[A-Z]?"
 _REVENUE_CODES = re.compile(
@@ -353,8 +384,10 @@ def citation_and_address_spans(
         if _is_free(text, match.start(), match.end()):
             yield RULE_US_CODE_SECTION, match.span("section"), match.span()
     for rule, patterns in (
+        (RULE_US_CODE_TITLE, (_US_CODE_TITLE,)),
         (RULE_FEDERAL_GUIDANCE, _FEDERAL_GUIDANCE),
         (RULE_AMENDMENTS_YEAR, (_AMENDMENTS_YEAR,)),
+        (RULE_LOWER_CASE_ACT_YEAR, (_LOWER_CASE_ACT_YEAR,)),
         (RULE_REVENUE_CODE, (_REVENUE_CODES,)),
     ):
         for pattern in patterns:
