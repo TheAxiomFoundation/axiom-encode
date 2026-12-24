@@ -283,7 +283,9 @@ def render_start_basis_guidance(
             "\n  The snapshot (`source_as_of` or the evidence floor) is not a "
             "basis for this unit: the `unchanged_since` date takes its place. That "
             "date says since when the text stood at least, not when it took "
-            "effect: do not call it an effective date or a commencement date."
+            "effect: do not call it an effective date or a commencement date. "
+            "Its metadata field is no amendment note: write no version for a day "
+            "before it."
         )
     elif snapshot_barriers:
         snapshot_note = (
