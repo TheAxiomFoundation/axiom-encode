@@ -10763,9 +10763,11 @@ def cmd_guard_generated(args):
             ),
         )
     attestation_carry_report: dict[str, object] = {}
+    unlisted_files: list[str] = []
     issues = guard_generated_change_issues(
         repo_path,
         corpus_path=Path(args.corpus_path),
+        unlisted_files=unlisted_files,
         attestation_carry_report=attestation_carry_report,
         allow_attestation_carry=True,
         base_ref=args.base_ref,
@@ -10819,6 +10821,13 @@ def cmd_guard_generated(args):
         payload["attestation_carry"] = attestation_carry_report
     if attestation_carry_report and not args.json:
         print(_attestation_carry.guard_carry_report_text(attestation_carry_report))
+    if unlisted_files:
+        # Beside the result, not in it: a comparison reads the issues only.
+        print(
+            f"{len(unlisted_files)} files without a verified manifest are not "
+            "listed, because the change does not touch them.",
+            file=sys.stderr,
+        )
     if args.json:
         print(json.dumps(payload, indent=2))
     elif issues:
@@ -31037,6 +31046,7 @@ def guard_generated_change_issues(
     producer_guidance_records: list[dict[str, object]] | None = None,
     attestation_carry_report: dict[str, object] | None = None,
     allow_attestation_carry: bool = False,
+    unlisted_files: list[str] | None = None,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -31046,6 +31056,8 @@ def guard_generated_change_issues(
     ``attestation_carry_report`` instead of failing its release identity.
     When the corpus pin moves, the guard compares the two pins for each
     manifest that names neither of them and does not carry.
+    ``unlisted_files`` receives the files without a verified manifest that a
+    full-tree result leaves out beside a manifest issue.
     """
 
     kwargs = {
@@ -31059,6 +31071,7 @@ def guard_generated_change_issues(
         "expected_encoder_checkout": expected_encoder_checkout,
         "producer_guidance_request": producer_guidance_request,
         "producer_guidance_records": producer_guidance_records,
+        "unlisted_files": unlisted_files,
     }
     carry, report = None, None
     if (
@@ -31446,6 +31459,7 @@ def _ordered_guard_change_issues(
     expected_encoder_checkout: Path | None = None,
     producer_guidance_request: ProducerGuidanceVerificationRequest | None = None,
     producer_guidance_records: list[dict[str, object]] | None = None,
+    unlisted_files: list[str] | None = None,
 ) -> list[str]:
     """Return issues for changes not bound to the signed local release.
 
@@ -31831,8 +31845,24 @@ def _ordered_guard_change_issues(
         return manifest_issues
 
     # A full-tree result is compared between a base and a head, so a standing
-    # manifest issue must not hide the module issues. A changed-file result is
-    # not compared; its manifest issues alone refuse the change.
+    # manifest issue must not hide the module issues of the change. The encoder
+    # that reads the base may be an earlier one that reports manifest issues
+    # alone, and then a line about a file that the change leaves as it is would
+    # read as new. So beside a manifest issue a file without a verified manifest
+    # is listed when the change touches it, and counted when it does not. A
+    # changed-file result is not compared; its manifest issues alone refuse the
+    # change.
+    touched = (
+        _guard_touched_rulespec_files(
+            repo_path,
+            changed,
+            base_ref=base_ref,
+            roots=roots,
+            base_tree_cache=base_tree_cache,
+        )
+        if manifest_issues and base_ref is not None
+        else None
+    )
     issues: list[str] = []
     unverified_owners = (
         _unverified_manifest_claims(repo_path, surviving_manifest_paths)
@@ -31842,6 +31872,10 @@ def _ordered_guard_change_issues(
     for path in protected:
         expected_hashes = manifest_entries.get(path)
         if expected_hashes is None:
+            if touched is not None and path not in touched:
+                if unlisted_files is not None:
+                    unlisted_files.append(path)
+                continue
             missing = f"{path} is missing a matching {APPLIED_ENCODING_MANIFEST_DIR.as_posix()} manifest"
             if path in unverified_owners and missing not in manifest_issues:
                 # One text for every reason, so that a standing issue reads
@@ -31913,6 +31947,23 @@ def _ordered_guard_change_issues(
     return [*manifest_issues, *issues]
 
 
+def _rulespec_files_named_by_manifest(raw: bytes | None) -> set[str]:
+    """The possible RuleSpec files that a manifest names, without verifying it."""
+
+    try:
+        payload = json.loads(raw or b"")
+    except (ValueError, RecursionError):
+        return set()
+    applied_files = payload.get("applied_files") if isinstance(payload, dict) else None
+    return {
+        item["path"]
+        for item in (applied_files if isinstance(applied_files, list) else ())
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and _can_name_rulespec_file(item["path"])
+    }
+
+
 def _unverified_manifest_claims(
     repo_path: Path, manifest_paths: Sequence[str]
 ) -> dict[str, list[str]]:
@@ -31946,16 +31997,7 @@ def _unverified_manifest_claims(
             payload = json.loads(raw)
         except (OSError, RuntimeError, ValueError, RecursionError):
             pass
-        applied_files = (
-            payload.get("applied_files") if isinstance(payload, dict) else None
-        )
-        named = {
-            item["path"]
-            for item in (applied_files if isinstance(applied_files, list) else ())
-            if isinstance(item, dict)
-            and isinstance(item.get("path"), str)
-            and _can_name_rulespec_file(item["path"])
-        }
+        named = _rulespec_files_named_by_manifest(raw)
         if named:
             is_signed = verifier is not None and _is_signed_owner_manifest(
                 payload,
@@ -32085,6 +32127,53 @@ def _guard_base_receipt_bytes(
     except (OSError, ValueError, UnicodeError):
         return None, [f"{label} is not an exact bounded regular base receipt"]
     return completed.stdout, []
+
+
+def _guard_touched_rulespec_files(
+    repo_path: Path,
+    changed: Sequence[str],
+    *,
+    base_ref: str,
+    roots: tuple[str, ...],
+    base_tree_cache: dict[str, _GuardBaseReceiptTree],
+) -> set[str] | None:
+    """The RuleSpec files that a change touches.
+
+    A module and its companion test count together: when one of them changes,
+    and when a manifest changes that names one of them or stands at the
+    module's position, on the base or on the head. None when a manifest of the
+    base cannot be read: then the caller must leave out no file.
+    """
+
+    touched: set[str] = set()
+    for path in changed:
+        relative = Path(path)
+        if not _is_applied_encoding_manifest_path(relative, roots=roots):
+            touched.add(path)
+            continue
+        module = relative.relative_to(APPLIED_ENCODING_MANIFEST_DIR)
+        touched.add(module.with_suffix(RULESPEC_FILE_SUFFIX).as_posix())
+        at_base, read_issues = _guard_base_receipt_bytes(
+            repo_path, base_ref, relative, base_tree_cache=base_tree_cache
+        )
+        if read_issues:
+            return None
+        touched |= _rulespec_files_named_by_manifest(at_base)
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
+            touched |= _rulespec_files_named_by_manifest(
+                read_bounded_regular_file(
+                    Path(repo_path),
+                    Path(repo_path) / relative,
+                    label="changed encoder apply manifest",
+                    max_bytes=4 * 1024 * 1024,
+                )
+            )
+    return {
+        path.removesuffix(RULESPEC_FILE_SUFFIX).removesuffix(".test") + suffix
+        for path in touched
+        if path.endswith(RULESPEC_FILE_SUFFIX)
+        for suffix in (RULESPEC_FILE_SUFFIX, RULESPEC_TEST_FILE_SUFFIX)
+    }
 
 
 def _guard_reviewed_replacement_issues(

@@ -615,6 +615,15 @@ transaction checks as receipted retirement.
 cannot detect a settled receipt reused for a deletion that already merged; pass
 `--all --base-ref <parent>` to audit that deletion.
 
+A full-tree result with a base is compared with the result of that base, which an
+earlier encoder may have written. So when a manifest issue stands, `--all --base-ref`
+lists a file without a verified manifest only if the change touches it. That is the
+case when the change adds, edits, renames or deletes the module, its companion test,
+or a manifest that names one of them on the base or on the head. Manifest issues are
+always listed. A line on standard error counts the files that aren't listed. Without
+a base, or when no manifest issue stands, `--all` lists every file. A change that
+clears the last standing manifest issue therefore lists all of them at once.
+
 The Python client marks the broker descriptor non-inheritable immediately and
 closes it in fork children. It authenticates the actual peer using kernel socket
 credentials (a Linux `SO_PASSCRED`/`SCM_CREDENTIALS` challenge response from the
