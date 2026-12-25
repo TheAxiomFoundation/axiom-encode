@@ -626,19 +626,18 @@ class StartDateEvidence:
         effective label or an "effective" phrase of the unit text states too
         keeps the basis that it has without the revision date. An
         ``expression_date``, of the unit or of a component row, only repeats
-        the revision date. A manual page with an effective-date line
-        (:attr:`page_line`) has none: the line dates the text, and the
-        revision date is no ``metadata`` basis there either.
+        the revision date. The date of a manual page's effective-date line
+        (:attr:`page_line`) is no revision date either.
         """
 
-        if self.page_line is not None:
-            return frozenset()
         dates = (self.stated_metadata or MetadataStartDates()).dates
         others: set[date | None] = {
             value
             for name, value in dates
             if name in STATED_DATE_FIELDS and name != REVISION_DATE_FIELD
         }
+        if self.page_line is not None:
+            others.add(self.page_line.start)
         others.add(heading_effective_date(self.publisher_heading))
         return frozenset(
             value
@@ -650,14 +649,17 @@ class StartDateEvidence:
 
     @property
     def overridden_revision_dates(self) -> frozenset[date]:
-        """The revision dates that an effective date in the unit text overrides.
+        """The revision dates that an effective date overrides.
 
-        The text then says when its rule starts, and the revision date only
+        The unit text, or the effective-date line of its manual page
+        (:attr:`page_line`), then dates the text, and the revision date only
         says when the page was printed. An ``expression_date`` with the same
         value is that revision date again.
         """
 
-        return self.revision_dates if self.effective_phrases else frozenset()
+        if self.effective_phrases or self.page_line is not None:
+            return self.revision_dates
+        return frozenset()
 
     @property
     def refused_revision_dates(self) -> tuple[date, ...]:

@@ -552,6 +552,22 @@ def test_the_line_dates_the_page_also_beside_a_revision_date(tmp_path):
     assert checked(tmp_path / "c", rows, rules(START)) == NO_BASIS
 
 
+@pytest.mark.parametrize("prints", ["the last block", "the unit"])
+def test_a_printed_revision_date_of_the_row_is_no_basis_beside_the_line(
+    tmp_path, prints
+):
+    """The row says which printed date is the revision date; the line overrides it."""
+    dated = {"manual_revision_date": "2026-04-13"}
+    if prints == "the last block":
+        rows, unit = page(LINE, metadata=dated), LAST
+    else:
+        rows, unit = (
+            page(LINE, unit=SILENT + " Updated 04/13/2026.", metadata=dated),
+            UNIT,
+        )
+    assert checked(tmp_path / "a", rows, rules("2026-04-13"), unit) == NO_BASIS
+
+
 def test_no_start_is_carried_on_a_page_with_the_line(tmp_path):
     _release, _attestation, body, evidence = _candidate(tmp_path, page(LINE), UNIT)
     payload = rules("2025-10-01", atom())
@@ -784,7 +800,7 @@ def _notice(target: str) -> dict:
 
 
 def test_a_unit_with_amendment_documents_gets_the_line_too(tmp_path):
-    # Out of the start-basis rule; the commencement of the notice goes first.
+    # The commencement of the notice goes first, then the line.
     prompt = _prompt(tmp_path / "a", [*page(LINE), _notice(UNIT)])
     assert "Never write the `0001-01-01` scaffold as a start date" in prompt
     assert "that the amendment context gives for a rule goes first" in prompt
