@@ -1,3 +1,40 @@
+## 0.2.2537
+
+- Accept a reviewed reading for a fact that a law fixes for every covered year (#2883)
+- Turn on the readers of the reviewed replacement lane (writer stays off) (#2982)
+- Say what kind of date a start rests on in the start basis record (#3028)
+- Let the candidate check and the promotion name the engine commit (#2884)
+- Refuse a pair on one shared word beside a better named fact (#3012)
+- Keep a context_incomplete stop out of the EncodeBench reference rates (#3026)
+- Ask for New Zealand's numbered subsections from the publisher's marks (#2932)
+- Read a footnote star in a printed table's headings as a footnote mark (#2930)
+- Write out YAML anchors in a generated draft (#2928)
+- Let a plain encode keep its own review as a candidate review record (#3022)
+- Add the tools of the blind content read to EncodeBench (#3039)
+
+## 0.2.2536
+
+- Count a long corpus row as covered only when a unit holds its text (#3024)
+- Refuse a draft whose YAML anchors stand for too much text (#3032)
+- Keep the stream error of a failed Codex run (#3038)
+- Do not count a delegation record as an encoding of its unit (#2959)
+- Retire the replacement writer's own review (inactive) (#2979)
+- Time the whole-tree validation on a hosted runner (dispatch only) (#2965)
+- Take an exception's pair beside a settled imported value (#3011)
+- Place required imports first in the encoder's context (#2948)
+- Read (ii) and later items when a U.S. Code unit's list starts at (i) or (I) (#2980)
+- Report the engine's error, not its first warning (#3036)
+
+## 0.2.2535
+
+- Walk each outline path once when attaching printed letter case (#3034)
+- Read the constants of a yes-or-no rule that a result's condition names (#3002)
+- Check every dated version of a derived rule in new output (#2929)
+- Read the changed folders when GitHub cuts the file list (#3014)
+- Add EncodeBench reference schema v2 and the start audit (#3027)
+- Rest the judge-stages page on published figures (#3018)
+- Keep the verdict of a rejected encode whose files are over the size limit (#2994)
+
 ## 0.2.2534
 
 - Refuse a deferred module that has rules and no list of what it leaves out (#2949)

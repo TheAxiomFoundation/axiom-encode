@@ -163,6 +163,10 @@ from axiom_encode.generalist_review_record import (
     empty_deferred_companion_test,
     review_evidence_digests,
 )
+from axiom_encode.harness.amendment_start_evidence import (
+    amendment_starts,
+    release_page_text,
+)
 from axiom_encode.harness.amendment_timing import amendment_timing_issues
 from axiom_encode.harness.coverage_exemptions import (
     CoverageDemand,
@@ -263,6 +267,7 @@ from .same_case_execution import (
     ExecutionOverlayOrigin,
     SameCaseEvidence,
     compilation_snapshot,
+    unused_engine_record,
 )
 from .source_completeness import (
     _IRS_REV_PROC_2025_32_BEHAVIOR_EXPORTS,
@@ -11502,12 +11507,34 @@ def plural_history_unit_paths(payload: Any) -> frozenset[str]:
     return frozenset(listed)
 
 
+def _module_unit_paths(
+    payload: Mapping[str, Any], module_citation_path: str | None
+) -> frozenset[str]:
+    """The corpus paths of the module's own unit: the one it records and the
+    one its caller validates it for."""
+
+    return frozenset(
+        path.strip().strip("/")
+        for path in (_module_numeric_citation_path(payload), module_citation_path)
+        if path and path.strip().strip("/")
+    )
+
+
+def _contains_a_unit(citation_path: str, unit_paths: Iterable[str]) -> bool:
+    """Whether the path is an ancestor of one of the units. The text of an
+    ancestor also holds the paragraphs beside the unit."""
+
+    above = citation_path.strip("/") + "/"
+    return any(path.startswith(above) for path in unit_paths)
+
+
 def _rule_atom_numeric_evidence_items_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None = None,
     *,
     require_body_bound_evidence: bool = True,
     listed_unit_paths: frozenset[str] = frozenset(),
+    module_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[_NumericEvidenceItem, ...]]:
     """Map each proof anchor to separately profileable numeric evidence items.
 
@@ -11519,6 +11546,9 @@ def _rule_atom_numeric_evidence_items_by_path(
     unrelated atom in the same rule can launder nothing, because neither its
     excerpt nor its cited provision is consulted for another path's literal.
     Fragments retain their own citation and are never joined before tokenization.
+    A citation-only atom on an ancestor of ``module_unit_paths`` gives nothing:
+    that text holds every sibling paragraph too, so the atom must quote the
+    words that state its number (#2812).
     (Follow-up ratchet: require excerpts on numeric-bearing atoms.)
 
     ``listed_unit_paths`` (see ``plural_history_unit_paths``) names the units
@@ -11617,7 +11647,7 @@ def _rule_atom_numeric_evidence_items_by_path(
         if proof_source_texts is not None:
             for citation_path, citation_identity in cited_by_path.get(path, []):
                 text = proof_source_texts.get(citation_path)
-                if text:
+                if text and not _contains_a_unit(citation_path, module_unit_paths):
                     resolved.append(_NumericEvidenceItem(citation_identity, text))
         evidence[path] = tuple(resolved)
     return evidence
@@ -11660,8 +11690,14 @@ def _source_evidence_fragment_is_body_bound(
 def _rule_verified_source_excerpt_pairs_by_path(
     rule: Any,
     proof_source_texts: Mapping[str, str | None] | None,
+    *,
+    module_unit_paths: frozenset[str] = frozenset(),
 ) -> dict[str, tuple[tuple[str | None, str], ...]]:
-    """Map proof anchors to citation-only or verified excerpt/source evidence."""
+    """Map proof anchors to citation-only or verified excerpt/source evidence.
+
+    As for numbers, a citation-only atom on an ancestor of the module's unit
+    gives nothing.
+    """
     if not isinstance(rule, dict) or proof_source_texts is None:
         return {}
     metadata = rule.get("metadata")
@@ -11699,7 +11735,8 @@ def _rule_verified_source_excerpt_pairs_by_path(
                 # Do not widen them to the entire cited provision for semantic
                 # exemptions such as source-described rounding operations.
                 continue
-            by_path.setdefault(path, []).append((None, resolved_text))
+            if not _contains_a_unit(citation_path, module_unit_paths):
+                by_path.setdefault(path, []).append((None, resolved_text))
             continue
         for excerpt in selected_excerpts:
             normalized_excerpt = collapse_evidence_whitespace(excerpt).lower()
@@ -19748,6 +19785,37 @@ def _attached_amendment_ungrounded_literal_hint(
     )
 
 
+def _unquoted_ancestor_literal_hint(
+    value: float,
+    payload: Mapping[str, Any],
+    proof_source_texts: Mapping[str, str | None] | None,
+    module_unit_paths: frozenset[str],
+) -> str:
+    """Ask for the quote when an atom only names a unit above the module's."""
+
+    for rule in payload["rules"]:
+        for atom in rule_proof_atoms(rule) if isinstance(rule, dict) else ():
+            source = atom.get("source")
+            if not isinstance(source, dict) or proof_source_evidence_texts(source):
+                continue
+            citation_path = str(source.get("corpus_citation_path") or "").strip()
+            text = (proof_source_texts or {}).get(citation_path)
+            if (
+                text
+                and not source.get("table")
+                and _contains_a_unit(citation_path, module_unit_paths)
+                and value in extract_numbers_from_text(text)
+            ):
+                return (
+                    f" A proof atom cites `{citation_path}`, a unit above this "
+                    "module's own unit, without an `excerpt`. That text also "
+                    "holds the paragraphs beside this unit, so it does not "
+                    "ground a number. If the words above the unit state this "
+                    "number, quote them verbatim in `source.excerpt`."
+                )
+    return ""
+
+
 def _ungrounded_from_values(
     grounding_values: Sequence[tuple[int, str, float]],
     source: str,
@@ -20022,12 +20090,14 @@ def evaluate_numeric_grounding_values_scoped(
         citation_path=module_citation_path,
     )
     listed_unit_paths = plural_history_unit_paths(payload)
+    module_unit_paths = _module_unit_paths(payload, module_citation_path)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
+            module_unit_paths=module_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20053,6 +20123,7 @@ def evaluate_numeric_grounding_values_scoped(
         verified_source_pairs_by_path = _rule_verified_source_excerpt_pairs_by_path(
             rule,
             proof_source_texts,
+            module_unit_paths=module_unit_paths,
         )
         rule_name = (
             str(rule.get("name") or "").strip() if isinstance(rule, dict) else ""
@@ -20174,12 +20245,14 @@ def find_ungrounded_numeric_issues_scoped(
         citation_path=module_citation_path,
     )
     listed_unit_paths = plural_history_unit_paths(payload)
+    module_unit_paths = _module_unit_paths(payload, module_citation_path)
     evidence_items_by_rule = [
         _rule_atom_numeric_evidence_items_by_path(
             rule,
             proof_source_texts,
             require_body_bound_evidence=require_body_bound_proof_evidence,
             listed_unit_paths=listed_unit_paths,
+            module_unit_paths=module_unit_paths,
         )
         for rule in payload["rules"]
     ]
@@ -20223,10 +20296,13 @@ def find_ungrounded_numeric_issues_scoped(
         ambiguous_hint = _ambiguous_reading_ungrounded_literal_hint(
             module_source, value
         )
+        ancestor_hint = _unquoted_ancestor_literal_hint(
+            value, payload, proof_source_texts, module_unit_paths
+        )
         issue = (
             "Ungrounded generated numeric literal: "
             f"{display} does not appear as a substantive numeric value in the source text."
-            f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}"
+            f"{stated_conversion_hint}{amendment_hint}{ambiguous_hint}{ancestor_hint}"
         )
         if issue not in seen:
             seen.add(issue)
@@ -39427,6 +39503,7 @@ class ValidatorPipeline:
         validation_staging_root: Path | None = None,
         existing_target_oracle_contract: ExistingTargetOracleContract | None = None,
         axiom_rules_engine_ref: str | None = None,
+        engine_record_is_evidence: bool = True,
         execution_overlay_origin: ExecutionOverlayOrigin | None = None,
         capture_companion_actuals_for: Path | None = None,
         importer_interface: ImporterInterface | None = None,
@@ -39444,6 +39521,8 @@ class ValidatorPipeline:
             raise TypeError("repair_predecessor_rulespec must be text")
         self.repair_predecessor_rulespec = repair_predecessor_rulespec
         self.execution_overlay_origin = execution_overlay_origin
+        # False: the named engine runs the cases, but no check reads its record.
+        self.engine_record_is_evidence = engine_record_is_evidence
         self.capture_companion_actuals_for = capture_companion_actuals_for
         self.axiom_rules_path = Path(axiom_rules_path)
         self.axiom_compose_path = (
@@ -40051,6 +40130,15 @@ class ValidatorPipeline:
                     amendment_context=amendment_context,
                 ),
                 predecessor_rulespec=self.repair_predecessor_rulespec,
+                amendment_starts=(
+                    amendment_starts(
+                        self.amendment_documents,
+                        self.amendment_source_texts,
+                        self._release_page_text,
+                    )
+                    if amendment_context
+                    else None
+                ),
             )
         if not isinstance(self.local_corpus_release, LocalCorpusRelease):
             return None
@@ -40073,6 +40161,11 @@ class ValidatorPipeline:
             corpus_citation_path,
             attestation,
         )
+
+    def _release_page_text(self, citation_path: str) -> str | None:
+        """The text of one page of the bound corpus release, or ``None``."""
+
+        return release_page_text(self.local_corpus_release, citation_path)
 
     def _with_publisher_heading(
         self,
@@ -42753,6 +42846,13 @@ class ValidatorPipeline:
         )
 
     def _run_rulespec_ci(self, rules_file: Path) -> ValidationResult:
+        if not getattr(self, "engine_record_is_evidence", True):
+            # The same call as for a validation that names no engine commit.
+            result = self._run_rulespec_ci_impl(rules_file)
+            result.details["engine_record_unused"] = unused_engine_record(
+                self, rules_file
+            )
+            return result
         with compilation_snapshot(self, rules_file) as capture:
             result = self._run_rulespec_ci_impl(rules_file, execution_capture=capture)
             if capture is not None:
