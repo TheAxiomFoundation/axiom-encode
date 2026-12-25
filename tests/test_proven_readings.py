@@ -302,13 +302,13 @@ def test_an_amount_is_read_only_by_its_name_in_the_formula(formula, read):
         "second": rule(H3, "second", formula),
         "applies": rule(H3, "applies", "first > 0", dtype="Judgment"),
     }
-    results = proven_readings._results(rules, {}, True)
+    results = proven_readings._results(rules, {})
     assert results == ({"second"} if read else {"first", "second"})
 
 
 def test_a_rule_that_names_itself_is_still_a_result():
     rules = {"amount": rule(H3, "amount", "amount + 1")}
-    assert proven_readings._results(rules, {}, True) == {"amount"}
+    assert proven_readings._results(rules, {}) == {"amount"}
 
 
 def test_amounts_without_a_result_keep_the_demand():
@@ -335,14 +335,13 @@ def test_each_amount_for_the_whole_unit_is_asked(change, demanded):
     assert bool(found) is demanded
 
 
-def test_the_whole_unit_has_one_result_or_each_amount_that_cites_it():
+def test_each_amount_that_cites_the_whole_unit_is_a_result():
     rules = {
         name: rule(H3, name, reads)
         for name, reads in (("part", "gain"), ("whole", "part"), ("total", "whole"))
     }
     paths = {"part": {()}, "whole": {()}, "total": {("B",)}}
-    assert proven_readings._results(rules, paths, False) == {"whole", "total"}
-    assert proven_readings._results(rules, paths, True) == {"part", "whole", "total"}
+    assert proven_readings._results(rules, paths) == {"part", "whole", "total"}
 
 
 def test_a_parameter_for_the_whole_unit_is_no_result():
@@ -437,115 +436,10 @@ def definition(name="twenty_eight_percent_rate_gain", amounts=(70, 90)):
     return rules, cases
 
 
-def test_the_definition_names_its_own_result():
-    assert not [i for i in issues(H4, CLASS, *definition()) if "0.28" in i]
-
-
-@pytest.mark.parametrize(
-    "change", [dict(name="special_gain"), dict(amounts=(70,)), dict(amounts=(70, 70))]
-)
-def test_a_definition_without_its_name_or_a_changed_result(change):
-    found = issues(H4, CLASS, *definition(**change))
-    (issue,) = [i for i in found if "value 0.28 has" in i]
-    # Its rule needs the name. An operand of that name would be a wrong input.
-    assert "name the rule for the result with 28 percent gain or" in issue
-    assert "read operand" not in issue
-    assert "So must an amount that cites the whole unit, unless" in issue
-
-
-def test_the_helpers_of_the_definition_need_no_name():
-    rules, cases = definition()
-    gains, losses = "collectibles_gain + section_1202_gain", "collectibles_loss"
-    losses += " + short_term_loss + carried_loss"
-    (name,) = cases[0][2]
-    rules[0]["versions"][0]["formula"] = "max(0, all_gains - all_losses)"
-    rules += [
-        rule(H4, "all_gains", gains, CLASS, places=["(a)"]),
-        rule(H4, "all_losses", losses, CLASS, places=["(b)"]),
-    ]
-    for _year, given, results in cases:
-        results["all_losses"] = 15
-        results["all_gains"] = given["collectibles_gain"] + 5
-        assert results[name] == results["all_gains"] - 15
-    assert not [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
-
-
-@pytest.mark.parametrize(
-    "formula,demanded",
-    [
-        ("twenty_eight_percent_rate_gain", False),
-        ("collectibles_gain", True),
-        ("if twenty_eight_percent_rate_gain > 0: 1 else: 0", True),
-    ],
-)
-def test_the_result_of_the_definition_uses_its_rule(formula, demanded):
-    rules, cases = definition()
-    rules[0]["source"] += "(A)"
-    rules.append(rule(H4, "special_gain", formula, CLASS.split("\n")[0]))
-    for _year, given, results in cases:
-        (gain,) = results.values()
-        results["special_gain"] = {
-            "collectibles_gain": given["collectibles_gain"],
-            "twenty_eight_percent_rate_gain": gain,
-        }.get(formula, 1)
-    found = [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
-    assert bool(found) is demanded
-
-
-@pytest.mark.parametrize(
-    "amounts,others", [((70, 90), (60, 200)), ((90, 70), (200, 60))]
-)
-def test_both_cases_must_move_with_the_defined_class(amounts, others):
-    rules, cases = definition(amounts=amounts)
-    rules[0]["source"] += "(A)"
-    formula = "min(twenty_eight_percent_rate_gain, other_gain)"
-    rules.append(rule(H4, "special_gain", formula, CLASS.split("\n")[0]))
-    for (_year, given, results), other in zip(cases, others):
-        (gain,) = results.values()
-        given["other_gain"] = other
-        results["special_gain"] = min(gain, other)
-    assert any("0.28" in i for i in issues(H4, CLASS, rules, cases))
-
-
-@pytest.mark.parametrize("use", ["", " + 0 * twenty_eight_percent_rate_gain"])
-def test_an_input_with_the_name_of_the_defined_class_shows_nothing(use):
-    rules, cases = definition("special_gain")
-    formula = rules[0]["versions"][0]["formula"]
-    formula = formula.replace("collectibles_gain", GAIN)
-    rules[0]["versions"][0]["formula"] = formula
-    if use:
-        rules[0]["name"] = "twenty_eight_percent_rate_gain"
-        rules[0]["source"] += "(A)"
-        rules.append(rule(H4, "special_gain", GAIN + use, CLASS.split("\n")[0]))
-    for _year, given, results in cases:
-        given[GAIN] = given.pop("collectibles_gain")
-        if use:
-            results["twenty_eight_percent_rate_gain"] = results["special_gain"]
-            results["special_gain"] = given[GAIN]
-    assert any("0.28" in i for i in issues(H4, CLASS, rules, cases))
-
-
-@pytest.mark.parametrize(
-    "use,demanded",
-    [
-        ("+ twenty_eight_percent_rate_gain", False),
-        ("- twenty_eight_percent_rate_gain", False),
-        ("+ 0 * twenty_eight_percent_rate_gain", True),
-        ("+ min(twenty_eight_percent_rate_gain, 5)", True),
-    ],
-)
-def test_the_result_of_the_definition_moves_with_the_class(use, demanded):
-    rules, cases = definition()
-    rules[0]["source"] += "(A)"
-    rules.append(rule(H4, "special_gain", f"other_gain {use}", CLASS.split("\n")[0]))
-    for (_year, given, results), other in zip(cases, (100, 150)):
-        (gain,) = results.values()
-        given["other_gain"] = other
-        results["special_gain"] = other + {"+ t": gain, "- t": -gain, "+ 0": 0}.get(
-            use[:3], 5
-        )
-    found = [i for i in issues(H4, CLASS, rules, cases) if "0.28" in i]
-    assert bool(found) is demanded
+def test_the_definition_itself_keeps_the_demand():
+    """There the class is the result, and its helpers can have a name like it."""
+    assert not [*proven_readings.rows(H4, CLASS)]
+    assert any("value 0.28 has" in i for i in issues(H4, CLASS, *definition()))
 
 
 @pytest.mark.parametrize(
@@ -560,7 +454,6 @@ def test_the_class_is_read(text):
     (row,) = proven_readings.rows("us/statute/26/911/f", text)
     start, end = reviewed_readings.span(row)
     assert text[start:end] == row["text"]
-    assert not row["defines"]
 
 
 @pytest.mark.parametrize(

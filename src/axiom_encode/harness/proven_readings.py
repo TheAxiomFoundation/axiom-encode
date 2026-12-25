@@ -66,12 +66,11 @@ def _reads(name, named):
     return found - {name}
 
 
-def _results(rules, paths, each):
+def _results(rules, paths):
     """The amounts that no other amount reads, and those that cite the whole unit.
 
-    With `each`, an amount for the unit is a result even when another one reads it:
-    a total can hide that it is wrong. Otherwise another amount for the unit takes
-    its place. What the other results cite isn't asked.
+    An amount for the unit is a result even when another one reads it: a total can
+    hide that it is wrong. What the other results cite isn't asked.
     """
     from . import source_completeness as sc
 
@@ -88,7 +87,7 @@ def _results(rules, paths, each):
     def unread(group):
         return group.difference(*(_reads(name, named) for name in group))
 
-    return unread(amounts) | (unit if each else unread(unit))
+    return unread(amounts) | unit
 
 
 def groups(row, text, rules, paths):
@@ -99,11 +98,8 @@ def groups(row, text, rules, paths):
     module without a result has no sets, and today's demand stays.
     """
     names = _quoting(row, text, rules)
-    # The definition has one result, and its helpers can quote all of it. Elsewhere
-    # each amount must use the class.
-    each = not row["defines"]
-    sets = [(names, result) for result in sorted(_results(rules, paths, each))]
-    if sets and each:
+    sets = [(names, result) for result in sorted(_results(rules, paths))]
+    if sets:
         sets += [({name}, None) for name in sorted(names)]
     return sets
 
@@ -116,12 +112,13 @@ def rows(cite, text):
     if len(places) > _MOST_PLACES:
         return
     for match in places:
+        # In its definition the class is the result, not an operand. The demand stays.
+        if _DEFINES.match(text, match.end()):
+            continue
         yield {
             "citation_path": cite,
             "physical_start": match.start(),
             "text": match[0],
             "reading": "names_a_class",
             "operand_words": _RATE_GAIN_NAMES,
-            # In its definition the class is the result, not an operand.
-            "defines": bool(_DEFINES.match(text, match.end())),
         }
