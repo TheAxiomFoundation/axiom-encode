@@ -68,6 +68,15 @@ def _plain_condition(text: str) -> str:
     if len(found) != 1:
         return ""
     opens = found[0].start() == 0
+    # A general allowance or a change to an existing duration leaves a
+    # baseline even when the opening condition is false.
+    if opens and re.search(
+        r"\band\s+(?:for\s+any\s+person,\s*\d+|(?:are\s+)?\d+\s+for\s+all\s+persons)\b"
+        r"|\bthe\s+\d+\s+days\s+are\s+doubled\b",
+        text[found[0].end() :],
+        re.I,
+    ):
+        return ""
     ends = (
         found[0].end() == len(text)
         and text.count(",") == 1

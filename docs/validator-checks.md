@@ -1627,7 +1627,9 @@ For "to which paragraph (1) does not apply", a closing "if" or "when" must
 follow the only comma in the cited sentence. In "90, or 120 a week, if …",
 the condition may govern only the second rate. Nor may "or" or "and" stand before
 it, and "otherwise", "else", "instead" or "rather" anywhere in the cited paragraph
-ends the match, since it then also gives something to everyone else. No list of
+ends the match, since it then also gives something to everyone else. An opening
+"if" also gives no match for "and for any person, 90", "and are 90 for all
+persons" or "the 90 days are doubled". Each suggests a general allowance. No list of
 words is complete: "the days rise from 90 to 120" and "30 days are added to the 90
 days that everyone gets" still count as if the paragraph gave nothing to others.
 
