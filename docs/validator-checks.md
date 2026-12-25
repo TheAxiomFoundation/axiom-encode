@@ -1402,6 +1402,14 @@ that quotes the clause gives the two cases the same kind of effect
 or false, the check tries the later formulas once more with the pair's original
 parameters. The pair counts if its effect returns. This lets a penalty fall to zero
 or a programme close while still checking that the formula keeps the exception.
+The pair doesn't count if the new value of one parameter alone, other than a limit,
+removes the effect. Two parameters that remove it only together aren't seen.
+
+No later pair can show a difference between two equal amounts. So a correct rule is
+refused when its amount falls to zero as a number in the formula; as a parameter it
+passes. A correct rule whose two amounts become equal at another value is refused
+too, and there is no way out yet. When one amount crosses the other, the exception
+raises the result where it lowered it before, and the rule needs a later pair.
 
 The check uses the old limit because the cases straddle it. This includes parameters
 behind a helper and both arguments of `min` and `max`. A correct rule can still need

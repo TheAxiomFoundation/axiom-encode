@@ -400,3 +400,97 @@ def test_changed_literals_in_a_calculated_limit_need_a_new_pair(factor):
         for n in (1300, 1301)
     ]
     assert SECOND in pair_finding(INCOME, rules, cases)
+
+
+@pytest.mark.parametrize("judgment", [False, True])
+def test_a_parameter_that_switches_the_exception_off_behind_a_zero(judgment):
+    """Only for these two cases are both later results zero or false."""
+    if judgment:
+        first = f"(lives_here or open_abroad) and not (bar and {CONFINED})"
+        facts, values = {"lives_here": False}, (True, False)
+        other = {"open_abroad": _versions("true", "false")}
+    else:
+        first = f"if bar and {CONFINED}: 0 else: max(0, a - wages * 0.4)"
+        facts, values = {"wages": 1000}, (100, 0)
+        other = {"a": _versions("500", "300")}
+    cases = [
+        (day, {**facts, CONFINED: known[CONFINED]}, out)
+        for day, known, out in _pair("2021", values=values)
+    ]
+    rules = {**other, "bar": _versions("true", "false"), "entitled": first}
+    assert SECOND in pair_finding(LAW, rules, cases)
+    rules["bar"] = "true"
+    assert pair_finding(LAW, rules, cases) is None
+
+
+@pytest.mark.parametrize(
+    ("amount", "facts", "before"),
+    [
+        ("a + b", {}, 80),
+        ("a * b", {}, 1500),
+        ("max(0, a - wages * 0.4)", {"wages": 100}, 10),
+    ],
+)
+def test_amounts_that_fall_to_zero_together_keep_the_pair(amount, facts, before):
+    rules = {
+        "a": _versions("50", "0"),
+        "b": _versions("30", "0"),
+        "supplement": f"if {CONFINED}: 0 else: {amount}",
+    }
+    cases = [
+        (day, {**facts, CONFINED: known[CONFINED]}, out)
+        for day, known, out in _pair("2021", "supplement", (before, 0))
+    ]
+    assert pair_finding(LAW, rules, cases) is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("1000", "1200"), ("cap", "cap"), ("worked_out", "worked_out")]
+)
+def test_a_limit_may_rise_on_the_day_the_amount_falls_to_zero(old, new):
+    first, second = (f"if income > {n}: 0 else: amount" for n in (old, new))
+    rules = {
+        "cap": _versions("1000", "1200", LIMIT),
+        "half": _versions("500", "600", LIMIT),
+        "worked_out": "half * 2",
+        "amount": _versions("50", "0", LIMIT),
+        "supplement": _versions(first, second, LIMIT),
+    }
+    cases = [
+        ("2021", {"income": income}, {"worked_out": 1000, "supplement": value})
+        for income, value in ((1000, 50), (1001, 0))
+    ]
+    assert pair_finding(LIMIT, rules, cases) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "a"),
+    [("0", "0", "50"), ("0", f"if {CONFINED}: 0 else: 0", "50"), ("20", None, "20")],
+)
+def test_the_finding_says_that_no_pair_shows_two_equal_amounts(first, second, a):
+    formula = f"if {CONFINED}: {first} else: a"
+    rules = {
+        "a": _versions("50", a),
+        "supplement": _versions(formula, second or formula),
+    }
+    cases = _pair("2021", "supplement", (50, int(first)))
+    cases += _pair("2027", "supplement", (int(first), int(first)))
+    finding = pair_finding(LAW, rules, cases)
+    assert "add a pair on or after that day. No pair can show two amounts" in finding
+    assert "put it into a parameter" in finding
+
+
+def test_an_amount_that_crosses_the_other_needs_a_later_pair():
+    rules = {
+        "a": _versions("50", "10"),
+        "supplement": f"if {CONFINED}: 20 else: a",
+    }
+    cases = _pair("2021", "supplement", (50, 20))
+    assert SECOND in pair_finding(LAW, rules, cases)
+    cases += _pair("2027", "supplement", (10, 20))
+    assert pair_finding(LAW, rules, cases) is None
+
+
+def test_the_finding_on_a_yes_or_no_says_nothing_about_amounts():
+    rules = {"entitled": _versions(RIGHT, "is_resident")}
+    assert "amount" not in pair_finding(LAW, rules, _pair("2021"))

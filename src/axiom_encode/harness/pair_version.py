@@ -72,10 +72,18 @@ def drop_ended_pairs(
                 if unstated
                 else "doesn't show the same effect for the two cases"
             )
+            amount = _asserted(pair[0], witness.rule_name, principal_rules)
+            equal = (
+                ""
+                if amount is None or isinstance(amount, bool)
+                else " No pair can show two amounts that are equal from then on. If "
+                "an amount written into the formula falls to zero, put it into a "
+                "parameter."
+            )
             notes[branch] = (
                 f" A pair on `{witness.selector_name}` is from before {day}. On that "
                 f"day `{witness.rule_name}` {why}. If the rule is right then, add a "
-                "pair on or after that day."
+                f"pair on or after that day.{equal}"
             )
     return kept
 
@@ -166,6 +174,12 @@ def _ended_since(
         # A closed programme can hide an exception. Replay the later formulas
         # with the pair's parameters, keeping the later period.
         old_parameters = {n: known[n] for n in environment.keys() & known.keys()}
+        # Nor may the new value of one parameter switch the exception off. The new
+        # limits stay out, since the old amounts lie beside the old ones.
+        for read in sorted((old_parameters.keys() & reads) - compared):
+            one_new = {**old_parameters, read: environment[read]}
+            if _effect(name, later, changed, one_new, asserted) == "none":
+                return refused
         effect = _effect(name, later, changed, old_parameters, asserted)
     before = _effect(name, pair, principal_rules, environment, asserted)
     return None if effect == before else refused
