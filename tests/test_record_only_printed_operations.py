@@ -181,7 +181,7 @@ Line 2 plus 40 percent of line 2. | (line_2 + line_2) * 0.4 | 16 | no
 One-half of line 2 plus local_amount. | line_2 * 0.5 + local_amount | 17 | yes
 One-half of line 2 plus local_amount. | (line_2 + local_amount) * 0.5 | 13.5 | no
 One-half of line 2 plus local_amount. | line_2 + local_amount * 0.5 | 23.5 | no
-40 percent of line 2 plus local_amount ÷ 4. | line_2 * 0.4 + local_amount / 4 | 9.75 | yes
+local_amount ÷ line 2 plus 40 percent of line 2. | local_amount / line_2 + line_2 * 0.4 | 8.35 | yes
 5 percent of line 2 plus 10 percent of local_amount. | line_2 * 0.05 + local_amount * 0.1 | 1.7 | yes
 5 percent of line 2 plus 10 percent of local_amount. | line_2 * 0.1 + local_amount * 0.05 | 2.35 | no
 40 percent of the lesser of line 2 and local_amount. | min(line_2 * 0.4, local_amount) | 7 | no
