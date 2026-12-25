@@ -4,11 +4,14 @@ A reviewed-candidate promotion manifest (``applied-rulespec/v5``) can carry
 ``start_basis``: one entry per stated start of the promoted module, with the
 rule, the start field, the ``effective_from`` date and its basis
 (``printed``, ``heading``, ``metadata``, ``revision``, ``unchanged_since``
-or ``snapshot``). Code computes the
-basis from the unit's corpus evidence
-(:func:`axiom_encode.harness.start_date_evidence.start_basis`); the model
-never writes it, and the module bytes do not carry it. A reader of a landed
-module can then tell a floor date from a printed one.
+or ``snapshot``), and the kind of that date (#2782: ``effective``,
+``version``, ``snapshot`` or ``unclear``). Code computes both from the unit's corpus evidence
+(:func:`axiom_encode.harness.start_date_evidence.start_basis` and
+:func:`~axiom_encode.harness.start_date_evidence.start_kind`); the model
+never writes them, and the module bytes do not carry them. A reader of a landed
+module can then tell a floor date from a printed one, and a stated effective
+date from the date of a page version. The reader still admits a record without
+any kind, from before the kind existed.
 
 Rollout. The reader admits the field now and checks its shape. The writer is
 off (:data:`START_BASIS_WRITER_ENABLED`): a promotion manifest with the field
@@ -34,6 +37,7 @@ from axiom_encode.harness.publisher_history_notes import (
 )
 from axiom_encode.harness.start_date_evidence import (
     START_BASES,
+    START_KINDS_OF_BASIS,
     StartDateEvidence,
     candidate_start_date_evidence,
     module_start_bases,
@@ -41,7 +45,9 @@ from axiom_encode.harness.start_date_evidence import (
 )
 
 FIELD: Final = "start_basis"
+#: The fields of an entry before #2782, and the one it added.
 ENTRY_FIELDS: Final = frozenset({"rule", "field", "effective_from", "basis"})
+KIND_FIELD: Final = "kind"
 #: Off until the RuleSpec repositories pin an encoder whose verifier admits
 #: the field (see the module docstring).
 START_BASIS_WRITER_ENABLED: Final[bool] = False
@@ -61,10 +67,12 @@ CHECK_START_BASIS_SHAPE = declare_check(
         "A promotion manifest's `start_basis` is a non-empty list of objects "
         "with exactly `rule`, `field` (`versions[N].effective_from`, "
         "`versions[N].from` or a rule-level `effective_from`/`from`), "
-        "`effective_from` (a real `YYYY-MM-DD` calendar date) and `basis` "
+        "`effective_from` (a real `YYYY-MM-DD` calendar date), `basis` "
         "(`printed`, `heading`, `metadata`, `revision`, `unchanged_since` or "
-        "`snapshot`), one per stated start of the promoted module: no `(rule, "
-        "field)` pair twice."
+        "`snapshot`) and, on every entry or on none, `kind` (`effective` for "
+        "`heading`, `version` for `revision` and `unchanged_since`, `snapshot` "
+        "for `snapshot`, else `effective`, `version` or `unclear`), one per "
+        "stated start of the promoted module: no `(rule, field)` pair twice."
     ),
     why=(
         "The start basis tells a reader of a landed module whether its start "
@@ -90,14 +98,15 @@ def shape_problems(value: object) -> list[str]:
 
     if not isinstance(value, list) or not value:
         return [f"{FIELD} must be a non-empty list"]
+    fields = ENTRY_FIELDS
+    if any(isinstance(entry, dict) and KIND_FIELD in entry for entry in value):
+        fields = ENTRY_FIELDS | {KIND_FIELD}
     problems: list[str] = []
     seen: set[tuple[str, str]] = set()
     for index, entry in enumerate(value):
         where = f"{FIELD}[{index}]"
-        if not isinstance(entry, dict) or set(entry) != ENTRY_FIELDS:
-            problems.append(
-                f"{where} must have exactly the fields {sorted(ENTRY_FIELDS)}"
-            )
+        if not isinstance(entry, dict) or set(entry) != fields:
+            problems.append(f"{where} must have exactly the fields {sorted(fields)}")
             continue
         rule, field = entry["rule"], entry["field"]
         if not isinstance(rule, str) or not rule.strip():
@@ -116,6 +125,13 @@ def shape_problems(value: object) -> list[str]:
             problems.append(f"{where}.effective_from must be a YYYY-MM-DD date")
         if entry["basis"] not in START_BASES:
             problems.append(f"{where}.basis must be one of {list(START_BASES)}")
+        elif KIND_FIELD in fields:
+            kinds = START_KINDS_OF_BASIS[entry["basis"]]
+            if entry[KIND_FIELD] not in kinds:
+                problems.append(
+                    f"{where}.{KIND_FIELD} must be one of {list(kinds)} "
+                    f"for the basis `{entry['basis']}`"
+                )
     return problems
 
 
