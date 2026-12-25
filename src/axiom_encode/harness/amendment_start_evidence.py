@@ -26,6 +26,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from axiom_encode.corpus_resolver import (
+    CorpusResolutionError,
+    LocalCorpusRelease,
+    resolve_local_corpus_source,
+)
 from axiom_encode.harness.amendment_timing import normalize_proof_location
 from axiom_encode.harness.proof_validator import (
     proof_source_evidence_texts,
@@ -84,6 +89,17 @@ class AmendmentStarts:
         ):
             return None
         return self.page_text(citation_path)
+
+
+def release_page_text(release: object, citation_path: str) -> str | None:
+    """The text of one page of the bound corpus release, or ``None``."""
+
+    if not isinstance(release, LocalCorpusRelease):
+        return None
+    try:
+        return resolve_local_corpus_source(citation_path, release).body
+    except (CorpusResolutionError, OSError, TypeError, ValueError):
+        return None
 
 
 def amendment_starts(
