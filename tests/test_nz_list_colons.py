@@ -1,11 +1,10 @@
-"""A colon before the next paragraph's label ends a clause in New Zealand law (#3005).
+"""A formula in one paragraph isn't asked for the numbers of the next one (#3005).
 
 Paragraphs (a) and (b) are the words that the issue quotes from regulation 17 of the
 Social Security Regulations 2018. Every paragraph (c), the other laws and all modules
 are made up.
 """
 
-import random
 import re
 
 import pytest
@@ -14,6 +13,7 @@ import yaml
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
 from axiom_encode.harness.nz_list_colons import nz_list_colons
+from axiom_encode.harness.publisher_spans import parse_publisher_spans
 
 NZ = "nz/regulation/regulation/public/2018/0202/regulation/17"
 LEAD = "The base rate is as follows:"
@@ -55,22 +55,16 @@ FACTS = [
 ]
 
 
+AFTER_1 = "1\nThis regulation sets the base rate.\n" + AGE
+NO_NUMBER = AGE.removeprefix("2\n")
+# The review's text: a list with capital letters inside paragraph (b).
+CAPITALS = AGE.replace("child:\nc\n", "child:\nA\nif enrolled:\nB\nif employed:\nc\n")
 TIMES = ISSUE + "for a couple, $44 multiplied by 2."
 YEARLY = ISSUE + "for a couple, the annual allowance divided by 12."
 UNWITNESSED = "complete-source-unit:tests/formula-branch-unwitnessed"
 
 
-def with_semicolons(law):
-    """The same list with a semicolon behind each paragraph but the last."""
-
-    paragraphs = (A, SECOND)
-    for paragraph in paragraphs:
-        assert law.count(paragraph) == 1
-        law = law.replace(paragraph, paragraph[:-1] + ";")
-    return law
-
-
-def findings(law, formulas, *, citation=NZ, versions=(), weeks=(), facts=FACTS):
+def findings(law, formulas, *, citation=NZ, facts=FACTS, marked=False):
     """The findings on a module whose cases assert what the module gives."""
 
     def rule(name, kind, dtype, formula, quotes):
@@ -90,8 +84,7 @@ def findings(law, formulas, *, citation=NZ, versions=(), weeks=(), facts=FACTS):
                             "kind": "formula",
                             "source": {
                                 "corpus_citation_path": citation,
-                                # A quote ends as the law does.
-                                "excerpt": quote if quote in law else f"{quote[:-1]};",
+                                "excerpt": quote,
                             },
                         }
                         for quote in quotes
@@ -108,8 +101,6 @@ def findings(law, formulas, *, citation=NZ, versions=(), weeks=(), facts=FACTS):
     rules += [
         rule(name, "derived", "Money", text, quotes) for name, text in formulas.items()
     ]
-    rules[-1]["versions"] += versions
-    rules[2]["versions"] += weeks
     constants = {name: value for name, (value, _quote) in CONSTANTS.items()}
     cases = []
     for number, given in enumerate(facts):
@@ -122,10 +113,16 @@ def findings(law, formulas, *, citation=NZ, versions=(), weeks=(), facts=FACTS):
         output = {name: known[name] for name in formulas}
         case = {"name": f"case {number}", "period": "2021-01-01"}
         cases.append({**case, "input": given, "output": output})
+    labels = [
+        [match.start(), match.end(), "label"]
+        for match in re.finditer(r"^(?:[0-9]|[A-Z]|[a-z]{1,2})$", law, re.MULTILINE)
+    ]
+    marks = parse_publisher_spans(labels, body=law, citation_path=citation)
     return sc.analyze_complete_source_unit(
         yaml.safe_dump({"format": "rulespec/v1", "rules": rules}),
         law,
         corpus_citation_path=citation,
+        publisher_spans=marks if marked else None,
         test_cases=cases,
         extract_numeric_occurrences=(
             vp.extract_typed_numeric_inventory_occurrences_from_text
@@ -141,30 +138,40 @@ def base_rate(in_b=EXACT, condition=IN_B, last="0"):
 
 
 def passes(law, formulas, **options):
-    """Whether the formula check accepts a module, the same with semicolons."""
+    """Whether the formula check accepts a module."""
 
-    def read(law):
-        return [
-            (getattr(issue, "check", None), re.sub("[:;]", "", str(issue)))
-            for issue in findings(law, formulas, **options)
-        ]
-
-    found = read(law)
-    assert found == read(with_semicolons(law))
-    return UNWITNESSED not in [check for check, _message in found]
+    found = [
+        getattr(issue, "check", None) for issue in findings(law, formulas, **options)
+    ]
+    return UNWITNESSED not in found
 
 
-# --- the same findings as with semicolons -------------------------------------
+@pytest.fixture
+def as_on_main(monkeypatch):
+    """What a call gives without any such colon, after checking that it's the same."""
+
+    def compare(read):
+        now = read()
+        with monkeypatch.context() as patch:
+            patch.setattr(sc, "nz_list_colons", lambda *_: frozenset())
+            assert now == read()
+        return now
+
+    return compare
 
 
-@pytest.mark.parametrize("law", [PLAIN, SAME, AGE, COUNT])
+# --- the list of the issue ----------------------------------------------------
+
+
+@pytest.mark.parametrize("law", [PLAIN, SAME, AGE, COUNT, AFTER_1, NO_NUMBER, CAPITALS])
 def test_the_right_rule_passes_whatever_the_next_paragraph_prints(law):
     assert passes(law, base_rate())
     assert passes(law, base_rate(f"{CREDIT} / 52 + {RATE}"))
     assert passes(law, {"rate_b": EXACT, **base_rate("rate_b")})
+    assert passes(law, base_rate(), marked=True)
 
 
-@pytest.mark.parametrize("law", [AGE, COUNT])
+@pytest.mark.parametrize("law", [AGE, COUNT, CAPITALS])
 @pytest.mark.parametrize(
     "formula",
     [
@@ -177,6 +184,7 @@ def test_the_right_rule_passes_whatever_the_next_paragraph_prints(law):
 )
 def test_a_wrong_formula_is_refused(law, formula):
     assert not passes(law, base_rate(formula))
+    assert not passes(law, base_rate(formula), marked=True)
 
 
 @pytest.mark.parametrize(
@@ -190,159 +198,362 @@ def test_a_wrong_formula_is_refused(law, formula):
         base_rate(last=f"{RATE} + {CREDIT} / weeks + 0"),
     ],
 )
-def test_what_passes_with_semicolons_passes_with_colons_too(module):
-    # A limit of the formula check that has nothing to do with colons.
+def test_a_limit_of_the_formula_check_stays(module, as_on_main):
+    # Main accepts these if (c) prints no number, and refuses them if it does only
+    # because of that number.
     facts = [{**given, "annual_parking_fee": 1040} for given in FACTS]
+    assert as_on_main(lambda: passes(PLAIN, module, facts=facts))
     assert passes(AGE, module, facts=facts)
 
 
+def test_a_complete_module_has_no_findings(monkeypatch):
+    partner = "for a beneficiary with a partner under the age of 18 years, $44."
+    monkeypatch.setitem(CONSTANTS, "partner_age_limit", (18, partner))
+    monkeypatch.setitem(CONSTANTS, "partner_rate", (44, partner))
+    facts = [{**given, "has_partner": False, "partner_age": 0} for given in FACTS]
+    couple = {**facts[-2], "has_partner": True}
+    facts += [{**couple, "partner_age": age} for age in (17, 18, 19)]
+    in_c = "if has_partner and partner_age < partner_age_limit: partner_rate else: 0"
+
+    def read(module):
+        return [
+            getattr(issue, "check", None)
+            for issue in findings(AGE, module, facts=facts, marked=True)
+        ]
+
+    assert read(base_rate(last=f"({in_c})")) == []
+    undivided = base_rate(f"{RATE} + {CREDIT}", last=f"({in_c})")
+    assert read(undivided) == [UNWITNESSED]
+    # A limit: the module names the $44 and gives nothing for (c). Main refuses it, as
+    # it refuses the right one. With a semicolon after (b), it passes there.
+    assert read(base_rate()) == []
+
+
 @pytest.mark.parametrize("law", [TIMES, YEARLY])
-def test_a_computation_in_the_next_paragraph_keeps_its_own_demand(law):
-    # No output computes (c), whether or not the rule for (b) is right.
-    without_output = "complete-source-unit:formula-output/branch-without-output"
-    for rule in (base_rate(), base_rate(RATE)):
-        passes(law, rule)
-        found = [getattr(issue, "check", "") for issue in findings(law, rule)]
-        assert without_output in found
-    found = [getattr(issue, "check", "") for issue in findings(AGE, base_rate())]
-    assert without_output not in found
+def test_a_computation_in_the_next_paragraph_keeps_the_clause_whole(law, as_on_main):
+    assert not as_on_main(lambda: passes(law, base_rate()))
+    assert not as_on_main(lambda: passes(law, base_rate(RATE)))
 
 
-def test_a_later_version_reads_as_with_semicolons():
-    # The other limit: no case runs in 2030, and this check doesn't ask for one.
-    later = [{"effective_from": "2030-01-01", "formula": RATE}]
-    assert passes(AGE, base_rate(), versions=later)
-    twelve = [{"effective_from": "2030-01-01", "formula": "12"}]
-    assert passes(AGE, base_rate(), weeks=twelve)
-
-
-def test_other_countries_keep_the_joined_clause():
+def test_other_countries_keep_the_whole_clause():
     us = "us/regulation/7/1"
     assert UNWITNESSED in [i.check for i in findings(AGE, base_rate(), citation=us)]
 
 
-# --- where a clause ends ------------------------------------------------------
+# --- amounts that one formula adds up -----------------------------------------
+
+ALL = "The weekly payment includes all these amounts:"
+FOLLOWS = "The weekly payment is as follows:"
+BASIC = "a\nthe basic allowance of $2;\nb"
+RENT = "the annual rent divided by 52"
+LEVY = "the annual levy divided by 52"
+BOTH = f"both of these amounts,\u2014\ni\n{RENT}:\nii\n{LEVY}"
+COUPLE = "(if person_is_in_a_couple: {} else: 0)"
+PARENT = "(if person_is_a_parent: {} else: 0)"
+RENTED, LEVIED = "annual_rent / weeks", "annual_levy / weeks"
+
+
+def payment(law, formula, *, cases=1):
+    """The checks that find something in a module of one formula for the whole law."""
+
+    constants = {"basic_allowance": ("2", "$2"), "weeks": ("52", "52")}
+    if "$44" in law:
+        constants["fixed_amount"] = ("44", "$44")
+    lines = [line for line in law.split("\n") if len(line) > 2]
+
+    def rule(name, kind, dtype, text, quotes):
+        source = {"corpus_citation_path": NZ}
+        atoms = [
+            {
+                "path": "versions[0].formula",
+                "kind": "formula",
+                "source": {**source, "excerpt": quote},
+            }
+            for quote in quotes
+        ]
+        return {
+            "name": name,
+            "kind": kind,
+            "entity": "Person",
+            "dtype": dtype,
+            "period": "Week",
+            "source": NZ,
+            "versions": [{"effective_from": "2020-01-01", "formula": text}],
+            "metadata": {"proof": {"atoms": atoms}},
+        }
+
+    rules = [
+        rule(name, "parameter", "Money", value, [next(x for x in lines if words in x)])
+        for name, (value, words) in constants.items()
+    ]
+    rules.append(rule("weekly_payment", "derived", "Money", formula, lines))
+    values = {name: int(value) for name, (value, _words) in constants.items()}
+    first = {
+        "annual_rent": 5200,
+        "annual_levy": 520,
+        "weekly_supplement": 10,
+        "person_is_in_a_couple": True,
+        "person_is_a_parent": True,
+    }
+    given = [first, {**first, "annual_rent": 2600, "annual_levy": 1040}][:cases]
+    return [
+        getattr(issue, "check", str(issue))
+        for issue in sc.analyze_complete_source_unit(
+            yaml.safe_dump({"format": "rulespec/v1", "rules": rules}),
+            law,
+            corpus_citation_path=NZ,
+            test_cases=[
+                {
+                    "name": f"case {number}",
+                    "period": "2021-01-01",
+                    "input": facts,
+                    "output": {
+                        "weekly_payment": float(
+                            sc._formula_execution_runtime_value(
+                                sc._execute_formula_text(
+                                    formula,
+                                    environment={**values, **facts},
+                                    constant_environment=values,
+                                )
+                            )
+                        )
+                    },
+                }
+                for number, facts in enumerate(given)
+            ],
+            extract_numeric_occurrences=(
+                vp.extract_typed_numeric_inventory_occurrences_from_text
+            ),
+            extract_named_scalars=vp.extract_named_scalar_occurrences,
+            numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        ).issues
+    ]
+
+
+def test_the_combined_computation_of_the_review_keeps_its_result(as_on_main):
+    law = f"2\n{ALL}\n{BASIC}\n{BOTH};\nc\nthe weekly supplement.\n"
+    right = f"basic_allowance + {RENTED} + {LEVIED} + weekly_supplement"
+    assert as_on_main(lambda: payment(law, right)) == []
+    # Main accepts it without the levy too, with one case and with two.
+    without = f"basic_allowance + {RENTED} + weekly_supplement"
+    assert as_on_main(lambda: payment(law, without)) == []
+    assert as_on_main(lambda: payment(law, without, cases=2)) == []
+    # Neither the rent nor the levy is divided.
+    wrong = "basic_allowance + annual_rent + annual_levy + weekly_supplement"
+    assert as_on_main(lambda: payment(law, wrong)) == [UNWITNESSED]
+
+
+@pytest.mark.parametrize("above", [ALL, FOLLOWS])
+@pytest.mark.parametrize(
+    "opening", ["for a couple", "in the case of a couple", "where they are a couple"]
+)
+@pytest.mark.parametrize(
+    "in_b, after, in_b_formula, rest",
+    [
+        (BOTH, "the weekly supplement", f"{RENTED} + {LEVIED}", "weekly_supplement"),
+        (BOTH, "$44", f"{RENTED} + {LEVIED}", "fixed_amount"),
+        (RENT, LEVY, RENTED, LEVIED),
+        (RENT, f"for a parent, {LEVY}", RENTED, PARENT.format(LEVIED)),
+        (
+            RENT,
+            f"for a parent, the weekly supplement:\nd\nfor a parent, {LEVY}",
+            RENTED,
+            f"{PARENT.format('weekly_supplement')} + {PARENT.format(LEVIED)}",
+        ),
+    ],
+)
+def test_a_case_that_goes_on_to_more_amounts_keeps_its_result(
+    above, opening, in_b, after, in_b_formula, rest, as_on_main
+):
+    # One case shows them all, as main accepts it.
+    law = f"2\n{above}\n{BASIC}\n{opening}, {in_b}:\nc\n{after}.\n"
+    formula = f"basic_allowance + {COUPLE.format(in_b_formula)} + {rest}"
+    assert as_on_main(lambda: payment(law, formula)) == []
+
+
+@pytest.mark.parametrize(
+    "above, after", [(ALL, "for a parent, $44"), (FOLLOWS, "$44"), (ALL, "$44")]
+)
+def test_an_amount_left_out_of_a_sum_stays_refused(above, after, as_on_main):
+    law = f"2\n{above}\n{BASIC}\nfor a couple, {RENT}:\nc\n{after}.\n"
+    formula = f"basic_allowance + {COUPLE.format(RENTED)}"
+    assert as_on_main(lambda: payment(law, formula)) == [UNWITNESSED]
+    whole = f"{formula} + {PARENT.format('fixed_amount')}"
+    assert as_on_main(lambda: payment(law, whole)) == []
+
+
+# --- which colons -------------------------------------------------------------
 
 
 def ended(law, citation=NZ):
-    """The label below each colon that ends a clause."""
+    """The label below each colon that closes a paragraph on a case."""
 
     return [law[end:].split()[0] for end in sorted(nz_list_colons(law, citation))]
+
+
+def made(labels, words="if x"):
+    """A list from its labels, each with the mark that ends its paragraph."""
+
+    return "".join(f"{part[:-1]}\n{words}{part[-1]}\n" for part in labels.split())
+
+
+TO_H = "a. b. c. d. e. f. g. h: "
+TO_U = "a. b. c. d. e. f. g. h. i. j. k. l. m. n. o. p. q. r. s. t. u, "
 
 
 @pytest.mark.parametrize(
     "law, labels",
     [
         (AGE, ["b", "c"]),
+        (CAPITALS, ["b", "c"]),
         # Items, with a paragraph after the last one, and inserted labels.
-        ("a\nx:\ni\nx:\nii\nx:\niia\nx:\niii\nx:\nb\nx.", ["ii", "iia", "iii", "b"]),
-        ("a\nx:\nab\nx:\nb\nx.", ["ab", "b"]),
+        (made("a: i: ii: iia: iii: b."), ["ii", "iia", "iii", "b"]),
+        (made("a: ab: b."), ["ab", "b"]),
+        # A list inside another one doesn't end the outer one.
+        (made("a: A: B: b: i. A: B: ii."), ["b", "ii"]),
         # Blank lines, spaces and carriage returns.
-        ("a\r\nx: \r\n\r\n b \r\nx:\r\nc\r\nx.", ["b", "c"]),
-        # A colon that opens a list.
-        ("x:\na\nx:\ni\nx.\nii\nx.", []),
-        ("i\nx:\na\nx.\nb\nx.", []),
-        # Paragraph (i) after (h), or the first item of a list in (h).
-        ("a b c d e f g h", None),
-        # A label out of order, a new list and a new subsection.
-        ("a\nx:\nc\nx.", []),
-        ("a\nx.\nb\nx:\na\nx:\nb\nx.", ["b"]),
-        ("1\na\nx.\n2\nx:\nb\nx.", []),
-        ("1\nx:\n2\nx.", []),
+        ("a\r\nif x: \r\n\r\n b \r\nif x:\r\nc\r\nif x.", ["b", "c"]),
+        # Other ends, and a colon that opens a list or stands within a line.
+        (made("a; b. c."), []),
+        (made("a: i."), []),
+        ("a\nif x.\nb\nif x: y\nc\nif x.", []),
+        # Labels out of order, new lists and new subsections.
+        (made("a: c."), []),
+        (made("a. b: a: b."), ["b"]),
+        (made("a: i. ii. b: iii."), []),
+        (made("i: a: b: ii."), ["b"]),
+        (made("1. a. 2: b."), []),
+        (made("1. a. 2A: b."), []),
+        (made("i. 2: ii."), []),
+        (made("1: 2."), []),
+        # A list whose first label isn't there: its level can't be known.
+        (made("b: c: d."), []),
+        (made("ii: iii."), []),
         # A word on a line of its own is no label.
-        ("a\nx:\nor\nb\nx:\nc\nx.", ["c"]),
-        # Other ends, and a colon within a line.
-        ("a\nx;\nb\nx.\nc\nx: y\nd\nx.", []),
+        ("a\nif x:\nor\nb\nif x:\nc\nif x.", ["c"]),
+        # Paragraph (i) after (h), or the first item of a list in (h)?
+        (made(TO_H + "i: j."), ["i", "j"]),
+        (made(TO_H + "i: ii: i."), ["ii", "i"]),
+        (made(TO_H + "i: i: ii."), ["i", "ii"]),
+        (made(TO_H + "i."), ["i"]),
+        (made(TO_H + "i. 2. ii."), ["i"]),
+        (made(TO_H + "i: j: i. ii."), ["i", "j"]),
+        (made(TO_H + "i: ia: j."), ["i", "ia", "j"]),
+        (made(TO_H + "i: ia: ii."), ["ia", "ii"]),
+        # Paragraph (v) after (u), or an item after (iv)?
+        (made(TO_U + "i. ii. iii. iv: v: vi: v: w."), ["v", "vi", "v", "w"]),
+        (made(TO_U + "i. ii. iii. iv: v: w."), ["v", "w"]),
     ],
 )
 def test_the_next_label_decides(law, labels):
-    if labels is None:
-        above = "".join(f"{label}\nx.\n" for label in law.split())[:-2]
-        assert ended(f"{above}:\ni\nx:\nj\nx.") == ["i", "j"]
-        assert ended(f"{above}:\ni\nx:\nii\nx:\ni\nx.") == ["ii", "i"]
-        assert ended(f"{above}:\ni\nx:\ni\nx:\nii\nx.") == ["i", "ii"]
-        assert ended(f"{above}:\ni\nx.") == ["i"]
-        return
     assert ended(law) == labels
     assert ended(law, "uk/statute/x/1") == ended(law, "") == []
 
 
-def test_letter_v_after_u_and_numeral_v_after_iv():
-    above = "".join(f"{letter}\nx,\n" for letter in "abcdefghijklmnopqrstu")
-    items = above + "".join(f"{item}\nx:\n" for item in ("i", "ii", "iii", "iv"))
-    both = ended(f"{items}v\nx:\nvi\nx:\nv\nx:\nw\nx.")
-    assert both == ["ii", "iii", "iv", "v", "vi", "v", "w"]
-    assert ended(f"{items}v\nx:\nw\nx.") == ["ii", "iii", "iv", "v", "w"]
+SEVEN = ["if", "when", "where", "unless", "in the case of", "for a", "for an"]
 
 
-def test_a_clause_keeps_its_colon():
-    clauses = sc._source_clause_spans(AGE, branches=(), corpus_citation_path=NZ)
-    assert [text[-1] for _s, _e, text in clauses] == [":", ";", ":", "."]
-    for start, end, text in sc._source_clause_spans(
-        AGE, branches=(), corpus_citation_path=NZ
-    ):
-        assert AGE[start:end] == text
+@pytest.mark.parametrize("words", [*SEVEN, "If", "In the case of"])
+def test_a_case_opens_with_one_of_seven(words):
+    assert ended(f"a\n{words} x, y:\nb\nif z.") == ["b"]
+    assert ended(f"a\nif z:\nb\n{words} x, y.") == ["b"]
 
 
-WORDS = (
-    "for a single pilot, the rate",
-    "the yearly credit (divided by 52) that is payable",
-    "the sum of the following amounts",
-    "the total of the following amounts is the levy",
-    "if the kite is red, the levy is $40",
-    "unless section 12B applies, the levy multiplied by 2",
-    "the levy, rounded up to the nearest dollar",
-    "when the pilot is at least 18 years old",
-    "the levy is calculated as follows",
+@pytest.mark.parametrize(
+    "words", ["the rent of", "both of", "for each", "for all", "iffy", "", "a"]
 )
-LEADS = (
-    LEAD,
-    "The levy is the sum of the following amounts:",
-    "The levy is the lesser of the following rates:",
-    "A pilot is a person:",
-    "The rate is\u2014",
+def test_amounts_and_descriptions_are_no_case(words):
+    assert ended(f"a\n{words} x, y:\nb\nif z.") == []
+    assert ended(f"a\nif z:\nb\n{words} x, y.") == []
+
+
+@pytest.mark.parametrize("words", ["for any other person", "in any other case"])
+def test_the_last_case_can_be_any_other(words):
+    assert ended(f"a\nif z:\nb\n{words}, y:\nc\nif z.") == ["b"]
+
+
+@pytest.mark.parametrize(
+    "words", ["all", "both", "Each", "the sum", "together", "total"]
 )
+def test_a_list_that_adds_up_has_no_such_colon(words):
+    above = f"{words} of these:\n"
+    assert ended(above + made("a: b: c.")) == []
+    # Only the list right below these words adds up.
+    assert ended(above + made("a: i: ii: iii: b.")) == ["ii", "iii"]
+    inner = f"a\nif x, {words} of these:\n" + made("i: ii: iii: b: c. i: ii.")
+    assert ended(inner) == ["b", "c", "ii"]
+    assert ended(above + made("a: b. 2. a: b.")) == ["b"]
 
 
-def made_up_law(seed, end):
-    pick = random.Random(seed)
-    lines = []
-    for number in range(1, pick.randint(1, 3) + 1):
-        lines += [str(number), pick.choice(LEADS)]
-        letters = "abcd"[: pick.randint(2, 4)]
-        for letter in letters:
-            last = letter == letters[-1]
-            lines.append(letter)
-            if pick.random() < 0.4:
-                lines.append(pick.choice(WORDS) + pick.choice((",\u2014", ":")))
-                for item in ("i", "ii", "iii"):
-                    stop = "." if last and item == "iii" else end
-                    lines += [item, pick.choice(WORDS) + stop]
-            else:
-                lines.append(pick.choice(WORDS) + ("." if last else end))
-    return "\n".join(lines)
+@pytest.mark.parametrize(
+    "words, kept",
+    [
+        # Up to the first colon with the computation before it and none after it.
+        (["the rent", RENT, "$44", "$45"], 2),
+        ([RENT, "$44", "$45"], 1),
+        # A computation on both sides, only after the colon, or none at all.
+        ([RENT, "$44", LEVY], 3),
+        (["$44", RENT], 2),
+        (["the rent", "$44"], 2),
+    ],
+)
+def test_where_the_clause_ends(words, kept):
+    texts = ["the fee", *words, "the toll", "the tax"]
+    before, *paragraphs, after, last = [
+        f"{label}\nfor a person, {text}:\n" for label, text in zip("abcdefgh", texts)
+    ]
+    law = before + "".join(paragraphs) + after + last
+    start, end = len(before), law.index(after) - 1
+    clause = sc.SourceStructureBranch(
+        ("x",), "formula-clause", "", law[start:end], start, end
+    )
+    shorter = sc._without_the_next_paragraphs(clause, nz_list_colons(law, NZ))
+    assert shorter.text == "".join(paragraphs[:kept]).rstrip()
+    assert (shorter.start, shorter.end) == (start, start + len(shorter.text))
+    assert (shorter is clause) == (kept == len(words))
 
 
-def test_made_up_lists_read_the_same_with_colons_and_with_semicolons():
-    def read(law):
-        branches = sc.recognize_source_structure(law, corpus_citation_path=NZ)
-        given = {"branches": branches, "corpus_citation_path": NZ}
-        active = {**given, "active_branches": branches, "deferred_paths": set()}
-        formulas = sc._source_formula_branches(law, **active)
-        controls = sc._source_exception_branches(
-            law, **active, formula_branches=formulas
-        )
-        rounding = sc._source_rounding_obligations(law, **active)
-        return (
-            [clause[:2] for clause in sc._source_clause_spans(law, **given)],
-            [(branch.path, branch.start, branch.end) for branch in formulas],
-            [(branch.path, branch.start, branch.end) for branch in controls],
-            [(branch.start, branch.end) for branch, _kind in rounding],
-        )
+def test_every_reader_of_the_formula_gets_the_shorter_clause(monkeypatch):
+    from axiom_encode.harness import local_relation_source_evidence as local
 
-    formulas = 0
-    for seed in range(300):
-        read_colons = read(made_up_law(seed, ":"))
-        assert read_colons == read(made_up_law(seed, ";")), seed
-        formulas += len(read_colons[1])
-    assert formulas > 300
+    branches = sc.recognize_source_structure(AGE, corpus_citation_path=NZ)
+    (clause,) = sc._source_formula_branches(
+        AGE,
+        corpus_citation_path=NZ,
+        branches=branches,
+        active_branches=branches,
+        deferred_paths=set(),
+    )
+    assert clause.text.endswith("$44.")
+    seen = []
+
+    def read(*arguments, **_options):
+        seen.extend(x for x in arguments if isinstance(x, sc.SourceStructureBranch))
+        return set()
+
+    monkeypatch.setattr(sc, "_formula_branch_test_witnesses", read)
+    monkeypatch.setattr(sc, "formula_witnesses", read)
+    monkeypatch.setattr(local, "formula_witnesses", read)
+    monkeypatch.setattr(local, "apply_operation_replacements", read)
+    missing = sc._unwitnessed_formula_branches(
+        (clause,),
+        source_text=AGE,
+        corpus_citation_path=NZ,
+        principal_rules={},
+        principal_formula_clause_rules={clause: set()},
+        asserted_by_rule={},
+        extract_numeric_occurrences=lambda _text: (),
+        numeric_value_is_grounded=lambda *_: False,
+        formula_environment={},
+        dependency_cache={},
+        execution_cache={},
+        execution_evidence=object(),
+        local_relation_context=object(),
+        execution_content="",
+    )
+    assert missing == (clause,)
+    assert len(seen) == 4
+    for shorter in seen:
+        assert shorter is seen[0]
+        assert shorter.text.endswith("eldest dependent child:")
+        assert AGE[shorter.start : shorter.end] == shorter.text

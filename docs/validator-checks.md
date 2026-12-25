@@ -1539,24 +1539,6 @@ colon, semicolon or dash and no such word as "must", "is" or "applies". In a rep
 part that isn't asked for, only such a heading counts too. Any other sentence keeps its
 demand, such as "2Carry a receipt" in "1Pay.2Carry a receipt."
 
-## Colons between the paragraphs of a New Zealand list
-
-The checks cut the law into clauses at a semicolon or a full stop. New Zealand ends the
-paragraphs of some lists with a colon, so a computation in paragraph (b) was one clause
-with all of paragraph (c), and its formula was asked for the numbers of (c) too.
-
-In a New Zealand row, with or without publisher's marks, a colon now ends a clause as a
-semicolon does, if the next line is the label that comes next in the list: b after a, ab
-after a, iii after ii, or c after the last item of a list inside (b). A colon before `a`
-or `i` opens a list and ends nothing. `i` after (h) is paragraph (i), unless `ii` comes
-next. A label out of order, and the number of the next subsection, end nothing. Each
-label has to stand alone on its line. [`nz_list_colons.py`](../src/axiom_encode/harness/nz_list_colons.py)
-reads this, and the formula, output, condition and rounding checks use it.
-
-So a list with colons gives the clauses that it gives with semicolons, and the checks ask
-as much and as little of it. For instance, in "(i) the rate; plus (ii) the credit
-(divided by 52):" each item is a clause, and `(rate + credit) / 52` passes.
-
 ## Publisher marks in New Zealand formula and condition clauses
 
 A New Zealand corpus row can carry the publisher's marks for its labels and
@@ -1746,6 +1728,44 @@ never runs, as in `if false: len(members) else: size`, still passes. So does a f
 that is always true or always false when the tests hold only one kind of row. A relation
 that filters another derived relation, and one that is used only as the entity of a rule, are still
 reported.
+
+## Colons between the paragraphs of a New Zealand list
+
+The checks cut the law into clauses at a semicolon or a full stop. New Zealand ends the
+paragraphs of some lists with a colon, so a computation in paragraph (b) is in one
+clause with all of paragraph (c).
+`complete-source-unit:tests/formula-branch-unwitnessed` then asked the formula for (b)
+for the numbers of (c) too, such as an age or an amount.
+
+In a New Zealand row, with or without publisher's marks, this check now reads such a
+clause only up to the colon, if all of this holds:
+
+- The next line is the label that comes next in the same list: b after a, ab after a,
+  iii after ii, or c after the last item of a list inside (b). Each label stands alone
+  on its line. A list with capital letters inside a paragraph doesn't end the list
+  around it.
+- The paragraph that the colon closes is on a case. It opens with "if", "when", "where",
+  "unless", "in the case of", "for a" or "for an". That is the whole paragraph from its
+  label on, with the lists inside it, not only its last item.
+- The next paragraph is on a case too. It opens with one of these seven, with "for any"
+  or with "in any other case".
+- The words right above the list don't add it up, as "all", "both", "each", "sum",
+  "together" and "total" do.
+- The clause states a computation before the colon and none after it.
+
+Otherwise the clause stays whole. In "all these amounts: (a) the rent divided by 52: (b)
+the levy divided by 52", one formula computes both and one test case shows both. If (c)
+states a computation of its own, the check still asks one formula for the numbers of (b)
+and (c), so a right module can stay refused there.
+
+The number of clauses stays the same, and every other check, such as those of
+conditions, outputs and roundings, reads the whole clause.
+
+A list whose first label isn't in the row is read as before, since the row can be a part
+of a section and the reader can't know the level. So is a label out of order, and a
+colon above the number of the next subsection. `i` after (h) is paragraph (i), unless
+`ii` comes next. [`nz_list_colons.py`](../src/axiom_encode/harness/nz_list_colons.py)
+finds the colons.
 
 ## The page counter in a state plan footer
 

@@ -1,4 +1,4 @@
-"""Where a colon ends a paragraph of a New Zealand list, as a semicolon does (#3005).
+"""Which colons can end a paragraph of a New Zealand list (#3005).
 
 New Zealand ends the paragraphs of some lists with a colon, and prints each label alone
 on its line. The same colon opens a list. The next label tells which one it is: `c`
@@ -10,51 +10,75 @@ import re
 
 from .publisher_spans import _next_roman, _suffix_follows
 
-# A subsection's number and a capital letter end the lists above them.
+# The number of a subsection ends the lists above it. A capital letter is a label of a
+# list inside them, so the lists around it go on.
 _LABEL_LINE = re.compile(
-    r"^[^\S\r\n]*(?:(?P<letters>[a-z]{1,6})|[0-9]+[A-Z]*|[A-Z]{1,2})[^\S\r\n]*\r?$",
-    re.MULTILINE,
+    r"^[^\S\r\n]*(?:(?P<letters>[a-z]+)|[0-9]+[A-Z]*)[^\S\r\n]*\r?$", re.MULTILINE
 )
+# A paragraph that opens so is on a case of its own. An amount or a description can be
+# a part of one sum with the next one.
+_CASE = re.compile(
+    r"\s*(?:if|when|where|unless|in the case of|for an?)\b", re.IGNORECASE
+)
+_OTHER_CASE = re.compile(r"\s*(?:for any|in any other case)\b", re.IGNORECASE)
+# Words above a list that add its paragraphs up, whatever they open with.
+_ADDS_UP = re.compile(r"\b(?:all|both|each|sum|together|total)\b", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=16)
 def nz_list_colons(text: str, corpus_citation_path: str) -> frozenset[int]:
-    """The positions right behind the colons that end a paragraph or an item."""
+    """The positions right behind the colons that close a paragraph on a case.
 
-    if not corpus_citation_path.startswith("nz/") or ":" not in text:
+    The next line is the next label of the same list, and its paragraph is on a case
+    too. What the colon closes is the whole paragraph or item from its label on, with
+    the lists inside it. A list that adds its paragraphs up has no such colon.
+    """
+
+    if not corpus_citation_path.startswith("nz/"):
         return frozenset()
     lines = list(_LABEL_LINE.finditer(text))
     tokens = [line["letters"] for line in lines]
     ends = set()
+    # The open paragraph and the open item: the label, where the words start, and
+    # whether the list adds up.
     letter: str | None = None
     roman: tuple[int, str] | None = None
+    letter_words = roman_words = above = 0
+    letters_add_up = romans_add_up = False
     for index, (line, token) in enumerate(zip(lines, tokens, strict=True)):
+        adds_up = _ADDS_UP.search(text, above, line.start()) is not None
+        above = line.end()
         if token is None:
             letter = roman = None
             continue
-        next_letter = letter is not None and _suffix_follows(letter, token, "a")
-        numeral = None if roman is None else _next_roman(roman, token)
-        opens = numeral is None and token == "i"
-        if opens:
-            numeral = 1, ""
-        if next_letter and numeral is not None:
-            # Is `i` paragraph (i) after (h), or the first item of a list in (h)?
-            next_letter = _is_paragraph(tokens[index + 1 :], token, numeral)
-        if next_letter:
-            letter, roman = token, None
-        elif numeral is not None:
-            roman = numeral
-        elif token == "a":
-            letter, roman, opens = token, None, True
-        else:
-            # A word such as "and" on a line of its own, or a label out of order.
-            continue
-        if opens and not next_letter:
+        next_item = None if roman is None else _next_roman(roman, token)
+        numeral = next_item or _next_roman(None, token)
+        next_paragraph = (
+            letter is not None
+            and _suffix_follows(letter, token, "a")
+            and (numeral is None or _is_paragraph(tokens[index + 1 :], token, numeral))
+        )
+        closed = None
+        if next_paragraph:
+            closed = None if letters_add_up else letter_words
+        elif next_item:
+            closed = None if romans_add_up else roman_words
+        if next_paragraph or token == "a":
+            letters_add_up = letters_add_up if next_paragraph else adds_up
+            letter, roman, letter_words = token, None, line.end()
+        elif numeral:
+            romans_add_up = romans_add_up if next_item else adds_up
+            roman, roman_words = numeral, line.end()
+        if (
+            closed is None
+            or not _CASE.match(text, closed)
+            or not (_CASE.match(text, above) or _OTHER_CASE.match(text, above))
+        ):
             continue
         end = line.start()
-        while end and text[end - 1].isspace():
+        while text[end - 1].isspace():
             end -= 1
-        if end and text[end - 1] == ":":
+        if text[end - 1] == ":":
             ends.add(end)
     return frozenset(ends)
 
@@ -62,14 +86,17 @@ def nz_list_colons(text: str, corpus_citation_path: str) -> frozenset[int]:
 def _is_paragraph(
     later: list[str | None], token: str, numeral: tuple[int, str]
 ) -> bool:
-    """Whether the next label that goes on from ``token`` reads it as a letter.
+    """Whether `i` after (h), or `v` after (u), is a paragraph and no item of a list.
 
-    A list has two items at least, so without such a label it is a letter too.
+    The next label tells it that goes on from one of the two: `j` or `ii`. A list has
+    two items at least, so without such a label it is a paragraph.
     """
 
     for label in later:
-        if label is None or label == "i" or _suffix_follows(token, label, "a"):
-            return _next_roman(numeral, label or "") is None
-        if _next_roman(numeral, label) is not None:
-            return False
+        if label is None or label == "i":
+            return True
+        next_paragraph = _suffix_follows(token, label, "a")
+        # `ia` can come after both, so it tells nothing.
+        if next_paragraph != (_next_roman(numeral, label) is not None):
+            return next_paragraph
     return True
