@@ -216,6 +216,10 @@ from axiom_encode.harness.numeric_recall_closed_forms import (
     english_article_spans,
     paragraph_run_labels,
 )
+from axiom_encode.harness.numeric_recall_page_references import (
+    PAGE_REFERENCE_RULES,
+    page_reference_spans,
+)
 from axiom_encode.harness.numeric_recall_reference_numbers import (
     REFERENCE_NUMBER_RULES,
     reference_number_spans,
@@ -289,6 +293,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     RULE_FORM_SPLIT_TOKEN: "the number of a form code split after its dash",
     **CLOSED_FORM_RULES,
     **REFERENCE_NUMBER_RULES,
+    **PAGE_REFERENCE_RULES,
 }
 
 
@@ -2210,6 +2215,12 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in reference_number_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in page_reference_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),
