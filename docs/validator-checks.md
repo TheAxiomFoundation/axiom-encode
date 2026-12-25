@@ -1390,13 +1390,25 @@ subsection, still count as conditions.
 
 **A pair of cases in an ended version** counts only while the last version of its rule
 that quotes the clause gives the two cases the same kind of effect
-(`harness/pair_version.py`), with helpers and parameters. A limit is read at its old
-amount, also behind a helper, since the old cases lie beside it. Still accepted are a
-version between that drops the exception, a new limit out of reach, a last version that
-quotes another sentence, and any drop where the clause names a year from the pair to the
-change, or the year before it, even as part of a citation such as "Public Law 117-169,
-2022". A right last version that quotes both the old sentence and the one that repeals
-it is refused.
+(`harness/pair_version.py`), with helpers and parameters. If both later results are zero
+or false, the check tries the later formulas once more with the pair's original
+parameters. The pair counts if its effect returns. This lets a penalty fall to zero
+or a programme close while still checking that the formula keeps the exception.
+
+The check uses the old limit because the cases straddle it. This includes parameters
+behind a helper and both arguments of `min` and `max`. A correct rule can still need
+a new pair when numbers change inside a calculated limit, such as
+`1000 + 300 * extra_members` becoming `1100 + 400 * extra_members`, or when the
+factor in `base * 1.3` changes to 1.35. Conversely, the check treats a compared
+switch such as `bar_in_force == 1` as a limit. Holding it at its old value can hide
+that the switch now disables the exception.
+
+The check can also accept an intermediate version that drops the exception, a new
+limit out of reach, or a last version that quotes another sentence. A year in the
+clause after the pair and up to the change, or the year before the change, can
+excuse a drop even in a citation such as "Public Law 117-169, 2022". Numbers
+immediately after "section", "Act" or "Act," do not count. A correct last version
+that quotes both the old sentence and the one that repeals it is refused.
 
 ## The heading of a tax form
 

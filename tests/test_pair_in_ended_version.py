@@ -54,6 +54,8 @@ UNTIL = LAW.replace("unless", "unless, before January 1, 2026,")
         (f"{LAW}\n\n{CHANGE}", CHANGE, False),
         (UNTIL, UNTIL, False),
         (LAW.replace("n.", "n under section 2026."), "A resident", True),
+        (LAW.replace("n.", "n under Act 2026."), "A resident", True),
+        (LAW.replace("n.", "n under Act, 2026."), "A resident", True),
     ],
 )  # fmt: skip
 def test_a_dropped_exception_needs_a_text_that_drops_it(law, quote, refused):
@@ -163,8 +165,11 @@ def test_next_years_limit_leaves_the_pair_of_this_year(helper, last, money):
     assert pair_finding(INCOME, rules, cases)
 
 
-@pytest.mark.parametrize(("second", "refused"), [(60, False), (0, True)])
-def test_a_helper_beside_an_import_keeps_its_asserted_value(second, refused):
+@pytest.mark.parametrize(
+    ("second", "helper", "refused"),
+    [(60, "card", False), (0, "card", True), (60, f"card and {CONFINED}", True)],
+)
+def test_a_helper_beside_an_import_keeps_its_asserted_value(second, helper, refused):
     provider = json.dumps(
         {
             "format": "rulespec/v1",
@@ -183,7 +188,7 @@ def test_a_helper_beside_an_import_keeps_its_asserted_value(second, refused):
     imported = {"target": "us:statutes/7/9998#card", "output": "card", "hash": digest}
     result = f"if holds_card and not {CONFINED}: {{}} else: 0"
     rules = {
-        "holds_card": "card",
+        "holds_card": _versions("card", helper),
         "supplement": _versions(result.format(50), result.format(second)),
     }
     cases = [
@@ -355,3 +360,43 @@ def test_both_arguments_of_a_limit_keep_their_old_amounts(limit):
     for wrong in ("true", OVER):
         rules["eligible"] = _versions(f"not {OVER}", wrong, law)
         assert pair_finding(law, rules, cases)
+
+
+def test_a_compared_switch_is_still_treated_as_a_limit():
+    rules = {
+        "bar_in_force": _versions("1", "0"),
+        "supplement": f"if bar_in_force == 1 and {CONFINED}: 0 else: 50",
+    }
+    cases = _pair("2021", "supplement", (50, 0))
+    assert pair_finding(LAW, rules, cases) is None
+    rules["bar_in_force"] = _versions("true", "false")
+    rules["supplement"] = f"if bar_in_force and {CONFINED}: 0 else: 50"
+    assert pair_finding(LAW, rules, cases)
+
+
+@pytest.mark.parametrize("factor", [False, True])
+def test_changed_literals_in_a_calculated_limit_need_a_new_pair(factor):
+    rules = {"eligible": f"not {OVER}"}
+    if factor:
+        rules["base"] = _versions("1000", "1100", INCOME)
+        rules[OVER] = _versions(
+            "gross_income > base * 1.3", "gross_income > base * 1.35", INCOME
+        )
+    else:
+        rules["income_limit"] = _versions(
+            "1000 + 300 * extra_members", "1100 + 400 * extra_members", INCOME
+        )
+        rules[OVER] = "gross_income > income_limit"
+    cases = [
+        (
+            "2021",
+            {"gross_income": n, "extra_members": 1},
+            {
+                OVER: n > 1300,
+                "eligible": n <= 1300,
+                **({} if factor else {"income_limit": 1300}),
+            },
+        )
+        for n in (1300, 1301)
+    ]
+    assert SECOND in pair_finding(INCOME, rules, cases)
