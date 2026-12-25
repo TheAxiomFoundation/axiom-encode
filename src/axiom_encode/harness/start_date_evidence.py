@@ -2939,7 +2939,8 @@ def _dropped_period(replaced: str, new: str, rule_name: str) -> str | None:
     the period of another, or a time after the old rule ended. A start that is
     no readable date counts too, as its text. A new end counts as a dropped
     period as well: the engine takes the latest start among the versions that
-    apply, so an open earlier version applies again when a later one ends.
+    apply, so an open earlier version applies again when a later one ends. An
+    end that is no readable date cannot be compared, so it counts too.
     """
 
     def periods(content: str) -> list[_StatedStart]:
@@ -2956,6 +2957,12 @@ def _dropped_period(replaced: str, new: str, rule_name: str) -> str | None:
             return (
                 f"has another start of `{rule_name}` (`{stated.start}`) that the "
                 "new module does not write"
+            )
+    for stated in (*old, *now):
+        if isinstance(stated.end, str):
+            return (
+                f"or the new one has a version of `{rule_name}` whose end is no "
+                f"readable date (`{stated.end}`)"
             )
     for stated in old:
         if (stated.start, stated.end) not in {(item.start, item.end) for item in now}:

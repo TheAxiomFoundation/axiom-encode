@@ -2415,6 +2415,21 @@ def test_a_dropped_or_moved_end_bars_the_carry(key):
 
 
 @pytest.mark.parametrize(
+    "end",
+    [
+        "effective_to: 2025-08-31\n        to: 2025-08-31",
+        "effective_to: August 2025",
+    ],
+)
+def test_an_end_that_is_no_date_bars_the_carry(end):
+    """Two unreadable ends can have the same text and mean different days."""
+    module = _with_end(PREDECESSOR, end)
+    issues = _replacement_issues(module, module)
+    assert _refused(issues) == ["2025-07-04", "2025-10-01"]
+    assert "whose end is no readable date" in str(issues)
+
+
+@pytest.mark.parametrize(
     "start",
     [
         "effective_from: April 2015",
