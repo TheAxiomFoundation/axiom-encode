@@ -11,7 +11,11 @@ from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 import axiom_encode.cli as cli
-from axiom_encode.constants import DEFAULT_MODEL, DEFAULT_OPENAI_ESCALATION_MODEL
+from axiom_encode.constants import (
+    DEFAULT_MODEL,
+    DEFAULT_OPENAI_ESCALATION_MODEL,
+    DEFAULT_OPENAI_MODEL,
+)
 from axiom_encode.harness import evals
 from tests.eval_evidence_fixtures import install_test_eval_evidence_keys
 from tests.test_evals import (
@@ -36,31 +40,56 @@ def _arguments(command, positional):
     ]
 
 
-def test_encode_parser_accepts_claude_api_and_defaults_to_opus(monkeypatch):
+@pytest.mark.parametrize("backend", ["claude", "claude-api"])
+def test_encode_parser_defaults_claude_backends_to_opus(monkeypatch, backend):
     handler = Mock()
     monkeypatch.setattr(cli, "cmd_encode", handler)
     monkeypatch.setattr(
         "sys.argv",
-        _arguments("encode", "26 USC 1") + ["--backend", "claude-api"],
+        _arguments("encode", "26 USC 1") + ["--backend", backend],
     )
 
     cli.main()
 
     args = handler.call_args.args[0]
-    assert args.backend == "claude-api"
+    assert args.backend == backend
     assert args.escalation_model == DEFAULT_MODEL
     config = cli._resolve_encode_escalation_config(args)
     assert config.initial_model == DEFAULT_MODEL
     assert config.escalation_model == DEFAULT_MODEL
 
 
-def test_claude_api_encode_config_uses_opus_escalation_default():
+@pytest.mark.parametrize("backend", ["claude", "claude-api"])
+def test_claude_encode_config_uses_opus_escalation_default(backend):
     config = cli._resolve_encode_escalation_config(
-        SimpleNamespace(backend="claude-api", model="claude-sonnet-5-5")
+        SimpleNamespace(backend=backend, model="claude-sonnet-5-5")
     )
 
     assert config.initial_model == "claude-sonnet-5-5"
     assert config.escalation_model == "claude-opus-5-5"
+
+
+@pytest.mark.parametrize("backend", ["codex", "openai"])
+def test_gpt_backends_keep_the_gpt_model_defaults(monkeypatch, backend):
+    handler = Mock()
+    monkeypatch.setattr(cli, "cmd_encode", handler)
+    monkeypatch.setattr(
+        "sys.argv", _arguments("encode", "26 USC 1") + ["--backend", backend]
+    )
+
+    cli.main()
+
+    config = cli._resolve_encode_escalation_config(handler.call_args.args[0])
+    assert config.initial_model == DEFAULT_OPENAI_MODEL
+    assert config.escalation_model == DEFAULT_OPENAI_ESCALATION_MODEL
+
+
+@pytest.mark.parametrize("backend", ["claude", "claude-api"])
+def test_default_models_pass_the_cross_provider_check(backend):
+    config = cli._resolve_encode_escalation_config(SimpleNamespace(backend=backend))
+
+    for model in (config.initial_model, config.escalation_model):
+        cli._require_compatible_encode_retry_model(backend=backend, model=model)
 
 
 def test_claude_api_encode_keeps_explicit_escalation_model(monkeypatch):

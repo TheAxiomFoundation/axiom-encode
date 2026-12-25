@@ -79,7 +79,13 @@ Use `claude-api:<model>` for a Claude Messages API contestant authenticated by
 `ANTHROPIC_API_KEY`. This runner is prompt-only, with every context file inlined
 in full; context overflow fails as an infrastructure error without scoring a
 partial artifact. Claude CLI runners and reviewers continue to use subscription
-authentication. `--skip-reviewers` disables the advisory reviewer and enters the
+authentication. A `claude:<model>` encoder gets the same prompt, with every
+context file whole: the CLI runs without tools, so it can't open a file that the
+prompt only names. The prompt goes to the CLI on standard input, which has no
+argument length limit. Earlier encoders only named the precedent files in the
+prompt of a Claude CLI run, so don't compare such a run with a later one on a
+case that has context.
+`--skip-reviewers` disables the advisory reviewer and enters the
 execution identity. Repeat `--skip-reviewers` when resuming a suite created with
 it; omitting the flag causes an execution-identity mismatch. The Messages request
 omits both `thinking` and `fallbacks`; this checkout does not establish how the

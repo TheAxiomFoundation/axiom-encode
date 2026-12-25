@@ -59,6 +59,7 @@ from axiom_encode.concepts.registry import (
     load_concept_registry,
 )
 from axiom_encode.constants import (
+    CLAUDE_BACKENDS,
     OPENAI_AUTHORING_OUTPUT_LIMITS,
     RULESPEC_ATOMIC_MODULE_ROOTS,
     RULESPEC_COMPOSITION_SPEC_ROOT,
@@ -285,10 +286,13 @@ from .validator_pipeline import (
     _citation_slice_failure_issues,
     _citation_slice_failure_scope,
     _engine_import_items,
+    _local_reviewer_context_active,
+    _local_reviewer_environment,
     _module_numeric_citation_path,
     _normalize_rulespec_dependency_roots,
     _numeric_profile_for_citation_path,
     _parse_rulespec_target,
+    _resolve_local_reviewer_executable,
     _resolve_rulespec_import_file_static,
     _resolve_rulespec_target_file,
     _rulespec_rule_names_from_file,
@@ -15154,7 +15158,8 @@ def _build_rulespec_eval_prompt(
         )
     corpus_citation_path = _workspace_corpus_citation_path(workspace)
     backend_section = ""
-    if runner_backend in {"openai", "claude-api"}:
+    if runner_backend == "openai" or runner_backend in CLAUDE_BACKENDS:
+        # The Claude CLI runs with `--tools ""`, so it can't open a file either.
         backend_section = (
             "You do not have filesystem tool access in this eval; rely on the "
             "inline source and any inline context copies in this prompt.\n"
@@ -15498,7 +15503,7 @@ Import and context rules:
 {scaffold_dates_section}
 """
 
-    if runner_backend == "claude-api" and context_files:
+    if runner_backend in CLAUDE_BACKENDS and context_files:
         # Include the original copies as well as any derived guidance above.
         # Amendments and replacement baselines must retain whitespace, too.
         context_section += (
@@ -17541,7 +17546,7 @@ def _format_inline_context_snippets(
         path = workspace.root / item.workspace_path
         if max_chars_per_file is None:
             # UTF-8 decode preserves CRLF and surrounding whitespace. A missing
-            # copy must fail, never silently reduce the API's context exam.
+            # copy must fail, never silently reduce the model's context.
             content = path.read_bytes().decode("utf-8")
         else:
             try:
@@ -20768,8 +20773,20 @@ def _run_claude_prompt_eval(
     prompt: str,
 ) -> EvalPromptResponse:
     """Run prompt-only eval via Claude CLI."""
+    executable = "claude"
+    environment = scrub_attestation_signing_keys()
+    if _local_reviewer_context_active():
+        # In a verification-only local run the scrubbed environment has an empty
+        # PATH and no home, so the CLI and its login are found as the reviewer
+        # finds them, in an allowlisted environment without keys or tokens.
+        resolved = _resolve_local_reviewer_executable(executable)
+        if resolved is not None:
+            executable = resolved
+            environment = _local_reviewer_environment([resolved])
+    # Claude CLI uses subscription authentication, never the API credit key.
+    environment.pop("ANTHROPIC_API_KEY", None)
     cmd = [
-        "claude",
+        executable,
         "--print",
         "--output-format",
         "json",
@@ -20788,8 +20805,9 @@ def _run_claude_prompt_eval(
         "",
         "--model",
         runner.model,
-        "-p",
-        prompt,
+        # No prompt argument: `--print` then reads the prompt from stdin. Linux
+        # limits one argument to 131,072 bytes and macOS all of them together
+        # to 1,048,576; a prompt with whole context files can be longer.
     ]
 
     configured_timeout_seconds = _claude_encoder_timeout_seconds()
@@ -20806,14 +20824,13 @@ def _run_claude_prompt_eval(
         "timeout_seconds": timeout_seconds,
     }
     start = time.time()
-    environment = scrub_attestation_signing_keys()
-    # Claude CLI uses subscription authentication, never the API credit key.
-    environment.pop("ANTHROPIC_API_KEY", None)
     try:
         result = subprocess.run(
             cmd,
+            input=prompt,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             cwd=workspace.root,
             timeout=timeout_seconds,
             env=environment,
@@ -20867,14 +20884,24 @@ def _run_claude_prompt_eval(
     error = None
 
     try:
-        payload = json.loads(text)
+        # The result is the whole of stdout; a warning on stderr is not part of it.
+        payload = json.loads(result.stdout)
         trace["json_result"] = payload
         usage = payload.get("usage", {}) or {}
+        cache_read_tokens = int(usage.get("cache_read_input_tokens", 0) or 0)
+        cache_creation_tokens = int(usage.get("cache_creation_input_tokens", 0) or 0)
+        # The CLI reports uncached input apart from its cache counts, as the
+        # Messages API does; the shared record and estimator expect the total.
         tokens = TokenUsage(
-            input_tokens=int(usage.get("input_tokens", 0) or 0),
+            input_tokens=(
+                int(usage.get("input_tokens", 0) or 0)
+                + cache_read_tokens
+                + cache_creation_tokens
+            ),
             output_tokens=int(usage.get("output_tokens", 0) or 0),
-            cache_read_tokens=int(usage.get("cache_read_input_tokens", 0) or 0),
-            cache_creation_tokens=int(usage.get("cache_creation_input_tokens", 0) or 0),
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            reasoning_output_tokens=extract_reasoning_output_tokens(trace),
         )
         actual_cost = payload.get("total_cost_usd")
         text = payload.get("result", "") or ""
