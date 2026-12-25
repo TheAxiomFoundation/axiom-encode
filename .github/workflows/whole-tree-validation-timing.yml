@@ -1,0 +1,244 @@
+name: Whole-tree validation timing
+
+# Measures how long the whole-tree validation of a reviewed replacement takes
+# on the runner class of the signing job, for one fixed unit
+# (us/statutes/42/1397ff/e.yaml of rulespec-us). It measures time, not
+# correctness: the candidate is the base tree with one trailing comment line.
+# No other module imports the unit, so the companion tests and the determinism
+# recheck are at their floor: a run inside the limit does not show that a widely
+# imported unit fits it (docs/reviewed-replacement-cross-jurisdiction.md,
+# "Validation time").
+#
+# It runs by dispatch only, signs nothing, names no secret and no environment,
+# and writes to no repository. Every repository it reads is public. It changes
+# no committed switch: scripts/time_whole_tree_validation.py sets the validation
+# switch inside its own process only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rulespec_ref:
+        description: Full rulespec-us commit on main (40 lowercase hex digits)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whole-tree-validation-timing
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    # The runner and the limit of the signing job ("encode" in
+    # targeted-signed-reencode.yml).
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout axiom-encode
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: axiom-encode
+          persist-credentials: false
+
+      - name: Validate the input and start the clock
+        env:
+          RULESPEC_REF: ${{ inputs.rulespec_ref }}
+        run: |
+          set -euo pipefail
+          python3 axiom-encode/scripts/time_whole_tree_validation.py \
+            check-commit -- "$RULESPEC_REF"
+          mkdir "$RUNNER_TEMP/whole-tree-timing"
+          echo "start $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
+
+      - name: Checkout rulespec-us
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/rulespec-us
+          ref: ${{ inputs.rulespec_ref }}
+          path: rulespec-us
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the RuleSpec tool pins
+        id: pins
+        env:
+          RULESPEC_REF: ${{ inputs.rulespec_ref }}
+        run: |
+          set -euo pipefail
+          # A commit id can also name a commit of a fork.
+          git -C rulespec-us merge-base --is-ancestor \
+            "$RULESPEC_REF" refs/remotes/origin/main
+          python3 axiom-encode/scripts/time_whole_tree_validation.py \
+            pins rulespec-us >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the validation engine
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-rules-engine
+          ref: ${{ steps.pins.outputs.validation_engine }}
+          path: axiom-rules-engine
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout the program engine
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-rules-engine
+          ref: ${{ steps.pins.outputs.program_engine }}
+          path: axiom-program-rules-engine
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout axiom-compose
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-compose
+          ref: ${{ steps.pins.outputs.composer }}
+          path: axiom-compose
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that each pin is on its reviewed branch
+        env:
+          VALIDATION_ENGINE_REF: ${{ steps.pins.outputs.validation_engine }}
+          PROGRAM_ENGINE_REF: ${{ steps.pins.outputs.program_engine }}
+          COMPOSE_REF: ${{ steps.pins.outputs.composer }}
+        run: |
+          set -euo pipefail
+          git -C axiom-rules-engine merge-base --is-ancestor \
+            "$VALIDATION_ENGINE_REF" refs/remotes/origin/main
+          git -C axiom-compose merge-base --is-ancestor \
+            "$COMPOSE_REF" refs/remotes/origin/main
+          # The published programs are compiled by the release/v0.1 line, which
+          # is not on main.
+          git -C axiom-program-rules-engine merge-base --is-ancestor \
+            "$PROGRAM_ENGINE_REF" refs/remotes/origin/main \
+            || git -C axiom-program-rules-engine merge-base --is-ancestor \
+              "$PROGRAM_ENGINE_REF" refs/remotes/origin/release/v0.1
+          echo "checkouts $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
+
+      - name: Install uv, first try
+        id: uv-try-1
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Wait for the uv download host
+        if: steps.uv-try-1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Install uv, second try
+        id: uv-try-2
+        if: steps.uv-try-1.outcome == 'failure'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Wait longer for the uv download host
+        if: steps.uv-try-2.outcome == 'failure'
+        run: sleep 45
+
+      - name: Install uv
+        if: steps.uv-try-2.outcome == 'failure'
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.7"
+          enable-cache: "false"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+
+      - name: Install encoder
+        working-directory: axiom-encode
+        run: |
+          set -euo pipefail
+          uv python install 3.13 3.14
+          uv sync --no-config --locked --python 3.13 --extra api --no-dev
+          echo "encoder_install $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
+
+      - name: Build and bind the validation engine
+        env:
+          VALIDATION_ENGINE_REF: ${{ steps.pins.outputs.validation_engine }}
+        run: |
+          set -euo pipefail
+          axiom-encode/.venv/bin/python -m axiom_encode.entrypoint engine-bind \
+            --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-rules-engine" \
+            --pin "$VALIDATION_ENGINE_REF"
+          echo "validation_engine_build $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
+
+      - name: Build and bind the program engine
+        env:
+          PROGRAM_ENGINE_REF: ${{ steps.pins.outputs.program_engine }}
+        run: |
+          set -euo pipefail
+          axiom-encode/.venv/bin/python -m axiom_encode.entrypoint engine-bind \
+            --axiom-rules-engine-path "$GITHUB_WORKSPACE/axiom-program-rules-engine" \
+            --pin "$PROGRAM_ENGINE_REF"
+          echo "program_engine_build $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
+
+      # The commands of "Build protected axiom-compose runtime" in
+      # targeted-signed-reencode.yml.
+      - name: Build axiom-compose runtime
+        env:
+          AXIOM_COMPOSE_REF: ${{ steps.pins.outputs.composer }}
+        run: |
+          set -euo pipefail
+          uv venv --no-config --python 3.14 "$RUNNER_TEMP/axiom-compose-build"
+          uv export \
+            --no-config \
+            --project ./axiom-compose \
+            --locked \
+            --no-dev \
+            --no-emit-project \
+            --format requirements.txt \
+            --output-file "$RUNNER_TEMP/axiom-compose-requirements.txt"
+          uv pip install \
+            --no-config \
+            --python "$RUNNER_TEMP/axiom-compose-build/bin/python" \
+            --target "$RUNNER_TEMP/axiom-compose-site-packages" \
+            --require-hashes --no-deps --no-build \
+            --requirement "$RUNNER_TEMP/axiom-compose-requirements.txt"
+          sudo rm -rf /opt/axiom-compose-verification
+          sudo "$RUNNER_TEMP/axiom-compose-build/bin/python" \
+            axiom-encode/scripts/provision_axiom_compose_runtime.py \
+            --destination /opt/axiom-compose-verification \
+            --site-packages "$RUNNER_TEMP/axiom-compose-site-packages" \
+            --compose-checkout axiom-compose \
+            --compose-ref "$AXIOM_COMPOSE_REF"
+          sudo chown -R 0:0 /opt/axiom-compose-verification
+          sudo chmod -R go-w /opt/axiom-compose-verification
+          /opt/axiom-compose-verification/axiom-compose --help > /dev/null
+          echo "composer_build $(date +%s)" >> "$RUNNER_TEMP/whole-tree-timing/marks.txt"
+
+      # The step ends before the job limit, so the upload still runs: the job
+      # limit is also the hosted maximum, which ends the runner.
+      - name: Time the whole-tree validation
+        timeout-minutes: 320
+        env:
+          RULESPEC_REF: ${{ inputs.rulespec_ref }}
+        run: |
+          set -euo pipefail
+          axiom-encode/.venv/bin/python \
+            axiom-encode/scripts/time_whole_tree_validation.py run \
+            --rulespec-checkout rulespec-us \
+            --rulespec-commit "$RULESPEC_REF" \
+            --validation-engine-checkout axiom-rules-engine \
+            --program-engine axiom-program-rules-engine/target/release/axiom-rules-engine \
+            --composer /opt/axiom-compose-verification/axiom-compose \
+            --work "$RUNNER_TEMP/wt" \
+            --setup-marks "$RUNNER_TEMP/whole-tree-timing/marks.txt" \
+            --output "$RUNNER_TEMP/whole-tree-timing/timing.json"
+
+      - name: Upload the timing report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: whole-tree-validation-timing
+          path: ${{ runner.temp }}/whole-tree-timing/
+          if-no-files-found: warn

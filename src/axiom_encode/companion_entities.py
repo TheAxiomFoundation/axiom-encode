@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 import yaml
+
+
+@functools.lru_cache(maxsize=16)
+def _parsed(text: str) -> Any:
+    """Parse one module text. Shared between callers: read it, never change it."""
+    return yaml.safe_load(text)
 
 
 def declared_input_entities(
@@ -30,7 +37,7 @@ def declared_input_entities(
 
     def payload(path: Path) -> dict[str, Any]:
         if path not in payloads:
-            data = yaml.safe_load(path.read_text()) if path.is_file() else {}
+            data = _parsed(path.read_text()) if path.is_file() else {}
             payloads[path] = data if isinstance(data, dict) else {}
         return payloads[path]
 
