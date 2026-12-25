@@ -2417,7 +2417,8 @@ _NUMERIC_PARENT_ALPHA_SINGLETON_RE = re.compile(
 )
 _DEEPER_ROMAN_COORDINATE_RE = re.compile(
     r"(?P<outer_chain>(?:\(\d+\)\s*)*)"
-    r"\((?P<parent>[a-z])\)(?P<numeric_chain>(?:\s*\(\d+\))*)\s*"
+    r"\((?P<parent>[a-z])\)"
+    r"(?P<inner_chain>(?:(?:\s*\(\d+\))+(?P<upper>\s*\([A-Z]\))?)?)\s*"
     r"\((?P<start>[ivxlcdmIVXLCDM]+)\)"
     r"(?:\s*(?P<separator>[^\w\s])\s*"
     r"\((?P<end>[ivxlcdmIVXLCDM]+)\))?"
@@ -2535,7 +2536,7 @@ def _rule_source_deeper_roman_scope(
         chain = (
             *re.findall(r"\((\d+)\)", match.group("outer_chain")),
             match.group("parent"),
-            *re.findall(r"\((\d+)\)", match.group("numeric_chain")),
+            *re.findall(r"\((\d+|[A-Z])\)", match.group("inner_chain")),
         )
         markers = _deeper_roman_match_markers(match)
         if not markers:
@@ -2561,7 +2562,7 @@ def _rule_source_broad_structural_chains(
     """Retain broad numeric/alpha ancestry at arbitrary structural depth."""
     chains: set[tuple[str, ...]] = set()
     coordinate_pattern = re.compile(
-        r"\((?P<coordinate>\d+|[a-z]|[ivxlcdmIVXLCDM]{2,}|[IVXLCDM])\)"
+        r"\((?P<coordinate>\d+|[a-zA-Z]|[ivxlcdmIVXLCDM]{2,})\)"
     )
     groups: list[tuple[int, int, tuple[str, ...]]] = []
     current: list[re.Match[str]] = []
@@ -2737,6 +2738,9 @@ def _masked_deeper_roman_segment(segment: str) -> tuple[str, frozenset[str]]:
     masked = segment
     parents: set[str] = set()
     for match in reversed(list(_DEEPER_ROMAN_COORDINATE_RE.finditer(segment))):
+        # Keep the numeric restriction visible to the subsection check.
+        if match.group("upper"):
+            continue
         parents.add(match.group("parent"))
         masked = (
             masked[: match.start()]
@@ -3628,12 +3632,12 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
         ]
         alpha_parent: str | None = None
         next_alpha = "a"
-        current_chain: tuple[str, str] | None = None
+        current_chain: tuple[str, ...] | None = None
         next_roman_value = 1
         roman_sequence_established = False
         alpha_sequence_started = False
         leading_numeric_owner_seen = False
-        suspended_chain: tuple[str, str] | None = None
+        suspended_chain: tuple[str, ...] | None = None
         suspended_next_roman_value = 1
         suspended_chain_tainted = False
         for header_index, header in enumerate(baseline_headers):
@@ -3704,6 +3708,24 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 )
             )
             if token.isupper() and not uppercase_roman_transition:
+                # Before the first Roman item there is no list to resume.
+                # Only a consecutive uppercase list establishes another level.
+                if current_chain is not None and (
+                    not roman_sequence_established or len(current_chain) == 3
+                ):
+                    expected = (
+                        "A"
+                        if len(current_chain) == 2
+                        else chr(ord(current_chain[2]) + 1)
+                    )
+                    if token == expected:
+                        current_chain = (*current_chain[:2], token)
+                    else:
+                        current_chain = None
+                        alpha_parent = None
+                    next_roman_value = 1
+                    roman_sequence_established = False
+                    continue
                 if current_chain is not None and suspended_chain is None:
                     suspended_chain = current_chain
                     suspended_next_roman_value = next_roman_value
@@ -3711,6 +3733,14 @@ def _source_flattened_alpha_numeric_roman_coordinate_occurrences(
                 current_chain = None
                 roman_sequence_established = False
                 continue
+            if (
+                token.isdigit()
+                and current_chain is not None
+                and len(current_chain) == 3
+                and not roman_sequence_established
+            ):
+                # A number immediately under (A) may start a deeper list.
+                alpha_parent = None
             if suspended_chain is not None and token.isdigit():
                 suspended_chain_tainted = True
                 current_chain = None

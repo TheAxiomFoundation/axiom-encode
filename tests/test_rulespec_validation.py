@@ -29141,6 +29141,80 @@ def test_rulespec_proof_validator_allows_lone_flat_roman_before_uppercase_child(
     assert result.issues == []
 
 
+_FLAT_UPPERCASE_NOTICES = """Sec. 1.1 Notices.
+(a) Scope. This section applies to notices.
+(b) Notice requirements.
+(1) The agency must send a notice that states:
+(A) For a denial:
+(i) The reason for the decision.
+(ii) The right to appeal.
+(B) For an approval, the effective date."""
+
+
+@pytest.mark.parametrize(
+    ("citation", "accepted"),
+    [
+        ("(b)(1)(A)(i)", True),
+        ("(b)(1)(i)", False),
+        ("(b)(1)(B)(i)", False),
+        ("(a)(i)", False),
+    ],
+)
+def test_flat_uppercase_roman_scope(citation, accepted):
+    content = _proof_scope_fixture(
+        rule_source=f"42 CFR 1.1{citation}",
+        excerpt="(i) The reason for the decision.",
+    )
+    result = validate_rulespec_proofs(
+        content, source_texts={"us-nj/statute/54a:4-7": _FLAT_UPPERCASE_NOTICES}
+    )
+    assert result.passed is accepted
+    if not accepted:
+        assert any(
+            "outside the rule's declared subsection scope" in i for i in result.issues
+        )
+
+
+def test_flat_uppercase_roman_scope_still_rejects_numeric_sibling():
+    assert proof_validator._proof_excerpt_subsection_scope_issues(
+        source_text=_FLAT_UPPERCASE_NOTICES + "\n(2) Other notices.",
+        evidence_text="(2) Other notices.",
+        rule_source="42 CFR 1.1(b)(1)(A)(i)",
+        label="rule",
+        field="excerpt",
+    )
+
+
+def test_flat_uppercase_roman_owners():
+    source = _FLAT_UPPERCASE_NOTICES + "\n(i) The start date."
+    assert proof_validator._source_flattened_alpha_numeric_roman_coordinate_occurrences(
+        source
+    ) == [
+        (("b", "1", "A"), "i", source.index("(i)")),
+        (("b", "1", "A"), "ii", source.index("(ii)")),
+        (("b", "1", "B"), "i", source.rindex("(i)")),
+    ]
+
+
+@pytest.mark.parametrize(
+    "upper", ["(B)", "(A) First.\n(C)", "(A) First.\n(A)", "(A) First.\n(1)"]
+)
+def test_flat_uppercase_roman_uncertain_owner(upper):
+    source = _FLAT_UPPERCASE_NOTICES.replace("(A)", upper)
+    assert not proof_validator._source_flattened_alpha_numeric_roman_coordinate_occurrences(
+        source
+    )
+
+    for citation in ("(b)(1)(i)", "(b)(1)(A)(i)", "(b)(1)(B)(i)"):
+        assert proof_validator._proof_excerpt_subsection_scope_issues(
+            source_text=source,
+            evidence_text="(i) The reason for the decision.",
+            rule_source=f"42 CFR 1.1{citation}",
+            label="rule",
+            field="excerpt",
+        )
+
+
 def test_rulespec_proof_validator_resumes_after_flat_uppercase_children():
     excerpt = "(ii) Second Roman child after uppercase children."
     source_text = f"""(a) First top-level paragraph.
