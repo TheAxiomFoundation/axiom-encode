@@ -87,7 +87,10 @@ VETERAN = "person_is_veteran"
         # Paragraph (1) also gives something to everyone else.
         ("If the person is a veteran, the days are 120, and for any person, 90.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 120, and are 90 for all persons.", "allowed", f"not {VETERAN}", False),
-        ("If the person is a veteran, the 90 days are doubled.", "allowed", f"not {VETERAN}", False),
+        # Paragraph (1) gives everyone else nothing, or its words don't show it.
+        ("If the person is a veteran, the days are 120 for the veteran, and are 90 for all persons living with the veteran.", "allowed", f"not {VETERAN}", True),
+        ("If the person is a veteran, the hours are 48 for a manager, and for any person, 40 in a week of harvest.", "allowed", f"not {VETERAN}", True),
+        ("If the person is a veteran, the 90 days are doubled.", "allowed", f"not {VETERAN}", True),
         ("If the person is a veteran, the days are 120, otherwise 90.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 120, or else 90.", "allowed", f"not {VETERAN}", False),
         ("If the person is a veteran, the days are 120, and 90 for everyone else.", "allowed", f"not {VETERAN}", False),
