@@ -216,6 +216,7 @@ from axiom_encode.statute import (
 )
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
+from .companion_period_start import period_before_start_issue
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
     has_corpus_provision_for_import_target,
@@ -42012,8 +42013,13 @@ class ValidatorPipeline:
         compiled_relations: list[dict] | None = None,
         input_entities: dict[str, str] | None = None,
         execution_capture: ExecutionCapture | None = None,
+        before_start: ValidationIssue | None = None,
     ) -> tuple[dict[str, Any] | None, list[str]]:
-        """Execute one compact RuleSpec test case through `run-compiled`."""
+        """Execute one compact RuleSpec test case through `run-compiled`.
+
+        With ``before_start`` the engine has no version to run: the finding
+        takes the place of the run.
+        """
         refusal = "expected_refusal" in case
         if refusal:
             from .scoped_execution import refusal_target
@@ -42124,6 +42130,8 @@ class ValidatorPipeline:
                 for entity_id in query_entity_ids
             ],
         }
+        if before_start is not None:
+            return None, [before_start]
         command = [str(binary), "run-compiled", "--artifact", str(compiled_path)]
         try:
             from .local_case_custody import run_observed_case
@@ -42500,6 +42508,17 @@ class ValidatorPipeline:
                         f"a compiled derived output or scalar parameter in {rules_file.name}."
                     )
 
+            before_start = (
+                None
+                if refusal
+                else period_before_start_issue(
+                    case_name=case_name,
+                    written=case["period"],
+                    period=period,
+                    derived=[derived_by_key[name] for name in derived_outputs],
+                    parameters=[parameter_by_key[name] for name in parameter_outputs],
+                )
+            )
             actual_outputs: dict[str, Any] = {}
             if derived_outputs:
                 derived_entities = {
@@ -42548,11 +42567,21 @@ class ValidatorPipeline:
                             "relations", []
                         ),
                         input_entities=input_entities,
+                        **(
+                            {"before_start": before_start}
+                            if before_start is not None
+                            else {}
+                        ),
                     )
                 )
                 issues.extend(execution_issues)
                 if response_outputs is not None:
                     actual_outputs.update(response_outputs)
+            if before_start is not None:
+                # The finding above, or beside another defect of the case.
+                if not any(issue is before_start for issue in issues):
+                    issues.extend([before_start])
+                continue
 
             for output_name in parameter_outputs:
                 try:

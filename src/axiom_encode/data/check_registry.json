@@ -2332,6 +2332,18 @@
       "why": "A candidate is promoted and signed as the bytes it is. Without the attested source pin the protected binding check refuses it, after the signing approval, and a pin that names another source would bind the rule to text it was not encoded from."
     },
     {
+      "category": "tests:period",
+      "cause": "encoder_output",
+      "fix": "Set the case's `period` to the period that the issue names. Keep the start date of the rule: it rests on the source, not on the test.",
+      "gate": "tests",
+      "id": "tests:period/before-start",
+      "requires": "The first day of a companion case's period is on or after the first start of every output that the case asserts.",
+      "severity": "important",
+      "site": "axiom_encode/harness/companion_period_start.py:period_before_start_issue",
+      "title": "A companion case begins before the rule that it asserts starts",
+      "why": "The engine runs the version in force on the first day of the period. A rule that starts inside a month has no version on the first day of that month, so the case cannot run."
+    },
+    {
       "category": "tests:relation-record",
       "cause": "encoder_output",
       "fix": "Write each member field as `<module>#input.<name>: <value>`, with the input name that the module's formula reads.",

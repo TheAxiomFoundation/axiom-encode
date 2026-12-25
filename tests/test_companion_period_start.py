@@ -1,0 +1,335 @@
+"""A companion period that begins before the start of its rule (#2940).
+
+The modules here are made up.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import date
+
+import pytest
+import yaml
+
+from axiom_encode.harness.companion_period_start import (
+    CHECK_PERIOD_BEFORE_START,
+    period_before_start_issue,
+)
+from axiom_encode.harness.validator_pipeline import ValidatorPipeline
+from axiom_encode.rules_engine_compat import run_rulespec_compile
+
+MODULE = "us:policies/example/rules"
+
+
+def versions(*spans):
+    return [
+        {"effective_from": start, **({"effective_to": end} if end else {})}
+        for start, end in spans
+    ]
+
+
+def finding(written, *spans, parameters=()):
+    period = ValidatorPipeline._coerce_rulespec_period(None, written)
+    return period_before_start_issue(
+        case_name="one",
+        written=written,
+        period=period,
+        derived=[{"name": "eligible", "versions": versions(*spans)}],
+        parameters=[
+            {"name": f"limit_{index}", "versions": versions(span)}
+            for index, span in enumerate(parameters)
+        ],
+    )
+
+
+def mapping(kind, start, end, **more):
+    return {"period_kind": kind, **more, "start": start, "end": end}
+
+
+@pytest.mark.parametrize(
+    ("written", "start", "expected"),
+    [
+        ("2026-04", "2026-04-02", "2026-05"),
+        ("2017-05", "2017-05-08", "2017-06"),
+        ("2020-07", "2020-07-14", "2020-08"),
+        ("2026-11", "2026-12-09", "2027-01"),
+        # A start on a first day is itself the period to use.
+        ("2026-03", "2026-05-01", "2026-05"),
+        (date(2026, 4, 1), "2026-04-02", "2026-04-02"),
+        (date(1980, 4, 1), "2026-04-02", "2026-04-02"),
+        (
+            mapping("month", "2026-04-01", "2026-04-30"),
+            "2026-04-02",
+            "{period_kind: month, start: 2026-05-01, end: 2026-05-31}",
+        ),
+        (
+            mapping("tax_year", "2026-01-01", "2026-12-31"),
+            "2026-04-02",
+            "{period_kind: tax_year, start: 2027-01-01, end: 2027-12-31}",
+        ),
+        (
+            mapping("tax_year", "2025-04-06", "2026-04-05"),
+            "2026-04-07",
+            "{period_kind: tax_year, start: 2027-04-06, end: 2028-04-05}",
+        ),
+        (
+            mapping("benefit_week", "2026-03-29", "2026-04-04"),
+            "2026-04-02",
+            "{period_kind: benefit_week, start: 2026-04-05, end: 2026-04-11}",
+        ),
+        (
+            mapping("benefit_week", "2026-03-22", "2026-03-28"),
+            "2026-04-05",
+            "{period_kind: benefit_week, start: 2026-04-05, end: 2026-04-11}",
+        ),
+        (
+            mapping("custom", "2026-04-01", "2026-06-30", name="quarter"),
+            "2026-04-02",
+            "{period_kind: custom, name: quarter, start: 2026-07-01, end: 2026-09-30}",
+        ),
+        # No rhythm to follow: no period is named.
+        (
+            mapping("custom", "2026-04-01", "2026-04-20", name="spell"),
+            "2026-04-02",
+            None,
+        ),
+        (
+            mapping("custom", "2025-04-10", "2026-04-19", name="spell"),
+            "2026-04-02",
+            None,
+        ),
+        # The end of the calendar has no later period.
+        ("9999-12", "9999-12-09", None),
+    ],
+)
+def test_the_message_names_the_first_full_period(written, start, expected):
+    issue = finding(written, (start, None))
+
+    assert issue.check == CHECK_PERIOD_BEFORE_START.id
+    assert issue.expected == expected
+    assert f"before the start {start}" in issue
+    if expected is None:
+        assert f"use a period that begins on or after `{start}`" in issue
+    else:
+        assert f"use `{expected}`" in issue
+
+
+def test_the_message_reads_as_the_issue_asks():
+    assert finding("2026-04", ("2026-04-02", None)) == (
+        "Test case `one`: the period `2026-04` begins on 2026-04-01, before the "
+        "start 2026-04-02: derived `eligible` has no formula version at "
+        "2026-04-01. In this case, use `2026-05`, the first full period after "
+        "the start."
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "spans"),
+    [
+        ("2026-05", [("2026-04-02", None)]),
+        ("2026-04", [("2026-04-01", None)]),
+        # An earlier version covers the day.
+        ("2026-04", [("2020-01-01", "2026-04-01"), ("2026-04-02", None)]),
+        # A gap, and a day after the last version, stay with the engine.
+        ("2026-04", [("2020-01-01", "2020-12-31"), ("2026-04-02", None)]),
+        ("2026-04", [("2020-01-01", "2020-12-31")]),
+        # Without readable versions nothing is known.
+        ("2026-04", []),
+        ("2026-04", [("unknown", None)]),
+    ],
+)
+def test_no_finding_where_the_engine_decides(written, spans):
+    assert finding(written, *spans) is None
+
+
+def test_the_period_fits_every_asserted_output():
+    issue = finding("2026-04", ("2026-04-02", None), parameters=[("2026-06-15", None)])
+    assert issue.expected == "2026-07"
+    assert "parameter `limit_0` has no version at 2026-04-01" in issue
+
+
+def test_the_latest_start_is_the_one_that_is_named():
+    issue = finding("2026-04", ("2026-06-15", None), parameters=[("2026-04-02", None)])
+    assert issue.expected == "2026-07"
+    assert "before the start 2026-06-15: derived `eligible`" in issue
+
+
+def test_a_period_after_the_end_of_a_version_is_not_named():
+    # 2026-05-01 lies between the two versions.
+    issue = finding("2026-04", ("2026-04-02", "2026-04-20"), ("2026-05-10", None))
+    assert issue.expected == "2026-06"
+    assert finding("2026-04", ("2026-04-02", "2026-04-20")).expected is None
+
+
+def program(start):
+    return {
+        "program": {
+            "derived": [
+                {
+                    "name": "eligible",
+                    "id": f"{MODULE}#eligible",
+                    "entity": "Household",
+                    "versions": versions((start, None)),
+                }
+            ],
+            "parameters": [
+                {
+                    "name": "limit",
+                    "id": f"{MODULE}#limit",
+                    "versions": [
+                        {
+                            "effective_from": start,
+                            "values": {"0": {"kind": "integer", "value": "5"}},
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+
+
+def run_cases(tmp_path, cases, payload):
+    root = tmp_path / "repos" / "rulespec-us" / "us"
+    root.mkdir(parents=True)
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "missing-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=None,
+    )
+    pipeline._axiom_rules_binary = lambda: tmp_path / "missing-rules-engine"
+    pipeline._rulespec_companion_input_entities = lambda *_args: {}
+    return pipeline._run_rulespec_test_cases(
+        rules_file=root / "policies/example/rules.yaml",
+        compiled_path=tmp_path / "compiled.json",
+        compiled_payload=payload,
+        cases=cases,
+    )
+
+
+def test_the_finding_takes_the_place_of_the_engine_run(tmp_path):
+    outputs = {f"{MODULE}#eligible": "holds", f"{MODULE}#limit": 5}
+    case = {"name": "early", "period": "2026-04", "input": {}, "output": outputs}
+    [issue] = run_cases(tmp_path, [case], program("2026-04-02"))
+    assert issue.check == CHECK_PERIOD_BEFORE_START.id
+    assert issue.expected == "2026-05"
+
+
+def test_a_case_on_time_still_reaches_the_engine(tmp_path):
+    outputs = {f"{MODULE}#eligible": "holds"}
+    case = {"name": "on_time", "period": "2026-05", "input": {}, "output": outputs}
+    issues = run_cases(tmp_path, [case], program("2026-04-02"))
+    assert "Test case `on_time` execution failed" in issues[0]
+
+
+def test_a_parameter_case_gets_the_finding(tmp_path):
+    case = {
+        "name": "early",
+        "period": "2026-04",
+        "input": {},
+        "output": {f"{MODULE}#limit": 5},
+    }
+    [issue] = run_cases(tmp_path, [case], program("2026-04-02"))
+    assert issue.check == CHECK_PERIOD_BEFORE_START.id
+    assert "parameter `limit` has no version at 2026-04-01" in issue
+    assert (
+        run_cases(
+            tmp_path / "b", [{**case, "period": "2026-05"}], program("2026-04-02")
+        )
+        == []
+    )
+
+
+def test_another_defect_of_the_case_is_reported_too(tmp_path):
+    outputs = {f"{MODULE}#eligible": "holds"}
+    case = {"name": "early", "period": "2026-04", "input": [], "output": outputs}
+    issues = run_cases(tmp_path, [case], program("2026-04-02"))
+    assert len(issues) == 2
+    assert "input invalid" in issues[0]
+    assert issues[1].check == CHECK_PERIOD_BEFORE_START.id
+
+
+RULES = """format: rulespec/v1
+rules:
+  - name: limit
+    kind: parameter
+    dtype: Integer
+    versions:
+      - effective_from: '2026-04-02'
+        formula: '5'
+  - name: over_limit
+    kind: derived
+    entity: Household
+    dtype: Integer
+    period: Month
+    versions:
+      - effective_from: '2026-04-02'
+        formula: limit + 1
+"""
+
+
+def test_real_engine_refuses_the_period_and_runs_the_named_one(real_engine, tmp_path):
+    root = tmp_path / "rulespec-us"
+    module = root / "us" / "policies/example/rules.yaml"
+    module.parent.mkdir(parents=True)
+    module.write_text(RULES)
+    artifact = tmp_path / "compiled.json"
+    compiled = run_rulespec_compile(
+        binary=real_engine.binary,
+        program=module,
+        rulespec_roots=[root],
+        output=artifact,
+        cwd=real_engine.root,
+        env={"PATH": os.environ.get("PATH", "")},
+    )
+    assert compiled.returncode == 0, compiled.stderr or compiled.stdout
+    payload = json.loads(artifact.read_text())
+    pipeline = ValidatorPipeline(
+        policy_repo_path=root / "us",
+        axiom_rules_path=real_engine.root,
+        enable_oracles=False,
+        local_corpus_release=None,
+        enforce_repository_layout=False,
+    )
+
+    def run(period):
+        text = yaml.safe_dump(
+            [
+                {
+                    "name": "one",
+                    "period": period,
+                    "input": {},
+                    "output": {f"{MODULE}#over_limit": 6},
+                }
+            ]
+        )
+        return pipeline._run_rulespec_test_cases(
+            rules_file=module,
+            compiled_path=artifact,
+            compiled_payload=payload,
+            cases=yaml.safe_load(text),
+        )
+
+    [issue] = run("2026-04")
+    assert issue.check == CHECK_PERIOD_BEFORE_START.id
+    assert run(issue.expected) == []
+
+    # Without the finding the engine itself refuses the same case.
+    derived = {**payload["program"]["derived"][0], "versions": []}
+    silent = {"program": {**payload["program"], "derived": [derived]}}
+    engine_issues = pipeline._run_rulespec_test_cases(
+        rules_file=module,
+        compiled_path=artifact,
+        compiled_payload=silent,
+        cases=[
+            {
+                "name": "one",
+                "period": "2026-04",
+                "input": {},
+                "output": {f"{MODULE}#over_limit": 6},
+            }
+        ],
+    )
+    assert "has no formula version at 2026-04-01" in engine_issues[0]
+    assert getattr(engine_issues[0], "check", None) is None
