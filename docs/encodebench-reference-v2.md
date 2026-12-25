@@ -625,8 +625,9 @@ date in v1, so its `only` waits for two readers.
 | `start_outside_only` | `only` is set and any start is on another date |
 
 - `start_without_basis` calls the issue-level rule (`start_basis_issues`), not
-  `start_basis` itself. The rule exempts a unit with amendment context and a
-  start that is carried from a signed predecessor. The audit must do the same.
+  `start_basis` itself. The rule exempts a start that is carried from a signed
+  predecessor. In a unit with amendment context, a start without a basis also
+  passes when a bound document supports it. The audit must do the same.
 - The rule needs the source attestation and the corpus release. The audit
   function gets only the module, the unit and the text today, so its inputs
   grow. A run that did not keep them is "not measured", not a pass. The same
@@ -634,7 +635,8 @@ date in v1, so its `only` waits for two readers.
   reason stands in the row.
 - Amendment documents count only when they are in the workspace. The validator
   does not get the ones that the size limit dropped, so the audit does not count
-  them.
+  them. When a document of the workspace cannot be bound to the release, or when
+  none shows its text, the attempt is "not measured".
 - The validator also leaves out a unit whose start comes from the publisher's
   amendment notes. The audit does the same.
 - After #2764 this finding catches only a step back. `forbidden` and `only` are
