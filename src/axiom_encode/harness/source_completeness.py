@@ -39897,43 +39897,37 @@ def _arithmetic_value(node: ast.expr, symbols: Mapping[str, int]) -> Fraction | 
     return None
 
 
-def _arithmetic_divisors(
-    node: ast.expr, symbols: Mapping[str, int], nonzero: Collection[str]
-) -> set[Fraction | None]:
-    """The factors that an expression divides by and that could be zero."""
+def _divisors(node: ast.expr, symbols: Mapping[str, int]) -> list[Fraction]:
+    """Everything that an expression with a value divides by; none of it is zero."""
 
-    def factors(item: ast.expr) -> Iterator[ast.expr]:
-        if isinstance(item, ast.UnaryOp):
-            yield from factors(item.operand)
-        elif isinstance(item, ast.BinOp) and isinstance(item.op, (ast.Mult, ast.Div)):
-            yield from factors(item.left)
-            # A divisor inside a divisor is met on its own.
-            if isinstance(item.op, ast.Mult):
-                yield from factors(item.right)
-        else:
-            yield item
+    return [
+        _arithmetic_value(part.right, symbols)
+        for part in ast.walk(node)
+        if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Div)
+    ]
 
-    found: set[Fraction | None] = set()
-    for division in ast.walk(node):
-        if not isinstance(division, ast.BinOp) or not isinstance(division.op, ast.Div):
-            continue
-        for factor in factors(division.right):
-            names = {n.id for n in ast.walk(factor) if isinstance(n, ast.Name)}
-            if isinstance(factor, ast.Name) and factor.id in nonzero:
-                continue
-            if names or not isinstance(factor, ast.Constant):
-                value = _arithmetic_value(factor, symbols)
-                found.add(None if value is None else abs(value))
-    return found
+
+def _divides_only_where(
+    rule: ast.expr, symbols: Mapping[str, int], nonzero: Iterable[int]
+) -> bool:
+    """Whether each divisor is a product of factors that aren't zero.
+
+    The symbols are large, so a divisor that shares no factor with ``nonzero``
+    doesn't divide a power of their product.
+    """
+
+    allowed = math.prod(nonzero)
+    return all(
+        pow(allowed, 64, abs(divisor.numerator)) == 0
+        for divisor in _divisors(rule, symbols)
+    )
 
 
 class _LookupOperands(ast.NodeTransformer):
     """Replace each table lookup (``salary[grade]``) by a name for its operand."""
 
-    def __init__(self, environment: dict[str, Any]) -> None:
-        self.environment = environment
+    def __init__(self) -> None:
         self.slices: dict[str, str] = {}
-        self.values: dict[str, Any] = {}
 
     def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
         if not isinstance(node.value, ast.Name):
@@ -39942,9 +39936,7 @@ class _LookupOperands(ast.NodeTransformer):
         index = ast.unparse(node.slice)
         # Two rows of one table are two operands.
         name = table if self.slices.setdefault(table, index) == index else None
-        name = name or f"{table}[{index}]"
-        self.values[name] = _known_numeric_formula_value(node, self.environment)
-        return ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
+        return ast.Name(id=name or f"{table}[{index}]", ctx=ast.Load())
 
 
 _ROUNDED_TO_A_UNIT = (
@@ -40069,9 +40061,7 @@ def _formula_has_printed_arithmetic_shape(
     rule = inner
     if not strict:
         # The text prints no index. The strict check has always refused a lookup.
-        lookups = _LookupOperands(environment)
-        rule = lookups.visit(rule)
-        environment = environment | lookups.values
+        rule = _LookupOperands().visit(rule)
 
     expression = ast.parse(printed.expression, mode="eval").body
     # Definitions count only when the whole source is this formula and them:
@@ -40119,6 +40109,13 @@ def _formula_has_printed_arithmetic_shape(
             )
         choices.append(options)
     nonzero = {name for name, value in constants.items() if value != 0}
+    literals = [
+        _number_symbol(node.value)
+        for node in ast.walk(rule)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and node.value
+    ]
     for tried, choice in enumerate(_printed_bindings(choices)):
         if tried == _PRINTED_BINDING_LIMIT:
             return True
@@ -40136,8 +40133,15 @@ def _formula_has_printed_arithmetic_shape(
             expected is not None
             and expected == _arithmetic_value(rule, symbols)
             # A new divisor could be zero where the printed formula has a value.
-            and _arithmetic_divisors(rule, symbols, nonzero)
-            <= _arithmetic_divisors(expression, values, ())
+            and _divides_only_where(
+                rule,
+                symbols,
+                [
+                    *literals,
+                    *(symbols[name] for name in nonzero),
+                    *(d.numerator for d in _divisors(expression, values)),
+                ],
+            )
         ):
             return True
     return False

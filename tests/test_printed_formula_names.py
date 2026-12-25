@@ -664,3 +664,57 @@ def test_piece_that_the_older_reader_takes_from_elsewhere_keeps_its_demand():
     formula = "the levy is amount A × weekly periods × tax rate ÷ 52."
     assert sc._whole_printed_formula(f"Under rule 9, {formula}") is not None
     assert sc._whole_printed_formula(f"Under rule 40-18-2, {formula}") is None
+
+
+@pytest.mark.parametrize(
+    "text,rule,right",
+    [
+        # No new gap: B or C + D is zero only where the printed divisor is.
+        ("The levy is A ÷ (B × C + B × D).", "a / (b * (c + d))", True),
+        ("The levy is A ÷ (B × C + B × D).", "a * 2 / (2 * b * c + b * 2 * d)", True),
+        ("The levy is A ÷ (B × C + B × D).", "a * c / (b * c * (c + d))", False),
+        ("The levy is A × B ÷ C.", "a * c * b / (c * c)", True),
+        ("The levy is A × B ÷ C.", "a * c * b / (-(c * c)) * (-1)", True),
+        ("The levy is A × B ÷ C.", "a * (b / c / c) / (1 / c)", True),
+        ("The levy is A × B ÷ C.", "a * b * b / (b * c)", False),
+        ("The levy is A × B ÷ (C − D).", "-a * b / (d - c)", True),
+        ("The levy is A × B ÷ C.", "a * b * (2 - 2) / (2 - 2) / c", False),
+    ],
+)
+def test_divisor_is_zero_only_where_the_printed_one_is(text, rule, right):
+    assert matches(text, rule) is right
+
+
+@pytest.mark.parametrize("value", [0, 780])
+def test_constant_that_is_zero_is_no_new_divisor(value):
+    definition = f"\nIn the formula,—\n(a) full levy is ${value}."
+    rule = f"{SHARE} * full_levy / full_levy"
+    assert levy_shape(rule, {"full_levy": value}, definition) is (value != 0)
+
+
+def test_table_lookup_is_refused_where_every_name_is_checked():
+    # Nothing here compares a cell with the amount that the text states.
+    assert not matches(PLAIN, RIGHT.replace("amount_b", "amount_b[band]"))
+
+
+def test_lead_that_names_the_act_still_names_the_result():
+    text = f"Under section 9, the kite levy is {PRINTED}."
+    options = {"printed_text": text, "raw_text": text}
+    sentence = "\nThe kite levy must be rounded up to a whole dollar."
+    for source, right in ((text + sentence, True), (text, False)):
+        assert (
+            sc._formula_has_printed_arithmetic_shape(
+                f"ceil({RIGHT})", {}, source_text=source, **options
+            )
+            is right
+        )
+
+
+def test_more_names_than_places_need_no_search():
+    # A search would take hours.
+    options = [[(f"place {n}", n) for n in range(15)]] * 16
+    assert list(sc._printed_bindings(options)) == []
+
+
+def test_text_in_a_rule_is_no_operand():
+    assert not matches(LEVY, f"{SHARE} * 'text'")
